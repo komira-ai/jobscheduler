@@ -38,11 +38,11 @@ alone, whose `mkfs.ext4` makes each run's disks.
   fails the check logs the reason and runs its containers without VMs. A missing payload file
   never ends the agent, so a host whose flags are on before the package is installed does not
   restart in a loop.
-- **At the build.** `//packaging/js-vm-payload:test` (`js-vm-image payload-check`) reads the built
+- **At the build.** `//packaging/js-vm-payload:test` (`js-vm-image payload-check`, built with the package by `:release`) reads the built
   package back. It checks that the package holds exactly the files above, with their modes and
   owned by root; that `bin/manifest.json` and the image's manifest name each file by its SHA-256
   (and size); that `SHA256SUMS` names every store file; and that the control file and postinst
-  are the package's. The farm lane (farm.yml) builds it on every pull request.
+  are the package's. The farm lane (farm.yml) builds `:release` on every pull request.
 
 ## Building it
 
@@ -50,6 +50,7 @@ alone, whose `mkfs.ext4` makes each run's disks.
 buck2 build //packaging/js-vm-payload:deb --show-output                            # version 0.0.0
 buck2 build //packaging/js-vm-payload:deb -c js_vm_payload.version=1.2.3 --show-output
 buck2 build //packaging/js-vm-payload:test                                         # its test
+buck2 build //packaging/js-vm-payload:release --show-output                        # the package and its test
 ```
 
 Every input is pinned or built on the build farm: js-vmm with the release profile, Firecracker's
@@ -59,11 +60,27 @@ release archive by URL, SHA-256 and size (`BUCK`), and the guest image from its 
 entry is dated 2026-09-01 and owned by root, in path order. The package's version comes from the
 caller, `-c js_vm_payload.version=<X.Y.Z>`, and is 0.0.0 without it.
 
-## What is not done yet
+## How a release publishes it
 
-The release does not publish the package yet. The release workflow does not call the build, so
-neither the apt repository nor hostkeeper's desired targets name it. The build is a Buck2 target
-on the build farm, because the guest image can only be built there. The release builds its other
-files with Cargo on GitHub's runners, so publishing this one needs the release to take a file the
-farm built, attest it, and list it in the apt suites and in hostkeeper's targets, as the js-agent
-package is listed.
+The package can only be built on the build farm, because the guest image can only be built there.
+`//packaging/js-vm-payload:release` builds the package and its test: its default output is the
+`.deb` and its other output is the `:test` marker, so a build of it fails when the test fails.
+
+- **Build.** `artifacts.yml`'s job `vm-payload` calls `farm.yml` with the release's version. The
+  farm runs `buck2 build //packaging/js-vm-payload:release -c js_vm_payload.version=<X.Y.Z> --out
+  <file>` and uploads `js-vm-payload_<X.Y.Z>_amd64.deb` as the artifact `dist-js-vm-payload`. The
+  package is amd64 only. While the farm cannot be reached, `sums` does not run and nothing is
+  published.
+- **Sums and attestation.** `sums` lists the package in `SHA256SUMS`, `attest` attests it and keeps
+  its bundle as `js-vm-payload_<X.Y.Z>_amd64.deb.sigstore.json`, and `verify` checks it from the
+  bundle. The farm job signs nothing.
+- **Apt.** release.yml's apt jobs check the package against `SHA256SUMS` and its bundle, publish it
+  into the suite `testing` and then, with js-agent's packages, into `stable`. `check-apt` still
+  installs `js-agent` alone.
+- **Hosts.** hostkeeper-desired.yml's job `set-desired-vm-payload` sets the version of the
+  hostkeeper service `js-vm-payload` for the host group `all-in-one`, only while the repository
+  variable `JS_VM_PAYLOAD_SETS_DESIRED` is `true` ([docs/release.md](../../docs/release.md),
+  "Deploying through hostkeeper"). Until then no host is ordered the package.
+- **Pull requests.** A pull request's farm run builds `:release` and never uploads or publishes it.
+- **glibc.** buildrules links the farm's `js-vmm` for `x86_64-linux-gnu.2.34`, so the package needs
+  a host with glibc 2.34 or newer. No musl driver is built.

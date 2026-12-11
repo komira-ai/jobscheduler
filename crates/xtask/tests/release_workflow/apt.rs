@@ -77,8 +77,8 @@ fn the_apt_jobs_are_gated_on_the_release_and_the_promotion_on_the_install_check(
 /// deploy workflow) and the apt jobs that read and write (never the index jobs, which hold the
 /// signing key, nor `check-apt`), and `attestations: write` by `artifacts` alone; that in
 /// artifacts.yml both are held by `attest` and by no other job but that `id-token: write` is also
-/// held by the call of macos-farm.yml, `macos-farm`, whose jobs' tokens name that file and cannot
-/// sign as artifacts.yml; and that in js-agent-macos-pkg.yml the call `farm` alone holds it, and
+/// held by the calls of macos-farm.yml, `macos-farm`, and of farm.yml, `vm-payload`, whose jobs'
+/// tokens name those files and cannot sign as artifacts.yml; and that in js-agent-macos-pkg.yml the call `farm` alone holds it, and
 /// in macos-farm.yml the three jobs that join the farm's network.
 #[test]
 fn only_attest_pkg_upload_gamma_cp_deploy_and_the_apt_read_and_write_jobs_hold_id_token() {
@@ -103,7 +103,7 @@ fn only_attest_pkg_upload_gamma_cp_deploy_and_the_apt_read_and_write_jobs_hold_i
     let artifacts = artifacts_workflow();
     assert_eq!(
         holders(&artifacts, "id-token: write"),
-        ["macos-farm", "attest"]
+        ["macos-farm", "vm-payload", "attest"]
     );
     assert_eq!(holders(&artifacts, "attestations: write"), ["attest"]);
     assert!(holders(&artifacts, "contents: write").is_empty());
@@ -116,4 +116,72 @@ fn only_attest_pkg_upload_gamma_cp_deploy_and_the_apt_read_and_write_jobs_hold_i
         ["release", "pkg", "pkg-update"]
     );
     assert!(holders(&farm, "contents: write").is_empty());
+}
+
+/// The step of an apt job that verifies the VM payload .deb from its bundle, as release.yml spells
+/// its name.
+const VM_PAYLOAD_VERIFY_NAME: &str = "      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)";
+
+/// The command of that step: the same verification as the one of each js-agent .deb, of this file
+/// and its bundle.
+const VM_PAYLOAD_VERIFY_RUN: &str = r#"        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners"#;
+
+/// The apt jobs of `text` that verify a js-agent .deb from its bundle but do not verify the VM
+/// payload .deb right after the one of the arm64 package with the step of
+/// [`VM_PAYLOAD_VERIFY_NAME`] and [`VM_PAYLOAD_VERIFY_RUN`], as `job: reason` lines.
+fn vm_payload_verify_problems(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (name, lines) in jobs(text) {
+        let Some(arm64) = lines.iter().position(|l| {
+            l.contains("gh attestation verify \"dist/js-agent_${VERSION}_arm64.deb\"")
+        }) else {
+            continue;
+        };
+        let next = lines.get(arm64 + 1).map(String::as_str);
+        if next != Some(VM_PAYLOAD_VERIFY_NAME) {
+            problems.push(format!(
+                "{name}: the step after the arm64 .deb's is not the VM payload .deb's"
+            ));
+        }
+        let runs: Vec<&String> = lines
+            .iter()
+            .filter(|l| l.contains("dist/js-vm-payload_"))
+            .collect();
+        if runs != [VM_PAYLOAD_VERIFY_RUN] {
+            problems.push(format!("{name}: the VM payload .deb is not verified once"));
+        }
+    }
+    problems
+}
+
+/// Asserts that every apt job that verifies the js-agent .debs from their bundles verifies the VM
+/// payload .deb the same way right after them, and that a job without the step, with it changed,
+/// or with it twice is named. Catches a package that is put in the apt repository without the
+/// check that artifacts.yml signed it.
+#[test]
+fn every_apt_job_that_verifies_the_debs_verifies_the_vm_payload_deb_too() {
+    let text = workflow();
+    assert_eq!(vm_payload_verify_problems(&text), Vec::<String>::new());
+    let step = format!(
+        "{VM_PAYLOAD_VERIFY_NAME}\n        if: ${{{{ steps.gate.outputs.enabled == 'true' }}}}\n        env:\n          GH_TOKEN: ${{{{ github.token }}}}\n          REPO: ${{{{ github.repository }}}}\n{VM_PAYLOAD_VERIFY_RUN}\n"
+    );
+    let first = text.find(&step).expect("the step in a job");
+    let without = format!("{}{}", &text[..first], &text[first + step.len()..]);
+    let twice = format!("{}{step}{}", &text[..first], &text[first..]);
+    let other_file = text.replacen(
+        VM_PAYLOAD_VERIFY_RUN,
+        &VM_PAYLOAD_VERIFY_RUN.replace("amd64.deb\"", "arm64.deb\""),
+        1,
+    );
+    for (altered, want) in [
+        (without, "the step after the arm64"),
+        (twice, "once"),
+        (other_file, "once"),
+    ] {
+        let problems = vm_payload_verify_problems(&altered);
+        assert!(
+            problems.iter().any(|p| p.contains(want)),
+            "{want}: {problems:?}"
+        );
+    }
 }

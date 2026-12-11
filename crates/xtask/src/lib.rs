@@ -51,7 +51,9 @@
 //! - `release desired --repo <owner/repo> --version <X.Y.Z> --after-run <id> --dir <dir> [--output <file>]
 //!   [--pkg-url <url>]`
 //!   ([`release::desired`]): the targets the hostkeeper set of js-agent is given for a release, or
-//!   `set=false`; refused unless the release's `.deb`s are in the stable apt index at the digests
+//!   `set=false`; when `SHA256SUMS` lists the VM payload `.deb` it also writes
+//!   `set-vm-payload` and the `vm-payload-targets` of the js-vm-payload set (`set-vm-payload=false`
+//!   when it does not). Refused unless the release's `.deb`s are in the stable apt index at the digests
 //!   of its `SHA256SUMS`. With `--pkg-url` the published signed Mac package is added as the
 //!   `macos-arm64` target (`set-mac=true`), or left out when it is not published (`set-mac=false`).
 //! - `release turn --repo <owner/repo> --workflow <file> --run-number <N> --version <X.Y.Z> [--poll-seconds <S>]

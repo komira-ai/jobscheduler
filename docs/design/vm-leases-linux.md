@@ -326,7 +326,9 @@ of the manifest.
   `js-vm-payload_<version>_amd64.deb` (`packaging/js-vm-payload/README.md`, the Buck2 target
   `//packaging/js-vm-payload:deb`), installs it with the driver at `/usr/bin/js-vmm` and Firecracker v1.18.0 and
   its jailer with their manifest in the store `/var/lib/js-vm`, and checks every store file's SHA-256 at
-  install. Until the release publishes that package, nothing installs it on a host.
+  install. The release publishes that package (built on the build farm, attested, listed in the apt suites) and, once the
+  repository variable `JS_VM_PAYLOAD_SETS_DESIRED` is `true`, sets it as hostkeeper's service `js-vm-payload`
+  (docs/release.md, "Deploying through hostkeeper"); until then nothing installs it on a host.
 
 ### 2.8 Stop, crash and the sweep
 

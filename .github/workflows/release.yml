@@ -60,7 +60,10 @@
 #
 # The assets, built and signed by artifacts.yml, which the `artifacts` job calls: the archives of
 # the binaries (`*.tar.gz`); the Debian package of js-agent for amd64 and arm64
-# (`js-agent_<version>_<arch>.deb`); and the container image of js-lease-server for each of the
+# (`js-agent_<version>_<arch>.deb`); the VM payload package for amd64
+# (`js-vm-payload_<version>_amd64.deb`, which artifacts.yml's `vm-payload` builds on the build farm
+# through farm.yml, so the release waits for the farm there: packaging/js-vm-payload/README.md);
+# and the container image of js-lease-server for each of the
 # two Linux targets (`js-lease-server-<version>-<target>.oci.tar`), each package and image with
 # the bundle of its own provenance beside it (`<file>.sigstore.json`). SHA256SUMS lists all of them
 # but the bundles. This file attests nothing: every attestation is signed by artifacts.yml, the
@@ -101,8 +104,8 @@
 # run continues the same draft and adds what is missing; a published release is never changed, a
 # draft that is stale or differs is replaced (see `publish`).
 #
-# The apt repository, https://packages.komira.ai/apt (docs/release.md), after `publish`: the two
-# .debs go into the suite `testing` (the jobs `testing-apt-*`: read, index and write, in up to
+# The apt repository, https://packages.komira.ai/apt (docs/release.md), after `publish`: the three
+# .debs (js-agent for amd64 and arm64, js-vm-payload for amd64) go into the suite `testing` (the jobs `testing-apt-*`: read, index and write, in up to
 # three attempts when another product's release wins the race for the shared index), then
 # `check-apt` installs the release from `testing` in a clean Ubuntu container on amd64 and on
 # arm64, and only when it succeeded the same bytes are promoted into the suite `stable` (the jobs
@@ -114,7 +117,7 @@
 # alone. None of them checks out the repository or compiles anything: each downloads the `xtask`
 # binary that `deploy-tool` built (a job with neither token nor secret) and runs its verbs.
 # The index and write jobs check the files they take from `dist` against SHA256SUMS and each
-# .deb against its bundle (one step per architecture) before using them. Every apt job starts
+# .deb against its bundle (one step per package file) before using them. Every apt job starts
 # with `channels gate`, so without the settings of the two environments it ends green and writes
 # nothing; and each runs only for a push to main, so a pull request's dry run never publishes.
 #
@@ -144,20 +147,21 @@
 # tells the farm the agent's version) and `cp-deploy-digest` (and so the deploy of js-server) need
 # it to pass: a black-box test that failed, or was skipped, holds `blackbox` back, the farm is told
 # nothing, `release-red` opens or comments on the RELEASE-RED issue, and the next fix is the next
-# release. The release so waits for the build farm: while it cannot be reached, nothing is
+# release. The release so waits for the build farm, here and in artifacts.yml's `vm-payload`,
+# which builds the VM payload package there: while it cannot be reached, nothing is published or
 # deployed (re-run the failed jobs).
 #
 # Permissions are per job. Only `artifacts`, `beta-macos-pkg`, `pkg-upload`, `gamma`, `cp-deploy`,
 # the apt read and write jobs and `blackbox` hold id-token write here, and `artifacts` also attestations
 # write, only because a called workflow can hold no more than its calling job grants: in
-# artifacts.yml only `attest` holds them to sign, and its call of macos-farm.yml holds id-token
-# write for the farm's network (a token that names macos-farm.yml, not artifacts.yml, as its
-# workflow). `beta-macos-pkg` grants id-token write for the same reason: js-agent-macos-pkg.yml's
+# artifacts.yml only `attest` holds them to sign, and its calls of macos-farm.yml and farm.yml
+# (`vm-payload`) hold id-token write for the farm's network (tokens that name macos-farm.yml and
+# farm.yml, not artifacts.yml, as their workflow). `beta-macos-pkg` grants id-token write for the same reason: js-agent-macos-pkg.yml's
 # call of macos-farm.yml holds it. Only
 # `publish` holds contents write. No job that holds a token or the signing key checks out or
 # compiles this repository's code, but two that are called: docker-swarm-updater's deploy job,
 # which `cp-deploy` calls (it builds the updater's own client from the commit it is pinned at), and
-# farm.yml's `build`, which `blackbox` calls (it compiles `xtask` and joins the build farm's network
+# farm.yml's `build`, which `blackbox` and artifacts.yml's `vm-payload` call (it compiles `xtask` and joins the build farm's network
 # with its token, whose job_workflow_ref names farm.yml; the signer farm hosts trust is
 # artifacts.yml's job_workflow_ref, so this token cannot sign): `attest` and `publish` run only pinned actions, `sha256sum`, `cmp`, `cp` and
 # `gh`; `gamma`, `cp-deploy-digest`, `pkg-upload`, `smoke-bundle-push` and the apt read, index and write jobs run the `xtask` binary
@@ -464,7 +468,7 @@ jobs:
           # A draft for this version at this commit (tag_name and target_commitish).
           new_draft() {
             gh api "$api/releases" -f tag_name="$TAG" -f target_commitish="$COMMIT" -f name="jobscheduler $VERSION" \
-              -f body="js-lease-server, js, js-agent, js-bundle and js-mdm $VERSION, the js-agent .deb packages for amd64 and arm64, and the js-lease-server container images (.oci.tar) for amd64 and arm64, with the bundle of each one's provenance. The macOS archives (aarch64-apple-darwin) are added when the beta stage has passed. Verify the files with SHA256SUMS (sha256sum --check --ignore-missing, until the macOS archives are added) and gh attestation verify; see docs/release.md." \
+              -f body="js-lease-server, js, js-agent, js-bundle and js-mdm $VERSION, the js-agent .deb packages for amd64 and arm64, the VM payload .deb package (js-vm-payload) for amd64, and the js-lease-server container images (.oci.tar) for amd64 and arm64, with the bundle of each one's provenance. The macOS archives (aarch64-apple-darwin) are added when the beta stage has passed. Verify the files with SHA256SUMS (sha256sum --check --ignore-missing, until the macOS archives are added) and gh attestation verify; see docs/release.md." \
               -F draft=true -F generate_release_notes=true --jq .id
           }
           # `plan` found no tag for this version: one that exists now was made since, and
@@ -975,7 +979,7 @@ jobs:
       tailscale-tags: ${{ vars.CP_DEPLOY_TAILSCALE_TAGS }}
 
   # PUBLICATION, the apt repository of the organisation's products (packages.komira.ai/apt), suite
-  # `testing`: the release's two .debs, signed into the pool apt/pool/jobscheduler/ and the index
+  # `testing`: the release's three .debs, signed into the pool apt/pool/jobscheduler/ and the index
   # of the suite. The same three jobs, and up to three attempts, for each suite, and no job holds
   # both the signing key and the cloud role. No job checks out the repository or compiles: each
   # downloads the `xtask` that `deploy-tool` built, in a job with no token and no secret, and runs
@@ -1097,6 +1101,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Merge the .debs into the index that was read (the entries of every other product are kept)
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1181,6 +1191,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Assume the apt publish role through OIDC
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1301,6 +1317,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Merge the .debs into the index that was read (the entries of every other product are kept)
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1385,6 +1407,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Assume the apt publish role through OIDC
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1505,6 +1533,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Merge the .debs into the index that was read (the entries of every other product are kept)
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1589,6 +1623,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Assume the apt publish role through OIDC
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1758,6 +1798,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Promote the entries of this release that testing lists into the index of stable (held to the digests of SHA256SUMS; the entries of every other product are kept)
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -1941,6 +1987,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Promote the entries of this release that testing lists into the index of stable (held to the digests of SHA256SUMS; the entries of every other product are kept)
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:
@@ -2124,6 +2176,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: gh attestation verify "dist/js-agent_${VERSION}_arm64.deb" --bundle "dist/js-agent_${VERSION}_arm64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)
+        if: ${{ steps.gate.outputs.enabled == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh attestation verify "dist/js-vm-payload_${VERSION}_amd64.deb" --bundle "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/artifacts.yml" --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
       - name: Promote the entries of this release that testing lists into the index of stable (held to the digests of SHA256SUMS; the entries of every other product are kept)
         if: ${{ steps.gate.outputs.enabled == 'true' }}
         env:

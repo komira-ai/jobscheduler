@@ -66,12 +66,13 @@ fn the_packages_join_a_shared_index_and_every_other_entry_and_architecture_stays
     let debs = scratch("build-shared-debs");
     release_files(&debs, "1.2.3");
     let said = build(&request(&dir, &debs)).expect("build");
-    assert_eq!(said, ["apt index: added 2, dropped 0, listed 4"]);
+    assert_eq!(said, ["apt index: added 3, dropped 0, listed 5"]);
     assert_eq!(
         packages(&dir, "amd64"),
         [
             ("another".to_owned(), "9.9.9".to_owned()),
-            ("js-agent".to_owned(), "1.2.3".to_owned())
+            ("js-agent".to_owned(), "1.2.3".to_owned()),
+            ("js-vm-payload".to_owned(), "1.2.3".to_owned())
         ]
     );
     assert_eq!(
@@ -99,13 +100,52 @@ fn the_packages_join_a_shared_index_and_every_other_entry_and_architecture_stays
     let amd = std::fs::read(debs.join("js-agent_1.2.3_amd64.deb")).expect("deb");
     let text = std::fs::read_to_string(dir.join("next/dists/stable/main/binary-amd64/Packages"))
         .expect("packages");
-    let ours = parse_packages(&text).expect("parse").pop().expect("ours");
+    let ours = parse_packages(&text)
+        .expect("parse")
+        .into_iter()
+        .find(|s| s.package == "js-agent")
+        .expect("ours");
     assert_eq!(ours.sha256, sha256_hex(&amd));
     let fields = control::parse(&ours.text).expect("fields");
     assert_eq!(
         control::get(&fields, "Filename"),
         Some("pool/jobscheduler/js-agent_1.2.3_amd64.deb")
     );
+}
+
+#[test]
+fn the_vm_payload_is_listed_for_amd64_only_and_a_release_without_it_is_refused() {
+    // Catches: the VM payload listed under arm64, or an index built for a release whose payload
+    // package is missing.
+    let dir = scratch("build-payload");
+    let aws = FakeAws::new();
+    read(&aws, Suite::Stable, BUCKET, &dir.join("current")).expect("read");
+    let debs = scratch("build-payload-debs");
+    release_files(&debs, "1.2.3");
+    build(&request(&dir, &debs)).expect("build");
+    let has_payload = |arch: &str| {
+        packages(&dir, arch)
+            .iter()
+            .any(|(package, _)| package == "js-vm-payload")
+    };
+    assert!(has_payload("amd64"));
+    assert!(!has_payload("arm64"));
+    let text = std::fs::read_to_string(dir.join("next/dists/stable/main/binary-amd64/Packages"))
+        .expect("packages");
+    let stanza = parse_packages(&text)
+        .expect("parse")
+        .into_iter()
+        .find(|s| s.package == "js-vm-payload")
+        .expect("payload");
+    let fields = control::parse(&stanza.text).expect("fields");
+    assert_eq!(
+        control::get(&fields, "Filename"),
+        Some("pool/jobscheduler/js-vm-payload_1.2.3_amd64.deb")
+    );
+    assert_eq!(control::get(&fields, "Architecture"), Some("amd64"));
+    std::fs::remove_file(debs.join("js-vm-payload_1.2.3_amd64.deb")).expect("remove");
+    let e = build(&request(&dir, &debs)).unwrap_err().to_string();
+    assert!(e.contains("js-vm-payload_1.2.3_amd64.deb is not in"), "{e}");
 }
 
 #[test]
@@ -122,7 +162,10 @@ fn a_first_release_takes_its_origin_label_and_description_from_the_flags() {
     assert!(release.contains("Description: komira packages\n"));
     assert_eq!(
         packages(&dir, "amd64"),
-        [("js-agent".to_owned(), "1.2.3".to_owned())]
+        [
+            ("js-agent".to_owned(), "1.2.3".to_owned()),
+            ("js-vm-payload".to_owned(), "1.2.3".to_owned())
+        ]
     );
 }
 
@@ -144,7 +187,7 @@ fn a_re_run_of_the_same_release_lists_it_once() {
         }
     }
     let said = build(&request(&dir, &debs)).expect("second");
-    assert_eq!(said, ["apt index: added 0, dropped 0, listed 2"]);
+    assert_eq!(said, ["apt index: added 0, dropped 0, listed 3"]);
 }
 
 #[test]
@@ -193,6 +236,11 @@ fn what_cannot_be_built_is_refused_with_the_reason() {
     std::fs::rename(
         other.join("js-agent_1.2.4_arm64.deb"),
         other.join("js-agent_1.2.3_arm64.deb"),
+    )
+    .expect("rename");
+    std::fs::rename(
+        other.join("js-vm-payload_1.2.4_amd64.deb"),
+        other.join("js-vm-payload_1.2.3_amd64.deb"),
     )
     .expect("rename");
     let e = build(&request(&dir, &other)).unwrap_err().to_string();

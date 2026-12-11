@@ -48,11 +48,12 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    runner (`cargo xtask release macos-leg` builds the three binaries and checks each one's minimum
    macOS and version), or, when the repository variable `MACOS_ON_FARM` is `true`, by the call job
    `macos-farm` on a Mac of the build farm from a Linux runner ([mac-farm.md](mac-farm.md)); the two
-   upload the same artifact and exactly one runs. `sums` writes one `SHA256SUMS` over the archives, the two Debian packages and the two images.
+   upload the same artifact and exactly one runs. `vm-payload` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM payload package `js-vm-payload_X.Y.Z_amd64.deb` ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)), which only the farm can build, and uploads it as the artifact `dist-js-vm-payload`; `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the three Debian packages and the two images.
 5. artifacts.yml's `attest` attests every archive and Debian package with build provenance
    (`actions/attest-build-provenance`, from `SHA256SUMS`), after refusing sums other than the ones
    `sums` made and files that differ from them; it then attests each Debian package and each image
-   alone and keeps the bundle of that attestation beside it as `<file>.sigstore.json`. Its `verify`
+   alone and keeps the bundle of that attestation beside it as `<file>.sigstore.json` (the VM
+   payload package in its own step, `provenance-deb-vm-payload`). Its `verify`
    then checks the attestations the way a user does (below), and each Debian package and each image
    from its bundle. The
    signer of every attestation is `.github/workflows/artifacts.yml`, not `release.yml`: the apt jobs
@@ -111,9 +112,9 @@ A gap to know: a run superseded by a newer one is made up by the newer release, 
 change. If that newer run then fails at `publish` or later, nothing releases either change until the
 next push that ships code. Nothing runs on a timer.
 
-7. The apt jobs (off until their settings exist, below) publish the two Debian packages into the
+7. The apt jobs (off until their settings exist, below) publish the three Debian packages into the
    suite `testing` of the apt repository at `https://packages.komira.ai/apt`; `check-apt` installs
-   `js-agent` from that suite in a clean Ubuntu container on an amd64 and an arm64 runner; only when
+   `js-agent` (alone: not the VM payload package) from that suite in a clean Ubuntu container on an amd64 and an arm64 runner; only when
    both installs passed are the same packages promoted into the suite `stable`
    ([The apt repository](#the-apt-repository)).
 8. `gamma` (off until its variables are set, below) sets the release as the desired version of the
@@ -159,7 +160,8 @@ next push that ships code. Nothing runs on a timer.
 10. `desired` (while the variable JS_AGENT_SETS_DESIRED is `true`) starts
    `.github/workflows/hostkeeper-desired.yml` with the release's version as soon as the suite
    `stable` lists the release, `blackbox` passed and `pkg-upload` has ended; that workflow sets the release as
-   hostkeeper's desired version of `js-agent` ([Deploying through
+   hostkeeper's desired version of `js-agent`, and, while the variable JS_VM_PAYLOAD_SETS_DESIRED
+   is `true` as well, of `js-vm-payload` ([Deploying through
    hostkeeper](#deploying-through-hostkeeper)). Then `deployed` ends the run's turn.
 11. When any job of the run failed (the deploy path, the beta stage, the smoke bundle), `release-red`
    opens an issue titled `RELEASE-RED: jobscheduler <first failing job> failed on main at <commit>`
@@ -272,11 +274,13 @@ For version `X.Y.Z`:
 | `js-mdm-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-mdm` binary for arm64 Linux hosts and `LICENSE` |
 | `js-agent_X.Y.Z_amd64.deb` | the Debian package of `js-agent` for x86_64 Linux hosts (below) |
 | `js-agent_X.Y.Z_arm64.deb` | the Debian package of `js-agent` for arm64 Linux hosts |
-| `js-agent_X.Y.Z_<arch>.deb.sigstore.json` | for each of the two Debian packages, the Sigstore bundle of its own build provenance attestation |
+| `js-vm-payload_X.Y.Z_amd64.deb` | the VM payload package for x86_64 Linux hosts: `js-vmm`, Firecracker and the guest image ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)); built on the build farm, amd64 only |
+| `js-agent_X.Y.Z_<arch>.deb.sigstore.json` | for each of the three Debian packages (js-agent for amd64 and arm64, js-vm-payload for amd64), the Sigstore bundle of its own build provenance attestation |
+| `js-vm-payload_X.Y.Z_amd64.deb.sigstore.json` | the Sigstore bundle of the VM payload package's own build provenance attestation |
 | `js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar` | the `js-lease-server` container image for x86_64 Linux hosts, an OCI image layout that `docker load` reads (below) |
 | `js-lease-server-X.Y.Z-aarch64-unknown-linux-musl.oci.tar` | the same image for arm64 Linux hosts |
 | `js-lease-server-X.Y.Z-<target>.oci.tar.sigstore.json` | for each of the two images, the Sigstore bundle of its own build provenance attestation |
-| `SHA256SUMS` | SHA-256 of the thirteen archives, the two Debian packages and the two images (not of the bundles) |
+| `SHA256SUMS` | SHA-256 of the thirteen archives, the three Debian packages and the two images (not of the bundles) |
 
 Each archive unpacks to a directory named like the archive without `.tar.gz`.
 
@@ -475,7 +479,7 @@ of every other product of the repository as they are.
 | Job | Environment | What it does |
 |---|---|---|
 | `testing-apt-read` | `apt-publish` | assumes the publish role through the job's OIDC token (`channels assume`) and reads the suite's index and the ETag of each file from the bucket (`channels apt read`) |
-| `testing-apt-index` | `apt-signing` | checks the two packages against `SHA256SUMS` and their attestation by artifacts.yml at this commit, merges them into the index read (`channels apt index`) and signs `Release` (`InRelease`, `Release.gpg`) with the repository's subkey (`channels apt sign`), which it then removes |
+| `testing-apt-index` | `apt-signing` | checks the three packages against `SHA256SUMS` and their attestation by artifacts.yml at this commit (the VM payload package from its bundle, in a step of its own after the arm64 package's), merges them into the index read (`channels apt index`) and signs `Release` (`InRelease`, `Release.gpg`) with the repository's subkey (`channels apt sign`), which it then removes |
 | `testing-apt-write` | `apt-publish` | checks the packages again, uploads each once to the pool (never over other bytes), writes the signed index with `If-Match` on the ETags read, and invalidates `/apt/dists/*` on the CDN (`channels apt write`) |
 | `check-apt` | none | on an amd64 and an arm64 runner, in a clean Ubuntu container pinned by digest: adds the repository with its keyring, installs `js-agent=X.Y.Z` from `testing`, and checks the version, the files, that the agent's own start check accepts the job user `jsjob` (a system account with no home and no login) and its subordinate uid and gid ranges, that nothing is enabled and that nothing runs (`channels check-apt`) |
 | `stable-apt-read`, `stable-apt-index`, `stable-apt-write` | as above | only when `check-apt` passed on both: read both suites, list in `stable` the entries `testing` holds for this version, held to the digests of `SHA256SUMS` (`channels apt promote`), sign, and write the index alone (`--no-pool`): `stable` serves the very bytes `testing` was checked with |
@@ -523,7 +527,7 @@ one concurrency group: one runs at a time, and a newer waiting run replaces an o
 rollback started while release runs are still deploying can be replaced by theirs, or override them;
 start it again once they have deployed. Its `check` job (`cargo xtask release desired`,
 `crates/xtask/src/release/desired.rs`) refuses a release unless the suite `stable` lists both of
-its Debian packages, read through the CDN as a host reads it, with the digests of its `SHA256SUMS`,
+its js-agent Debian packages, read through the CDN as a host reads it, with the digests of its `SHA256SUMS`,
 and writes the release's targets: for each of `linux-x86_64` and `linux-arm64` one `apt` entry
 naming the host's repository entry `komira-stable`, the Debian version `X.Y.Z`, the package's
 SHA-256 as the pin, and the manifest:
@@ -591,12 +595,28 @@ the job `set-desired` names `all-in-one`, the Linux build nodes, and the job `se
 `mac-build`, the Macs, with the same version and targets, only when the release has a macOS package
 (`set-mac=true`, below). Which hosts of a group are ordered the package is the group's.
 
+**The VM payload package.** It is a hostkeeper service of its own, `js-vm-payload`, set by a
+fourth job, `set-desired-vm-payload`, beside `set-desired`: a platform's list of targets holds one
+entry per installer, so the package cannot be a second `apt` entry of js-agent's targets. The job
+names the host group `all-in-one`, the release's version and the `linux-x86_64` entry that `check`
+wrote as `vm-payload-targets`, and runs only when `check` said `set-vm-payload=true`: `SHA256SUMS`
+lists the package and the index of the suite `stable`, read through the CDN, lists it at the same
+digest (a release before the package has neither, and then `set-vm-payload=false`). It does not
+need `set-desired`; the two services are set independently. It is off by default as well: it runs
+only while the repository variable `JS_VM_PAYLOAD_SETS_DESIRED` is `true`, exactly, besides
+`JS_AGENT_SETS_DESIRED`; unset, the service's version is never set and no host is ordered the
+package, whatever the coordinator's host group lists. To turn it on, the operator (1) adds an entry
+to the coordinator's allow-list (`[[remote_operator]]`, below) that admits the service
+`js-vm-payload` as it admits `js-agent`, (2) lists `js-vm-payload` in the host group
+`all-in-one` on the coordinator, and (3) sets `JS_VM_PAYLOAD_SETS_DESIRED` to `true`.
+
 **It is off by default.** Until the repository variable `JS_AGENT_SETS_DESIRED` is `true`, exactly,
 every job is skipped. Its other settings are repository variables, none of them secret:
 
 | Variable | Meaning |
 |---|---|
 | `JS_AGENT_SETS_DESIRED` | `true` turns the workflow on |
+| `JS_VM_PAYLOAD_SETS_DESIRED` | `true` turns on the fourth job, which sets the service `js-vm-payload`; it needs `JS_AGENT_SETS_DESIRED` too |
 | `HOSTKEEPER_COORDINATOR_URL` | the coordinator's private listener, `https://<host>[:<port>]` |
 | `HOSTKEEPER_COORDINATOR_CA` | the PEM certificates of the CA that listener chains to |
 | `HOSTKEEPER_TAILNET_CLIENT_ID` | the client ID of the tailnet's federated identity for this repository; empty: the runner does not join the tailnet |
@@ -746,7 +766,8 @@ names. A release whose assets have no `.sigstore.json` was signed by `release.ym
 
 A Debian package can also be checked from its bundle, as the apt jobs do, with
 `gh attestation verify js-agent_X.Y.Z_amd64.deb --bundle js-agent_X.Y.Z_amd64.deb.sigstore.json`
-and the same flags (download the bundle with `-p 'js-agent_*_amd64.deb.sigstore.json'`).
+and the same flags (download the bundle with `-p 'js-agent_*_amd64.deb.sigstore.json'`). The VM payload package
+is `js-vm-payload_X.Y.Z_amd64.deb` with its bundle `js-vm-payload_X.Y.Z_amd64.deb.sigstore.json`, the same way.
 
 A `js-lease-server` image is checked from its bundle before it is loaded, and is deployed by its digest:
 

@@ -2,7 +2,7 @@
 //! and nothing else starts it, its `attest` job is the one place anything is signed, and it
 //! signs only for a push to main, from files it checks against the sums the build made.
 
-use super::{artifacts_workflow, job, jobs, workflow};
+use super::{artifacts_workflow, expected_assets, job, jobs, workflow};
 
 /// The condition of `attest`: `sums` passed, and a push to main. `!cancelled()` because without a
 /// status function GitHub skips a job below a skipped one, and one of `build-macos` and
@@ -76,8 +76,173 @@ pub const HOSTED_MACOS_IF: &str = "    if: ${{ vars.MACOS_ON_FARM != 'true' }}";
 /// [`HOSTED_MACOS_IF`], so one of the two jobs runs and never both.
 pub const FARM_MACOS_IF: &str = "    if: ${{ vars.MACOS_ON_FARM == 'true' }}";
 
-/// The condition of `sums`: the Linux legs built, and one of the two Apple silicon builds did.
-const SUMS_IF: &str = "    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}";
+/// The condition of `sums`: the Linux legs built, the VM payload package was built on the farm, and
+/// one of the two Apple silicon builds did.
+const SUMS_IF: &str = "    if: ${{ !cancelled() && needs.build.result == 'success' && needs.vm-payload.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}";
+
+/// The `needs:` of `sums`: every job that makes a file it lists.
+const SUMS_NEEDS: &str = "    needs: [build, build-macos, macos-farm, vm-payload]";
+
+/// The name of the VM payload package, `$VERSION` as the shell spells it with braces.
+const VM_PAYLOAD_DEB: &str = "js-vm-payload_${VERSION}_amd64.deb";
+
+/// The call of `vm-payload` without its comments, line by line: it grants the token that
+/// farm.yml's job holds for the farm's network and nothing else, calls farm.yml, and asks for the
+/// release version; it passes no secret.
+const VM_PAYLOAD_CALL: [&str; 6] = [
+    "    permissions:",
+    "      contents: read",
+    "      id-token: write",
+    "    uses: ./.github/workflows/farm.yml",
+    "    with:",
+    "      vm_payload_version: ${{ inputs.version }}",
+];
+
+/// The step of `attest` that makes the provenance of the VM payload package.
+const VM_PAYLOAD_SUBJECT: &str =
+    "          subject-path: dist/js-vm-payload_${{ inputs.version }}_amd64.deb\n";
+
+/// The step that names the bundle of that provenance beside the package.
+const VM_PAYLOAD_COPY: &str =
+    "run: cp \"$BUNDLE\" \"dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json\"";
+
+/// What `attest` reads the bundle's path from.
+const VM_PAYLOAD_BUNDLE: &str =
+    "BUNDLE: ${{ steps.provenance-deb-vm-payload.outputs.bundle-path }}";
+
+/// The problems of the VM payload package's way into the release in artifacts.yml's text: the call
+/// `vm-payload` is not exactly [`VM_PAYLOAD_CALL`], `sums` does not wait for it with
+/// [`SUMS_NEEDS`] and [`SUMS_IF`], does not expect the package, or `attest` does not attest it
+/// and name its bundle.
+fn vm_payload_problems(text: &str) -> Vec<String> {
+    let all = jobs(text);
+    let mut problems = Vec::new();
+    let call: Vec<&str> = all
+        .iter()
+        .find(|(name, _)| name == "vm-payload")
+        .map(|(_, lines)| lines.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
+        .collect();
+    if call != VM_PAYLOAD_CALL {
+        problems.push(format!("vm-payload is {call:?}"));
+    }
+    let sums = job(&all, "sums");
+    if !sums.iter().any(|l| l == SUMS_NEEDS) {
+        problems.push("sums does not wait for vm-payload".to_owned());
+    }
+    if ifs(sums) != [SUMS_IF] {
+        problems.push("sums does not require vm-payload to succeed".to_owned());
+    }
+    if !expected_assets(sums).iter().any(|a| a == VM_PAYLOAD_DEB) {
+        problems.push("sums does not expect the VM payload package".to_owned());
+    }
+    let attest = job(&all, "attest").join("\n");
+    for (what, needle) in [
+        ("subject", VM_PAYLOAD_SUBJECT),
+        ("name of the bundle", VM_PAYLOAD_COPY),
+        ("path of the bundle", VM_PAYLOAD_BUNDLE),
+        (
+            "id of the attestation",
+            "      - id: provenance-deb-vm-payload\n",
+        ),
+    ] {
+        if attest.matches(needle).count() != 1 {
+            problems.push(format!("attest has not one {what}"));
+        }
+    }
+    problems
+}
+
+/// Asserts that artifacts.yml carries the VM payload package: the call `vm-payload` of farm.yml
+/// (exactly [`VM_PAYLOAD_CALL`]), `sums` waiting for it and expecting the package, and `attest`
+/// attesting it and naming its bundle; and that each change below is named. Catches a package the
+/// release builds but does not wait for, a call that grants a write or passes secrets (a called
+/// workflow gets none that it is not given, and farm.yml names none), a call of another workflow
+/// or with another version, a `sums` that runs without the package, and a package that is listed
+/// but never signed.
+#[test]
+fn the_release_builds_the_vm_payload_package_on_the_farm_and_signs_it() {
+    let text = artifacts_workflow();
+    assert_eq!(vm_payload_problems(&text), Vec::<String>::new());
+    for (name, from, to) in [
+        ("vm-payload", "      id-token: write\n", ""),
+        (
+            "vm-payload",
+            "      id-token: write\n",
+            "      id-token: write\n      contents: write\n",
+        ),
+        (
+            "vm-payload",
+            "    uses: ./.github/workflows/farm.yml\n",
+            "    uses: ./.github/workflows/macos-farm.yml\n",
+        ),
+        (
+            "vm-payload",
+            "    uses: ./.github/workflows/farm.yml\n",
+            "    uses: ./.github/workflows/farm.yml\n    secrets: inherit\n",
+        ),
+        (
+            "vm-payload",
+            "      vm_payload_version: ${{ inputs.version }}\n",
+            "      vm_payload_version: 0.0.0\n",
+        ),
+        (
+            "vm-payload",
+            "      vm_payload_version: ${{ inputs.version }}\n",
+            "      vm_payload_version: ${{ inputs.version }}\n      target: //:blackbox\n",
+        ),
+        (
+            "sums",
+            "    needs: [build, build-macos, macos-farm, vm-payload]\n",
+            "    needs: [build, build-macos, macos-farm]\n",
+        ),
+        ("sums", " && needs.vm-payload.result == 'success'", ""),
+        ("sums", " js-vm-payload_${VERSION}_amd64.deb\"", "\""),
+        (
+            "attest",
+            "      - id: provenance-deb-vm-payload\n",
+            "      - id: provenance-deb-other\n",
+        ),
+        (
+            "attest",
+            "          subject-path: dist/js-vm-payload_${{ inputs.version }}_amd64.deb\n",
+            "          subject-path: dist/js-agent_${{ inputs.version }}_amd64.deb\n",
+        ),
+        (
+            "attest",
+            "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json",
+            "dist/js-vm-payload_${VERSION}_amd64.deb.json",
+        ),
+    ] {
+        let altered = super::fast_lane::alter(&text, name, from, to);
+        assert_ne!(
+            vm_payload_problems(&altered),
+            Vec::<String>::new(),
+            "{name}: {from:?} -> {to:?} was not refused"
+        );
+    }
+}
+
+/// Asserts that the call `vm-payload` runs without a condition of its own and names no secret:
+/// the release's call of artifacts.yml is what a pull request's dry run and a branch never start
+/// (`artifacts_yml_is_started_only_by_the_release_s_call`), and the file's other jobs do not hold
+/// back the farm. Catches a condition that skips the build of the package (and so `sums`, which
+/// waits for its success).
+#[test]
+fn the_vm_payload_call_has_no_condition_and_passes_no_secrets() {
+    let text = artifacts_workflow();
+    let all = jobs(&text);
+    let call = job(&all, "vm-payload");
+    assert!(ifs(call).is_empty(), "{call:?}");
+    assert!(!call.iter().any(|l| l.contains("secrets")), "{call:?}");
+    assert!(
+        needs(call).is_empty(),
+        "the call waits for no other job: {call:?}"
+    );
+}
 
 /// Asserts that `attest` and `verify` each run only for a push to main and only after the job
 /// before them passed (one `if:`, [`ATTEST_IF`] and [`VERIFY_IF`]), in that order after `sums`,
@@ -86,7 +251,8 @@ const SUMS_IF: &str = "    if: ${{ !cancelled() && needs.build.result == 'succes
 /// signing job that a pull request would run, a signing job that GitHub skips because the Apple
 /// silicon build it does not use was skipped (no `bundles` artifact, so release.yml's `publish`
 /// fails), a signing job that runs after `sums` failed, a build that skips itself, and a `sums`
-/// that runs after a failed Linux leg or with neither Apple silicon build.
+/// that runs after a failed Linux leg, a failed build of the VM payload package or with neither
+/// Apple silicon build.
 #[test]
 fn attest_and_verify_run_only_for_a_push_to_main() {
     let text = artifacts_workflow();
@@ -104,11 +270,7 @@ fn attest_and_verify_run_only_for_a_push_to_main() {
     }
     assert!(ifs(job(&jobs, "build")).is_empty());
     assert_eq!(ifs(job(&jobs, "sums")), [SUMS_IF]);
-    assert!(
-        job(&jobs, "sums")
-            .iter()
-            .any(|l| l == "    needs: [build, build-macos, macos-farm]")
-    );
+    assert!(job(&jobs, "sums").iter().any(|l| l == SUMS_NEEDS));
 }
 
 /// Asserts that the Apple silicon archives come from exactly one of two jobs: `build-macos`
@@ -233,8 +395,8 @@ fn signing_jobs(workflows: &[(&str, String)]) -> Vec<String> {
     found
 }
 
-/// Asserts that artifacts.yml's `attest` is the one job of the two files that signs, with five
-/// provenance steps (the sums, the two .debs and the two images), and that no file names release.yml as a
+/// Asserts that artifacts.yml's `attest` is the one job of the two files that signs, with six
+/// provenance steps (the sums, the two .debs of js-agent, the VM payload .deb and the two images), and that no file names release.yml as a
 /// signer. And, on release.yml with an attestation step put back into `publish`, that the same
 /// check finds it. Catches a signing step left in or added to release.yml, whose attestations no
 /// farm host trusts.
@@ -251,7 +413,7 @@ fn only_artifacts_yml_signs() {
         artifacts
             .matches("uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2")
             .count(),
-        5
+        6
     );
     for (file, text) in &both {
         assert!(

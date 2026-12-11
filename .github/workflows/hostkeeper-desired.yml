@@ -38,12 +38,25 @@
 # beside the Linux ones, and a Linux host is never ordered it. The allow-list entry must admit mac-build
 # too.
 #
-# Three jobs:
+# The VM payload package (packaging/js-vm-payload/README.md) is a hostkeeper service of its own,
+# `js-vm-payload`: a platform's list holds one entry per installer, so the package cannot be a
+# second `apt` entry of js-agent's targets. It is set by a call of its own, to the same host group
+# with the same version, and only when the repository variable JS_VM_PAYLOAD_SETS_DESIRED is
+# `true` as well, exactly: unset, the service's version is never set and no host is ordered the
+# package, whatever the coordinator's host group lists. Turning it on is the operator's step, with
+# an allow-list entry on the coordinator that admits the service js-vm-payload as it admits
+# js-agent, and a host group that lists it.
+#
+# Four jobs:
 #  - check        holds no token that writes. `cargo xtask release desired` (crates/xtask,
 #                 src/release/desired.rs) is given the release (`--version`, from the input)
 #                 and refuses it unless
-#                 its SHA256SUMS lists the two .debs and the index of the suite `stable`, read
-#                 through the CDN as a host reads it, lists each at the digest SHA256SUMS gives.
+#                 its SHA256SUMS lists the two .debs of js-agent and the index of the suite
+#                 `stable`, read through the CDN as a host reads it, lists each at the digest
+#                 SHA256SUMS gives; when SHA256SUMS lists the VM payload .deb as well, the index
+#                 of `stable` must list it at its digest too, and it hands on `set-vm-payload=true`
+#                 and `vm-payload-targets`, the `linux-x86_64` entry of the package (a release
+#                 before the package has none: `set-vm-payload=false`).
 #                 It hands on the package version and the release's targets: one `apt` entry of
 #                 the host repository `komira-stable` per platform, with the manifest of
 #                 js-agent's update hook (hostkeeper's native entries carry the manifest in the
@@ -69,6 +82,11 @@
 #                 is the same reusable workflow at the same pin, for the host group mac-build with
 #                 the same version and targets (a version set again with other targets is refused
 #                 by the coordinator, so the Macs are given the targets the Linux nodes were).
+#  - set-desired-vm-payload  needs check, runs only when JS_VM_PAYLOAD_SETS_DESIRED is `true` and
+#                 `check` said `set-vm-payload=true`, and is the same reusable workflow at the
+#                 same pin, for the service js-vm-payload and the host group all-in-one, with the
+#                 same version and the targets `vm-payload-targets`. It does not need
+#                 `set-desired`: the two services are set independently.
 #
 # One run at a time, never cancelled while it runs: every run shares the group
 # `hostkeeper-desired`, where GitHub keeps one waiting run and a newer one replaces it; the newer
@@ -105,8 +123,10 @@ jobs:
     outputs:
       set: ${{ steps.desired.outputs.set }}
       set-mac: ${{ steps.desired.outputs.set-mac }}
+      set-vm-payload: ${{ steps.desired.outputs.set-vm-payload }}
       package-version: ${{ steps.desired.outputs.package-version }}
       targets: ${{ steps.desired.outputs.targets }}
+      vm-payload-targets: ${{ steps.desired.outputs.vm-payload-targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,6 +179,30 @@ jobs:
       host_group: mac-build
       version: ${{ needs.check.outputs.package-version }}
       targets: ${{ needs.check.outputs.targets }}
+      hostkeeper_version: 0.1.317
+      hostkeeper_commit: 30141591c292d8881ce5bc16c9d0b3ba7fcfdca1
+      coordinator_url: ${{ vars.HOSTKEEPER_COORDINATOR_URL }}
+      coordinator_ca: ${{ vars.HOSTKEEPER_COORDINATOR_CA }}
+      audience: jobscheduler-hostkeeper-desired
+      wait: false
+      join_tailnet: ${{ vars.HOSTKEEPER_TAILNET_CLIENT_ID != '' }}
+      tailnet_client_id: ${{ vars.HOSTKEEPER_TAILNET_CLIENT_ID }}
+      tailnet_audience: ${{ vars.HOSTKEEPER_TAILNET_AUDIENCE }}
+      tailnet_coordinator: ${{ vars.HOSTKEEPER_TAILNET_COORDINATOR }}
+      tailnet_tag: ${{ vars.HOSTKEEPER_TAILNET_TAG }}
+
+  set-desired-vm-payload:
+    needs: [check]
+    if: ${{ github.ref == 'refs/heads/main' && vars.JS_AGENT_SETS_DESIRED == 'true' && vars.JS_VM_PAYLOAD_SETS_DESIRED == 'true' && needs.check.outputs.set == 'true' && needs.check.outputs.set-vm-payload == 'true' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: komira-ai/hostkeeper/.github/workflows/set-desired.yml@30141591c292d8881ce5bc16c9d0b3ba7fcfdca1 # v0.1.317
+    with:
+      service: js-vm-payload
+      host_group: all-in-one
+      version: ${{ needs.check.outputs.package-version }}
+      targets: ${{ needs.check.outputs.vm-payload-targets }}
       hostkeeper_version: 0.1.317
       hostkeeper_commit: 30141591c292d8881ce5bc16c9d0b3ba7fcfdca1
       coordinator_url: ${{ vars.HOSTKEEPER_COORDINATOR_URL }}

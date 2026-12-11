@@ -117,6 +117,56 @@ fn the_stanza_of_a_package_names_its_pool_file_its_size_and_the_sha256_of_its_by
     assert!(s.text.ends_with('\n'));
 }
 
+#[test]
+fn the_vm_payload_package_is_accepted_and_listed_in_amd64_alone() {
+    // Catches: the VM payload refused as a package, or listed in the Packages of an architecture
+    // it is not built for.
+    let bytes = deb::build_of(
+        "js-vm-payload",
+        "1.2.3",
+        "amd64",
+        &deb::payload_files(b"monitor", b"notice"),
+    );
+    let payload = stanza_of(&bytes).expect("stanza");
+    assert_eq!(
+        (
+            payload.package.as_str(),
+            payload.version,
+            payload.architecture.as_str()
+        ),
+        ("js-vm-payload", (1, 2, 3), "amd64")
+    );
+    let fields = control::parse(&payload.text).expect("parse");
+    assert_eq!(
+        control::get(&fields, "Filename"),
+        Some("pool/jobscheduler/js-vm-payload_1.2.3_amd64.deb")
+    );
+    let agent = stanza_of(&deb_of("1.2.3", "arm64")).expect("agent");
+    let info = ReleaseInfo {
+        origin: Some("komira".to_owned()),
+        label: Some("komira".to_owned()),
+        description: Some("komira packages".to_owned()),
+        date: 1_790_000_000,
+    };
+    let files = tree(
+        Suite::Stable,
+        &info,
+        &[payload, agent],
+        &strings(&["amd64", "arm64"]),
+    )
+    .expect("tree");
+    let text_of = |path: &str| {
+        let file = files.iter().find(|f| f.path == path).expect("file");
+        String::from_utf8(file.data.clone()).expect("utf8")
+    };
+    let amd64 = text_of("dists/stable/main/binary-amd64/Packages");
+    let arm64 = text_of("dists/stable/main/binary-arm64/Packages");
+    assert!(amd64.contains("Package: js-vm-payload\n"), "{amd64}");
+    assert!(!amd64.contains("Package: js-agent\n"), "{amd64}");
+    assert!(arm64.contains("Package: js-agent\n"), "{arm64}");
+    assert!(!arm64.contains("js-vm-payload"), "{arm64}");
+}
+
 /// A package whose control file is `control`.
 fn deb_with_control(control: &str) -> Vec<u8> {
     let tar = {

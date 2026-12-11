@@ -72,7 +72,7 @@ fn steps(lines: &[String]) -> usize {
 }
 
 /// The text with the first `from` at or after the start of job `name` replaced by `to`.
-fn alter(text: &str, name: &str, from: &str, to: &str) -> String {
+pub(super) fn alter(text: &str, name: &str, from: &str, to: &str) -> String {
     let start = text
         .find(&format!("\n  {name}:\n"))
         .unwrap_or_else(|| panic!("no job {name}"));

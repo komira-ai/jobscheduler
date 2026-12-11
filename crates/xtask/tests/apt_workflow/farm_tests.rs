@@ -33,7 +33,7 @@ fn with(from: &str, to: &str) -> String {
 }
 
 /// The problems of the committed farm.yml with `from` replaced by `to`.
-fn problems_with(from: &str, to: &str) -> Vec<String> {
+pub(super) fn problems_with(from: &str, to: &str) -> Vec<String> {
     problems_of(&with(from, to))
 }
 
@@ -275,8 +275,8 @@ fn the_patch_is_uploaded_once_after_a_failed_build_under_its_name() {
     );
     assert_eq!(
         problems_with(
-            "uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-            "uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+            "        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: buildrules-sync\n",
+            "        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n        with:\n          name: buildrules-sync\n"
         ),
         std::slice::from_ref(&none)
     );
@@ -330,10 +330,12 @@ fn the_patch_is_uploaded_once_after_a_failed_build_under_its_name() {
 fn the_triggers_are_every_pull_request_and_a_push_to_main() {
     // Catches: a filtered pull request, a push of another branch or of more branches, a push by
     // tags, another trigger beside them, `branches` as a scalar, and the list form of `on`; and a
-    // call without its inputs, or with an input renamed, missing, optional, of another type,
-    // defaulted, out of order, or beside another.
-    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci.\n        type: string\n        required: true\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: true\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: true\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: true\n";
-    let size = "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: true\n";
+    // call without its inputs, or with an input renamed, missing, required (the VM payload
+    // version too, which every other caller leaves out), of another type, with another default or
+    // none, out of order, or beside another.
+    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci; empty when vm_payload_version is given.\n        type: string\n        required: false\n        default: ''\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: false\n        default: ''\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n      vm_payload_version:\n        description: The release version X.Y.Z the last step builds the VM payload package as, in place of building //:ci; the package is uploaded as the artifact dist-js-vm-payload.\n        type: string\n        required: false\n        default: ''\n";
+    let size = "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n";
+    let version = "      vm_payload_version:\n        description: The release version X.Y.Z the last step builds the VM payload package as, in place of building //:ci; the package is uploaded as the artifact dist-js-vm-payload.\n        type: string\n        required: false\n        default: ''\n";
     let on = format!("on:\n  pull_request:\n  push:\n    branches: [main]\n{call}");
     for other in [
         format!(
@@ -353,21 +355,20 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
         on.replace("      target:\n", "      targets:\n"),
         on.replace("      js_agent_sha256:\n", "      js_agent_digest:\n"),
         on.replace(size, ""),
-        on.replacen("        required: true\n", "        required: false\n", 1),
+        on.replace(version, ""),
+        on.replace("      vm_payload_version:\n", "      vm_version:\n"),
+        on.replacen("        required: false\n", "        required: true\n", 1),
         on.replace(
-            size,
-            "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n",
+            version,
+            &version.replace("required: false", "required: true"),
         ),
+        on.replace(size, &size.replace("required: false", "required: true")),
         on.replacen("        type: string\n", "        type: boolean\n", 1),
-        on.replace(
-            size,
-            "      js_agent_size:\n        description: The size of that package in bytes.\n        type: number\n        required: true\n",
-        ),
-        on.replacen(
-            "        required: true\n",
-            "        required: true\n        default: //:ci\n",
-            1,
-        ),
+        on.replace(size, &size.replace("type: string", "type: number")),
+        on.replacen("        default: ''\n", "        default: //:ci\n", 1),
+        on.replacen("        default: ''\n", "", 1),
+        on.replace(version, &version.replace("default: ''", "default: 0.0.0")),
+        on.replace(version, &version.replace("        default: ''\n", "")),
         on.replace(size, "").replace(
             "      js_agent_url:\n",
             &format!("{size}      js_agent_url:\n"),
@@ -442,6 +443,11 @@ fn no_other_workflow_holds_the_token_on_a_pull_request_but_under_a_push() {
         [
             on_a_pull_request("release.yml", "artifacts"),
             below_a_call("release.yml", "artifacts -> artifacts.yml/macos-farm"),
+            below_a_call("release.yml", "artifacts -> artifacts.yml/vm-payload"),
+            below_a_call(
+                "release.yml",
+                "artifacts -> artifacts.yml/vm-payload -> farm.yml/build"
+            ),
         ]
     );
     let packaged = "  beta-macos-pkg:\n    needs: [plan, artifacts]\n    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' }}\n";
@@ -754,6 +760,17 @@ fn artifacts_yml_lets_only_attest_and_the_calls_of_other_files_hold_the_token() 
             "\npermissions:\n  id-token: write\n"
         )),
         ["artifacts.yml: holds `id-token: write` at its top level, for every job"]
+    );
+    // The call of farm.yml that builds the VM payload package holds it as a call; the same job with
+    // the call replaced by a runner of its own is refused.
+    assert_eq!(
+        token_problems(&changed_job(
+            "artifacts.yml",
+            "vm-payload",
+            "    uses: ./.github/workflows/farm.yml\n",
+            "    runs-on: ubuntu-24.04\n"
+        )),
+        [refused("vm-payload")]
     );
     // Another call, of this repository or another, may hold it; a call of the file itself may not.
     let other = |uses: &str| {

@@ -1,6 +1,6 @@
 //! The rules for the apt jobs of `release.yml` (`testing-apt-read`, `testing-apt-index` and
 //! `testing-apt-write`, then the same three for `stable`, each in up to three attempts), which put
-//! the release's two Debian packages in the apt repository the organisation's products share.
+//! the release's Debian packages in the apt repository the organisation's products share.
 //! [`apt_problems`] reads the parsed workflow and names every way the jobs differ from what is
 //! written here.
 //!
@@ -23,15 +23,17 @@
 //!   `NAME=${VAR:+set}` and each earlier job's answer as `--require`, and every step after the
 //!   gate runs only when the gate said `enabled=true`.
 //! - The jobs that use `dist` (every index job and the testing write job) check it first:
-//!   `sha256sum --check --strict SHA256SUMS`, then the `.deb` of each architecture against its
-//!   bundle (a step each) with the signer of artifacts.yml, main and the commit; all come after
-//!   the two downloads and before the verb. The index job passes the key and the passphrase to
+//!   `sha256sum --check --strict SHA256SUMS`, then the js-agent `.deb` of each architecture and
+//!   the VM payload `.deb` (`js-vm-payload`, amd64) against its bundle (a step each, in that
+//!   order, see [`super::apt_dist`]) with the signer of artifacts.yml, main and the commit; all
+//!   come after the two downloads and before the verb. The index job passes the key and the passphrase to
 //!   `apt sign` as `--key-env` and `--passphrase-env`.
 //! - The last attempt's write is the one that passes `--last` (it fails on a lost race instead of
 //!   asking for a fourth attempt).
 //! - The verbs of the apt channel are run by the jobs of their kind alone, and the promotion
 //!   (`stable`) waits for `check-apt` and runs only when it succeeded.
 
+use super::apt_dist::dist_problems;
 use super::pkg_upload::{DESCRIPTOR_VERB, PKG_JOB, VERB as PKG_VERB};
 use super::support::{at, entries, entry, job, mentions, names, permissions, steps, text};
 use super::yaml::Node;
@@ -348,7 +350,7 @@ const TOKEN_HOLDERS: [&str; 6] = [
 /// The verb each kind of job runs, and no other kind: the index job of the suite `testing` merges
 /// the release's packages (`apt index`), the one of `stable` promotes the entries testing lists
 /// (`apt promote`).
-fn verb(kind: Kind, suite: &str) -> &'static str {
+pub fn verb(kind: Kind, suite: &str) -> &'static str {
     match (kind, suite) {
         (Kind::Read, _) => "tool/xtask channels apt read ",
         (Kind::Index, "stable") => "tool/xtask channels apt promote ",
@@ -367,7 +369,7 @@ const VERBS: [(&str, Kind, &str); 4] = [
 ];
 
 /// The signing verb as the index jobs run it.
-const SIGN: &str = "tool/xtask channels apt sign ";
+pub const SIGN: &str = "tool/xtask channels apt sign ";
 
 /// The signing verb as any job may name it.
 const SIGN_ANY: &str = "xtask channels apt sign ";
@@ -738,116 +740,6 @@ pub fn gate_problems(want: &Job, gate: &Node) -> Vec<String> {
     }
     if run.contains("secrets.") || run.contains("vars.") {
         problems.push(format!("{name}: the gate's command line holds a value"));
-    }
-    problems
-}
-
-/// The index of the first of `after` that satisfies `wanted`.
-fn first(after: &[Node], wanted: impl Fn(&Node) -> bool) -> Option<usize> {
-    after.iter().position(wanted)
-}
-
-/// The command that verifies the `.deb` of `arch` from its bundle, up to the flags: a command of its
-/// own for each architecture.
-fn verify_start(arch: &str) -> String {
-    format!(
-        "gh attestation verify \"dist/js-agent_${{VERSION}}_{arch}.deb\" --bundle \"dist/js-agent_${{VERSION}}_{arch}.deb.sigstore.json\" "
-    )
-}
-
-/// The flags every `gh attestation verify` of a `.deb` is given: the signer, ref and commit
-/// artifacts.yml signed it at, from a hosted runner.
-const VERIFY_FLAGS: [&str; 5] = [
-    "--repo \"$REPO\" ",
-    "--signer-workflow \"$REPO/.github/workflows/artifacts.yml\" ",
-    "--source-ref refs/heads/main ",
-    "--source-digest \"$COMMIT\" ",
-    "--deny-self-hosted-runners",
-];
-
-/// The jobs that use `dist` hold it to the checks before the verb: the assets and the bundles are
-/// downloaded into `dist`, then `sha256sum --check --strict SHA256SUMS` runs there, then the `.deb`
-/// of each architecture is verified from its bundle (a step each), and only then the verb runs.
-fn dist_problems(want: &Job, after: &[Node]) -> Vec<String> {
-    let name = want.name;
-    let mut problems = Vec::new();
-    for artifact in ["release-assets", "bundles"] {
-        let downloaded = first(after, |s| {
-            text(s, "uses").starts_with("actions/download-artifact@")
-                && at(s, &["with", "name"]) == Some(artifact)
-                && at(s, &["with", "path"]) == Some("dist")
-        });
-        if downloaded.is_none() {
-            problems.push(format!(
-                "{name}: the artifact {artifact} is not downloaded into dist"
-            ));
-        }
-    }
-    let sums = first(after, |s| {
-        text(s, "run") == "sha256sum --check --strict SHA256SUMS"
-            && at(s, &["working-directory"]) == Some("dist")
-    });
-    let verifies: Vec<usize> = after
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| text(s, "run").contains("gh attestation verify "))
-        .map(|(i, _)| i)
-        .collect();
-    let use_of = first(after, |s| {
-        let run = text(s, "run");
-        run.contains(verb(want.kind, want.suite)) || run.contains(SIGN)
-    });
-    for arch in ["amd64", "arm64"] {
-        let start = verify_start(arch);
-        let Some(at_step) = verifies
-            .iter()
-            .copied()
-            .find(|&i| text(&after[i], "run").starts_with(&start))
-        else {
-            problems.push(format!(
-                "{name}: no step verifies the {arch} .deb from its bundle with `{}...`",
-                start.trim_end()
-            ));
-            continue;
-        };
-        let run = text(&after[at_step], "run");
-        for flag in VERIFY_FLAGS {
-            if !run.contains(flag) {
-                problems.push(format!(
-                    "{name}: the verification of the {arch} .deb lacks {flag}"
-                ));
-            }
-        }
-        for (var, want) in [
-            ("GH_TOKEN", "${{ github.token }}"),
-            ("REPO", "${{ github.repository }}"),
-        ] {
-            if at(&after[at_step], &["env", var]) != Some(want) {
-                problems.push(format!(
-                    "{name}: the verification of the {arch} .deb does not read {var} from {want}"
-                ));
-            }
-        }
-    }
-    match (sums, verifies.first(), verifies.last()) {
-        (Some(sums), Some(&first_verify), Some(&last_verify)) => {
-            if sums > first_verify {
-                problems.push(format!(
-                    "{name}: the .debs are verified before the files are checked against SHA256SUMS"
-                ));
-            }
-            if use_of.is_some_and(|u| u < last_verify) {
-                problems.push(format!(
-                    "{name}: the verb runs before the .debs are verified from their bundles"
-                ));
-            }
-        }
-        (None, _, _) => problems.push(format!(
-            "{name}: no step checks dist with `sha256sum --check --strict SHA256SUMS`"
-        )),
-        (_, _, _) => problems.push(format!(
-            "{name}: no step verifies each .deb from its bundle with gh attestation verify"
-        )),
     }
     problems
 }

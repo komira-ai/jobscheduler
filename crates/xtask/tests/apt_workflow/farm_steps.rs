@@ -16,9 +16,11 @@
 //! - in this order, after farm-connect: the worker check ([`WORKERS_RUN`]), the build of the
 //!   `buildrules` command line ([`TOOL_ARGS`]), the table's check with it ([`TABLE_RUN`]) and the
 //!   build of `//:ci`, or the test of the caller's target on the caller's js-agent package when
-//!   release.yml calls the file ([`CI_ARGS`]), each buck2-farm step with a `with:` of exactly
-//!   [`farm_inputs`]; exactly two buck2-farm steps; then the stop of buck2's daemon
-//!   ([`KILL_RUN`]) under `if: ${{ always() }}`.
+//!   release.yml calls the file, or the build of the VM payload package as the release's version
+//!   when artifacts.yml calls it ([`CI_ARGS`]), each buck2-farm step with a `with:` of exactly
+//!   [`farm_inputs`]; exactly two buck2-farm steps; then the upload of the VM payload package
+//!   (`super::farm`'s rules hold its shape; here only its place, after the build, when there is
+//!   one); then the stop of buck2's daemon ([`KILL_RUN`]) under `if: ${{ always() }}`.
 //!
 //! [`run_problems`] holds every workflow of the repository to the action: no `run:` runs buck2
 //! (a command whose program is `buck2` or `buck`, by any path) but [`KILL_RUN`] in `farm.yml`,
@@ -52,12 +54,15 @@ pub const TOOL_ARGS: &str =
 /// The check of the generated build table with that command line.
 pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/buck2\" --buildrules \"$RUNNER_TEMP/bin/buildrules\" --patch \"$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch\" --summary \"$GITHUB_STEP_SUMMARY\" --repo \"$GITHUB_REPOSITORY\" --run-id \"$GITHUB_RUN_ID\"";
 /// The `args` of the lane's last buck2 command: `build //:ci //:mojo //images/vm-guest:test
-/// //packaging/js-vm-payload:test` (the guest image's test, which builds the image, and the VM
-/// payload package's, which builds the package); or, when release.yml's `blackbox`
-/// calls the file (the gate before the fleet), `test` of the target it names, with the js-agent
-/// package it names in place of the one each black-box test pins. A build of a test target runs
-/// no test, and the three `-c` values go together (buildrules refuses some of them alone).
-pub const CI_ARGS: &str = "${{ inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //images/vm-guest:test //packaging/js-vm-payload:test' }}";
+/// //packaging/js-vm-payload:release` (the guest image's test, which builds the image, and the VM
+/// payload package with its test); or, when artifacts.yml's `vm-payload` calls the file with the
+/// release's version, `build //packaging/js-vm-payload:release` as that version, the package
+/// copied by `--out` to the runner's temporary directory, where the upload step takes it; or, when
+/// release.yml's `blackbox` calls the file (the gate before the fleet), `test` of the target it
+/// names, with the js-agent package it names in place of the one each black-box test pins. A build
+/// of a test target runs no test, and the three `-c` values go together (buildrules refuses some
+/// of them alone).
+pub const CI_ARGS: &str = "${{ inputs.vm_payload_version && format('build //packaging/js-vm-payload:release -c js_vm_payload.version={0} --out {1}/js-vm-payload_{0}_amd64.deb', inputs.vm_payload_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //images/vm-guest:test //packaging/js-vm-payload:release' }}";
 /// The stop of buck2's daemon, the one `run:` of the repository that runs buck2.
 pub const KILL_RUN: &str = "\"$RUNNER_TEMP/bin/buck2\" kill";
 /// The exact `if:` of [`KILL_RUN`]'s step.
@@ -155,6 +160,12 @@ pub fn step_problems(job: &Node) -> Vec<String> {
         ("the build of the buildrules command line", Some(tool), true),
         ("the table's check", run_at(all, TABLE_RUN), true),
         ("the build of //:ci", Some(ci), true),
+        (
+            "the upload of the VM payload package",
+            all.iter()
+                .position(|s| super::farm::uploads(s, super::farm::VM_ARTIFACT)),
+            false,
+        ),
         ("the stop of buck2's daemon", run_at(all, KILL_RUN), true),
     ];
     for (what, at, required) in &order {

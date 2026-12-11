@@ -1,9 +1,10 @@
 # The VM payload package (README.md; docs/design/vm-leases-linux.md, sections 1.4, 2.2 and 2.7):
 # `:deb` is `js-vm-payload_<version>_amd64.deb`, built on the build farm from js-vmm, Firecracker's
-# release and the guest image, and `:test` is its test, which the build of the target runs.
+# release and the guest image, `:test` is its test, which the build of the target runs, and
+# `:release` is the package built with its test, the target farm.yml builds and a release publishes.
 
 load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
-load("//images/vm-guest:defs.bzl", "release_bin", "vm_payload", "vm_payload_test")
+load("//images/vm-guest:defs.bzl", "release_bin", "vm_payload", "vm_payload_release", "vm_payload_test")
 
 # Firecracker v1.18.0, the release the probe booted (docs/design/vm-leases-linux.md, section 4):
 # its x86_64 archive, by the SHA-256 the release publishes beside it
@@ -29,5 +30,14 @@ vm_payload(
 vm_payload_test(
     name = "test",
     deb = ":deb",
+    visibility = ["PUBLIC"],
+)
+
+# What artifacts.yml's `vm-payload` builds, through farm.yml, with the release's version:
+# `buck2 build //packaging/js-vm-payload:release -c js_vm_payload.version=<X.Y.Z> --out <file>`.
+vm_payload_release(
+    name = "release",
+    deb = ":deb",
+    test = ":test",
     visibility = ["PUBLIC"],
 )
