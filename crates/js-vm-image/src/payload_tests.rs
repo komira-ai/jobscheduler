@@ -392,8 +392,9 @@ fn a_wrong_input_is_refused_naming_it() {
 }
 
 /// Asserts that an `ar` member whose content ends before its length is refused, naming both,
-/// rather than written short, that a member of odd length is padded to an even one, and that a
-/// data path too long for a tar name is refused rather than cut. Catches a
+/// rather than written short, that a sink that takes nothing fails the member, that a member of
+/// odd length is padded to an even one, and that a data path too long for a tar name is refused
+/// rather than cut. Catches a
 /// package whose header promises more than it holds, and one whose next member starts a byte
 /// early.
 #[test]
@@ -402,11 +403,14 @@ fn a_short_member_is_refused() {
     let err = member(&mut sink, "data.tar.gz", 5, &mut &b"abc"[..]).unwrap_err();
     assert_eq!(err.to_string(), "data.tar.gz: 3 bytes of 5");
     let long = format!("./{}", "a".repeat(98));
-    let err = tar_gz_to(Vec::new(), &[(long.clone(), 0o644, None)]).unwrap_err();
+    let err = tar_header(&long, 0o644).unwrap_err();
     assert_eq!(
         err.to_string(),
         format!("{long}: a tar name holds fewer than 100 bytes")
     );
+    let mut full: &mut [u8] = &mut [];
+    let err = member(&mut full, "odd", 3, &mut &b"abc"[..]).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::WriteZero);
     let mut sink = Vec::new();
     member(&mut sink, "odd", 3, &mut &b"abc"[..]).unwrap();
     assert_eq!(

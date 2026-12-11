@@ -369,8 +369,8 @@ fn an_entry_not_owned_by_root_or_not_a_file_is_refused() {
 
 /// Asserts that a file that is not a package is refused, naming why: no file, too short for an
 /// `ar` archive, not an `ar` archive, a truncated or wrong member header, members out of order or
-/// missing, a `debian-binary` of another version, and a control or data archive that is not
-/// gzip. Catches a check that passes, or panics on, what dpkg would not install.
+/// missing, a `debian-binary` of another version, a control archive over its size limit, and a
+/// control or data archive that is not gzip. Catches a check that passes, or panics on, what dpkg would not install.
 #[test]
 fn a_file_that_is_not_a_package_is_refused() {
     let base = Base::new("payload-check-format");
@@ -404,6 +404,24 @@ fn a_file_that_is_not_a_package_is_refused() {
         read(&ar_of(&[("control.tar.gz", &control)])),
         "its members are [\"control.tar.gz\"], not debian-binary, control.tar.gz (of at most \
          1048576 bytes) and data.tar.gz"
+    );
+    let mut big = ar_of(&[("debian-binary", b"2.0\n")]);
+    big.extend_from_slice(
+        format!(
+            "{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            "control.tar.gz",
+            0,
+            0,
+            0,
+            100_644,
+            (1 << 20) + 1
+        )
+        .as_bytes(),
+    );
+    assert_eq!(
+        read(&big),
+        "its members are [\"debian-binary\", \"control.tar.gz\"], not debian-binary, \
+         control.tar.gz (of at most 1048576 bytes) and data.tar.gz"
     );
     assert_eq!(
         read(&ar_of(&[("debian-binary", b"3.0\n")])),

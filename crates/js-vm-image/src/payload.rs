@@ -479,24 +479,7 @@ fn tar_gz_to<W: Write>(sink: W, entries: &[Entry]) -> stdio::Result<W> {
         .write(sink, Compression::default());
     let mut tar = tar::Builder::new(gzip);
     for (path, mode, content) in entries {
-        let mut header = tar::Header::new_ustar();
-        // The name is written as it is, with its `./`, which `set_path` would drop. Every path
-        // of the package is below the 100 bytes of the field (a test holds it to that); a longer
-        // one is refused rather than cut.
-        let name = &mut header.as_old_mut().name;
-        if path.len() >= name.len() {
-            return Err(stdio::Error::new(
-                stdio::ErrorKind::InvalidInput,
-                format!("{path}: a tar name holds fewer than {} bytes", name.len()),
-            ));
-        }
-        name[..path.len()].copy_from_slice(path.as_bytes());
-        header.set_mode(*mode);
-        header.set_uid(0);
-        header.set_gid(0);
-        header.set_username("root")?;
-        header.set_groupname("root")?;
-        header.set_mtime(u64::from(MTIME));
+        let mut header = tar_header(path, *mode)?;
         match content {
             None => {
                 header.set_entry_type(tar::EntryType::Directory);
@@ -520,6 +503,29 @@ fn tar_gz_to<W: Write>(sink: W, entries: &[Entry]) -> stdio::Result<W> {
         }
     }
     tar.into_inner()?.finish()
+}
+
+/// The ustar header of the entry `path` with `mode`, owned by root and dated [`MTIME`], before
+/// its type and size. The name is written as it is, with its `./`, which `set_path` would drop.
+/// Every path of the package is below the 100 bytes of the field (a test holds it to that); a
+/// longer one is refused rather than cut.
+fn tar_header(path: &str, mode: u32) -> stdio::Result<tar::Header> {
+    let mut header = tar::Header::new_ustar();
+    let name = &mut header.as_old_mut().name;
+    if path.len() >= name.len() {
+        return Err(stdio::Error::new(
+            stdio::ErrorKind::InvalidInput,
+            format!("{path}: a tar name holds fewer than {} bytes", name.len()),
+        ));
+    }
+    name[..path.len()].copy_from_slice(path.as_bytes());
+    header.set_mode(mode);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_username("root")?;
+    header.set_groupname("root")?;
+    header.set_mtime(u64::from(MTIME));
+    Ok(header)
 }
 
 /// Writes the `ar` member `name` of `len` bytes read from `content` to `sink`, padded to an even

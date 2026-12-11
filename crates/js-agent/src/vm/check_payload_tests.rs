@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -65,9 +64,11 @@ fn package(dir: &TestDir) -> (PathBuf, BTreeMap<PathBuf, Vec<u8>>) {
     payload::build(&inputs, &deb).unwrap();
     let mut files = BTreeMap::new();
     read_package(&deb, &mut |item, reader| {
-        let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).unwrap();
-        files.insert(PathBuf::from(&item.path), bytes);
+        if !item.directory {
+            let mut bytes = Vec::new();
+            reader.read_to_end(&mut bytes).unwrap();
+            files.insert(PathBuf::from(&item.path), bytes);
+        }
         Ok(())
     })
     .unwrap();
