@@ -54,6 +54,7 @@ impl Rig {
         VmSize {
             cpus: 4,
             memory_mib: 8192,
+            disk_bytes: None,
         }
     }
 
@@ -889,6 +890,9 @@ fn shell(script: &str) -> ExecRequest {
         outputs: Vec::new(),
     }
 }
+
+#[path = "lease_linux_budget_tests.rs"]
+mod budget;
 
 #[path = "lease_linux_guest_tests.rs"]
 mod guest;

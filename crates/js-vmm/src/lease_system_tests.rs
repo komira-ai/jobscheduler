@@ -1,6 +1,5 @@
-//! Tests of [`SystemDriver`] over a scripted host: the helper is a script of events, the
-//! guest is a thread on the other end of `exec.sock` (the real guest agent, or a scripted
-//! one for the paths a real agent does not take).
+//! Tests of [`SystemDriver`] over a scripted host: the helper is a script of events, the guest
+//! a thread at the other end of `exec.sock` (the real guest agent, or a scripted one).
 
 use std::{collections::VecDeque, fmt::Debug, sync::mpsc, thread::JoinHandle};
 
@@ -241,6 +240,7 @@ impl Rig {
         VmSize {
             cpus: 4,
             memory_mib: 8192,
+            disk_bytes: None,
         }
     }
 

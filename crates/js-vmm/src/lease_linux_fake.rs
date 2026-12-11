@@ -11,7 +11,7 @@ use js_guest::wire::TOKEN_LEN;
 
 use crate::fake::FakeClock;
 use crate::lease_linux_disks::PID_FILE;
-use crate::lease_linux_host::{VmHost, VmUser};
+use crate::lease_linux_host::{FreeSpace, VmHost, VmUser};
 use crate::lease_system::lock;
 use crate::system::Clock;
 
@@ -90,7 +90,18 @@ pub struct Script {
     /// What a `mkfs_ext4` of an image whose path ends with the text does first, before it
     /// looks at the directory: what a job could do while the real tool walks it.
     pub before_mkfs: Option<(&'static str, MkfsHook)>,
+    /// What `free_space` says the store has free.
+    pub free: FreeSpace,
+    /// Whether `free_space` fails.
+    pub free_space_fails: bool,
 }
+
+/// What the fake's store has free unless a test says otherwise: far more than any test's
+/// tree.
+pub const PLENTY: FreeSpace = FreeSpace {
+    bytes: 1 << 40,
+    inodes: 1 << 30,
+};
 
 /// The fake host.
 pub struct FakeHost {
@@ -128,6 +139,8 @@ impl FakeHost {
                 chown_fails: None,
                 fs_ids_fail: None,
                 before_mkfs: None,
+                free: PLENTY,
+                free_space_fails: false,
             }),
             clock: Arc::new(FakeClock::default()),
             filled: Mutex::new(Vec::new()),
@@ -258,6 +271,14 @@ impl VmHost for FakeHost {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "denied"));
         }
         Ok(())
+    }
+
+    fn free_space(&self, _dir: &Path) -> io::Result<FreeSpace> {
+        let script = lock(&self.script);
+        match script.free_space_fails {
+            true => Err(io::Error::new(io::ErrorKind::NotFound, "no store")),
+            false => Ok(script.free),
+        }
     }
 
     fn remove_tree(&self, path: &Path) -> io::Result<()> {

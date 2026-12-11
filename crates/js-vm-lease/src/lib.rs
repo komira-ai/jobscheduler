@@ -90,13 +90,19 @@ impl fmt::Display for VmName {
     }
 }
 
-/// What a VM boots with: whole CPUs and MiB of memory, fixed for its life.
+/// What a VM boots with: whole CPUs and MiB of memory, fixed for its life, and the disk its
+/// run books.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VmSize {
     /// Virtual CPUs.
     pub cpus: u32,
     /// Memory, in MiB.
     pub memory_mib: u64,
+    /// The bytes of disk the run books, when it books any: the private copies the Linux
+    /// helper makes of the run's `READ_ONLY` mounts are charged against them. Absent on the
+    /// line when the run books none, and a line without it is a run that books none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
 }
 
 /// The one command a VM runs.
