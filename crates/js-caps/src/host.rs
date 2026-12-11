@@ -27,6 +27,7 @@
 //! | [`XCODE`] | the builds of the Xcodes installed in `/Applications` that answered the agent's survey, ascending, comma-separated | the agent runs on macOS and at least one Xcode is ready |
 //! | [`UNIX_SOCKETS`] | [`FLAG_SET`] | the agent runs native jobs on a Mac and its `--native-network` ceiling is loopback or above, so it can give a job Unix sockets below the run's own directory |
 //! | [`LOCAL_MOUNTS`] | [`FLAG_SET`] | the agent runs native jobs on a Mac, which can allow a job to mount a file system below its own run directory and unmounts it when the run ends |
+//! | [`OPEN_FILES_BUDGET`], [`OPEN_FILES_PER_JOB`], [`OPEN_FILES_DEFAULT`] | whole numbers of open files ([`crate::HostOpenFiles`]) | the agent runs native jobs on a Mac: half of `kern.maxfiles`, the most one job may be charged, and a slot's share |
 //! | `mount-provider.<name>` ([`mount_provider_key`]) | [`FLAG_SET`] | the agent reports layered rootfs or VM mounts and was given the node-local provider `<name>` (`--mount-provider`) |
 //!
 //! A job request may require [`EXEC`] (the same mode), [`DISK_GIB`] (at least that
@@ -44,6 +45,8 @@
 use std::collections::BTreeMap;
 
 use js_types::ExecMode;
+
+use crate::open_files::{OPEN_FILES_BUDGET, OPEN_FILES_DEFAULT, OPEN_FILES_PER_JOB};
 
 /// The capability key of the program the agent runs jobs with.
 pub const RUNTIME: &str = "runtime";
@@ -226,6 +229,9 @@ pub const DETECTED_KEYS: &[&str] = &[
     OS_VERSION,
     XCODE,
     FULL_DISK_ACCESS,
+    OPEN_FILES_BUDGET,
+    OPEN_FILES_DEFAULT,
+    OPEN_FILES_PER_JOB,
 ];
 
 /// How a report fails a [`HostContract`]. Each names the capability at fault.

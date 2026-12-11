@@ -13,6 +13,14 @@
 //! ([`Room::fits_without_memory`]), the memory a host can book ([`Room::memory_capacity`]) and
 //! whether its flat bookings refuse a job ([`Room::booked_memory_refusal`]).
 //!
+//! A host that reports an open-file table ([`OpenHost::open_files`], a Mac) books each job a
+//! charge of it, as memory is booked: the job's own ask, else its class's learned peak, else the
+//! host's default ([`js_caps::HostOpenFiles::charge`], [`on_host`]); the charges of its live
+//! allocations and the pass's placements together are held to its open-file budget
+//! ([`js_jobs::Capacity::open_files`]), and a host they fill is refused as `booked-open-files`
+//! ([`Room::open_files_refusal`]). A job charged more than one job may be there is never placed
+//! there ([`OpenHost::takes_open_files`]). A host with no table books no open files.
+//!
 //! A host whose memory the walk judges by its jobs' memory charge at each slot ahead
 //! (`docs/design/memory-over-time.md`, section 5) is held to every axis but its memory
 //! ([`Room::judge_memory`]), as a host booked by CPU curve is held to every axis but its CPU: the
@@ -28,6 +36,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::NetworkCeiling;
+use js_caps::HostOpenFiles;
 use js_jobs::{
     AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, HostBooking, Needs,
 };
@@ -73,33 +82,65 @@ pub struct OpenHost {
     /// refused starts is offered for one, its probe. `None`, the default: as many as its room
     /// takes.
     pub start_limit: Option<u32>,
+    /// The open-file table the host's agent reports (a Mac): what each job placed there is
+    /// charged of it and the most one job may be. `None`, the default: the host books no open
+    /// files.
+    pub open_files: Option<HostOpenFiles>,
+}
+
+impl OpenHost {
+    /// Whether one job that books `booked` can ever run here by its open files: a host with no
+    /// open-file table, a whole host and a share whose charge here is at most the most one job
+    /// may be charged ([`HostOpenFiles::takes`]).
+    #[must_use]
+    pub fn takes_open_files(&self, booked: Booked) -> bool {
+        let charge = on_host(booked, None, self.open_files);
+        match (self.open_files, charge) {
+            (Some(table), Booked::Shape { open_files, .. }) => table.takes(open_files),
+            _ => true,
+        }
+    }
 }
 
 /// What a job of `booked` books on a host whose agent books `quota_disk_bytes` for a job that
-/// names no disk: a share with no disk named books that quota (when the host has one); a share
-/// that names its disk, a share on a host with no quota, and a whole host book as they are.
-pub fn on_host(booked: Booked, quota_disk_bytes: Option<u64>) -> Booked {
+/// names no disk and reports the open-file table `open_files`: a share with no disk named books
+/// that quota (when the host has one), and a share books its charge of the table
+/// ([`HostOpenFiles::charge`] of the open files it asks for, zero for none) on a host with one
+/// and no open files on a host without; a share that names its disk keeps it, and a whole host
+/// books as it is. Booking a booking again on the same host books the same.
+pub fn on_host(
+    booked: Booked,
+    quota_disk_bytes: Option<u64>,
+    open_files: Option<HostOpenFiles>,
+) -> Booked {
     match booked {
         Booked::Shape {
             cpu_millis,
             memory_bytes,
-            disk_bytes: 0,
+            disk_bytes,
             accelerators,
+            open_files: asked,
         } => Booked::Shape {
             cpu_millis,
             memory_bytes,
-            disk_bytes: quota_disk_bytes.unwrap_or(0),
+            disk_bytes: match disk_bytes {
+                0 => quota_disk_bytes.unwrap_or(0),
+                named => named,
+            },
             accelerators,
+            open_files: open_files.map_or(0, |table| table.charge(asked)),
         },
-        other => other,
+        Booked::WholeHost => Booked::WholeHost,
     }
 }
 
-/// What `booked` books on `host` of `open` ([`on_host`] with the host's quota); `booked` itself
-/// for a host `open` does not list.
+/// What `booked` books on `host` of `open` ([`on_host`] with the host's quota and open-file
+/// table); `booked` itself for a host `open` does not list.
 pub fn booked_on(open: &BTreeMap<HostId, OpenHost>, host: &HostId, booked: Booked) -> Booked {
-    let quota = open.get(host).and_then(|offer| offer.quota_disk_bytes);
-    on_host(booked, quota)
+    match open.get(host) {
+        Some(offer) => on_host(booked, offer.quota_disk_bytes, offer.open_files),
+        None => booked,
+    }
 }
 
 /// One host's line of the ledger.
@@ -107,6 +148,7 @@ pub fn booked_on(open: &BTreeMap<HostId, OpenHost>, host: &HostId, booked: Booke
 struct Line {
     capacity: Capacity,
     quota_disk_bytes: Option<u64>,
+    open_files: Option<HostOpenFiles>,
     /// What its live allocations book, and what the pass's placements on it have added.
     booking: HostBooking,
     /// Whether the walk judges the host's memory itself, slot by slot.
@@ -114,6 +156,11 @@ struct Line {
 }
 
 impl Line {
+    /// What `booked` books on this line's host ([`on_host`]).
+    fn booked(&self, booked: Booked) -> Booked {
+        on_host(booked, self.quota_disk_bytes, self.open_files)
+    }
+
     /// The capacity the line holds a placement to: its own, with the memory of a judged host
     /// lifted (the walk judges it).
     fn held_to(&self) -> Capacity {
@@ -154,6 +201,7 @@ impl Room {
                 let line = Line {
                     capacity: offer.capacity?,
                     quota_disk_bytes: offer.quota_disk_bytes,
+                    open_files: offer.open_files,
                     booking: HostBooking::default(),
                     judged: false,
                 };
@@ -183,7 +231,7 @@ impl Room {
     pub fn fits(&self, host: &HostId, booked: Booked) -> bool {
         self.may_start(host)
             & self.lines.get(host).is_none_or(|line| {
-                let booked = on_host(booked, line.quota_disk_bytes);
+                let booked = line.booked(booked);
                 line.held_to().has_room(&line.booking, &booked)
             })
     }
@@ -194,7 +242,7 @@ impl Room {
     pub fn fits_without_cpu(&self, host: &HostId, booked: Booked) -> bool {
         self.may_start(host)
             & self.lines.get(host).is_none_or(|line| {
-                let booked = on_host(booked, line.quota_disk_bytes);
+                let booked = line.booked(booked);
                 let capacity = Capacity {
                     cpu_millis: u64::MAX,
                     ..line.held_to()
@@ -226,7 +274,7 @@ impl Room {
     pub(crate) fn fits_without_memory(&self, host: &HostId, booked: Booked) -> bool {
         self.may_start(host)
             & self.lines.get(host).is_none_or(|line| {
-                let booked = on_host(booked, line.quota_disk_bytes);
+                let booked = line.booked(booked);
                 let capacity = Capacity {
                     memory_bytes: u64::MAX,
                     ..line.capacity
@@ -266,6 +314,28 @@ impl Room {
         self.booked_memory_refusal(host, booked)
     }
 
+    /// Why `host` has no room for `booked` by the open files its allocations are charged: the
+    /// open files they are charged, the job's charge there and the host's open-file budget, as a
+    /// booked-open-files refusal. `None` when the host has no capacity or no open-file budget,
+    /// `booked` is a whole host or its charge fits.
+    pub(crate) fn open_files_refusal(&self, host: &HostId, booked: Booked) -> Option<Refusal> {
+        let line = self.lines.get(host)?;
+        let limit = line.capacity.open_files?;
+        let Booked::Shape { open_files, .. } = line.booked(booked) else {
+            return None;
+        };
+        let counted = line.booking.open_files;
+        over(RefusalKind::BookedOpenFiles, counted, open_files, limit)
+    }
+
+    /// Why `host` has no room for `booked`, as this ledger holds it, when the bookings it holds
+    /// say why: by memory ([`Room::memory_refusal`]), else by open files
+    /// ([`Room::open_files_refusal`]). `None` when neither does.
+    pub(crate) fn full_refusal(&self, host: &HostId, booked: Booked) -> Option<Refusal> {
+        let memory = self.memory_refusal(host, booked);
+        memory.or_else(|| self.open_files_refusal(host, booked))
+    }
+
     /// Whether a host of the ledger has room on its booked CPU for a job that needs `needs`, by
     /// the CPU alone: for a share, a host no allocation books whole whose bookings leave the
     /// CPU the share asks for; for the whole host, a host that books nothing. A host with no
@@ -286,7 +356,7 @@ impl Room {
             *left = left.saturating_sub(1);
         }
         if let Some(line) = self.lines.get_mut(host) {
-            let booked = on_host(booked, line.quota_disk_bytes);
+            let booked = line.booked(booked);
             line.booking = plus(line.booking, &booked);
         }
     }
@@ -351,11 +421,13 @@ fn plus(booking: HostBooking, booked: &Booked) -> HostBooking {
             memory_bytes,
             disk_bytes,
             accelerators,
+            open_files,
         } => HostBooking {
             cpu_millis: booking.cpu_millis.saturating_add(cpu_millis),
             memory_bytes: booking.memory_bytes.saturating_add(memory_bytes),
             disk_bytes: booking.disk_bytes.saturating_add(disk_bytes),
             accelerators: booking.accelerators.saturating_add(accelerators),
+            open_files: booking.open_files.saturating_add(open_files),
             allocations,
             ..booking
         },
@@ -369,3 +441,7 @@ mod tests;
 #[cfg(test)]
 #[path = "room_judged_tests.rs"]
 mod judged_tests;
+
+#[cfg(test)]
+#[path = "room_open_files_tests.rs"]
+mod open_files_tests;

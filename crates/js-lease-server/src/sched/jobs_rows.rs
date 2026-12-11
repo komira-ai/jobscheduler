@@ -32,6 +32,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::{Phase, Taint};
+use js_caps::HostOpenFiles;
 use std::sync::{Arc, PoisonError};
 
 use js_jobs::{Capacity, HOST_JOB_TAINT, HostTaint, JobId, NodeRow};
@@ -107,6 +108,7 @@ pub(super) fn capacity_of(shape: &Shape, slack: CpuSlack) -> Capacity {
         memory_bytes: resources.memory_bytes(),
         disk_bytes: resources.disk_bytes(),
         accelerators: resources.gpus(),
+        open_files: None,
     }
 }
 
@@ -122,6 +124,7 @@ pub(super) fn booked_capacity(shape: &Shape, claim: Option<&Shape>) -> Capacity 
         memory_bytes: least(booked.memory_bytes(), offered.map(|r| r.memory_bytes())),
         disk_bytes: least(booked.disk_bytes(), offered.map(|r| r.disk_bytes())),
         accelerators: least(booked.gpus(), offered.map(|r| r.gpus())),
+        open_files: None,
     }
 }
 
@@ -386,6 +389,12 @@ impl Agents {
                 true => capacity_of(seen.shape, self.cpu_slack),
                 false => booked_capacity(seen.shape, seen.claim),
             };
+            // A host that reports an open-file table books its jobs' open files against it.
+            let open_files = capabilities.and_then(HostOpenFiles::of);
+            let capacity = Capacity {
+                open_files: open_files.map(|table| table.budget()),
+                ..capacity
+            };
             let offer = OpenHost {
                 ceiling: capabilities.map(ceiling_of).unwrap_or_default(),
                 host_jobs: capabilities.is_some_and(reports_host_jobs),
@@ -393,6 +402,7 @@ impl Agents {
                 rank: Some(ranked),
                 capacity: Some(capacity),
                 quota_disk_bytes: capabilities.and_then(quota_default),
+                open_files,
                 start_fence: capabilities.is_some_and(reports_start_fence),
                 providers_down: down.remove(host).unwrap_or_default(),
                 start_limit: (admit == Admit::Probe).then_some(1),

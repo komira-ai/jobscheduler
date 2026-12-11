@@ -182,6 +182,7 @@ fn stream((big_every_s, small_per_pass): (u64, usize)) -> BTreeMap<HostId, Host>
         memory_bytes: MEMORY,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),

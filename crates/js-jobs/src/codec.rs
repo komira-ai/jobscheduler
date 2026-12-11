@@ -36,11 +36,12 @@ use js_types::{HostId, ImageDigestRef, Resources};
 use crate::error::JobStoreError;
 use crate::ids::{AllocationId, ClientName, JobId};
 use crate::record::{
-    AllocationRecord, AllocationStep, Booked, Constraints, DeclaredPort, EndReason, JobRecord,
-    JobSpec, JobState, Needs, NetworkPolicy, StartFailure,
+    AllocationRecord, AllocationStep, Constraints, DeclaredPort, EndReason, JobRecord, JobSpec,
+    JobState, Needs, NetworkPolicy, StartFailure,
 };
 
 mod attempt_fields;
+mod booked_fields;
 pub(crate) mod callback_fields;
 mod class_fields;
 pub(crate) mod dispatch_fields;
@@ -74,9 +75,9 @@ pub(crate) const FORMAT: u8 = 1;
 /// 47 in `host_fields`, queue tags 48 to 53 in `queue_fields`, 54 to 58 in `rootfs_fields`, the
 /// history key 66 in `key_fields`, the callback 68 in `callback_fields`, the retry policy 67 and
 /// the attempts 69 to 73 in `attempt_fields`, the usage's CPU tags 60 to 62, the series 64 and 65
-/// and the usage's swap peak 74 in `result_fields`, the lost cause 75 in `lost_fields`, the
+/// and the usage's swap peak 74 and open-file peak 85 in `result_fields`, the lost cause 75 in `lost_fields`, the
 /// memory after a kill at the job's own limit 77 in `memory_retry_fields`, the class 81 in
-/// `class_fields`, the VM 83 in `vm_fields`).
+/// `class_fields`, the VM 83 in `vm_fields`, the open files asked for 84 in `booked_fields`).
 pub(crate) mod job_tag {
     /// The job's id (text).
     pub const ID: u16 = 1;
@@ -173,7 +174,8 @@ pub(crate) mod job_tag {
     pub const FILE_DIGESTS: u16 = 44;
 }
 
-/// The tags of an allocation row (tags 14 to 16 are in `whole_fields`).
+/// The tags of an allocation row (tags 14 to 17 are in `whole_fields`, the open files booked 18
+/// in `booked_fields`).
 pub(crate) mod alloc_tag {
     /// The job (text).
     pub const JOB: u16 = 1;
@@ -351,6 +353,7 @@ fn put_spec(row: &mut Writer, spec: &JobSpec) {
             row.put(t::GPUS, resources.gpus().to_be_bytes());
             row.put_opt(t::GPU_CLASS, resources.gpu_class().map(text));
             row.put(t::DISK_BYTES, resources.disk_bytes().to_be_bytes());
+            booked_fields::put_ask(row, resources);
         }
     }
     let constraints = &spec.constraints;
@@ -430,20 +433,7 @@ pub(crate) fn encode_allocation(allocation: &AllocationRecord) -> Result<Vec<u8>
     row.put(t::JOB, allocation.job.as_str());
     row.put(t::ALLOCATION_ID, allocation.allocation_id.bits());
     row.put(t::HOST, allocation.host.as_str());
-    match allocation.booked {
-        Booked::WholeHost => row.put(t::WHOLE_HOST, Vec::new()),
-        Booked::Shape {
-            cpu_millis,
-            memory_bytes,
-            disk_bytes,
-            accelerators,
-        } => {
-            row.put(t::CPU_MILLIS, cpu_millis.to_be_bytes());
-            row.put(t::MEMORY_BYTES, memory_bytes.to_be_bytes());
-            row.put(t::DISK_BYTES, disk_bytes.to_be_bytes());
-            row.put(t::ACCELERATORS, accelerators.to_be_bytes());
-        }
-    }
+    booked_fields::put_booked(&mut row, allocation.booked);
     if !allocation.host_ports.is_empty() {
         row.put(
             t::HOST_PORTS,
@@ -833,8 +823,10 @@ fn take_resources(fields: &mut Fields) -> Result<Resources, DecodeError> {
     let gpus = fields.opt(t::GPUS, u64_of)?.unwrap_or(0);
     let gpu_class = fields.opt(t::GPU_CLASS, text_of)?;
     let disk_bytes = fields.opt(t::DISK_BYTES, u64_of)?.unwrap_or(0);
+    let open_files = booked_fields::take_ask(fields)?;
     Resources::new(cpu_millis, memory_bytes, gpus, gpu_class)
         .map(|resources| resources.with_disk_bytes(disk_bytes))
+        .map(|resources| resources.with_open_files(open_files))
         .map_err(|_| DecodeError::BadValue { tag: t::GPUS })
 }
 
@@ -948,16 +940,7 @@ pub(crate) fn decode_allocation(row: &[u8]) -> Result<AllocationRecord, DecodeEr
     let job = fields.need(t::JOB, job_id_of)?;
     let allocation_id = fields.need(t::ALLOCATION_ID, allocation_id_of)?;
     let host = fields.need(t::HOST, host_of)?;
-    let booked = if fields.has(t::WHOLE_HOST)? {
-        Booked::WholeHost
-    } else {
-        Booked::Shape {
-            cpu_millis: fields.opt(t::CPU_MILLIS, u64_of)?.unwrap_or(0),
-            memory_bytes: fields.opt(t::MEMORY_BYTES, u64_of)?.unwrap_or(0),
-            disk_bytes: fields.opt(t::DISK_BYTES, u64_of)?.unwrap_or(0),
-            accelerators: fields.opt(t::ACCELERATORS, u64_of)?.unwrap_or(0),
-        }
-    };
+    let booked = booked_fields::take_booked(&mut fields)?;
     let host_ports = fields
         .opt(t::HOST_PORTS, host_ports_of)?
         .unwrap_or_default();

@@ -824,6 +824,7 @@ pub(crate) fn output() -> Output {
             cpu_pressure_some: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         }),
         logs: None,
         cpu_series: Some(series()),
@@ -869,5 +870,6 @@ pub(crate) fn share() -> Booked {
         memory_bytes: 1 << 30,
         disk_bytes: 1 << 32,
         accelerators: 1,
+        open_files: 0,
     }
 }

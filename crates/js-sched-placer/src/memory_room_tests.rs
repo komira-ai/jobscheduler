@@ -155,6 +155,7 @@ pub(super) fn open_of(offers: &[(&str, Option<u64>)]) -> BTreeMap<HostId, OpenHo
             memory_bytes,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: None,
         }),
         ..OpenHost::default()
     };
@@ -193,6 +194,7 @@ pub(super) fn running(
         memory_bytes: flat,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     engine.take_job(&job, &on, booked, Vec::new(), false);
     let mut bits = [0u8; 16];

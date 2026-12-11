@@ -40,6 +40,7 @@ pub fn a_freed_allocation_row_is_kept_as_history<B: Backend>(backend: &B) {
             accelerators: 1,
             whole_host: false,
             allocations: 1,
+            open_files: 0,
         }),
         "a_freed_allocation_row_is_kept_as_history: a releasing allocation stopped booking"
     );

@@ -205,7 +205,7 @@ fn isolation(isolation: Isolation) -> v1::Isolation {
 }
 
 /// What a job needs, as the job service shows it: a whole-host job has `whole_host` set and
-/// no other need; a disk of 0 is absent.
+/// no other need; a disk of 0 and an ask of no open files are absent.
 fn needs(needs: &Needs) -> v1::Needs {
     match needs {
         Needs::Shape(resources) => v1::Needs {
@@ -215,6 +215,7 @@ fn needs(needs: &Needs) -> v1::Needs {
             gpus: u32::try_from(resources.gpus()).unwrap_or(u32::MAX),
             gpu_class: resources.gpu_class().unwrap_or_default().to_owned(),
             whole_host: false,
+            open_files: Some(resources.open_files()).filter(|files| *files > 0),
         },
         Needs::WholeHost => v1::Needs {
             whole_host: true,

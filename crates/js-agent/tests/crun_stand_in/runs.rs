@@ -604,6 +604,7 @@ fn an_ended_containers_usage_is_read_from_its_lease_cgroup() {
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes: Some(268_435_456),
+        peak_open_files: None,
     };
     assert_eq!(runtime.usage(&id), Some(want));
     runtime.remove(&id).expect("removed");

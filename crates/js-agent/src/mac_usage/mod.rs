@@ -88,6 +88,8 @@ pub struct RunUsage {
     cpu_usec: u64,
     /// The most footprint they held together at a sample, in bytes.
     peak_bytes: u64,
+    /// The most open files they held together at a sample.
+    peak_open_files: u64,
     /// The CPU series, with `--cpu-series`.
     cpu_series: Option<SeriesRecorder>,
     /// The memory series, with `--memory-series`.
@@ -103,13 +105,14 @@ impl RunUsage {
             sampled: false,
             cpu_usec: 0,
             peak_bytes: 0,
+            peak_open_files: 0,
             cpu_series: series.cpu.then(|| SeriesRecorder::starting(at, 0)),
             memory_series: series.memory.then(|| MemoryRecorder::starting(at)),
         }
     }
 
-    /// Takes the sample of the run's `processes` at `at` microseconds: their CPU and their
-    /// footprint, each summed over them.
+    /// Takes the sample of the run's `processes` at `at` microseconds: their CPU, their
+    /// footprint and their open files, each summed over them.
     pub fn observe(&mut self, at: u64, processes: &[ProcUsage]) {
         let cpu = processes
             .iter()
@@ -120,6 +123,10 @@ impl RunUsage {
         self.sampled = true;
         self.cpu_usec = self.cpu_usec.max(cpu);
         self.peak_bytes = self.peak_bytes.max(held);
+        let files = processes.iter().fold(0, |sum: u64, process| {
+            sum.saturating_add(process.open_files)
+        });
+        self.peak_open_files = self.peak_open_files.max(files);
         let used = self.cpu_usec;
         self.cpu_series
             .iter_mut()
@@ -140,9 +147,10 @@ impl RunUsage {
     }
 
     /// The job's usage: for each of the CPU and the peak memory, the more of what the samples
-    /// saw and what the supervisor's wait `reaped` said. `None` with neither a sample nor a
-    /// wait's usage. The fields a Mac has no counter for (throttling, pressure, swap, the CPU
-    /// peak) are left out.
+    /// saw and what the supervisor's wait `reaped` said, and the most open files the samples
+    /// saw its processes hold together (none without a sample). `None` with neither a sample
+    /// nor a wait's usage. The fields a Mac has no counter for (throttling, pressure, swap, the
+    /// CPU peak) are left out.
     #[must_use]
     pub fn usage(&self, reaped: Option<JobRusage>) -> Option<JobUsage> {
         let sampled = self.sampled.then_some((self.cpu_usec, self.peak_bytes));
@@ -157,6 +165,7 @@ impl RunUsage {
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: self.sampled.then_some(self.peak_open_files),
         })
     }
 

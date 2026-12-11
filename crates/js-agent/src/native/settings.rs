@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use js_agent_wire::PortRange;
+use js_caps::HostOpenFiles;
 use js_mac_pool::open_files::OpenFiles;
 use js_mac_pool::seatbelt::{AbsPath, ReadModel};
 use js_mac_session::full_disk_access::FullDiskAccess;
@@ -20,6 +21,7 @@ use crate::bundle::Placer;
 use crate::logs::{DEFAULT_FILE_CAP, LogPlan};
 use crate::mac_accounts::Slots;
 use crate::mac_usage::Series;
+use crate::mac_usage::open_files::table_of;
 use crate::xcode::Xcode;
 
 /// Where the account pool makes its accounts' homes: the one value `--native-homes` takes.
@@ -84,6 +86,9 @@ pub struct NativeSettings {
     series: Series,
     /// The name of the trees root among the mount roots (`--native-trees-root`).
     trees_name: Option<String>,
+    /// The open-file table the hello reports, which the server books each job's charge out
+    /// of ([`NativeSettings::with_open_files`]); `None` until the host's limits are read.
+    open_files: Option<HostOpenFiles>,
 }
 
 impl NativeSettings {
@@ -229,6 +234,7 @@ impl NativeSettings {
             put: None,
             series: Series::default(),
             trees_name: None,
+            open_files: None,
         }))
     }
 
@@ -363,13 +369,23 @@ impl NativeSettings {
     /// `budget` gives it of the host's open-file table: half of `kern.maxfiles` shared over the
     /// pool's slots ([`js_mac_pool::open_files::budget`], which the agent works out at start),
     /// and the open files of all the run's processes together held to its slot's share
-    /// ([`OpenFiles::per_job`]). The flags alone say nothing of the host's table, so settings
-    /// are made with none, which leaves each run the agent's own limit and its sum unheld.
+    /// ([`OpenFiles::per_job`]): what a run whose start carries no charge is held to. The
+    /// hello reports the table the server books each job's charge out of
+    /// ([`table_of`]), and a run whose start carries a charge is held to it instead. The flags
+    /// alone say nothing of the host's table, so settings are made with none, which leaves
+    /// each run the agent's own limit and its sum unheld, and reports no table.
     #[must_use]
     pub fn with_open_files(mut self, budget: OpenFiles) -> Self {
         self.config.max_open_files = Some(budget.per_process());
         self.config.job_open_files = Some(budget.per_job());
+        self.open_files = table_of(&budget);
         self
+    }
+
+    /// The open-file table the hello reports ([`NativeSettings::with_open_files`]).
+    #[must_use]
+    pub fn open_files(&self) -> Option<HostOpenFiles> {
+        self.open_files
     }
 
     /// The same settings with `xcodes` as the Xcodes the runtime runs a job with, by build.

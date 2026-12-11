@@ -43,6 +43,7 @@ async fn a_start_is_resent_until_listed() {
             memory_bytes: 1 << 30,
             disk_bytes: Some(2 << 30),
             gpu_indices: Vec::new(),
+            open_files: None,
         },
         wall_ms: 600_000,
         network: Default::default(),
@@ -700,6 +701,7 @@ async fn results_that_report_usage_size_the_next_job_of_the_class_from_history()
         cpu_pressure_some_usec: Some(0),
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let mut memory_of = Vec::new();
     for (class, usage) in [("measured", Some(counted)), ("bare", None)] {
@@ -778,6 +780,7 @@ async fn a_deployed_agent_and_this_one_report_their_jobs_to_one_server_as_each_m
         cpu_pressure_some_usec: None,
         cpu_peak: None,
         peak_swap_bytes,
+        peak_open_files: None,
     };
     for (agent, name, id) in [(&mut deployed, "held", &held), (&mut new, "over", &over)] {
         let allocation = rig.allocation(id).allocation_id.to_string();

@@ -72,6 +72,7 @@ fn open(held: bool) -> BTreeMap<HostId, OpenHost> {
         memory_bytes: ROOM,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     });
     let offer = OpenHost {
         capacity,
@@ -89,6 +90,7 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         memory_bytes: SHORT_FLAT,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     engine.take_job(&job, &on, booked, Vec::new(), false);
     let held = LiveJob {
@@ -331,6 +333,7 @@ fn a_host_with_no_capacity_is_not_judged() {
         memory_bytes: GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let b = OpenHost {
         capacity: Some(small),

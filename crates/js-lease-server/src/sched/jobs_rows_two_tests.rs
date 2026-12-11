@@ -114,6 +114,7 @@ const ONE_CORE: Booked = Booked::Shape {
     memory_bytes: 1 << 30,
     disk_bytes: 0,
     accelerators: 0,
+    open_files: 0,
 };
 
 /// What a host of the rigs can hold, as the placing transaction is held to it.
@@ -122,6 +123,7 @@ const CAPACITY: Capacity = Capacity {
     memory_bytes: 16 << 30,
     disk_bytes: 0,
     accelerators: 1,
+    open_files: None,
 };
 
 /// Places the queued job `id` on `host` straight through the store handle of `server`, the way

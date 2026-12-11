@@ -113,6 +113,7 @@ fn a_result_is_one_line_of_its_booking_its_sizing_its_usage_and_its_throttled_sh
             window_usec: 5_000_000,
         }),
         peak_swap_bytes: Some(1 << 29),
+        peak_open_files: None,
     };
     let event = Event::ResultReady {
         run_id: "k1-344439-0".to_owned(),
@@ -152,6 +153,7 @@ fn what_a_result_does_not_know_is_a_dash() {
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         }),
     };
     assert_eq!(

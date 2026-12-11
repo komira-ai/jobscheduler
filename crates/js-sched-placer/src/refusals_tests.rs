@@ -271,6 +271,7 @@ fn a_host_full_by_memory_bookings_is_refused_for_memory_and_says_so() {
             memory_bytes: 4 * GIB,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: None,
         }),
         ..OpenHost::default()
     };

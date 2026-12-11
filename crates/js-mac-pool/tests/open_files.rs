@@ -257,3 +257,31 @@ fn the_jobs_shares_over_the_slots_never_pass_half_the_table() {
         }
     }
 }
+
+/// The table the server books jobs' open files out of, on a farm Mac with 100 slots: a budget
+/// of half `kern.maxfiles` (245,760), at most the agent's own 65,536 for one job, and each
+/// slot's share (2,457) for a job that asks for none. With no agent limit the most for one job
+/// is `kern.maxfilesperproc`, and on a host whose `kern.maxfilesperproc` is above half the
+/// table, half the table. Catches a job charged more than `setrlimit` lets its processes be
+/// given, and a budget that is the slots' share and not the half the jobs get.
+#[test]
+fn the_booked_table_is_half_the_table_with_one_job_held_to_what_setrlimit_takes() {
+    let got = budget(FARM_MAC, AGENT_HARD, slots(100)).unwrap();
+    assert_eq!(got.jobs_budget(), 245_760);
+    assert_eq!(got.most_per_job(), 65_536);
+    assert_eq!(got.per_process(), 2457);
+    let unheld = budget(FARM_MAC, None, slots(100)).unwrap();
+    assert_eq!(unheld.most_per_job(), 245_760);
+    let small = HostFiles {
+        max_files: 122_880,
+        max_files_per_proc: 61_440,
+    };
+    let got = budget(small, None, slots(10)).unwrap();
+    assert_eq!((got.jobs_budget(), got.most_per_job()), (61_440, 61_440));
+    let wide = HostFiles {
+        max_files: 1_000,
+        max_files_per_proc: 900,
+    };
+    let got = budget(wide, None, slots(1)).unwrap();
+    assert_eq!((got.jobs_budget(), got.most_per_job()), (500, 500));
+}

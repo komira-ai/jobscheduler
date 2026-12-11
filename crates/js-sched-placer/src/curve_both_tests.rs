@@ -66,6 +66,7 @@ fn host_a() -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
         memory_bytes: ROOM,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),

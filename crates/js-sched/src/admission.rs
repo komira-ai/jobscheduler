@@ -561,7 +561,11 @@ impl Admission {
             RefusalKind::PredictedMemory | RefusalKind::MemoryCurve => {
                 c.refused_predicted_memory += 1
             }
-            RefusalKind::BookedMemory => c.refused_booked_memory += 1,
+            // The scheduler never makes an open-file refusal (its caller books open files); one
+            // would be counted with the other flat guard.
+            RefusalKind::BookedMemory | RefusalKind::BookedOpenFiles => {
+                c.refused_booked_memory += 1
+            }
             RefusalKind::ColdCap => c.refused_cold_cap += 1,
         }
         self.refusals.push(worker, refusal);

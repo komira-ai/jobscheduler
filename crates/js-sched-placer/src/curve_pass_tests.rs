@@ -131,6 +131,7 @@ fn offering(cpu_millis: u64) -> OpenHost {
         memory_bytes: 256 * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     OpenHost {
         capacity: Some(capacity),

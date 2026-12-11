@@ -411,6 +411,7 @@ fn a_job_its_memory_keeps_off_every_host_now_holds_one_host_closed() {
         memory_bytes: 100 * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),

@@ -87,7 +87,7 @@ const PACKAGE_COUNTS: [(&str, Counts); 4] = [
         Counts {
             messages: 23,
             map_entries: 2,
-            fields: 134,
+            fields: 135,
             enums: 16,
             enum_values: 80,
             extensions: 0,
@@ -287,7 +287,7 @@ fn counts_of_job_service() {
             total(|c| c.enum_values),
             total(|c| c.extensions),
         ],
-        [72, 5, 315, 24, 112, 1]
+        [72, 5, 316, 24, 112, 1]
     );
 }
 

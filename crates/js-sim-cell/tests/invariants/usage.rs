@@ -43,6 +43,7 @@ fn share() -> Booked {
         memory_bytes: 1 << 20,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 
@@ -367,6 +368,7 @@ fn totals_past_the_largest_count_compare_exactly() {
         memory_bytes: 0,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     let held =
         |a: u8, h: u64, end: u64| alloc(0, a, h, (100, Some(end)), AllocationStep::Freed, big);

@@ -974,6 +974,7 @@ impl SchedPlacer {
                         if let Some(usage) = used {
                             engine.job_cpu_used(&id, micros(usage.cpu_time));
                         }
+                        engine.learn_open_files(&job);
                         engine.sizes().freed_run(job, booked);
                     }
                 }

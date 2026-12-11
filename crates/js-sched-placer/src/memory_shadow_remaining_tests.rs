@@ -71,6 +71,7 @@ fn open() -> BTreeMap<HostId, OpenHost> {
         memory_bytes: ROOM,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),
@@ -86,6 +87,7 @@ fn running_booking() -> Booked {
         memory_bytes: RUNNING_FLAT,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 

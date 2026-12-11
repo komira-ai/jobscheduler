@@ -618,6 +618,7 @@ pub fn allocation(id: &str, host: &str) -> AllocationRecord {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 1,
+        open_files: 0,
     };
     allocation_of(id, host, booked)
 }

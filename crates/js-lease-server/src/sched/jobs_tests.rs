@@ -117,6 +117,7 @@ pub(super) fn booked(gib: u64) -> Booked {
         memory_bytes: gib * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 

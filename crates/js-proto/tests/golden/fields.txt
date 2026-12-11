@@ -27,6 +27,7 @@ Needs.disk_bytes = 3 : optional uint64
 Needs.gpus = 4 : uint32
 Needs.gpu_class = 5 : string
 Needs.whole_host = 6 : bool
+Needs.open_files = 7 : optional uint64
 Constraints.os = 1 : string
 Constraints.arch = 2 : string
 Constraints.exec = 3 : ExecMode

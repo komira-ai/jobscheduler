@@ -276,11 +276,14 @@ pub(crate) fn start_of(
             memory_bytes,
             disk_bytes,
             accelerators: 0,
+            open_files,
         } => BookedResources {
             cpu_millis,
             memory_bytes,
             disk_bytes: (disk_bytes > 0).then_some(disk_bytes),
             gpu_indices: Vec::new(),
+            // A charge is booked only on a host that reports an open-file table.
+            open_files: (open_files > 0).then_some(open_files),
         },
     };
     let network = job_network(spec.network);
@@ -526,6 +529,7 @@ fn whole_host(shape: Option<&Resources>) -> Result<BookedResources, Unsendable> 
             memory_bytes: shape.memory_bytes(),
             disk_bytes: (shape.disk_bytes() > 0).then_some(shape.disk_bytes()),
             gpu_indices: Vec::new(),
+            open_files: None,
         }),
         gpus => Err(Unsendable::GpuIndices(gpus)),
     }

@@ -78,6 +78,7 @@ pub(super) fn walker(job: &JobRecord, now: FarmTime) -> Option<Walker> {
             memory_bytes: resources.memory_bytes(),
             disk_bytes: resources.disk_bytes(),
             accelerators: resources.gpus(),
+            open_files: resources.open_files(),
         },
         network: job_network(job.spec.network),
         host_ports: ports.into_iter().collect(),

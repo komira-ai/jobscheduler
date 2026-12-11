@@ -92,6 +92,7 @@ fn ran(running: &Running, store_clock: &js_state::ManualClock, name: &str) {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     jobs.place(&id, HostId::new("a").unwrap(), booked).unwrap();
     for (from, to) in [
@@ -108,6 +109,7 @@ fn ran(running: &Running, store_clock: &js_state::ManualClock, name: &str) {
         cpu_pressure_some: None,
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let end = JobEnd::Exited {
         exit_code: 0,

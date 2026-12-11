@@ -129,15 +129,19 @@ fn needs() -> impl Strategy<Value = Needs> {
         any::<u32>(),
         text(),
         any::<bool>(),
+        proptest::option::of(any::<u64>()),
     )
         .prop_map(
-            |(cpu_millis, memory_bytes, disk_bytes, gpus, gpu_class, whole_host)| Needs {
-                cpu_millis,
-                memory_bytes,
-                disk_bytes,
-                gpus,
-                gpu_class,
-                whole_host,
+            |(cpu_millis, memory_bytes, disk_bytes, gpus, gpu_class, whole_host, open_files)| {
+                Needs {
+                    cpu_millis,
+                    memory_bytes,
+                    disk_bytes,
+                    gpus,
+                    gpu_class,
+                    whole_host,
+                    open_files,
+                }
             },
         )
 }

@@ -47,7 +47,7 @@ use super::{NativeRuntime, end, logs};
 use crate::lifecycle::{RunHandle, Status};
 use crate::mac_sweep::ProcessTable;
 use crate::mac_usage::ProcessUsage;
-use crate::mac_usage::open_files::over_share;
+use crate::mac_usage::open_files::{charge_of, over_share};
 
 impl NativeRuntime {
     /// How the run `id` is now. A run still running has its processes sampled
@@ -70,10 +70,11 @@ impl NativeRuntime {
                     seen => seen,
                 },
             };
+            // The run's own charge, else (a start that carried none) its slot's share.
+            let share = charge_of(&run.labels, self.config.job_open_files);
             if let Some(job) = run.job.as_mut() {
                 match run.ended {
                     None => {
-                        let share = self.config.job_open_files;
                         sample(&id.0, job, mono, share, &*self.processes);
                     }
                     Some(_) => job.usage.end_at(mono),
