@@ -1,0 +1,12 @@
+load("//:buildrules.bzl", "cargo_package")
+load(":plugin.bzl", "plugin_binary", "plugin_unit")
+
+cargo_package(path = ".")
+
+# The program `js-protoc-gen-mojo`, the plugin of komira's Mojo proto toolchain (toolchains/BUCK):
+# the executable of the binary's build unit, found in the generated table by its name (plugin.bzl).
+plugin_binary(
+    name = "plugin",
+    unit = plugin_unit(),
+    visibility = ["PUBLIC"],
+)

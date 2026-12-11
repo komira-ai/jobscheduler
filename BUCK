@@ -58,6 +58,8 @@ test_suite(
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_job_surface:js_job_surface",
+        "//src/js_proto:js_proto",
         "//src/js_types:js_types",
     ],
 )

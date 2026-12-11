@@ -1,0 +1,37 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The calls of the job service and the command table of `js`, in Mojo (docs/design/mojo-jobscheduler.md, D12):
+# `calls()` (calls.mojo) and `commands()` (commands.mojo), which the Rust generator js-job-surface writes from the
+# job service's descriptor set, over the types of table.mojo. The two files are committed; js-job-surface's test
+# `mojo_tables_are_fresh` holds them to what it renders, and src/js_job_surface/README.md says how to regenerate.
+#
+# `buck2 build //src/js_job_surface:js_job_surface` runs every test of `test_srcs` and the examples of README.md,
+# and makes the package only once they all pass.
+mojo_library(
+    name = "js_job_surface",
+    srcs = glob(["js_job_surface/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    test_srcs = [
+        "tests/test_calls.mojo",
+        "tests/test_commands.mojo",
+        "tests/test_kind.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+# The committed tables, read by js-job-surface's freshness test (its `extra_srcs`); exported by reference, so each
+# stays at its path.
+export_file(
+    name = "calls.mojo",
+    src = "js_job_surface/calls.mojo",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "commands.mojo",
+    src = "js_job_surface/commands.mojo",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)

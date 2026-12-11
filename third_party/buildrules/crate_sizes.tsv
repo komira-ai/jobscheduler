@@ -92,6 +92,7 @@ hyper-util 0.1.21 126820
 ident_case 1.0.1 3492
 indexmap 2.14.2 103014
 is_terminal_polyfill 1.70.2 7548
+itertools 0.13.0 146261
 itertools 0.14.0 152715
 itoa 1.0.18 15935
 lazy_static 1.5.1 13937
@@ -150,10 +151,13 @@ prctl 1.0.0 5084
 prettyplease 0.2.37 72033
 proc-macro2 1.0.107 59588
 proptest 1.12.0 213842
+prost 0.13.5 32469
 prost 0.14.4 35717
 prost-build 0.14.4 48616
+prost-derive 0.13.5 20600
 prost-derive 0.14.4 21537
 prost-reflect 0.16.5 116826
+prost-types 0.13.5 49145
 prost-types 0.14.4 51454
 protox 0.10.0 43266
 protox-parse 0.10.0 43394

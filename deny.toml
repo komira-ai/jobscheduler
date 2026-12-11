@@ -122,5 +122,10 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # hostkeeper's own crates (the hook contract and its conformance harness, and the readers a host
 # runs on a package), pinned by one revision in Cargo.toml. Nothing from kbf is allowed: the
-# layering test refuses any dependency from kbf's repository (docs/layering.md).
-allow-git = ["https://github.com/komira-ai/hostkeeper"]
+# layering test refuses any dependency from kbf's repository (docs/layering.md). komira's protoc
+# plugin library (`komira-proto-codegen`), pinned the same way, which js-mojo-protoc runs to
+# generate the Mojo of src/js_proto.
+allow-git = [
+    "https://github.com/komira-ai/hostkeeper",
+    "https://github.com/komira-ai/komira",
+]

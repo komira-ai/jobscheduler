@@ -1,0 +1,21 @@
+# The bytes of messages of the job service and the provider protocol as two encoders write them:
+# prost, which the Rust crates use (tests/mojo_bytes.rs), and komira's proto_codec, which the Mojo package
+# src/js_proto uses (src/js_proto/tests/test_request_bytes.mojo). A line is `Name: bytes` in hex pairs, and
+# what follows `#` on a line is a comment.
+#
+# The requests below set every field that has no presence of its own to a value other than its default, so
+# both encoders write the same bytes, which each test holds them to.
+# GetJobRequest: job_id "job-1"
+GetJobRequest: 0a 05 6a 6f 62 2d 31
+# CancelJobRequest: job_id "job-1"
+CancelJobRequest: 0a 05 6a 6f 62 2d 31
+# CordonHostRequest: host_id "host-1", cordon_secs 600
+CordonHostRequest: 0a 06 68 6f 73 74 2d 31 10 d8 04
+# GetLogsRequest: job_id "job-1", stream LOG_STREAM_STDERR (2), from_offset 4096, max_bytes 65536, follow true, attempt 2
+GetLogsRequest: 0a 05 6a 6f 62 2d 31 10 02 18 80 20 20 80 80 04 28 01 30 02
+#
+# proto_codec writes a field that has no presence of its own at its default (0 here), which prost leaves out;
+# a reader of either reads the same message. SourceDefaultsWritten is the Source of provider_messages.hex
+# (agent "host-1", run "js.job-1", index 2) as proto_codec writes it: with attempt 0 and principal_class
+# UNSPECIFIED (0) after it.
+SourceDefaultsWritten: 0a 06 68 6f 73 74 2d 31 12 08 6a 73 2e 6a 6f 62 2d 31 18 02 20 00 28 00

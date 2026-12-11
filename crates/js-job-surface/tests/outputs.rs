@@ -1,10 +1,13 @@
-//! [`js_job_surface::write`]: the three files it writes into an output directory, what it
+//! [`js_job_surface::write`]: the files it writes into an output directory, what it
 //! cannot write, and the source tree it refuses to write into, each under a scratch
 //! directory that stands for the repository.
 
 use std::path::{Path, PathBuf};
 
-use js_job_surface::{CLI_FILE, CLIENT_FILE, GenError, PAGE, PAGE_FILE, generate, write};
+use js_job_surface::{
+    CLI_FILE, CLIENT_FILE, GenError, MOJO_CALLS_FILE, MOJO_COMMANDS_FILE, PAGE, PAGE_FILE,
+    generate, write,
+};
 use js_testkit::dir::TestDir;
 
 /// A scratch directory under the target directory, removed when the test ends.
@@ -15,12 +18,18 @@ fn scratch(name: &str) -> TestDir {
     )
 }
 
-/// The three files `write` writes into `out`, in its order.
+/// The files `write` writes into `out`, in its order.
 fn files(out: &Path) -> Vec<PathBuf> {
-    [CLIENT_FILE, CLI_FILE, PAGE_FILE]
-        .into_iter()
-        .map(|name| out.join(name))
-        .collect()
+    [
+        CLIENT_FILE,
+        CLI_FILE,
+        MOJO_CALLS_FILE,
+        MOJO_COMMANDS_FILE,
+        PAGE_FILE,
+    ]
+    .into_iter()
+    .map(|name| out.join(name))
+    .collect()
 }
 
 /// What `write` says for the job service, `out` and `root`: the paths, or the error's text.
@@ -69,19 +78,31 @@ fn generator_refuses_source_tree_output() {
     }
 }
 
-/// Asserts that `write` makes the output directory and writes the client's methods and the
-/// command table as `generate` renders them from the descriptor set, and the page, and
-/// returns their paths in that order.
+/// Asserts that `write` makes the output directory and writes the client's methods, the
+/// command table and the two Mojo tables as `generate` renders them from the descriptor set,
+/// and the page, and returns their paths in that order.
 #[test]
-fn write_puts_the_three_files_into_the_output_directory() {
+fn write_puts_the_files_into_the_output_directory() {
     let dir = scratch("write");
     let out = dir.path().join("out").join("nested");
     assert_eq!(written(&out, &dir.path().join("repo")), Ok(files(&out)));
     let want = generate(js_proto::FILE_DESCRIPTOR_SET).expect("the job service renders");
     let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a written file");
     assert_eq!(
-        (read(CLIENT_FILE), read(CLI_FILE), read(PAGE_FILE)),
-        (want.client, want.cli, PAGE.to_owned())
+        (
+            read(CLIENT_FILE),
+            read(CLI_FILE),
+            read(MOJO_CALLS_FILE),
+            read(MOJO_COMMANDS_FILE),
+            read(PAGE_FILE)
+        ),
+        (
+            want.client,
+            want.cli,
+            want.mojo_calls,
+            want.mojo_commands,
+            PAGE.to_owned()
+        )
     );
 }
 

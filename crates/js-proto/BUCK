@@ -21,6 +21,29 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
+# The goldens the Mojo package src/js_proto reads in its tests (its `test_data`): the bytes prost writes, which
+# komira's encoder is held to and its decoder reads.
+export_file(
+    name = "mojo_bytes.hex",
+    src = "tests/golden/mojo_bytes.hex",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "provider_messages.hex",
+    src = "tests/golden/provider_messages.hex",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "submit_job_request.hex",
+    src = "tests/golden/submit_job_request.hex",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
 # The job service's descriptor set (`FILE_DESCRIPTOR_SET`, with its imports, comments and
 # options), written by the binary `js-proto-descriptors` with an empty environment, as
 # `descriptors.binpb` in buck-out, for readers outside Rust (descriptors.bzl).
