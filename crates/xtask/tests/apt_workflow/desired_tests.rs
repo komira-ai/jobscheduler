@@ -4,8 +4,9 @@
 
 use super::desired::{
     AUDIENCE, CHECK, CLIENT_COMMIT, CLIENT_RELEASE, COORDINATOR_VARS, DESIRED_IF, FILE, HOST_GROUP,
-    HOST_GROUP_MAC, PKG_URL, SET_DESIRED, SET_IF, SET_MAC_IF, caller_problems,
-    coordinator_problems, desired_problems, with_wanted,
+    HOST_GROUP_MAC, OUTPUTS, PKG_URL, SERVICE_VM_PAYLOAD, SET_DESIRED, SET_IF, SET_MAC_IF,
+    SET_VM_PAYLOAD_IF, caller_problems, coordinator_problems, desired_problems, with_wanted,
+    with_wanted_vm_payload,
 };
 use super::support::{in_job, text_of, workflows};
 
@@ -18,14 +19,17 @@ fn hostkeeper_desired_yml_checks_the_release_then_sets_it_by_its_targets() {
 }
 
 #[test]
-fn the_variable_gate_is_the_job_level_if_of_both_jobs() {
+fn the_variable_gate_is_the_job_level_if_of_every_job() {
     // Catches: a gate on a step (the job would start, and the token exist, with the deploy off),
     // a gate on another variable or on a value other than `true`, a job that runs from a branch
     // other than main, and a check that runs for an event other than the dispatch.
-    for condition in [DESIRED_IF, SET_IF, SET_MAC_IF] {
+    for condition in [DESIRED_IF, SET_IF, SET_MAC_IF, SET_VM_PAYLOAD_IF] {
         assert!(condition.contains("github.ref == 'refs/heads/main'"));
         assert!(condition.contains("vars.JS_AGENT_SETS_DESIRED == 'true'"));
     }
+    assert!(SET_VM_PAYLOAD_IF.contains("vars.JS_VM_PAYLOAD_SETS_DESIRED == 'true'"));
+    assert!(SET_VM_PAYLOAD_IF.contains("needs.check.outputs.set == 'true'"));
+    assert!(SET_VM_PAYLOAD_IF.contains("needs.check.outputs.set-vm-payload == 'true'"));
     assert!(SET_IF.contains("needs.check.outputs.set == 'true'"));
     assert!(SET_MAC_IF.contains("needs.check.outputs.set == 'true'"));
     assert!(SET_MAC_IF.contains("needs.check.outputs.set-mac == 'true'"));
@@ -78,10 +82,32 @@ fn the_variable_gate_is_the_job_level_if_of_both_jobs() {
             "set-desired-mac without {part:?}"
         );
     }
+    // The VM payload is set only when its own variable is `true` as well, only for a release
+    // that lists the package, and only when `check` chose a release.
+    for (part, with) in [
+        (" && vars.JS_VM_PAYLOAD_SETS_DESIRED == 'true'", ""),
+        (
+            "vars.JS_VM_PAYLOAD_SETS_DESIRED == 'true'",
+            "vars.JS_VM_PAYLOAD_SETS_DESIRED != ''",
+        ),
+        (" && needs.check.outputs.set-vm-payload == 'true'", ""),
+        (" && needs.check.outputs.set == 'true'", ""),
+        ("github.ref == 'refs/heads/main' && ", ""),
+        ("vars.JS_AGENT_SETS_DESIRED == 'true'", "true"),
+    ] {
+        let spoiled = in_job(&text, "set-desired-vm-payload", part, with);
+        assert!(
+            desired_problems(&spoiled)
+                .iter()
+                .any(|p| p.starts_with("set-desired-vm-payload: `if` is")),
+            "set-desired-vm-payload without {part:?}"
+        );
+    }
     for (job, condition) in [
         ("check", DESIRED_IF),
         ("set-desired", SET_IF),
         ("set-desired-mac", SET_MAC_IF),
+        ("set-desired-vm-payload", SET_VM_PAYLOAD_IF),
     ] {
         let spoiled = in_job(&text, job, &format!("    if: {condition}\n"), "");
         assert!(
@@ -176,18 +202,24 @@ const DEFECTS: &[(&str, &str, &str, &str)] = &[
         "targets: '{}'",
         "check: output targets is",
     ),
-    // An output the reusable workflow was never meant to be given (the archive formats' index).
-    (
-        "check",
-        "      targets: ${{ steps.desired.outputs.targets }}\n",
-        "      targets: ${{ steps.desired.outputs.targets }}\n      release-index: ${{ steps.desired.outputs.release-index }}\n",
-        "check: it hands on 5 outputs, not the 4 of the step `desired`",
-    ),
     (
         "check",
         "set-mac: ${{ steps.desired.outputs.set-mac }}",
         "set-mac: 'true'",
         "check: output set-mac is",
+    ),
+    // The VM payload's outputs are handed on, each its step's.
+    (
+        "check",
+        "      set-vm-payload: ${{ steps.desired.outputs.set-vm-payload }}\n",
+        "",
+        "check: output set-vm-payload is None, not ${{ steps.desired.outputs.set-vm-payload }}",
+    ),
+    (
+        "check",
+        "vm-payload-targets: ${{ steps.desired.outputs.vm-payload-targets }}",
+        "vm-payload-targets: '{}'",
+        "check: output vm-payload-targets is",
     ),
     // The package repository is not looked in: no release would ever have a Mac entry.
     (
@@ -351,6 +383,87 @@ const DEFECTS: &[(&str, &str, &str, &str)] = &[
         "wait: true",
         "set-desired-mac: with.wait is Some(\"true\"), not \"false\"",
     ),
+    // The VM payload's call: the service js-vm-payload, its own targets, after the check alone,
+    // the same group, version, pin and inputs as the others.
+    (
+        "set-desired-vm-payload",
+        "service: js-vm-payload",
+        "service: js-agent",
+        "set-desired-vm-payload: with.service is Some(\"js-agent\"), not \"js-vm-payload\"",
+    ),
+    (
+        "set-desired-vm-payload",
+        "      service: js-vm-payload\n",
+        "",
+        "set-desired-vm-payload: with.service is None, not \"js-vm-payload\"",
+    ),
+    (
+        "set-desired-vm-payload",
+        "targets: ${{ needs.check.outputs.vm-payload-targets }}",
+        "targets: ${{ needs.check.outputs.targets }}",
+        "set-desired-vm-payload: with.targets is Some(\"${{ needs.check.outputs.targets }}\"), not \"${{ needs.check.outputs.vm-payload-targets }}\"",
+    ),
+    (
+        "set-desired-vm-payload",
+        "host_group: all-in-one",
+        "host_group: mac-build",
+        "set-desired-vm-payload: with.host_group is Some(\"mac-build\"), not \"all-in-one\"",
+    ),
+    (
+        "set-desired-vm-payload",
+        "version: ${{ needs.check.outputs.package-version }}",
+        "version: ${{ inputs.version }}",
+        "set-desired-vm-payload: with.version",
+    ),
+    (
+        "set-desired-vm-payload",
+        "needs: [check]",
+        "needs: [check, set-desired]",
+        "set-desired-vm-payload: needs are [\"check\", \"set-desired\"], not [\"check\"]",
+    ),
+    (
+        "set-desired-vm-payload",
+        "      contents: read\n",
+        "",
+        "set-desired-vm-payload: permissions are [\"id-token: write\"], not contents: read and id-token: write",
+    ),
+    (
+        "set-desired-vm-payload",
+        "set-desired.yml@30141591c292d8881ce5bc16c9d0b3ba7fcfdca1",
+        "set-desired.yml@32a9cc6f8242d0efbc3476391302062ff444dd47",
+        "set-desired-vm-payload: `uses` is not",
+    ),
+    (
+        "set-desired-vm-payload",
+        " # v0.1.317",
+        "",
+        "set-desired-vm-payload: the pin's comment names None, not v0.1.317",
+    ),
+    (
+        "set-desired-vm-payload",
+        "      wait: false\n",
+        "      wait: false\n      max_polls: 180\n",
+        "set-desired-vm-payload: with.max_polls is not an input it gives",
+    ),
+    (
+        "set-desired-vm-payload",
+        "wait: false",
+        "wait: true",
+        "set-desired-vm-payload: with.wait is Some(\"true\"), not \"false\"",
+    ),
+    // The other jobs never set the VM payload's service.
+    (
+        "set-desired",
+        "service: js-agent",
+        "service: js-vm-payload",
+        "set-desired: sets the service js-vm-payload, which only set-desired-vm-payload sets",
+    ),
+    (
+        "set-desired-mac",
+        "      service: js-agent\n      host_group: mac-build\n",
+        "      service: js-vm-payload\n      host_group: mac-build\n",
+        "set-desired-mac: sets the service js-vm-payload, which only set-desired-vm-payload sets",
+    ),
     // The call names no host group, or another: it would set each group that lists js-agent.
     (
         "set-desired",
@@ -450,12 +563,30 @@ fn each_defect_in_hostkeeper_desired_yml_is_named_by_the_lint() {
 }
 
 #[test]
+fn the_check_hands_on_exactly_the_outputs_of_its_step() {
+    // Catches: an output of the step `desired` that `check` hands on without the lint pinning it
+    // (the output list and the count the lint states agree), and an output no step produces.
+    let text = text_of(FILE);
+    let given = OUTPUTS.len() + 1;
+    let spoiled = in_job(
+        &text,
+        "check",
+        "      targets: ${{ steps.desired.outputs.targets }}\n",
+        "      targets: ${{ steps.desired.outputs.targets }}\n      release-index: ${{ steps.desired.outputs.release-index }}\n",
+    );
+    assert!(desired_problems(&spoiled).contains(&format!(
+        "check: it hands on {given} outputs, not the {} of the step `desired`",
+        OUTPUTS.len()
+    )));
+}
+
+#[test]
 fn a_trigger_an_input_or_a_job_other_than_the_dispatch_is_named() {
     // Catches: a push or a schedule setting a version, the completion of another workflow (a
     // `workflow_run` trigger of release or of ci: release.yml's `desired` starts the run, in
     // release order), the dispatch dropped (no rollback by hand), a group that splits the runs or
     // a run cancelled, a second input or none, an input that is not a required string, a job
-    // beside the three, a top level that grants something, and a document that does not parse
+    // beside the four, a top level that grants something, and a document that does not parse
     // being read as clean.
     let text = text_of(FILE);
     for (replace, with, says) in [
@@ -513,7 +644,13 @@ fn a_trigger_an_input_or_a_job_other_than_the_dispatch_is_named() {
         (
             "jobs:\n  check:\n",
             "jobs:\n  publish:\n    runs-on: ubuntu-24.04\n  check:\n",
-            "jobs are [\"check\", \"publish\", \"set-desired\", \"set-desired-mac\"], not check, set-desired and set-desired-mac",
+            "jobs are [\"check\", \"publish\", \"set-desired\", \"set-desired-mac\", \"set-desired-vm-payload\"], not check, set-desired, set-desired-mac and set-desired-vm-payload",
+        ),
+        // A second job that sets the VM payload's service: the lint names it, not only the list.
+        (
+            "jobs:\n  check:\n",
+            "jobs:\n  second:\n    uses: ./.github/workflows/other.yml\n    with:\n      service: js-vm-payload\n  check:\n",
+            "second: sets the service js-vm-payload, which only set-desired-vm-payload sets",
         ),
     ] {
         assert!(text.contains(replace), "{replace:?} is not in {FILE}");
@@ -545,6 +682,18 @@ fn the_check_runs_the_verb_and_the_call_pins_the_client_hostkeeper_releases_with
     assert!(wanted.contains(&("hostkeeper_commit", CLIENT_COMMIT)));
     assert!(wanted.contains(&("hostkeeper_version", CLIENT_RELEASE)));
     assert!(wanted.contains(&("service", "js-agent")));
+    // The VM payload's call: its own service and targets, the rest those of the Linux nodes.
+    let vm = with_wanted_vm_payload();
+    assert!(text.contains(&format!("      service: {SERVICE_VM_PAYLOAD}\n")));
+    assert!(vm.contains(&("service", SERVICE_VM_PAYLOAD)));
+    assert!(vm.contains(&("host_group", HOST_GROUP)));
+    assert!(vm.contains(&("targets", "${{ needs.check.outputs.vm-payload-targets }}")));
+    assert!(
+        wanted
+            .iter()
+            .filter(|(k, _)| !matches!(*k, "service" | "targets"))
+            .all(|pair| vm.contains(pair))
+    );
     assert!(wanted.contains(&("host_group", HOST_GROUP)));
     assert!(
         !wanted

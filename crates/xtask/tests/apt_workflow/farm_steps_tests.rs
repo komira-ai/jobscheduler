@@ -46,7 +46,25 @@ fn number(name: &str) -> usize {
 
 /// The names of the two buck2-farm steps of the committed file.
 const TOOL_STEP: &str = "buck2 build the buildrules command line on the build farm, local 0";
-const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, on the build farm, local 0";
+const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM payload package, on the build farm, local 0";
+
+/// The name of the upload step of the VM payload package, and the step as the committed file
+/// writes it.
+const VM_UPLOAD_NAME: &str = "Upload the VM payload package";
+
+/// The upload step of the VM payload package, as the committed file writes it: from its name to
+/// the line before the stop of buck2's daemon.
+fn vm_upload_step() -> String {
+    let text = text_of(FILE);
+    let start = text
+        .find(&format!("      - name: {VM_UPLOAD_NAME}\n"))
+        .expect("the upload of the VM payload package");
+    let end = start
+        + text[start..]
+            .find("      # No daemon outlives the job")
+            .expect("the comment after it");
+    text[start..end].to_owned()
+}
 
 /// The `uses:` of buck2-farm at the pinned commit, as the committed file writes it.
 fn farm_use() -> String {
@@ -226,6 +244,41 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
+    // The lane's build that builds the guest image's test in place of the release target: the VM
+    // payload package would then be built by no pull request, and its test by none.
+    assert_eq!(
+        problems_with(
+            &format!("          args: {CI_ARGS}\n"),
+            &format!(
+                "          args: {}\n",
+                CI_ARGS.replace("js-vm-payload:release'", "js-vm-payload:test'")
+            ),
+        ),
+        [ci_with(number(CI_STEP))]
+    );
+    // The release's build of the VM payload package without `--out` (the upload would find no
+    // file), as another version than the one asked for, and not as a build of the release target.
+    for (from, to) in [
+        (" --out {1}/js-vm-payload_{0}_amd64.deb", ""),
+        (
+            "-c js_vm_payload.version={0} --out {1}/js-vm-payload_{0}",
+            "-c js_vm_payload.version=0.0.0 --out {1}/js-vm-payload_{0}",
+        ),
+        (
+            "build //packaging/js-vm-payload:release -c",
+            "build //packaging/js-vm-payload:test -c",
+        ),
+    ] {
+        assert_eq!(CI_ARGS.matches(from).count(), 1, "{from}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(from, to)),
+            ),
+            [ci_with(number(CI_STEP))],
+            "{from}"
+        );
+    }
     // Tested on the package each test pins, not the caller's: the release's own bytes untested.
     assert_eq!(
         problems_with(
@@ -306,6 +359,27 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
     assert_eq!(
         problems_of(&late),
         ["job build: farm-connect does not come after the build of assert_remote"]
+    );
+    // The upload of the VM payload package before the build that writes it, and after the stop of
+    // the daemon.
+    let upload = vm_upload_step();
+    let early = with(&upload, "").replace(
+        &format!("      - name: {CI_STEP}\n"),
+        &format!("{upload}      - name: {CI_STEP}\n"),
+    );
+    assert_eq!(
+        problems_of(&early),
+        ["job build: the upload of the VM payload package does not come after the build of //:ci"]
+    );
+    let after_stop = with(&upload, "").replace(
+        "      # A stale table's fix, for the contributor",
+        &format!("{upload}      # A stale table's fix, for the contributor"),
+    );
+    assert_eq!(
+        problems_of(&after_stop),
+        [
+            "job build: the stop of buck2's daemon does not come after the upload of the VM payload package"
+        ]
     );
     let kill_if = format!("        if: {KILL_IF}\n        continue-on-error: true\n");
     assert_eq!(

@@ -96,7 +96,7 @@ fn each_linux_leg_packages_the_agent_as_a_deb_and_uploads_it() {
 }
 
 /// Asserts that `sums` runs no repository code and no hostkeeper verb (it downloads the legs'
-/// artifacts and sums them), lists the archives, the two .debs and the two images, and writes
+/// artifacts and sums them), lists the archives, the three .debs (the VM payload package is amd64 alone) and the two images, and writes
 /// SHA256SUMS over exactly the archives, the .debs and the images, after the list of assets is
 /// checked. Catches sums that leave a package out, a leftover index, and a checkout beside the
 /// sums.
@@ -162,8 +162,21 @@ fn attest_verify_and_publish_carry_the_debs_and_their_bundles() {
         attest.contains("VERSION: ${{ inputs.version }}"),
         "{attest}"
     );
-    // Two for the .debs and two for the images (images.rs reads the latter).
-    assert_eq!(attest.matches("cp \"$BUNDLE\"").count(), 4, "{attest}");
+    // The VM payload package is amd64 alone and is attested after the two of js-agent
+    // (artifacts.rs holds its steps).
+    let vm_payload = attest
+        .find("subject-path: dist/js-vm-payload_${{ inputs.version }}_amd64.deb\n")
+        .expect("the VM payload .deb's attestation");
+    let last_agent = attest
+        .find("subject-path: dist/js-agent_${{ inputs.version }}_arm64.deb\n")
+        .expect("the arm64 .deb's attestation");
+    assert!(last_agent < vm_payload, "{attest}");
+    // One for each of the three .debs and two for the images (images.rs reads the latter).
+    assert_eq!(
+        attest.matches("cp \"$BUNDLE\"").count(),
+        DEBS.len() + 1 + 2,
+        "{attest}"
+    );
     assert!(
         attest.contains("name: bundles\n          path: dist/*.sigstore.json\n"),
         "{attest}"
@@ -202,6 +215,13 @@ fn attest_verify_and_publish_carry_the_debs_and_their_bundles() {
     );
     assert!(
         publish.contains("for package in ./*.deb ./*.oci.tar; do"),
+        "{publish}"
+    );
+    // The body of a new draft names the VM payload package beside the two of js-agent.
+    assert!(
+        publish.contains(
+            "the js-agent .deb packages for amd64 and arm64, the VM payload .deb package (js-vm-payload) for amd64, and the js-lease-server container images"
+        ),
         "{publish}"
     );
     let missing = publish
