@@ -5,11 +5,12 @@
 
 use std::time::Duration;
 
-use js_sched::{CurveTerms, Refusal, RefusalKind};
+use js_sched::{CurveTerms, LoadView, MeasuredSplit, Refusal, RefusalKind};
 use js_sizing::CURVE_SLOTS;
 use js_types::sched::usage::NodeLoad;
 
 use super::super::HostTable;
+use super::super::split::measured_of;
 use super::{LIMIT, NOW_MS, bursts, engine_in, leased, live, mode, reading, teach_bursts, walk};
 use crate::curves::CurveSettings;
 use crate::engine::jobs::PassMetrics;
@@ -166,6 +167,8 @@ fn table(charges: u64, booked: u64, (above, below): (u64, u64)) -> HostTable {
         booked,
         above,
         below,
+        unseen: (0, 0),
+        measured: None,
         cores: 88_000,
         limit: LIMIT,
     }
@@ -204,6 +207,10 @@ fn each_term_of_the_table_is_named_where_it_decides_the_refusal() {
         charges: 50_000,
         booked: 40_000,
         reading: 0,
+        seen: 50_000,
+        unseen: 0,
+        overlap: 0,
+        measured: None,
     };
     assert_eq!(
         bookings.first_over(&[10_000; CURVE_SLOTS]),
@@ -216,10 +223,91 @@ fn each_term_of_the_table_is_named_where_it_decides_the_refusal() {
         charges: 53_200,
         booked: 0,
         reading: 0,
+        seen: 60_000,
+        unseen: 0,
+        overlap: 0,
+        measured: None,
     };
     assert_eq!(
         short.first_over(&booking_at(5, 60_000)),
         Some(refusal(53_200, 60_000, terms))
     );
     assert_eq!(short.first_over(&booking_at(5, 43_600)), None);
+}
+
+/// Asserts which jobs a table counts as started inside the newest reading's window, and by how much
+/// each overlaps it. In a window from 1000 ms to 6000 ms of farm time, a job charged 10 000 m at
+/// slot 0 that started at 4000 ms ran 2000 of its 5000 ms: unseen 10 000 m, overlap 4000 m. One
+/// that started before the window opened (at 500 ms) and that the reading does not hold ran all of
+/// it (10 000 m and 10 000 m); one that started as it closed (6000 ms) ran none of it (10 000 m and
+/// 0). One that started after it closed (6001 ms), one with no start read, and one on a host whose
+/// reading has no window are in neither. A window that closed when it opened takes a job that
+/// started then with no overlap, and divides by nothing. Two jobs add up, and the refusal's terms
+/// carry the sums, with the slot-0 charges of the jobs the reading holds as `seen` and no measured
+/// split on a host with no usable reading. Catches a share taken from the window's opening for a
+/// job that started inside it, a share above the whole, a job started after the close or never
+/// started counted, a division by a window of no length, and a figure dropped from the terms.
+#[test]
+fn a_job_is_unseen_when_it_started_by_the_close_of_the_window_and_overlaps_by_the_share_it_ran() {
+    let charges = [10_000, 99_999];
+    let window = Some((1_000, 6_000));
+    let added = |started, window| {
+        let mut table = table(0, 0, (0, 0));
+        table.add_unseen(&charges, started, window);
+        table.unseen
+    };
+    assert_eq!(added(Some(4_000), window), (10_000, 4_000));
+    assert_eq!(added(Some(500), window), (10_000, 10_000));
+    assert_eq!(added(Some(6_000), window), (10_000, 0));
+    assert_eq!(added(Some(6_001), window), (0, 0));
+    assert_eq!(added(None, window), (0, 0));
+    assert_eq!(added(Some(4_000), None), (0, 0));
+    assert_eq!(added(Some(6_000), Some((6_000, 6_000))), (10_000, 0));
+
+    let mut both = table(20_000, 0, (0, 0));
+    both.add_unseen(&charges, Some(4_000), window);
+    both.add_unseen(&[5_000], Some(1_000), window);
+    assert_eq!(both.unseen, (15_000, 9_000));
+    let terms = both.terms(3);
+    let said = (terms.seen, terms.unseen, terms.overlap, terms.measured);
+    assert_eq!(said, (20_000, 15_000, 9_000, None));
+}
+
+/// How a host's `fallback` is charged and the demand its reading `measured`, of which `busy` was
+/// busy cores; nothing else booked.
+fn view(fallback: bool, measured: Option<u32>, busy: Option<u32>) -> LoadView {
+    LoadView {
+        fallback,
+        measured_cpu_millis: measured,
+        measured_busy_cpu_millis: busy,
+        working_set_bytes: None,
+        left_cpu_millis: 0,
+        left_memory_bytes: 0,
+        predicted_cpu_millis: 0,
+        uncovered_cpu_millis: 0,
+        predicted_memory_bytes: 0,
+        uncovered_memory_bytes: 0,
+        vm_cpu_millis: 0,
+        vm_memory_bytes: 0,
+        cold_this_window: 0,
+        implausible_lease_cpu: false,
+        implausible_idle: false,
+        unchecked_usec: 0,
+    }
+}
+
+/// Asserts the split of a reading's demand: 84 000 m demanded of which 70 000 m busy is 70 000 m
+/// busy and 14 000 m pressure; a demand all busy has no pressure; a host in fallback (its reading
+/// not usable, as the table reads it) and one with no reading have no split. Catches busy and
+/// pressure swapped, pressure taken as the whole demand, and a split said for a reading the table
+/// does not use.
+#[test]
+fn the_demand_splits_into_busy_and_pressure_only_on_a_usable_reading() {
+    let split = |busy, pressure| Some(MeasuredSplit { busy, pressure });
+    let measured = view(false, Some(84_000), Some(70_000));
+    assert_eq!(measured_of(&measured), split(70_000, 14_000));
+    let all_busy = view(false, Some(70_000), Some(70_000));
+    assert_eq!(measured_of(&all_busy), split(70_000, 0));
+    assert_eq!(measured_of(&view(true, Some(84_000), Some(70_000))), None);
+    assert_eq!(measured_of(&view(false, None, None)), None);
 }

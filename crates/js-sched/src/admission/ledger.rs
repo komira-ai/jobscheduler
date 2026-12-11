@@ -242,6 +242,9 @@ struct Readings {
     /// Cores demanded over the last two windows ([`NodeLoad::demand_millicores_since`]),
     /// newest first, in millicores. Known once two consecutive readings are accepted.
     windows: [Option<u32>; 2],
+    /// The cores busy over the same two windows ([`NodeLoad::busy_millicores_since`]), newest
+    /// first, in millicores: each window's demand less the share of it that waited for a CPU.
+    busy: [Option<u32>; 2],
 }
 
 /// The cold leases admitted in one window.
@@ -522,12 +525,14 @@ impl WorkerLoad {
             }
         }
         let older = self.readings.as_ref().and_then(|r| r.windows[0]);
+        let older_busy = self.readings.as_ref().and_then(|r| r.busy[0]);
         let covered: BTreeSet<LeaseId> = load.covered.iter().copied().collect();
         self.take_clocks(&load, counters);
         self.readings = Some(Readings {
             last: load,
             arrived: now,
             windows: [window.map(|(_, demand)| demand), older],
+            busy: [window.map(|(cores, _)| cores), older_busy],
         });
         self.cover(&covered, true);
         if let Some(measured) = self.measured() {
@@ -548,6 +553,17 @@ impl WorkerLoad {
     pub(crate) fn measured(&self) -> Option<u32> {
         let r = self.readings.as_ref()?;
         r.windows.iter().flatten().copied().max()
+    }
+
+    /// The cores busy, in millicores, over the window [`WorkerLoad::measured`] reads: the part of
+    /// its demand a CPU ran, the rest being the busy cores times the share of the window in which
+    /// some task waited for a CPU. Of two windows that demanded the same, the newest. `None`
+    /// before the first window, as `measured` is. It is said, and decides nothing.
+    pub(crate) fn measured_busy(&self) -> Option<u32> {
+        let r = self.readings.as_ref()?;
+        let windows = r.windows.iter().zip(&r.busy).rev();
+        let read = windows.filter_map(|(demand, busy)| demand.zip(*busy));
+        read.max_by_key(|(demand, _)| *demand).map(|(_, busy)| busy)
     }
 
     /// Cores demanded, in millicores, over the window before the newest, which ended at the

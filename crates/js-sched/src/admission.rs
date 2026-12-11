@@ -592,6 +592,10 @@ pub struct LoadView {
     /// waited for a CPU (`NodeLoad::demand_millicores_since`), so a saturated host reads above
     /// its cores. `None` before the first window.
     pub measured_cpu_millis: Option<u32>,
+    /// Of `measured_cpu_millis`, the cores busy over the window it was read from, in millicores;
+    /// the rest of it is those busy cores times the share of that window in which some task
+    /// waited for a CPU. `None` exactly when `measured_cpu_millis` is. Nothing is charged by it.
+    pub measured_busy_cpu_millis: Option<u32>,
     /// The newest reading's working set, as reported.
     pub working_set_bytes: Option<u64>,
     /// The CPU the predicate charges the worker before a new lease, in millicores.
@@ -636,6 +640,7 @@ impl LoadView {
         Self {
             fallback: left.fallback,
             measured_cpu_millis: load.measured(),
+            measured_busy_cpu_millis: load.measured_busy(),
             working_set_bytes: load.working_set(),
             left_cpu_millis: left.cpu,
             left_memory_bytes: left.mem,

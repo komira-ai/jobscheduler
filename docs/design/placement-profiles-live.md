@@ -775,6 +775,36 @@ The live mode books today's memory figure, so its fallback is today's:
 - **The success measure** is total time (wait plus run) per build, against the flat step over matching working
   days, read from the job records.
 
+### The `cpu-curve` refusal line
+Each pass logs one info line per host that refused queued jobs (`a host refused queued jobs in this pass`), and each
+refusal is a debug line (`a host refused a queued job`). For `cpu-curve` the figures read, in this order
+(`crates/js-sched-placer/src/refusals.rs`, `figures`), all in millicores:
+
+- `counted <n>m + new <n>m > limit <n>m`: what the host's CPU table held at the first slot over, what the job books
+  there, and the host's cores times the CPU slack.
+- `slot=<k>`: that slot, `2k` seconds ahead.
+- `charges=`, `booked=`, `reading=`: what filled the table at the slot, summing to `counted`: the running jobs'
+  charges as a reading below them lowers them, what the scheduler books beyond the jobs (leases and VMs), and what
+  the reading shows beyond the charges of the jobs it holds, faded to the slot, less `booked`.
+
+Then what the reading term is read from. These sum to nothing and decide nothing; they are there so the log can tell
+the causes of a large reading term apart (`crates/js-sched-placer/src/curve_split.rs`):
+
+- `seen=`: the slot-0 charges of the jobs the newest reading holds (they had started when its window opened and their
+  leases ran all of it). The reading term is the reading less these, faded.
+- `unseen=`: the slot-0 charges of the other jobs that had started by the time that window closed. They are charged
+  in full, and the reading holds part of their use as well.
+- `overlap=`: each of those jobs' slot-0 charge times the share of the window it ran, summed: about how much of the
+  reading is their use counted a second time. A job placed and not started, or started after the window closed, is
+  in neither `unseen` nor `overlap`.
+- `busy=` and `pressure=`: the demand the reading measured, split. `busy` is the cores busy over the window the
+  demand was read from (the larger of the last two); `pressure` is those busy cores times the share of that window
+  in which some task waited for a CPU. They sum to the measured demand. On a host with no usable reading (in
+  fallback, or before its first window) the line reads `busy=none pressure=none`.
+
+What the reading shows beyond `seen` and `overlap` and that is not `pressure` is load on the host that no job's
+charge accounts for.
+
 ### Predicted against used: the record of each placement and its report
 The owner asked that what the algorithm said would happen be stored beside what then happened, so that its misses can be
 found afterwards, and fixed where they are, rather than tuned around.
