@@ -16,7 +16,7 @@ use super::lifecycle::{listing, refused, start_of};
 use super::mount_rig::{FakeDirs, OWNER, platform, roots_in};
 use super::vm;
 use crate::lifecycle::fake::{FakeRuntime, Log, ManualClock};
-use crate::lifecycle::{config_in, names, reply};
+use crate::lifecycle::{cleanup, config_in, names, reply};
 use crate::support::Scratch;
 
 /// A lifecycle over the VM runtime of a host whose VMs take mounts beneath the roots `data`
@@ -77,6 +77,11 @@ impl Rig {
             std::thread::yield_now();
         }
         panic!("{job_id} never booted: {seen:?}");
+    }
+
+    /// Steps the lifecycle once: the events of the step.
+    fn step(&mut self) -> Vec<Event> {
+        self.life.step()
     }
 
     /// Steps until `job_id` has its result and its cleanup is done: the result and every
@@ -222,6 +227,34 @@ fn a_failed_output_is_a_finding_and_not_a_taint() {
         "{order:?}"
     );
     assert!(!rig.life.is_tainted());
+}
+
+/// Asserts that a VM whose whole life, from its clone to its destroy, is over before the test
+/// looks for its result (the driver has destroyed it, and a step has taken its end and its
+/// cleanup) is still found finished, with its result and its cleanup in their order. Catches
+/// a helper that looks only at the events of the steps it runs itself, which reports a VM
+/// that ended while an earlier step ran as one that never finished.
+#[test]
+fn a_vm_that_ends_before_its_result_is_looked_for_is_found_finished() {
+    let mut rig = rig("vm-mounts-ended-early", FakeDriver::new());
+    let extra = json!({
+        "mounts": [rig.mount(("data", "put"), "/work/.kbf-out", "read_write")],
+    });
+    rig.started("job-vm", &extra);
+    // The VM's thread has run to its end, so the next step takes the end and the cleanup.
+    rig.driver.wait_for(&vm("job-vm"), Step::Destroy);
+    rig.step();
+    let (result, events) = rig.finished("job-vm");
+    assert_eq!(result.outcome, Outcome::Succeeded);
+    let ended: Vec<String> = std::iter::once("result job-vm".to_owned())
+        .chain(cleanup("job-vm"))
+        .collect();
+    let order = names(&events);
+    let seen: Vec<String> = order
+        .into_iter()
+        .filter(|name| ended.contains(name))
+        .collect();
+    assert_eq!(seen, ended);
 }
 
 /// Asserts that a VM start whose file system a VM that takes mounts still cannot take is
