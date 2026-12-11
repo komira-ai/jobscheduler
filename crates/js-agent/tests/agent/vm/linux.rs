@@ -231,7 +231,8 @@ fn a_vm_run_has_a_lease_cgroup_without_memory_limits() {
         vm("run-1"),
         VmSize {
             cpus: 2,
-            memory_mib: 1025 - 64
+            memory_mib: 1025 - 64,
+            disk_bytes: None,
         },
         Some(lease.join("vmm")),
         Vec::new()
@@ -695,7 +696,8 @@ fn the_vm_runtime_of_a_linux_host_is_made_from_its_provision() {
         vm("run-1"),
         VmSize {
             cpus: 2,
-            memory_mib: 1025 - VMM_ALLOWANCE_MIB
+            memory_mib: 1025 - VMM_ALLOWANCE_MIB,
+            disk_bytes: None,
         },
         Some(lease.join("vmm")),
         Vec::new()

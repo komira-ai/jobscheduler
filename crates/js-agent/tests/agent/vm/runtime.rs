@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use js_agent::lifecycle::{Body, Exit, RunHandle, Runtime, Status};
+use js_agent::lifecycle::{Body, Exit, RunHandle, Runtime, Status, label};
 use js_agent::vm::{NoVmSlot, VM_SLOTS, VmPlatform, VmRuntime};
 use js_agent_wire::limits::{MAX_LOG_STREAM_LEN, MAX_WALL_MS};
 use js_agent_wire::{LogTail, NativeSpec, NetworkLevel, refusal};
@@ -72,7 +72,8 @@ fn a_run_clones_boots_execs_collects_and_destroys_in_that_order() {
                 one.clone(),
                 VmSize {
                     cpus: 2,
-                    memory_mib: 1025
+                    memory_mib: 1025,
+                    disk_bytes: None,
                 },
                 None,
                 Vec::new()
@@ -605,6 +606,40 @@ fn the_guest_is_the_booking_less_the_vmm_allowance() {
     );
     assert_eq!(booted_with(VmPlatform::mac(), (1 << 30) + 1), Ok(1025));
     assert_eq!(booted_with(VmPlatform::mac(), 1 << 20), Ok(1));
+}
+
+/// The disk a run whose agent label of its booked disk is `booked` (none: no label) boots
+/// its VM with.
+fn disk_booted_with(booked: Option<&str>) -> Option<u64> {
+    let driver = Arc::new(FakeDriver::new());
+    let mut rt = runtime(&driver);
+    let mut run = spec("run-1", &["x"]);
+    if let Some(bytes) = booked {
+        run.labels
+            .insert(label::DISK_BYTES.to_owned(), bytes.to_owned());
+    }
+    let id = rt.create_and_start(&run).unwrap();
+    driver.wait_for(&vm("run-1"), Step::Boot);
+    let disk = driver.calls().into_iter().find_map(|call| match call {
+        Call::Boot(_, size, ..) => Some(size.disk_bytes),
+        _ => None,
+    });
+    let _ = ended(&mut rt, &driver, &id);
+    rt.remove(&id).unwrap();
+    disk.unwrap()
+}
+
+/// Asserts that a VM boots with the disk its run books, read from the agent's label of it (5
+/// GiB boots with 5 GiB), and with none when the run books none (the label says 0, or there
+/// is no label) or the label is not a number. Catches a driver that charges a job's copies
+/// of its mounts against no budget, or against a budget of zero bytes that refuses every
+/// mount of a job that books no disk.
+#[test]
+fn a_vm_boots_with_the_disk_its_run_books() {
+    assert_eq!(disk_booted_with(Some("5368709120")), Some(5 << 30));
+    assert_eq!(disk_booted_with(Some("0")), None);
+    assert_eq!(disk_booted_with(Some("many")), None);
+    assert_eq!(disk_booted_with(None), None);
 }
 
 /// Asserts that `VmPlatform::mac` is what `VmRuntime::new` runs on: [`VM_SLOTS`] slots, no

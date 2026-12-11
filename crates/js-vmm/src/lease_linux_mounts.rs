@@ -31,10 +31,10 @@ use js_vm_lease::{VmMount, VmMountMode};
 pub const BLOCK_BYTES: u64 = 4096;
 
 /// The bytes of an inode.
-const INODE_BYTES: u64 = 256;
+pub(crate) const INODE_BYTES: u64 = 256;
 
 /// The length from which a link's target takes a block of its own.
-const LONG_LINK_BYTES: u64 = 60;
+pub(crate) const LONG_LINK_BYTES: u64 = 60;
 
 /// The bytes of a directory's `.` and `..`.
 const DOT_ENTRIES_BYTES: u64 = 24;

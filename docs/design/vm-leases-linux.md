@@ -664,6 +664,8 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   (`m/<index>/<rest>`), so that the guest reports on them.
 - `VmDriver::collect` and the protocol's `Collect` request gain the outputs to copy, the put mount's resolved host
   directory, and the owner ids of the files it writes.
+- `VmSize` gains the disk the run books (`disk_bytes`, absent when it books none), which bounds the copies of the
+  read-only mounts (below).
 - Each new field is optional. A request without them parses as before, and an older helper skips them. The Mac
   helper ignores them. No Mac gets a VM job with mounts, because no Mac reports `vm-mounts`.
 
@@ -679,7 +681,19 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   each entry from its directory's descriptor with `O_NOFOLLOW` and copies a link as a link, a file from the opened
   descriptor, and a directory through it. It keeps each entry's owner, mode and times, and keeps two names of one
   file as two names of one copy. It refuses a pipe, a socket or a device, and does not copy extended attributes.
-  The copy is removed whether or not the image was made. The helper sizes each image from the copy's bytes plus a
+  The copy is bounded. A file is copied as far as the size it had when it was opened (a file the job grows during
+  the copy is cut there, one that shrinks keeps that size with a hole for the rest), and only its data, as
+  `SEEK_DATA` and `SEEK_HOLE` find it, so a hole stays a hole. The copies of one boot are charged, before each entry
+  is made, an inode and their bytes (an inode's 256 bytes in the image, a block for a directory and for a link of
+  60 bytes or more, and a file's data in whole blocks) against one budget: the disk the job books (`VmSize`'s
+  optional `disk_bytes`, which the agent fills from the run's booked disk), but never more than half of what the
+  store's file system has free when the boot begins, and that half when the job books none, since the image made
+  of a copy takes about as much again; and half the store's free inodes. Before each image's file is made, the
+  budget is also charged what the image's file system writes for itself (two bitmaps and a group descriptor for each
+  128 MiB group), since an image is sized from the lengths of its files, sparse or not. A copy that would pass either stops
+  at once, and the start fails as `vm-clone-failed` naming the mount, the entry, the limit and the bytes or
+  inodes. The copy is removed whether or not the image was made, and a copy a crash left is removed with its run by
+  the agent's start sweep (2.8), which destroys every run it finds. The helper sizes each image from the copy's bytes plus a
   margin. Today the one inputs
   image has a fixed size of 256 MiB (`INPUTS_BYTES`). The existing inputs disk stays, and holds `mounts.json`: the
   mount table (index, target, mode, `no_exec`). Each image is attached read-only, with the drive id
@@ -717,6 +731,7 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
 |---|---|
 | The provider refuses the ref, fails, or does not mount in time | As for every job: `provider-refused`, `provider-failed` or `input-unavailable: provider-wait` (the server requeues the last). The agent makes nothing for the VM. |
 | An inputs image cannot be made (no space in the store, a read error of the source) | `failed_to_start`, `vm-clone-failed`, naming the mount. The helper removes the run's files, as for every failed clone. |
+| The copies of the read-only mounts would pass the job's booked disk, half the store's free space or half its free inodes (9.4) | `failed_to_start`, `vm-clone-failed`, naming the mount, the entry or the image, the limit and its bytes or inodes. The copy stops before that entry, and the helper removes the copy and the run's files, as for every failed clone. |
 | A mount in the guest fails | `failed_to_start`, `vm-guest-protocol`. |
 | A declared output is missing, is not a regular file, or is not below the put mount's target (or the job has no put mount) | The helper does not copy it. The agent records the finding `outputs-failed` with the paths. The exit status does not change. |
 | The outputs disk is not clean (the run was stopped with `SIGKILL`, 2.8) | The helper copies no output, and the agent records `outputs-failed`. The log tails are read as before, and the exit status does not change. |

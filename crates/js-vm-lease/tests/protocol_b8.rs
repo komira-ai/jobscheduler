@@ -1,11 +1,11 @@
-//! The line protocol across releases (B8): the mounts of `boot`, the outputs of `run_command`
-//! and the copy of `collect` are optional. A line of the previous release, without them, parses
-//! on this one as a call without them; a line of this release, with them, parses on a reader of
-//! the previous release, which skips them.
+//! The line protocol across releases (B8): the mounts of `boot`, the booked disk of its size,
+//! the outputs of `run_command` and the copy of `collect` are optional. A line of the previous
+//! release, without them, parses on this one as a call without them; a line of this release,
+//! with them, parses on a reader of the previous release, which skips them.
 //!
 //! [`previous`] is the previous release's reader: its request and reply types as they were
 //! before the fields existed, field for field and with the same serde attributes. The types
-//! that did not change (`VmName`, `VmSize`, `ExecEnd`, `VmError`) are this release's.
+//! that did not change (`VmName`, `ExecEnd`, `VmError`) are this release's.
 
 use std::path::PathBuf;
 
@@ -19,8 +19,14 @@ use js_vm_lease::{
 mod previous {
     use std::path::PathBuf;
 
-    use js_vm_lease::{ExecEnd, VmError, VmName, VmSize};
+    use js_vm_lease::{ExecEnd, VmError, VmName};
     use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct VmSize {
+        pub cpus: u32,
+        pub memory_mib: u64,
+    }
 
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
     pub struct ExecRequest {
@@ -90,6 +96,13 @@ fn vm(name: &str) -> VmName {
 const SIZE: VmSize = VmSize {
     cpus: 2,
     memory_mib: 4096,
+    disk_bytes: None,
+};
+
+/// [`SIZE`] as the previous release has it.
+const OLD_SIZE: previous::VmSize = previous::VmSize {
+    cpus: 2,
+    memory_mib: 4096,
 };
 
 /// The mounts of a job with one tree and a put mount.
@@ -152,7 +165,7 @@ fn before(line: &str) -> previous::Request {
 fn a_line_of_the_previous_release_parses_as_a_call_without_the_new_fields() {
     let old = previous::Request::Boot {
         vm: vm("run-1"),
-        size: SIZE,
+        size: OLD_SIZE,
         cgroup: Some(PathBuf::from("/sys/fs/cgroup/j/vm-1/vmm")),
     };
     let line = serde_json::to_string(&old).unwrap();
@@ -214,26 +227,30 @@ fn a_line_of_the_previous_release_parses_as_a_call_without_the_new_fields() {
     assert_eq!(serde_json::to_string(&reply).unwrap(), line);
 }
 
-/// Asserts that each line this release writes with the new fields set (a boot with mounts, a
-/// command with outputs, a collect with a copy, a reply with how the copies went) parses on the
-/// previous release's reader as the call it knew, the new fields skipped. Catches a field that
+/// Asserts that each line this release writes with the new fields set (a boot with mounts and
+/// a booked disk, a command with outputs, a collect with a copy, a reply with how the copies
+/// went) parses on the previous release's reader as the call it knew, the new fields skipped. Catches a field that
 /// an older reader would refuse (a renamed tag, a changed type of a known field), which would
 /// make an older `js-vmm` fail every VM run of a newer agent.
 #[test]
 fn a_line_with_the_new_fields_parses_on_the_previous_release_which_skips_them() {
     let boot = Request::Boot {
         vm: vm("run-1"),
-        size: SIZE,
+        size: VmSize {
+            disk_bytes: Some(5 << 30),
+            ..SIZE
+        },
         cgroup: None,
         mounts: mounts(),
     };
     let line = serde_json::to_string(&boot).unwrap();
     assert!(line.contains(r#""mounts":["#), "{line}");
+    assert!(line.contains(r#""disk_bytes":5368709120"#), "{line}");
     assert_eq!(
         before(&line),
         previous::Request::Boot {
             vm: vm("run-1"),
-            size: SIZE,
+            size: OLD_SIZE,
             cgroup: None,
         }
     );
