@@ -2,11 +2,10 @@
 //! and the real implementation of it.
 //!
 //! [`VmHost`] holds the calls that start or end a process, change a file's owner, move the
-//! helper between cgroups, make a file system, or run work with other file-system ids (the
-//! reads of the outputs disk as the VM user and the writes into the put mount as its owner
-//! ids). Plain file work under the store (making
-//! directories and sparse files, hard links, writing `vm.json`) is done by the driver
-//! itself. A test drives the driver over a fake host and never starts a process.
+//! helper between cgroups, make a file system, read the free space of one, or run work with
+//! other file-system ids (the reads of the outputs disk as the VM user and the writes into
+//! the put mount as its owner ids). Plain file work under the store (making directories and
+//! sparse files, hard links, writing `vm.json`) is done by the driver itself. A test drives the driver over a fake host and never starts a process.
 //!
 //! [`RealVmHost`] is thin on purpose: every program it starts is named by an absolute path
 //! with an empty environment, a process is ended through a pidfd (so a pid that was reused
@@ -46,6 +45,32 @@ pub struct VmUser {
     pub uid: u32,
     /// The group id.
     pub gid: u32,
+}
+
+/// What a file system has free for a writer that is not root, as `statvfs` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FreeSpace {
+    /// Bytes.
+    pub bytes: u64,
+    /// Inodes; [`u64::MAX`] on a file system that makes inodes as it needs them and so has
+    /// no count of them (`f_files` is 0, as on btrfs).
+    pub inodes: u64,
+}
+
+impl FreeSpace {
+    /// The free space of the `statvfs` fields: `available` blocks of `fragment` bytes, and
+    /// `available_inodes` of `inodes` in all.
+    #[must_use]
+    pub fn of(available: u64, fragment: u64, inodes: u64, available_inodes: u64) -> Self {
+        Self {
+            bytes: available.saturating_mul(fragment),
+            inodes: if inodes == 0 {
+                u64::MAX
+            } else {
+                available_inodes
+            },
+        }
+    }
 }
 
 /// The processes, cgroups, owners and file systems of one host, as the Linux VM driver
@@ -116,6 +141,13 @@ pub trait VmHost: Send + Sync {
     ///
     /// The owner could not be changed.
     fn chown(&self, path: &Path, user: VmUser) -> io::Result<()>;
+
+    /// What the file system of `dir` has free.
+    ///
+    /// # Errors
+    ///
+    /// The file system cannot be asked (`dir` is missing).
+    fn free_space(&self, dir: &Path) -> io::Result<FreeSpace>;
 
     /// Removes the directory `path` and everything in it. A directory that is not there is
     /// an error of kind `NotFound`.
@@ -342,6 +374,16 @@ impl VmHost for RealVmHost {
 
     fn chown(&self, path: &Path, user: VmUser) -> io::Result<()> {
         std::os::unix::fs::chown(path, Some(user.uid), Some(user.gid))
+    }
+
+    fn free_space(&self, dir: &Path) -> io::Result<FreeSpace> {
+        let stat = rustix::fs::statvfs(dir)?;
+        Ok(FreeSpace::of(
+            stat.f_bavail,
+            stat.f_frsize,
+            stat.f_files,
+            stat.f_favail,
+        ))
     }
 
     fn remove_tree(&self, path: &Path) -> io::Result<()> {
@@ -844,5 +886,40 @@ mod tests {
         });
         let payload = caught.expect_err("the panic comes back");
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"the work failed"));
+    }
+
+    /// Asserts the free space of a file system is its available blocks times their size, and
+    /// its available inodes, or no bound on inodes when it counts none (btrfs). Catches a
+    /// budget of free blocks taken as bytes, and a store on a file system without an inode
+    /// count that refuses every copy for want of inodes.
+    #[test]
+    fn free_space_is_the_available_bytes_and_inodes() {
+        assert_eq!(
+            FreeSpace::of(10, 4096, 100, 7),
+            FreeSpace {
+                bytes: 40960,
+                inodes: 7
+            }
+        );
+        assert_eq!(
+            FreeSpace::of(u64::MAX, 4096, 0, 0),
+            FreeSpace {
+                bytes: u64::MAX,
+                inodes: u64::MAX
+            }
+        );
+    }
+
+    /// Asserts the real host reads the free space of a directory's file system, and that a
+    /// missing directory is an error of kind `NotFound`. Catches a boot that cannot tell what
+    /// its store has free.
+    #[test]
+    fn the_real_host_reads_the_free_space_of_a_directory() {
+        let dir = scratch("host-free-space");
+        let host = host_in(&dir);
+        let free = host.free_space(&dir).expect("free space");
+        assert!(free.bytes > 0, "{free:?}");
+        let err = host.free_space(&dir.join("missing")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
     }
 }

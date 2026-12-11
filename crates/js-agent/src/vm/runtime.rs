@@ -47,7 +47,7 @@ use crate::cli_runtime::tail_of;
 use crate::facts::Streams;
 use crate::lifecycle::{
     Body, Exit, Found, FsPrepared, JobFs, NativeRefusal, RunHandle, RunSpec, Runtime, RuntimeError,
-    Status,
+    Status, label,
 };
 
 /// What the VMM needs of memory beyond the guest's own, in MiB: the lease books the guest's
@@ -217,8 +217,10 @@ fn code_of(end: ExecEnd) -> i32 {
     }
 }
 
-/// The size of a run's VM: its CPU booking rounded up to whole CPUs (at least one) and its
-/// memory booking rounded up to whole MiB, less the platform's allowance for the VMM.
+/// The size of a run's VM: its CPU booking rounded up to whole CPUs (at least one), its
+/// memory booking rounded up to whole MiB, less the platform's allowance for the VMM, and the
+/// disk it books, from the agent's own label of it ([`label::DISK_BYTES`], which a job's
+/// labels cannot set): none when the label is absent or says 0.
 ///
 /// # Errors
 ///
@@ -238,6 +240,11 @@ fn size_of(spec: &RunSpec, platform: &VmPlatform) -> Result<VmSize, RuntimeError
     Ok(VmSize {
         cpus: u32::try_from(cpus).unwrap_or(u32::MAX),
         memory_mib: booked_mib.saturating_sub(platform.allowance_mib),
+        disk_bytes: spec
+            .labels
+            .get(label::DISK_BYTES)
+            .and_then(|bytes| bytes.parse().ok())
+            .filter(|bytes| *bytes > 0),
     })
 }
 

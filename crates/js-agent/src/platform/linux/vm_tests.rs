@@ -15,8 +15,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::{gives_mounts, offer, report_vm};
 use crate::cli::Cli;
-use crate::vm::check::tests::{Host, STORE, good};
-use crate::vm::check::{CgroupPlace, MANIFEST};
+use crate::vm::check::CgroupPlace;
+use crate::vm::check::tests::{DRIVER, Host, STORE, good};
 use crate::vm::{
     MAX_CPUS_CAPABILITY, MAX_MEM_GIB_CAPABILITY, Provision, SLOTS_CAPABILITY, VM_IMAGE_CAPABILITY,
     VmSettings,
@@ -39,13 +39,19 @@ fn settings(name: &str) -> (TestDir, VmSettings) {
     (dir, settings)
 }
 
-/// [`good`] with the store's files moved to where `store` is.
-fn host_at(store: &Path) -> Host {
+/// [`good`] with the driver and the store's files moved to where `settings` names them.
+fn host_at(settings: &VmSettings) -> Host {
     let mut host = good();
-    for name in [MANIFEST, "firecracker", "jailer"] {
-        let from = PathBuf::from(format!("{STORE}/bin/{name}"));
+    let mut moves = vec![(PathBuf::from(DRIVER), settings.driver().to_owned())];
+    for file in ["bin/manifest.json", "bin/firecracker", "bin/jailer"]
+        .into_iter()
+        .chain(["base/manifest.json", "base/vmlinux", "base/rootfs.ext4"])
+    {
+        moves.push((Path::new(STORE).join(file), settings.store().join(file)));
+    }
+    for (from, to) in moves {
         let bytes = host.files.remove(&from).unwrap();
-        host.files.insert(store.join("bin").join(name), bytes);
+        host.files.insert(to, bytes);
     }
     host
 }
@@ -108,7 +114,7 @@ fn vm_keys(hello: &Hello) -> Vec<&str> {
 fn a_host_that_passes_the_check_is_offered_vms_with_a_slot_for_each_whole_cpu() {
     let (_dir, wanted) = settings("vm-offer-pass");
     fs::write(wanted.store().join("base/manifest.json"), IMAGE_MANIFEST).unwrap();
-    let host = host_at(wanted.store());
+    let host = host_at(&wanted);
     let mut err = Vec::new();
     let offered = offer(Some(wanted.clone()), &host, &mut err).unwrap();
     assert_eq!(String::from_utf8(err).unwrap(), "");
@@ -181,7 +187,8 @@ fn a_host_that_asked_for_no_vms_is_not_checked_and_reports_none() {
 
 /// Asserts that each point of the start check, failed alone on an otherwise good host (no KVM
 /// device, another KVM API version, a cgroup that does not offer one of `memory`, `cpu` or
-/// `pids`, a Firecracker whose hash differs from the manifest's, a missing jailer, an unreadable
+/// `pids`, no driver, no root disk of the guest image, a Firecracker whose hash differs from
+/// the manifest's, a missing jailer, an unreadable
 /// manifest, no user `jsvm`, and a `firecracker` cgroup at the mount's root), gives no settings
 /// and exactly one warning line that names the check and what was found, and that a hello made
 /// from that outcome has no `vm.*` key, so the agent offers containers only. Catches a host
@@ -193,7 +200,8 @@ fn each_failed_start_check_logs_its_name_and_reports_no_vm_key() {
     let bin = store.join("bin");
     let controllers = "/cg/unit.slice/agent.service/cgroup.controllers";
     type Break = fn(&mut Host, &Path);
-    let cases: [(&str, Break, String); 10] = [
+    let driver = wanted.driver().display().to_string();
+    let cases: [(&str, Break, String); 12] = [
         (
             "no-kvm",
             |host, _| host.kvm = Err("/dev/kvm cannot be opened: No such file or directory".into()),
@@ -241,6 +249,23 @@ fn each_failed_start_check_logs_its_name_and_reports_no_vm_key() {
             ),
         ),
         (
+            "no-driver",
+            |host, store| host.remove(&format!("{}/js-vmm", store.parent().unwrap().display())),
+            format!(
+                "driver: {driver} is missing: --vm-driver names the js-vmm binary, which the \
+                 js-vm-payload package installs"
+            ),
+        ),
+        (
+            "no-rootfs",
+            |host, store| host.remove(&format!("{}/base/rootfs.ext4", store.display())),
+            format!(
+                "image: {}/base/rootfs.ext4 is missing: the js-vm-payload package installs the \
+                 guest image there",
+                store.display()
+            ),
+        ),
+        (
             "firecracker-hash",
             |host, store| host.put(&format!("{}/bin/firecracker", store.display()), "abd"),
             format!(
@@ -276,7 +301,7 @@ fn each_failed_start_check_logs_its_name_and_reports_no_vm_key() {
         ),
     ];
     for (name, spoil, why) in cases {
-        let mut host = host_at(&store);
+        let mut host = host_at(&wanted);
         spoil(&mut host, &store);
         let mut err = Vec::new();
         let offered = offer(Some(wanted.clone()), &host, &mut err);
@@ -350,9 +375,11 @@ fn cli(flags: &[&str]) -> Cli {
 
 /// Asserts the flags: neither is off, both given are parsed on the Linux build, and each is
 /// counted among the flags only the crun runtime takes (so `--allow-container-engine` refuses
-/// them by name) and among every flag of the set (so `--no-jobs` refuses them); and the
-/// settings refuse one without the other, naming the flag, and a driver or store that is
-/// not there. Catches a VM flag that an engine host or a host that runs no job would take.
+/// them by name) and among every flag of the set (so `--no-jobs` refuses them); the settings
+/// refuse one without the other and a path that is not absolute, naming the flag; and a driver
+/// that is not there is not refused by the flags but by the start check, whose warning names
+/// it. Catches a VM flag that an engine host or a host that runs no job would take, and an
+/// agent that exits at every start of its unit while its VM payload is not installed.
 #[test]
 fn the_vm_flags_are_the_crun_runtimes_and_need_each_other() {
     let off = cli(&[]);
@@ -384,15 +411,36 @@ fn the_vm_flags_are_the_crun_runtimes_and_need_each_other() {
         driver_only.os.vm.settings(),
         Err("--vm-driver: needs --vm-store".to_owned())
     );
+    let relative = cli(&["--vm-driver", "js-vmm", "--vm-store", &store_text]);
+    assert_eq!(
+        relative.os.vm.settings(),
+        Err("--vm-driver: must be an absolute path to the js-vmm binary".to_owned())
+    );
+    let relative = cli(&["--vm-driver", &driver_text, "--vm-store", "vm-store"]);
+    assert_eq!(
+        relative.os.vm.settings(),
+        Err(
+            "--vm-store: must be an absolute path to a directory holding the base image `base`"
+                .to_owned()
+        )
+    );
     let missing = cli(&[
         "--vm-driver",
         "/nonexistent/js-vmm",
         "--vm-store",
-        &store_text,
+        "/nonexistent/vm-store",
     ]);
+    let settings = missing.os.vm.settings().unwrap().unwrap();
+    assert_eq!(settings.driver(), Path::new("/nonexistent/js-vmm"));
+    assert_eq!(settings.store(), Path::new("/nonexistent/vm-store"));
+    let mut err = Vec::new();
+    assert_eq!(offer(Some(settings), &good(), &mut err), None);
     assert_eq!(
-        missing.os.vm.settings(),
-        Err("--vm-driver: must be an absolute path to the js-vmm binary".to_owned())
+        String::from_utf8(err).unwrap(),
+        warning(
+            "driver: /nonexistent/js-vmm is missing: --vm-driver names the js-vmm binary, which \
+             the js-vm-payload package installs"
+        )
     );
 }
 

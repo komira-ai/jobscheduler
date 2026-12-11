@@ -13,9 +13,9 @@ of it is required, and a build farm outage turns it red and holds nothing.
 One use of it holds the release back. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
-last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci
-//images/vm-guest:test`, with the same setup and `local: 0` (a build of a test target runs no
-test), and the release tells the fleet about itself only when every test passed
+last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo
+//images/vm-guest:test //packaging/js-vm-payload:test`, with the same setup and `local: 0` (a
+build of a test target runs no test), and the release tells the fleet about itself only when every test passed
 ([release.md](release.md), step 8a). So
 while the build farm cannot be reached, a release is published but not deployed; re-run its failed
 jobs once the farm answers.
@@ -45,9 +45,11 @@ The members listed below leave out some of these steps. The summary line must re
    (`buck2 build buildrules//cli:buildrules --out <file>`).
 3. `cargo xtask farm-table` checks the generated table with it, and refuses a stale one and hands
    over its fix (below).
-4. komira's buck2-farm action builds `//:ci`, `//:mojo` and `//images/vm-guest:test`, the test of
+4. komira's buck2-farm action builds `//:ci`, `//:mojo`, `//images/vm-guest:test`, the test of
    the Linux VM guest image, which builds the image
-   ([images/vm-guest/README.md](../images/vm-guest/README.md)).
+   ([images/vm-guest/README.md](../images/vm-guest/README.md)), and
+   `//packaging/js-vm-payload:test`, the test of the VM payload package, which builds the package
+   ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)).
 
 `//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
 (komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
@@ -185,7 +187,7 @@ neither. Then:
 ```sh
 buck2 build //crates/js-sched-placer:test    # one member's tests
 buck2 build //src/js_types:js_types          # one Mojo package, its tests and README examples
-buck2 build //:ci //:mojo //images/vm-guest:test  # what farm.yml builds
+buck2 build //:ci //:mojo //images/vm-guest:test //packaging/js-vm-payload:test   # what farm.yml builds
 buck2 log what-failed                        # the failing actions and their commands
 ```
 
@@ -308,7 +310,9 @@ The same step builds `//images/vm-guest:test`. Its inputs are pinned, so it come
 unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either builds the kernel,
 the toolchain and the root again, which took 76 minutes on the farm in one build of the branch
 that added it (the build's log, from its start to the image action, queueing included), alongside
-`//:ci` and within the step's 120.
+`//:ci` and within the step's 120. It builds `//packaging/js-vm-payload:test` too, from that image,
+js-vmm and Firecracker's pinned release; it is built again when one of them or `crates/js-vm-image`
+changed.
 
 The same step builds `//:mojo`, the Mojo packages of `src/`. Their first build on the farm builds
 komira's Mojo and C/C++ toolchains and the komira packages they depend on, unless the farm's cache

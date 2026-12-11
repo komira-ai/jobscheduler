@@ -231,3 +231,61 @@ vm_image_test = rule(
         "_tool": attrs.dep(default = _TOOL),
     },
 )
+
+def _vm_payload_impl(ctx):
+    out = ctx.actions.declare_output("js-vm-payload_{}_amd64.deb".format(ctx.attrs.version))
+    work = ctx.actions.declare_output("work", dir = True)
+    ctx.actions.run(
+        cmd_args(
+            _tool(ctx),
+            "payload",
+            "--version",
+            ctx.attrs.version,
+            "--driver",
+            ctx.attrs.driver,
+            "--firecracker",
+            ctx.attrs.firecracker,
+            "--firecracker-version",
+            ctx.attrs.firecracker_version,
+            "--image",
+            ctx.attrs.image,
+            "--work",
+            work.as_output(),
+            "--out",
+            out.as_output(),
+        ),
+        category = "vm_payload",
+    )
+    return [DefaultInfo(default_output = out)]
+
+# The VM payload package (packaging/js-vm-payload/README.md): `js-vm-payload_<version>_amd64.deb`,
+# holding the driver helper, Firecracker and its jailer with their manifest, and the guest image.
+vm_payload = rule(
+    impl = _vm_payload_impl,
+    attrs = {
+        "driver": attrs.source(),
+        "firecracker": attrs.source(),
+        "firecracker_version": attrs.string(),
+        "image": attrs.source(),
+        "version": attrs.string(),
+        "_tool": attrs.dep(default = _TOOL),
+    },
+)
+
+def _vm_payload_test_impl(ctx):
+    marker = ctx.actions.declare_output("passed")
+    ctx.actions.run(
+        cmd_args(_tool(ctx), "payload-check", "--deb", ctx.attrs.deb, "--marker", marker.as_output()),
+        category = "vm_payload_test",
+    )
+    return [DefaultInfo(default_output = marker)]
+
+# The package's test, run when the target is built: the package holds exactly its files, owned by
+# root, and its manifests and SHA256SUMS name each file by its SHA-256 (`js-vm-image payload-check`).
+vm_payload_test = rule(
+    impl = _vm_payload_test_impl,
+    attrs = {
+        "deb": attrs.source(),
+        "_tool": attrs.dep(default = _TOOL),
+    },
+)

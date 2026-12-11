@@ -28,6 +28,7 @@ fn request() -> ExecRequest {
 const SIZE: VmSize = VmSize {
     cpus: 2,
     memory_mib: 4096,
+    disk_bytes: None,
 };
 
 /// Runs a whole life of `name` on `driver`.

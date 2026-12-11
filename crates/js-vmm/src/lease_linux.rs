@@ -21,7 +21,9 @@
 //!                               [`crate::lease_linux_mounts`], attached read-only as the
 //!                               drive `inputs-<index>`
 //!     inputs-<index>.copy/      that copy (mode 0700, made by the snapshot module), there
-//!                               only while the image is made
+//!                               only while the image is made; the copies of a boot are
+//!                               charged to the disk the job books, at most half of what
+//!                               the store has free
 //!     outputs.ext4              sparse file the guest formats and mounts at /outputs
 //!     jailer.log                the jailer's and Firecracker's standard error
 //! <store>/jail/firecracker/<name>/root/
@@ -88,7 +90,7 @@ use crate::lease_linux_disks::{
 use crate::lease_linux_host::{VmHost, VmUser};
 use crate::lease_linux_mounts::{image_bytes, inode_count, measure, table_of};
 use crate::lease_linux_put;
-use crate::lease_linux_snapshot;
+use crate::lease_linux_snapshot::{self, Budget};
 use crate::lease_system::{Control, DriverTiming, EXEC_PORT, lock};
 
 /// How much of the jailer's log an error carries.
@@ -251,10 +253,20 @@ impl<H: VmHost> LinuxDriver<H> {
             (inputs, INPUTS_IMAGE.to_owned(), true),
             (layout.run_file(OUTPUTS), OUTPUTS.to_owned(), true),
         ];
+        // One budget for the copies of all the mounts (`lease_linux_snapshot`), from what the
+        // job books and what the store has free before the first is made.
+        let run = layout.run();
+        let free = host.free_space(&run).map_err(|e| {
+            format!(
+                "vm-clone-failed: read the free space of {}: {e}",
+                run.display()
+            )
+        })?;
+        let mut budget = Budget::new(size.disk_bytes, free);
         for mount in mounts {
             if let VmMountMode::ReadOnly { source } = &mount.mode {
                 let name = image_name(mount.index);
-                self.make_mount_image(layout, mount.index, source)
+                self.make_mount_image(layout, mount.index, source, &mut budget)
                     .map_err(|e| {
                         format!(
                             "vm-clone-failed: mount {} ({}): {e}",
@@ -312,13 +324,19 @@ impl<H: VmHost> LinuxDriver<H> {
     }
 
     /// Makes the image of the `READ_ONLY` mount `index` of the run from the directory
-    /// `source`: from a private copy of it ([`lease_linux_snapshot`]), sized from the copy.
-    /// The copy is removed whether or not the image was made, and one a boot that crashed
-    /// left is removed first.
-    fn make_mount_image(&self, layout: &Layout, index: u32, source: &Path) -> Result<(), String> {
+    /// `source`: from a private copy of it ([`lease_linux_snapshot`]), charged to `budget`,
+    /// sized from the copy. The copy is removed whether or not the image was made, and one a
+    /// boot that crashed left is removed first.
+    fn make_mount_image(
+        &self,
+        layout: &Layout,
+        index: u32,
+        source: &Path,
+        budget: &mut Budget,
+    ) -> Result<(), String> {
         let holder = layout.run_file(&lease_linux_snapshot::holder_name(index));
         let _ = std::fs::remove_dir_all(&holder);
-        let made = self.image_of_copy(layout, index, source, &holder);
+        let made = self.image_of_copy(layout, index, source, &holder, budget);
         // The copy is the job's tree, kept only for the tool; it cannot be in the way of a
         // boot again, which removes it first.
         let _ = std::fs::remove_dir_all(&holder);
@@ -332,12 +350,15 @@ impl<H: VmHost> LinuxDriver<H> {
         index: u32,
         source: &Path,
         holder: &Path,
+        budget: &mut Budget,
     ) -> Result<(), String> {
-        let tree = lease_linux_snapshot::snapshot(source, holder)?;
+        let tree = lease_linux_snapshot::snapshot(source, holder, budget)?;
         let image = layout.run_file(&image_name(index));
         // The copy was just made by this process, so `measure` failing is no different from
-        // the sparse file failing: both are the image that could not be made.
+        // the sparse file failing: both are the image that could not be made. What the image's
+        // file system writes for itself is charged before its file is made.
         let size = measure(&tree)
+            .and_then(|size| budget.image(image_bytes(&size)).map(|()| size))
             .and_then(|size| make_sparse(&image, image_bytes(&size)).map(|()| size))
             .map_err(|e| format!("make {}: {e}", image.display()))?;
         self.host

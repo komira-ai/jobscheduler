@@ -52,6 +52,7 @@ fn every_request_is_answered_in_order_and_a_kill_acts_at_once() {
     let size = VmSize {
         cpus: 2,
         memory_mib: 4096,
+        disk_bytes: None,
     };
     let call = |request: Request| session.call(&request).unwrap();
     assert_eq!(call(Request::Clone { vm: one.clone() }), Reply::Done);
@@ -240,6 +241,7 @@ fn the_lines_are_spelled_as_documented() {
         size: VmSize {
             cpus: 2,
             memory_mib: 4096,
+            disk_bytes: None,
         },
         cgroup: None,
         mounts: Vec::new(),
@@ -270,6 +272,7 @@ fn the_lines_are_spelled_as_documented() {
 const SIZE: VmSize = VmSize {
     cpus: 2,
     memory_mib: 4096,
+    disk_bytes: None,
 };
 
 /// Asserts that a boot line written before the cgroup existed (no `cgroup` key) still parses,
