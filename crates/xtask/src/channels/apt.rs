@@ -1,8 +1,8 @@
-//! The apt channel: `js-agent_<version>_{amd64,arm64}.deb` into the apt repository the
-//! organisation's products share, `packages.komira.ai`. `.github/workflows/release.yml` runs these
-//! verbs in three jobs, split so that no job holds both the signing key and the cloud role. The
-//! repository's other publisher writes into it too, and the text of the index these verbs write
-//! is the text it writes for the same entries.
+//! The apt channel: `js-agent_<version>_{amd64,arm64}.deb` and `js-vm-payload_<version>_amd64.deb`
+//! into the apt repository the organisation's products share, `packages.komira.ai`.
+//! `.github/workflows/release.yml` runs these verbs in three jobs, split so that no job holds both
+//! the signing key and the cloud role. The repository's other publisher writes into it too, and
+//! the text of the index these verbs write is the text it writes for the same entries.
 //!
 //! `read`, `index` and `write` take `--suite stable|testing` (default `stable`): a release is
 //! published into `testing` first, and `promote` lists the same packages in `stable` once the
@@ -52,7 +52,7 @@ pub use state::Suite;
 
 use super::aws::{Answer, RealAws};
 use super::{Error, is_plain_version};
-use state::{DEFAULT_ARCHS, file_name};
+use state::{DEFAULT_ARCHS, PACKAGE, VM_PAYLOAD, VM_PAYLOAD_ARCHS, package_file_name};
 
 /// The `channels apt` verbs.
 #[derive(Subcommand)]
@@ -384,7 +384,8 @@ pub(crate) fn why(answer: &Answer) -> String {
     answer.stderr.trim().to_owned()
 }
 
-/// The file names of the packages of `version`, one per Debian architecture, sorted.
+/// The file names of the packages of `version`, sorted: `js-agent` for each Debian architecture and
+/// `js-vm-payload` for each architecture it is built for.
 ///
 /// # Errors
 /// A version that is not `<major>.<minor>.<patch>`.
@@ -394,16 +395,23 @@ pub fn package_names(version: &str) -> Result<Vec<String>, Error> {
             "--version {version:?} is not <major>.<minor>.<patch>"
         )));
     }
-    let mut names: Vec<String> = DEFAULT_ARCHS
-        .iter()
-        .map(|arch| file_name(version, arch))
-        .collect();
+    let mut names: Vec<String> = [
+        (PACKAGE, DEFAULT_ARCHS.as_slice()),
+        (VM_PAYLOAD, VM_PAYLOAD_ARCHS),
+    ]
+    .into_iter()
+    .flat_map(|(package, archs)| {
+        archs
+            .iter()
+            .map(move |arch| package_file_name(package, version, arch))
+    })
+    .collect();
     names.sort();
     Ok(names)
 }
 
-/// The package files of `version` in `dir`, `(name, path)`, one per Debian architecture, sorted by
-/// name.
+/// The package files of `version` in `dir`, `(name, path)`, one per name [`package_names`] gives,
+/// sorted by name.
 ///
 /// # Errors
 /// A version that is not `<major>.<minor>.<patch>`, or a package that is not there.

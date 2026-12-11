@@ -289,3 +289,17 @@ vm_payload_test = rule(
         "_tool": attrs.dep(default = _TOOL),
     },
 )
+
+def _vm_payload_release_impl(ctx):
+    return [DefaultInfo(default_output = ctx.attrs.deb, other_outputs = ctx.attrs.test[DefaultInfo].default_outputs)]
+
+# The package a release publishes: `deb` as the default output, with the default output of its
+# test `test` built beside it, so a build of the target fails when the test fails. `buck2 build
+# --out` copies the default output alone, the package.
+vm_payload_release = rule(
+    impl = _vm_payload_release_impl,
+    attrs = {
+        "deb": attrs.source(),
+        "test": attrs.dep(),
+    },
+)

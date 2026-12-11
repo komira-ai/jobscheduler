@@ -168,6 +168,8 @@ fn consistent(dir: &TestDir) -> DesiredArgs {
     args(dir, gh, curl)
 }
 
+mod vm_payload;
+
 /// The refusal's lines.
 pub(super) fn refused(result: Result<String, Error>) -> Vec<String> {
     match result {
@@ -202,7 +204,10 @@ fn a_release_the_stable_suite_lists_is_set_with_its_targets() {
     let dir = scratch("desired-version");
     let args = consistent(&dir);
     let printed = run(&args).expect("the run passes");
-    let lines = format!("set=true\npackage-version=1.2.3\ntargets={}\n", golden());
+    let lines = format!(
+        "set=true\npackage-version=1.2.3\ntargets={}\nset-vm-payload=false\n",
+        golden()
+    );
     assert_eq!(
         std::fs::read_to_string(dir.join("out")).expect("output"),
         lines
@@ -231,6 +236,27 @@ fn a_release_the_stable_suite_lists_is_set_with_its_targets() {
             d.display()
         )
     );
+}
+
+/// Asserts that a release whose `SHA256SUMS` lists no VM payload package (one before the
+/// package) sets js-agent as before and adds the line `set-vm-payload=false` alone: no
+/// `vm-payload-targets` and no printed line about the package.
+#[test]
+fn a_release_before_the_vm_payload_sets_only_js_agent() {
+    let _serial = serial();
+    let dir = scratch("desired-no-payload");
+    let args = consistent(&dir);
+    let printed = run(&args).expect("the run passes");
+    let written = std::fs::read_to_string(dir.join("out")).expect("output");
+    assert_eq!(
+        written,
+        format!(
+            "set=true\npackage-version=1.2.3\ntargets={}\nset-vm-payload=false\n",
+            golden()
+        )
+    );
+    assert!(!written.contains("vm-payload-targets"));
+    assert!(!printed.contains("js-vm-payload"), "{printed}");
 }
 
 /// Asserts that the output is appended to what the file holds (Actions' `GITHUB_OUTPUT` has

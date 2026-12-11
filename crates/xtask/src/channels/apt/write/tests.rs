@@ -110,6 +110,7 @@ fn the_packages_go_first_then_the_by_hash_copies_then_the_index_with_in_release_
     let expected = [
         "apt/pool/jobscheduler/js-agent_1.2.3_amd64.deb".to_owned(),
         "apt/pool/jobscheduler/js-agent_1.2.3_arm64.deb".to_owned(),
+        "apt/pool/jobscheduler/js-vm-payload_1.2.3_amd64.deb".to_owned(),
         by_hash("main/binary-amd64/Packages", &packages),
         by_hash(
             "main/binary-amd64/Packages.gz",
@@ -421,6 +422,43 @@ fn an_index_that_does_not_match_the_packages_or_is_incomplete_is_refused_before_
     });
     let e = write(&repo.aws, &r, None).unwrap_err().to_string();
     assert!(e.contains("does not list js-agent_1.2.4_amd64.deb"), "{e}");
+}
+
+#[test]
+fn the_vm_payload_is_uploaded_to_the_pool_and_a_missing_or_changed_one_is_refused() {
+    // Catches: a release whose VM payload never reaches the pool, or whose index lists payload
+    // bytes other than the ones uploaded.
+    let name = "js-vm-payload_1.2.3_amd64.deb";
+    let repo = Repo::new("write-payload", "1.2.3");
+    let said = write(&repo.aws, &repo.request(false), None).expect("write");
+    assert!(said.contains(&format!("uploaded apt/pool/jobscheduler/{name}")));
+    assert_eq!(
+        repo.aws.get(&format!("apt/pool/jobscheduler/{name}")),
+        Some(std::fs::read(repo.debs.join(name)).expect("deb"))
+    );
+
+    let repo = Repo::new("write-payload-missing", "1.2.3");
+    std::fs::remove_file(repo.debs.join(name)).expect("remove");
+    let e = write(&repo.aws, &repo.request(false), None)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains(&format!("{name} is not in")), "{e}");
+    assert!(repo.aws.keys_put().is_empty());
+
+    let repo = Repo::new("write-payload-rebuilt", "1.2.3");
+    let mut bytes = std::fs::read(repo.debs.join(name)).expect("deb");
+    bytes.push(0);
+    std::fs::write(repo.debs.join(name), bytes).expect("write");
+    let e = write(&repo.aws, &repo.request(false), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains(&format!(
+            "does not list {name} with the digest of the file to upload"
+        )),
+        "{e}"
+    );
+    assert!(repo.aws.keys_put().is_empty());
 }
 
 #[test]

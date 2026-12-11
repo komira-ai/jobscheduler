@@ -12,6 +12,27 @@ pub fn file_name(version: &str, architecture: &str) -> String {
     super::super::state::file_name(version, architecture)
 }
 
+/// `js-vm-payload_<version>_<architecture>.deb`.
+pub fn payload_file_name(version: &str, architecture: &str) -> String {
+    super::super::state::package_file_name(super::super::state::VM_PAYLOAD, version, architecture)
+}
+
+/// The files of a VM payload package of `monitor`, with `notice` as its copyright file.
+pub fn payload_files(monitor: &[u8], notice: &[u8]) -> Vec<File> {
+    vec![
+        (
+            "usr/lib/js-vm-payload/js-vmm".to_owned(),
+            0o755,
+            monitor.to_vec(),
+        ),
+        (
+            "usr/share/doc/js-vm-payload/copyright".to_owned(),
+            0o644,
+            notice.to_vec(),
+        ),
+    ]
+}
+
 /// The files of a package of `binary`, with `notice` as its copyright file.
 pub fn files(binary: &[u8], notice: &[u8]) -> Vec<File> {
     vec![
@@ -26,9 +47,14 @@ pub fn files(binary: &[u8], notice: &[u8]) -> Vec<File> {
 
 /// The `control` file of `version` for `architecture` holding `files`.
 pub fn control(version: &str, architecture: &str, files: &[File]) -> String {
+    control_of("js-agent", version, architecture, files)
+}
+
+/// The `control` file of the package `package` at `version` for `architecture` holding `files`.
+pub fn control_of(package: &str, version: &str, architecture: &str, files: &[File]) -> String {
     let bytes: usize = files.iter().map(|(_, _, content)| content.len()).sum();
     format!(
-        "Package: js-agent\nVersion: {version}\nArchitecture: {architecture}\n\
+        "Package: {package}\nVersion: {version}\nArchitecture: {architecture}\n\
          Maintainer: komira-ai <noreply@komira.com>\nInstalled-Size: {}\nSection: admin\n\
          Priority: optional\nHomepage: https://github.com/komira-ai/jobscheduler\n\
          Description: a synopsis\n a longer description\n .\n and its last line\n",
@@ -80,10 +106,15 @@ pub fn ar(members: &[(&str, &[u8])]) -> Vec<u8> {
 
 /// The package file of `version` for `architecture` holding `files`.
 pub fn build(version: &str, architecture: &str, files: &[File]) -> Vec<u8> {
+    build_of("js-agent", version, architecture, files)
+}
+
+/// The package file of the package `package` at `version` for `architecture` holding `files`.
+pub fn build_of(package: &str, version: &str, architecture: &str, files: &[File]) -> Vec<u8> {
     let control_tar = tar_gz(&[(
         "./control".to_owned(),
         0o644,
-        control(version, architecture, files).into_bytes(),
+        control_of(package, version, architecture, files).into_bytes(),
     )]);
     let data: Vec<(String, u32, Vec<u8>)> = files
         .iter()
