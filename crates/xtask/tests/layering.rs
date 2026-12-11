@@ -556,7 +556,7 @@ fn a_pure_crate_may_not_turn_a_purity_lint_down() {
 fn a_dependency_that_is_neither_listed_nor_declared_is_reported() {
     let unknown = |manifest: &str, package: &str| {
         format!(
-            "{manifest} depends on {package}, which is neither a crate listed in layers.toml nor a registry dependency of the root [workspace.dependencies]"
+            "{manifest} depends on {package}, which is neither a crate listed in layers.toml nor a registry or commit-pinned git dependency of the root [workspace.dependencies]"
         )
     };
     let copy = Copy::new("kbf-path");
@@ -635,6 +635,24 @@ fn an_external_dependency_must_come_from_the_workspace_table() {
             "crates/js-client/Cargo.toml depends on toml without `workspace = true`; external dependencies are declared once in the root [workspace.dependencies]"
         ]
     );
+}
+
+/// Asserts that a root git dependency counts as external only when pinned to a full commit
+/// (`js-mojo-protoc`'s `komira-proto-codegen`): a branch, a short or a non-hex rev is refused.
+#[test]
+fn a_root_git_dependency_must_be_pinned_to_a_full_commit() {
+    let refused = "crates/js-mojo-protoc/Cargo.toml depends on komira-proto-codegen, which is neither a crate listed in layers.toml nor a registry or commit-pinned git dependency of the root [workspace.dependencies]";
+    let pinned = "rev = \"f8ec3efe1b50f5ca5b21af72da7fe99e7394a46a\"";
+    let pins: [&str; 3] = [
+        "branch = \"main\"",
+        "rev = \"f8ec3efe\"",
+        &pinned.replace('f', "z"),
+    ];
+    for (i, pin) in pins.iter().enumerate() {
+        let copy = Copy::new(&format!("git-pin-{i}"));
+        copy.edit("Cargo.toml", pinned, pin);
+        assert_eq!(copy.found(), [refused], "{pin}");
+    }
 }
 
 /// Asserts that the real workspace's pure crates reach no forbidden crate, that the walk

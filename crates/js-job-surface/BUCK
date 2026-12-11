@@ -1,3 +1,11 @@
 load("//:buildrules.bzl", "cargo_package")
 
-cargo_package(path = ".")
+# The Mojo tables committed in src/js_job_surface, which the test `mojo_tables_are_fresh` (tests/mojo_tables.rs)
+# holds to what the generator renders.
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "//src/js_job_surface:calls.mojo",
+        "//src/js_job_surface:commands.mojo",
+    ],
+)

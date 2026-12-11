@@ -15,12 +15,24 @@ builds, when js-client and js-cli are built: the build script of each (`build.rs
 and this page as `job-surface.md`, into the build's output directory (`OUT_DIR`), and the crate
 includes its file from there. Neither is in the source tree, so neither can fall behind the
 definition. To read them, `cargo xtask gen-job-surface --out target/job-surface` writes the
-same three files into a directory outside the source tree; js-job-surface refuses an output
-directory inside it (but below `target` or `buck-out`). The hand-written parts are
+same files and the two Mojo tables below into a directory outside the source tree;
+js-job-surface refuses an output directory inside it (but below `target` or `buck-out`). The hand-written parts are
 the connection and the classification of failures in js-client (`jobs/mod.rs`, `jobs/wire.rs`,
 `jobs/error.rs`), its reading of a submit's answer for a retry policy or callback the server
 dropped (`jobs/dropped.rs`: `dropped_policies`), and the interpreter in js-cli (`jobs/mod.rs`, `jobs/text.rs`), which builds
 the commands from the table and names no call.
+
+The same calls and the same command table are rendered as Mojo, for the Mojo client and `js`
+(design D12): `calls.mojo` (`calls()`, per call its name, its gRPC path, its request and
+response, whether it streams, its idempotency and its retry key) and `commands.mojo`
+(`commands()`, the table of `cli.rs` as values of the Mojo package `js_job_surface`). The Mojo
+build cannot run the generator, so these two are committed, in
+`src/js_job_surface/js_job_surface/`, and js-job-surface's test `mojo_tables_are_fresh` fails
+while either differs from what the generator renders from js-proto's descriptor set. After a
+change to the definition, regenerate them with
+`cargo xtask gen-job-surface --out target/job-surface` and copy `calls.mojo` and
+`commands.mojo` from there into that directory; the failing test also prints each file it
+expected, as one quoted Rust string.
 
 Three commands are written by hand because each is a loop over several calls, not one call:
 `js job wait` (reads the job until it has ended and exits with a status that says how),

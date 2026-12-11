@@ -1,5 +1,5 @@
-//! The job surface js-job-surface renders and `cargo xtask gen-job-surface` writes: the two
-//! files, held to goldens for the test definition `tests/support/surface.proto`; the commands
+//! The job surface js-job-surface renders and `cargo xtask gen-job-surface` writes: the Rust
+//! and the Mojo files, held to goldens for the test definition `tests/support/surface.proto`; the commands
 //! the js-cli interpreter builds from a rendered table; the CLI and the client rendered from
 //! one surface; and the verb, which writes them into a directory of the caller's.
 //!
@@ -11,7 +11,10 @@ use std::path::Path;
 use std::process::Command as Process;
 
 use js_cli::jobs::{Command, Flag, Idempotency, Kind};
-use js_job_surface::{CLI_FILE, CLIENT_FILE, Generated, PAGE, PAGE_FILE, generate};
+use js_job_surface::{
+    CLI_FILE, CLIENT_FILE, Generated, MOJO_CALLS_FILE, MOJO_COMMANDS_FILE, PAGE, PAGE_FILE,
+    generate,
+};
 use js_testkit::dir::TestDir;
 use prost::Message as _;
 use prost_types::field_descriptor_proto::{Label, Type};
@@ -39,6 +42,21 @@ fn definition(calls: usize) -> FileDescriptorSet {
         .expect("the service's file");
     file.service[0].method.truncate(calls);
     set
+}
+
+/// The files the verb writes into `out`, in its order, as it names them.
+fn written(out: &Path) -> String {
+    let files: Vec<String> = [
+        CLIENT_FILE,
+        CLI_FILE,
+        MOJO_CALLS_FILE,
+        MOJO_COMMANDS_FILE,
+        PAGE_FILE,
+    ]
+    .iter()
+    .map(|name| out.join(name).display().to_string())
+    .collect();
+    files.join(", ")
 }
 
 /// The rendering of the test definition's first `calls` calls.
@@ -76,18 +94,24 @@ fn xtask(args: &[&str]) -> (Option<i32>, String, String) {
 /// a streamed answer; a nested message, an enum, a map of enums, a map of messages, a
 /// `oneof`, a recursive message, `bytes`, every scalar group; one request with a single
 /// scalar, whose flag is required, and two with several, whose flags are not) equals the
-/// goldens byte for byte. A change to a rule of the generator moves these goldens.
+/// goldens byte for byte, and a failure names every golden that differs. A change to a rule
+/// of the generator moves these goldens.
 #[test]
 fn generated_output_matches_the_golden() {
     let got = rendered(3);
-    for (name, text) in [("client.rs.txt", &got.client), ("cli.rs.txt", &got.cli)] {
+    let mut stale = Vec::new();
+    for (name, text) in [
+        ("calls.mojo.txt", &got.mojo_calls),
+        ("cli.rs.txt", &got.cli),
+        ("client.rs.txt", &got.client),
+        ("commands.mojo.txt", &got.mojo_commands),
+    ] {
         let want = std::fs::read_to_string(Path::new(GOLDENS).join(name)).unwrap_or_default();
-        assert!(
-            *text == want,
-            "{name} differs from what renders: {}",
-            shown(text)
-        );
+        if *text != want {
+            stale.push(format!("{name} differs from what renders: {}", shown(text)));
+        }
     }
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
 }
 
 /// Asserts that the verb, given a descriptor file it cannot read or that does not decode,
@@ -144,8 +168,8 @@ fn the_verb_names_a_directory_it_cannot_make() {
     assert_eq!(std::fs::read(&not_a_dir).ok(), Some(Vec::new()));
 }
 
-/// Asserts that the verb, given a descriptor file, writes the two files as the generator
-/// renders them and the page into `--out` (making it), and names the three files it wrote.
+/// Asserts that the verb, given a descriptor file, writes the Rust and the Mojo files as the
+/// generator renders them and the page into `--out` (making it), and names the files it wrote.
 #[test]
 fn the_verb_writes_both_files_from_a_descriptor() {
     let dir = scratch("write");
@@ -160,20 +184,24 @@ fn the_verb_writes_both_files_from_a_descriptor() {
         out.to_str().expect("UTF-8"),
     ]);
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(
-        said,
-        format!(
-            "wrote {}, {}, {}\n",
-            out.join(CLIENT_FILE).display(),
-            out.join(CLI_FILE).display(),
-            out.join(PAGE_FILE).display()
-        )
-    );
+    assert_eq!(said, format!("wrote {}\n", written(&out)));
     let want = rendered(3);
     let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a written file");
     assert_eq!(
-        (read(CLIENT_FILE), read(CLI_FILE), read(PAGE_FILE)),
-        (want.client, want.cli, PAGE.to_owned())
+        (
+            read(CLIENT_FILE),
+            read(CLI_FILE),
+            read(MOJO_CALLS_FILE),
+            read(MOJO_COMMANDS_FILE),
+            read(PAGE_FILE)
+        ),
+        (
+            want.client,
+            want.cli,
+            want.mojo_calls,
+            want.mojo_commands,
+            PAGE.to_owned()
+        )
     );
 }
 
@@ -189,15 +217,7 @@ fn the_verb_renders_the_job_service_by_default() {
         out: out.clone(),
     })
     .map_err(|error| error.to_string());
-    assert_eq!(
-        said,
-        Ok(format!(
-            "wrote {}, {}, {}",
-            out.join(CLIENT_FILE).display(),
-            out.join(CLI_FILE).display(),
-            out.join(PAGE_FILE).display()
-        ))
-    );
+    assert_eq!(said, Ok(format!("wrote {}", written(&out))));
     let want = generate(js_proto::FILE_DESCRIPTOR_SET).expect("the job service renders");
     let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a written file");
     assert_eq!((read(CLIENT_FILE), read(CLI_FILE)), (want.client, want.cli));

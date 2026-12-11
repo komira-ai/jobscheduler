@@ -145,10 +145,11 @@
 //!   main takes the result of the merge queue's run that passed the same tree, instead of running
 //!   the jobs again.
 //! - `gen-job-surface --out <dir> [--descriptor <path>]` ([`job_surface`]): the job commands
-//!   of `js`, the methods of `js_client::jobs::JobClient` and the page that says how they are
-//!   generated, rendered from the job service's descriptor set by js-job-surface into a
-//!   directory outside the source tree, to read them. The builds of js-client and js-cli write
-//!   the same files into their own output directories.
+//!   of `js`, the methods of `js_client::jobs::JobClient`, the same calls and commands as Mojo
+//!   tables, and the page that says how they are generated, rendered from the job service's
+//!   descriptor set by js-job-surface into a directory outside the source tree, to read them or
+//!   to copy the Mojo tables into `src/js_job_surface`. The builds of js-client and js-cli write
+//!   the same Rust files into their own output directories.
 //! - `check-report [--root <dir>]` ([`report`]): fails on a crate, path, anchor, test,
 //!   constant or metric the technical report, `docs/report/jobscheduler.html`, quotes that the
 //!   tree does not have, and writes nothing. The test `cargo test -p xtask --test report` runs

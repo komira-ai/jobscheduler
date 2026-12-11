@@ -4,19 +4,24 @@
 //!
 //! [`generate`] reads the descriptor set into a typed surface (per call its name, its request
 //! with every field and the field's comment, its response, whether the response streams,
-//! the idempotency level) and renders two files from it and from nothing else:
+//! the idempotency level) and renders four files from it and from nothing else:
 //!
 //! - [`CLIENT_FILE`]: one method of `JobClient` per call, taking and returning the
 //!   messages of `js-proto`, and the reader of a streamed answer when a call streams.
 //! - [`CLI_FILE`]: `SURFACE`, the table of commands (the words of each command, one flag per
 //!   request field, the call), and `dispatch`, which sends a request through the client.
 //!   The interpreter in `js-cli` builds the commands from the table and names no call.
+//! - [`MOJO_CALLS_FILE`] and [`MOJO_COMMANDS_FILE`]: the same calls and the same command table
+//!   as Mojo values of the package `js_job_surface` (design D12: the generator stays Rust and
+//!   writes Mojo). Unlike the Rust files these are committed, in [`MOJO_DIR`], where the Mojo
+//!   build reads them; this crate's test `mojo_tables_are_fresh` holds them to what [`generate`]
+//!   renders now.
 //!
-//! [`write`] writes both, and the page as [`PAGE_FILE`], into a build's output directory.
+//! [`write`] writes the four, and the page as [`PAGE_FILE`], into a build's output directory.
 //! The build scripts of js-client and js-cli call it with their `OUT_DIR` and the
 //! repository root, and include the file each needs from there, so neither file is in the
 //! source tree: every build renders them from the definition it compiles.
-//! `cargo xtask gen-job-surface --out <dir>` writes the same three files into a directory of
+//! `cargo xtask gen-job-surface --out <dir>` writes the same five files into a directory of
 //! the caller's, to read them. [`write`] refuses an output directory inside the source tree
 //! (the repository root or a directory below it, but for those below one of [`OUTPUT_DIRS`]).
 //!
@@ -30,6 +35,7 @@ use prost_types::FileDescriptorSet;
 
 mod cli;
 mod client;
+mod mojo;
 mod surface;
 mod words;
 
@@ -46,6 +52,18 @@ pub const CLI_FILE: &str = "cli.rs";
 
 /// The page, in the output directory.
 pub const PAGE_FILE: &str = "job-surface.md";
+
+/// The calls of the job service as a Mojo table (`calls()`), in the output directory and,
+/// committed, in [`MOJO_DIR`].
+pub const MOJO_CALLS_FILE: &str = "calls.mojo";
+
+/// The command table of `js` as a Mojo table (`commands()`), in the output directory and,
+/// committed, in [`MOJO_DIR`].
+pub const MOJO_COMMANDS_FILE: &str = "commands.mojo";
+
+/// The directory, from the repository root, of the committed [`MOJO_CALLS_FILE`] and
+/// [`MOJO_COMMANDS_FILE`]: the sources of the Mojo package `js_job_surface`.
+pub const MOJO_DIR: &str = "src/js_job_surface/js_job_surface";
 
 /// The page that says how the job commands and the client are generated, how a call is
 /// added, and the rules by which a call becomes a command.
@@ -128,16 +146,20 @@ pub enum GenError {
     },
 }
 
-/// The two generated files.
+/// The generated files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Generated {
     /// The text of [`CLIENT_FILE`].
     pub client: String,
     /// The text of [`CLI_FILE`].
     pub cli: String,
+    /// The text of [`MOJO_CALLS_FILE`].
+    pub mojo_calls: String,
+    /// The text of [`MOJO_COMMANDS_FILE`].
+    pub mojo_commands: String,
 }
 
-/// Renders both files from the encoded `FileDescriptorSet` `descriptor`.
+/// Renders the four files from the encoded `FileDescriptorSet` `descriptor`.
 ///
 /// # Errors
 ///
@@ -153,12 +175,14 @@ pub fn generate(descriptor: &[u8]) -> Result<Generated, GenError> {
     Ok(Generated {
         client: client::render(&surface),
         cli: cli::render(&surface, &table),
+        mojo_calls: mojo::calls(&surface),
+        mojo_commands: mojo::commands(&surface, &table),
     })
 }
 
-/// Writes [`CLIENT_FILE`] and [`CLI_FILE`], rendered from `descriptor`, and [`PAGE_FILE`]
-/// into the directory `out`, making it when it is missing; `root` is the repository root.
-/// Returns the paths written, in that order.
+/// Writes [`CLIENT_FILE`], [`CLI_FILE`], [`MOJO_CALLS_FILE`] and [`MOJO_COMMANDS_FILE`], rendered
+/// from `descriptor`, and [`PAGE_FILE`] into the directory `out`, making it when it is missing;
+/// `root` is the repository root. Returns the paths written, in that order.
 ///
 /// # Errors
 ///
@@ -177,6 +201,8 @@ pub fn write(descriptor: &[u8], out: &Path, root: &Path) -> Result<Vec<PathBuf>,
     let files = [
         (CLIENT_FILE, generated.client.as_str()),
         (CLI_FILE, generated.cli.as_str()),
+        (MOJO_CALLS_FILE, generated.mojo_calls.as_str()),
+        (MOJO_COMMANDS_FILE, generated.mojo_commands.as_str()),
         (PAGE_FILE, PAGE),
     ];
     let mut written = Vec::with_capacity(files.len());

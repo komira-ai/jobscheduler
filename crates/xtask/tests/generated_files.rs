@@ -1,6 +1,8 @@
 //! No generated file is checked in: every generated output goes to a build's output directory
 //! (cargo's `target`, Buck2's `buck-out`) and from there to a site or a release, never into
-//! the source tree.
+//! the source tree. The one kind of exception is the generated Mojo a Mojo package is compiled
+//! from, which the Mojo build cannot generate itself (design D12): each such file is listed in
+//! [`EXCLUDED`] and held byte for byte to its generator by a freshness check.
 //!
 //! - [`marked`] walks a tree and names each file that carries a marker generators write at the
 //!   top of what they generate ([`MARKERS`]), but for the files of [`EXCLUDED`], each with the
@@ -42,8 +44,9 @@ const OUTPUTS: &[(&str, &str)] = &[
 ];
 
 /// The files that carry a marker and stay in the tree, from the repository root, each with
-/// its reason. None is an output of the build: each is an input it reads, a test's expected
-/// text, or source that names a marker.
+/// its reason. None is an output of the build: each is an input it reads (the committed
+/// generated Mojo sources among them, which a freshness check holds to their generator), a
+/// test's expected text, or source that names a marker.
 const EXCLUDED: &[(&str, &str)] = &[
     (
         "Cargo.lock",
@@ -66,6 +69,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "the job-surface generator: the header it writes holds a marker",
     ),
     (
+        "crates/js-job-surface/src/mojo.rs",
+        "the job-surface generator: the header of the Mojo tables it writes holds a marker",
+    ),
+    (
         "crates/js-jobs/fuzz/Cargo.lock",
         "the fuzz workspace's lock file: the pinned versions its builds read",
     ),
@@ -78,12 +85,88 @@ const EXCLUDED: &[(&str, &str)] = &[
         "this check: it names the markers",
     ),
     (
+        "crates/xtask/tests/goldens/job_surface/calls.mojo.txt",
+        "a test's expected text: the generator's rendering of the test definition, which the golden test compares",
+    ),
+    (
         "crates/xtask/tests/goldens/job_surface/cli.rs.txt",
         "a test's expected text: the generator's rendering of the test definition, which the golden test compares",
     ),
     (
         "crates/xtask/tests/goldens/job_surface/client.rs.txt",
         "a test's expected text: the generator's rendering of the test definition, which the golden test compares",
+    ),
+    (
+        "crates/xtask/tests/goldens/job_surface/commands.mojo.txt",
+        "a test's expected text: the generator's rendering of the test definition, which the golden test compares",
+    ),
+    (
+        "src/js_job_surface/js_job_surface/calls.mojo",
+        "the Mojo table of the job service's calls, committed because the Mojo build cannot run the Rust generator; js-job-surface's test `mojo_tables_are_fresh` holds it to what the generator renders",
+    ),
+    (
+        "src/js_job_surface/js_job_surface/commands.mojo",
+        "the Mojo command table of `js`, committed because the Mojo build cannot run the Rust generator; js-job-surface's test `mojo_tables_are_fresh` holds it to what the generator renders",
+    ),
+    (
+        "src/js_proto/generated/js_proto/__init__.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/__init__.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/fleet_p01.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/fleet_p02.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/job_p01.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/job_p02.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/job_p03.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/job_p04.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/service_p01.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/_parts/service_p02.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/fleet.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/job.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/provider.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/service.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
+    ),
+    (
+        "src/js_proto/generated/js_proto/usage.mojo",
+        "generated Mojo of the job service's `.proto` files, committed because komira's Mojo proto rules build a package from committed sources; `//src/js_proto:js_proto_fresh` holds it to the generator",
     ),
     (
         "third_party/buildrules/BUCK",
