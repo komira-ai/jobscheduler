@@ -54,11 +54,12 @@ impl ProcessUsage for Fixed {
     }
 }
 
-/// The sampled process: less CPU than the wait's, more memory than its resident set.
+/// The sampled process: less CPU than the wait's, more memory than its resident set, and a
+/// dozen open files (the wait says nothing of open files).
 const SAMPLED: ProcUsage = ProcUsage {
     cpu_usec: 1_000_000,
     footprint_bytes: 64 << 20,
-    open_files: 0,
+    open_files: 12,
 };
 
 /// Starts a job that runs until the file `go` is made, polls it once while it runs (one
@@ -81,10 +82,12 @@ fn run_one_sampled(rig: &mut Rig) -> js_agent::lifecycle::RunHandle {
 
 /// Asserts that a run's usage is, for each of its CPU and its peak memory, the more of what
 /// the samples of its account's processes saw (64 MiB) and what its supervisor's wait said
-/// (2.5 s), with none of the counters only Linux has; that its account's uid is what was
-/// sampled; and that with both series asked for each comes with the result, the memory's
-/// largest point the sampled footprint. Catches a native run that reports no usage (its class
-/// then never learns its size), a sample of another uid, and the wait's figures ignored.
+/// (2.5 s), and its open-file peak what the samples saw (12), with none of the counters only
+/// Linux has; that its account's uid is what was sampled; and that with both series asked for
+/// each comes with the result, the memory's largest point the sampled footprint. Catches a
+/// native run that reports no usage (its class then never learns its size), a sampled run that
+/// reports no open-file peak (its class then never learns its open-file charge), a sample of
+/// another uid, and the wait's figures ignored.
 #[test]
 fn a_native_run_reports_the_more_of_its_samples_and_its_wait() {
     let processes = Arc::new(Fixed::one(SAMPLED));
@@ -103,7 +106,7 @@ fn a_native_run_reports_the_more_of_its_samples_and_its_wait() {
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes: None,
-            peak_open_files: None,
+            peak_open_files: Some(12),
         })
     );
     let asked = processes.asked();
