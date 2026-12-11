@@ -284,19 +284,26 @@ those files itself (the kept copy, below) and puts them back in `rollback`.
   over in place when the agent the unit runs can take them so. The hook reads the agent off the
   unit's main process (`systemctl show --property=MainPID`): the program it runs
   (`/proc/<pid>/exe`) must list `handover` and `in-place` on the `stops:` line of its
-  `--version`, the program its command line names (the one that runs again) `in-place`, and both
-  `egress-handover` when the flags set an `--egress` ceiling; and its command line
+  `--version`, the program its command line names (the one that runs again) `in-place`, both
+  `egress-handover` when the flags set an `--egress` ceiling, and the program it runs
+  `vm-handover` when the flags turn the VM backend on (`--vm-driver`); and its command line
   (`/proc/<pid>/cmdline`), its flags file read as it is now, must run the jobs on crun (neither
   `--no-jobs` nor `--allow-container-engine`) with `--state-root` the `state_root` of the params.
   In place, the hook writes the handover file in the state root and sends the agent SIGHUP
   (`systemctl kill --kill-whom=main`), as an update of the agent's own package does: the agent
-  takes no new job, waits until no start, stop or post-job check is under way (seconds), and runs
-  its command line again in the same process, which reads the new flags file, adopts every
-  running job and removes the handover file; the step waits for that. The unit is not stopped
-  and the host is never out of service. A signal `systemctl` refuses while the unit is active,
-  or a request not taken within what is left of the bound after the start wait, fails the step
-  (`stop_failed`, class environment) with the request left, and a rerun signals again; a unit
-  that is not active meanwhile is started and waited for. Otherwise the hook stops the unit,
+  takes no new job, waits until no start, stop or post-job check is under way (seconds) and no
+  VM job runs, and runs its command line again in the same process, which reads the new flags
+  file, adopts every running job and removes the handover file; the step waits for that. A VM
+  job is never adopted (the program run again destroys a VM it finds), so the agent waits for
+  each to end, by itself or at its wall limit, however long that takes, and its result reaches
+  the server as any result does: a config change never ends a VM job. The unit is not stopped,
+  and the host is out of service only while the agent waits for its VM jobs. A signal
+  `systemctl` refuses while the unit is active, or a request not taken within what is left of
+  the bound after the start wait, fails the step (`stop_failed`, class environment) with the
+  request left, and a rerun signals again; when the agent's flags turn the VM backend on, a
+  request not taken within the bound defers the step instead (`stop_failed`, retried after
+  60 s), since the agent may be waiting for a long VM job. A unit that is not active meanwhile
+  is started and waited for. Otherwise the hook stops the unit,
   waits for it to be down, starts it and waits for it to be active, and the detail of the success
   says why it was not in place. That restart is not preceded by a cordon or a drain: the stop
   drains as any stop of the agent does. A run after the hand-over was recorded does not hand

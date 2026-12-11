@@ -382,6 +382,7 @@ impl Rig {
             next: words,
             crun: true,
             egress: false,
+            vms: false,
             state_root: Some(self.params.state_root.clone()),
         }
     }

@@ -131,6 +131,14 @@ impl Runtime for WithVms {
         self.owner(id).removing(id)
     }
 
+    /// The owner's: `false` for a VM run, which is never adopted.
+    fn adopted_by_next(&self, id: &RunHandle) -> bool {
+        match self.vms.holds(id) {
+            true => self.vms.adopted_by_next(id),
+            false => self.other.adopted_by_next(id),
+        }
+    }
+
     /// The other runtime's: a VM is never adopted.
     fn list_labelled(&mut self) -> Result<Vec<Found>, RuntimeError> {
         self.other.list_labelled()
