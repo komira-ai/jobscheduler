@@ -1,0 +1,33 @@
+# The VM payload package (README.md; docs/design/vm-leases-linux.md, sections 1.4, 2.2 and 2.7):
+# `:deb` is `js-vm-payload_<version>_amd64.deb`, built on the build farm from js-vmm, Firecracker's
+# release and the guest image, and `:test` is its test, which the build of the target runs.
+
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load("//images/vm-guest:defs.bzl", "release_bin", "vm_payload", "vm_payload_test")
+
+# Firecracker v1.18.0, the release the probe booted (docs/design/vm-leases-linux.md, section 4):
+# its x86_64 archive, by the SHA-256 the release publishes beside it
+# (firecracker-v1.18.0-x86_64.tgz.sha256.txt).
+pinned_file(
+    name = "firecracker-v1.18.0-x86_64.tgz",
+    url = "https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz",
+    sha256 = "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd",
+    size_bytes = 7606252,
+)
+
+vm_payload(
+    name = "deb",
+    # A release passes its own: -c js_vm_payload.version=<X.Y.Z>.
+    version = read_config("js_vm_payload", "version", "0.0.0"),
+    driver = release_bin("js-vmm", "js-vmm"),
+    firecracker = ":firecracker-v1.18.0-x86_64.tgz",
+    firecracker_version = "v1.18.0",
+    image = "//images/vm-guest:blackbox",
+    visibility = ["PUBLIC"],
+)
+
+vm_payload_test(
+    name = "test",
+    deb = ":deb",
+    visibility = ["PUBLIC"],
+)

@@ -108,6 +108,9 @@ and its start check passes. The check runs once at agent start, reads only, and 
 
 - `/dev/kvm` opens and answers `KVM_GET_API_VERSION` with 12;
 - cgroup v2 is mounted and the agent's lease parent delegates `memory`, `cpu` and `pids`;
+- the driver `--vm-driver` names is a file;
+- the store's guest image is there: `base/manifest.json` names an image, and `base/vmlinux` and `base/rootfs.ext4`
+  exist (their digests are checked at install, not at every start);
 - the Firecracker and jailer binaries named in the store's manifest exist and match their SHA-256;
 - the fixed VM user exists (section 2.2);
 - the cgroup root holds no cgroup named `firecracker`, the one the jailer would move Firecracker into (2.3).
@@ -317,9 +320,13 @@ of the manifest.
   `quiet` and no console output from systemd): full console output cost about 0.7 s of boot in the probe
   (section 4). Firecracker's CI root image, Ubuntu 24.04 with systemd 255, booted in the probe and is the starting
   base; step 1 pins it or a distribution image of the same release.
-- **Delivery.** A host holds the images it serves in `<store>/base/<name>@sha256:<hex>/`, read-only to the agent
-  (vm-backend.md, "Base images"). The js-agent package installs the images a release names; a start for another
-  digest is placed elsewhere or refused `image-unavailable` (open question 1).
+- **Delivery.** A host holds the image it serves in `<store>/base/` (`vmlinux`, `rootfs.ext4` and
+  `manifest.json`), read-only to the agent (vm-backend.md, "Base images"); a start for another digest is placed
+  elsewhere or refused `image-unavailable` (open question 1, decided: (a)). The VM payload package,
+  `js-vm-payload_<version>_amd64.deb` (`packaging/js-vm-payload/README.md`, the Buck2 target
+  `//packaging/js-vm-payload:deb`), installs it with the driver at `/usr/bin/js-vmm` and Firecracker v1.18.0 and
+  its jailer with their manifest in the store `/var/lib/js-vm`, and checks every store file's SHA-256 at
+  install. Until the release publishes that package, nothing installs it on a host.
 
 ### 2.8 Stop, crash and the sweep
 
@@ -530,10 +537,11 @@ snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 
 ## 7. Open questions (the owner chooses)
 
-1. **Where guest images come from.** (a) The js-agent package installs the images the release names, so every host
-   holds the same set and a start names one of them; or (b) a start may name any image by digest and the agent
-   fetches it from the release store. Recommendation: (a) now: the images change rarely and the test code travels
-   as inputs; (b) when a second team needs its own image.
+1. **Where guest images come from.** Decided: (a). (a) The release's package installs the images the release names,
+   so every host holds the same set and a start names one of them; or (b) a start may name any image by digest and
+   the agent fetches it from the release store. (a) now: the images change rarely and the test code travels as
+   inputs; (b) when a second team needs its own image. The package is the VM payload package (2.7), apart from
+   the js-agent package, so a host that runs no VM does not download the image.
 
 ## 8. Claims not yet shown
 

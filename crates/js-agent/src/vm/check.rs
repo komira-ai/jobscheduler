@@ -1,7 +1,9 @@
 //! The start check of the Linux VM backend (`docs/design/vm-leases-linux.md`, 1.4). It runs
 //! once, when the agent starts with `--vm-driver` and `--vm-store`, and only reads. The
-//! backend is offered when every check passes; when one fails the agent logs which, reports no
-//! `vm.*` key and runs its containers as before.
+//! backend is offered when every check passes; when one fails the agent logs which, and what
+//! it found missing, reports no `vm.*` key and runs its containers as before. A host whose VM
+//! payload (the js-vm-payload package: the driver, Firecracker and the guest image) is not
+//! installed yet therefore runs, and names the first file it lacks, rather than exiting.
 //!
 //! The checks, in this order:
 //!
@@ -10,6 +12,9 @@
 //!   leases in is offered `memory`, `cpu` and `pids` by the unit's cgroup (the agent enables
 //!   them in the leases' cgroup itself when it opens its runtime, which a unit without
 //!   `Delegate=yes` cannot);
+//! - `driver`: the driver `--vm-driver` names is there;
+//! - `image`: `<store>/base/manifest.json` is an image manifest (its name and digest make the
+//!   reference the hello reports) and `<store>/base` holds the image's [`IMAGE_FILES`];
 //! - `manifest`, `firecracker` and `jailer`: `<store>/bin/manifest.json` names the SHA-256
 //!   of `<store>/bin/firecracker` and `<store>/bin/jailer`, and both files match;
 //! - `user`: the VM user [`VM_USER`] exists, below no id 0;
@@ -26,6 +31,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest as _, Sha256};
 
 use super::Provision;
+use super::image::{image_of, manifest_of};
 
 /// The answer of `KVM_GET_API_VERSION` the backend runs on: the one stable value the kernel
 /// has given since 2.6.22.
@@ -39,6 +45,12 @@ pub const MANIFEST: &str = "manifest.json";
 
 /// The user database the VM user is looked up in.
 pub const PASSWD_FILE: &str = crate::cli_runtime::PASSWD_FILE;
+
+/// The files of the guest image the driver boots, in `<store>/base` beside its manifest.
+pub const IMAGE_FILES: [&str; 2] = ["vmlinux", "rootfs.ext4"];
+
+/// The package that installs the driver and the store's files.
+pub const PAYLOAD: &str = "js-vm-payload";
 
 /// The cgroup the jailer moves Firecracker into when it is given no parent, below the cgroup
 /// mount's root.
@@ -88,8 +100,8 @@ pub trait VmHostFacts: Send + Sync {
 /// The start check that failed, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unavailable {
-    /// The check's name: `kvm`, `cgroup`, `manifest`, `firecracker`, `jailer`, `user` or
-    /// `firecracker-cgroup`.
+    /// The check's name: `kvm`, `cgroup`, `driver`, `image`, `manifest`, `firecracker`,
+    /// `jailer`, `user` or `firecracker-cgroup`.
     pub check: &'static str,
     /// What was found.
     pub why: String,
@@ -139,14 +151,29 @@ struct Manifest {
     jailer: String,
 }
 
-/// Runs every check of the module on `facts`, for the VM store `store`.
+/// Runs every check of the module on `facts`, for the driver `driver` and the VM store `store`.
 ///
 /// # Errors
 ///
 /// The first check that fails ([`Unavailable`]).
-pub fn start_check(facts: &dyn VmHostFacts, store: &Path) -> Result<Passed, Unavailable> {
+pub fn start_check(
+    facts: &dyn VmHostFacts,
+    driver: &Path,
+    store: &Path,
+) -> Result<Passed, Unavailable> {
     kvm(facts)?;
     let place = cgroups(facts)?;
+    if !facts.exists(driver) {
+        return Err(Unavailable::new(
+            "driver",
+            format!(
+                "{} is missing: --vm-driver names the js-vmm binary, which the {PAYLOAD} \
+                 package installs",
+                driver.display()
+            ),
+        ));
+    }
+    image(facts, store)?;
     binaries(facts, &store.join("bin"))?;
     user(facts)?;
     let taken = place.mount.join(FIRECRACKER_CGROUP);
@@ -163,6 +190,31 @@ pub fn start_check(facts: &dyn VmHostFacts, store: &Path) -> Result<Passed, Unav
         cgroup_mount: place.mount,
         cgroup_parent: place.actions,
     })
+}
+
+/// The store's guest image: its manifest makes a reference, and its files are there.
+fn image(facts: &dyn VmHostFacts, store: &Path) -> Result<(), Unavailable> {
+    let fail = |why: String| Unavailable::new("image", why);
+    let path = manifest_of(store);
+    let bytes = facts.read(&path).map_err(|why| {
+        fail(format!(
+            "{} cannot be read: {why}; the {PAYLOAD} package installs the guest image there",
+            path.display()
+        ))
+    })?;
+    image_of(&path, &bytes).map_err(fail)?;
+    let base = store.join("base");
+    let missing = IMAGE_FILES
+        .iter()
+        .map(|name| base.join(name))
+        .find(|file| !facts.exists(file));
+    match missing {
+        None => Ok(()),
+        Some(file) => Err(fail(format!(
+            "{} is missing: the {PAYLOAD} package installs the guest image there",
+            file.display()
+        ))),
+    }
 }
 
 /// `/dev/kvm` opens and speaks the API version the backend runs on.
@@ -270,3 +322,7 @@ fn user(facts: &dyn VmHostFacts) -> Result<(), Unavailable> {
 #[cfg(test)]
 #[path = "check_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "check_payload_tests.rs"]
+mod payload_tests;

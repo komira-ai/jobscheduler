@@ -24,17 +24,20 @@ pub struct VmFlags {
     /// `<name>@sha256:<hex>`: its manifest's name and the SHA-256 of the manifest file). A VM
     /// start for another image is refused `image-unavailable`. The backend is offered only when the host passes the start check
     /// (`/dev/kvm` answering API version 12, the cgroup version 2 controllers `memory`, `cpu`
-    /// and `pids` offered to the agent's unit, the binaries of `--vm-store`'s `bin` matching
-    /// their manifest, the user `jsvm`, and no cgroup named `firecracker`); when it does not,
-    /// the agent logs which check failed, reports no `vm.*` key and runs its containers as
-    /// before. Without the flag a VM start is refused `vm-unavailable`. Needs `--vm-store`;
-    /// not with `--no-jobs` or `--allow-container-engine`.
+    /// and `pids` offered to the agent's unit, this driver, the guest image of `--vm-store`'s
+    /// `base`, the binaries of its `bin` matching their manifest, the user `jsvm`, and no
+    /// cgroup named `firecracker`); when it does not, the agent logs which check failed and
+    /// the file it found missing, reports no `vm.*` key and runs its containers as before.
+    /// The js-vm-payload package installs the driver at `/usr/bin/js-vmm` and the store at
+    /// `/var/lib/js-vm`. Without the flag a VM start is refused `vm-unavailable`. Must be an
+    /// absolute path. Needs `--vm-store`; not with `--no-jobs` or `--allow-container-engine`.
     #[arg(long, value_name = "PATH")]
     pub vm_driver: Option<PathBuf>,
     /// The directory of the VM backend: `base/` holds the guest image (`vmlinux`, `rootfs.ext4` and
     /// `manifest.json`), `bin/` the
     /// `firecracker` and `jailer` binaries and their `manifest.json` (the SHA-256 of each),
-    /// `runs/` each run's disks and `jail/` the jailer's chroots. Needs `--vm-driver`.
+    /// `runs/` each run's disks and `jail/` the jailer's chroots. Must be an absolute path.
+    /// Needs `--vm-driver`.
     #[arg(long, value_name = "DIR")]
     pub vm_store: Option<PathBuf>,
 }
@@ -49,13 +52,14 @@ impl VmFlags {
         ]
     }
 
-    /// The flags, checked: `None` when neither is given.
+    /// The flags, checked for their form: `None` when neither is given. What the paths hold is
+    /// the start check's ([`offer`]), so a missing payload never ends the agent.
     ///
     /// # Errors
     ///
-    /// The flag at fault and why ([`VmSettings::new`]).
+    /// The flag at fault and why ([`VmSettings::paths`]).
     pub(super) fn settings(&self) -> Result<Option<VmSettings>, String> {
-        VmSettings::new(self.vm_driver.as_deref(), self.vm_store.as_deref())
+        VmSettings::paths(self.vm_driver.as_deref(), self.vm_store.as_deref())
     }
 }
 
@@ -68,7 +72,7 @@ pub(super) fn offer(
     err: &mut dyn Write,
 ) -> Option<VmSettings> {
     let settings = settings?;
-    match start_check(facts, settings.store()) {
+    match start_check(facts, settings.driver(), settings.store()) {
         Ok(passed) => Some(settings.with_provision(passed.provision())),
         Err(why) => {
             let _ = writeln!(

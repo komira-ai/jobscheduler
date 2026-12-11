@@ -14,8 +14,9 @@
 //! `vm.max_cpus` and `vm.max_mem_gib` ([`report`]).
 //!
 //! On Linux the backend is on only when the start check passes (`check`): it reads the
-//! host once at start and, when something is missing, the agent logs which check failed,
-//! reports no `vm.*` key and runs its containers as before. A Linux host also names the one
+//! host once at start and, when something is missing (the driver and the store's files among
+//! it, which the js-vm-payload package installs), the agent logs which check failed and what
+//! is missing, reports no `vm.*` key and runs its containers as before. A Linux host also names the one
 //! guest image its store holds, `<store>/base/manifest.json`, in the hello's `vm.image`
 //! ([`store_image`]), and refuses a VM start for another image
 //! ([`js_agent_wire::refusal::IMAGE_UNAVAILABLE`]); a Mac checks no image.
@@ -71,6 +72,13 @@ pub const MAX_MEM_GIB_CAPABILITY: &str = "vm.max_mem_gib";
 /// The hello capability that names the guest image a Linux host's store holds,
 /// `<name>@sha256:<hex>` ([`store_image`]); a Mac reports none.
 pub const VM_IMAGE_CAPABILITY: &str = "vm.image";
+
+/// Why `--vm-driver` is refused: not an absolute path, or (on a Mac) not a file.
+const DRIVER_REFUSED: &str = "--vm-driver: must be an absolute path to the js-vmm binary";
+
+/// Why `--vm-store` is refused: not an absolute path, or (on a Mac) no base image in it.
+const STORE_REFUSED: &str =
+    "--vm-store: must be an absolute path to a directory holding the base image `base`";
 
 /// A VM start found both VM slots held: it is refused, never queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -157,9 +165,10 @@ pub struct Provision {
 }
 
 impl VmSettings {
-    /// The VM flags (`--vm-driver` and `--vm-store`), checked; `None` when neither is given
-    /// (the backend is off). The flags exist in the macOS build, beside the native runtime
-    /// the VMs run next to, and in the Linux build, beside the crun runtime.
+    /// The VM flags (`--vm-driver` and `--vm-store`), checked, the files included; `None` when
+    /// neither is given (the backend is off). The macOS build takes them so, beside the native
+    /// runtime the VMs run next to; the Linux build takes them through [`VmSettings::paths`],
+    /// beside the crun runtime.
     ///
     /// # Errors
     ///
@@ -167,20 +176,40 @@ impl VmSettings {
     /// absolute path to a file, or a store that is not an absolute path to a directory holding
     /// the base image `base`.
     pub fn new(driver: Option<&Path>, store: Option<&Path>) -> Result<Option<Self>, String> {
+        let Some(settings) = Self::paths(driver, store)? else {
+            return Ok(None);
+        };
+        if !settings.driver.is_file() {
+            return Err(DRIVER_REFUSED.to_owned());
+        }
+        if !settings.store.join("base").is_dir() {
+            return Err(STORE_REFUSED.to_owned());
+        }
+        Ok(Some(settings))
+    }
+
+    /// The VM flags checked for their form alone: `None` when neither is given, and both
+    /// absolute paths otherwise. What the paths hold is not read: the Linux build leaves that to
+    /// its start check, which names a missing file and runs the agent without VMs instead of
+    /// ending it (`check::start_check`), so an agent whose payload is not installed yet does not
+    /// exit at every start of its unit.
+    ///
+    /// # Errors
+    ///
+    /// The flag at fault and why: one of the two without the other, or a path that is not
+    /// absolute.
+    pub fn paths(driver: Option<&Path>, store: Option<&Path>) -> Result<Option<Self>, String> {
         let (driver, store) = match (driver, store) {
             (None, None) => return Ok(None),
             (Some(driver), Some(store)) => (driver, store),
             (None, Some(_)) => return Err("--vm-store: needs --vm-driver".to_owned()),
             (Some(_), None) => return Err("--vm-driver: needs --vm-store".to_owned()),
         };
-        if !driver.is_absolute() || !driver.is_file() {
-            return Err("--vm-driver: must be an absolute path to the js-vmm binary".to_owned());
+        if !driver.is_absolute() {
+            return Err(DRIVER_REFUSED.to_owned());
         }
-        if !store.is_absolute() || !store.join("base").is_dir() {
-            return Err(
-                "--vm-store: must be an absolute path to a directory holding the base image `base`"
-                    .to_owned(),
-            );
+        if !store.is_absolute() {
+            return Err(STORE_REFUSED.to_owned());
         }
         Ok(Some(Self {
             driver: driver.to_owned(),
@@ -195,6 +224,11 @@ impl VmSettings {
     pub fn with_provision(mut self, provision: Provision) -> Self {
         self.provision = Some(provision);
         self
+    }
+
+    /// The `js-vmm` binary (`--vm-driver`).
+    pub fn driver(&self) -> &Path {
+        &self.driver
     }
 
     /// The directory of the VM store (`--vm-store`).

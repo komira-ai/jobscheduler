@@ -130,9 +130,14 @@ js-state = { path = "../js-state", features = ["test-support"] }
 js-proto = { path = "../js-proto" }
 # `mount-provider`: the fake provider the client's tests ask (tests/agent/provider_client.rs).
 js-testkit = { path = "../js-testkit", features = ["mount-provider", "oci-registry"] }
+# The VM payload package, built by the code the release builds it with, whose files the start
+# check's tests read (src/vm/check_payload_tests.rs); flate2 makes the stand-in Firecracker
+# release archive it is built from.
+js-vm-image = { path = "../js-vm-image" }
 # The recording VM driver the VM runtime's tests drive (tests/agent/vm).
 js-vm-lease = { path = "../js-vm-lease", features = ["fake"] }
 clap.workspace = true
+flate2.workspace = true
 # `net`: a socket bound and never listening, for a server that is down (update_hook/lease_port).
 # `event`: the bounded waits of the stand-in host-port tests (crun_stand_in/host_ports.rs).
 rustix = { workspace = true, features = ["event", "net", "process", "thread"] }
