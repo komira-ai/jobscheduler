@@ -30,9 +30,10 @@ the manifests, so the manifest rules need no network (the transitive walk below 
 - a crate in no layer, or in two;
 - a dependency from a lower layer up to a higher one;
 - a non-dev dependency (normal, build or `[target.*]`) of a workspace crate that is neither a
-  crate `layers.toml` lists nor a registry dependency declared in the root
-  `[workspace.dependencies]`: a `kbf-*` crate (by path, git or version) and an unlisted path
-  or git dependency both fail here, so this repository cannot depend on the repository its
+  crate `layers.toml` lists nor a registry dependency or a git dependency pinned to a full
+  commit (`rev` of 40 hex digits) declared in the root `[workspace.dependencies]`: a `kbf-*`
+  crate (by path, git or version), an unlisted path dependency and a git dependency on a
+  branch, a tag or a short commit all fail here, so this repository cannot depend on the repository its
   crates were lifted out of. An external dependency must be `name.workspace = true`;
 - a pure crate that lacks the `deny` below in its library root or any binary root, that
   relaxes the lints anywhere in its `src/` tree (see Purity), or that reaches a forbidden

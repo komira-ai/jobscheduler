@@ -1,5 +1,5 @@
 //! The program `js-protoc-gen-mojo` as protoc runs it: a request on standard input, the response
-//! on standard output, with an empty environment.
+//! on standard output, with an empty environment (but for the coverage run's profile file).
 
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -12,6 +12,9 @@ fn the_program_answers_standard_input_on_standard_output() {
     let request = [0xff_u8];
     let mut child = Command::new(env!("CARGO_BIN_EXE_js-protoc-gen-mojo"))
         .env_clear()
+        // The coverage run's profile file, read by the instrumented binary's runtime and not by
+        // the program, so that the run counts toward the crate's coverage.
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|profile| ("LLVM_PROFILE_FILE", profile)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

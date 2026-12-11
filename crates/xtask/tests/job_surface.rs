@@ -94,10 +94,12 @@ fn xtask(args: &[&str]) -> (Option<i32>, String, String) {
 /// a streamed answer; a nested message, an enum, a map of enums, a map of messages, a
 /// `oneof`, a recursive message, `bytes`, every scalar group; one request with a single
 /// scalar, whose flag is required, and two with several, whose flags are not) equals the
-/// goldens byte for byte. A change to a rule of the generator moves these goldens.
+/// goldens byte for byte, and a failure names every golden that differs. A change to a rule
+/// of the generator moves these goldens.
 #[test]
 fn generated_output_matches_the_golden() {
     let got = rendered(3);
+    let mut stale = Vec::new();
     for (name, text) in [
         ("calls.mojo.txt", &got.mojo_calls),
         ("cli.rs.txt", &got.cli),
@@ -105,12 +107,11 @@ fn generated_output_matches_the_golden() {
         ("commands.mojo.txt", &got.mojo_commands),
     ] {
         let want = std::fs::read_to_string(Path::new(GOLDENS).join(name)).unwrap_or_default();
-        assert!(
-            *text == want,
-            "{name} differs from what renders: {}",
-            shown(text)
-        );
+        if *text != want {
+            stale.push(format!("{name} differs from what renders: {}", shown(text)));
+        }
     }
+    assert!(stale.is_empty(), "{}", stale.join("\n"));
 }
 
 /// Asserts that the verb, given a descriptor file it cannot read or that does not decode,

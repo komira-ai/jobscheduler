@@ -18,8 +18,9 @@
 //!   its `src/` tree turns one of those lints, `clippy::all` or `clippy::style` down again
 //!   with an attribute that is not `deny` or `forbid` ([`Violation::Relaxed`]);
 //! - a non-dev dependency of a workspace crate that is neither a crate `layers.toml` lists
-//!   nor a registry dependency declared in the root `[workspace.dependencies]`
-//!   ([`Violation::Unknown`]: a `kbf-*` crate, an unlisted path or git dependency), or an
+//!   nor a registry dependency or a git dependency pinned to a full commit (`rev`) declared in
+//!   the root `[workspace.dependencies]` ([`Violation::Unknown`]: a `kbf-*` crate, an unlisted
+//!   path dependency, a git dependency on a branch, a tag or a short commit), or an
 //!   external one that a member declares with something other than `workspace = true`
 //!   ([`Violation::NotWorkspace`]);
 //! - a dependency taken from kbf's repository, of any kind ([`Violation::FromKbf`]);
@@ -126,6 +127,14 @@ pub enum Violation {
     },
 }
 
+/// Whether a git dependency's declaration is pinned to one full commit: a `rev` of 40
+/// hexadecimal digits, so the code it builds cannot move under the same manifest.
+fn pinned_git(dep: &toml::Value) -> bool {
+    dep.get("rev")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|rev| rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Whether a dependency's declaration names kbf's repository as its git source.
 fn from_kbf_repo(dep: &toml::Value) -> bool {
     dep.get("git")
@@ -153,7 +162,7 @@ impl fmt::Display for Violation {
             ),
             Violation::Unknown { manifest, package } => write!(
                 f,
-                "{manifest} depends on {package}, which is neither a crate listed in layers.toml nor a registry dependency of the root [workspace.dependencies]"
+                "{manifest} depends on {package}, which is neither a crate listed in layers.toml nor a registry or commit-pinned git dependency of the root [workspace.dependencies]"
             ),
             Violation::NotWorkspace { manifest, package } => write!(
                 f,
@@ -579,15 +588,17 @@ pub fn check(root: &Path) -> Result<Vec<Violation>, Error> {
         }
     }
 
-    // Every non-dev dependency is a listed crate or a registry dependency of the root
-    // table, which the members take with `workspace = true`.
+    // Every non-dev dependency is a listed crate or a registry or commit-pinned git
+    // dependency of the root table, which the members take with `workspace = true`.
     let external: BTreeSet<String> = root_manifest
         .get("workspace")
         .and_then(|w| w.get("dependencies"))
         .and_then(toml::Value::as_table)
         .into_iter()
         .flatten()
-        .filter(|(_, dep)| dep.get("path").is_none() && dep.get("git").is_none())
+        .filter(|(_, dep)| {
+            dep.get("path").is_none() && (dep.get("git").is_none() || pinned_git(dep))
+        })
         .map(|(key, dep)| {
             let real = dep.get("package").and_then(toml::Value::as_str);
             real.unwrap_or(key).to_owned()
