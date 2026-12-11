@@ -41,15 +41,15 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, File, Metadata};
-use std::io;
+use std::io::{self, Read};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{
-    AtFlags, CWD, Dir, Gid, Mode, OFlags, Timespec, Timestamps, Uid, chownat, futimens, linkat,
-    mkdirat, openat, readlinkat, symlinkat, utimensat,
+    AtFlags, CWD, Dir, Gid, Mode, OFlags, SeekFrom, Timespec, Timestamps, Uid, chownat, futimens,
+    linkat, mkdirat, openat, readlinkat, seek, symlinkat, utimensat,
 };
 use rustix::io::Errno;
 
@@ -140,18 +140,14 @@ impl Budget {
     /// group descriptor. An image is sized from the lengths of its files, so the image of a
     /// sparse file has as many groups as its length asks, however few blocks it holds.
     pub(crate) fn image(&mut self, bytes: u64) -> io::Result<()> {
-        // Main's behaviour, for the run that shows the tests fail without the fix: nothing is
-        // charged.
-        let _ = (bytes, GROUP_BYTES, GROUP_META_BYTES);
-        self.bytes.take(0)
+        self.bytes
+            .take(bytes.div_ceil(GROUP_BYTES).saturating_mul(GROUP_META_BYTES))
     }
 
     /// Takes one entry: its inode, and `bytes` with the inode's room in the image.
     fn entry(&mut self, bytes: u64) -> io::Result<()> {
-        // Main's behaviour: nothing is charged.
-        let _ = (bytes, INODE_BYTES);
-        self.inodes.take(0)?;
-        self.bytes.take(0)
+        self.inodes.take(1)?;
+        self.bytes.take(INODE_BYTES.saturating_add(bytes))
     }
 }
 
@@ -333,12 +329,29 @@ impl Copier<'_> {
 /// holes. Data past `size` (a file that grew since `size` was read) is not copied, and a file
 /// that shrank is copied as far as it goes.
 fn copy_data(from: &File, to: &File, size: u64, budget: &mut Budget) -> io::Result<()> {
-    // Main's copy: the whole file, to its end however far that is, holes written out, nothing
-    // charged.
-    let _ = size;
-    budget.bytes.take(0)?;
-    let (mut from, mut to) = (from, to);
-    io::copy(&mut from, &mut to).map(drop)
+    let mut at = 0;
+    while at < size {
+        let start = match seek(from, SeekFrom::Data(at)) {
+            // No data from `at` on: the rest is a hole.
+            Err(Errno::NXIO) => break,
+            found => found?,
+        };
+        let end = seek(from, SeekFrom::Hole(start))?.min(size);
+        // The next data is past `size`: the file grew after a hole.
+        if start >= end {
+            break;
+        }
+        let first = start - start % BLOCK_BYTES;
+        budget
+            .bytes
+            .take(end.next_multiple_of(BLOCK_BYTES) - first)?;
+        seek(from, SeekFrom::Start(start))?;
+        seek(to, SeekFrom::Start(start))?;
+        let (mut data, mut out) = (Read::take(from, end - start), to);
+        io::copy(&mut data, &mut out)?;
+        at = end;
+    }
+    to.set_len(size)
 }
 
 /// An error of the entry at `shown` (its path below the source's), as its text.
