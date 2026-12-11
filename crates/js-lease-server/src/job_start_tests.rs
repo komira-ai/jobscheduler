@@ -136,6 +136,7 @@ fn a_start_carries_the_job_and_what_its_allocation_booked() {
         memory_bytes: 1 << 20,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     let mut open = job.clone();
     open.spec.network = NetworkPolicy::Open;
@@ -153,6 +154,7 @@ fn a_start_carries_the_job_and_what_its_allocation_booked() {
             memory_bytes: 1 << 20,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         }
     );
 }
@@ -193,6 +195,7 @@ fn a_start_the_wire_cannot_carry_says_why() {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 2,
+        open_files: 0,
     };
     assert_eq!(build(&job, &gpus, &ceiling), Err(Unsendable::GpuIndices(2)));
     assert_eq!(
@@ -289,6 +292,7 @@ fn a_whole_host_start_books_the_hosts_shape_and_the_allocations_wall_limit() {
             memory_bytes: 16 << 30,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         }
     );
     assert_eq!(start.wall_ms, 600_000);
@@ -980,6 +984,9 @@ mod fuse;
 
 #[path = "job_start_native_tests.rs"]
 mod native;
+
+#[path = "job_start_open_files_tests.rs"]
+mod open_files;
 
 #[path = "job_start_os_tests.rs"]
 mod os;

@@ -259,6 +259,7 @@ fn a_start_another_server_wrote_ends_a_beat_held_here() {
                     memory_bytes: 1 << 30,
                     disk_bytes: 0,
                     accelerators: 0,
+                    open_files: 0,
                 };
                 other
                     .place(&id, js_types::HostId::new("burst-1").unwrap(), booked)

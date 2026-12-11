@@ -593,6 +593,7 @@ impl Serving {
             memory_bytes: 1 << 30,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: 0,
         };
         let (moved, now) = match state {
             JobState::Queued => (

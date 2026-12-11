@@ -34,7 +34,7 @@
 //! | GPUs | [`MAX_GPUS`] devices or indices; uuid and model [`MAX_GPU_TEXT_LEN`] bytes |
 //! | lists in a heartbeat or reply | [`MAX_HELD`] held runs, jobs, retired job ids or retired acks, [`MAX_RESULTS`] results, run acks or job acks, [`MAX_COMMANDS`] commands |
 //! | node load in a heartbeat | [`MAX_LOAD_LEASES`] ids in each of `covered` and `clocks`, [`MAX_LOAD_MINUTES`] minute records, minute index 0 to [`TAIL_MINUTE`], lease ids [`MAX_LEASE_REF_LEN`] bytes, [`MAX_LOAD_SECONDS`] values in each of `second_cpu_millis` and `second_cpu_pressure_some_permille` (a pressure value at most 1000) |
-//! | shape and limits | [`MAX_CPU_MILLIS`], [`MAX_MEMORY_BYTES`], [`MAX_DISK_BYTES`], [`MAX_DISK_GIB`], [`MAX_PIDS`], [`MAX_WALL_MS`], [`MAX_LEASE_CAP`] |
+//! | shape and limits | [`MAX_CPU_MILLIS`], [`MAX_MEMORY_BYTES`], [`MAX_DISK_BYTES`], [`MAX_DISK_GIB`], [`MAX_PIDS`], [`MIN_OPEN_FILES`] to [`MAX_OPEN_FILES`] open files, [`MAX_WALL_MS`], [`MAX_LEASE_CAP`] |
 //! | session timing | [`MIN_HEARTBEAT_INTERVAL_MS`], [`MAX_HEARTBEAT_INTERVAL_MS`], [`MAX_GRACE_MS`] |
 //! | log sink of a job start | `endpoint` [`MAX_LOG_ENDPOINT_LEN`] bytes; `region` [`MAX_LOG_REGION_LEN`] and `bucket` [`MAX_LOG_BUCKET_LEN`] bytes of `[A-Za-z0-9._-]`, leading alphanumeric; `prefix` [`MAX_LOG_PREFIX_LEN`] bytes, for a job id of at most [`MAX_LOG_JOB_ID_LEN`] bytes |
 //! | log grant of a reply | `access_key_id`, `secret_access_key` [`MAX_LOG_CREDENTIAL_FIELD`] bytes; `session_token` [`MAX_LOG_SESSION_TOKEN`] bytes; printable ASCII, no space |
@@ -203,6 +203,10 @@ const _: () = assert!(
 
 /// Most processes a job may be limited to (the Linux default `pid_max` ceiling).
 pub const MAX_PIDS: u64 = 4_194_304;
+/// Fewest open files a job start may book (`booked.open_files`): launchd's default soft limit.
+pub const MIN_OPEN_FILES: u64 = js_types::MIN_OPEN_FILES;
+/// Most open files a job start may book (`booked.open_files`).
+pub const MAX_OPEN_FILES: u64 = js_types::MAX_OPEN_FILES;
 /// Longest wall-time limit of one job, in milliseconds (seven days).
 pub const MAX_WALL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// Largest lease-count cap a host may announce.

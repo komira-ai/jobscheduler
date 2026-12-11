@@ -195,6 +195,7 @@ fn bookable(memory_mib: u64) -> Capacity {
         memory_bytes: memory_mib * MIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     }
 }
 

@@ -74,6 +74,8 @@ pub(super) fn booking(booked: Booked) -> (js_types::sched::Resources, bool) {
             memory_bytes,
             disk_bytes,
             accelerators,
+            // The scheduler books no open files: the walk's ledger holds a host to its budget.
+            open_files: _,
         } => {
             let resources = js_types::sched::Resources::new(cpu_millis, memory_bytes)
                 .with_gpus(accelerators)

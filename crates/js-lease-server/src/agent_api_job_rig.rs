@@ -56,6 +56,7 @@ pub(crate) const BOOKED: Booked = Booked::Shape {
     memory_bytes: 1 << 30,
     disk_bytes: 2 << 30,
     accelerators: 0,
+    open_files: 0,
 };
 
 /// The image every job runs.

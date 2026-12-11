@@ -291,6 +291,7 @@ fn one_share() -> Capacity {
         memory_bytes: 1 << 30,
         disk_bytes: 1 << 32,
         accelerators: 1,
+        open_files: None,
     }
 }
 

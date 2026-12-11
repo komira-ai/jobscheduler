@@ -94,6 +94,7 @@ fn full_shown() -> v1::JobSpec {
             gpus: 2,
             gpu_class: "nvidia-a100".to_owned(),
             whole_host: false,
+            open_files: None,
         }),
         constraints: Some(v1::Constraints {
             os: "linux".to_owned(),

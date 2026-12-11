@@ -70,6 +70,7 @@ const USAGE: JobUsage = JobUsage {
     cpu_pressure_some_usec: None,
     cpu_peak: None,
     peak_swap_bytes: None,
+    peak_open_files: None,
 };
 
 /// The in-memory runtime, whose removal of a container fails for the runs the suite named,
@@ -390,6 +391,7 @@ fn job_start(job: &str, allocation: &str) -> JobStartSpec {
             memory_bytes: 1 << 30,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         },
         wall_ms: 86_400_000,
         network: Default::default(),

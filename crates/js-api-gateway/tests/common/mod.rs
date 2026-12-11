@@ -418,6 +418,7 @@ pub fn spec() -> JobSpec {
             gpus: 1,
             gpu_class: "nvidia-a100-sxm4-80gb".to_owned(),
             whole_host: true,
+            open_files: None,
         }),
         constraints: Some(Constraints {
             os: "linux".to_owned(),

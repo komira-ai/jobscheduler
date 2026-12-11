@@ -77,13 +77,14 @@ every exit, at most once in 30 seconds (`ThrottleInterval`). A refusal is read f
 `/Library/Application Support/js-agent/log/js-agent.err.log`.
 It starts with 65536 open files, soft and hard (`SoftResourceLimits` and
 `HardResourceLimits`, `NumberOfFiles`), not with launchd's default soft limit of 256, and the
-supervisors it starts inherit the limit. Each process of a native job gets less: its slot's
-share of half of the Mac's open-file table (`kern.maxfiles`, read at start, shared over the
-slots of `--native-account-range`), so the per-process limits of all slots together come to at
-most half the table. The limit holds each process, not a job, so the agent also holds the open
-files of all of a job's processes together to its slot's share of half the table: at each poll
-(about a second) it counts the descriptors of the processes of the job's account, and stops a job
-past its share, whose result is `killed` with the detail `open-files-over`. The agent logs the
+supervisors it starts inherit the limit. The agent reports half of the Mac's open-file table
+(`kern.maxfiles`, read at start) to the job service, which books each job's open files out of
+it: what the job asks for, else what its class's runs held, else the slot's share of the half
+(shared over the slots of `--native-account-range`). Each process of a native job gets its
+job's charge as its limit. The limit holds each process, not a job, so the agent also holds the
+open files of all of a job's processes together to its charge: at each poll (about a second) it
+counts the descriptors of the processes of the job's account, and stops a job past its charge,
+whose result is `killed` with the detail `open-files-over`. The agent logs the
 per-process share at start (`native: <n> open files for each process of a job`), and a job it
 stops for its share in its error log, with the count, the share and the processes.
 It runs at nice -10 (`Nice`), so a Mac its jobs keep busy still takes a start at once. A child

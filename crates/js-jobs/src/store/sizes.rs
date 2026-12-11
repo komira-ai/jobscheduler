@@ -65,6 +65,9 @@ impl SizesHead {
                     memory_bytes,
                     disk_bytes,
                     accelerators,
+                    // The head keeps what teaching reads of a live allocation; open files are
+                    // learned from the run's result, not from what it booked.
+                    open_files: _,
                 } => {
                     out.push(0);
                     for value in [cpu_millis, memory_bytes, disk_bytes, accelerators] {
@@ -96,6 +99,7 @@ impl SizesHead {
                     memory_bytes: input.u64()?,
                     disk_bytes: input.u64()?,
                     accelerators: input.u64()?,
+                    open_files: 0,
                 },
                 _ => Booked::WholeHost,
             };

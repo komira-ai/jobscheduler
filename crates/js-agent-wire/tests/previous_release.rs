@@ -361,6 +361,7 @@ fn job_start(id: &str) -> Command {
             memory_bytes: 1 << 30,
             disk_bytes: Some(1 << 30),
             gpu_indices: vec![1],
+            open_files: None,
         },
         wall_ms: 60_000,
         network: Default::default(),

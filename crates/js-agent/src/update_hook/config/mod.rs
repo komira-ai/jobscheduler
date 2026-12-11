@@ -13,9 +13,11 @@
 //! The agent reads its flags once, at its start, so the hand-over of new flags is the agent's
 //! program run again: in place when the agent the unit runs can (it runs its jobs on crun, both
 //! the program that runs and the one that runs again list `in-place` on the `stops:` line of
-//! `--version`, the first `handover` too, and both `egress-handover` when the flags set an
-//! egress ceiling), so that the unit is not stopped, the runs are adopted and the host is never
-//! out of service; else a restart of the unit, which drains it:
+//! `--version`, the first `handover` too, both `egress-handover` when the flags set an egress
+//! ceiling, and the first `vm-handover` when they turn the VM backend on), so that the unit is not
+//! stopped, the runs are adopted (a VM job, which no agent adopts, is waited for until it ends)
+//! and the host is never out of service but while VM jobs end; else a restart of the unit, which
+//! drains it:
 //!
 //! - `prepare` reads and checks the params, and keeps in its state directory what is at each
 //!   path the staged package places and at the flags file (see [`kept`]), before the installer

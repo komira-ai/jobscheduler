@@ -274,6 +274,7 @@ async fn a_host_memory_kill_that_held_all_a_named_booking_ends_the_job_for_memor
             cpu_pressure_some_usec: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         },
     );
     beat(&rig, &mut agents[0]).await;

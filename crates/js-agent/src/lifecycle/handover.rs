@@ -15,6 +15,13 @@
 //! process offers the ports again. The next process adopts the runs, lists them in its
 //! first heartbeat and reports their results.
 //!
+//! A VM run is the exception: the next process does not adopt a VM, it destroys what it finds
+//! of one at its start ([`Runtime::adopted_by_next`](super::Runtime::adopted_by_next)). So a
+//! hand-over also waits until no VM run runs, however long that takes (past `--drain-wait`;
+//! each run ends by itself or at its wall-time limit), heartbeating meanwhile so each one's
+//! result reaches the server: a hand-over never ends a VM job. Only a second stop request ends
+//! the wait, and the VM runs then go as at a crash.
+//!
 //! Under an egress ceiling (`--egress allow-list` or `open`) the runs keep their network as it
 //! is: the wiring (each run's veth pair, its member of the firewall's set and its forwards) is
 //! the kernel's and goes on enforcing the same rules with no agent running; the process that

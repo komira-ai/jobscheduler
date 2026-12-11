@@ -221,6 +221,7 @@ fn share(cpu_millis: u64, memory_bytes: u64) -> Booked {
         memory_bytes,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 

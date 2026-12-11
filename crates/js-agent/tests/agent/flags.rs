@@ -243,7 +243,7 @@ fn usage_errors_and_help() {
     let after: &[&str] = match cfg!(target_os = "linux") {
         true => &[
             "runtimes: docker crun",
-            "stops: drain handover egress-handover in-place drain-bound",
+            "stops: drain handover egress-handover in-place drain-bound vm-handover",
         ],
         false => &[
             "runtimes: native",

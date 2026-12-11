@@ -116,6 +116,14 @@ pub struct BookedResources {
     /// none twice. A device is in at most one job.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gpu_indices: Vec<u32>,
+    /// The open files the allocation booked of the host's open-file table: the job's charge,
+    /// which the processes of the job may hold together and each of them is limited to
+    /// (`RLIMIT_NOFILE`, soft and hard); from [`limits::MIN_OPEN_FILES`] to
+    /// [`limits::MAX_OPEN_FILES`] when present. Sent only to a host that reports an open-file
+    /// table (`open-files-budget`); absent means the agent's own default, as from a server
+    /// before the field, which an agent before it ignores.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_files: Option<u64>,
 }
 
 impl BookedResources {
@@ -138,6 +146,14 @@ impl BookedResources {
                 disk,
                 1,
                 limits::MAX_DISK_BYTES,
+            )?;
+        }
+        if let Some(open_files) = self.open_files {
+            check::range(
+                at.field("booked.open_files"),
+                open_files,
+                limits::MIN_OPEN_FILES,
+                limits::MAX_OPEN_FILES,
             )?;
         }
         let gpus = at.field("booked.gpu_indices");
@@ -643,6 +659,17 @@ pub struct JobUsage {
         deserialize_with = "log_sink::lenient"
     )]
     pub peak_swap_bytes: Option<u64>,
+    /// The most open files the job's processes held together at one sample (on a Mac, the
+    /// descriptors of its account's processes, read at each poll): what its class's open-file
+    /// charge is learned from. Absent for an agent from before the field and for a host that
+    /// does not count them (Linux); a value that does not decode reads as absent and leaves
+    /// the rest of the usage intact.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "log_sink::lenient"
+    )]
+    pub peak_open_files: Option<u64>,
 }
 
 /// The most CPU a job's group used over any window of `window_usec` of its run, in

@@ -115,6 +115,7 @@ fn a_jobs_row_says_its_classes_times_end_and_usage() {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     jobs.place(&id, HostId::new("node-1").unwrap(), booked)
         .unwrap();
@@ -134,6 +135,7 @@ fn a_jobs_row_says_its_classes_times_end_and_usage() {
             window_usec: 5_000_000,
         }),
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let end = JobEnd::Exited {
         exit_code: 0,

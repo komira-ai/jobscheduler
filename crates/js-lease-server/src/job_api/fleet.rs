@@ -516,6 +516,7 @@ fn job_booking(allocation: &AllocationRecord, whole: &wire::Shape) -> wire::Host
             memory_bytes,
             disk_bytes,
             accelerators,
+            open_files: _,
         } => (cpu_millis, memory_bytes, disk_bytes, gpus_of(accelerators)),
         Booked::WholeHost => (
             whole.cpu_millis,

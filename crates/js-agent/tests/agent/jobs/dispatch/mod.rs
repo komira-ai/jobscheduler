@@ -50,6 +50,7 @@ pub(super) fn spec(job: &str) -> JobStartSpec {
             memory_bytes: 1 << 30,
             disk_bytes: None,
             gpu_indices: Vec::new(),
+            open_files: None,
         },
         wall_ms: 60_000,
         network: Default::default(),

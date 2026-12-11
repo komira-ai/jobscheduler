@@ -451,6 +451,7 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
         memory_bytes: ninety.of(8 * GIB),
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     assert_eq!(old.capacity, Some(booked));
     let new = &offered.open[&host("far-new")];
@@ -675,4 +676,60 @@ fn a_host_held_back_by_its_starts_is_offered_only_for_its_probe() {
     let offered = w.offered().unwrap();
     assert!(!offered.open.contains_key(&host("far-held")));
     assert!(offered.open.contains_key(&host("far-open")));
+}
+
+/// Asserts that a host whose claim reports an open-file table (a budget of 245760, at most
+/// 65536 for one job and a default of 2457) is offered that table and a capacity whose open
+/// files are the budget, and that a host whose claim reports none, or a table out of order (a
+/// default above the most one job may hold), is offered no table and no open-file capacity, so
+/// its jobs book no open files. Catches a Mac whose jobs the walk never holds to its table, and
+/// a malformed report read as a budget of zero, which would hold every job of the host back.
+#[test]
+fn a_read_offers_a_host_the_open_file_table_its_claim_reports() {
+    use js_caps::{HostOpenFiles, OPEN_FILES_BUDGET, OPEN_FILES_DEFAULT, OPEN_FILES_PER_JOB};
+
+    let w = world("rows_open_files", false);
+    let claim = |table: &[(&str, &str)]| {
+        let mut caps: BTreeMap<String, String> = table
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        caps.insert("arch".to_owned(), "arm64".to_owned());
+        Shape::new(Resources::new(8000, 16 * GIB, 0, None).unwrap(), caps)
+    };
+    let mac = claim(&[
+        (OPEN_FILES_BUDGET, "245760"),
+        (OPEN_FILES_PER_JOB, "65536"),
+        (OPEN_FILES_DEFAULT, "2457"),
+    ]);
+    let odd = claim(&[
+        (OPEN_FILES_BUDGET, "245760"),
+        (OPEN_FILES_PER_JOB, "2000"),
+        (OPEN_FILES_DEFAULT, "2457"),
+    ]);
+    for (name, claimed) in [("far-mac", mac), ("far-odd", odd), ("far-none", claim(&[]))] {
+        let hello = NodeHello {
+            session: None,
+            pool: "burst".to_owned(),
+            claim: Some(claimed),
+            shape: Some(shape()),
+            labels: Default::default(),
+            phase: Phase::Serving,
+            agent_process: None,
+            agent_version: None,
+            swap_bytes: None,
+            agent_start_secs: None,
+            silence_limit_ms: None,
+        };
+        w.jobs.hello_node(&host(name), &hello).unwrap();
+    }
+    let offered = w.offered().unwrap();
+    let mac = &offered.open[&host("far-mac")];
+    assert_eq!(mac.open_files, HostOpenFiles::new(245_760, 65_536, 2_457));
+    assert_eq!(mac.capacity.and_then(|c| c.open_files), Some(245_760));
+    for name in ["far-odd", "far-none"] {
+        let offer = &offered.open[&host(name)];
+        assert_eq!(offer.open_files, None, "{name}");
+        assert_eq!(offer.capacity.and_then(|c| c.open_files), None, "{name}");
+    }
 }

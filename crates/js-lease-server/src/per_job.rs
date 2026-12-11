@@ -672,6 +672,7 @@ pub(crate) fn end_of(job: &JobRecord, result: &JobResult) -> Option<JobEnd> {
             window_usec: peak.window_usec,
         }),
         peak_swap_bytes: used.peak_swap_bytes,
+        peak_open_files: used.peak_open_files,
     });
     // The wire type reads only a series with a power-of-two granularity and at most 128
     // points; the store also keeps no granularity past 16 bits, and drops such a series.

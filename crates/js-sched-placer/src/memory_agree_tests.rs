@@ -105,6 +105,7 @@ fn open(room: u64) -> BTreeMap<HostId, OpenHost> {
         memory_bytes: room,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),
@@ -146,6 +147,7 @@ fn running(engine: &mut Engine, name: &str, (model, flat): (&JobRecord, u64), ag
         memory_bytes: flat,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     engine.take_job(&job, &host("a"), booked, Vec::new(), false);
     let mut bits = [0u8; 16];

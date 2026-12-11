@@ -18,6 +18,12 @@
 //! ([`OpenFiles::per_job`]), its slot's share of half of `kern.maxfiles`, which the agent holds
 //! the sum over the job's processes to: past it, the agent stops the job.
 //!
+//! The server books each job's open files out of the jobs' half ([`OpenFiles::jobs_budget`]):
+//! a job is charged what it asks for, else what its class's runs held, else its slot's share
+//! ([`OpenFiles::per_process`]), and the agent sets each process of the job to its charge and
+//! stops the job when its processes together hold more. A charge is never above
+//! [`OpenFiles::most_per_job`], which `setrlimit` would refuse.
+//!
 //! A share is never above `kern.maxfilesperproc`, which `setrlimit` refuses, nor above the
 //! agent's own hard limit, which the supervisor inherits and, once it has dropped root, cannot
 //! raise. A share below [`MIN_PER_PROCESS`] is refused: the host has more slots than its table
@@ -90,6 +96,7 @@ impl fmt::Display for Bound {
 pub struct OpenFiles {
     per_process: u64,
     per_job: u64,
+    most_per_job: u64,
     bound: Bound,
     slots: NonZeroU32,
     max_files: u64,
@@ -109,6 +116,20 @@ impl OpenFiles {
     #[must_use]
     pub fn per_job(&self) -> u64 {
         self.per_job
+    }
+
+    /// The open files the server books its jobs' charges out of: half of `kern.maxfiles`.
+    #[must_use]
+    pub fn jobs_budget(&self) -> u64 {
+        self.max_files / 2
+    }
+
+    /// The most open files one job may be charged, which each of its processes is limited to:
+    /// half of `kern.maxfiles`, held to `kern.maxfilesperproc` and to the agent's own hard
+    /// limit, never below [`OpenFiles::per_process`].
+    #[must_use]
+    pub fn most_per_job(&self) -> u64 {
+        self.most_per_job
     }
 
     /// What holds it where it is.
@@ -197,7 +218,10 @@ pub fn budget(
     agent_hard: Option<u64>,
     slots: NonZeroU32,
 ) -> Result<OpenFiles, BudgetError> {
-    let share = host.max_files / 2 / u64::from(slots.get());
+    let half = host.max_files / 2;
+    let share = half / u64::from(slots.get());
+    let most_per_job = agent_hard.map_or(half, |hard| hard.min(half));
+    let most_per_job = most_per_job.min(host.max_files_per_proc);
     let (mut per_process, mut bound) = (share, Bound::Share);
     if host.max_files_per_proc < per_process {
         (per_process, bound) = (host.max_files_per_proc, Bound::PerProcess);
@@ -216,6 +240,7 @@ pub fn budget(
     Ok(OpenFiles {
         per_process,
         per_job: share,
+        most_per_job,
         bound,
         slots,
         max_files: host.max_files,

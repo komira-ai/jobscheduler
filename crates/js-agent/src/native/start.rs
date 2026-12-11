@@ -52,6 +52,7 @@ use crate::lifecycle::{Body, RunHandle, RunSpec, Runtime, RuntimeError, Status, 
 use crate::mac_accounts::{Account, Pool};
 use crate::mac_supervisor::{LaunchRequest, SuperviseSpec, SupervisorId};
 use crate::mac_usage::RunUsage;
+use crate::mac_usage::open_files::charge_of;
 
 /// The names of the steps of a start, in the order they are done.
 pub const STEPS: [&str; 8] = [
@@ -306,7 +307,9 @@ impl NativeRuntime {
                 // The supervisor waits on the job as the account, so it is one of the
                 // account's processes.
                 max_processes: self.config.max_processes.saturating_add(1),
-                max_open_files: self.config.max_open_files,
+                // Each process is limited to the run's charge, else (a start that carried
+                // none) to its slot's share.
+                max_open_files: charge_of(&spec.labels, self.config.max_open_files),
                 record_dir: records.display().to_string(),
                 parent: Some(std::process::id()),
             },

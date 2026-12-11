@@ -53,6 +53,7 @@ fn the_largest_result_without_a_tail_fits_the_reserve() {
                 window_usec: u64::MAX,
             }),
             peak_swap_bytes: Some(u64::MAX),
+            peak_open_files: None,
         }),
         cpu_series: Some(CpuSeries {
             granularity_secs: u32::MAX,

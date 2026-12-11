@@ -360,8 +360,13 @@ of the manifest.
 - **An agent that restarts.** A VM does not survive its agent (vm-backend.md, restart sweep). At start, before the
   first heartbeat, the agent's sweep (`crates/js-agent/src/worker.rs:817-819`) lists the runs and the jail directories in the store,
   kills each run's cgroup, deletes every jail directory, destroys every run, and reports none as held.
-- **Updates.** The update hook drains VM leases only on macOS today (`crates/js-agent/src/update_hook/machine.rs:307`
-  and `313`, `vms_of`); step 2 makes it drain them on Linux when the backend is on.
+- **Updates.** The package update hook drains a host with the VM backend on, on macOS and on Linux
+  (`vms_of` in `crates/js-agent/src/update_hook/machine.rs`, `Drain::VmBackend`). A config change
+  (the config hook) hands over in place, and the agent's hand-over itself never leaves a VM run:
+  the worker parks only once no VM run runs (`Lifecycle::quiet_for_handover`,
+  `Runtime::adopted_by_next`), and the hand-over waits past `--drain-wait` for each to end, so the
+  VM job ends with its own result. The config hook hands a VM host over in place only to an agent
+  whose `stops:` line lists `vm-handover`, and defers its `cutover` while the agent waits.
 
 ### 2.9 The Mac path
 

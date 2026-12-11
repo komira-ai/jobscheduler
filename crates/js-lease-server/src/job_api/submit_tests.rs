@@ -632,6 +632,7 @@ async fn the_answer_shows_the_job_as_recorded() {
                 gpus: 1,
                 gpu_class: "nvidia-a100".to_owned(),
                 whole_host: false,
+                open_files: None,
             }),
             constraints: Some(v1::Constraints {
                 os: "linux".to_owned(),

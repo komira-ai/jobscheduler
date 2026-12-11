@@ -55,6 +55,7 @@ fn burst_end() -> JobEnd {
         cpu_pressure_some: Some(Duration::ZERO),
         cpu_peak: None,
         peak_swap_bytes: None,
+        peak_open_files: None,
     };
     let run_usec = u64::try_from(RUN.as_micros()).unwrap();
     let output = Output {
@@ -94,6 +95,7 @@ fn teach_burst(rig: &Rig) {
             memory_bytes: 4 << 30,
             disk_bytes: 0,
             accelerators: 0,
+            open_files: 0,
         };
         rig.jobs.place(&id, host.clone(), booked).unwrap();
         let jobs = &rig.jobs;
@@ -136,6 +138,7 @@ async fn placed_by_flags(name: &str, extra: &[&str]) -> (HostId, HostId, BTreeMa
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     for at in 0..4 {
         placed(&rig.jobs, &format!("fill-{at}"), "host-a", spec(), named);

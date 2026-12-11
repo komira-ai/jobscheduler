@@ -92,6 +92,7 @@ pub(super) fn live(
         memory_bytes: 64 * MIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     };
     engine.take_job(&job, &on, booked, Vec::new(), false);
     let mut bits = [0u8; 16];
@@ -942,6 +943,7 @@ fn a_curve_host_is_held_to_the_stores_capacity_but_for_its_cpu() {
         memory_bytes: 4 * GIB,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: None,
     };
     let offer = OpenHost {
         capacity: Some(capacity),

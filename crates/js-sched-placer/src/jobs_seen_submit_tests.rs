@@ -297,6 +297,7 @@ fn one_core() -> Booked {
         memory_bytes: 1 << 30,
         disk_bytes: 0,
         accelerators: 0,
+        open_files: 0,
     }
 }
 

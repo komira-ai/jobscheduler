@@ -122,6 +122,7 @@ fn a_usage_row_without_the_cpu_tags_reads_with_none() {
             cpu_pressure_some: None,
             cpu_peak: None,
             peak_swap_bytes: None,
+            peak_open_files: None,
         })
     );
 
