@@ -76,7 +76,7 @@ end state a VM job names `spec.image` instead. The field stays in `job.proto` wi
 or reused) and is marked deprecated. The server takes exactly one of the two on a VM job: both refused naming
 `spec.vm.image`, neither refused naming `spec.image`. A job that names `spec.vm.image` is placed only where a host
 still reports that guest image, as today, until step I10 (section 5) retires the fixed guest image.
-What the server does with such a job after I10 is open question 2 (section 7).
+After I10 the server refuses such a job at submit, naming `spec.vm.image` (section 6).
 
 ### 1.2 What the client gets back
 
@@ -152,7 +152,7 @@ blackbox_test(
 - `//images/vm-guest:blackbox` is replaced by an OCI image target, the black-box environment (step I9): the same
   pinned Ubuntu 24.04 base, systemd and crun the guest image holds today, built as an OCI image instead of an ext4
   file, and with no kernel, no `kbf-guest` and no `js-vm-overlay-init`. The release pushes it by digest to a
-  registry the farm's hosts allow (open question 1), before its `blackbox` stage runs; a pull request never pushes
+  registry the farm's container jobs already pull from (section 6), before its `blackbox` stage runs; a pull request never pushes
   (B9).
 - The test's own code (the suite binary, the packages under test) still reaches the guest as the action's inputs, not
   in the image (section 9): the image is the environment, which changes rarely, and the inputs are the code of the
@@ -714,7 +714,7 @@ agent of the release before it no longer reads:
    The package is unchanged.
 3. **Step I10's release removes** `<store>/bin/` and `<store>/base/` from the package, root disk included. Its own
    agent reads neither; the agent of I7 to I9 that runs until the hand-over reads `<store>/bin/` for nothing and
-   `<store>/base/` only for a fixed-image start, which no server sends once open question 2 is answered and every
+   `<store>/base/` only for a fixed-image start, which no server sends once it refuses `spec.vm.image` (section 6) and every
    host reports `vm-image-root`. A fixed-image start that still reaches an old agent in that moment fails
    `vm-clone-failed`, naming the missing file, as any failed clone; whether the job service places it again or the
    client resubmits is the existing rule for that failure, not changed here. dpkg deletes only the package's own files, so `runs/`, `jail/`, `roots/` and `guest/`
@@ -868,8 +868,8 @@ The OCI image as the root (this revision). Each step names the test that fails f
 | **I6. One book with the let-go marks** | `crates/js-agent/src/crun/budget.rs`: the 90%/80% marks for the container images it books today (2.7), before any VM root joins it | On a container host with a budget: an admission that brings the book to 90% lets go least recently used unheld images until it is at most 80%; an admission below 90% lets go nothing; a pinned image is never let go; an image that does not fit after every unheld one is gone is `no-capacity` and removes what it brought. |
 | **I7. The agent** | `crates/js-agent`: the image's root in the preparing stage of a VM start, the registry check of a VM start at admission, the fetch into the VM store, the single-flight build as the fetch's user, the hand-over of the finished root to root, the hold, the roots in the one book, the start check's package items (Firecracker and the jailer from `/usr/lib/js-agent/vm/`) and its guest and budget items (gating `vm-image-root` alone), the copy of the kernel and initrd into the store, the package's `js-vmm` started with `--bin-dir /usr/lib/js-agent/vm`, `vm-image-root` in the hello; `crates/js-agent-wire`: the start's optional `vm_image_root` | Against `FakeDriver` and a fake image source: a start naming an image outside `--image-allow` is refused `image-not-allowed` before any fetch; two starts of one image build once; the book lets go container images and VM roots in one order of use; a held root is never let go, and a root is never in the book unheld between its build and its run; a root that does not fit is `no-capacity` and leaves no staging behind; a build killed at the start deadline leaves no staging behind; the hold ends after `destroy` and not before; an agent without a budget, or whose `--vm-driver` names another `js-vmm` than the package's, reports no `vm-image-root` and still reports `vm.slots` and `vm.image`; the start check names the first package file that is missing or differs from the manifest; the guest copy in the store is made once per package manifest, from a staging directory, and an older copy no run holds is removed. The wire's B8 tests: a start without `vm_image_root` parses as before, and one with it is skipped by a reader of the previous release. |
 | **I8. The job service** | `validate.rs`: `spec.image` on a VM job, exactly one of `spec.image` and `spec.vm.image`, the image's command and environment rules; `vm-image-root` in `js-caps`, `js-sched`, `js-registry` and the start gate; `job.proto` comments; `docs/http-gateway.md`; the CLI's goldens | A VM job with `spec.image` is accepted and asks for `vm-image-root=true`, not `vm.image`; one with both is refused naming `spec.vm.image`; one with neither naming `spec.image`; a start for it is unsendable to a host without `vm-image-root`; every VM job the previous release accepted is still accepted (B8). Interfaces land before the code that uses them (P7): no server sends such a start until hosts report `vm-image-root`. |
-| **I9. The black-box environment image** | `images/blackbox-env/`: the OCI image of 1.4 (Ubuntu 24.04, systemd, crun), built on the farm, pushed by digest by the release | The image's test: its manifest and config are the pinned ones, its layers hold systemd and crun and no kernel, `kbf-guest` or `js-vm-overlay-init`. The push is the release's, after open question 1. |
-| **I10. Retire the fixed guest image** | The package drops `<store>/bin/` and `<store>/base/`, root disk included (2.13, step 3); `:rootfs`, `:blackbox`, `js-vm-overlay-init`, the guest's systemd unit, the agent's `vm.image` report, image check and reading of the store's `bin/`, the helper's boot of `base/` and the `<store>/bin` default of its `--bin-dir` (which then becomes required) go, and any `js-vm-payload` leftover of 1.7; the server's `spec.vm.image` as open question 2 decides | Lands only after a release has shipped I1 to I9 and the first suite (step 4) has passed on the new path. Its tests: `crates/xtask`'s deb test lists no file under `/var/lib/js-vm/` and no `rootfs.ext4`; an agent whose store has no `base/` reports `vm-image-root` and no `vm.image`, and refuses a start without `vm_image_root` `image-unavailable`, as it refuses an image it does not hold today. The helper's protocol keeps `Boot` without `root` parseable (B8); with no `base/` such a boot fails `vm-clone-failed` naming the missing file. |
+| **I9. The black-box environment image** | `images/blackbox-env/`: the OCI image of 1.4 (Ubuntu 24.04, systemd, crun), built on the farm, pushed by digest by the release | The image's test: its manifest and config are the pinned ones, its layers hold systemd and crun and no kernel, `kbf-guest` or `js-vm-overlay-init`. The push is the release's, on `main`, by digest, to the registry of section 6. |
+| **I10. Retire the fixed guest image** | The package drops `<store>/bin/` and `<store>/base/`, root disk included (2.13, step 3); `:rootfs`, `:blackbox`, `js-vm-overlay-init`, the guest's systemd unit, the agent's `vm.image` report, image check and reading of the store's `bin/`, the helper's boot of `base/` and the `<store>/bin` default of its `--bin-dir` (which then becomes required) go, and any `js-vm-payload` leftover of 1.7; the server refuses `spec.vm.image` at submit (section 6) | Lands only after a release has shipped I1 to I9 and the first suite (step 4) has passed on the new path. Its tests: `crates/xtask`'s deb test lists no file under `/var/lib/js-vm/` and no `rootfs.ext4`; an agent whose store has no `base/` reports `vm-image-root` and no `vm.image`, and refuses a start without `vm_image_root` `image-unavailable`, as it refuses an image it does not hold today. The helper's protocol keeps `Boot` without `root` parseable (B8); with no `base/` such a boot fails `vm-clone-failed` naming the missing file. The job service's test: a VM job naming `spec.vm.image` is refused `INVALID_ARGUMENT` naming `spec.vm.image`. |
 
 Then, as before, each with the test that fails first:
 
@@ -919,25 +919,23 @@ sessions (many commands per VM, a persistent disk, the SMT decision of 3.4, snap
 - Firecracker starts inside the lease's `vmm` child cgroup because its helper moved itself there on `Boot`.
 - The VM is configured from a config file with `--no-api`, and a run ends with the guest's own reboot. A stop sends
   `Kill`; after the runtime's grace, `stop` sends `SIGKILL`. `stop` deletes the jail directory.
+- **The black-box environment image** (1.4, step I9) is published by the release on `main`, by digest only, to the
+  registry the farm's container jobs already pull from (`js-oci` can push, `crates/js-oci/src/push.rs`), with no
+  operator step, as the release publishes the apt suites. Every VM host's `--image-allow` admits that registry's
+  prefix. A pull request never pushes (B9). Decided by the owner.
+- **`spec.vm.image` after step I10** is refused at submit with `INVALID_ARGUMENT` naming `spec.vm.image`: no host then
+  holds a fixed guest image, and a failure is named, never a silent wait. A job the release before I10 accepted is then
+  refused; the owner accepts this exception to B8 because no shipped client sends the field (1.4). Decided by the
+  owner.
 - The VM lease uses no memory limit (B14): it books guest RAM plus an overhead allowance (64 MiB, a first value and
   not a measured overhead), and the guest cannot grow.
 
 ## 7. Open questions (the owner chooses)
 
-Superseded: the earlier question 1 ("Where guest images come from", answered (a): the package installs the images
-the release names). The owner's answer now is (b) in the container job's form: a start names any image by digest, and
-the agent fetches it from a registry its `--image-allow` admits.
-
-1. **Where the black-box environment image is published.** The release would push it by digest (`js-oci` can push,
-   `crates/js-oci/src/push.rs`) to one registry, and every VM host's `--image-allow` would admit that registry's
-   prefix. Which registry, and may the release push to it with no operator step, as it publishes the apt suites? The
-   recommendation: the registry the farm's container jobs already pull from, pushed by the release on `main`, by
-   digest only.
-2. **What the job service does with `spec.vm.image` after step I10.** No host then holds a fixed guest image, so such a
-   job can never be placed. (a) Refuse it at submit, naming `spec.vm.image` (`INVALID_ARGUMENT`). A job the previous
-   release accepted is then refused: an exception to B8 that needs the owner, though no shipped client sends the
-   field (1.4). (b) Keep accepting it, and let it wait unplaced until it expires. The recommendation is (a): a failure
-   is named, never a silent wait.
+None. The earlier question 1 ("Where guest images come from", answered (a): the package installs the images the
+release names) is superseded: the owner's answer now is (b) in the container job's form, a start names any image by
+digest and the agent fetches it from a registry its `--image-allow` admits. The two questions this revision raised
+are decided (section 6: the black-box environment image's registry, and `spec.vm.image` after step I10).
 
 ## 8. Claims not yet shown
 
