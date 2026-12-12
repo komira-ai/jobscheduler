@@ -12,27 +12,6 @@ pub fn file_name(version: &str, architecture: &str) -> String {
     super::super::state::file_name(version, architecture)
 }
 
-/// `js-vm-payload_<version>_<architecture>.deb`.
-pub fn payload_file_name(version: &str, architecture: &str) -> String {
-    super::super::state::package_file_name(super::super::state::VM_PAYLOAD, version, architecture)
-}
-
-/// The files of a VM payload package of `monitor`, with `notice` as its copyright file.
-pub fn payload_files(monitor: &[u8], notice: &[u8]) -> Vec<File> {
-    vec![
-        (
-            "usr/lib/js-vm-payload/js-vmm".to_owned(),
-            0o755,
-            monitor.to_vec(),
-        ),
-        (
-            "usr/share/doc/js-vm-payload/copyright".to_owned(),
-            0o644,
-            notice.to_vec(),
-        ),
-    ]
-}
-
 /// The files of a package of `binary`, with `notice` as its copyright file.
 pub fn files(binary: &[u8], notice: &[u8]) -> Vec<File> {
     vec![

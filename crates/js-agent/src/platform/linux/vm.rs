@@ -28,8 +28,9 @@ pub struct VmFlags {
     /// `base`, the binaries of its `bin` matching their manifest, the user `jsvm`, and no
     /// cgroup named `firecracker`); when it does not, the agent logs which check failed and
     /// the file it found missing, reports no `vm.*` key and runs its containers as before.
-    /// The js-vm-payload package installs the driver at `/usr/bin/js-vmm` and the store at
-    /// `/var/lib/js-vm`. Without the flag a VM start is refused `vm-unavailable`. Must be an
+    /// js-agent's amd64 package installs the driver at `/usr/bin/js-vmm` and the store at
+    /// `/var/lib/js-vm`; the arm64 package carries no VM file, so an arm64 agent given the flags
+    /// fails the driver item and serves containers. Without the flag a VM start is refused `vm-unavailable`. Must be an
     /// absolute path. Needs `--vm-store`; not with `--no-jobs` or `--allow-container-engine`.
     #[arg(long, value_name = "PATH")]
     pub vm_driver: Option<PathBuf>,
@@ -53,7 +54,7 @@ impl VmFlags {
     }
 
     /// The flags, checked for their form: `None` when neither is given. What the paths hold is
-    /// the start check's ([`offer`]), so a missing payload never ends the agent.
+    /// the start check's ([`offer`]), so missing VM files never ends the agent.
     ///
     /// # Errors
     ///

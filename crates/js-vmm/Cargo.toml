@@ -51,7 +51,7 @@ rustix = { workspace = true, features = ["fs", "process"] }
 # The ext4 reader's tests (src/ext4_tests.rs) unpack gzipped images from tests/fixtures/ext4.
 flate2.workspace = true
 js-testkit = { path = "../js-testkit" }
-# The VM payload package's layout, which the driver's store is held to (tests/payload_store.rs).
+# The layout of the VM files in js-agent's amd64 package, which the driver's store is held to (tests/payload_store.rs).
 js-vm-image = { path = "../js-vm-image" }
 serde_json.workspace = true
 

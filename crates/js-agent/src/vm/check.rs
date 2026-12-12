@@ -2,8 +2,10 @@
 //! once, when the agent starts with `--vm-driver` and `--vm-store`, and only reads. The
 //! backend is offered when every check passes; when one fails the agent logs which, and what
 //! it found missing, reports no `vm.*` key and runs its containers as before. A host whose VM
-//! payload (the js-vm-payload package: the driver, Firecracker and the guest image) is not
-//! installed yet therefore runs, and names the first file it lacks, rather than exiting.
+//! files (js-agent's amd64 package installs the driver at `/usr/bin/js-vmm` and the store, with
+//! Firecracker and the guest image, at `/var/lib/js-vm`) are not installed therefore runs, and
+//! names the first file it lacks, rather than exiting. The arm64 package carries no VM file, so
+//! an arm64 agent given the flags fails the `driver` item and serves containers.
 //!
 //! The checks, in this order:
 //!
@@ -50,7 +52,7 @@ pub const PASSWD_FILE: &str = crate::cli_runtime::PASSWD_FILE;
 pub const IMAGE_FILES: [&str; 2] = ["vmlinux", "rootfs.ext4"];
 
 /// The package that installs the driver and the store's files.
-pub const PAYLOAD: &str = "js-vm-payload";
+pub const PACKAGE: &str = "js-agent's amd64 package";
 
 /// The cgroup the jailer moves Firecracker into when it is given no parent, below the cgroup
 /// mount's root.
@@ -167,8 +169,7 @@ pub fn start_check(
         return Err(Unavailable::new(
             "driver",
             format!(
-                "{} is missing: --vm-driver names the js-vmm binary, which the {PAYLOAD} \
-                 package installs",
+                "{} is missing: --vm-driver names the js-vmm binary, which {PACKAGE} installs",
                 driver.display()
             ),
         ));
@@ -198,7 +199,7 @@ fn image(facts: &dyn VmHostFacts, store: &Path) -> Result<(), Unavailable> {
     let path = manifest_of(store);
     let bytes = facts.read(&path).map_err(|why| {
         fail(format!(
-            "{} cannot be read: {why}; the {PAYLOAD} package installs the guest image there",
+            "{} cannot be read: {why}; {PACKAGE} installs the guest image there",
             path.display()
         ))
     })?;
@@ -211,7 +212,7 @@ fn image(facts: &dyn VmHostFacts, store: &Path) -> Result<(), Unavailable> {
     match missing {
         None => Ok(()),
         Some(file) => Err(fail(format!(
-            "{} is missing: the {PAYLOAD} package installs the guest image there",
+            "{} is missing: {PACKAGE} installs the guest image there",
             file.display()
         ))),
     }

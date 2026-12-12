@@ -322,13 +322,14 @@ of the manifest.
   base; step 1 pins it or a distribution image of the same release.
 - **Delivery.** A host holds the image it serves in `<store>/base/` (`vmlinux`, `rootfs.ext4` and
   `manifest.json`), read-only to the agent (vm-backend.md, "Base images"); a start for another digest is placed
-  elsewhere or refused `image-unavailable` (open question 1, decided: (a)). The VM payload package,
-  `js-vm-payload_<version>_amd64.deb` (`packaging/js-vm-payload/README.md`, the Buck2 target
-  `//packaging/js-vm-payload:deb`), installs it with the driver at `/usr/bin/js-vmm` and Firecracker v1.18.0 and
-  its jailer with their manifest in the store `/var/lib/js-vm`, and checks every store file's SHA-256 at
-  install. The release publishes that package (built on the build farm, attested, listed in the apt suites) and, once the
-  repository variable `JS_VM_PAYLOAD_SETS_DESIRED` is `true`, sets it as hostkeeper's service `js-vm-payload`
-  (docs/release.md, "Deploying through hostkeeper"); until then nothing installs it on a host.
+  elsewhere or refused `image-unavailable` (open question 1, decided: (a)). js-agent's amd64
+  package (docs/release.md, "The Debian package of js-agent"; the files are built by the Buck2 target
+  `//packaging/js-agent-vm:files`, `packaging/js-agent-vm/README.md`) installs the image and the driver at
+  `/usr/bin/js-vmm`, and Firecracker v1.18.0 and its jailer with their manifest, in the store `/var/lib/js-vm`, at
+  the paths the host's flags name, and its `postinst` checks every store file's SHA-256 at install against
+  `/usr/share/js-agent/vm/SHA256SUMS`. A separate package for them was retired: hostkeeper installs only a package
+  with a run unit or a hook command, which that package had neither of, and js-agent's package has both. The arm64
+  package carries none of these files.
 
 ### 2.8 Stop, crash and the sweep
 
@@ -542,8 +543,8 @@ snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
 1. **Where guest images come from.** Decided: (a). (a) The release's package installs the images the release names,
    so every host holds the same set and a start names one of them; or (b) a start may name any image by digest and
    the agent fetches it from the release store. (a) now: the images change rarely and the test code travels as
-   inputs; (b) when a second team needs its own image. The package is the VM payload package (2.7), apart from
-   the js-agent package, so a host that runs no VM does not download the image.
+   inputs; (b) when a second team needs its own image. The image ships in js-agent's amd64 package (2.7), so every amd64 host
+   downloads it, whether or not it runs a VM; design PR komira-ai/jobscheduler#1464 drops the root disk from it.
 
 ## 8. Claims not yet shown
 
