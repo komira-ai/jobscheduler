@@ -122,7 +122,16 @@ impl Waiting {
 }
 
 /// Records one pair in `count`: `held` against `predicted`, both in bytes.
-fn record(_count: &mut HeldCount, _held: u64, _predicted: u64) {}
+fn record(count: &mut HeldCount, held: u64, predicted: u64) {
+    let permille = u128::from(held) * 1000 / u128::from(predicted.max(1));
+    count
+        .ratio
+        .observe(u64::try_from(permille).unwrap_or(u64::MAX));
+    if held > predicted {
+        count.above += 1;
+        count.above_bytes = count.above_bytes.saturating_add(held - predicted);
+    }
+}
 
 /// `row` with `more` added at each slot.
 fn add(row: &mut Row, more: &Row) {
