@@ -135,7 +135,7 @@ fn the_packages_go_first_then_the_by_hash_copies_then_the_index_with_in_release_
     // Packages and by-hash copies are never overwritten; an index object that was read is replaced
     // only if it is still the version that was read, one that did not exist only if still absent.
     let puts = repo.aws.calls_of("put-object");
-    for call in &puts[..7] {
+    for call in &puts[..6] {
         assert_eq!(cond(call), ("--if-none-match".to_owned(), "*".to_owned()));
     }
     let etags = std::fs::read_to_string(repo.dir.join("next/etags.txt")).expect("etags");
@@ -147,18 +147,18 @@ fn the_packages_go_first_then_the_by_hash_copies_then_the_index_with_in_release_
             .to_owned()
     };
     assert_eq!(
-        cond(&puts[7]),
+        cond(&puts[6]),
         (
             "--if-match".to_owned(),
             read_etag("main/binary-amd64/Packages")
         )
     );
     assert_eq!(
-        cond(&puts[8]),
+        cond(&puts[7]),
         ("--if-none-match".to_owned(), "*".to_owned())
     );
     assert_eq!(
-        cond(&puts[13]),
+        cond(&puts[12]),
         ("--if-match".to_owned(), read_etag("InRelease"))
     );
     assert_eq!(read_etag("Release.gpg"), "-");

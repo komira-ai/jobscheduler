@@ -2,7 +2,7 @@
 //! file, the check of its VM files once written, and its refusals. The VM files are built by
 //! `js-vm-image`'s own builder from small stand-ins of its inputs.
 
-use std::io::{Read as _, Write as _};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use js_testkit::dir::TestDir;
