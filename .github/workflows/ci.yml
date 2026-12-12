@@ -503,7 +503,9 @@ jobs:
   # user holding exactly the capabilities a test names and read what it can do: the init
   # namespace read, the watched directories, the XFS project quota, the directory layout
   # and the state directory. The quota tests need a prjquota XFS volume: a loop image made
-  # and mounted here and only read by the tests. The job stands alone, so a failure here
+  # and mounted here and only read by the tests. It also runs the VM start check's
+  # KVM_GET_API_VERSION on the runner's real /dev/kvm (crates/js-agent/tests/kvm_device.rs,
+  # ignored in every other job) as the runner user. The job stands alone, so a failure here
   # blocks no other job.
   agent-privilege:
     runs-on: ubuntu-24.04
@@ -571,6 +573,14 @@ jobs:
           cargo test -p js-agent --test privilege --locked --no-run
           cargo test -p js-contain --test root_daemon --locked --no-run
           cargo test -p js-agent --test pull_root --locked --no-run
+          cargo test -p js-agent --test kvm_device --locked --no-run
+      # The runner image gives /dev/kvm to root and the kvm group alone (crw-rw----); opened
+      # to every user, the KVM test runs as the runner user, as an unprivileged caller would.
+      # A runner without the device fails here or in the test, never skips it.
+      - name: Open the runner's /dev/kvm to the runner user
+        run: sudo chmod 0666 /dev/kvm
+      - name: Run the real KVM device test as the runner user
+        run: cargo test -p js-agent --test kvm_device --locked -- --ignored --nocapture
       # Root runs the tests (they start the unprivileged children themselves), with the
       # runner's toolchain and home.
       - name: Run the privilege tests as root
