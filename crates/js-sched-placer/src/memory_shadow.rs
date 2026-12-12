@@ -52,6 +52,11 @@
 //! `later` or `same` by that rule as by the per-slot one, and each reading is compared with the
 //! fullest slot of the host's `H` as the last walk ended. A host with no fresh reading has no
 //! `H`: it books flat by that rule, never `later`, and its readings are not compared.
+//!
+//! Beside both, the same walk computes the mean charge (`docs/design/memory-host-charge.md`,
+//! section 1: each job's recency-weighted mean row with no margin, [`super::memory_mean`]) and
+//! logs, once a walk that counted any, its placements sooner, later and same and the jobs it
+//! would have placed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -65,10 +70,11 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
+use super::memory_mean::{MeanBook, MeanJudged};
 use super::memory_room::{held_at_least, present_of};
 use super::memory_terms::Part;
 use crate::curves::MemoryShadowView;
-use crate::sizes::{Curves, JobSizes, class_name};
+use crate::sizes::{Curves, JobSizes, MeanKeys, class_name};
 
 /// One mebibyte, the unit of the lines.
 const MIB: u64 = 1 << 20;
@@ -77,12 +83,13 @@ const MIB: u64 = 1 << 20;
 /// age at which the scheduler takes a reading for stale.
 pub(super) const FRESH_MS: u64 = 15_000;
 
-/// A queued job of the walk under way: its class, and its class's key when it left its memory
-/// at 0.
+/// A queued job of the walk under way: its class, and its class's key and what its flat memory
+/// figure is read from when it left its memory at 0.
 #[derive(Debug)]
 struct Queued {
     key: Option<Key>,
     class: String,
+    mean_keys: Option<MeanKeys>,
 }
 
 /// A host's projected memory at each slot.
@@ -136,6 +143,8 @@ pub(super) struct MemoryShadow {
     remaining_projections: BTreeMap<HostId, u64>,
     /// The counts `/metrics` reads.
     view: MemoryShadowView,
+    /// The mean charge's books ([`super::memory_mean`]).
+    pub(super) mean: MeanBook,
 }
 
 /// How a round's job would fare by its memory curve, judged before the round places it.
@@ -152,6 +161,8 @@ pub(super) struct Judged {
     age0: Vec<u64>,
     /// Whether its charge from age 0 fits, at every slot, a host the flat memory booking refuses.
     remaining_fits: bool,
+    /// How it fares by the mean charge.
+    mean: MeanJudged,
 }
 
 /// What a job books at each slot: `curve`'s booking, or `flat` at every slot.
@@ -195,6 +206,13 @@ impl Engine {
         queued.and_then(|queued| queued.key.clone())
     }
 
+    /// What the flat memory figure of the queued `job` of the walk under way is read from, when
+    /// it left its memory at 0.
+    pub(super) fn mean_keys_of(&self, job: &JobId) -> Option<MeanKeys> {
+        let queued = self.memory.queued.get(job);
+        queued.and_then(|queued| queued.mean_keys.clone())
+    }
+
     /// Begins the memory shadow's walk at `now` over `hosts`, with `queued` the jobs it walks:
     /// builds the table of each host the room holds to a memory capacity. The jobs the queue no
     /// longer holds leave its books. Nothing under [`Curves::Off`].
@@ -212,12 +230,14 @@ impl Engine {
         self.memory
             .remaining_since
             .retain(|job, _| ids.contains(job));
+        self.keep_mean_since(&ids);
         self.memory.curves.clear();
         // The tables below read the classes' live floors: read them anew for this walk.
         self.begin_floors();
         let of = |job: &JobRecord| Queued {
             key: leaves_memory(job).then(|| JobSizes::key_of(job)),
             class: class_name(job),
+            mean_keys: leaves_memory(job).then(|| JobSizes::mean_keys_of(job)),
         };
         self.memory.queued = queued.iter().map(|job| (job.id.clone(), of(job))).collect();
         let mut tables = BTreeMap::new();
@@ -228,6 +248,7 @@ impl Engine {
         }
         self.memory.tables = tables;
         self.begin_remaining_walk(hosts, now);
+        self.begin_mean_walk(hosts, now);
     }
 
     /// The last reading of `host` the shadow took, with its time: the memory it showed in use.
@@ -329,11 +350,13 @@ impl Engine {
             let charge = charges.get(*host);
             charge.is_some_and(|charge| charge.fits(&age0))
         });
+        let mean = self.judge_mean(walker, (room, capable), &age0, now);
         Judged {
             booking,
             refused_fits,
             age0,
             remaining_fits,
+            mean,
         }
     }
 
@@ -351,6 +374,7 @@ impl Engine {
         host: Option<&HostId>,
         now: FarmTime,
     ) {
+        self.mean_decided(&walker.job, &judged.mean, host, now);
         let Some(host) = host else {
             if judged.refused_fits {
                 self.memory
@@ -516,6 +540,7 @@ impl Engine {
             seen.projected_bytes = table.held[0];
             seen.remaining_bytes = self.memory.remaining_projections.get(host).copied();
         }
+        self.end_mean_walk();
     }
 
     /// Takes `load`, a reading of `host` heard at `now`, into the memory shadow: it is kept for

@@ -185,6 +185,7 @@ pub(super) fn started(
         kind: None,
         memory_key: None,
         memory_class: None,
+        mean_keys: None,
         started_ms: Some(start_ms),
     };
     engine.book.live.insert(job.clone(), held);
