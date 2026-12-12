@@ -28,6 +28,16 @@ Every file is owned by `root`. The store's files can be read by every user, whic
 (`packaging/js-agent/deb/sysusers.conf`), so this package installs none. It depends on `e2fsprogs`
 alone, whose `mkfs.ext4` makes each run's disks.
 
+## Its planned retirement
+
+This package is what hosts run today, and nothing below changes until the steps named here land. The design
+([docs/design/vm-leases-linux.md](../../docs/design/vm-leases-linux.md), sections 1.7 and 2.13, steps I5 and I10)
+retires it. A VM job then names an OCI image and the agent builds the root disk from it, so the guest image's root
+disk, nearly all of this package's size, leaves the package. What is left (`js-vmm`, Firecracker, the jailer, the
+guest kernel and the guest agent) ships in js-agent's own amd64 package under `/usr/lib/js-agent/vm/`. The hosts move
+off this package once their agent flags stop naming `/usr/bin/js-vmm`. The release then stops building and
+publishing it, its hostkeeper service `js-vm-payload` is dropped, and this directory is removed.
+
 ## Checks
 
 - **At install.** The postinst checks every store file against `SHA256SUMS` with `sha256sum` on
