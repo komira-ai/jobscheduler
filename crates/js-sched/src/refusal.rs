@@ -99,7 +99,9 @@ pub struct Refusal {
 }
 
 /// What a host's CPU table held at the first slot a [`RefusalKind::CpuCurve`] refusal found
-/// over the limit, in millicores: `charges + booked + reading` is the refusal's `counted`.
+/// over the limit, in millicores: `charges + booked + reading` is the refusal's `counted`. The
+/// rest say what the reading is made of (`seen`, `unseen`, `overlap` and `measured`), are not
+/// part of that sum, and decide nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CurveTerms {
     /// The slot, counted from now in steps of 2 s: slot `k` is `2k` seconds ahead.
@@ -113,6 +115,33 @@ pub struct CurveTerms {
     /// holds, faded to the slot, less `booked` (the table takes the larger of the two); 0 when
     /// `booked` is the larger.
     pub reading: u64,
+    /// The slot-0 charges of the jobs the newest reading holds (they had started when its window
+    /// opened and their leases ran all of it): the only charges netted from the reading, which
+    /// shows beyond them what `reading` is read from.
+    pub seen: u64,
+    /// The slot-0 charges of the jobs not in `seen` that had started by the time the newest
+    /// reading's window closed: charged in full beside the reading, which holds some of their use.
+    pub unseen: u64,
+    /// Each job of `unseen`'s slot-0 charge times the share of the newest reading's window it ran,
+    /// summed: what of the reading those jobs' charges would be, were each using its charge.
+    pub overlap: u64,
+    /// The demand the host's reading measured, split into its busy and its pressure part; `None`
+    /// when the host had no usable reading.
+    pub measured: Option<MeasuredSplit>,
+}
+
+/// The cores a host's reading measured demanded ([`crate::LoadView::measured_cpu_millis`]), in
+/// millicores, split into what a CPU ran and what waited: `busy + pressure` is the demand. Each is
+/// a `u32`, as the load view's figures are, which keeps a [`Refusal`] small enough to return by
+/// value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeasuredSplit {
+    /// The cores busy over the window the demand was read from
+    /// ([`crate::LoadView::measured_busy_cpu_millis`]).
+    pub busy: u32,
+    /// The busy cores times the share of that window in which some task of the host waited for a
+    /// CPU: the rest of the demand.
+    pub pressure: u32,
 }
 
 impl Refusal {

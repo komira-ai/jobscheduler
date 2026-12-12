@@ -275,6 +275,7 @@ fn measured_above_predicted_compares_with_the_covered_sum_only() {
         last: NodeLoad::default(),
         arrived: FarmTime::from_millis(0),
         windows,
+        busy: [None; 2],
     };
     let mut load = WorkerLoad::default();
     load.insert(lease(1), cost(1_000, 0), false, None);
@@ -287,6 +288,67 @@ fn measured_above_predicted_compares_with_the_covered_sum_only() {
     assert!(load.measured_above_covered());
     load.readings = Some(readings([Some(900), Some(1_001)]));
     assert!(load.measured_above_covered(), "the larger of two windows");
+}
+
+/// Asserts the busy cores said beside the measured demand are those of the window the demand is
+/// read from: none before a window; with one window, its own; of two, the one that demanded more,
+/// older or newer; of two that demanded the same, the newest's. Two readings 5 s apart with 70
+/// cores busy and some task waiting a fifth of the window demand 84 cores, 70 of them busy, and
+/// the load view says both. Catches busy cores taken from the other window than the demand, the
+/// larger busy figure taken instead of the larger demand's, and the busy cores lost on the way to
+/// the view.
+#[test]
+fn the_busy_cores_are_those_of_the_window_the_demand_is_read_from() {
+    let readings = |windows: [Option<u32>; 2], busy: [Option<u32>; 2]| Readings {
+        last: NodeLoad::default(),
+        arrived: FarmTime::from_millis(0),
+        windows,
+        busy,
+    };
+    let mut load = WorkerLoad::default();
+    assert_eq!(load.measured_busy(), None);
+    load.readings = Some(readings([None, None], [None, None]));
+    assert_eq!(load.measured_busy(), None);
+    load.readings = Some(readings([Some(84_000), None], [Some(70_000), None]));
+    assert_eq!(load.measured_busy(), Some(70_000));
+    load.readings = Some(readings(
+        [Some(60_000), Some(84_000)],
+        [Some(59_000), Some(70_000)],
+    ));
+    assert_eq!(
+        (load.measured(), load.measured_busy()),
+        (Some(84_000), Some(70_000))
+    );
+    load.readings = Some(readings(
+        [Some(84_000), Some(60_000)],
+        [Some(70_000), Some(59_000)],
+    ));
+    assert_eq!(load.measured_busy(), Some(70_000));
+    load.readings = Some(readings(
+        [Some(84_000), Some(84_000)],
+        [Some(84_000), Some(70_000)],
+    ));
+    assert_eq!(load.measured_busy(), Some(84_000));
+
+    let mut load = WorkerLoad::default();
+    let cfg = LoadConfig::default();
+    let capacity = Resources::new(88_000, 64 * GIB);
+    let mut counters = LoadCounters::default();
+    let read = |seq: u64, busy_usec: u64, waited_usec: u64| NodeLoad {
+        seq,
+        mono_usec: seq * 5_000_000,
+        cpu_usage_usec: busy_usec,
+        cpu_pressure_some_total_usec: waited_usec,
+        ..NodeLoad::default()
+    };
+    let at = FarmTime::from_millis;
+    let held = (&capacity, capacity.memory_bytes, true);
+    load.accept(read(1, 0, 1_000), at(5_000), held, &cfg, &mut counters);
+    let read = read(2, 350_000_000, 1_001_000);
+    load.accept(read, at(10_000), held, &cfg, &mut counters);
+    let view = super::super::LoadView::of(&load, &capacity, at(10_000), &cfg);
+    let said = (view.measured_cpu_millis, view.measured_busy_cpu_millis);
+    assert_eq!(said, (Some(84_000), Some(70_000)));
 }
 
 /// Catches: a VM lease's CPU time counted by the plausibility check (a VM runs outside the

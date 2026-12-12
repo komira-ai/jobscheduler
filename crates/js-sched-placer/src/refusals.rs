@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use js_jobs::JobId;
-use js_sched::{CurveTerms, HostRefusal, Refusal, RefusalKind};
+use js_sched::{CurveTerms, HostRefusal, MeasuredSplit, Refusal, RefusalKind};
 use js_types::HostId;
 use js_types::sched::WorkerId;
 use tracing::{debug, info, warn};
@@ -261,7 +261,11 @@ fn detail(refusal: &Refusal, memory: Option<&MemoryTerms>) -> String {
 /// load the host's fresh reading measured, or that it had none and was charged by bookings; for
 /// `cpu-curve`, after them, the slot `counted` was read at and what filled the host's table there
 /// (`slot=10 charges=82000m booked=2000m reading=1000m`, [`js_sched::CurveTerms`]), the three
-/// summing to `counted`.
+/// summing to `counted`, and then what the reading term is read from, which sums to nothing: the
+/// slot-0 charges of the jobs the newest reading holds, those of the jobs that started inside its
+/// window and the share of them it ran there, and the reading's demand as busy cores and the
+/// pressure share (`seen=60000m unseen=10000m overlap=4000m busy=70000m pressure=14000m`;
+/// `busy=none pressure=none` on a host with no usable reading).
 fn figures(refusal: &Refusal) -> String {
     let (unit, scale) = match refusal.kind {
         RefusalKind::Cpu | RefusalKind::CpuCurve | RefusalKind::UnreadCpu => ("m", 1),
@@ -290,11 +294,22 @@ fn figures(refusal: &Refusal) -> String {
             charges,
             booked,
             reading,
+            seen,
+            unseen,
+            overlap,
+            measured,
         } = terms;
         let _ = write!(
             text,
             " slot={slot} charges={charges}m booked={booked}m reading={reading}m"
         );
+        let _ = write!(text, " seen={seen}m unseen={unseen}m overlap={overlap}m");
+        match measured {
+            Some(MeasuredSplit { busy, pressure }) => {
+                let _ = write!(text, " busy={busy}m pressure={pressure}m");
+            }
+            None => text.push_str(" busy=none pressure=none"),
+        }
     }
     text
 }

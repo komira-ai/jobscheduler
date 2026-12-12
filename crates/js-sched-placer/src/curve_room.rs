@@ -66,7 +66,7 @@ use js_jobs::{
     AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, IdSource, JobId, JobRecord,
     JobStore, Needs,
 };
-use js_sched::{CurveTerms, LoadView, Refusal, RefusalKind};
+use js_sched::{CurveTerms, LoadView, MeasuredSplit, Refusal, RefusalKind};
 use js_sizing::{CURVE_SLOTS, Curve, Key, TAIL_SLOT};
 use js_types::sched::{FarmTime, WorkerId};
 use js_types::{CpuBasis, HostId, Slots};
@@ -184,6 +184,13 @@ pub(super) struct HostTable {
     /// What the readings show below the charges of the jobs they cover now, faded over the slots
     /// ahead.
     below: u64,
+    /// The slot-0 charges of the jobs not seen that started by the time the newest reading's
+    /// window closed, and of those charges the share of the window each ran ([`split`]): said in a
+    /// refusal, never booked.
+    unseen: (u64, u64),
+    /// The demand the newest reading measured, split into busy and pressure ([`split`]): said in a
+    /// refusal, never booked.
+    measured: Option<MeasuredSplit>,
     /// The host's cores, in millicores: the most a job can use there at any slot.
     cores: u64,
     /// The most the host may be booked: its cores times the CPU slack.
@@ -245,6 +252,10 @@ impl HostTable {
             charges: self.read_charge(slot),
             booked: self.booked,
             reading: faded(self.above, slot).saturating_sub(self.booked),
+            seen: self.seen.first().copied().unwrap_or(0),
+            unseen: self.unseen.0,
+            overlap: self.unseen.1,
+            measured: self.measured,
         }
     }
 
@@ -592,12 +603,15 @@ impl Engine {
             booked: 0,
             above: 0,
             below: 0,
+            unseen: (0, 0),
+            measured: None,
             cores,
             limit,
         };
         let mut flat_sum = 0u64;
         let covered = self.sched.covered_leases(&worker);
         let opened = self.window_opened(host);
+        let window = self.reading_window(host);
         let live = self.book.live.iter().filter(|(_, held)| held.host == *host);
         for (job, held) in live {
             let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
@@ -629,11 +643,13 @@ impl Engine {
                     .job_lease(job)
                     .is_some_and(|lease| covered.contains(&lease));
             table.add(&charges, (seen, by_curve));
+            table.add_unseen(&charges, held.started_ms.filter(|_| !seen), window);
             flat_sum = flat_sum.saturating_add(held.flat_millis);
         }
         let seen = table.seen.first().copied().unwrap_or(0);
         let covered = table.covered.first().copied().unwrap_or(0);
         let view = self.sched.load_view(&worker);
+        table.measured = view.as_ref().and_then(split::measured_of);
         let read = view.map(|view| reading_of(&view, flat_sum, (seen, covered)));
         (table.booked, table.above, table.below) = read.unwrap_or((0, 0, 0));
         table
@@ -891,6 +907,9 @@ impl SchedPlacer {
 #[path = "curve_fill.rs"]
 mod fill;
 pub(super) use fill::Fill;
+
+#[path = "curve_split.rs"]
+mod split;
 
 #[path = "curve_shadow.rs"]
 pub(super) mod shadow;

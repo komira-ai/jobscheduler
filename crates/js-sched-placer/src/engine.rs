@@ -452,6 +452,14 @@ impl Engine {
         self.window_from.get(host).map(|from| from.as_millis())
     }
 
+    /// When the window of the newest accepted reading of `host` opened and closed, in
+    /// milliseconds of farm time, when it has one ([`Engine::window_opened`]): it closed when the
+    /// reading was accepted.
+    pub(crate) fn reading_window(&self, host: &HostId) -> Option<(u64, u64)> {
+        let closed = self.at_reading.get(host).map(|(at, _)| at.as_millis());
+        self.window_opened(host).zip(closed)
+    }
+
     /// Lets go of what `placed` holds in the scheduler: its booking and its operation.
     pub fn release(&mut self, placed: Placed) {
         let queued = self.sched.unplace(placed.lease).unwrap_or(placed.operation);
