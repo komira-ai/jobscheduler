@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use js_types::HostId;
 
 use crate::sizes::KindCurves;
+use crate::telemetry::RatioHistogram;
 
 /// The hosts whose jobs are booked by curve under [`crate::sizes::Curves::On`]: those named,
 /// or every host when none is named.
@@ -181,6 +182,8 @@ pub struct MemoryShadowView {
     pub remaining_sooner_ms: u64,
     /// Each host's projection and its comparisons with its readings.
     pub hosts: BTreeMap<HostId, HostMemoryShadow>,
+    /// Each host's and each running job's predicted memory against what was later held.
+    pub held: MemoryHeld,
 }
 
 /// One host's memory projection and how it compared with what the host then used.
@@ -200,13 +203,49 @@ pub struct HostMemoryShadow {
     pub short_bytes: u64,
     /// The host's memory charge by remaining maximum, `H = S + L + R`
     /// (`docs/design/memory-over-time.md`, section 3), in bytes, as the last walk ended; `None`
-    /// while the host has no fresh reading (it books flat then).
+    /// while the host has no fresh reading (it books flat then). What its readings later showed
+    /// against it is in [`MemoryShadowView::held`].
     pub remaining_bytes: Option<u64>,
-    /// Readings compared with the charge by remaining maximum of the walk before them.
-    pub remaining_checks: u64,
-    /// The comparisons in which the reading showed more than that charge.
-    pub remaining_too_low: u64,
-    /// The sum, over the comparisons counted in [`HostMemoryShadow::remaining_too_low`], of what
-    /// the reading showed beyond the charge, in bytes.
-    pub remaining_short_bytes: u64,
+}
+
+/// The slots ahead ([`js_sizing::memory_slot_ms`]) at which each prediction of a host's memory
+/// charge, and of each running job's row, is kept and later compared with what was held
+/// (`docs/design/memory-host-charge.md`, section 6, step A): now, 16 s, 64 s, 128 s, 960 s and
+/// the last slot, from 1888 s on.
+pub const HELD_SLOTS: [usize; 6] = [0, 8, 32, 64, 90, 119];
+
+/// What the predictions at one slot ahead, by one charge, recorded against what was later held.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldCount {
+    /// What was held over what was predicted, one observation per pair, in thousandths; a
+    /// prediction of 0 is taken as one byte.
+    pub ratio: RatioHistogram,
+    /// The pairs in which what was held was above the prediction.
+    pub above: u64,
+    /// The sum, over the pairs counted in [`HeldCount::above`], of what was held beyond the
+    /// prediction, in bytes; it stops at `u64::MAX`.
+    pub above_bytes: u64,
+}
+
+/// One host's pairs, at each slot of [`HELD_SLOTS`] in order, by today's charge
+/// (`docs/design/memory-over-time.md`) and by the mean charge
+/// (`docs/design/memory-host-charge.md`, section 1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeldPairs {
+    /// By today's charge.
+    pub today: [HeldCount; 6],
+    /// By the mean charge.
+    pub mean: [HeldCount; 6],
+}
+
+/// What step A of `docs/design/memory-host-charge.md` recorded since the server started: each
+/// prediction against what was later held. Nothing in it places, refuses or charges a job.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryHeld {
+    /// Each host's charge `H(k)` against its first reading at or after the moment `k` is for,
+    /// counted only while no job was placed on the host since the prediction.
+    pub hosts: BTreeMap<HostId, HeldPairs>,
+    /// The rows of the jobs running on each host against each job's own first report at or
+    /// after the moment, whatever was placed since.
+    pub jobs: BTreeMap<HostId, HeldPairs>,
 }

@@ -71,6 +71,8 @@ mod jobs_retry;
 pub(crate) mod jobs_seen;
 #[path = "jobs_walker.rs"]
 mod jobs_walker;
+#[path = "memory_held.rs"]
+mod memory_held;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]

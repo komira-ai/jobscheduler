@@ -444,6 +444,19 @@ impl Summaries {
             .max()
     }
 
+    /// The flat figure of the mean charge of `key` on `now` (`docs/design/memory-host-charge.md`,
+    /// section 3.4): the plain mean of the last 32 memory samples ([`Summary::mean_memory`]) of
+    /// the first fresh level (L1, then L2) that holds one; `None` when none does.
+    pub fn mean_memory(&self, key: &Key, now: Day) -> Option<u64> {
+        let now = now.min(Day(MAX_DAY));
+        let l1 = if key.has_cfg() { self.get(key) } else { None };
+        [l1, self.get(&key.l2())]
+            .into_iter()
+            .flatten()
+            .filter(|summary| fresh(summary, now))
+            .find_map(Summary::mean_memory)
+    }
+
     /// The CPU estimate of `key` on `now`, in millicores, from the first fresh level (L1,
     /// then L2) that holds a CPU sample, whatever its number of memory samples; `None` when
     /// no fresh level holds one (the caller books its own unlearned CPU).

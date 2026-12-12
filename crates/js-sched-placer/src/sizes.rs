@@ -200,6 +200,8 @@ pub(crate) mod curve_rig;
 mod kill;
 #[path = "sizes_kind.rs"]
 mod kind;
+#[path = "sizes_mean.rs"]
+mod mean;
 #[path = "sizes_profile.rs"]
 mod profile;
 #[path = "sizes_retried.rs"]

@@ -275,8 +275,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 2. **The memory shadow.** Built (komira-ai/jobscheduler#1254). Its per-slot counts on the farm set the margin and the
    cushion.
 3. **The remaining maximum on named hosts** (since changed to the per-slot charge of section 2), behind `--memory-curve-hosts`, with the checks of section 4 and the tests
-   of section 7. Under `shadow` it adds the remaining maximum's own `sooner` and too-low counts beside the per-slot
-   ones, so the two can be compared on the same days. It runs under `shadow` for at least two working days before
+   of section 7. Under `shadow` it adds the remaining maximum's own `sooner` counts beside the per-slot
+   ones (its too-low counts were replaced by step A of [memory-host-charge.md](memory-host-charge.md)), so the
+   two can be compared on the same days. It runs under `shadow` for at least two working days before
    step 4. Built; no host is named yet.
 4. **Host preparation, then the canary.** Swap on the named host; `memory_schedulable_percent` is already the pools' default, 90. Then one
    host for a working day, three hosts, all six.
@@ -717,7 +718,7 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
 | Every host's agent records series | the agents' flags (`--memory-series`) | on every host |
 | Placements the remaining maximum would make sooner, Linux hosts | its `sooner` count in shadow (build step 3) over all of `js_memory_curve_placements_total` | at least 5% |
 | Readings above the projection | `js_host_memory_projection_low_total` over `js_host_memory_projection_checks_total`, per host | under 1% |
-| Readings above the remaining maximum's own projection | its too-low count over its checks in shadow (build step 3), per host | under 1% |
+| Readings above the host's charge | `js_host_memory_held_above_total` over the `js_host_memory_held_over_predicted` count, `charge="today"`, per host and slot | under 1% |
 | Shortfall when above: p99, and the largest | the "held more memory than its jobs' memory curves projected" lines, measured minus projected | p99 at most 12.6 GiB; largest at most half the swap |
 | Refusals by reason, `booked-memory` against `cpu` and `cpu-curve` | `js_placement_refusals_total` | memory refuses at least as often as CPU |
 | Largest memory a job names | `js usage` | below 90% of a host |
@@ -731,7 +732,7 @@ These are measured at flat density (section 2). Only the canary measures a named
 |---|---|---|
 | Host-memory ends | `/metrics` (build step 1) | any one on a named host |
 | Swap in use | `/metrics` | above half the swap at any time |
-| Readings above the remaining maximum's charges | its too-low count over its checks (build step 3), per host | above 1% |
+| Readings above the host's charge | `js_host_memory_held_above_total` over the `js_host_memory_held_over_predicted` count, `charge="today"`, per host and slot | above 1% |
 | Late runs: runs longer than their class's 90th percentile run time | job records | on the named host, more than twice the flat host's share |
 | Run time per class | job records | p50 more than 5% slower than on the flat host |
 | Queue wait and jobs per hour | `js usage` | no better than the flat host after a working day: memory curves buy nothing there, so turn them off |
@@ -743,8 +744,9 @@ These are measured at flat density (section 2). Only the canary measures a named
 
 The build adds to `/metrics`:
 - per host: host-memory ends, swap in use and the memory charge (build steps 1 and 3);
-- the remaining maximum's own placement verdicts and too-low and check counters, beside the shadow's (step 3); they
-  read the largest figure of a host's per-slot charge;
+- the remaining maximum's own placement verdicts, beside the shadow's (step 3). Its too-low and check counters, which
+  read the largest figure of a host's per-slot charge, were replaced by the per-slot records of
+  [memory-host-charge.md](memory-host-charge.md), section 6, step A (`js_host_memory_held_*`, `js_job_memory_held_*`);
 - a `memory-curve` refusal reason, now the first slot over of a candidate's row, and a count of memory-curve classes against flat.
 
 ## 7. What the build pull requests test
@@ -767,8 +769,8 @@ The minimum, in the repository's simulator and unit tests:
 - **The rise:** a class whose longest runs are its heaviest gives a charge that does not rise with age. A job that
   outlives every kept run, including one that reaches 128 s where no kept run did, is charged flat, and that run
   counts as a miss when its memory then rose (check 3).
-- **The remaining maximum's own counts:** under `shadow` its `sooner`, too-low and check counts are written beside
-  the shadow's.
+- **The remaining maximum's own counts:** under `shadow` its `sooner` counts are written beside the shadow's (its
+  too-low and check counts were replaced by step A of [memory-host-charge.md](memory-host-charge.md)).
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses
   the next job once its memory rises.
 - **One rule with the shadow:** a class's booking is its row at age 0 at every slot a kept run reached (a mixed class
