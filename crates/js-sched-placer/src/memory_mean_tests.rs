@@ -305,9 +305,10 @@ fn a_report_is_not_carried_past_the_class_s_last_run() {
 }
 
 /// Asserts a class with two kept runs is charged their weighted mean, not the larger: one run of
-/// `pair` held 4000 MiB for 20 s and ended a half-life before the walk, so it weighs a half; the
-/// other held 1000 MiB for 20 s and ended at the walk. A job of the class that started at the walk
-/// is charged (4000 / 2 + 1000) / 1.5 = 2000 MiB for ten slots and nothing after. Catches today's
+/// `pair` held 4000 MiB for 20 s and ended a half-life and a few seconds before the walk, so it
+/// weighs a half (a weight steps by a 64th of a half-life, so ending exactly a half-life before
+/// could weigh a little more); the other held 1000 MiB for 20 s and ended at the walk. A job of
+/// the class that started at the walk is charged (4000 / 2 + 1000) / 1.5 = 2000 MiB for ten slots and nothing after. Catches today's
 /// 90th percentile (the larger run, with the margin) and runs counted alike whatever their age
 /// (2500 MiB).
 #[test]
@@ -319,7 +320,7 @@ fn a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger() {
         &tables,
         ("pair-0", "pair"),
         (1, &old),
-        HALF_LIFE_MS,
+        HALF_LIFE_MS - 10_000,
     );
     teach(&mut engine, &tables, ("pair-1", "pair"), (1, &new), NOW_MS);
     let model = queued_of(&tables, "pair-model", "pair");
