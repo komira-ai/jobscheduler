@@ -56,9 +56,9 @@ impl HostTable {
 /// The demand `view`'s reading measured, split into its busy and its pressure part, when the
 /// host has a usable reading (as [`super::reading_of`] reads it: none in fallback).
 pub(super) fn measured_of(view: &LoadView) -> Option<MeasuredSplit> {
-    let usable = |figure: Option<u32>| figure.filter(|_| !view.fallback).map(u64::from);
+    let usable = |figure: Option<u32>| figure.filter(|_| !view.fallback);
     let busy = usable(view.measured_busy_cpu_millis);
-    let split = |(measured, busy): (u64, u64)| MeasuredSplit {
+    let split = |(measured, busy): (u32, u32)| MeasuredSplit {
         busy,
         pressure: measured.saturating_sub(busy),
     };

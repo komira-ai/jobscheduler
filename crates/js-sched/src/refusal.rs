@@ -131,15 +131,17 @@ pub struct CurveTerms {
 }
 
 /// The cores a host's reading measured demanded ([`crate::LoadView::measured_cpu_millis`]), in
-/// millicores, split into what a CPU ran and what waited: `busy + pressure` is the demand.
+/// millicores, split into what a CPU ran and what waited: `busy + pressure` is the demand. Each is
+/// a `u32`, as the load view's figures are, which keeps a [`Refusal`] small enough to return by
+/// value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MeasuredSplit {
     /// The cores busy over the window the demand was read from
     /// ([`crate::LoadView::measured_busy_cpu_millis`]).
-    pub busy: u64,
+    pub busy: u32,
     /// The busy cores times the share of that window in which some task of the host waited for a
     /// CPU: the rest of the demand.
-    pub pressure: u64,
+    pub pressure: u32,
 }
 
 impl Refusal {
