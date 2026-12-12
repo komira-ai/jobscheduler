@@ -93,9 +93,12 @@ impl VmHostFacts for SystemFacts {
             .write(true)
             .open(&self.kvm)
             .map_err(|why| format!("{} cannot be opened: {why}", self.kvm.display()))?;
-        // SAFETY: `KVM_GET_API_VERSION` takes no argument and reads no memory of ours; the
-        // descriptor is open for the whole call, owned by `device`.
-        let answer = unsafe { libc::ioctl(device.as_raw_fd(), KVM_GET_API_VERSION as _) };
+        // The request's argument must be 0. `ioctl` is variadic: left out, the kernel reads
+        // whatever the argument's register holds, and it answers EINVAL when that is not 0.
+        let argument: libc::c_ulong = 0;
+        // SAFETY: `KVM_GET_API_VERSION` reads no memory of ours (its argument is the integer 0,
+        // not a pointer); the descriptor is open for the whole call, owned by `device`.
+        let answer = unsafe { libc::ioctl(device.as_raw_fd(), KVM_GET_API_VERSION as _, argument) };
         api_answer(&self.kvm, answer, io::Error::last_os_error())
     }
 
