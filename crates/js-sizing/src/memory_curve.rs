@@ -161,6 +161,64 @@ impl MemoryCurve {
         if p90 == 0 { 0 } else { bytes }
     }
 
+    /// What a job of the class `age_ms` old (0: queued, or placed and not started) is charged at
+    /// each of the [`MEMORY_SLOTS`] slots ahead by the mean charge
+    /// (`docs/design/memory-host-charge.md`, section 1), in bytes, with no margin and never held
+    /// to the flat booking: at slot `k`, `max(m(k), held x s(k))`.
+    /// - `m(k)`, the job's mean row: the mean, by run, of what the kept runs that reached the
+    ///   job's own memory slot held at the age the job will be there (after 128 s, the most each
+    ///   held in its span; 0 for a run that had ended by then). Each run counts at its decay
+    ///   weight, whatever time it covers in the slot. A slot ahead that covers several slots of
+    ///   the job's age takes the plain mean of the figures of those slots, not the largest.
+    /// - `s(k)`, the share, by the same weights, of those runs still running at the age the job
+    ///   will be at the start of slot `k` ([`crate::memory_slot_ms`]): 1 at slot 0, and 0 once
+    ///   every one of them had ended.
+    /// - `held`, what the job reports holding now by a fresh report; `None` (no report, or a job
+    ///   not started) counts 0.
+    ///
+    /// A run that did not reach the job's own memory slot is not one of them. When every run
+    /// that reached it is too old to weigh anything, each counts alike. `None` when no kept run
+    /// reached the job's own memory slot: the job has outlived every kept run of its class.
+    /// Each figure is rounded to the nearest byte.
+    #[must_use]
+    pub fn mean_charge(&self, age_ms: u64, held: Option<u64>) -> Option<Vec<u64>> {
+        let own = memory_slot(age_ms);
+        let reached: Vec<(u128, &[u32])> = self
+            .runs
+            .iter()
+            .filter(|(_, slots)| slots.len() > own)
+            .map(|(w, slots)| (*w, slots.as_slice()))
+            .collect();
+        if reached.is_empty() {
+            return None;
+        }
+        let weighed: u128 = reached.iter().map(|(w, _)| *w).sum();
+        // Runs too old to weigh anything still say what the class held: they count alike.
+        let weight = |w: u128| if weighed == 0 { 1 } else { w };
+        let total: u128 = reached.iter().map(|(w, _)| weight(*w)).sum();
+        let held = u128::from(held.unwrap_or(0));
+        let row = (0..MEMORY_SLOTS).map(|k| {
+            let (from, to) = covered(age_ms, k);
+            let at = |slot: usize| {
+                let values = reached.iter().map(|(w, slots)| {
+                    let mib = slots.get(slot).copied().unwrap_or(0);
+                    weight(*w) * u128::from(mib)
+                });
+                values.sum::<u128>()
+            };
+            let (sum, ages) = (from..=to).fold((0u128, 0u128), |(sum, ages), slot| {
+                (sum + at(slot), ages + 1)
+            });
+            let mean = rounded(sum * u128::from(MIB), total * ages);
+            let (start, _) = memory_slot_ms(k);
+            let then = memory_slot(age_ms.saturating_add(start));
+            let running = reached.iter().filter(|(_, slots)| slots.len() > then);
+            let running: u128 = running.map(|(w, _)| weight(*w)).sum();
+            mean.max(rounded(held * running, total))
+        });
+        Some(row.collect())
+    }
+
     /// Kept runs that reached `slot` (for [`TAIL_SLOT`], that lasted past 128 s); a slot past
     /// it reads [`TAIL_SLOT`].
     #[must_use]
@@ -297,6 +355,13 @@ impl MemoryCurve {
         }
         false
     }
+}
+
+/// `num / den` rounded to the nearest whole number, a half up, held to a `u64`; `den` is never
+/// 0 here.
+fn rounded(num: u128, den: u128) -> u64 {
+    let quotient = (num * 2 + den) / (den * 2);
+    u64::try_from(quotient).unwrap_or(u64::MAX)
 }
 
 /// The memory slots of the age of a job `age_ms` old that memory slot `k` ahead covers: the

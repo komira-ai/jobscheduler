@@ -167,6 +167,7 @@ fn started(
         kind: None,
         memory_key: Some(JobSizes::key_of(record)),
         memory_class: Some(class_name(record)),
+        mean_keys: None,
         started_ms: Some(start_ms),
     };
     engine.book.live.insert(job.clone(), held);
