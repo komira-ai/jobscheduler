@@ -946,6 +946,10 @@ mod swap_tests;
 mod telemetry_tests;
 
 #[cfg(test)]
+#[path = "metrics/memory_held_route_tests.rs"]
+mod memory_held_route_tests;
+
+#[cfg(test)]
 #[path = "metrics/memory_shadow_tests.rs"]
 mod memory_shadow_tests;
 
