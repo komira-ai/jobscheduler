@@ -99,7 +99,8 @@ fn every_job_a_pull_request_starts_runs_on_linux_x86_64() {
                 && !job.starts_with("js-agent-native-isolation.yml/")
                 && !job.contains("beta-macos")
                 && !job.contains("artifacts.yml/build")
-                && !job.contains("artifacts.yml/vm-payload"),
+                && !job.contains("artifacts.yml/deb-amd64")
+                && !job.contains("artifacts.yml/vm-files"),
             "{job}"
         );
     }
@@ -206,8 +207,8 @@ fn the_first_install_workflow_started_by_a_pull_request_is_refused() {
 #[test]
 fn the_release_dry_run_builds_nothing_on_arm_or_macos() {
     // artifacts.yml's build matrix names an arm64 runner, its `build-macos` job a macOS one and
-    // its `macos-farm` and `vm-payload` calls a workflow the lint does not follow (the second
-    // builds the VM payload package on the build farm); only the `if:` of the `artifacts` call
+    // its `macos-farm` and `vm-files` calls a workflow the lint does not follow (the second
+    // builds the VM files of js-agent's amd64 package on the build farm); only the `if:` of the `artifacts` call
     // keeps a pull request's dry run off them.
     let call = "    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' }}\n";
     let ungated = "    if: ${{ !cancelled() && needs.plan.outputs.release == 'true' }}\n";
@@ -218,7 +219,7 @@ fn the_release_dry_run_builds_nothing_on_arm_or_macos() {
             "release.yml/artifacts -> artifacts.yml/build: runs on ubuntu-24.04-arm, not Linux x86_64 (ubuntu-*)",
             "release.yml/artifacts -> artifacts.yml/build-macos: runs on macos-15, not Linux x86_64 (ubuntu-*)",
             "release.yml/artifacts -> artifacts.yml/macos-farm: calls a workflow again, which the lint does not follow",
-            "release.yml/artifacts -> artifacts.yml/vm-payload: calls a workflow again, which the lint does not follow"
+            "release.yml/artifacts -> artifacts.yml/vm-files: calls a workflow again, which the lint does not follow"
         ]
     );
 }

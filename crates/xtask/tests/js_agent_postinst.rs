@@ -410,12 +410,93 @@ fn a_sysusers_failure_fails_the_postinst_before_any_range() {
     assert_eq!(rig.text("etc/subgid"), None);
 }
 
-/// The postinst is the package's own file: the test runs the text `release deb` packs.
+/// The VM store of the amd64 package, as the package lays it out under a root: two of its files
+/// and the package's `SHA256SUMS` of them.
+const STORE_FILES: [(&str, &str); 2] = [
+    ("var/lib/js-vm/bin/jailer", "jailer, released"),
+    ("var/lib/js-vm/base/vmlinux", "vmlinux, built"),
+];
+
+impl Rig {
+    /// Lays the VM store's files and their `SHA256SUMS` under the root, as the amd64 package
+    /// with the VM files does, and puts the host's `sha256sum` where the postinst finds it.
+    fn with_store(&self) {
+        let mut sums = String::new();
+        for (rel, text) in STORE_FILES {
+            let path = self.root.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("store dir");
+            std::fs::write(&path, text).expect("store file");
+            let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()));
+            let in_store = rel.strip_prefix("var/lib/js-vm/").expect("in the store");
+            sums.push_str(&format!("{digest}  {in_store}\n"));
+        }
+        std::fs::create_dir_all(self.root.join("usr/share/js-agent/vm")).expect("sums dir");
+        self.write("usr/share/js-agent/vm/SHA256SUMS", &sums);
+        install_program(&real("sha256sum"), &self.shim.join("sha256sum"));
+    }
+
+    /// Runs the postinst with `arg` and gives its exit code and what it printed on stdout.
+    fn run_stdout(&self, arg: &str) -> (i32, String) {
+        let out = Command::new(real("sh"))
+            .arg(repo(POSTINST))
+            .arg(arg)
+            .env_clear()
+            .env("PATH", &self.shim)
+            .env("HOST_SHIM_DIR", &self.shim)
+            .env("DPKG_ROOT", &self.root)
+            .envs(profile_env())
+            .output()
+            .expect("run sh");
+        (
+            out.status.code().expect("an exit code"),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    }
+}
+
+/// Asserts that on `configure` the postinst of a package that carries the VM files checks every
+/// store file against the package's `SHA256SUMS`: an intact store passes, and a changed or a
+/// missing file fails the install, `sha256sum` naming it; and that the abort steps check
+/// nothing. (A package without `SHA256SUMS`, arm64's, checks nothing: every other test here runs
+/// with no `sha256sum` on the `PATH` and exits 0.)
+///
+/// Catches an amd64 install that leaves a store the agent's start check or a VM would trip on,
+/// and an abort step that fails on a store a failed upgrade left half written.
+#[test]
+fn configure_checks_the_vm_store_against_the_packaged_sums() {
+    let rig = Rig::clean("vm-store");
+    rig.with_store();
+    assert_eq!(rig.run("configure"), rig.ok());
+
+    rig.write("var/lib/js-vm/bin/jailer", "another jailer");
+    let (code, stdout) = rig.run_stdout("configure");
+    assert_eq!((code, stdout.as_str()), (1, "bin/jailer: FAILED\n"));
+    let (code, _) = rig.run_stdout("abort-upgrade");
+    assert_eq!(code, 0);
+
+    let rig = Rig::clean("vm-store-missing");
+    rig.with_store();
+    std::fs::remove_file(rig.root.join("var/lib/js-vm/base/vmlinux")).expect("remove");
+    let (code, stdout) = rig.run_stdout("configure");
+    assert_eq!(code, 1);
+    assert!(
+        stdout.contains("base/vmlinux: FAILED open or read"),
+        "{stdout}"
+    );
+}
+
+/// The postinst is the package's own file: the test runs the text `release deb` packs, and it
+/// holds the line the build's check of an amd64 package with the VM files looks for.
 #[test]
 fn the_postinst_run_here_is_the_one_the_package_carries() {
     assert_eq!(
         std::fs::read_to_string(repo(POSTINST)).expect("postinst"),
         xtask::release::deb::POSTINST
+    );
+    assert!(
+        xtask::release::deb::POSTINST
+            .lines()
+            .any(|line| line.trim() == js_vm_image::payload::SUMS_CHECK)
     );
     assert!(Path::new(SHIM).is_file());
 }

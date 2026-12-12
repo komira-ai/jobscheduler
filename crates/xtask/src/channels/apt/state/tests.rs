@@ -104,15 +104,3 @@ fn etags_round_trip_and_a_bad_line_is_refused() {
     }
     assert!(parse_etags("\n").expect("empty").is_empty());
 }
-
-#[test]
-fn a_package_file_is_named_by_package_version_and_architecture() {
-    // Catches: the agent's and the VM payload's file names drifting from the pool names the
-    // control files give, or the payload built for an architecture other than amd64.
-    assert_eq!(
-        package_file_name(VM_PAYLOAD, "1.2.3", "amd64"),
-        "js-vm-payload_1.2.3_amd64.deb"
-    );
-    assert_eq!(file_name("1.2.3", "arm64"), "js-agent_1.2.3_arm64.deb");
-    assert_eq!(VM_PAYLOAD_ARCHS, ["amd64"]);
-}

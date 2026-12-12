@@ -28,7 +28,7 @@ struct Machine {
     dpkg_version: &'static str,
     says: &'static str,
     /// Files below the root that the install does not create.
-    omit: Vec<&'static str>,
+    omit: Vec<String>,
     /// Links below `etc/systemd/system` the install creates.
     enable: Vec<&'static str>,
     /// Does a process named `js-agent` run?
@@ -80,9 +80,9 @@ impl Machine {
     }
 
     fn install(&self) {
-        for rel in files() {
+        for rel in files(self.arch) {
             if !self.omit.contains(&rel) {
-                self.put(rel, b"file");
+                self.put(&rel, b"file");
             }
         }
         for link in &self.enable {
@@ -202,32 +202,51 @@ fn a_clean_install_from_testing_is_checked_and_adds_the_repository_the_way_a_use
 
 #[test]
 fn a_package_missing_any_of_its_files_is_named() {
-    // Catches: a package that installs without the files the units and the setup script need.
-    let dir = scratch("apt-files");
-    let mut machine = Machine::new(&dir);
-    machine.omit = files().collect();
-    let Err(Error::Refused(problems)) = check_apt(&machine, &apt(&dir)) else {
-        panic!("not refused");
-    };
-    let want: Vec<String> = files()
-        .map(|rel| format!("the package's file /{rel} is not installed"))
-        .collect();
-    assert_eq!(problems, want);
-    assert_eq!(
-        files().collect::<Vec<_>>(),
-        [
-            "usr/bin/js-agent",
-            "usr/lib/systemd/system/js-agent-crun.service",
-            "usr/lib/systemd/system/js-agent-crun-gpu.service",
-            "usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
-            "usr/lib/tmpfiles.d/js-agent-crun.conf",
-            "usr/lib/sysusers.d/js-agent.conf",
-            "usr/lib/systemd/system/js-agent.service",
-            "usr/share/js-agent/tmpfiles.conf",
-            "usr/share/js-agent/crun_host_setup.sh",
-            "usr/share/doc/js-agent/copyright",
-        ]
-    );
+    // Catches: a package that installs without the files the units and the setup script need,
+    // and an amd64 package without the VM files, which the arm64 package does not carry.
+    let own = [
+        "usr/bin/js-agent",
+        "usr/lib/systemd/system/js-agent-crun.service",
+        "usr/lib/systemd/system/js-agent-crun-gpu.service",
+        "usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
+        "usr/lib/tmpfiles.d/js-agent-crun.conf",
+        "usr/lib/sysusers.d/js-agent.conf",
+        "usr/lib/systemd/system/js-agent.service",
+        "usr/share/js-agent/tmpfiles.conf",
+        "usr/share/js-agent/crun_host_setup.sh",
+        "usr/share/doc/js-agent/copyright",
+    ];
+    let vm = [
+        "usr/bin/js-vmm",
+        "usr/share/doc/js-agent/firecracker/LICENSE",
+        "usr/share/doc/js-agent/firecracker/NOTICE",
+        "usr/share/doc/js-agent/firecracker/THIRD-PARTY",
+        "usr/share/js-agent/vm/SHA256SUMS",
+        "var/lib/js-vm/base/manifest.json",
+        "var/lib/js-vm/base/rootfs.ext4",
+        "var/lib/js-vm/base/vmlinux",
+        "var/lib/js-vm/bin/firecracker",
+        "var/lib/js-vm/bin/jailer",
+        "var/lib/js-vm/bin/manifest.json",
+    ];
+    assert_eq!(files("arm64"), own);
+    assert_eq!(files("amd64"), [&own[..], &vm[..]].concat());
+    for arch in ["amd64", "arm64"] {
+        let dir = scratch(&format!("apt-files-{arch}"));
+        let mut machine = Machine::new(&dir);
+        machine.arch = arch;
+        machine.omit = files(arch);
+        let mut r = apt(&dir);
+        r.arch = arch;
+        let Err(Error::Refused(problems)) = check_apt(&machine, &r) else {
+            panic!("not refused");
+        };
+        let want: Vec<String> = files(arch)
+            .iter()
+            .map(|rel| format!("the package's file /{rel} is not installed"))
+            .collect();
+        assert_eq!(problems, want, "{arch}");
+    }
 }
 
 #[test]
@@ -550,7 +569,7 @@ fn the_check_says_the_job_user_was_accepted() {
         said,
         [format!(
             "check-apt: js-agent 1.2.3 installed from the suite testing on amd64; it says \"js-agent 1.2.3\"; its {} files are there; the agent's start check accepts the job user jsjob and its subordinate ranges; no unit is enabled and nothing runs",
-            crate::release::deb::FILES.len()
+            files("amd64").len()
         )]
     );
 }

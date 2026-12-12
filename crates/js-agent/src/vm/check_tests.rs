@@ -263,16 +263,16 @@ fn a_manifest_or_binary_that_does_not_match_fails_its_check() {
 /// Asserts that a host without the driver, without the guest image's manifest or with one that
 /// does not name an image, or without the kernel or the root disk, fails the `driver` or
 /// `image` check, each naming the missing file and the package that installs it. Catches an
-/// agent that exits at every start of its unit when its flags are on before its payload is
+/// agent that exits at every start of its unit when its flags are on before its VM files are
 /// installed, and one that offers VMs it cannot boot.
 #[test]
-fn a_missing_payload_file_fails_its_check_naming_the_file() {
+fn a_missing_vm_file_fails_its_check_naming_the_file() {
     let mut host = good();
     host.remove(DRIVER);
     assert_eq!(
         fails(&host),
-        "driver: /usr/bin/js-vmm is missing: --vm-driver names the js-vmm binary, which the \
-         js-vm-payload package installs"
+        "driver: /usr/bin/js-vmm is missing: --vm-driver names the js-vmm binary, which \
+         js-agent's amd64 package installs"
     );
 
     let manifest = format!("{STORE}/base/manifest.json");
@@ -280,7 +280,7 @@ fn a_missing_payload_file_fails_its_check_naming_the_file() {
     host.remove(&manifest);
     assert_eq!(
         fails(&host),
-        "image: /store/base/manifest.json cannot be read: not found; the js-vm-payload package \
+        "image: /store/base/manifest.json cannot be read: not found; js-agent's amd64 package \
          installs the guest image there"
     );
     host.put(&manifest, "{}");
@@ -302,7 +302,7 @@ fn a_missing_payload_file_fails_its_check_naming_the_file() {
         assert_eq!(
             fails(&host),
             format!(
-                "image: /store/base/{name} is missing: the js-vm-payload package installs the \
+                "image: /store/base/{name} is missing: js-agent's amd64 package installs the \
                  guest image there"
             )
         );

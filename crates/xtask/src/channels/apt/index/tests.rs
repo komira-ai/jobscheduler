@@ -118,28 +118,23 @@ fn the_stanza_of_a_package_names_its_pool_file_its_size_and_the_sha256_of_its_by
 }
 
 #[test]
-fn the_vm_payload_package_is_accepted_and_listed_in_amd64_alone() {
-    // Catches: the VM payload refused as a package, or listed in the Packages of an architecture
-    // it is not built for.
-    let bytes = deb::build_of(
-        "js-vm-payload",
-        "1.2.3",
-        "amd64",
-        &deb::payload_files(b"monitor", b"notice"),
-    );
-    let payload = stanza_of(&bytes).expect("stanza");
+fn a_package_built_for_one_architecture_is_listed_in_that_architecture_alone() {
+    // Catches: a package other than the agent refused, or listed in the Packages of an
+    // architecture it is not built for.
+    let bytes = deb::build_of("js-tool", "1.2.3", "amd64", &deb::files(b"tool", b"notice"));
+    let tool = stanza_of(&bytes).expect("stanza");
     assert_eq!(
         (
-            payload.package.as_str(),
-            payload.version,
-            payload.architecture.as_str()
+            tool.package.as_str(),
+            tool.version,
+            tool.architecture.as_str()
         ),
-        ("js-vm-payload", (1, 2, 3), "amd64")
+        ("js-tool", (1, 2, 3), "amd64")
     );
-    let fields = control::parse(&payload.text).expect("parse");
+    let fields = control::parse(&tool.text).expect("parse");
     assert_eq!(
         control::get(&fields, "Filename"),
-        Some("pool/jobscheduler/js-vm-payload_1.2.3_amd64.deb")
+        Some("pool/jobscheduler/js-tool_1.2.3_amd64.deb")
     );
     let agent = stanza_of(&deb_of("1.2.3", "arm64")).expect("agent");
     let info = ReleaseInfo {
@@ -151,7 +146,7 @@ fn the_vm_payload_package_is_accepted_and_listed_in_amd64_alone() {
     let files = tree(
         Suite::Stable,
         &info,
-        &[payload, agent],
+        &[tool, agent],
         &strings(&["amd64", "arm64"]),
     )
     .expect("tree");
@@ -161,10 +156,10 @@ fn the_vm_payload_package_is_accepted_and_listed_in_amd64_alone() {
     };
     let amd64 = text_of("dists/stable/main/binary-amd64/Packages");
     let arm64 = text_of("dists/stable/main/binary-arm64/Packages");
-    assert!(amd64.contains("Package: js-vm-payload\n"), "{amd64}");
+    assert!(amd64.contains("Package: js-tool\n"), "{amd64}");
     assert!(!amd64.contains("Package: js-agent\n"), "{amd64}");
     assert!(arm64.contains("Package: js-agent\n"), "{arm64}");
-    assert!(!arm64.contains("js-vm-payload"), "{arm64}");
+    assert!(!arm64.contains("js-tool"), "{arm64}");
 }
 
 /// A package whose control file is `control`.

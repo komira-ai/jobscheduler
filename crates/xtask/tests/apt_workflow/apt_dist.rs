@@ -1,6 +1,6 @@
 //! The checks of `dist` in the apt jobs that use it (every index job and the testing write
 //! jobs), read by [`super::apt`]: the two downloads, the sums, and one verification from its bundle
-//! for each `.deb` (js-agent for amd64 and arm64, then the VM payload), all before the verb.
+//! for each `.deb` (js-agent for amd64 and arm64), all before the verb.
 
 use super::apt::{Job, SIGN, verb};
 use super::support::{at, text};
@@ -16,7 +16,6 @@ fn first(after: &[Node], wanted: impl Fn(&Node) -> bool) -> Option<usize> {
 const DEBS: &[(&str, &str, &str)] = &[
     ("amd64", "js-agent", "amd64"),
     ("arm64", "js-agent", "arm64"),
-    ("VM payload", "js-vm-payload", "amd64"),
 ];
 
 /// The command that verifies the `.deb` of `package` for `arch` from its bundle, up to the flags: a
