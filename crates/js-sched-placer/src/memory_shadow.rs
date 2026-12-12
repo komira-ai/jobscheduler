@@ -41,7 +41,9 @@
 //! shadow books flat, or a defect in one of the two tables. Each host's
 //! reading is compared with the projection the last walk made of the reading's moment, and a
 //! reading above it logs one line. The counts are kept since the server started, for `/metrics`
-//! ([`crate::curves::MemoryShadowView`]).
+//! ([`crate::curves::MemoryShadowView`]). Beside them, step A of
+//! `docs/design/memory-host-charge.md` records each host's charge and each running job's row
+//! against what was later held, by today's charge and by the mean charge ([`super::memory_held`]).
 //!
 //! Beside those, the same walk counts the booking by each running job's memory charge at each
 //! slot ahead (`docs/design/memory-over-time.md`, section 2, [`super::memory_room`]), so the two
@@ -49,9 +51,8 @@
 //! a queued job would fit it by that booking when `H(k)` plus its own charge from age 0 is within
 //! the host's memory capacity at every slot and the room has space for it on every other axis,
 //! and a placement on the host adds its charge from age 0 to `H`. Each placement is `sooner`,
-//! `later` or `same` by that rule as by the per-slot one, and each reading is compared with the
-//! fullest slot of the host's `H` as the last walk ended. A host with no fresh reading has no
-//! `H`: it books flat by that rule, never `later`, and its readings are not compared.
+//! `later` or `same` by that rule as by the per-slot one. A host with no fresh reading has no `H`:
+//! it books flat by that rule and is never `later`.
 //!
 //! Beside both, the same walk computes the mean charge (`docs/design/memory-host-charge.md`,
 //! section 1: each job's recency-weighted mean row with no margin, [`super::memory_mean`]) and
@@ -70,6 +71,7 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
+use super::memory_held::HeldBook;
 use super::memory_mean::{MeanBook, MeanJudged};
 use super::memory_room::{held_at_least, present_of};
 use super::memory_terms::Part;
@@ -143,6 +145,9 @@ pub(super) struct MemoryShadow {
     remaining_projections: BTreeMap<HostId, u64>,
     /// The counts `/metrics` reads.
     view: MemoryShadowView,
+    /// What each prediction of a host's or a running job's memory later met
+    /// ([`super::memory_held`]).
+    pub(super) held: HeldBook,
     /// The mean charge's books ([`super::memory_mean`]).
     pub(super) mean: MeanBook,
 }
@@ -249,6 +254,7 @@ impl Engine {
         self.memory.tables = tables;
         self.begin_remaining_walk(hosts, now);
         self.begin_mean_walk(hosts, now);
+        self.begin_held_walk();
     }
 
     /// The last reading of `host` the shadow took, with its time: the memory it showed in use.
@@ -503,6 +509,7 @@ impl Engine {
         let base = curve
             .as_ref()
             .map_or_else(|| vec![flat; MEMORY_SLOTS], |curve| curve.ahead(0));
+        self.held_placed(host, &walker.job, key.clone(), flat);
         let queued = self.memory.queued.get(&walker.job);
         let class = queued.filter(|_| key.is_some()).map(|q| q.class.clone());
         let part = Part {
@@ -541,6 +548,7 @@ impl Engine {
             seen.remaining_bytes = self.memory.remaining_projections.get(host).copied();
         }
         self.end_mean_walk();
+        self.end_held_walk(now);
     }
 
     /// Takes `load`, a reading of `host` heard at `now`, into the memory shadow: it is kept for
@@ -552,23 +560,9 @@ impl Engine {
         };
         let used = load.memory_working_set_bytes;
         self.memory.readings.insert(host.clone(), (now, used));
+        self.held_heard(host, used, now);
         let seen = self.memory.view.hosts.entry(host.clone()).or_default();
         seen.measured_bytes = Some(used);
-        if let Some(&charged) = self.memory.remaining_projections.get(host) {
-            seen.remaining_checks = seen.remaining_checks.saturating_add(1);
-            if used > charged {
-                seen.remaining_too_low = seen.remaining_too_low.saturating_add(1);
-                seen.remaining_short_bytes =
-                    seen.remaining_short_bytes.saturating_add(used - charged);
-                info!(
-                    target: "js_sched_placer::sizes::profile",
-                    %host,
-                    charged_mib = charged / MIB,
-                    measured_mib = used / MIB,
-                    "placement curves: a host held more memory than its jobs' remaining maxima charged"
-                );
-            }
-        }
         let Some((made, projected)) = self.memory.projections.get(host) else {
             return;
         };
@@ -591,7 +585,11 @@ impl Engine {
 
     /// What `/metrics` reads of the memory shadow; `None` under [`Curves::Off`].
     pub(super) fn memory_shadow_view_of(&self) -> Option<MemoryShadowView> {
-        self.shadows_memory().then(|| self.memory.view.clone())
+        let with_held = || MemoryShadowView {
+            held: self.memory.held.view.clone(),
+            ..self.memory.view.clone()
+        };
+        self.shadows_memory().then(with_held)
     }
 }
 

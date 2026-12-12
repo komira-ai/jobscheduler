@@ -16,7 +16,9 @@
 //! what the job service predicted at each placement against the CPU and memory its agents
 //! recorded ([`predicted`]). `pressure` judges a recorded series of the hosts' CPU pressure
 //! against the host-load bound and names the classes of work that ran on a host over it, from
-//! the same usage records ([`pressure`]).
+//! the same usage records ([`pressure`]). `spans` reads the same records and prints, per class
+//! and memory slot, how far a slot's largest second stood above its mean, and the runs a class
+//! would not learn memory from ([`spans`]).
 //!
 //! The replay reads no clock, random source or environment variable: a trace gives the same
 //! report every time. Only `convert --rows` opens a scratch store, with the wall clock and the
@@ -35,6 +37,7 @@ pub mod shadow;
 pub mod shape;
 pub mod sim;
 pub mod sizing;
+pub mod spans;
 pub mod trace;
 
 use std::process::ExitCode;

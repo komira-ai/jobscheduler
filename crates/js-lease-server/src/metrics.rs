@@ -56,8 +56,11 @@
 //!   ([`js_sched_placer::place::SchedPlacer::curve_view`]); under `shadow` and `on` the memory
 //!   shadow: the placements by how a booking that follows the classes' memory curves would have
 //!   placed them, and each host's projected memory, its last reading and how often a reading
-//!   showed more than the projection ([`js_sched_placer::place::SchedPlacer::memory_shadow_view`]);
-//!   nothing in it is booked; and the placement by load, read from
+//!   showed more than the projection, and each host's memory charge and each running job's row
+//!   against what was later held, by today's charge and the mean charge, per slot ahead
+//!   (`js_host_memory_held_*`, `js_job_memory_held_*`)
+//!   ([`js_sched_placer::place::SchedPlacer::memory_shadow_view`]); nothing in it is booked; and
+//!   the placement by load, read from
 //!   the placer with the registry's hosts ([`js_sched_placer::place::SchedPlacer::telemetry`]):
 //!   what admission has done (`js_placement_admissions_total` and its kin, `js_placement_decided_total`
 //!   by `key`, `js_load_readings_total` by `result`), how each host is charged, each host's CPU
@@ -941,6 +944,10 @@ mod swap_tests;
 #[cfg(test)]
 #[path = "metrics/telemetry_tests.rs"]
 mod telemetry_tests;
+
+#[cfg(test)]
+#[path = "metrics/memory_held_route_tests.rs"]
+mod memory_held_route_tests;
 
 #[cfg(test)]
 #[path = "metrics/memory_shadow_tests.rs"]
