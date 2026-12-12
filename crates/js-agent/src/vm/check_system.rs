@@ -1,6 +1,7 @@
 //! [`SystemFacts`]: the host the start check ([`super::check`]) reads on a real machine. Every
 //! method is a straight line over one read or one system call, so a test that points it at a
-//! scratch directory runs them all; what the cgroup file names is decided by [`place_of`].
+//! scratch directory runs them all; what the cgroup file names is decided by [`place_of`]. The
+//! KVM call on a real KVM device is made by `tests/kvm_device.rs`, which ci.yml runs.
 
 use std::fs::{self, OpenOptions};
 use std::io;
