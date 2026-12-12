@@ -73,6 +73,8 @@ pub(crate) mod jobs_seen;
 mod jobs_walker;
 #[path = "memory_held.rs"]
 mod memory_held;
+#[path = "memory_mean.rs"]
+mod memory_mean;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]

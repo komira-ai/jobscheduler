@@ -583,16 +583,18 @@ impl Summary {
         })
     }
 
-    /// The plain mean of the last 32 memory samples (fewer while fewer were seen; kills and held
-    /// samples as recorded), in bytes, rounded down, with no margin, round-up or minimum: the
-    /// flat figure of the mean charge (`docs/design/memory-host-charge.md`, section 3.4).
-    /// `None` when the summary holds no memory sample.
-    #[must_use]
-    pub fn mean_memory(&self) -> Option<u64> {
+    /// The flat figure of the mean memory charge (`docs/design/memory-host-charge.md`, section
+    /// 3.4): the plain mean of the last 32 memory samples (fewer while fewer were seen; kills and
+    /// held samples as recorded), rounded to the nearest byte, with no margin, step, least
+    /// booking or floor; `None` when the summary holds no memory sample.
+    pub(crate) fn mean_memory(&self) -> Option<u64> {
         let samples = self.recent_samples();
-        let count = u128::try_from(samples.len()).ok().filter(|n| *n > 0)?;
-        let sum: u128 = samples.iter().map(|sample| u128::from(*sample)).sum();
-        u64::try_from(sum / count).ok()
+        let sum: u128 = samples.iter().copied().map(u128::from).sum();
+        let count = samples.len() as u128;
+        (count > 0).then(|| {
+            let mean = (sum * 2 + count) / (count * 2);
+            u64::try_from(mean).unwrap_or(u64::MAX)
+        })
     }
 
     /// The last 32 memory samples (fewer while fewer were seen), smallest first.

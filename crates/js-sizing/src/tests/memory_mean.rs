@@ -1,12 +1,12 @@
-//! The mean charge of `docs/design/memory-host-charge.md`, section 1: what a running job is
-//! charged at a slot ahead by the recency-weighted mean of its class's kept runs
-//! ([`MemoryCurve::mean_charge`]), and the flat figure where a class has no curve, the plain
-//! mean of its last 32 memory samples ([`Summaries::mean_memory`]).
+//! The mean charge (`docs/design/memory-host-charge.md`, sections 1 and 3.4): a job's mean row by
+//! run over the kept runs that reached its age, with its own report carried ahead by the share of
+//! them still running ([`MemoryCurve::mean_charge`]), and the flat figure, the plain mean of a
+//! key's last 32 memory samples ([`Summaries::mean_memory`]). Neither has a margin.
 
 use super::*;
 
-/// When the runs of these tests end and when every curve is read.
-const E: u64 = 100 * HALF_LIFE_MS;
+/// When the runs of these tests end unless a test says otherwise, and when every profile is read.
+const E: u64 = 10 * HALF_LIFE_MS;
 
 /// A series of one-second points in MiB whose run lasts exactly its points.
 fn pts(points: &[u32]) -> RunSeries<'_> {
@@ -17,109 +17,178 @@ fn pts(points: &[u32]) -> RunSeries<'_> {
     }
 }
 
-/// A memory profile that learned each `(mib, secs, ended_ms)` as one clean run holding `mib`
-/// for `secs` seconds and ending at `ended_ms`, in order.
-fn class(runs: &[(u32, usize, u64)]) -> Profile {
+/// A memory profile that learned each `(points, ended_ms)` as one clean run ending then, in
+/// order.
+fn class(runs: &[(Vec<u32>, u64)]) -> Profile {
     let mut p = Profile::new(MEMORY_UNIT);
-    for &(mib, secs, ended_ms) in runs {
-        p.check_and_learn(pts(&vec![mib; secs]), ended_ms, true);
+    for (points, ended_ms) in runs {
+        p.check_and_learn(pts(points), *ended_ms, true);
     }
     p
 }
 
-/// The curve of `p` read at `at_ms`, for a class booked flat at 1 GiB (below every figure here,
-/// which the mean charge never caps).
-fn curve(p: &Profile, at_ms: u64) -> MemoryCurve {
-    MemoryCurve::from_first_run((p, &TailSpans::default()), GIB, at_ms).unwrap()
+/// `secs` one-second points of `mib`.
+fn held(secs: usize, mib: u32) -> Vec<u32> {
+    vec![mib; secs]
 }
 
-/// Asserts the mean charge slot by slot over two runs of equal weight, one holding 1000 MiB for
-/// 10 s and one 3000 MiB for 20 s: a new job is charged their mean, 2000 MiB, at slot 0, above
-/// the 1 GiB flat booking; at 10 s ahead the short run has ended and counts 0, so the mean is
-/// 1500 MiB, and a job that reports 4000 MiB is charged its report carried by the share still
-/// running, 2000 MiB; at 20 s ahead both have ended and nothing is charged, whatever the report.
-/// A job 1 s old is charged at slot 4 (8 to 10 s ahead, its ages 9 s to 10.999 s) the mean of
-/// the two ages that slot covers, 1750 MiB, not the larger age's 2000 MiB, and its report of
-/// 4000 MiB by three quarters of the runs still running there, 3000 MiB. Catches a percentile or
-/// a largest run in place of the mean, a margin or a flat cap on the mean, an ended run left out
-/// of the population instead of counted 0, a slot that takes its largest age, and a report
-/// carried past its class's runs.
-#[test]
-fn the_mean_charge_is_the_weighted_mean_with_ended_runs_at_zero_and_the_report_by_its_share() {
-    let p = class(&[(1000, 10, E), (3000, 20, E)]);
-    let c = curve(&p, E);
-    assert_eq!(c.mean_charge(0, 0, 0), Some(2000 * MIB));
-    assert_eq!(c.mean_charge(0, 0, 5), Some(1500 * MIB));
-    assert_eq!(c.mean_charge(0, 4000 * MIB, 5), Some(2000 * MIB));
-    assert_eq!(c.mean_charge(0, 4000 * MIB, 10), Some(0));
-    assert_eq!(c.mean_charge(1_000, 0, 4), Some(1750 * MIB));
-    assert_eq!(c.mean_charge(1_000, 4000 * MIB, 4), Some(3000 * MIB));
-    assert_eq!(c.mean_charge(0, 1000 * MIB, 0), Some(2000 * MIB));
+/// The curve of `p` read at `at_ms`, from its first kept run, for a class booked flat at 4 GiB.
+fn curve_at(p: &Profile, at_ms: u64) -> MemoryCurve {
+    MemoryCurve::from_first_run((p, &TailSpans::default()), 4 * GIB, at_ms).unwrap()
 }
 
-/// Asserts the population is the runs that reached the job's own age: a job 12 s old, which only
-/// the 20 s run reached, is charged its 3000 MiB, not the mean with the 10 s run's 0; a job 20 s
-/// old has outlived every kept run and has no mean charge. Catches a population of every kept
-/// run whatever its length, and a job past every run charged 0 or a curve figure.
-#[test]
-fn the_population_is_the_runs_that_reached_the_jobs_age() {
-    let p = class(&[(1000, 10, E), (3000, 20, E)]);
-    let c = curve(&p, E);
-    assert_eq!(c.mean_charge(12_000, 0, 0), Some(3000 * MIB));
-    assert_eq!(c.mean_charge(20_000, 0, 0), None);
+/// A row given as runs of slots, `(slots, bytes)` each, in order, with 0 from there to the last
+/// of the [`MEMORY_SLOTS`] slots.
+fn row(parts: &[(usize, u64)]) -> Vec<u64> {
+    let mut slots: Vec<u64> = parts
+        .iter()
+        .flat_map(|&(count, bytes)| std::iter::repeat_n(bytes, count))
+        .collect();
+    slots.resize(MEMORY_SLOTS, 0);
+    slots
 }
 
-/// Asserts the runs weigh by the age of their end: a run of 1000 MiB that ended a half-life
-/// before the read weighs half a run of 4000 MiB that ended at it, so the mean is 3000 MiB; read
-/// 100 half-lives later every run is too old to weigh and each counts as one, 2500 MiB. Catches
-/// runs counted alike whatever their age, and a class whose runs are all old charged nothing.
+/// Asserts a class of two kept runs charges their mean by weight, with no margin and not the
+/// larger: one run held 4000 MiB for 20 s and ended a half-life before the read, so it weighs
+/// half of the other, which held 1000 MiB for 20 s and ended at the read. A new job is charged
+/// (4000 / 2 + 1000) / 1.5 = 2000 MiB, exactly, for its first ten slots and nothing after.
+/// Catches the 90th percentile (the larger run, 4000 MiB), a margin (`x1.2 + 128 MiB`), and runs
+/// counted alike whatever their age (2500 MiB).
 #[test]
-fn runs_weigh_by_the_age_of_their_end_and_count_alike_when_too_old_to_weigh() {
-    let p = class(&[(1000, 10, E - HALF_LIFE_MS), (4000, 10, E)]);
-    assert_eq!(curve(&p, E).mean_charge(0, 0, 0), Some(3000 * MIB));
-    let late = E + 100 * HALF_LIFE_MS;
-    assert_eq!(curve(&p, late).mean_charge(0, 0, 0), Some(2500 * MIB));
+fn two_kept_runs_are_charged_their_weighted_mean_with_no_margin() {
+    let p = class(&[(held(20, 4000), E - HALF_LIFE_MS), (held(20, 1000), E)]);
+    let c = curve_at(&p, E);
+    assert_eq!(c.mean_charge(0, None), Some(row(&[(10, 2000 * MIB)])));
 }
 
-/// Asserts the flat figure of the mean charge: no sample gives `None`; samples of 1, 2 and
-/// 4 GiB give their plain mean, rounded down to the byte, with no margin, round-up or 1 GiB
-/// minimum (a 100 MiB key gives 100 MiB); the mean is over the last 32 samples, so 40 samples of
-/// 500 MiB followed by 32 of 3 GiB give 3 GiB. Catches a median, a percentile or a margin in
-/// place of the mean, and a mean over the whole history.
+/// Asserts the population: two runs of 1200 MiB last 10 s and two last 40 s. A new job is charged
+/// 1200 MiB for its first five slots, then 600 MiB (the two runs that had ended count 0) until
+/// 40 s, then nothing; a job 20 s old, which the short runs did not reach, is charged the long
+/// runs' 1200 MiB until they end, 20 s on, and nothing after. Catches a run that ended left out of
+/// the mean (1200 MiB from 10 s), a run that did not reach the job's age counted in it (600 MiB
+/// for the older job), and a charge kept after every run ended.
 #[test]
-fn the_flat_figure_is_the_plain_mean_of_the_last_32_samples() {
+fn an_ended_run_counts_nothing_and_a_run_short_of_the_job_s_age_is_left_out() {
+    let (short, long) = ((held(10, 1200), E), (held(40, 1200), E));
+    let p = class(&[short.clone(), short, long.clone(), long]);
+    let c = curve_at(&p, E);
+    let young = row(&[(5, 1200 * MIB), (15, 600 * MIB)]);
+    assert_eq!(c.mean_charge(0, None), Some(young));
+    assert_eq!(c.mean_charge(20_000, None), Some(row(&[(10, 1200 * MIB)])));
+}
+
+/// Asserts a slot ahead that covers two slots of the job's age takes their mean: runs hold 1000
+/// MiB for 10 s, then 3000 MiB for 10 s. A job 1 s old is between two slots of its age at every
+/// slot ahead: 1000 MiB for four slots, 2000 MiB where it crosses from the low part to the high,
+/// 3000 MiB for four slots, then 1500 MiB where it crosses past the runs' end, and nothing after.
+/// Catches the largest of the ages a slot covers (3000 MiB at the fifth slot, and at the tenth).
+#[test]
+fn a_slot_that_covers_two_ages_takes_their_mean() {
+    let p = class(&[([held(10, 1000), held(10, 3000)].concat(), E)]);
+    let c = curve_at(&p, E);
+    let expected = row(&[
+        (4, 1000 * MIB),
+        (1, 2000 * MIB),
+        (4, 3000 * MIB),
+        (1, 1500 * MIB),
+    ]);
+    assert_eq!(c.mean_charge(1_000, None), Some(expected));
+}
+
+/// Asserts a job's report is carried ahead by the share of its class's runs still running: two
+/// runs of 1 GiB, one of 20 s and one of 60 s, weigh alike. A job 10 s old that reports 3 GiB is
+/// charged 3 GiB while both runs run, 1.5 GiB (half the weight) from 20 s, when the short run had
+/// ended and the mean row is 512 MiB, and nothing from 60 s, when both had. A report below the mean
+/// row leaves the row. Catches a report charged at every slot ahead (3 GiB after every run ended),
+/// a report not carried at all (the 1 GiB mean row at the first slot), and a report not lowered
+/// as runs end.
+#[test]
+fn a_report_is_carried_ahead_by_the_share_of_runs_still_running() {
+    let p = class(&[(held(20, 1024), E), (held(60, 1024), E)]);
+    let c = curve_at(&p, E);
+    let carried = row(&[(5, 3 * GIB), (20, 3 * GIB / 2)]);
+    assert_eq!(c.mean_charge(10_000, Some(3 * GIB)), Some(carried));
+    let mean = row(&[(5, GIB), (20, GIB / 2)]);
+    assert_eq!(c.mean_charge(10_000, Some(100 * MIB)), Some(mean.clone()));
+    assert_eq!(c.mean_charge(10_000, None), Some(mean));
+}
+
+/// Asserts a job that has outlived every kept run of its class has no mean row: runs of 60 s, a
+/// job 70 s old. The caller then charges what it reports, or its flat figure. Catches a job past
+/// its runs charged nothing.
+#[test]
+fn a_job_past_every_kept_run_has_no_mean_row() {
+    let p = class(&[(held(60, 1024), E)]);
+    let c = curve_at(&p, E);
+    assert_eq!(c.mean_charge(70_000, Some(GIB)), None);
+}
+
+/// Asserts runs too old to weigh anything still count, alike: runs of 1000 and 3000 MiB ended 40
+/// half-lives before the read, when every weight is 0; a new job is charged their plain mean,
+/// 2000 MiB, while they ran. Catches a class whose runs are all old charged nothing (or a division
+/// by a total weight of 0).
+#[test]
+fn runs_too_old_to_weigh_anything_count_alike() {
+    let p = class(&[(held(10, 1000), E), (held(10, 3000), E)]);
+    let c = curve_at(&p, E + 40 * HALF_LIFE_MS);
+    assert_eq!(c.mean_charge(0, None), Some(row(&[(5, 2000 * MIB)])));
+}
+
+/// Asserts a run past 128 s is charged in its tail by what it held in each span: runs hold 1000
+/// MiB to 128 s and 2000 MiB to 160 s; a job 130 s old is charged their 2000 MiB for the 15 slots
+/// to the span's end, 30 s on, and nothing from the next span, which no run reached. Catches a
+/// tail read from the start slots.
+#[test]
+fn a_job_in_its_tail_is_charged_what_the_runs_held_in_its_span() {
+    let p = class(&[([held(128, 1000), held(32, 2000)].concat(), E)]);
+    let c = curve_at(&p, E);
+    assert_eq!(c.mean_charge(130_000, None), Some(row(&[(15, 2000 * MIB)])));
+}
+
+/// The history of `runs`, each a success of the key that peaked at its bytes, fed once on [`DAY`]
+/// in order.
+fn fed(runs: &[(Key, u64)]) -> Summaries {
     let mut s = Summaries::default();
+    for (key, peak) in runs {
+        feed(&mut s, key, &success(*peak), 1);
+    }
+    s
+}
+
+/// Asserts the flat figure is the plain mean of the key's last 32 memory samples, with no margin,
+/// step or least booking: peaks of 1, 2 and 6 GiB give 3 GiB; 100 MiB alone gives 100 MiB (the
+/// least booking is 1 GiB); with no sample there is none. Catches the 95th percentile (6 GiB),
+/// the median (2 GiB), and a margin, step or least booking.
+#[test]
+fn the_flat_figure_is_the_mean_of_the_ring() {
     let k = linux(1);
-    assert_eq!(s.mean_memory(&k, DAY), None);
-    feed(&mut s, &k, &success(GIB), 1);
-    feed(&mut s, &k, &success(2 * GIB), 1);
-    feed(&mut s, &k, &success(4 * GIB), 1);
-    assert_eq!(s.mean_memory(&k, DAY), Some(7 * GIB / 3));
-    let mut small = Summaries::default();
-    feed(&mut small, &k, &success(100 * MIB), 1);
+    let s = fed(&[(k.clone(), GIB), (k.clone(), 2 * GIB), (k.clone(), 6 * GIB)]);
+    assert_eq!(s.mean_memory(&k, DAY), Some(3 * GIB));
+    let small = fed(&[(k.clone(), 100 * MIB)]);
     assert_eq!(small.mean_memory(&k, DAY), Some(100 * MIB));
-    let mut grown = Summaries::default();
-    feed(&mut grown, &k, &success(500 * MIB), 40);
-    feed(&mut grown, &k, &success(3 * GIB), 32);
-    assert_eq!(grown.mean_memory(&k, DAY), Some(3 * GIB));
+    assert_eq!(Summaries::default().mean_memory(&k, DAY), None);
 }
 
-/// Asserts the levels of the flat figure: a key's own level first; an unseen key of the same
-/// L2 reads L2, which holds every member's samples; a key without a configuration reads its one
-/// level; and a key not seen for longer than `STALE_DAYS` has none. Catches L2 read before the
-/// key's own level, and a stale mean kept.
+/// Asserts the ring holds the last 32 samples: 32 samples of 8 GiB, then 32 of 1 GiB, give 1 GiB.
+/// Catches a mean over every sample seen (4.5 GiB).
 #[test]
-fn the_flat_figure_reads_the_first_fresh_level() {
-    let mut s = Summaries::default();
+fn the_flat_figure_reads_the_last_32_samples() {
     let k = linux(1);
-    feed(&mut s, &k, &success(GIB), 1);
-    feed(&mut s, &linux(2), &success(3 * GIB), 1);
-    assert_eq!(s.mean_memory(&k, DAY), Some(GIB), "its own level first");
-    assert_eq!(s.mean_memory(&linux(3), DAY), Some(2 * GIB), "then L2");
-    let lone = key(Basis::Cgroup, None);
-    let mut t = Summaries::default();
-    feed(&mut t, &lone, &success(2 * GIB), 1);
-    assert_eq!(t.mean_memory(&lone, DAY), Some(2 * GIB));
-    let late = Day(DAY.0 + STALE_DAYS + 1);
-    assert_eq!(t.mean_memory(&lone, late), None);
+    let mut s = Summaries::default();
+    feed(&mut s, &k, &success(8 * GIB), 32);
+    feed(&mut s, &k, &success(GIB), 32);
+    assert_eq!(s.mean_memory(&k, DAY), Some(GIB));
+}
+
+/// Asserts the level read: a key with a configuration reads its own samples first (L1), and one
+/// without reads the samples of every configuration (L2). Configuration 1 peaks at 1 GiB and
+/// configuration 2 at 3 GiB: `linux(1)` is charged 1 GiB, `linux(2)` 3 GiB, and the key with no
+/// configuration their mean, 2 GiB. Catches the larger of the levels (3 GiB for `linux(1)`).
+#[test]
+fn the_flat_figure_reads_the_first_level_that_holds_a_sample() {
+    let s = fed(&[(linux(1), GIB), (linux(2), 3 * GIB)]);
+    assert_eq!(s.mean_memory(&linux(1), DAY), Some(GIB));
+    assert_eq!(s.mean_memory(&linux(2), DAY), Some(3 * GIB));
+    let l2 = key(Basis::Cgroup, None);
+    assert_eq!(s.mean_memory(&l2, DAY), Some(2 * GIB));
 }

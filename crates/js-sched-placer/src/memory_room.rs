@@ -550,7 +550,7 @@ impl Engine {
 
     /// The last reading of `host`, when it is at most [`FRESH_MS`] old at `now`: the memory it
     /// showed in use.
-    fn fresh_reading(&self, host: &HostId, now: FarmTime) -> Option<u64> {
+    pub(super) fn fresh_reading(&self, host: &HostId, now: FarmTime) -> Option<u64> {
         let (at, used) = self.memory_reading(host)?;
         let age = now.as_millis().saturating_sub(at.as_millis());
         (age <= FRESH_MS).then_some(used)

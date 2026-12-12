@@ -11,7 +11,7 @@
 //!   walk's placements on the host included;
 //! - the mean charge of the design's section 1, `L + R + sum_j b_j(k)`, `b_j(k)` being the mean
 //!   row of job `j` with its report carried by the share of its class's runs still running
-//!   ([`js_sizing::MemoryCurve::mean_charge`]); the job's flat booking at every slot when it
+//!   ([`js_sizing::MemoryCurve::mean_charge_at`]); the job's flat booking at every slot when it
 //!   named its memory; its report, else its class's flat figure (the plain mean of its last 32
 //!   memory samples, [`js_sizing::Summaries::mean_memory`], else its flat booking), when its
 //!   class has no kept run or it has outlived every one. `L` is today's, and `R` is the reading
@@ -312,7 +312,7 @@ impl Engine {
 
     /// The mean charge's row of a job of `key`'s class (`None`: it named its memory) booking
     /// `flat`, `age_ms` old and holding `held` by a fresh report, at each slot of
-    /// [`HELD_SLOTS`] at `now`: its mean row ([`js_sizing::MemoryCurve::mean_charge`]); its flat
+    /// [`HELD_SLOTS`] at `now`: its mean row ([`js_sizing::MemoryCurve::mean_charge_at`]); its flat
     /// booking when it named its memory; its report when it has outlived every kept run of its
     /// class; else its class's flat figure, the plain mean of its last 32 memory samples, else its
     /// flat booking.
@@ -329,13 +329,13 @@ impl Engine {
         let curve = self.memory_charge(key, flat, now);
         let reported = held.unwrap_or(0);
         if let Some(curve) = curve.as_ref() {
-            let row = HELD_SLOTS.map(|k| curve.mean_charge(age_ms, reported, k));
+            let row = HELD_SLOTS.map(|k| curve.mean_charge_at(age_ms, reported, k));
             if row.iter().all(Option::is_some) {
                 return row.map(|figure| figure.unwrap_or(0));
             }
         }
         let outlived = held.filter(|_| curve.is_some());
-        let figure = self.sizes.mean_memory_of(key, day_of(now));
+        let figure = self.sizes.class_mean_memory_of(key, day_of(now));
         [outlived.or(figure).unwrap_or(flat); SLOTS]
     }
 

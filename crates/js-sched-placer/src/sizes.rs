@@ -193,6 +193,8 @@ pub use profile::Curves;
 pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
 
+pub(crate) use mean::MeanKeys;
+
 #[cfg(test)]
 #[path = "sizes_curve_rig.rs"]
 pub(crate) mod curve_rig;
@@ -538,13 +540,10 @@ impl JobSizes {
         }
     }
 
-    /// The cold memory `job` books under `bounds`: the one set for its `os` ([`ColdMemoryOn`])
-    /// held at the most bookable memory a host has, else the server's (held there already).
+    /// The cold memory `job` books under `bounds`, by the `os` it names
+    /// ([`JobSizes::cold_memory_on`]).
     fn cold_memory(&self, job: &JobRecord, bounds: &Bounds) -> u64 {
-        let os = job.spec.constraints.os.as_deref().unwrap_or("");
-        self.cold_on.of(os).map_or(bounds.default_memory, |memory| {
-            memory.min(bounds.host_memory)
-        })
+        self.cold_memory_on(job.spec.constraints.os.as_deref().unwrap_or(""), bounds)
     }
 
     /// The CPU `job` books on `day` under `bounds`: the learned CPU of its own class, else of

@@ -444,9 +444,12 @@ impl Summaries {
             .max()
     }
 
-    /// The flat figure of the mean charge of `key` on `now` (`docs/design/memory-host-charge.md`,
-    /// section 3.4): the plain mean of the last 32 memory samples ([`Summary::mean_memory`]) of
-    /// the first fresh level (L1, then L2) that holds one; `None` when none does.
+    /// The flat figure of the mean memory charge of `key` on `now`
+    /// (`docs/design/memory-host-charge.md`, section 3.4), in bytes: the plain mean of the last
+    /// 32 memory samples of the first fresh level (L1, then L2) that holds a memory sample
+    /// ([`Summary`]'s ring), with no margin, step, least booking or floor; `None` when no fresh
+    /// level holds one. It can reach `bounds.host_memory`: the caller decides what that means.
+    #[must_use]
     pub fn mean_memory(&self, key: &Key, now: Day) -> Option<u64> {
         let now = now.min(Day(MAX_DAY));
         let l1 = if key.has_cfg() { self.get(key) } else { None };
