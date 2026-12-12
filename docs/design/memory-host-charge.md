@@ -1,0 +1,511 @@
+# Charging a host's memory for what its jobs recently used
+
+Status: Designed, not built. This page changes no code. It sets how a host judged by memory curves
+is charged:
+- what its jobs' classes recently used, as a recency-weighted mean;
+- with no safety margin of any kind.
+
+Swap and zswap are the margin. Nothing in our code ends a job on memory. The page follows
+[memory-over-time.md](memory-over-time.md), which has the charge on main and its build steps.
+Appendix A compares Borg, Kubernetes, YARN and Twine.
+
+Labels:
+- **READ**: read in the code on main, with file and line.
+- **MEASURED**: measured on the farm, with the figure and its source.
+- **INFERRED**: reasoned, not run.
+
+The farm is five Linux build nodes of 88 threads and 251 GiB, and a group of Macs.
+
+## 1. The end state
+
+A host judged by memory curve is charged, at each of the 120 slots `k` ahead (64 of 2 s, then 56
+spans of 32 s):
+
+```
+H(k) = L + R + Σ_j b_j(k)
+
+b_j(k) = max( m_j(k),  h_j · s_j(k) )
+```
+
+A queued job `x` fits when `H(k) + b_x(k) ≤ M` at every slot `k`. The walk, the slots and the test
+are today's.
+
+The terms:
+- **`j`** runs over the host's live jobs: running, placed and not started, and placed by this walk.
+- **`m_j(k)`** is the job's **mean row**: the recency-weighted mean, by run, of what its class's
+  kept runs held at the job's age plus `k`.
+  - **Population.** The kept runs of the class that reached the job's own age. A run that ended
+    before age plus `k` counts as 0 there. A run that did not reach the job's age is not in the
+    population.
+  - **Weights.** Each run is weighted by `2^(−age/6 h)`, from the age of its end. A run has one
+    weight. The time it covers in a slot does not change it.
+  - **Slots that cover several ages.** Such a slot takes the mean of the ages it covers, not the
+    largest.
+  - **Unit.** What is stored for each age is the largest second in it (section 3.2).
+- **`h_j`** is what job `j` reports it holds now, in a report from its own host at most 15 s old
+  (`FRESH_MS`). It is 0 for a job with no fresh report.
+- **`s_j(k)`** is the share, by the same weights, of the population still running at age plus `k`.
+  So `s_j(0) = 1`, and `s_j(k)` falls to 0 when every such run has ended.
+  - **`h_j · s_j(k)`** is the job's own report, carried ahead only as far as its class says the job
+    will still run.
+  - A running job holds at least what it holds now, and an ended job holds nothing. So this is the
+    expected value of "at least what it holds now".
+- **`L`** is the flat memory of the host's other leases (VMs and action leases), as today.
+- **`R`** is today's residual: what the host's reading shows beyond `L` and beyond what the jobs it
+  saw hold. That is the memory of the storage daemons, the agent and the kernel. It is carried flat
+  to every slot.
+- **`M`** is `memory_schedulable_percent` of the memory the agent reports.
+  - The agent reports the jobs' slice cap, `MemoryMax=85%` of the host's memory
+    (`packaging/js-agent/deb/jobscheduler-slice.conf:32`).
+  - The farm's percent is 100.
+
+Jobs charged without a curve:
+- **A job that names its memory** is charged what it named, at every slot.
+- **A job whose class has no kept run** is charged its class's flat figure (section 3.4) at every
+  slot.
+- **A job that has outlived every kept run of its class** is charged `h_j` at every slot. With no
+  report, it is charged its flat figure.
+
+**What this page adds and removes.**
+- It adds no setting, cap, reserve, multiplier, percentile above the middle, or floor.
+- It removes every margin term the charge has today (section 4).
+- `M` is a limit, not a margin on the charge (section 3.5).
+
+**When the prediction is wrong.** The jobs then hold more than they were charged.
+1. The jobs' slice reclaims memory into zswap (lz4, compressed in memory), then into a 64 GiB swap
+   file. The slice's `memory.swap.max` and `memory.zswap.max` are `max` (MEASURED: read on the
+   nodes).
+2. The cost is a slowdown of the jobs whose pages are swapped. No job is ended by the scheduler,
+   the agent or any guard of ours.
+3. When RAM and swap are both full, the kernel ends a job inside the slice. `memory.oom.group` makes
+   that the whole job. The size of swap is the bound.
+4. The next walk sees the larger reading and the jobs' larger reports, and places less.
+
+A Mac follows the same rule, through macOS's compressor and swap files (section 3.6).
+
+## 2. Why
+
+### The owner's decision (2026-12-12)
+- Charge what jobs previously used, weighted to the most recent.
+- Remove the concept of safety margins. Swap is the safety margin.
+- On a wrong prediction, let memory go to zswap and move on. Do not kill.
+- Every Linux node gets swap and zswap, with a 64 GiB swap file.
+
+### What the margins cost (MEASURED: the job service's refusal lines, 2026-12-11, 19:29Z to 22:29Z)
+These are the 73,035 `memory-curve` refusal lines on the five Linux nodes. The limit in every line
+is 219,119 MiB.
+- **The jobs were charged about twice what the hosts held.**
+  - The jobs' charges summed to a median of about 198 GiB.
+  - The hosts' readings had a median of 82 to 104 GiB per node.
+  - The charge less the reading, at the median refusal pass, was 101 to 126 GiB per node, of a
+    limit of about 214 GiB.
+  - The reading never passed 90% of the limit on any node.
+- **Most refusals were for growth ahead.** In 97.4% of passes the job fitted now. It was refused
+  at a slot 4 s or more ahead; the median refusing slot is about 10 minutes ahead.
+- **The class live floor set the charge of 18.9%** of the top five jobs in each refusal line. Those
+  jobs were charged about 2.8 times what they held. The flat booking set 0% on Linux.
+- **The ceiling of the gain.** Every latest-job memory refusal would have cleared if the host were
+  charged its reading plus the new job. This is a ceiling, not a forecast: `cpu-curve` also
+  refuses 43% to 54% of the same passes, so memory alone does not admit them.
+
+### What a wrong prediction costs today (MEASURED: a node's kernel log, 2026-12-05)
+This is the case swap must absorb.
+- **The burst.** One node took a burst of Mojo compiles that grew to 19 to 22 GiB each.
+- **The slice at its cap.** The slice reached its cap and held 213 GiB of anonymous memory, with
+  39 MiB of file cache left.
+- **The stall.** Memory pressure `full` was 97.8% and the load was 473 on 88 cores, for at least 36
+  minutes.
+- **The kills.** The kernel then ended three compile jobs inside the slice, about 59.5 GiB
+  together. The host stayed up because of the slice cap.
+- **No swap.** The kernel log shows `swap: usage 0kB` and `zswap 0`. The kernel could reclaim only
+  file pages, so it evicted the compiler's own files again and again.
+
+### Today's swap (MEASURED: read on the five nodes, 2026-12-12)
+- zswap is off on every node.
+- One node has an 8 GiB swap file. The other four have none.
+- So a wrong prediction today ends in a stall and then a kill, as on 2026-12-05. That is why the
+  switch (section 6, step C) waits on each node for its own swap.
+
+## 3. How it works
+
+### 3.1 The mean row, from the store that exists
+- **The store is already recent.**
+  - A memory class keeps its last 64 kept runs (`MAX_RUNS`, `crates/js-sizing/src/profile.rs:20`).
+    The oldest is dropped when a new one comes.
+  - Each run is weighted by `2^(−age/6 h)`, from the age of its end (`HALF_LIFE_MS`,
+    `profile.rs:22`; the weight at `profile.rs:703`).
+  - No all-time average is kept.
+- **The read is not recent.** Today it takes the 90th percentile by run (`by_run_p90`,
+  `profile.rs:698`), not the mean.
+- **So the change is in the read.** `MemoryCurve` gets a new function, the weighted mean by run
+  over the population of section 1. It goes beside `held_at`
+  (`crates/js-sizing/src/memory_curve.rs:156`) and replaces `by_run_p90` there.
+- **`Profile::slot_mean` is not this function** (`profile.rs:363`, through `mean_with` at
+  `profile.rs:607`), for three reasons:
+  - it weights each run by its weight times the time it covers in the slot;
+  - it reads only runs that reached the slot, so an ended run is not counted as 0;
+  - it does not depend on the job's own age.
+
+  The CPU curve uses it with those meanings. Memory needs its own function.
+
+**Why a weighted mean, not the last `n` runs.** The owner named both.
+- The weighted mean has no cliff: no run leaves all at once.
+- A class that runs often fills its 64 runs in about 1.5 hours (INFERRED). The weights then barely
+  matter, and the mean follows the class within the window.
+- A quiet class forgets its old runs smoothly. A last-`n` would keep them however old they are.
+- A class with one run is charged that run, either way.
+
+**A long-tailed class** has many small runs and a few very large ones. It is charged less than its
+large runs hold, because under a mean each large run counts only at its weight.
+- Once a large job reports, `h_j` charges it what it holds.
+- Before that, and for growth past its report, swap pays.
+- This page adds no margin for it. That is the owner's rule.
+
+### 3.2 The unit: a mean of span maxima
+- **What the store keeps.** For memory it keeps the largest second in each stored slot (READ:
+  `MEMORY_UNIT`, `combine: Combine::Max`, `profile.rs:81-82`). The slots are 2 s for the first
+  128 s, then spans of 32 s (`crates/js-sizing/src/tail_spans.rs`).
+- **So the mean row is a mean of span maxima.** It is above the second-by-second mean, by the
+  variation inside one span. The difference is small for 2 s slots and larger for 32 s spans.
+- **This page accepts that unit.** Changing it means re-learning every class's store.
+- **The size of the difference is not measured.** Step A measures it from a store dump: for each
+  class and slot, the span maximum less the span mean. If it is large in the tail, a later page
+  changes the tail unit to the mean.
+
+### 3.3 Which runs are learned
+- **Runs that were not clean are learned as today.** A run that was killed, failed, slowed or held
+  at a ceiling is learned only when its mean is above the class's level (`out.learned = clean |
+  raises`, `profile.rs:299`).
+- **Why.** Such a run was cut short. Counted as 0 after its end, it would lower the mean for the
+  very runs that were the largest.
+- **Measured.** Step A counts the runs not learned, per class.
+
+### 3.4 The flat figure: the mean of the last 32 peaks
+- **Where a flat figure is used.** It is the charge per job wherever there is no curve:
+  - a class with no kept run;
+  - a Mac (section 3.6);
+  - a Linux host whose reading is older than `FRESH_MS`. That host falls back to the flat sum test
+    (`booked_memory_refusal`, `crates/js-sched-placer/src/room.rs:296`).
+- **The figure.** It is the plain mean of the class's ring of its last 32 peaks (`RING`,
+  `crates/js-sizing/src/summary.rs:66`). This is the owner's "keep the `n` most recent", with
+  `n` = 32.
+- **A class with no peaks of its own** takes the mean of its fallback class's ring, else its client
+  class's ring. That is today's path (`size_of`, `crates/js-sched-placer/src/sizes.rs:507-538`),
+  with the mean in place of `median_memory`.
+- **A key never seen,** with no fallback or client class, is charged the server's
+  `cold_memory_bytes`.
+  - This is the only figure in the charge that is not measured use. It is a guess for a class with
+    no history.
+  - The class's own runs replace it after its first run.
+- **One bound is kept.** A figure at or above the host's memory books the whole host (`OverCap`,
+  `crates/js-sizing/src/run.rs`). That is a limit, not a margin.
+
+### 3.5 The limit `M`, and why it is not a margin
+- **What `M` is.** `memory_schedulable_percent` (100 on the farm) of the memory the agent reports.
+  The agent reports the jobs' slice cap: `MemoryMax=85%`, 219,119 MiB on these nodes (MEASURED, in
+  every refusal line).
+- **What the 15% outside the slice holds** (MEASURED: read on the five nodes, 2026-12-12):
+  - The system slice held 40 to 66 GiB of file cache, most of it tierstore's local cache.
+  - Tierstore's local cache served about 100% of the build's file opens.
+- **What the cap prevents.** Without it, the jobs would grow into that cache. Tierstore's reads
+  would then go to disk, as the compiler's files did on 2026-12-05 (INFERRED).
+- **zswap does not use the 15%.** It charges compressed pages to the slice's own memory (kernel
+  cgroup v2 documentation).
+- **So the cap is a kernel limit that protects the storage cache.**
+  - It is not a margin on what the jobs are charged. The charge books up to it.
+  - It is the one host-level backstop that rule B14 allows.
+
+### 3.6 Macs
+- **How a Mac is judged.** It has no jobs' slice and no reading in placement. It is judged by the
+  flat sum test: the sum of its jobs' flat figures against the memory it reports
+  (`room.rs:288-303`).
+- **Its charge.** Each figure becomes the mean of the last 32 peaks (section 3.4). There is no 95th
+  percentile, no x1.2 and no +128 MiB.
+- **When the prediction is wrong** (INFERRED, from Apple's documentation of the memory compressor
+  and dynamic swap):
+  - macOS compresses inactive memory in its compressor first.
+  - Past that, it writes to swap files on the system disk, which it creates as needed.
+  - The cost is a slowdown, and nothing in our code ends a job.
+  - This page does not claim what macOS does if its system disk fills.
+- **The Mac switch comes last** in step C, one Mac first. Step A's job-level series shows how far
+  the Mac jobs' peaks pass their flat figures.
+
+### 3.7 What is kept, and why each is accounting
+Each is a measured or booked figure, with nothing added.
+- **The job's own report, `h_j`** (today `held_at_least`,
+  `crates/js-sched-placer/src/memory_room.rs:250`). It is what the job holds.
+  - Today it raises the charge at all 120 slots (`memory_room.rs:252`). That charges a job its
+    report for up to half an hour after its class says it will have ended, which is a margin.
+  - Under this page it is carried ahead only by the share of runs still running, `s_j(k)`.
+- **`R`, the residual non-job use** (`present_of`, `memory_room.rs:262`). It is measured from the
+  reading (MEASURED: median 13 to 21 GiB per node).
+- **`L`, the other leases.** It is the figure the scheduler booked for them (MEASURED: 0 in every
+  12-11 line).
+- **The walk's own placements.** A job placed in this walk is counted at once, at its mean row, so
+  the walk does not place twice into the same room.
+- **`FRESH_MS`** (15 s, `crates/js-sched-placer/src/memory_shadow.rs:78`). It is an age bound on
+  measured figures, and adds no memory.
+- **The 120-slot look-ahead, as a mean forecast.**
+  - A job's age is a fact. The mean of what its class held at each later age is the expected use.
+  - Most of today's refusals are at slots ahead (section 2). So the look-ahead stays, and only its
+    figure changes.
+- **Ended runs count 0.** That is the expected value, not a cushion.
+- **The store's `n` and half-life, 64 runs and 6 h.** This page does not change them. Step A's
+  measurement can tune them later.
+- **`memory_schedulable_percent`.** It is the one setting of `M` (rule B14), and the farm's value is
+  100.
+
+## 4. What is removed
+
+Each item charges more than the jobs used. The line numbers are on main when this page was written.
+The sizes are from the 12-11 refusal lines unless marked.
+
+**The 90th percentile by run**
+- **Where (READ):** `profile.rs:681-701` (`p90`, `by_run_p90`); read at `memory_curve.rs:156-162`
+  (`held_at`) and `:239-264` (`ahead`).
+- **What it does:** charges each slot ahead the weighted 90th percentile of the runs that reached
+  the job's age.
+- **Size:** the charge less the reading has a median of 101 to 126 GiB per node (MEASURED). That
+  covers this item and the items below; the log does not split it between them.
+
+**The memory margin, x1.2 + 128 MiB**
+- **Where (READ):** `summary.rs:69` (`SLACK`) and `:99-103` (`sized`); applied at
+  `memory_curve.rs:88` and `:160`, and in the flat figure.
+- **What it does:** makes every curve figure and flat booking the sample, plus a fifth, plus
+  128 MiB.
+- **Size:** at most about a sixth of the jobs' charge, plus 128 MiB per job: about 33 GiB of the
+  198 GiB median (a bound, INFERRED).
+
+**The thin-class largest run**
+- **Where (READ):** `memory_curve.rs:171-181` (`figure`: `top[slot]` where fewer than
+  `MIN_SLOT_RUNS` = 4 runs reached the slot; `profile.rs:29`).
+- **What it does:** charges a slot reached by one to three runs the largest of them, with the
+  margin.
+- **Size:** not measured. Under this page, one to three runs give their weighted mean, by the same
+  function as any class.
+
+**The class live floor**
+- **Where (READ):** `memory_room.rs:270-282` (`tail_at_least`) and `:407` (`class_floor`).
+- **What it does:** from 128 s on, charges every job of a class at least the most that any live job
+  of the class, at least as old, holds now.
+- **Size:** it set 18.9% of the top five jobs' charges, at about 2.8 times what they held
+  (MEASURED).
+
+**The report at every slot**
+- **Where (READ):** `memory_room.rs:250-254` (`held_at_least`).
+- **What it does:** charges a job its report at all 120 slots, even after its class says it will
+  have ended.
+- **Size:** not split in the log. It is replaced by `h_j · s_j(k)`.
+
+**The largest of the ages a slot covers**
+- **Where (READ):** `memory_curve.rs:257-262` (`ahead`, with `covered` at `:304`).
+- **What it does:** gives a slot that covers several ages the largest of them.
+- **Size:** part of the growth charge ahead. 97.4% of refusals are at a slot ahead (MEASURED).
+
+**The cap at flat, `min(flat)`**
+- **Where (READ):** `memory_curve.rs:88` and `:160`.
+- **What it does:** cuts a curve figure to the flat booking.
+- **Size:** it lowers a figure, but to a number with margins. It goes once flat is a mean.
+
+**The flat 95th percentile, returning mode and largest sample**
+- **Where (READ):** `summary.rs:48` (`PEAK_PERMILLE`), `:253` (`returning_max`) and `:551-560`
+  (`peak_memory`).
+- **What it does:** makes the flat booking 1.2 times the largest of three figures, plus 128 MiB:
+  the 95th percentile of the last 32 peaks, the returning heavy mode, and the largest held sample.
+- **Size:** 0% of the Linux top-five charges (MEASURED). It is the whole charge on the Macs.
+
+**The 256 MiB round-up and the 1 GiB minimum**
+- **Where (READ):** `summary.rs:8` (`MIN_MEMORY`), `:522-529` and `:558`.
+- **What it does:** rounds the flat booking up to 256 MiB, and makes it at least 1 GiB.
+- **Size:** up to 256 MiB per job, and up to 1 GiB for a small job (a bound).
+
+**The fallback median with margin**
+- **Where (READ):** `summary.rs:572` (`median_memory`); used at `sizes.rs:520-530`.
+- **What it does:** gives a class with no peaks 1.2 times its fallback class's median, plus
+  128 MiB, rounded up.
+- **Size:** not measured. It becomes the fallback class's mean.
+
+**The kill floor and raise-only**
+- **Where (READ):** `summary.rs:17-23`, `:434-455` (`record_kill`) and `:470-485`; `key_floor` at
+  `sizes.rs:511`.
+- **What it does:** a kill raises the class's floor for days. A second kill makes the class
+  raise-only for 7 days.
+- **Size:** not in the 12-11 data. Nothing is ended on purpose now, so a kill no longer raises the
+  charge.
+
+**The percentile in `remaining_max`**
+- **Where (READ):** `memory_curve.rs:209` (`remaining_max`); `remaining_p90s` in `profile.rs`.
+- **What it does:** feeds only the held-out check and its counters, not placement.
+- **Size:** none on placement. Step A's measurement replaces the check.
+
+**The pooled reserve of this page's first draft**
+- **Where:** earlier commits of this pull request.
+- **What it did:** added κ, `U`, `X_c`, and a refusal on a memory stall.
+- **Size:** it was a reserve under another name, so it is dropped.
+
+## 5. What the change does
+
+### On the 12-11 kind of load (INFERRED from the measured figures)
+- **The charge falls towards what the jobs held.** The 12-11 nodes had 101 to 126 GiB of room per
+  node at the median refusal pass, counted by the owner's rule.
+- **How much more is placed is not known** before step B's shadow:
+  - the CPU curve refuses many of the same passes;
+  - the mean still charges growth ahead.
+
+### On the 2026-12-05 burst (INFERRED, from the figures of `crates/js-sched-placer/src/memory_outgrown_tests.rs`)
+- **The figures.**
+  - The test's class charges a new job a mean of 7,194 MiB at its tail.
+  - The host reads 145,781 MiB of a 219,119 MiB limit, so the room is 73,338 MiB.
+- **The mean places the whole burst.** With no class floor, each compile is charged its mean row.
+  So the walk can place all ten of the burst in one pass: 10 x 7,194 = 71,940 MiB.
+- **The overshoot is larger than swap.** On the farm those compiles grew to 19 to 22 GiB. Ten at
+  20 GiB is about 128 GiB above the charge, more than a 64 GiB swap file.
+- **On a node with swap:**
+  - the slice reclaims into zswap and swap, and the jobs slow down;
+  - if RAM and swap fill, the kernel ends jobs inside the slice, as on 2026-12-05;
+  - the host stays up.
+- **Today's charge places four** (the merged test). What holds it there is the class floor, which is
+  a margin this page removes.
+- **Only a margin would hold such a burst:** an upper percentile or a floor. The owner removed both.
+  The class learns from these runs, and the next burst is charged their mean.
+- **The test changes.** `memory_outgrown_tests.rs` asserts today's margins. Step C replaces its
+  assertions with the mean's figures, and that pull request says so. The test is not deleted.
+
+**This is the cost of the decision, stated so the owner sees it:**
+- a class that suddenly grows past all its runs is placed by its old mean;
+- swap, not the charge, carries the difference;
+- the bound is RAM plus swap.
+
+## 6. Order of work
+
+The order: measure first, then a shadow, then switch one node at a time. Each step is its own pull
+request, and the tests come first in each step.
+
+### Step A. Record predicted against held, with no decision changed
+1. **Per host, per slot-ahead bucket.** The buckets are `k` = 0, 8, 32, 64, 90 and 119: now, 16 s,
+   64 s, 128 s, about 12 minutes and about 30 minutes ahead.
+   - At each walk, the placer keeps `H(k)` for those `k`, with the time each is for.
+   - When a fresh reading passes that time, it records the reading against the prediction.
+   - It counts only a host with no placement since the prediction. So the reading has no jobs the
+     prediction did not know.
+2. **Per job.** Each live job's row at the walk is compared with its own report at the later time.
+   This series has no placement bias.
+3. **Both charges.** Step A records today's charge and the mean charge side by side, from the first
+   day.
+4. **Exported on `/metrics`, for each host and bucket:**
+   - a histogram of held divided by predicted;
+   - a counter of readings above the prediction, and by how much.
+
+   These replace the held-out check of `remaining_max`.
+5. **A store dump, read once.** It gives the span maximum less the span mean, by class and slot
+   (section 3.2), and the runs not learned (section 3.3).
+
+**Tests first.**
+- A scripted curve and reading. The recorded pair equals the figures exactly.
+- A placement since the prediction excludes the pair.
+- A reading older than `FRESH_MS` records nothing.
+
+**What a bad result looks like.** The mean charge's readings above prediction are frequent in the
+near buckets. Then the mean predicts too low, and swap pays often.
+
+### Step B. Shadow the mean charge beside today's
+The memory shadow (`memory_shadow.rs`) computes `H(k)` by section 1 beside today's. For each pass
+it logs sooner, later or same, and what would have been placed.
+
+**Tests first.** Each fails on today's code.
+- A job is charged exactly its mean row: no x1.2 and no +128 MiB.
+- A class-mate's higher live report does not raise another job's charge.
+- A job above its mean row is charged its report at slot 0.
+- A job's report is not carried past its class's last run: `h_j · s_j(k)` falls to 0 when every
+  run has ended.
+- A class with two kept runs is charged their weighted mean, not the larger.
+- In the population, a run that ended before a slot counts 0 there. A run that did not reach the
+  job's age is excluded.
+- A slot that covers several ages takes their mean.
+- A flat figure is the mean of the ring.
+- A key never seen takes `cold_memory_bytes`.
+
+### Step C. Switch one node at a time, only where swap and zswap are on
+- **Swap and zswap come first.** The operator turns on swap (a 64 GiB file) and zswap (lz4), one node
+  at a time. That rollout is outside this repository.
+- **Which hosts take the mean charge.** The agent reports the host's swap size and whether zswap is
+  on, as new optional fields of its hello (additive).
+  - A host judged by curve takes the mean charge only when it reports both.
+  - So each node switches when its own swap is on, and no setting is added.
+  - A node whose root disk cannot hold the swap file does not switch until it can.
+- **The first node.** Steps A and B are read there for a working day under load before the second
+  node switches. Its memory pressure `full`, its swap-in rate and its kernel log are read too.
+- **Stop conditions.** On a switched node, switching stops on any of:
+  - a kernel OOM end of a job in the slice;
+  - memory pressure `full` that stays high;
+  - late agent heartbeats.
+- **Going back.** The node's swap facts are taken back, or the release before is run. No job is
+  ended.
+- **The deletions.** The removed terms of section 4 are deleted in this step.
+  `memory_outgrown_tests.rs` is changed to the mean's figures, with the reason in its pull request.
+- **The comments and pages that say a wrong curve ends a job are changed:** `memory_room.rs:80-90`,
+  and [memory-over-time.md](memory-over-time.md) sections 2 and 3.
+- **The Macs come last** (section 3.6), one Mac first.
+
+## 7. Decisions
+
+| # | Question | Decision |
+|---|---|---|
+| 1 | What a job is charged | Its class's recency-weighted mean row, from its age on; an ended run counts 0. Its own report is carried ahead only by the share of runs still running. No margin of any kind |
+| 2 | Weighted mean or last `n` | The weighted mean, over the store that exists: 64 runs, 6 h half-life. For the flat figure, the mean of the last 32 peaks |
+| 3 | The unit | Accept the mean of span maxima. Step A measures the difference |
+| 4 | Runs that were not clean | Keep today's rule: learned only when they raise the level |
+| 5 | A class with no history | The fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured |
+| 6 | `M` | The jobs' slice cap as the agent reports it, at 100%. A limit, not a margin |
+| 7 | A wrong prediction | zswap, then swap. The kernel ends a job only when RAM and swap are full. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
+| 8 | Which hosts switch | Those whose agent reports swap and zswap on, one node at a time, after steps A and B |
+| 9 | The 2026-12-05 burst | The mean admits it, and swap carries it (section 5). The owner accepts this cost with the decision |
+
+**Open, for the owner.** On a host-wide OOM, the kernel picks its victim by `oom_score`.
+- Today the agent and the storage daemons have the default score (MEASURED).
+- A score adjustment would protect them and end nothing. It is a host package change outside this
+  repository.
+- This page names it and does not decide it.
+
+## Appendix A. What others do
+
+Each figure is from the source named. All four systems overcommit memory only where something can
+end the work when the bet is lost. This farm uses swap in that place.
+
+| System | What a machine promises | When memory runs out |
+|---|---|---|
+| Borg | Non-prod tasks are placed against reservations, which decay to measured use plus a margin (Verma et al., EuroSys 2015, sections 5.5 and 6.2). Autopilot sets limits from a 98th percentile of decayed peaks, plus 10 to 15% (Rzadca et al., EuroSys 2020) | The Borglet ends the lowest-priority tasks |
+| Kubernetes | The sum of requests is at most allocatable. The Vertical Pod Autoscaler sets a request to the 90th percentile of decayed peaks, plus 15% | The kubelet evicts. The kernel's OOM killer is last, by QoS class |
+| YARN | The sum of allocations is at most the node. Opportunistic containers and over-allocation come from measured use (YARN-1011, YARN-4512, YARN-6750) | Opportunistic containers are preempted. Elastic control ends the most recent container (YARN-4599) |
+| Twine | No memory overcommit by default (Tang et al., OSDI 2020) | oomd ends a cgroup on memory pressure. Meta runs zswap to offload cold memory (Weiner et al., TMO, ASPLOS 2022) |
+
+**What this page takes from them.**
+- **From Borg:** the reservation that decays towards measured use. It is the closest to a charge of
+  recent use.
+- **From Meta:** the zswap and pressure work. It shows that compressed swap can take cold memory
+  without harm to the work (TMO).
+
+**What none of them does:** charge the mean with no margin and no kill. That is a bet on swap, which
+this farm has not yet measured. Steps A and C measure it before it ships and while it ships.
+
+## Sources
+- Verma et al., "Large-scale cluster management at Google with Borg", EuroSys 2015.
+  https://research.google/pubs/large-scale-cluster-management-at-google-with-borg/
+- Rzadca et al., "Autopilot: workload autoscaling at Google", EuroSys 2020.
+  https://research.google/pubs/autopilot-workload-autoscaling-at-google-scale/
+- Kubernetes documentation: node-pressure eviction; pod quality of service classes.
+  https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+  https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/
+- Vertical Pod Autoscaler recommender flags.
+  https://github.com/kubernetes/autoscaler/blob/master/vertical-pod-autoscaler/docs/flags.md
+- Apache Hadoop YARN: opportunistic containers; memory control; YARN-1011.
+  https://hadoop.apache.org/docs/stable/hadoop-yarn/hadoop-yarn-site/OpportunisticContainers.html
+  https://hadoop.apache.org/docs/current/hadoop-yarn/hadoop-yarn-site/NodeManagerCGroupsMemory.html
+  https://issues.apache.org/jira/browse/YARN-1011
+- Tang et al., "Twine: A Unified Cluster Management System for Shared Infrastructure", OSDI 2020.
+  https://www.usenix.org/conference/osdi20/presentation/tang
+- Weiner et al., "TMO: Transparent Memory Offloading in Datacenters", ASPLOS 2022.
+  https://www.pdl.cmu.edu/PDL-FTP/NVM/tmo_asplos22.pdf
+- Linux kernel documentation: cgroup v2 (memory and zswap), and zswap.
+  https://docs.kernel.org/admin-guide/cgroup-v2.html
+  https://docs.kernel.org/admin-guide/mm/zswap.html
