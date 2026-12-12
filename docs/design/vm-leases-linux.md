@@ -1,10 +1,10 @@
 # VM leases on the Linux hosts
 
 Status: design. Steps 1, 2, 3a, 3b and 3c of section 5 (3b and 3c in section 9.7) are on `main`: they boot the one
-fixed guest image that the VM payload package installs. This revision changes what a VM boots and how it is packaged.
-A VM job names an OCI image as a container job does, and the agent turns that image into the VM's root disk. What no
-image can give (Firecracker, the jailer, `js-vmm`, the guest kernel and the guest agent) then ships inside the js-agent
-package, and the VM payload package is retired. Steps I1 to I10 of section 5 build that; every part of them is **Designed**. What this design reuses is
+fixed guest image whose files ship with the agent. This revision changes what a VM boots. A VM job names an OCI
+image as a container job does, and the agent turns that image into the VM's root disk. What no image can give
+(Firecracker, the jailer, `js-vmm`, the guest kernel and the guest agent) ships inside the js-agent package, and
+nothing else: there is no separate VM package. Steps I1 to I10 of section 5 build that; every part of them is **Designed**. What this design reuses is
 **Built**: the `vm` lease kind, the agent's VM runtime, the driver seam `js-vm-lease`, the Linux helper, the per-run
 disks, the guest protocol `js-guest-wire`, and the container jobs' image pull (`js-oci`, the agent's `--image-allow`).
 Section 9 is an addendum, built: how a VM job takes its action tree as a read-only provider mount and gives its
@@ -70,12 +70,12 @@ What a VM job still may not name: `spec.layers` (the image is the whole root; la
 files, a GPU, an accelerator, the whole host, `isolation = host` (section 9.1). A VM has no network device, as on the
 Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`, `admit_vm`).
 
-**`spec.vm.image` goes away.** Today a VM job must name the one guest image a host's payload installed, in
+**`spec.vm.image` goes away.** Today a VM job must name the one guest image a host's package installed, in
 `VmSpec.image` (field 1, `<name>@sha256:<hex>`, the SHA-256 of that image's own manifest, not an OCI digest). In the
 end state a VM job names `spec.image` instead. The field stays in `job.proto` with its number (B8: never renumbered
 or reused) and is marked deprecated. The server takes exactly one of the two on a VM job: both refused naming
 `spec.vm.image`, neither refused naming `spec.image`. A job that names `spec.vm.image` is placed only where a host
-still reports that guest image, as today, until step I10 (section 5) retires the fixed guest image with the payload package.
+still reports that guest image, as today, until step I10 (section 5) retires the fixed guest image.
 What the server does with such a job after I10 is open question 2 (section 7).
 
 ### 1.2 What the client gets back
@@ -120,7 +120,8 @@ brings the kernel and the first process; the image brings everything the command
 The fixed guest image is `//images/vm-guest:blackbox` (`images/vm-guest/BUCK`, Read): a Buck2 directory of
 `vmlinux`, `rootfs.ext4` and `manifest.json`, named `blackbox@sha256:<digest of manifest.json>`. Its users today:
 
-- **The VM payload package** installs it in `<store>/base/` (`packaging/js-vm-payload/BUCK`, attribute `image`).
+- **The package that installs the VM files** puts it in `<store>/base/` (`packaging/js-vm-payload/BUCK`, attribute
+  `image`, on `main`; those files move into js-agent's own package, 1.7).
 - **The planned black-box rule.** buildrules' `blackbox_test` was to gain `vm_image = "//images/vm-guest:blackbox"` and
   turn it into the platform properties `kbf-lease=vm` and `vm.image=<name>@sha256:<hex>`, and kbf was to accept
   `kbf-lease=vm` and send `runtime = vm` with `vm.image` (step 3d). Neither is built: no target of this repository
@@ -160,16 +161,14 @@ blackbox_test(
 ### 1.5 Which hosts offer VMs
 
 A Linux agent offers VMs only when its operator turns the backend on (the flags `--vm-store` and `--vm-driver`, the
-absolute path of `js-vmm`; both off by default, and from step I7 `--vm-store` alone, since `js-vmm` then ships in
-the agent's own package, 1.7) and its start check passes. The check runs once at agent start,
+absolute path of `js-vmm`; both off by default) and its start check passes. The check runs once at agent start,
 reads only, and checks that:
 
 - `/dev/kvm` opens and answers `KVM_GET_API_VERSION` with 12;
 - cgroup v2 is mounted and the agent's lease parent delegates `memory`, `cpu` and `pids`;
-- the driver is a file: `--vm-driver` when given, else the package's `/usr/lib/js-agent/vm/js-vmm` (1.7);
-- the Firecracker and jailer binaries exist and match their SHA-256: from step I7 those of the package's manifest,
-  `/usr/lib/js-agent/vm/manifest.json` (1.7); before it, and while a host's flags still name the payload's
-  `/usr/bin/js-vmm`, those of the store's `bin/manifest.json`, as today;
+- the driver `--vm-driver` names is a file;
+- the Firecracker and jailer binaries exist and match their SHA-256: from step I7 those the package's manifest
+  `/usr/lib/js-agent/vm/manifest.json` names (1.7); before it, those of the store's `bin/manifest.json`, as today;
 - the fixed VM user exists (section 2.2);
 - the cgroup root holds no cgroup named `firecracker`, the one the jailer would move Firecracker into (2.3);
 - **changed:** today's check that `<store>/base/` holds the fixed guest image no longer fails the backend. It decides
@@ -178,17 +177,17 @@ reads only, and checks that:
 Two new items gate only the image root, never the backend:
 
 - the package's guest is there and the driver is the package's: `/usr/lib/js-agent/vm/manifest.json` names `vmlinux`
-  and `initrd`, both files match their SHA-256, and the driver is the package's `js-vmm` (no `--vm-driver`, or one
-  naming it). The package ships the guest and the `js-vmm` that knows `boot`'s `root` together (1.7), so a host that
-  passes has a helper that boots an image's root. The agent then copies the two guest files into the store (2.7);
+  and `initrd`, both files match their SHA-256, and `--vm-driver` names the package's `/usr/bin/js-vmm`. One package
+  ships the guest and the `js-vmm` that knows `boot`'s `root` (1.7), so a host that passes has a helper that boots
+  an image's root. The agent then copies the two guest files into the store (2.7);
 - the agent has an image budget (`--image-budget-gib`, 2.7), since VM roots are bounded only by it.
 
 When the check passes, the hello reports what it reports today (`report` in `crates/js-agent/src/vm/mod.rs`, and
 `crates/js-agent/src/platform/linux/vm.rs`): `vm.slots` (section 1.6), `vm.max_cpus`, `vm.max_mem_gib`, `vm-mounts`
 and, while `<store>/base/` holds the fixed guest image, `vm.image`. When the two new items pass too, it also reports
 **`vm-image-root=true`** (new, a detected key the operator cannot set, as `layered-rootfs`). A failure of either new
-item withholds `vm-image-root` alone and is logged, so a new agent on today's payload, or without a budget, serves the
-fixed guest image as today. When a check of the first list fails, the agent reports no `vm.*` key and no
+item withholds `vm-image-root` alone and is logged, so a new agent without a budget, or with a `--vm-driver` of its own, serves
+the fixed guest image as today. When a check of the first list fails, the agent reports no `vm.*` key and no
 `vm-image-root` and logs which check failed; it serves containers as before. The placer reports the driver `vm` for a host with `vm.slots`
 at least 1, and fills the host's `vms` from `vm.slots` (`crates/js-sched-placer/src/map.rs`, `host`).
 
@@ -206,56 +205,57 @@ only where its full request fits (`crates/js-sched/src/scheduler/worker.rs:196-2
 follows from the booked capacity. The agent's own gate (`VmSlots`) takes the same count from the platform instead of
 the constant, and its own accounting still refuses a start that does not fit with `no-capacity`.
 
-### 1.7 What ships where: the VM files in the js-agent package
+### 1.7 What ships where: one package, js-agent's
 
-There is one package for a Linux host's agent, VMs included. Today the VM files ship apart, in the VM payload package
-`js-vm-payload_<version>_amd64.deb` (`packaging/js-vm-payload/README.md`), because the fixed guest image's root disk
-made it large: it is about 93 MiB, nearly all of it `rootfs.ext4`, beside a js-agent package of about 7 MiB
-(the sizes of the release's two `.deb` files, as the release publishes them; not measured for this page). Once the root disk comes from the job's image, what is left is what no OCI image
-can give, and it ships inside js-agent's own amd64 package:
+A Linux host's agent has one package, VMs included. hostkeeper installs a package only when it has a unit to run or a
+hook command, and refuses one with neither, by design; a package of VM files alone (the VM payload package that
+`main` builds, `packaging/js-vm-payload/`) therefore cannot be installed by it. Today's VM files (`js-vmm`,
+Firecracker, the jailer and the fixed guest image) move into js-agent's own package, root disk included; that move is
+the starting point of this design, not part of it. That move also retires `js-vm-payload` as a package: the release
+stops building and publishing it, hostkeeper's desired state and the apt suites drop it, and `packaging/js-vm-payload/`
+goes, with the docs and site pages that name it. Whatever of that is still on `main` when step I10 lands, I10 removes
+(the workflows `artifacts.yml`, `farm.yml`, `release.yml` and `hostkeeper-desired.yml`, `crates/xtask`,
+`docs/release.md`, `docs/farm.md`, `docs/design/jobscheduler-design.md`, `site/content/install.html` and its test),
+so the end state has no `js-vm-payload` at all. This design assumes the files keep the paths the payload package gave them
+(`/usr/bin/js-vmm`, `/var/lib/js-vm/bin/`, `/var/lib/js-vm/base/`); if the move chose others, steps I5 and I10 start
+from those.
+
+In the end state js-agent's amd64 package holds, for VMs, only what no OCI image can give:
 
 | Path | What |
 |---|---|
-| `/usr/lib/js-agent/vm/js-vmm` | The driver: the helper the agent starts once per VM, and the root disk builder (2.7). |
-| `/usr/lib/js-agent/vm/firecracker`, `jailer` | Firecracker v1.18.0 and its jailer for x86_64, from the pinned release archive (`packaging/js-vm-payload/BUCK` today), unchanged. |
+| `/usr/bin/js-vmm` | The driver: the helper the agent starts once per VM, and the root disk builder (2.7). The path the hosts' `--vm-driver` names today. |
+| `/usr/lib/js-agent/vm/firecracker`, `jailer` | Firecracker v1.18.0 and its jailer for x86_64, from the pinned release archive (`packaging/js-vm-payload/BUCK` on `main`), unchanged. |
 | `/usr/lib/js-agent/vm/vmlinux` | The guest kernel (2.10). |
 | `/usr/lib/js-agent/vm/initrd` | The guest agent: an uncompressed `newc` cpio archive holding `kbf-guest` as `/init`, and nothing else (2.10). |
-| `/usr/lib/js-agent/vm/manifest.json` | The five files above by SHA-256 and size, which the agent's start check reads (1.5). |
-| `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files, which the payload carries today. |
+| `/usr/lib/js-agent/vm/manifest.json` | `js-vmm` and the four files above by SHA-256 and size, which the agent's start check reads (1.5). |
+| `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files. |
 
-- **Only the amd64 package.** Firecracker's pinned archive is x86_64, as the payload is amd64 only today. The arm64
-  package carries no VM file, and an arm64 agent given `--vm-store` fails the start check's driver item and serves
-  containers only.
+- **No root disk.** The fixed guest image's `rootfs.ext4` is nearly all of the VM files' size: today's `js-vm-payload`
+  `.deb` is about 93 MiB beside a js-agent `.deb` of about 7 MiB (the sizes of the release's `.deb` files; not
+  measured for this page), and a js-agent package that carries the root disk is about that big. It leaves the package in step I10, with the rest of `base/`.
+- **Only the amd64 package.** Firecracker's pinned archive is x86_64. The arm64 package carries no VM file, and an
+  arm64 agent given the VM flags fails the start check's driver item and serves containers only.
 - **The store keeps only runtime state.** `/var/lib/js-vm` holds `runs/` and `jail/` (made by the helper per VM, as
-  today), `roots/` (the image disks, 2.7) and `guest/<sha256>/` (the agent's copy of the package's kernel and initrd
-  on the store's file system, 2.7). No package installs a file in it after step I10. The directory itself, which
-  the payload makes today, comes from one line of js-agent's tmpfiles file (`d /var/lib/js-vm 0755 root root -`),
-  so `jsvm` can traverse it on a host that never had the payload.
-- **The dependency.** js-agent's amd64 package gains `Depends: e2fsprogs`: the helper makes the per-run disks with
-  `mkfs.ext4`, and the root disk builder uses `mkfs.ext4`, `debugfs`, `resize2fs` and `e2fsck`, all four from that
-  package. The payload depends on it today; it is `Priority: required` on Ubuntu, so hostkeeper's install of the
-  package finds nothing else to install. `crates/xtask/src/release/deb.rs` has one `Depends` and one file list for
-  both architectures today; it makes both per architecture, and `packaging/js-agent/deb/README.md`'s file table and
-  its `Depends` paragraph change in the same step.
+  today), `roots/` (the image disks, 2.7) and `guest/<sha256>/` (the agent's copy of the packaged kernel and initrd
+  on the store's file system, 2.7). After step I10 no package installs a file in it; the directory itself comes from
+  one line of js-agent's tmpfiles file (`d /var/lib/js-vm 0755 root root -`), so `jsvm` can traverse it.
+- **The dependency.** The amd64 package depends on `e2fsprogs`: the helper makes the per-run disks with `mkfs.ext4`,
+  and the root disk builder uses `mkfs.ext4`, `debugfs`, `resize2fs` and `e2fsck`, all four from that package. It is
+  `Priority: required` on Ubuntu, so hostkeeper's install finds nothing else to install.
 - **How the package is built.** `cargo xtask release deb` builds the js-agent packages on GitHub's hosted runners
-  (`packaging/js-agent/deb/README.md`, `crates/xtask/src/release/deb.rs`), but the guest kernel and `js-vmm` can
-  only be built on the build farm. So artifacts.yml's farm job, which builds the payload today (`vm-payload`), also builds
-  one Buck2 target, and from step I10 only that one, that gathers the five VM files and their manifest (`//packaging/js-agent-vm:files`, step
-  I5: `js-vmm` from the release build, the pinned Firecracker archive's two binaries, `:guest`'s `vmlinux` and
-  `initrd`), and a new job `deb-amd64` makes the amd64 package: it needs `build` (for the x86_64 `js-agent`
-  binary) and the farm job, takes the farm job's directory and runs `cargo xtask release deb` with a new option
-  naming it. A matrix leg cannot wait for a job of its own, so `build`'s matrix then makes the arm64 package only,
-  and `sums` needs `deb-amd64`. The farm job is renamed `vm-files` and its artifact `dist-js-agent-vm` in the same
-  step. The package's checks gain the five files and the manifest; the release's
-  attestation and `SHA256SUMS` cover the package as today.
-- **No file of both packages.** Every VM file of js-agent's package is under `/usr/lib/js-agent/vm/`, and the
-  payload's are `/usr/bin/js-vmm` and the store, so dpkg installs both on one host while the move runs (2.13).
+  (`packaging/js-agent/deb/README.md`, `crates/xtask/src/release/deb.rs`), but the guest kernel and `js-vmm` are built
+  on the build farm. So a new farm job of artifacts.yml, `vm-files` (a call of farm.yml, as `vm-payload` is today), builds
+  one Buck2 target that gathers them (`//packaging/js-agent-vm:files`: `js-vmm` from the release build, the pinned
+  Firecracker archive's two binaries, `:guest`'s `vmlinux` and `initrd`, and the manifest), and a job `deb-amd64`
+  makes the amd64 package: it needs `build` (for the x86_64 `js-agent` binary) and `vm-files`, and runs
+  `cargo xtask release deb` with an option naming the directory. A matrix leg cannot wait for a job of its own, so
+  `build`'s matrix will make the arm64 package only (its amd64 leg loses `deb` and `deb_arch`), and `sums` will need
+  `deb-amd64`. `deb.rs`, which has one `Depends` and one file list for both architectures today, will make them per
+  architecture. If the move of today's files already built the package this way, steps I5 and I10 only
+  change the list of files.
 - **The checks.** `postinst` checks nothing new: the agent's start check reads every VM file against the package's
-  manifest (1.5), and dpkg's own file list already records them.
-
-Until step I10, the VM payload package keeps shipping and keeps its hostkeeper service `js-vm-payload`, so the VM
-rollout on today's payload is not touched: its `base/` holds the fixed guest image, and its `/usr/bin/js-vmm` and
-`bin/` serve a host whose flags still name them. Step I10 moves the hosts off it and retires it (2.13).
+  manifest (1.5).
 
 ## 2. How it works
 
@@ -574,8 +574,8 @@ the manifest, renamed in last), and removes the other `guest/` directories no ru
 copy: the jailer copies the binary it is given into each jail (2.2). Today the helper takes both the jailer and its
 `--exec-file` from `<store>/bin/` (`Layout::bin`, `crates/js-vmm/src/lease_linux_disks.rs`). From step I4,
 `js-vmm lease` takes the directory of `firecracker` and `jailer` as a flag (`--bin-dir`, default `<store>/bin`, so a
-helper started without it is today's), and from step I7 the agent starts the package's `js-vmm` with
-`--bin-dir /usr/lib/js-agent/vm`, whose two binaries its start check hashed, and the payload's helper with none.
+helper started without it is today's), and from step I7 the agent starts it with
+`--bin-dir /usr/lib/js-agent/vm`, whose two binaries its start check hashed.
 
 ### 2.8 Stop, crash and the sweep
 
@@ -653,7 +653,7 @@ target `:guest` is the directory of `vmlinux` and `initrd` that the js-agent pac
 | firecracker-containerd, devmapper snapshotter | Each layer as a thin snapshot of the one below it, in containerd's snapshot store | A thin device (copy-on-write) on top of the image, attached as a drive beside a shared VM root image that holds the in-guest agent and runc; the VM's own root is overlaid with `init=/sbin/overlay-init` | A device-mapper thin pool (the guide makes it from two sparse files with `losetup` and `dmsetup`, and warns that loopback is "slow and not intended for use in production"), containerd, root | https://github.com/firecracker-microvm/firecracker-containerd/blob/main/docs/getting-started.md |
 | Fly.io Machines | The image, in containerd configured on an LVM2 thin pool | A block device synthesised from the image's snapshot (LVM2 copy-on-write) for each VM; a Rust `init` mounts what Linux needs and starts the entrypoint from a config file injected into the VM | An LVM2 thin pool, containerd, root | https://fly.io/blog/docker-without-docker/ |
 | Kata Containers | A guest image with the kata-agent, shared read-only by every VM; the container image apart from it | The container root shared from a host overlay over virtio-fs (one `virtiofsd` per VM), or, with the devmapper snapshotter, the container's block device used directly. Firecracker has no virtio-fs, so with Firecracker only the block device fits (inferred, not from this source) | virtiofsd, or a device-mapper thin pool, containerd, root | https://kata-containers.github.io/kata-containers/design/architecture/storage |
-| This page | The image's root as one read-only ext4 file per image digest, in the VM store, under the one image budget | A hard link of that file as a read-only drive, and a sparse writable disk of its own; the guest agent mounts the overlay of the two | `e2fsprogs` (a dependency of the payload today, of js-agent's amd64 package after step I5) and the store directory; no thin pool, no daemon, no mount on the host | Read: `crates/js-vm-image/src/rootfs.rs`, `crates/js-vmm/src/lease_linux.rs` |
+| This page | The image's root as one read-only ext4 file per image digest, in the VM store, under the one image budget | A hard link of that file as a read-only drive, and a sparse writable disk of its own; the guest agent mounts the overlay of the two | `e2fsprogs` (a dependency of the package that holds the VM files) and the store directory; no thin pool, no daemon, no mount on the host | Read: `crates/js-vm-image/src/rootfs.rs`, `crates/js-vmm/src/lease_linux.rs` |
 
 All three share one idea with this page: the image is unpacked or converted once per host and shared, a VM gets a
 writable layer of its own, and a small agent in the guest, not the image, is the first process (Fly's init, the
@@ -665,8 +665,8 @@ Why the file, for our hosts:
 
 - **No new host setup.** A thin pool is a block device or two loop files that someone sizes, creates at boot, watches
   for its metadata filling, and repairs. Our hosts have none today, and the agent's package installs into a directory. A file
-  per image needs the store directory the hosts already have, and `mkfs.ext4` and `debugfs`, which the payload already
-  depends on and js-agent's package will.
+  per image needs the store directory the hosts already have, and `mkfs.ext4` and `debugfs`, which the VM files' package
+  already depends on.
 - **No daemon.** containerd and its snapshotter would be a second image store beside the agent's own pull
   (`js-oci`), with its own registry policy. This page keeps one pull, one allow-list and one budget for both kinds of
   job.
@@ -692,59 +692,36 @@ build's time or size is the problem.
 
 ### 2.12 The fixed guest image until the new path ships
 
-Until step I10, every part of the fixed guest image keeps working as built: the payload installs `<store>/base/`, the
+Until step I10, every part of the fixed guest image keeps working as built: the package installs `<store>/base/`, the
 agent reports it in `vm.image` and checks a start's `vm.image` against it (`crates/js-agent/src/vm/image.rs`,
 `runtime.rs`, `check_image`), the helper boots it when `boot` names no root, and the guest runs `kbf-guest serve`
-under systemd. A host on the payload of today never reports `vm-image-root` and never gets a start that names
-`spec.image`. Nothing in steps I1 to I9 changes how a host on the payload of today serves VMs (step I6 changes only when the
+under systemd. An agent before step I7 never reports `vm-image-root` and never gets a start that names
+`spec.image`. Nothing in steps I1 to I9 changes how a host serves the fixed guest image (step I6 changes only when the
 container images' budget lets go, 2.7). Step I10 removes the fixed image
 once a release has shipped the new path and the first suite passes on it (section 5).
 
-### 2.13 Moving the hosts off the payload package
+### 2.13 How the package changes with no missing file
 
-The move has no window in which a VM host lacks a file it uses, because each file is in place before anything stops
-reading the old one:
+The files move inside one package, so no host ever has two packages to order. What is left is the order within a
+package upgrade: dpkg replaces the files before hostkeeper's update hook hands the running agent over, so for a moment
+the old agent runs beside the new files. So each release adds only what its own agent reads, and removes only what the
+agent of the release before it no longer reads:
 
-1. **A js-agent release carries the VM files** (steps I5 and I7) and every VM host runs it, through hostkeeper's
-   service `js-agent`, as every agent release. The agent now reads Firecracker, the jailer, the kernel and the
-   initrd from its own package. A host whose flags still name `--vm-driver /usr/bin/js-vmm` keeps that payload
-   helper and the payload's `bin/` for the fixed guest image, and reports `vm.image` and no `vm-image-root` (1.5);
-   nothing it served stops. The package adds files under `/usr/lib/js-agent/vm/` and overwrites none, so a host whose
-   package is new and whose agent has not restarted yet, or the reverse, lacks nothing; hostkeeper may update the two
-   services in either order.
-2. **The VM hosts' configuration drops `--vm-driver`**, so the agent takes the package's `js-vmm`, on each host only
-   once its agent is at step I7 or later and its start check passes the package items. The config hook hands the
-   agent over in place (2.8). The payload is still installed, and its `base/` still serves `vm.image`. After this
-   step an agent older than I7 cannot start with that configuration (`--vm-store: needs --vm-driver`,
-   `crates/js-agent/src/vm/mod.rs`), so a rollback of a host's agent past I7 first restores
-   `--vm-driver /usr/bin/js-vmm`, which needs the payload installed: step 4 is the point of no return.
-3. **The release stops publishing the payload**, in step I10 with the retirement of the fixed guest image:
-   - `artifacts.yml`'s `vm-payload` job is already the farm job of the VM files (1.7, step I5); the package's
-     build, `vm-payload` outputs, attestation and the `js-vm-payload` lines of `sums` go;
-   - `release.yml`'s `gh attestation verify` of `js-vm-payload_<version>_amd64.deb` in every apt job, its entries
-     in the suites `testing` and `stable`, and its words in the release notes go;
-   - `hostkeeper-desired.yml`'s job `set-desired-vm-payload` goes, with the `check` job's outputs `set-vm-payload`
-     and `vm-payload-targets` that only it reads, and the comment block that describes it. The repository variable
-     `JS_VM_PAYLOAD_SETS_DESIRED` is then read by nothing and is deleted;
-   - `artifacts.yml`'s `expected=` list and its `provenance-deb-vm-payload` step; `farm.yml`'s input
-     `vm_payload_version`, its upload of the payload, the pull request lane's `//packaging/js-vm-payload:release`
-     and its header; `crates/xtask/src/channels/apt/state.rs` (`VM_PAYLOAD`) and `src/release/desired.rs`
-     (`set-vm-payload`, `vm-payload-targets`);
-   - `docs/release.md`'s rows on the payload, `docs/farm.md`, `docs/design/jobscheduler-design.md`, the site's install
-     page and the test that quotes its rows (`site/content/install.html`, `site/test/claims.test.ts`),
-     `packaging/js-vm-payload/`, the `vm_payload`, `vm_payload_test` and `vm_payload_release` rules of
-     `images/vm-guest/defs.bzl`, `js-vm-image payload` and `payload-check`, and the tests of `crates/xtask` that name
-     the payload's jobs and files move with them.
-4. **The hosts drop the package.** An operator removes the service `js-vm-payload` from the host group `all-in-one`
-   on the coordinator, with its allow-list entry. Removing the package deletes only its own files (`/usr/bin/js-vmm`,
-   `base/`, `bin/` and its documents); `runs/`, `jail/`, `roots/` and `guest/` are not the package's and stay.
-   Whether hostkeeper removes the package of a service dropped from a group, or only stops updating it, is
-   **UNVERIFIED** (hostkeeper's repository was not read for this page); if it only stops, the package stays
-   installed and unread, and its removal is a held operator step.
+1. **Step I5's release adds** `/usr/lib/js-agent/vm/` (Firecracker, the jailer, the kernel, the initrd, the manifest)
+   beside today's `<store>/bin/` and `<store>/base/`, and removes nothing. Its agent still reads `<store>/bin/`.
+2. **Step I7's release** has the agent read Firecracker and the jailer from `/usr/lib/js-agent/vm/` (`--bin-dir`,
+   2.7) and the kernel and initrd for an image's root; it still reads `<store>/base/` for the fixed guest image.
+   The package is unchanged.
+3. **Step I10's release removes** `<store>/bin/` and `<store>/base/` from the package, root disk included. Its own
+   agent reads neither; the agent of I7 to I9 that runs until the hand-over reads `<store>/bin/` for nothing and
+   `<store>/base/` only for a fixed-image start, which no server sends once open question 2 is answered and every
+   host reports `vm-image-root`. A fixed-image start that still reaches an old agent in that moment fails
+   `vm-clone-failed`, naming the missing file, as any failed clone; whether the job service places it again or the
+   client resubmits is the existing rule for that failure, not changed here. dpkg deletes only the package's own files, so `runs/`, `jail/`, `roots/` and `guest/`
+   stay.
 
-Steps 1 and 2 can run on any host before step 3; step 4 needs step 2 on every host of the group first, which each
-host's configuration shows (no `--vm-driver`), and its hello's `vm-image-root`, which a host with a budget and no
-`--vm-driver` reports.
+The hosts' flags never change: `--vm-driver /usr/bin/js-vmm` and `--vm-store /var/lib/js-vm` name the same paths
+before and after. Nothing is left to remove from hostkeeper's desired state for VMs: there is no VM service.
 
 ## 3. Memory, CPU and security
 
@@ -887,12 +864,12 @@ The OCI image as the root (this revision). Each step names the test that fails f
 | **I2. `kbf-guest init`** | `crates/js-guest`: the init of 2.4 behind the `GuestSystem` seam, with the mounts made by system calls and the end by `reboot(2)`; `serve` unchanged | Against a recording `GuestSystem`: the guest's file systems, the disks and the overlay root are mounted in the order of 2.4 before the first dial; the job's mounts are made beneath `/run/root` when the `Run` arrives; the command's child moves `/run/root` onto `/` and enters it with `chroot`, never `pivot_root`, mounts a `/dev` with no block device and a fresh `cgroup2`, and runs with the `Run` request's argv, environment and `/work`; a failed unmount still ends in `reboot(2)`; a root mount that fails refuses the `Run` with `BadRequest` naming the step. |
 | **I3. The root disk builder** | `crates/js-vm-image`: the root file system build as a library, with OCI layers and whiteouts (2.7); `js-vmm root-disk` | Against tar fixtures, each disk read back with the helper's userspace ext4 reader: a whiteout removes the lower layer's file and not the same layer's; an opaque whiteout empties its directory of the lower layers only; an entry with `..` and a link that leads out are refused; a device node and a FIFO are skipped; setuid bits and owners above 65,535 are kept; a hard link across a layer's entries is one inode; `e2fsck -fn` finds nothing to fix. |
 | **I4. The driver seam and the helper** | `crates/js-vm-lease`: the optional `root` of `VmDriver::boot` and of the protocol's `Boot`; `crates/js-vmm`: `roots/`, the jail links, `initrd_path`, the kernel command line of 2.4, the outputs disk formatted on the host | A `Boot` request without `root` parses on the new helper, and a request with it parses on a reader of the previous release, which skips it (B8). Against the helper's process and disk seams: a boot with a root links `roots/<hex>/root.ext4` and the store's `guest/<sha256>/vmlinux` and `initrd` into the jail, and, with `--bin-dir`, runs the jailer and its `--exec-file` from that directory; without it, from `<store>/bin` as today and writes the `vm.json` of the golden; a boot without one is today's, byte for byte. |
-| **I5. The VM files in js-agent's package** | `//packaging/js-agent-vm:files` (js-vmm, Firecracker and the jailer, `vmlinux`, `initrd`, the manifest), built by artifacts.yml's farm job; the job `deb-amd64` and `cargo xtask release deb`'s option for its directory; per-architecture `Depends` (`e2fsprogs` on amd64) and file list; the tmpfiles line for `/var/lib/js-vm`; `packaging/js-agent/deb/README.md` | `crates/xtask`'s deb tests: the amd64 package lists exactly the five files under `/usr/lib/js-agent/vm/`, mode 0755 or 0644, owned by root, and a manifest naming each by SHA-256 and size; the arm64 package lists none; the amd64 control file depends on `e2fsprogs`. The release workflow's test: `deb-amd64` needs `build` and `vm-files`, `build`'s matrix makes no amd64 package, and `sums` needs `deb-amd64`. The target's own test: the manifest matches the files. |
+| **I5. The new VM files in js-agent's package** | `//packaging/js-agent-vm:files` (`js-vmm`, Firecracker and the jailer, `vmlinux`, `initrd`, the manifest), built by the farm job `vm-files`; the job `deb-amd64` and `cargo xtask release deb`'s option for its directory; the files under `/usr/lib/js-agent/vm/` beside today's (2.13, step 1); per-architecture `Depends` and file list; the tmpfiles line for `/var/lib/js-vm`; `packaging/js-agent/deb/README.md` | `crates/xtask`'s deb tests: the amd64 package lists the new files under `/usr/lib/js-agent/vm/`, owned by root, with a manifest naming each by SHA-256 and size, and still lists today's VM files; the arm64 package lists none; the amd64 control file depends on `e2fsprogs`. The release workflow's test: `deb-amd64` needs `build` and `vm-files`, `build`'s matrix makes no amd64 package, and `sums` needs `deb-amd64`. The target's own test: the manifest matches the files. |
 | **I6. One book with the let-go marks** | `crates/js-agent/src/crun/budget.rs`: the 90%/80% marks for the container images it books today (2.7), before any VM root joins it | On a container host with a budget: an admission that brings the book to 90% lets go least recently used unheld images until it is at most 80%; an admission below 90% lets go nothing; a pinned image is never let go; an image that does not fit after every unheld one is gone is `no-capacity` and removes what it brought. |
-| **I7. The agent** | `crates/js-agent`: the image's root in the preparing stage of a VM start, the registry check of a VM start at admission, the fetch into the VM store, the single-flight build as the fetch's user, the hand-over of the finished root to root, the hold, the roots in the one book, the start check's package items (the driver and Firecracker from `/usr/lib/js-agent/vm/` unless `--vm-driver` names another) and its guest and budget items (gating `vm-image-root` alone), the copy of the kernel and initrd into the store, the package's `js-vmm` started with `--bin-dir /usr/lib/js-agent/vm`, `vm-image-root` in the hello; `crates/js-agent-wire`: the start's optional `vm_image_root` | Against `FakeDriver` and a fake image source: a start naming an image outside `--image-allow` is refused `image-not-allowed` before any fetch; two starts of one image build once; the book lets go container images and VM roots in one order of use; a held root is never let go, and a root is never in the book unheld between its build and its run; a root that does not fit is `no-capacity` and leaves no staging behind; a build killed at the start deadline leaves no staging behind; the hold ends after `destroy` and not before; an agent without a budget, or whose `--vm-driver` names the payload's `/usr/bin/js-vmm`, reports no `vm-image-root` and still reports `vm.slots` and `vm.image`; an agent with no `--vm-driver` checks the package's files against its manifest and names the first that is missing or differs; the guest copy in the store is made once per package manifest, from a staging directory, and an older copy no run holds is removed. The wire's B8 tests: a start without `vm_image_root` parses as before, and one with it is skipped by a reader of the previous release. |
+| **I7. The agent** | `crates/js-agent`: the image's root in the preparing stage of a VM start, the registry check of a VM start at admission, the fetch into the VM store, the single-flight build as the fetch's user, the hand-over of the finished root to root, the hold, the roots in the one book, the start check's package items (Firecracker and the jailer from `/usr/lib/js-agent/vm/`) and its guest and budget items (gating `vm-image-root` alone), the copy of the kernel and initrd into the store, the package's `js-vmm` started with `--bin-dir /usr/lib/js-agent/vm`, `vm-image-root` in the hello; `crates/js-agent-wire`: the start's optional `vm_image_root` | Against `FakeDriver` and a fake image source: a start naming an image outside `--image-allow` is refused `image-not-allowed` before any fetch; two starts of one image build once; the book lets go container images and VM roots in one order of use; a held root is never let go, and a root is never in the book unheld between its build and its run; a root that does not fit is `no-capacity` and leaves no staging behind; a build killed at the start deadline leaves no staging behind; the hold ends after `destroy` and not before; an agent without a budget, or whose `--vm-driver` names another `js-vmm` than the package's, reports no `vm-image-root` and still reports `vm.slots` and `vm.image`; the start check names the first package file that is missing or differs from the manifest; the guest copy in the store is made once per package manifest, from a staging directory, and an older copy no run holds is removed. The wire's B8 tests: a start without `vm_image_root` parses as before, and one with it is skipped by a reader of the previous release. |
 | **I8. The job service** | `validate.rs`: `spec.image` on a VM job, exactly one of `spec.image` and `spec.vm.image`, the image's command and environment rules; `vm-image-root` in `js-caps`, `js-sched`, `js-registry` and the start gate; `job.proto` comments; `docs/http-gateway.md`; the CLI's goldens | A VM job with `spec.image` is accepted and asks for `vm-image-root=true`, not `vm.image`; one with both is refused naming `spec.vm.image`; one with neither naming `spec.image`; a start for it is unsendable to a host without `vm-image-root`; every VM job the previous release accepted is still accepted (B8). Interfaces land before the code that uses them (P7): no server sends such a start until hosts report `vm-image-root`. |
 | **I9. The black-box environment image** | `images/blackbox-env/`: the OCI image of 1.4 (Ubuntu 24.04, systemd, crun), built on the farm, pushed by digest by the release | The image's test: its manifest and config are the pinned ones, its layers hold systemd and crun and no kernel, `kbf-guest` or `js-vm-overlay-init`. The push is the release's, after open question 1. |
-| **I10. Retire the fixed guest image and the payload package** | The move of 2.13: the release stops building and publishing `js-vm-payload` (artifacts.yml, release.yml, `docs/release.md`), `hostkeeper-desired.yml` loses `set-desired-vm-payload` and the `check` outputs only it reads, `packaging/js-vm-payload/` and its rules go; with them `:rootfs`, `:blackbox`, `js-vm-overlay-init`, the guest's systemd unit, the agent's `vm.image` report, image check and reading of the store's `bin/`, and the helper's boot of `base/`; the server's `spec.vm.image` as open question 2 decides. The operator's part (2.13, step 4) follows on the hosts | Lands only after a release has shipped I1 to I9, the first suite (step 4) has passed on the new path, and every VM host's flags have dropped `--vm-driver` (2.13, step 2). Its tests: `crates/xtask`'s release and hostkeeper workflow tests with no payload job, file or attestation, and a negative case that a workflow which still names `js-vm-payload` fails them; an agent whose store has no `base/` reports `vm-image-root` and no `vm.image`, and refuses a start without `vm_image_root` `image-unavailable`, as it refuses an image it does not hold today. The helper's protocol keeps `Boot` without `root` parseable (B8); with no `base/` such a boot fails `vm-clone-failed` naming the missing file. |
+| **I10. Retire the fixed guest image** | The package drops `<store>/bin/` and `<store>/base/`, root disk included (2.13, step 3); `:rootfs`, `:blackbox`, `js-vm-overlay-init`, the guest's systemd unit, the agent's `vm.image` report, image check and reading of the store's `bin/`, the helper's boot of `base/` and the `<store>/bin` default of its `--bin-dir` (which then becomes required) go, and any `js-vm-payload` leftover of 1.7; the server's `spec.vm.image` as open question 2 decides | Lands only after a release has shipped I1 to I9 and the first suite (step 4) has passed on the new path. Its tests: `crates/xtask`'s deb test lists no file under `/var/lib/js-vm/` and no `rootfs.ext4`; an agent whose store has no `base/` reports `vm-image-root` and no `vm.image`, and refuses a start without `vm_image_root` `image-unavailable`, as it refuses an image it does not hold today. The helper's protocol keeps `Boot` without `root` parseable (B8); with no `base/` such a boot fails `vm-clone-failed` naming the missing file. |
 
 Then, as before, each with the test that fails first:
 
@@ -921,7 +898,7 @@ sessions (many commands per VM, a persistent disk, the SMT decision of 3.4, snap
   `no-capacity` when a new entry does not fit. The marks also change container hosts, and land as their own step
   (I6). A host serves `vm-image-root` only with a budget.
 - The new start check items (the package's guest, the budget) gate `vm-image-root` alone, so a new agent on today's
-  payload keeps serving the fixed guest image.
+  package keeps serving the fixed guest image.
 - The run's root is an overlay, mounted in the guest, of the shared read-only root and the run's own sparse disk.
 - The guest agent is the guest's first process, from an initrd the js-agent package installs; it makes its mounts with system
   calls, and the host formats every disk. The image needs no init, no systemd and no tools.
@@ -930,8 +907,9 @@ sessions (many commands per VM, a persistent disk, the SMT decision of 3.4, snap
   systemd in an image can be the command and a run's leftovers end with it.
 - setuid bits and owners above 65,535 are kept in a VM's root; device nodes and FIFOs are skipped.
 - Firecracker, the jailer, `js-vmm`, the guest kernel and the guest agent's initrd ship in js-agent's amd64 package,
-  under `/usr/lib/js-agent/vm/`, with their manifest; the store keeps only runtime state. The VM payload package and
-  its hostkeeper service are retired in step I10, after the hosts' flags stop naming its helper (2.13).
+  under `/usr/lib/js-agent/vm/` (and `js-vmm` at `/usr/bin/js-vmm`), with their manifest; there is no separate VM
+  package, and the store keeps only runtime state. Each release adds only what its agent reads and removes only what
+  the agent before it no longer reads (2.13), so the hosts' flags never change.
 - One fixed uid, `jsvm`, for every VM; isolation between VMMs rests on the jailer's namespaces and seccomp.
 - The token travels on a read-only seed disk, not on the kernel command line.
 - Outputs travel on a block device that the host reads in userspace and never mounts; `collect` waits until the guest
@@ -976,7 +954,6 @@ the agent fetches it from a registry its `--image-allow` admits.
 | systemd 255 runs as PID 1 of the command's namespaces in the guest, with the cgroup namespace of 2.4 | Step 5, hostkeeper's suite |
 | The extended builder makes, from an OCI image's layers, a disk whose files, owners and modes are the image's | Step I3's tests |
 | containerd applies a layer to a devmapper snapshot by mounting the snapshot on the host (2.11) | Not settled by a step: it is an upstream fact this page did not source, and the choice of 2.11 does not rest on it alone |
-| hostkeeper removes the package of a service dropped from a host group, rather than only ceasing to update it | Step I10, from hostkeeper's repository before the operator's step (2.13) |
 | The time to build a root on the first start of an image, and the disk a root takes beside the image's compressed size, are small beside a run and the budget | Step 4 measures them on the farm's release stage; nothing is measured on a live host before |
 
 ## 9. Addendum: the action tree as a read-only provider mount, the outputs to the put mount
