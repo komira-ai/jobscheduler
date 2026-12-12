@@ -1,19 +1,25 @@
 # VM leases on the Linux hosts
 
-Status: design. Steps 1, 2, 3a, 3b and 3c of section 5 (3b and 3c in section 9.7) are on `main`; every other part is **Designed**, and section 5 says
-which pull request builds each part. What this design reuses is **Built**: the `vm` lease kind, the agent's VM runtime, the
-driver seam `js-vm-lease`, the helper driver and the guest protocol `js-guest-wire`, all of them for macOS today
-([vm-backend.md](vm-backend.md) section 5.14). Section 9 is an addendum: how a VM job takes its action tree as a
-read-only provider mount and gives its outputs back to its put mount.
+Status: design. Steps 1, 2, 3a, 3b and 3c of section 5 (3b and 3c in section 9.7) are on `main`: they boot the one
+fixed guest image that the VM payload package installs. This revision changes what a VM boots. A VM job names an OCI
+image as a container job does, the agent turns that image into the VM's root disk, and the payload keeps only what no
+image can give. Steps I1 to I10 of section 5 build that; every part of them is **Designed**. What this design reuses is
+**Built**: the `vm` lease kind, the agent's VM runtime, the driver seam `js-vm-lease`, the Linux helper, the per-run
+disks, the guest protocol `js-guest-wire`, and the container jobs' image pull (`js-oci`, the agent's `--image-allow`).
+Section 9 is an addendum, built: how a VM job takes its action tree as a read-only provider mount and gives its
+outputs back to its put mount.
 
 A farm job is an ordinary user in a crun container. It has no root, no capability, no systemd and only loopback
 (`docs/release.md`, "The black-box test of the released agent"). The black-box suites of `js-agent` (jobs mode) and
-of hostkeeper need root, a full id range, a cgroup root of their own and a real systemd as PID 1. This design does
-not widen the container, and no job gets `/dev/kvm`. A client books a **VM**: the existing `vm` lease kind, today
-served on Macs only, is served on the Linux hosts too. The agent, which runs as root, starts one Firecracker microVM
-for the lease through Firecracker's jailer, as one fixed unprivileged user, inside the lease's own cgroup. The guest
-boots systemd, the guest agent runs the client's command as root in the guest, and the client gets back the exit
-status, stdout, stderr and the output files it named. The VM is destroyed when the run ends.
+of hostkeeper need root, a full id range, a cgroup root of their own and, for hostkeeper's, a real systemd. This
+design does not widen the container, and no job gets `/dev/kvm`. A client books a **VM**: the existing `vm` lease
+kind, served on Macs and now on the Linux hosts too. The client names an OCI image by digest, from a registry the
+host allows, exactly as for a container job. The agent, which runs as root, fetches the image, builds a read-only
+root disk from its layers once per image digest, and starts one Firecracker microVM through Firecracker's jailer, as
+one fixed unprivileged user, inside the lease's own cgroup. The guest boots the payload's kernel, and the guest agent
+starts as the guest's first process. It mounts the image's root under a per-run writable layer and runs the job's
+command in it as root. The client gets back the exit status, stdout, stderr and the output files it named. The VM is
+destroyed when the run ends.
 
 Relation to other pages:
 
@@ -21,130 +27,224 @@ Relation to other pages:
   This page keeps every rule of those sections (a fresh VM per run, never reused; booked in full from clone to
   destroy; the restart sweep; a taint when a VM cannot be destroyed; the guest is untrusted). It adds a second
   driver behind the same trait. The Mac driver does not change (section 2.9).
+- [job-rootfs.md](job-rootfs.md) is how a container job names its image and how the agent fetches it (its sections
+  2.2, 2.5, 4.1 and 8). A VM job names its image by the same field and the same rules, and the agent fetches it by the
+  same path (section 2.7). Only what the agent makes of the layers differs: a directory tree for crun, a disk for a VM.
 - [capabilities.md](capabilities.md) names the host facts a VM host reports (`vms`, `virt`, `base_images`). This
-  page says which keys the Linux agent reports and from what (section 1.4).
+  page says which keys the Linux agent reports and from what (section 1.5).
 - komira-ai/jobscheduler#1413 (`blackbox-runner-without-root.md`, on its branch) solves the same problem with a
   nested runtime in a container. It stays open as the fallback until the first suite passes in a VM (section 5,
   step 6).
-- [kbf-on-js-agent.md](kbf-on-js-agent.md) section 11 ("Firecracker (Linux, later)") lists the prerequisites of a
-  Firecracker run. This page is the design of those prerequisites for the agent's own VM lease.
+- [kbf-on-js-agent.md](kbf-on-js-agent.md) section 11 ("Firecracker (Linux, later)") asks for "the same digest-pinned
+  OCI image" in a Firecracker microVM, with "a rootfs converted from the OCI image". This page is the design of that
+  conversion for the agent's own VM lease.
 
 Basis of each claim: **Measured** (on the farm's Linux nodes), **Read** (code on
 `main`, file and line named), **Sourced** (an upstream document, URL named), **UNVERIFIED** (nobody has shown it
 yet; the step that settles it is named). Section 8 lists the UNVERIFIED claims together. Measured claims about
-booting VMs come from one probe run as root on one node (section 4); the others were read as an ordinary user.
+booting VMs come from one probe run as root on one node (section 4); the others were read as an ordinary user. This
+revision measured nothing on a live host.
 
 ## 1. End state
 
 ### 1.1 What a client books
 
-A client books a VM with the fields of a job it already sends, plus two additive fields, `JobSpec.runtime` and
-`JobSpec.vm` (`crates/js-proto/proto/jobscheduler/v1/job.proto`, `Runtime` and `VmSpec`). `Constraints.exec`
-stays `container` or `sandbox-exec`: it is the host's mode, not the job's runtime. The job service starts a job
-with `runtime = vm` as `kind: vm` (`crates/js-lease-server/src/job_start.rs`, `start_of`) and every other job in
-the agent's own runtime. The fields are the ones [vm-backend.md](vm-backend.md) ("`JobSpec`: additive fields")
-designs, with the guest image named by digest (`vm.image`) in place of a base image's name; this page builds them
-for both operating systems.
+A client books a VM with the fields of a container job, plus the two fields `JobSpec.runtime` and `JobSpec.vm`
+(`crates/js-proto/proto/jobscheduler/v1/job.proto`, `Runtime` and `VmSpec`). `Constraints.exec` stays `container` or
+`sandbox-exec`: it is the host's mode, not the job's runtime. The job service starts a job with `runtime = vm` as
+`kind: vm` (`crates/js-lease-server/src/job_start.rs`, `start_of`) and every other job in the agent's own runtime.
 
 | What the client sets | Field | Rule |
 |---|---|---|
-| The VM, not a container | `JobSpec.runtime = vm` (new, optional; `container` when absent) | An old server or agent never sees it set: the server sends `kind: vm` only to a host that reports `vm.slots` (`crates/js-agent-wire/src/kind.rs:15`). |
-| The guest image | `JobSpec.vm.image`: `<name>@sha256:<64 hex>` (new) | Matched by digest against the host's `vm.image` entries (`crates/js-caps/src/matching.rs:134-138`). A host without it is not chosen; an agent that lost it refuses `image-unavailable`. |
-| CPUs | `Needs.cpu_millis` (existing) | Rounded up to whole CPUs, the guest's vCPU count (`crates/js-agent/src/vm/runtime.rs:108`). |
+| The VM, not a container | `JobSpec.runtime = vm` (optional; `container` when absent) | The server sends `kind: vm` only to a host that reports `vm.slots` (`crates/js-agent-wire/src/kind.rs:15`). |
+| The image | `JobSpec.image` (field 2, the container job's field): `NAME[:TAG]@sha256:<64 hex>` | The same grammar and the same submit check as for a container job (`ImageDigestRef`, `crates/js-lease-server/src/job_api/validate.rs`, `field: spec.image`): a digest is required, a tag alone is refused. The agent holds it to its `--image-allow` entries, as a container job's image, and refuses one outside them `image-not-allowed` ([job-rootfs.md](job-rootfs.md) section 8). For a VM start it does so at admission, before any fetch, with the check a container job's image layer gets (`check_layer`, `crates/js-agent/src/crun/rootfs.rs`); a container job's own image is refused at its pull. The server places the job only on a host that reports `vm-image-root=true` (1.5). |
+| The command and environment | `command`, `args`, `env` (existing) | As for a container job: the image's `ENTRYPOINT`, `CMD` and `ENV` apply, and the job's arguments follow the entrypoint and replace `CMD` (`crates/js-agent/src/image/mod.rs`, `ImageConfig::apply`). The image's `WORKDIR` and `USER` are not used: the command runs as root in `/work` (2.4). |
+| CPUs | `Needs.cpu_millis` (existing) | Rounded up to whole CPUs, the guest's vCPU count (`crates/js-agent/src/vm/runtime.rs`, `size_of`). |
 | Memory | `Needs.memory_bytes` (existing) | The whole booking: guest RAM plus the VMM's overhead (section 3.1). |
 | Lifetime | `JobSpec.wall_limit_seconds` (existing) | The run is stopped at it, counted on the agent's clock (`crates/js-agent-wire/src/per_job.rs`, `wall_ms`). |
-| Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (new) | Copied out of the guest after it stops into the job's put mount (sections 2.5 and 9). The job service records and echoes them; no output is copied yet. |
-| Inputs | the job's existing `mounts`: the action tree as a read-only provider mount, and one read-write put mount (section 9) | The read-only mounts go to the guest on a read-only disk (sections 2.5 and 9). The job service takes them with the rules of section 9.2 and sends them only to a host that reports `vm-mounts` (step 3c); until step 3b no agent reports it. The agent refuses run files. |
+| Output files | `JobSpec.vm.outputs`: guest paths, at most 64 (existing) | Copied out of the guest after it stops into the job's put mount (sections 2.5 and 9). |
+| Inputs | the job's existing `mounts`: the action tree as a read-only provider mount, and one read-write put mount (section 9) | As built in steps 3b and 3c (section 9). |
 
-The command and its arguments are the job's existing `command` and `args`, run in the guest as root. A VM has no
-network device, no GPU and no run body, as on the Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`,
-`admit_vm`).
+What a VM job still may not name: `spec.layers` (the image is the whole root; layers on a VM are later work), run
+files, a GPU, an accelerator, the whole host, `isolation = host` (section 9.1). A VM has no network device, as on the
+Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`, `admit_vm`).
+
+**`spec.vm.image` goes away.** Today a VM job must name the one guest image a host's payload installed, in
+`VmSpec.image` (field 1, `<name>@sha256:<hex>`, the SHA-256 of that image's own manifest, not an OCI digest). In the
+end state a VM job names `spec.image` instead. The field stays in `job.proto` with its number (B8: never renumbered
+or reused) and is marked deprecated. The server takes exactly one of the two on a VM job: both refused naming
+`spec.vm.image`, neither refused naming `spec.image`. A job that names `spec.vm.image` is placed only where a host
+still reports that guest image, as today, until step I10 (section 5) removes the fixed guest image from the payload.
+What the server does with such a job after I10 is open question 2 (section 7).
 
 ### 1.2 What the client gets back
 
-The result is the result every job already gets (`JobResult`, `job.proto:601`), with no new field:
+The result is the result every job already gets (`JobResult`, `job.proto`), with no new field:
 
 - **Exit status.** The guest command's exit code. A signal is `128 + signal`, a kill at the agent's stop is 137, the
-  wall limit is 124 (`crates/js-agent/src/vm/runtime.rs:97`). Outcomes are those of
+  wall limit is 124 (`crates/js-agent/src/vm/runtime.rs`). Outcomes are those of
   [vm-backend.md](vm-backend.md) ("Lifecycle of one VM run"): `succeeded`, `failed`, `killed`, `timed_out`,
-  `out_of_memory` (the guest's own), and `failed_to_start` with `vm-unavailable`, `image-unavailable`,
-  `vm-clone-failed`, `vm-boot-timeout` or `vm-guest-protocol`.
+  `out_of_memory` (the guest's own), and `failed_to_start` with `vm-unavailable`, `vm-clone-failed`,
+  `vm-boot-timeout` or `vm-guest-protocol`.
+- **Image failures**, as for a container job ([job-rootfs.md](job-rootfs.md) section 8, row "An image or image layer
+  outside `--image-allow`" and LR15): `image-not-allowed` at admission, and a failed pull as a container job's failed
+  pull. A root disk that cannot be built from the image (2.7) is `failed_to_start`, `vm-clone-failed`, naming the
+  image and the layer, the entry or the tool that failed. A root disk that does not fit the host's image budget even
+  after the budget let go of every root no run holds is `no-capacity`, as a container image that does not fit.
 - **stdout and stderr.** The last 8 KiB of each, as for every job (`MAX_LOG_STREAM_LEN`,
-  `crates/js-agent-wire/src/limits.rs:167`). Live logs of a VM are not built on the Mac either
-  (komira-ai/jobscheduler#1186) and stay later work.
-- **Output files.** The declared outputs, copied into the job's read-write mount, where a container job would have
-  written them ([vm-backend.md](vm-backend.md) lifecycle step 7, komira-ai/jobscheduler#1187). Whether kbf reads them
-  from there for a farm action as it does for a container action is **UNVERIFIED**; step 3 of section 5 settles it.
-  Section 9 says how the outputs reach the put mount.
+  `crates/js-agent-wire/src/limits.rs`). Live logs of a VM stay later work (komira-ai/jobscheduler#1186).
+- **Output files.** The declared outputs, copied into the job's read-write mount (section 9).
 
-### 1.3 What a black-box Buck2 target writes
+### 1.3 What the image must and must not contain
 
-buildrules' `blackbox_test` has no VM attribute today (`rules/blackbox/defs.bzl:169` in buildrules), and kbf refuses
-`kbf-lease=vm` (`LEASE_KINDS = ["action", "whole_machine"]`, `crates/kbf-front/src/execution.rs:109-112` in kbf).
-The end state adds one attribute:
+The image is the job's whole root file system, as a container job's image is its container's root. The guest
+brings the kernel and the first process; the image brings everything the command needs.
+
+| The image | Rule |
+|---|---|
+| Platform | One `linux/amd64` image manifest: `spec.image` pins that manifest's digest, not an index's, and a digest that names an index fails as it does for a container job (`crates/js-agent/src/image/mod.rs`, "one image and not an index, for this machine's platform"). |
+| A kernel, an initrd, modules | Not needed and not used. The guest boots the payload's kernel, which has every option a job needs built in and loads no modules (2.10). A `/boot` or `/lib/modules` in the image is ordinary files. |
+| An init, systemd | Not needed. The guest agent is the guest's first process (2.4). The command runs as the first process of a PID namespace of its own, so an image that ships systemd may run it as the command, and gets it as PID 1 there (2.4). |
+| A shell, `mount`, `mkfs`, util-linux | Not needed. The guest agent makes its mounts with system calls, and the host formats every disk. |
+| The command | Must be in the image, with its libraries: argv[0] is found on the `PATH` of the job's environment, as for a container job. |
+| `/work`, `/proc`, `/sys`, `/dev`, `/sys/fs/cgroup`, `/tmp` | Made by the guest agent in the run's root if the image lacks them (2.4); the image need not have them. |
+| Device nodes, FIFOs | Skipped when the disk is built, as the container unpack skips them (`crates/js-contain/src/unpack.rs`); the guest agent mounts a `devtmpfs` at `/dev`. |
+| setuid and setgid bits | Kept. The container unpack drops them because its files are on the host; a VM's root is a disk only the guest kernel reads, and the command already runs as root in a guest that is destroyed after one run. |
+| Owners | Kept as the layer's headers give them, any id: the disk is built from the headers, not from files on the host (2.7). |
+| Size | The root disk is about the image's unpacked size. It must fit the host's image budget (2.7); one that does not is `no-capacity`. |
+| Network | None at run time. An image that needs a network to start its command fails as the command fails. |
+
+### 1.4 What a black-box Buck2 target writes, and how today's users move
+
+The fixed guest image is `//images/vm-guest:blackbox` (`images/vm-guest/BUCK`, Read): a Buck2 directory of
+`vmlinux`, `rootfs.ext4` and `manifest.json`, named `blackbox@sha256:<digest of manifest.json>`. Its users today:
+
+- **The VM payload package** installs it in `<store>/base/` (`packaging/js-vm-payload/BUCK`, attribute `image`).
+- **The planned black-box rule.** buildrules' `blackbox_test` was to gain `vm_image = "//images/vm-guest:blackbox"` and
+  turn it into the platform properties `kbf-lease=vm` and `vm.image=<name>@sha256:<hex>`, and kbf was to accept
+  `kbf-lease=vm` and send `runtime = vm` with `vm.image` (step 3d). Neither is built: no target of this repository
+  names `vm_image` or `kbf-lease=vm` (Read: grep of every `BUCK` and `.bzl` file), and buildrules' rule
+  (`rules/blackbox/defs.bzl:169` in buildrules) and kbf (`LEASE_KINDS = ["action", "whole_machine"]`,
+  `crates/kbf-front/src/execution.rs:109-112` in kbf) have no VM part. So no shipped client sends `vm.image`.
+
+In the end state:
 
 ```python
 blackbox_test(
     name = "agent_jobs_mode",
-    vm_image = "//images/vm-guest:blackbox",   # the guest image target (section 2.7)
+    vm = True,                                     # book a VM, not a container
+    image = "//images/blackbox-env:image",         # an OCI image target, pushed by digest (step I9)
     cpus = 4,
     memory_gib = 8,
     driver = ":agent_jobs_mode_driver",
 )
 ```
 
-The rule turns `vm_image` into the platform properties `kbf-lease=vm` and `vm.image=<name>@sha256:<hex>` (the
-digest of the image target's manifest), and `cpus` and `memory_gib` into `kbf-book-cpus` and `kbf-book-mem-gib`,
-the reserved keys a request uses to book capacity (`crates/js-caps/src/matching.rs:35-143`). kbf accepts
-`kbf-lease=vm` and sends a job with `runtime = vm`. The test's own code (the suite binary, the packages under test)
-reaches the guest as the action's inputs, not in the image: the image is the environment (kernel, systemd, crun),
-which changes rarely, and the inputs are the code of the commit under test.
+- The rule turns `vm = True` into `kbf-lease=vm`, and names its image with the platform property kbf already reads
+  for a container action's image (that property is kbf's, and kbf's repository was not read for this page). It never
+  sends `vm.image`, and the planned `vm_image` attribute is not added: it was never built. `cpus`
+  and `memory_gib` become `kbf-book-cpus` and `kbf-book-mem-gib`, the reserved keys a request uses to book capacity
+  (`RESERVED_KEYS`, `crates/js-caps/src/matching.rs`).
+- kbf accepts `kbf-lease=vm` and sends a job with `runtime = vm` and `spec.image` set from the action's image, the
+  field it sends for a container action.
+- `//images/vm-guest:blackbox` is replaced by an OCI image target, the black-box environment (step I9): the same
+  pinned Ubuntu 24.04 base, systemd and crun the guest image holds today, built as an OCI image instead of an ext4
+  file, and with no kernel, no `kbf-guest` and no `js-vm-overlay-init`. The release pushes it by digest to a
+  registry the farm's hosts allow (open question 1), before its `blackbox` stage runs; a pull request never pushes
+  (B9).
+- The test's own code (the suite binary, the packages under test) still reaches the guest as the action's inputs, not
+  in the image (section 9): the image is the environment, which changes rarely, and the inputs are the code of the
+  commit under test.
 
-### 1.4 Which hosts offer VMs
+### 1.5 Which hosts offer VMs
 
 A Linux agent offers VMs only when its operator turns the backend on (the flags `--vm-store` and `--vm-driver`, the
-absolute path of `js-vmm`; both off by default, step 2)
-and its start check passes. The check runs once at agent start, reads only, and checks that:
+absolute path of `js-vmm`; both off by default) and its start check passes. The check runs once at agent start,
+reads only, and checks that:
 
 - `/dev/kvm` opens and answers `KVM_GET_API_VERSION` with 12;
 - cgroup v2 is mounted and the agent's lease parent delegates `memory`, `cpu` and `pids`;
 - the driver `--vm-driver` names is a file;
-- the store's guest image is there: `base/manifest.json` names an image, and `base/vmlinux` and `base/rootfs.ext4`
-  exist (their digests are checked at install, not at every start);
 - the Firecracker and jailer binaries named in the store's manifest exist and match their SHA-256;
 - the fixed VM user exists (section 2.2);
-- the cgroup root holds no cgroup named `firecracker`, the one the jailer would move Firecracker into (2.3).
+- the cgroup root holds no cgroup named `firecracker`, the one the jailer would move Firecracker into (2.3);
+- **changed:** today's check that `<store>/base/` holds the fixed guest image no longer fails the backend. It decides
+  only whether the hello reports `vm.image` (below), so a store without `base/` (after step I10) still serves VMs.
 
-When it passes, the hello reports the keys that exist for the Mac today (`crates/js-agent/src/vm/mod.rs:131-140`)
-plus the image list: `vm.slots` (section 1.5), `vm.max_cpus`, `vm.max_mem_gib`, and one `vm.image` entry per guest
-image in the store, in the `<name>@sha256:<hex>` form `js-caps` matches. When it fails, the agent reports no `vm.*`
-key and logs which check failed; it serves containers as before. The placer reports the driver `vm` for a host with
-`vm.slots` at least 1, and fills the host's `vms` from `vm.slots` (`crates/js-sched-placer/src/map.rs`, `host`).
+Two new items gate only the image root, never the backend:
 
-### 1.5 How many VMs a host runs
+- the store's guest is there: `<store>/guest/manifest.json` names `vmlinux` and `initrd` by SHA-256, and both files
+  exist (their digests are checked at install, not at every start). The payload ships `guest/` and the `js-vmm` that
+  knows `boot`'s `root` together (1.7), so a store with `guest/` has a helper that boots an image's root;
+- the agent has an image budget (`--image-budget-gib`, 2.7), since VM roots are bounded only by it.
+
+When the check passes, the hello reports what it reports today (`report` in `crates/js-agent/src/vm/mod.rs`, and
+`crates/js-agent/src/platform/linux/vm.rs`): `vm.slots` (section 1.6), `vm.max_cpus`, `vm.max_mem_gib`, `vm-mounts`
+and, while `<store>/base/` holds the fixed guest image, `vm.image`. When the two new items pass too, it also reports
+**`vm-image-root=true`** (new, a detected key the operator cannot set, as `layered-rootfs`). A failure of either new
+item withholds `vm-image-root` alone and is logged, so a new agent on today's payload, or without a budget, serves the
+fixed guest image as today. When a check of the first list fails, the agent reports no `vm.*` key and no
+`vm-image-root` and logs which check failed; it serves containers as before. The placer reports the driver `vm` for a host with `vm.slots`
+at least 1, and fills the host's `vms` from `vm.slots` (`crates/js-sched-placer/src/map.rs`, `host`).
+
+As for a container job, no host advertises which images it holds or which registries it allows
+([job-rootfs.md](job-rootfs.md) section 2.6): the image's place in the host's cache is not a placement input, and an
+image outside a host's `--image-allow` is refused there `image-not-allowed`.
+
+### 1.6 How many VMs a host runs
 
 On the Mac the count is fixed at two (`VM_SLOTS`, `crates/js-agent/src/vm/mod.rs:37`), what macOS lets one host
 run. A Linux host has no such limit; its limit is what it can book. On Linux `vm.slots` is the host's schedulable
-whole CPUs (each VM books at least one whole CPU, `runtime.rs:108`), so the `vms` dimension never binds before CPU
+whole CPUs (each VM books at least one whole CPU, `size_of`), so the `vms` dimension never binds before CPU
 and memory do. The scheduler already books a VM in full (`crates/js-sched/src/admission.rs:362,386`) and places it
 only where its full request fits (`crates/js-sched/src/scheduler/worker.rs:196-203`), so the number of VMs on a host
 follows from the booked capacity. The agent's own gate (`VmSlots`) takes the same count from the platform instead of
 the constant, and its own accounting still refuses a start that does not fit with `no-capacity`.
 
+### 1.7 What the VM payload package holds
+
+The VM payload package, `js-vm-payload_<version>_amd64.deb` (`packaging/js-vm-payload/README.md`, the Buck2 target
+`//packaging/js-vm-payload:deb`), holds only what no OCI image can give:
+
+| Path | What |
+|---|---|
+| `/usr/bin/js-vmm` | The driver: the helper the agent starts once per VM, and the root disk builder (2.7). |
+| `/var/lib/js-vm/bin/firecracker`, `jailer`, `manifest.json` | Firecracker v1.18.0 and its jailer, named by SHA-256 in the manifest. |
+| `/var/lib/js-vm/guest/vmlinux` | The guest kernel (2.10). |
+| `/var/lib/js-vm/guest/initrd` | The guest agent: an uncompressed `newc` cpio archive holding `kbf-guest` as `/init`, and nothing else (2.10). |
+| `/var/lib/js-vm/guest/manifest.json` | The two guest files by SHA-256 and size. |
+| `/usr/share/js-vm-payload/SHA256SUMS`, the licences | As today; `postinst` checks every store file's SHA-256 at install, as today. |
+
+`<store>/base/` (the fixed guest image's `vmlinux`, `rootfs.ext4` and `manifest.json`) stays in the package beside
+`guest/` until step I10, so the hosts that serve `vm.image` keep serving it while the new path ships. The package still
+depends on `e2fsprogs`: the helper makes the per-run disks with `mkfs.ext4`, and the root disk builder uses
+`mkfs.ext4`, `debugfs`, `resize2fs` and `e2fsck`, all four from that package.
+Publishing the package is unchanged: the release builds it on the farm, attests it and lists it in the apt suites,
+and hostkeeper's service `js-vm-payload` sets it only once the repository variable `JS_VM_PAYLOAD_SETS_DESIRED` is
+`true` (`docs/release.md`, "Deploying through hostkeeper").
+
 ## 2. How it works
 
 ### 2.1 One run, end to end
 
-1. The scheduler places a `vm` lease on a host that reports `vm.slots` and the image's digest.
-2. The job service sends a start with `kind: vm` and the image (step 3 of section 5).
-3. The agent admits it (`admit_vm`), takes a slot, creates the lease's cgroup with the Vm policy (section 2.3), and
-   hands the run to its VM runtime thread (`crates/js-agent/src/vm/runtime.rs`).
-4. The runtime calls the driver: `clone_base`, `boot`, `wait_ready`, `run_command`, `collect`, then always `stop`
-   and `destroy` (`crates/js-vm-lease/src/lib.rs`).
-5. The result goes to the server; the slot is freed after destroy and the post-run checks.
+1. The scheduler places a `vm` lease on a host that reports `vm.slots` and `vm-image-root`.
+2. The job service sends a start with `kind: vm`, the image in the start's `image` field, and the new optional field
+   `vm_image_root = true` (2.7). A start without the field is a fixed-guest-image start, as today.
+3. The agent admits it (`admit_vm`): it checks the image against `--image-allow` (`image-not-allowed`, no I/O, new
+   for a VM start), takes a slot, and moves the start to `Stage::Preparing`.
+4. **Preparing.** A VM start with mounts already waits there for its providers and host paths
+   (`crates/js-agent/src/lifecycle/machine/prepare.rs`, section 9); today a VM start asks no image there. New: the
+   agent's VM runtime makes sure the image's root disk is in the store, building it if it is not (2.7), and holds it
+   for the run, so every VM start that names `spec.image` waits in this stage, with or without mounts.
+5. The agent creates the lease's cgroup with the Vm policy (2.3) and hands the run to its VM runtime thread
+   (`crates/js-agent/src/vm/runtime.rs`).
+6. The runtime calls the driver: `clone_base`, `boot` (now naming the root disk), `wait_ready`, `run_command`,
+   `collect`, then always `stop` and `destroy` (`crates/js-vm-lease/src/lib.rs`).
+7. The result goes to the server; the slot and the root's hold are freed after destroy and the post-run checks.
 
-Nothing in steps 1 to 5 is new on the agent's side but the driver. The new parts are the Linux driver (2.2), the
-cgroup policy (2.3), the guest channel on Linux (2.4), the disks (2.5, 2.6) and the image (2.7).
+What is new: the image's root in the preparing stage of a VM start, the root disk cache (2.7), the root disk named on `boot` (2.2),
+and the guest agent as the guest's first process (2.4). The driver, the cgroup policy, the disks and the stop paths
+are on `main` (steps 2 and 3b).
 
 ### 2.2 The Linux driver: a helper that starts Firecracker through the jailer
 
@@ -152,17 +252,16 @@ The agent reaches every driver through the `VmDriver` trait of `js-vm-lease` (ni
 `wait_ready`, `run_command`, `kill`, `collect`, `stop`, `destroy`, `leftovers`). On the Mac the agent uses
 `HelperDriver`: it starts one `js-vmm lease --store <dir>` helper per VM and drives it over the JSON-lines protocol
 of `js_vm_lease::protocol` (`crates/js-agent/src/vm/helper.rs`). Linux uses the same `HelperDriver` and the same
-protocol. Only the helper's body is new:
+protocol. Only the helper's body differs (Built in step 2):
 
-- `js-vmm lease` on Linux today is a stub that exits with "VM leases run on macOS only"
-  (`crates/js-vmm/src/app.rs:241-252`). On Linux it gets its own `VmDriver` implementation
-  (`crates/js-vmm/src/lease_linux.rs`). The Mac's `SystemDriver<S>` and its `System` seam
+- `js-vmm lease` on Linux is its own `VmDriver` implementation (`crates/js-vmm/src/lease_linux.rs`); only a platform
+  that is neither macOS nor Linux gets the stub that exits with "VM leases run on macOS only"
+  (`crates/js-vmm/src/app.rs`). The Mac's `SystemDriver<S>` and its `System` seam
   (`crates/js-vmm/src/lease_system.rs`, `crates/js-vmm/src/system.rs`) are built on `clonefile`, a machine
   identifier and virtiofs shares. The Linux driver keeps the same store layout (`<store>/base/`,
   `<store>/runs/<name>/`), reuses `DriverTiming`, and has its own seam for the processes (jailer, Firecracker) and
   the disk tools.
-- `system_driver` in the agent (`crates/js-agent/src/vm/mod.rs:174`, macOS only, and an error elsewhere at line
-  185) returns the `HelperDriver` on Linux too.
+- `system_driver` in the agent (`crates/js-agent/src/vm/mod.rs`) returns the `HelperDriver` on macOS and Linux.
 - The helper runs as root, as the agent does on Linux (`packaging/js-agent/js-agent.service`). It does not run
   Firecracker itself: it runs Firecracker's jailer, which needs root to build the jail and then drops it.
 
@@ -184,10 +283,11 @@ The jailer clears its environment, copies the Firecracker binary into `<store>/j
 `/dev/kvm` node in that jail, enters a new mount namespace with `pivot_root` into the jail, chowns the jail to the
 given uid and gid, drops to them, and execs Firecracker (jailer.md, "Jailer Operation"). `--new-pid-ns` puts
 Firecracker in a PID namespace of its own; the probe ran without it, so it is **UNVERIFIED** on our hosts (section
-8). `vm.json` names the kernel, the root disk, the per-run disks (2.5), the machine (`vcpu_count`, `mem_size_mib`)
+8). `vm.json` names the kernel, the initrd when the root is an image's (2.4), the root disk, the per-run disks (2.5), the machine (`vcpu_count`, `mem_size_mib`)
 and the vsock device, and no network device and no balloon device. With `--no-api` there is no API socket: the VM
 is fixed from its start. The kernel command line is the probe's: `console=ttyS0 reboot=k panic=1 pci=off quiet
-loglevel=1`. `reboot=k` makes Firecracker exit when the guest reboots or powers off, which is how a run ends (2.8).
+loglevel=1`; for a fixed guest image it adds the root and the overlay init, and for an image's root it adds the
+arguments of `kbf-guest init` (2.4). `reboot=k` makes Firecracker exit when the guest reboots or powers off, which is how a run ends (2.8).
 The seed token is not on the command line (2.4). The helper waits for the guest agent (2.4) within the ready
 timeout (`DriverTiming`, 300 s, `crates/js-vmm/src/lease_system.rs`, shared with the Mac driver).
 
@@ -207,9 +307,9 @@ chroot, namespaces and uid drop itself.
 
 ### 2.3 The Vm cgroup policy
 
-`js-contain` creates a lease's cgroup with one of two policies today (`crates/js-contain/src/cgroup.rs:83-88`):
-`BuildHost` (a `memory.max` of 1.5 times the booking plus 512 MiB) and `TrackedMemory` (no memory limit, the agent's
-policy for a job, B14). A VM lease gets a third policy, `Vm`:
+`js-contain` creates a lease's cgroup with one of its policies (`crates/js-contain/src/cgroup.rs`): `BuildHost` (a
+`memory.max` of 1.5 times the booking plus 512 MiB), `TrackedMemory` (no memory limit, the agent's policy for a job,
+B14) and, for a VM lease, `Vm` (Built in step 2):
 
 - **Memory: no limit.** As `TrackedMemory`: no `memory.max`, no `memory.high`, no `swap.max` (B14). A VM cannot
   grow past its booking by construction (section 3.1), so no kernel limit is needed.
@@ -220,7 +320,7 @@ policy for a job, B14). A VM lease gets a third policy, `Vm`:
 - **The VMM inside the lease, by start.** A lease cgroup is not a leaf: `create_with` writes `+cpu +memory +pids` to
   its own `cgroup.subtree_control` (`cgroup.rs:304`), and under cgroup v2 such a cgroup holds no processes. So the
   Vm policy also makes one child, `<lease>/vmm`, and the processes live there. The child's path travels on the
-  `boot` call: `VmDriver::boot` gains an optional cgroup path, and the protocol's `Boot` request an optional `cgroup`
+  `boot` call: `VmDriver::boot` takes an optional cgroup path, and the protocol's `Boot` request an optional `cgroup`
   field (additive; the Mac helper ignores it). On `Boot` the helper, which runs as root, first moves itself into the
   child (it writes `0` to its `cgroup.procs`), then starts the jailer, so the jailer and Firecracker start inside
   it. A helper that never boots a VM, such as the one the rescue starts for `leftovers`, `stop` and `destroy`
@@ -231,104 +331,206 @@ policy for a job, B14). A VM lease gets a third policy, `Vm`:
   which moved itself into a lease's child cgroup gets the same is **UNVERIFIED** (section 8). So after the start the
   helper checks that `/proc/<firecracker pid>/cgroup` names the child. A mismatch is `vm-clone-failed`, and the VM
   is destroyed. The store's manifest pins the jailer, and the agent's start check refuses a host whose cgroup root
-  has a `firecracker` cgroup (1.4). The lease's own files (`memory.current`, `cpu.stat`, `cgroup.kill`) cover the
+  has a `firecracker` cgroup (1.5). The lease's own files (`memory.current`, `cpu.stat`, `cgroup.kill`) cover the
   child, so everything below reads and acts on the lease cgroup.
-- **Usage.** A VM run reports no cgroup and no usage today: the VM runtime keeps the `Runtime` trait's defaults, and
-  the split runtime routes a VM run's `cgroup` and `usage` to it (`crates/js-agent/src/vm/split.rs:141,267`).
-  On Linux it returns the lease cgroup, so a VM's CPU and memory use are reported as a container's are.
+- **Usage.** On Linux the VM runtime returns the lease cgroup and its usage, and the split runtime routes a VM run's
+  `cgroup` and `usage` to it (`crates/js-agent/src/vm/split.rs`), so a VM's CPU and memory use are reported as a
+  container's are.
 
-The actions cgroup path is plumbed into crun alone (`crates/js-agent/src/crun/settings.rs:22`); step 2 plumbs the
-same settings into the VM runtime, so the lease cgroup sits where every lease's does, under the agent's slice.
+The VM runtime makes its leases in the same actions cgroup as crun (`crates/js-agent/src/vm/lease.rs`), so the lease
+cgroup sits where every lease's does, under the agent's slice.
 
-### 2.4 The guest channel: vsock to `js-guest-wire`
 
-The guest agent is `kbf-guest` (`crates/js-guest`), and the protocol is `js-guest-wire` version 1 (`Hello` with a
-32-byte token, `Run`, `Kill`; `Ready`, `Refused`, `Started`, `Exited`). On the Mac the guest dials the host's vsock
-port 5002 and the helper bridges that connection to `runs/<name>/exec.sock` (`EXEC_PORT`, `lease_system.rs`). Linux
-keeps the protocol and the port. Four parts of the guest agent change (section 9.4 adds the job's mounts and the working directory `/work`):
+### 2.4 The guest agent as the guest's first process
 
-- **The Linux vsock dial.** Firecracker hands a connection the guest makes to host port `P` to the Unix socket
-  `<uds_path>_P` on the host (https://github.com/firecracker-microvm/firecracker/blob/main/docs/vsock.md,
-  "guest-initiated connections"). The helper listens on `<jail>/v.sock_5002` and bridges it as the Mac helper
-  bridges its socket. In the guest, `crates/js-guest/src/vsock.rs` builds the macOS `sockaddr_vm` (with `sa_len`
-  first), which is wrong on Linux; step 2 adds the Linux layout (`svm_family` first, CID 2 for the host). The guest
-  server listens on a Unix socket only today (`crates/js-guest/src/server.rs:35-37`, vsock "planned").
-- **A run path that may be root.** `kbf-guest` refuses to run as root on every system
-  (`crates/js-guest/src/session.rs:34`, `refuse_root`). In a Linux VM the command must run as root (the suites need
-  it). The refusal stays the default; a flag `--root-guest`, which only the Linux guest image's systemd unit passes,
-  lifts it. The guest is ours and disposable, so root in it is root in a VM that is destroyed after one run.
-- **The token without virtio-fs.** On the Mac the helper writes the token into the inputs share
-  (`inputs/kbf-guest.token`), and Firecracker has no shared directory. The helper writes it to a 4 KiB read-only
-  *seed disk* instead (a second virtio block device, raw, holding the token as 64 hex characters). The guest agent
-  reads it at start from the block device, readable by root only. The token is not put on the kernel command line,
-  which any guest process reads in `/proc/cmdline`.
+Today the guest is a systemd system. The kernel starts `js-vm-overlay-init` (`init=` on the kernel command line,
+`crates/js-vmm/src/lease_linux_disks.rs:34`), which mounts the overlay root and execs systemd
+(`crates/js-vm-image/src/overlay.rs`), and systemd starts `kbf-guest serve` as a unit
+(`images/vm-guest/files/kbf-guest.service`). `kbf-guest` makes its mounts with the image's `mount`, formats the
+outputs disk with the image's `mkfs.ext4`, and ends the run with `systemctl reboot`
+(`crates/js-guest/src/guest_system.rs`, Read). None of that can be asked of an arbitrary image. In the end state the
+guest agent is the first process of the guest, from the payload's initrd, and needs nothing from the image:
 
-- **The reboot that ends a run.** When the command has ended, its `stdout`, `stderr` and declared outputs are on
-  `/outputs` and the `Exited` frame is sent, `kbf-guest` unmounts `/outputs` and runs `systemctl reboot`, as the
-  probe's guest did (section 4). With `reboot=k` Firecracker then exits (2.8).
+1. **Boot.** Firecracker loads the payload's `vmlinux` and `initrd` (`boot-source.initrd_path` in `vm.json`). The
+   kernel unpacks the initrd into its initial memory file system and runs `/init`, which is `kbf-guest`. The kernel
+   command line is today's without `root=` and `init=`: `console=ttyS0 reboot=k panic=1 pci=off quiet loglevel=1`,
+   then `--` and the arguments of `kbf-guest init` (below), which the kernel passes to `/init`.
+2. **The guest's own file systems.** `kbf-guest init` mounts `proc`, `sysfs`, `devtmpfs` and `cgroup2` in the
+   initrd's root with `mount(2)`, as PID 1 does. It reads the token from the seed disk (as today: 64 hex characters,
+   root only, never on the kernel command line).
+3. **The disks.** The drives are in the order the helper writes them in `vm.json` today
+   (`crates/js-vmm/src/lease_linux_disks.rs`, `vm_config`): the root (`/dev/vda`), the run's writable disk
+   (`/dev/vdb`), the seed, the inputs disk, the outputs disk, then one `inputs-<index>` per read-only mount, each also
+   under its drive id in `/dev/disk/by-id/virtio-<id>`. `kbf-guest init` mounts the inputs disk at `/inputs`
+   read-only and the outputs disk at `/outputs` read-write. The host formatted the outputs disk (2.5), so the guest
+   runs no `mkfs`. It reads `/inputs/mounts.json` (section 9.4).
+4. **The run's root.** It mounts the root disk (`/dev/vda`, read-only, `ext4`) at `/run/lower`, the per-run writable
+   disk (`/dev/vdb`, `ext4`) at `/run/upper-disk`, and an overlay of the two at `/run/root`:
+   `lowerdir=/run/lower,upperdir=/run/upper-disk/upper,workdir=/run/upper-disk/work`. This is what
+   `js-vm-overlay-init` does today, done with system calls. It makes `/work`, `/proc`, `/sys`, `/dev`, `/tmp` and
+   `/sys/fs/cgroup` in `/run/root` if the image lacks them (on the writable layer).
+   A step of 2 to 4 that fails does not end the guest: `kbf-guest init` still dials the host and refuses the `Run`
+   with `BadRequest` naming the step, so the run fails `vm-guest-protocol` at once and not at the ready timeout. Only
+   a token it cannot read or a dial that never answers ends the guest, by a panic.
+5. **The channel.** It dials the host over vsock (CID 2, port 5002) and serves `js-guest-wire` version 1 as today:
+   `Hello` with the token, one `Run`, `Kill`. The protocol does not change. The run's argv and environment are the
+   ones the agent computed from the job and the image's config (1.1); `cwd` is relative to `/work`, as `--workdir`
+   makes it today.
+6. **The job's mounts**, when the `Run` arrives, as built in step 3b (section 9.4: the guest makes its binds when it
+   gets `Run`), but beneath `/run/root`: each `READ_ONLY` mount's disk at its target, the put mount's directory
+   `/outputs/m/<index>` bound at its target. Parents first; a mount that fails refuses the run (`BadRequest`), which
+   the runtime reports as `vm-guest-protocol`.
+7. **The command.** It starts the command in new mount, PID, cgroup, UTS and IPC namespaces. The initrd's root is the
+   kernel's initial memory file system, which `pivot_root` cannot leave, so in the child, before the command runs, it
+   enters the run's root as `switch_root` and runc without `pivot_root` do: bind `/run/root` on itself, `chdir` into
+   it, move it onto `/` (`MS_MOVE`), and `chroot(".")`. It then mounts a fresh `proc`, `sysfs` read-only, a fresh
+   `cgroup2` (in the new cgroup namespace, so it shows the namespace's root), and a fresh `tmpfs` on `/dev` holding
+   only `null`, `zero`, `full`, `random`, `urandom`, `tty` and `fuse`, with `devpts` and `shm`: no block device, so
+   the seed, inputs and outputs disks are not in the command's `/dev`. It enters `/work`, then execs argv[0] from the
+   job's `PATH`. stdout and stderr go to files on `/outputs`, as today. The command runs as root, so it could still
+   reach what it was not shown (a chroot does not hold root); the guest is untrusted on the host side all the same
+   (3.3), and the token is a credential for the one connection the guest agent has already made, worth nothing to
+   the command. The command is PID 1 of its namespace. Its own children that it does not reap are reaped when it
+   ends, and when it ends the kernel kills every process left in its namespace, so the run's process group drain of
+   today (`crates/js-guest/src/run.rs`, `kill_group`) becomes a kill of the namespace's first process. The cgroup
+   namespace is rooted at a child cgroup `/job` with `memory`, `cpu` and `pids` enabled, so the command has a cgroup
+   root of its own, as the black-box suites need. An image that ships systemd may name `/sbin/init` as its command
+   and gets systemd as PID 1 of the namespace, as under `systemd-nspawn`; how a suite then runs its test and returns
+   its exit status through systemd is the suite's choice (**UNVERIFIED** that systemd 255 runs so in our guest; step
+   5, hostkeeper's suite, settles it).
+8. **The end.** When the command has ended, `kbf-guest` writes the log tails and reports on the outputs, sends
+   `Exited`, syncs, unmounts the job's mounts, the run's root and `/outputs`, and calls `reboot(2)`. With `reboot=k`
+   Firecracker exits (section 4: the guest's own reboot ended Firecracker with exit 0). If `kbf-guest` itself fails
+   as PID 1, the kernel panics, and `panic=1` reboots, which ends Firecracker too; the run ends as a lost guest
+   (`vm-guest-protocol`), and the stop paths of 2.8 apply.
 
-The guest runs one command per boot (`Refusal::AlreadyRan`), as today.
+`kbf-guest init` is a new subcommand of the same binary, Linux only. `serve` stays as it is, so the fixed guest image
+keeps working until step I10. `--root-guest`, the token, the vsock dial, the mount table and the `Run` checks are
+shared. The guest runs one command per boot (`Refusal::AlreadyRan`), as today.
 
 ### 2.5 Inputs, outputs and logs without virtio-fs
 
-Firecracker has no virtio-fs; the Mac driver reads stdout and stderr from the outputs share
-(`lease_system.rs`, `collect`). On Linux every transfer is a block device that the host never mounts. The probe booted one read-write root drive
-only, so the disks below are **UNVERIFIED** (section 8):
+As built in steps 2 and 3b (section 9.4): Firecracker has no virtio-fs, so every transfer is a block device the host
+never mounts. The inputs disk (read-only, `mkfs.ext4 -d`) holds `mounts.json`, and each read-only mount gets its own
+read-only inputs disk. The outputs disk is a sparse file of a fixed size. The guest agent writes the command's
+`stdout` and `stderr` there, and the command writes its declared outputs there through a bind at the put mount's
+target. The driver's `collect` waits for the guest's own reboot to end Firecracker, then reads the outputs disk with
+the helper's userspace ext4 reader (`crate::ext4`), as the `jsvm` user.
 
-- **Inputs disk** (read-only): the helper makes an ext4 image of the run's inputs with `mkfs.ext4 -d <dir>` (a
-  regular file, no root and no mount needed) and attaches it read-only. The guest mounts it at `/inputs`. Section
-  9.4 says what the image holds when the job has mounts.
-- **Outputs disk** (read-write): a sparse file of a fixed size (a store setting) that the guest agent formats and
-  mounts at `/outputs` at start. The guest agent writes the command's `stdout` and `stderr` there, as it writes them
-  to the outputs share on the Mac. The command writes its declared outputs on this disk through a bind at the put
-  mount's target (section 9.4).
-- **Collect after the guest's reboot.** The disk is consistent only after the guest has unmounted it. So on Linux the driver's
-  `collect` first waits for the guest's own reboot to end Firecracker (2.8), then reads the disk. The guest is untrusted, so the host never mounts
-  its disk in the host kernel: the helper reads it with a userspace ext4 reader (e2fsprogs' `debugfs -R rdump`, or a
-  Rust reader; step 2 chooses and tests against corrupted images), as the `jsvm` user, with the tail and transfer
-  bounds of vm-backend.md ("The guest channel": frames and archives bounded).
+One change: when `boot` names a root disk (2.7), the helper formats the outputs disk itself with `mkfs.ext4` in
+`clone_base`, as it formats the per-run writable disk today (`crates/js-vmm/src/lease_linux.rs`, `clone_base`),
+and `kbf-guest init` only mounts it. A start without a root disk keeps today's order, where the guest formats it.
 
 ### 2.6 The writable root per lease
 
-Every run needs a root file system it may write and that nobody else sees. Two ways:
+Built (Read): `clone_base` makes a sparse 4 GiB `overlay.ext4` per run and formats it (`OVERLAY_BYTES`,
+`crates/js-vmm/src/lease_linux_disks.rs:18`), and `vm.json` attaches the shared root read-only as the first drive
+(`/dev/vda`) and the run's writable disk read-write as the second (`/dev/vdb`). Today `js-vm-overlay-init` mounts
+the overlay of the two and pivots into it before systemd starts.
 
-- **Overlay**: the image's ext4 root attached read-only and shared by every VM on the host, plus a small sparse
-  writable disk per run on the store's file system. The guest mounts an overlay of the two as its root before
-  systemd starts (an early unit in the image).
-- **Copy**: a full copy of the image's root per run. The hosts' ext4 has no reflink (Measured), so it is a real copy
-  of every byte, and one node's root file system is 96% full (Measured).
+In the end state the disks are the same, but the read-only root is the image's root disk (2.7), and `kbf-guest init`
+mounts the overlay (2.4, step 4). The run's writes go to its own disk, which `destroy` deletes with the run. The root
+disk is shared, by hard link, by every VM of the host that runs the same image, and no VM can write it: Firecracker
+attaches it read-only, and the file in the store is owned by root and not writable by the `jsvm` user.
 
-The driver uses the overlay (**UNVERIFIED**: the probe booted a plain read-write root, section 8). A copy costs the whole root image's size on every run, on file systems that cannot
-share blocks and have little space left. The probe copied a 2 GiB root per VM; one copy per run is fine for one
-VM, but not for every VM on a host.
+The writable disk stays the fixed sparse 4 GiB of `main`: a job that writes more than that to its root gets `ENOSPC`
+in the guest, its own result. Sizing it from the job's booked disk is later work; the outputs go to their own disk.
 
-### 2.7 The guest image as a Buck2 target
+A full copy of the root per run was the other way, and stays rejected: the hosts' ext4 has no reflink (Measured), so
+a copy is every byte of the image on every run, on file systems with little space left (one node's root file system
+is 96% full, Measured).
 
-The guest image is a Buck2 target in this repository (`images/vm-guest/`), built on the farm, and its output is one
-directory: `vmlinux`, `rootfs.ext4` and a `manifest.json` naming both by SHA-256. The image's digest is the SHA-256
-of the manifest.
+### 2.7 From an OCI image to a root disk
 
-- **The kernel.** A pinned upstream kernel (6.1 or 6.18, the guest versions Firecracker supports,
-  https://github.com/firecracker-microvm/firecracker/blob/main/docs/kernel-policy.md), configured from Firecracker's
-  published guest config (`resources/guest_configs/microvm-kernel-ci-x86_64-6.1.config` or `...-6.18.config`) plus a
-  fragment that the suites need and the step 1 test checks is set: cgroup v2 with the memory, cpu and pids
-  controllers, `CONFIG_OVERLAY_FS`, `CONFIG_FUSE_FS`, `CONFIG_USER_NS`, `CONFIG_VIRTIO_VSOCKETS`, `CONFIG_EXT4_FS`.
-  Whether the published config already has each of them is **UNVERIFIED**; step 1 reads it.
-- **The root file system.** An ext4 image made with `mkfs.ext4 -d` (no root, no mount, no loop device) from a pinned
-  base distribution with systemd, the `kbf-guest` binary and its unit (`--root-guest`, the seed disk, `/inputs`,
-  `/outputs`), crun from the distribution, and the overlay unit of 2.6. The serial console stays quiet (kernel
-  `quiet` and no console output from systemd): full console output cost about 0.7 s of boot in the probe
-  (section 4). Firecracker's CI root image, Ubuntu 24.04 with systemd 255, booted in the probe and is the starting
-  base; step 1 pins it or a distribution image of the same release.
-- **Delivery.** A host holds the image it serves in `<store>/base/` (`vmlinux`, `rootfs.ext4` and
-  `manifest.json`), read-only to the agent (vm-backend.md, "Base images"); a start for another digest is placed
-  elsewhere or refused `image-unavailable` (open question 1, decided: (a)). The VM payload package,
-  `js-vm-payload_<version>_amd64.deb` (`packaging/js-vm-payload/README.md`, the Buck2 target
-  `//packaging/js-vm-payload:deb`), installs it with the driver at `/usr/bin/js-vmm` and Firecracker v1.18.0 and
-  its jailer with their manifest in the store `/var/lib/js-vm`, and checks every store file's SHA-256 at
-  install. The release publishes that package (built on the build farm, attested, listed in the apt suites) and, once the
-  repository variable `JS_VM_PAYLOAD_SETS_DESIRED` is `true`, sets it as hostkeeper's service `js-vm-payload`
-  (docs/release.md, "Deploying through hostkeeper"); until then nothing installs it on a host.
+**Where the layers come from.** The same path a container job's image takes: the agent's verified pull through
+`js-oci` ([job-rootfs.md](job-rootfs.md) section 4.1; `crates/js-agent/src/image/`, `RegistryImages` and `JobFetch`).
+The pin is checked as for a container job: the manifest's bytes must hash to the pinned digest, the config is read
+under its size limit, and every layer file must hash to the digest its manifest gives, as it is received. The same
+`--image-allow` entries, the same registry credentials (`--registry-credentials`), the same address policy (https
+only, no private or metadata addresses unless allowed) and the same single flight per image apply. The fetch runs in
+a process of its own as an unprivileged user, as it does for a container job (`JobFetch`), and hands the files it
+fetched back to the agent. What differs is where they go: the verified layer files and the config, into a staging
+directory of the VM store, and no unpacked tree.
+
+**How the disk is built.** The store already has the code: `js-vm-image`'s root file system build
+(`crates/js-vm-image/src/rootfs.rs`, Read), which makes today's `rootfs.ext4` with no root, no mount and no loop
+device. It reads tar archives into a table of entries (each one's owner, mode, times and extended attributes from its
+header) and staged bytes, runs `mkfs.ext4 -d` over the staged tree, gives each path its table entry with a `debugfs`
+script, shrinks the result with `resize2fs -M` and checks it with `e2fsck -fn`. Step I3 moves that code from the
+build into a library both use, and adds the one thing an OCI image needs and the Ubuntu base does not: the layers in
+order, with OCI whiteouts (`.wh.<name>` deletes `<name>` as the lower layers left it, `.wh..wh..opq` empties its
+directory of what the lower layers left), with the rules of the container unpack for paths (`..` refused, a link met
+on the way followed as a chroot would, never written through, `crates/js-contain/src/unpack.rs`). Device nodes and
+FIFOs are skipped (1.3).
+
+**Who builds it.** A new subcommand `js-vmm root-disk` runs the build. The agent, as root, makes the staging
+directory `<store>/roots/.stage-<hex>-<n>/` (mode 0700), puts the fetched layer files in it, and gives it to the
+fetch's unprivileged user, not to `jsvm`: a builder that the image's bytes could subvert must not share a uid with the
+running VMMs. The builder runs as that user, in the agent's slice, with no network, and parses the layers as tar
+archives; the host's kernel never mounts the result. Names reach `debugfs` as script lines, so the builder refuses a
+name that holds a newline, a NUL or another control byte (`vm-clone-failed`, naming the layer and the entry) and
+quotes every other name. When the builder has exited, the agent opens `root.ext4` in the staging directory with
+`O_NOFOLLOW`, checks it is a regular file, makes it owned by root and readable by every user and writable by no one
+(`fchown`, `fchmod` on that descriptor), runs `e2fsck -fn` on it itself, and only then renames the staging directory
+to `<store>/roots/<hex>/`. So a root that can be seen in its place is complete, root's, and checked, as a directory
+of the container image store is complete once it exists (`crates/js-contain/src/oci/image.rs:59-70`). The staged
+layers and bytes are removed when the build ends, whether or not it succeeded.
+
+**Where it is kept.** `<store>/roots/<digest hex>/root.ext4`, keyed by the image's manifest digest (the pin), on the
+store's file system so the helper can hard-link it into each jail as it links the base image today
+(`lease_linux.rs:248-255`). Two starts of one image wait on one build (the agent's single flight per image digest).
+
+**When a build fails.** The fetch and the build are part of the start's preparing stage and end with it: at the
+server's start deadline, at a cancel, and at an agent stop, the agent kills the builder and removes its staging
+directory. A build that fails (a bad layer, a name refused above, `ENOSPC` in the store) fails the start
+`vm-clone-failed`, naming the image and the layer or step; a failed build is not remembered, and the next start of
+the image builds again. An agent that restarts finds no builder of its own: the start sweep removes every `.stage-*`
+directory of `roots/`.
+
+**What holds a disk.** A run holds its root from the preparing stage until `destroy` has ended, under the lock the
+container image store uses for a lease's pin (`crates/js-contain/src/oci/pin.rs`). The hold is taken under the
+book's lock in the same step that enters a finished root in the book, or that finds it there, so no root is in the
+book unheld between its build and its run. A held disk is never let go.
+
+**How the cache is bounded: one LRU.** The VM roots join the container images' budget (`--image-budget-gib`,
+`crates/js-agent/src/crun/budget.rs`, `Book`). It is one budget over the unpacked images of the crun runtime and the
+VM roots together, with one order of use: an entry is used when a run takes it, when the run lets it go, and when a
+pull or a build asks for it (a counter, not a clock, as today). The rules:
+
+- **Let go at 90%, down to 80%.** When an admission brings the book's bytes to 90% of the budget or more, the agent
+  lets go of entries no run holds, least recently used first, until the bytes are at most 80% of the budget, then
+  admits. An admission happens twice for a root. Before the fetch the book books staging bytes: the sum of the layer
+  sizes the manifest gives, three times over (the compressed layers, the staged bytes and the disk being written).
+  After the build the root's measured bytes replace that booking. Each admission lets go by the marks.
+- **Holds.** An entry a run holds is never let go (a container image pinned by a lease; a VM root held by a run).
+- **No room.** A new entry that does not fit under the budget after every unheld entry has been let go fails the start
+  `no-capacity`, removes what it brought, and nothing it caused to be let go comes back, as a container image that
+  does not fit today. An image whose root is larger than the whole budget fails so on every host with that budget.
+- **Measured, not guessed.** A root's bytes are the blocks its file takes, read after the build; a container image's
+  are counted as today.
+- **At agent start** the book loads the roots it finds, as it loads the images (`load`), and the start sweep removes
+  every `.stage-*` directory of `roots/`.
+
+The budget is required on a host that serves `vm-image-root` (1.5). The disk offered is reduced by the part of the
+budget the stores do not hold, as today.
+
+**This changes container jobs too.** Today the book lets go only what a new image needs, at admission. With the
+marks, a host whose book reaches 90% lets go down to 80%, so it keeps fewer unheld images and pulls some of them
+again sooner. That holds on every host with a budget, with or without VMs. The marks land as their own step (I6),
+before any VM root joins the book, so the change to container hosts can be seen alone.
+
+**Telling the start apart.** The start's `image` field already carries a VM start's image (today the
+`<name>@sha256:<hex>` of the fixed guest image). A start with the new optional field `vm_image_root = true`
+(`crates/js-agent-wire/src/per_job.rs`, absent when false, only on a start of kind `vm`, else `invalid-job` naming
+`vm_image_root`) carries an OCI reference there, checked with the container grammar. The server sets it only for a
+job that names `spec.image`, and sends such a start only to a host that reports `vm-image-root` (1.5), so an agent
+that predates the field never gets one.
+
+**The driver seam.** `VmDriver::boot` and the protocol's `Boot` request gain an optional `root`: the digest hex of a
+root in `<store>/roots/`. With it the helper links `<store>/roots/<hex>/root.ext4` as the read-only root drive,
+`<store>/guest/vmlinux` and `<store>/guest/initrd` as the boot source, formats the outputs disk (2.5), and writes the
+kernel command line of 2.4. Without it the helper boots `<store>/base/` as today. The field is additive: a request
+without it parses as before, and an older helper skips it (the B8 tests of section 5, step I4).
 
 ### 2.8 Stop, crash and the sweep
 
@@ -370,11 +572,89 @@ of the manifest.
   VM job ends with its own result. The config hook hands a VM host over in place only to an agent
   whose `stops:` line lists `vm-handover`, and defers its `cutover` while the agent waits.
 
+- **The root's hold.** The agent lets go of the run's hold on its root (2.7) after `destroy` has ended, and not
+  before: until then the jail may still hold a link to the root disk. A run whose destroy failed keeps its hold, as
+  it keeps its slot. The restart sweep lets go of no hold, because a restarted agent holds none: it destroys every
+  run it finds first, then loads the book.
+
 ### 2.9 The Mac path
 
 Nothing on the Mac changes. The trait, the helper protocol, the guest wire (version 1) and the agent's runtime are
-shared; the Mac keeps its two slots, its virtualization framework helper, its shares and its non-root guest. Every
-change above is either a Linux body behind a `cfg`, or an additive flag the Mac does not pass.
+shared; the Mac keeps its two slots, its virtualization framework helper, its shares and its non-root guest. A Mac
+reports no `vm-image-root`, so the server sends it no VM job that names `spec.image`. Every change above is either a
+Linux body behind a `cfg`, or an additive field the Mac does not use.
+
+### 2.10 The guest kernel and the guest agent as a Buck2 target
+
+`images/vm-guest/` keeps its kernel: the pinned Linux 6.18.62, configured from Firecracker's published guest config
+plus `fragment.config`, which the image test checks is set in the built `.config` (`images/vm-guest/BUCK`,
+`:vmlinux`, Read). The fragment gains what an initrd boot and a guest agent as PID 1 need: `CONFIG_BLK_DEV_INITRD`,
+`CONFIG_DEVTMPFS`, `CONFIG_PID_NS`, `CONFIG_CGROUP_NS`, `CONFIG_UTS_NS` and `CONFIG_IPC_NS`. Whether Firecracker's
+published config already sets each of them is **UNVERIFIED**; step I1's test reads the built config either way. The
+kernel loads no modules: every option a job needs is built in, as today.
+
+A new target `:initrd` makes the uncompressed `newc` cpio archive that holds `kbf-guest` as `/init`, mode 0755,
+owned by root, and nothing else. `kbf-guest` there is a static executable, since the initrd holds no C library
+(**UNVERIFIED** that the repository's Rust toolchain builds the crate static; step I1 settles it, and if it cannot,
+the archive also holds the dynamic loader and the libraries `ldd` names, from the same pinned Ubuntu base). A new
+target `:guest` is the directory the payload installs as `<store>/guest/`: `vmlinux`, `initrd` and `manifest.json`
+(the two files by SHA-256 and size, in the manifest format of `crates/js-vm-image/src/manifest.rs`).
+
+`:rootfs`, `:blackbox` and the binary `js-vm-overlay-init` stay until step I10, which removes them with `base/`.
+
+### 2.11 How others turn an OCI image into a microVM's root, and why this page picks a file per image
+
+| | What is cached, keyed by | What each VM gets | What the host needs | Source |
+|---|---|---|---|---|
+| firecracker-containerd, devmapper snapshotter | Each layer as a thin snapshot of the one below it, in containerd's snapshot store | A thin device (copy-on-write) on top of the image, attached as a drive beside a shared VM root image that holds the in-guest agent and runc; the VM's own root is overlaid with `init=/sbin/overlay-init` | A device-mapper thin pool (the guide makes it from two sparse files with `losetup` and `dmsetup`, and warns that loopback is "slow and not intended for use in production"), containerd, root | https://github.com/firecracker-microvm/firecracker-containerd/blob/main/docs/getting-started.md |
+| Fly.io Machines | The image, in containerd configured on an LVM2 thin pool | A block device synthesised from the image's snapshot (LVM2 copy-on-write) for each VM; a Rust `init` mounts what Linux needs and starts the entrypoint from a config file injected into the VM | An LVM2 thin pool, containerd, root | https://fly.io/blog/docker-without-docker/ |
+| Kata Containers | A guest image with the kata-agent, shared read-only by every VM; the container image apart from it | The container root shared from a host overlay over virtio-fs (one `virtiofsd` per VM), or, with the devmapper snapshotter, the container's block device used directly. Firecracker has no virtio-fs, so with Firecracker only the block device fits (inferred, not from this source) | virtiofsd, or a device-mapper thin pool, containerd, root | https://kata-containers.github.io/kata-containers/design/architecture/storage |
+| This page | The image's root as one read-only ext4 file per image digest, in the VM store, under the one image budget | A hard link of that file as a read-only drive, and a sparse writable disk of its own; the guest agent mounts the overlay of the two | `e2fsprogs` (a dependency of the payload today) and the store directory; no thin pool, no daemon, no mount on the host | Read: `crates/js-vm-image/src/rootfs.rs`, `crates/js-vmm/src/lease_linux.rs` |
+
+All three share one idea with this page: the image is unpacked or converted once per host and shared, a VM gets a
+writable layer of its own, and a small agent in the guest, not the image, is the first process (Fly's init, the
+kata-agent, firecracker-containerd's agent). They differ in where the sharing happens. The others share blocks with a
+device-mapper thin pool. This page shares one file and puts the copy-on-write in the guest, with an overlay over two
+disks.
+
+Why the file, for our hosts:
+
+- **No new host setup.** A thin pool is a block device or two loop files that someone sizes, creates at boot, watches
+  for its metadata filling, and repairs. Our hosts have none today, and the payload installs into a directory. A file
+  per image needs the store directory the hosts already have, and `mkfs.ext4` and `debugfs`, which the payload already
+  depends on.
+- **No daemon.** containerd and its snapshotter would be a second image store beside the agent's own pull
+  (`js-oci`), with its own registry policy. This page keeps one pull, one allow-list and one budget for both kinds of
+  job.
+- **The host never mounts what the image holds.** containerd applies a layer to a devmapper snapshot by mounting the
+  snapshot's file system on the host (**UNVERIFIED** from a source for firecracker-containerd; it is how containerd's
+  snapshotters apply a layer). Here the layers are read by an unprivileged process as tar archives, and the disk is written by
+  `mkfs.ext4 -d` and `debugfs` in user space; only the guest kernel ever mounts it.
+- **The per-run layer is built.** The overlay of a read-only root and a sparse writable disk is on `main` (2.6); only
+  who mounts it changes.
+- **What it costs.** One full copy of the image's root per image digest and host, not per VM, plus the time to build
+  it on the first start of an image on a host. Two images that share a layer do not share it on disk, as two container
+  images do not today ([job-rootfs.md](job-rootfs.md) section 1). Block-level sharing between images is what a thin
+  pool would add; it can come later behind the same `root` field of `boot`, if the build time or the disk it takes
+  proves too high (section 8 names the measurement).
+
+Not chosen either: **one read-only disk per layer**, with the overlay of all of them in the guest, which would share
+layers between images with no thin pool. An image's layer count is unbounded, while a guest's block devices are few
+(3.3), and the root would then be many disks per VM; **virtio-fs** (Firecracker has none); **guest pull** (Kata's confidential containers pull in the
+guest; our VM has no network, by design); **EROFS or squashfs** for the read-only root. EROFS would make a smaller
+disk and needs no `debugfs` pass, but it would add a second file system to the guest kernel and a second userspace
+tool to the payload, where ext4 is already in both, with a tested builder. It stays the first change to try if the
+build's time or size is the problem.
+
+### 2.12 The fixed guest image until the new path ships
+
+Until step I10, every part of the fixed guest image keeps working as built: the payload installs `<store>/base/`, the
+agent reports it in `vm.image` and checks a start's `vm.image` against it (`crates/js-agent/src/vm/image.rs`,
+`runtime.rs`, `check_image`), the helper boots it when `boot` names no root, and the guest runs `kbf-guest serve`
+under systemd. A host on the payload of today never reports `vm-image-root` and never gets a start that names
+`spec.image`. Nothing in steps I1 to I9 changes how a host on the payload of today serves VMs (step I6 changes only when the
+container images' budget lets go, 2.7). Step I10 removes the fixed image
+once a release has shipped the new path and the first suite passes on it (section 5).
 
 ## 3. Memory, CPU and security
 
@@ -387,8 +667,8 @@ most 5 MiB per VM (https://github.com/firecracker-microvm/firecracker/blob/main/
 It also showed that memory the guest frees stays charged. So:
 
 - The lease books guest RAM plus the VMM's overhead allowance, and the agent sizes the guest as the booking minus the
-  allowance. Today `size_of` makes the guest's memory equal to the booking (`runtime.rs:108`); step 2 subtracts the
-  allowance, and refuses a booking below allowance plus a minimum guest.
+  allowance (`size_of`, `crates/js-agent/src/vm/runtime.rs`, Built in step 2), and refuses a booking below
+  allowance plus a minimum guest.
 - The lease books the full guest RAM, never an estimate of what the guest will use: what the guest touches once
   stays charged until the VM ends.
 - The allowance is 64 MiB, a first value and not a measured overhead. Firecracker states at most 5 MiB per VM, and
@@ -421,6 +701,10 @@ From the guest outward:
    unprivileged `jsvm` user, with a file descriptor limit (jailer.md).
 4. **The lease cgroup**: CPU weight, the memory accounting of 3.1, and `cgroup.kill`, which the agent writes after
    destroy and for a VMM whose helper failed or is gone (2.8). A normal run ends with the guest's own reboot.
+
+The image is untrusted on the host side too. Its layers are verified against the pin as they arrive (2.7), read as
+tar archives by an unprivileged process, and written into the root disk in user space; the host kernel never mounts
+a root disk, and Firecracker attaches it read-only.
 
 The guest is untrusted on the host side, as on the Mac: every frame is bounded, the output disk is read in
 userspace, and no credential goes into a guest (vm-backend.md, "The guest channel").
@@ -468,98 +752,144 @@ What it found (Measured):
 What this settles for the design:
 
 - Firecracker boots on the probed node, a Broadwell host on kernel 7.0, so the driver starts from Firecracker with no
-  fallback (2.2). Other hosts are not measured; the start check of 1.4 refuses a host that cannot run it, and
+  fallback (2.2). Other hosts are not measured; the start check of 1.5 refuses a host that cannot run it, and
   komira-ai/jobscheduler#1413 stays open until the first suite passes in a VM.
 - The jailer works on kernel 7.0 when Firecracker starts inside the cgroup the jailer is started in, with
   `--cgroup-version 2` and no cgroup values (2.3).
 - A VM configured from a config file with `--no-api` boots and ends with the guest's own reboot (2.2, 2.8). The
   probe ran the jailer without `--new-pid-ns`, which this design adds (section 8).
 - Memory is bounded by construction (3.1), and a lease books its full guest RAM because freed memory is not returned.
-- The guest image keeps a quiet serial console (2.7).
-- The guest image installs crun from its distribution. The probe copied the host's crun and libyajl in.
+- The guest keeps a quiet serial console (2.4).
+- The black-box environment image installs crun from its distribution (1.4). The probe copied the host's crun and
+  libyajl in.
 
 Not yet measured. These are the open measurements of this page:
 
 - **A guest that touches all its RAM**, which gives the exact VMM overhead. The probe did not isolate it: its charged
   totals include the guest's kernel and page cache, and its notes estimate the overhead at under about 64 MiB. Until
-  then step 2 sets the allowance of 3.1 to 64 MiB as a first value.
+  then the allowance of 3.1 stays 64 MiB as a first value (`VMM_ALLOWANCE_MIB`).
 - **Many VMs at once on one host**, which also gives the CPU of the VMM threads (3.2).
 - **The boot time of a restore from a snapshot.** Snapshots are later work.
-- **The real guest agent and a guest image built as a Buck2 target.** The probe used a Python stand-in agent,
-  because `kbf-guest` refuses root today. Steps 1 and 2 build both, and the first suite (step 4) runs them.
+- **The real guest agent as the guest's first process, and a root built from an OCI image.** The probe used a Python
+  stand-in agent under systemd and a root copied by hand. Steps I1 to I4 build both, and the first suite (step 4)
+  runs them.
 
 ## 5. Order of work
 
 One pull request per step. Each step writes its tests first, against the fake driver of `js-vm-lease`
 (`FakeDriver`, feature `fake`, `crates/js-vm-lease/src/fake.rs`, its tests `crates/js-vm-lease/tests/fake.rs`, and
-`crates/js-agent/tests/agent/vm/`), and runs no VM in a pull request check (B9). This page is the design; the probe
-of section 4 already answered whether Firecracker serves.
+`crates/js-agent/tests/agent/vm/`) or against the seams named below, and runs no VM in a pull request check (B9).
+
+On `main` (the fixed guest image):
 
 1. **The guest image target.** `images/vm-guest/`: the pinned kernel with the config fragment, the root image with
-   systemd, `kbf-guest` and crun, a quiet console, and the manifest. Tests: the fragment's options are set in the
-   built config, and the manifest names both files by digest.
-2. **The Linux driver and the agent.** The Linux `VmDriver` in `js-vmm` (`lease_linux.rs`, with the jail deleted on
-   stop and the helper's move into the `vmm` cgroup on `Boot`); the optional cgroup of `VmDriver::boot` and of the
-   protocol's `Boot` request, with a test that a `Boot` without it still parses; the Linux vsock layout,
-   `--root-guest` and the reboot at the end of a run in `kbf-guest`; the seed and per-run disks; the `Vm` cgroup
-   policy (with its `vmm` child) in `js-contain`; the slot count from booked capacity; the memory allowance in
-   `size_of`; `vms_of` on Linux; and the flags `--vm-store` and `--vm-driver` on Linux (off by default). Tests
-   against `FakeDriver` and the process and disk seams of the Linux driver; the real boot runs in the release's
-   `blackbox` stage only.
-3. **The client side.** `JobSpec.runtime` and `JobSpec.vm` (additive, with the previous-release test of B8), the
-   start's `kind: vm` and image in `job_start.rs`, the placer's `vm` driver and `vms`, `vm.image` in the hello, kbf's
-   `kbf-lease=vm`, and buildrules' `vm_image`. Step 3a (komira-ai/jobscheduler#1433) built the part in this
-   repository. Section 9.7 adds steps 3b (the agent and the driver carry the mounts and the outputs) and 3c (the job
-   service accepts mounts on a VM job). Step 3d is kbf's and buildrules' part.
-4. **The first suite.** The agent's jobs-mode black-box suite runs in a VM, as one target of `//:blackbox`.
-5. **hostkeeper's service-manager suite** in a VM, in hostkeeper's repository, with the same rule.
-6. **Close komira-ai/jobscheduler#1413**: the nested-runtime fallback is no longer needed.
+   systemd, `kbf-guest` and crun, and the manifest.
+2. **The Linux driver and the agent** (komira-ai/jobscheduler#1429): the Linux `VmDriver` in `js-vmm`, the per-run
+   disks, the `Vm` cgroup policy, the Linux guest agent, and the flags `--vm-store` and `--vm-driver` (off by default).
+3. **The client side.** Step 3a (komira-ai/jobscheduler#1433): `JobSpec.runtime` and `JobSpec.vm`, the start's
+   `kind: vm`, the placer's `vm` driver. Steps 3b and 3c (section 9.7): the job's mounts and outputs.
 
-Later, and not designed here: agent sessions (many commands per VM, a persistent disk, the SMT decision of 3.4,
-snapshots), live logs (komira-ai/jobscheduler#1186), and a warm pool.
+The OCI image as the root (this revision). Each step names the test that fails first, before its code exists:
+
+| Step | What | The test that fails first |
+|---|---|---|
+| **I1. The guest kernel and the guest agent's initrd** | `images/vm-guest/`: the fragment's new options (2.10), the targets `:initrd` and `:guest`, a static `kbf-guest` | The image test (`js-vm-image check`) of `:guest`, built on the build farm as `//images/vm-guest:test` is today (`docs/farm.md`), not in a GitHub-hosted check: the fragment's options are set in the built `.config`; the manifest names exactly `vmlinux` and `initrd` by digest; the cpio holds exactly `/init`, mode 0755, owned by root, a static ELF executable. |
+| **I2. `kbf-guest init`** | `crates/js-guest`: the init of 2.4 behind the `GuestSystem` seam, with the mounts made by system calls and the end by `reboot(2)`; `serve` unchanged | Against a recording `GuestSystem`: the guest's file systems, the disks and the overlay root are mounted in the order of 2.4 before the first dial; the job's mounts are made beneath `/run/root` when the `Run` arrives; the command's child moves `/run/root` onto `/` and enters it with `chroot`, never `pivot_root`, mounts a `/dev` with no block device and a fresh `cgroup2`, and runs with the `Run` request's argv, environment and `/work`; a failed unmount still ends in `reboot(2)`; a root mount that fails refuses the `Run` with `BadRequest` naming the step. |
+| **I3. The root disk builder** | `crates/js-vm-image`: the root file system build as a library, with OCI layers and whiteouts (2.7); `js-vmm root-disk` | Against tar fixtures, each disk read back with the helper's userspace ext4 reader: a whiteout removes the lower layer's file and not the same layer's; an opaque whiteout empties its directory of the lower layers only; an entry with `..` and a link that leads out are refused; a device node and a FIFO are skipped; setuid bits and owners above 65,535 are kept; a hard link across a layer's entries is one inode; `e2fsck -fn` finds nothing to fix. |
+| **I4. The driver seam and the helper** | `crates/js-vm-lease`: the optional `root` of `VmDriver::boot` and of the protocol's `Boot`; `crates/js-vmm`: `roots/`, the jail links, `initrd_path`, the kernel command line of 2.4, the outputs disk formatted on the host | A `Boot` request without `root` parses on the new helper, and a request with it parses on a reader of the previous release, which skips it (B8). Against the helper's process and disk seams: a boot with a root links `roots/<hex>/root.ext4`, `guest/vmlinux` and `guest/initrd` into the jail and writes the `vm.json` of the golden; a boot without one is today's, byte for byte. |
+| **I5. The payload** | `packaging/js-vm-payload`: `guest/` beside `base/` | `payload-check`'s list of exactly the package's files, and `crates/js-vmm/tests/payload_store.rs`, which links the guest files as the driver names them. |
+| **I6. One book with the let-go marks** | `crates/js-agent/src/crun/budget.rs`: the 90%/80% marks for the container images it books today (2.7), before any VM root joins it | On a container host with a budget: an admission that brings the book to 90% lets go least recently used unheld images until it is at most 80%; an admission below 90% lets go nothing; a pinned image is never let go; an image that does not fit after every unheld one is gone is `no-capacity` and removes what it brought. |
+| **I7. The agent** | `crates/js-agent`: the image's root in the preparing stage of a VM start, the registry check of a VM start at admission, the fetch into the VM store, the single-flight build as the fetch's user, the hand-over of the finished root to root, the hold, the roots in the one book, the start check's `guest` and budget items (gating `vm-image-root` alone), `vm-image-root` in the hello; `crates/js-agent-wire`: the start's optional `vm_image_root` | Against `FakeDriver` and a fake image source: a start naming an image outside `--image-allow` is refused `image-not-allowed` before any fetch; two starts of one image build once; the book lets go container images and VM roots in one order of use; a held root is never let go, and a root is never in the book unheld between its build and its run; a root that does not fit is `no-capacity` and leaves no staging behind; a build killed at the start deadline leaves no staging behind; the hold ends after `destroy` and not before; an agent without a budget, or whose store has no `guest/`, reports no `vm-image-root` and still reports `vm.slots` and `vm.image`. The wire's B8 tests: a start without `vm_image_root` parses as before, and one with it is skipped by a reader of the previous release. |
+| **I8. The job service** | `validate.rs`: `spec.image` on a VM job, exactly one of `spec.image` and `spec.vm.image`, the image's command and environment rules; `vm-image-root` in `js-caps`, `js-sched`, `js-registry` and the start gate; `job.proto` comments; `docs/http-gateway.md`; the CLI's goldens | A VM job with `spec.image` is accepted and asks for `vm-image-root=true`, not `vm.image`; one with both is refused naming `spec.vm.image`; one with neither naming `spec.image`; a start for it is unsendable to a host without `vm-image-root`; every VM job the previous release accepted is still accepted (B8). Interfaces land before the code that uses them (P7): no server sends such a start until hosts report `vm-image-root`. |
+| **I9. The black-box environment image** | `images/blackbox-env/`: the OCI image of 1.4 (Ubuntu 24.04, systemd, crun), built on the farm, pushed by digest by the release | The image's test: its manifest and config are the pinned ones, its layers hold systemd and crun and no kernel, `kbf-guest` or `js-vm-overlay-init`. The push is the release's, after open question 1. |
+| **I10. Retire the fixed guest image** | Remove `<store>/base/` from the payload, `:rootfs`, `:blackbox`, `js-vm-overlay-init`, the guest's systemd unit, the agent's `vm.image` report and image check, and the helper's boot of `base/`; the server's `spec.vm.image` as open question 2 decides | Lands only after a release has shipped I1 to I9 and the first suite (step 4) has passed on the new path. Its tests: the payload's file list without `base/`; an agent whose store has no `base/` reports `vm-image-root` and no `vm.image`, and refuses a start without `vm_image_root` `image-unavailable`, as it refuses an image it does not hold today. The helper's protocol keeps `Boot` without `root` parseable (B8); with no `base/` such a boot fails `vm-clone-failed` naming the missing file. |
+
+Then, as before, each with the test that fails first:
+
+| Step | What | The test that fails first |
+|---|---|---|
+| **3d. kbf and buildrules** | kbf's `kbf-lease=vm` and buildrules' VM attribute (1.4), after I8 and I9, in their repositories | kbf's: an action with `kbf-lease=vm` becomes a job with `runtime = vm`, `spec.image` from the action's image, the mounts it sends for a Mac action, and its pack in `vm.outputs`, and never `vm.image`. buildrules': a `blackbox_test` with `vm = True` yields `kbf-lease=vm` and its image's property. |
+| **4. The first suite** | The agent's jobs-mode black-box suite in a VM, on the black-box environment image, as one target of `//:blackbox` | The target itself, in the release's `blackbox` stage on the farm (never in a pull request, B9): it fails until 3d and I1 to I9 are in a release, then passes. |
+| **5. hostkeeper's service-manager suite** | In a VM, in hostkeeper's repository, with systemd as its command (2.4, step 7) | The suite's first check that systemd answers `systemctl is-system-running` with `running` inside the command's namespaces. |
+| **6. Close komira-ai/jobscheduler#1413** | The nested-runtime fallback is no longer needed | None: it closes an issue once step 4 has passed. |
+
+Later, and not designed here: `spec.layers` on a VM job, block-level sharing of layers between images (2.11), agent
+sessions (many commands per VM, a persistent disk, the SMT decision of 3.4, snapshots), live logs
+(komira-ai/jobscheduler#1186), and a warm pool.
 
 ## 6. Decisions made on this page
 
-- The VM lease uses no memory limit (B14): it books guest RAM plus an overhead allowance (64 MiB, a first
-  value and not a measured overhead), and the guest cannot grow.
+- A VM job names its image in `spec.image`, the container job's field, with the container job's grammar, allow-list,
+  credentials and pin check. `spec.vm.image` is deprecated, kept in the proto, and accepted only while hosts serve the
+  fixed guest image.
+- The command and environment come from the job and the image's config by the container job's rule. `WORKDIR` and
+  `USER` are not used: the command runs as root in `/work`, as on `main`.
+- The agent fetches by the container path and builds one read-only ext4 root per image digest on the host, with the
+  existing `js-vm-image` builder extended with OCI whiteouts, as the fetch's unprivileged user (not `jsvm`), never
+  mounted on the host; the agent makes the finished disk root's and checks it before it is seen in the store.
+- The roots share the container images' budget: one LRU, let go at 90% down to 80%, a held entry never let go,
+  `no-capacity` when a new entry does not fit. The marks also change container hosts, and land as their own step
+  (I6). A host serves `vm-image-root` only with a budget.
+- The new start check items (`guest/`, the budget) gate `vm-image-root` alone, so a new agent on today's payload
+  keeps serving the fixed guest image.
+- The run's root is an overlay, mounted in the guest, of the shared read-only root and the run's own sparse disk.
+- The guest agent is the guest's first process, from an initrd the payload installs; it makes its mounts with system
+  calls, and the host formats every disk. The image needs no init, no systemd and no tools.
+- The command runs as PID 1 of its own PID, mount, cgroup, UTS and IPC namespaces, moved into the image's root as
+  `switch_root` does (the initrd's root cannot be pivoted from), with a fresh `/dev` that holds no block device, so
+  systemd in an image can be the command and a run's leftovers end with it.
+- setuid bits and owners above 65,535 are kept in a VM's root; device nodes and FIFOs are skipped.
+- The payload holds Firecracker, the jailer, `js-vmm`, the guest kernel, the guest agent's initrd and their
+  manifests, and, until step I10, the fixed guest image.
 - One fixed uid, `jsvm`, for every VM; isolation between VMMs rests on the jailer's namespaces and seccomp.
 - The token travels on a read-only seed disk, not on the kernel command line.
-- Outputs travel on a block device that the host reads in userspace and never mounts.
-- `collect` waits until the guest has rebooted and Firecracker has exited before it reads the outputs disk on Linux.
+- Outputs travel on a block device that the host reads in userspace and never mounts; `collect` waits until the guest
+  has rebooted and Firecracker has exited.
 - The Linux `vm.slots` is the host's schedulable whole CPUs, so capacity decides the VM count.
-- The guest image is the environment; the code under test comes in as inputs.
-- Firecracker starts inside the lease's `vmm` child cgroup because its helper moved itself there on `Boot`. No jailer
-  cgroup value places it. The probe ran the jailer with `--cgroup-version 2` and no cgroup values inside a service's
-  cgroup, without `--new-pid-ns` and as uid 65534; the helper's move is **UNVERIFIED** (section 8).
-- The VM is configured from a config file with `--no-api`, and a run ends with the guest's own reboot, as in the
-  probe. A stop sends `Kill`; after the runtime's grace, `stop` sends `SIGKILL`.
-- `stop` deletes the jail directory, so no device node owned by the VM uid outlives its VM.
-- The per-run root is an overlay over the shared read-only image root.
-- The allowance for the VMM's overhead is 64 MiB until the full-RAM measurement.
+- The image is the environment; the code under test comes in as inputs.
+- Firecracker starts inside the lease's `vmm` child cgroup because its helper moved itself there on `Boot`.
+- The VM is configured from a config file with `--no-api`, and a run ends with the guest's own reboot. A stop sends
+  `Kill`; after the runtime's grace, `stop` sends `SIGKILL`. `stop` deletes the jail directory.
+- The VM lease uses no memory limit (B14): it books guest RAM plus an overhead allowance (64 MiB, a first value and
+  not a measured overhead), and the guest cannot grow.
 
 ## 7. Open questions (the owner chooses)
 
-1. **Where guest images come from.** Decided: (a). (a) The release's package installs the images the release names,
-   so every host holds the same set and a start names one of them; or (b) a start may name any image by digest and
-   the agent fetches it from the release store. (a) now: the images change rarely and the test code travels as
-   inputs; (b) when a second team needs its own image. The package is the VM payload package (2.7), apart from
-   the js-agent package, so a host that runs no VM does not download the image.
+Superseded: the earlier question 1 ("Where guest images come from", answered (a): the package installs the images
+the release names). The owner's answer now is (b) in the container job's form: a start names any image by digest, and
+the agent fetches it from a registry its `--image-allow` admits.
+
+1. **Where the black-box environment image is published.** The release would push it by digest (`js-oci` can push,
+   `crates/js-oci/src/push.rs`) to one registry, and every VM host's `--image-allow` would admit that registry's
+   prefix. Which registry, and may the release push to it with no operator step, as it publishes the apt suites? The
+   recommendation: the registry the farm's container jobs already pull from, pushed by the release on `main`, by
+   digest only.
+2. **What the job service does with `spec.vm.image` after step I10.** No host then holds a fixed guest image, so such a
+   job can never be placed. (a) Refuse it at submit, naming `spec.vm.image` (`INVALID_ARGUMENT`). A job the previous
+   release accepted is then refused: an exception to B8 that needs the owner, though no shipped client sends the
+   field (1.4). (b) Keep accepting it, and let it wait unplaced until it expires. The recommendation is (a): a failure
+   is named, never a silent wait.
 
 ## 8. Claims not yet shown
 
 | Claim | Settled by |
 |---|---|
-| kbf reads a VM job's outputs from the job's read-write mount as it does a container action's | Step 3 |
-| Firecracker's published 6.1 and 6.18 guest configs already set every option of the fragment in 2.7 | Step 1 |
+| kbf reads a VM job's outputs from the job's read-write mount as it does a container action's | Step 3d |
 | The VMM's own threads fit within the 1.1 CPU slack | The measurement of many VMs at once (section 4) |
 | A helper that moved itself into the lease's `vmm` cgroup starts a jailer whose Firecracker stays there | Step 2's check of `/proc/<pid>/cgroup`; the first suite (step 4) runs it |
-| A guest with up to five virtio block devices (root, writable layer, seed, inputs, outputs) boots with `pci=off`, and its early-boot overlay root works | Step 1's image test and step 2 |
-| The guest agent reads the token from the seed disk; the helper builds the inputs disk with `mkfs.ext4 -d` and reads the outputs disk after the guest's reboot with a userspace ext4 reader | Step 2 |
+| A guest with its block devices (root, writable layer, seed, inputs, outputs, and up to eight more inputs disks) boots with `pci=off` | The first suite (step 4) |
 | `--new-pid-ns` on our hosts, and `SIGKILL` of Firecracker ending every process of its PID namespace | The first suite (step 4) |
+| Firecracker's published 6.18 guest config already sets the fragment's new options of 2.10 | Step I1's test |
+| The repository's Rust toolchain builds `kbf-guest` as a static executable | Step I1 |
+| The guest boots from the initrd with `kbf-guest init` as PID 1 and mounts the overlay root with system calls | Step I2's tests on the seam; the first suite (step 4) on a real guest |
+| systemd 255 runs as PID 1 of the command's namespaces in the guest, with the cgroup namespace of 2.4 | Step 5, hostkeeper's suite |
+| The extended builder makes, from an OCI image's layers, a disk whose files, owners and modes are the image's | Step I3's tests |
+| containerd applies a layer to a devmapper snapshot by mounting the snapshot on the host (2.11) | Not settled by a step: it is an upstream fact this page did not source, and the choice of 2.11 does not rest on it alone |
+| The time to build a root on the first start of an image, and the disk a root takes beside the image's compressed size, are small beside a run and the budget | Step 4 measures them on the farm's release stage; nothing is measured on a live host before |
 
 ## 9. Addendum: the action tree as a read-only provider mount, the outputs to the put mount
 
-Status: **Built**. Step 3b (9.7), the agent, the driver seam, the Linux helper and the guest, carries a VM job's
+Status: **Built** (step 3d, kbf's and buildrules' part, is not). Step 3b (9.7), the agent, the driver seam, the Linux helper and the guest, carries a VM job's
 mounts and outputs; step 3c, the job service of 9.3, accepts them and sends them only to a host that reports
 `vm-mounts`. It changes sections 1.1, 1.2, 2.4, 2.5, 3.3 and 5 (each points here) and adds steps 3b and 3c to
 section 5. Steps 2 (komira-ai/jobscheduler#1429) and 3a (komira-ai/jobscheduler#1433) are on `main`. This section
@@ -591,11 +921,13 @@ What the client gets:
 
 What stays refused:
 
-- **Layers.** A VM job names no `spec.layers`. The guest image is the whole root. The job service refuses layers on a
-  VM job today, and this addendum keeps that refusal: `crates/js-lease-server/src/job_api/validate.rs`, function
+- **Layers.** A VM job names no `spec.layers`. The image is the whole root (the fixed guest image, or, after step I8,
+  the job's `spec.image`, section 2.7). The job service refuses layers on a VM job today, and this addendum keeps that
+  refusal: `crates/js-lease-server/src/job_api/validate.rs`, function
   `vm`, the entry `(!layers.is_empty(), "spec.layers")`, and the `spec.runtime`, `spec.vm` row of the module's table.
   The refusal names `field: spec.layers`. The agent refuses them too (9.4).
-- **`spec.image`**, GPUs, an accelerator, a whole host and `isolation = host`: unchanged (the same function).
+- **`spec.image`**, GPUs, an accelerator, a whole host and `isolation = host`: unchanged by this addendum (the same
+  function). Step I8 (section 5) accepts `spec.image` on a VM job.
 - **Run files** (`spec.files`): the agent still refuses them (`admit_vm`, `files-unsupported`).
 - **`COPY_ON_WRITE` mounts**, a second `READ_WRITE` mount, and more than eight `READ_ONLY` mounts: refused at submit
   (9.3).
@@ -613,7 +945,7 @@ What stays refused:
 
 A VM job does not need `no_exec` on a tree. On the Mac a tree must be `no_exec`, because the tree's files would run
 on the host ([job-rootfs.md](job-rootfs.md) section 5.4). In a VM the files run in the guest, and the suite binary is
-an input (section 1.3). Every other rule of a mount (its target, `sub_path` and `propagation`) is the server's rule for
+an input (section 1.4). Every other rule of a mount (its target, `sub_path` and `propagation`) is the server's rule for
 every job ([job-rootfs.md](job-rootfs.md) section 2.5).
 
 ### 9.3 The job service (adds step 3c)
@@ -725,7 +1057,8 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   directory, then renames it to its name. A reader of the put mount thus never sees a part of a file. The Mac's
   three-name commit (mac-one-program.md section 14) belongs to the Mac's put ingest and is not used here.
 
-**The guest** (`crates/js-guest`, `kbf-guest` on Linux):
+**The guest** (`crates/js-guest`, `kbf-guest` on Linux; for an image's root, `kbf-guest init` makes the same mounts
+beneath the run's root, section 2.4):
 
 - At start it mounts the inputs disk at `/inputs`, as today, and reads `/inputs/mounts.json`.
 - When it gets `Run`, before it starts the command, it makes the binds in order of target, parents first
@@ -777,7 +1110,7 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   uses them (P7): no server sends mounts to a VM host until hosts report `vm-mounts`.
 - **Step 3d**, kbf's `kbf-lease=vm` and buildrules' `vm_image` (the rest of step 3 in section 5). kbf sends the
   mounts that it sends for a Mac action, and names its pack in `vm.outputs`.
-- Step 4 runs after 3d. Its suite reaches the guest as inputs on these disks (1.3).
+- Step 4 runs after 3d. Its suite reaches the guest as inputs on these disks (1.4).
 
 ### 9.8 Claims not yet shown
 
