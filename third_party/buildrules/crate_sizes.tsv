@@ -186,10 +186,10 @@ rustversion 1.0.23 21013
 ruzstd 0.9.1 106716
 saphyr-parser 0.1.2 74341
 scopeguard 1.2.0 11619
-serde 1.0.229 83669
+serde 1.0.230 83171
 serde-value 0.7.0 10249
-serde_core 1.0.229 63100
-serde_derive 1.0.229 59864
+serde_core 1.0.230 62430
+serde_derive 1.0.230 59724
 serde_json 1.0.154 158079
 serde_path_to_error 0.1.20 18046
 serde_spanned 1.1.2 11124
