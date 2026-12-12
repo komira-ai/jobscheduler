@@ -47,9 +47,9 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::LiveJob;
 use super::jobs_walker::Walker;
-use super::memory_room::{HostCharge, held_at_least};
+use super::memory_room::HostCharge;
 use crate::map;
-use crate::sizes::MeanKeys;
+use crate::sizes::{MeanKeys, day_of};
 
 /// One mebibyte, the unit of the line.
 const MIB: u64 = 1 << 20;
@@ -174,12 +174,15 @@ impl Engine {
         booked: u64,
         now: FarmTime,
     ) -> Vec<u64> {
-        // Today's charge, until the mean charge replaces it.
+        let flat = self.sizes.mean_memory_of(keys, day_of(now));
+        let flat = flat.unwrap_or(booked);
         let curve = self.memory_charge(&keys.own, booked, now);
-        let mut row = curve.map_or_else(|| vec![booked; MEMORY_SLOTS], |c| c.ahead(age_ms));
-        self.class_tail_at_least(&mut row, Some(&keys.own), age_ms, now);
-        held_at_least(&mut row, now_held);
-        row
+        match curve.map(|curve| curve.mean_charge(age_ms, now_held)) {
+            Some(Some(row)) => row,
+            // It has outlived every kept run of its class.
+            Some(None) => vec![now_held.unwrap_or(flat); MEMORY_SLOTS],
+            None => vec![flat; MEMORY_SLOTS],
+        }
     }
 
     /// How `walker` fares by the mean charge on the hosts of `room` in `capable` where no
