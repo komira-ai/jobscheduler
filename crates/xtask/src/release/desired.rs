@@ -32,16 +32,6 @@
 //! `GITHUB_OUTPUT`) gets `set=true`, `package-version=<X.Y.Z>` and `targets=<one-line JSON>`:
 //! the proto3 JSON of hostkeeper's `TargetList` per platform ([`manifest`]).
 //!
-//! The VM payload package (`packaging/js-vm-payload/README.md`) is looked at after those checks.
-//! When `SHA256SUMS` does not list `js-vm-payload_<X.Y.Z>_amd64.deb` (a release before the
-//! package, a rollback by hand) the output is `set-vm-payload=false` and nothing else about it.
-//! When it lists it, the stable `Packages` index of `amd64` (the file already downloaded for
-//! js-agent) must list it at that digest, or the whole release is refused like a js-agent
-//! `.deb` that is not promoted; then the output is `set-vm-payload=true` and
-//! `vm-payload-targets=<one-line JSON>`: the `linux-x86_64` platform with one `apt` entry of the
-//! package ([`manifest::vm_payload_targets`]), which hostkeeper's service `js-vm-payload` is set
-//! to. The outputs come after the ones above, `set-mac` included.
-//!
 //! With `--pkg-url <base>` the Mac is looked at too ([`mac`]): when `<base>/<X.Y.Z>/SHA256SUMS`
 //! exists, the package it lists is downloaded and held to that digest, `targets` gains the
 //! `macos-arm64` entry of the installer `macos-pkg` and the output `set-mac=true` is written;
@@ -59,7 +49,6 @@ use serde_json::Value;
 
 use super::deb::{Platform, file_name};
 use super::{Version, io_error, latest};
-use crate::channels::apt::state::VM_PAYLOAD;
 
 pub mod mac;
 pub mod manifest;
@@ -286,17 +275,15 @@ fn curl_args(file: &Path, url: &str) -> Vec<String> {
 type Digests = Vec<(Platform, String)>;
 
 /// The digests of the `.deb`s of `version` the stable suite holds, per platform, the problems
-/// found and the text of the `amd64` index (empty when it was not read), which the check of the
-/// VM payload reads again.
+/// found.
 fn check_suite(
     args: &DesiredArgs,
     sums: &str,
     version: Version,
     tag: &str,
-) -> Result<(Digests, Vec<String>, String), Error> {
+) -> Result<(Digests, Vec<String>), Error> {
     let mut digests = Vec::new();
     let mut problems = Vec::new();
-    let mut amd64 = String::new();
     for platform in Platform::ALL {
         let arch = platform.architecture();
         let name = file_name(version, platform);
@@ -319,11 +306,8 @@ fn check_suite(
             Some(problem) => problems.push(problem),
             None => digests.push((platform, digest)),
         }
-        if platform == Platform::LinuxX86_64 {
-            amd64 = text;
-        }
     }
-    Ok((digests, problems, amd64))
+    Ok((digests, problems))
 }
 
 /// What is wrong with the stable `Packages` index `text` for the `.deb` `name` whose digest in
@@ -340,23 +324,6 @@ fn stable_problem(text: &str, name: &str, digest: &str) -> Option<String> {
             "the stable suite lists {name} with sha256 {listed}, but {SUMS} lists {digest}"
         )),
         repo::Listed::Yes(Some(_)) => None,
-    }
-}
-
-/// The digest of the VM payload `.deb` of `version` when `sums` lists it and the stable index
-/// of `amd64`, `index` (the one [`check_suite`] read), lists it at that digest; `None` when
-/// `sums` does not list it.
-fn check_vm_payload(sums: &str, index: &str, version: Version) -> Result<Option<String>, Error> {
-    let name = format!(
-        "{VM_PAYLOAD}_{version}_{}.deb",
-        Platform::LinuxX86_64.architecture()
-    );
-    let Some(digest) = repo::sums_digest(sums, &name)? else {
-        return Ok(None);
-    };
-    match stable_problem(index, &name, &digest) {
-        Some(problem) => Err(Error::Refused(vec![problem])),
-        None => Ok(Some(digest)),
     }
 }
 
@@ -415,11 +382,10 @@ pub fn run(args: &DesiredArgs) -> Result<String, Error> {
     capture(&args.gh, &download)?;
     let sums_path = args.dir.join(SUMS);
     let sums = std::fs::read_to_string(&sums_path).map_err(|e| io_error(&sums_path, &e))?;
-    let (digests, problems, amd64) = check_suite(args, &sums, version, &tag)?;
+    let (digests, problems) = check_suite(args, &sums, version, &tag)?;
     if !problems.is_empty() {
         return Err(Error::Refused(problems));
     }
-    let payload = check_vm_payload(&sums, &amd64, version)?;
     let mut targets = manifest::targets(&version.to_string(), &digests);
     let mut lines = vec!["set=true".to_owned(), format!("package-version={version}")];
     let mut printed = vec![format!(
@@ -441,14 +407,6 @@ pub fn run(args: &DesiredArgs) -> Result<String, Error> {
     lines.push(format!("targets={targets}"));
     if let Some(mac) = &mac {
         lines.push(format!("set-mac={}", mac.is_some()));
-    }
-    lines.push(format!("set-vm-payload={}", payload.is_some()));
-    if let Some(digest) = &payload {
-        printed.push(format!(
-            "the stable suite lists {VM_PAYLOAD} {version} for amd64 with the digest {SUMS} lists"
-        ));
-        let targets = manifest::vm_payload_targets(&version.to_string(), digest);
-        lines.push(format!("vm-payload-targets={targets}"));
     }
     if let Some(output) = &args.output {
         append_output(output, &lines)?;

@@ -580,6 +580,7 @@ fn args(dir: &TestDir, bin: &str, platform: Platform) -> DebArgs {
         binary: dir.join(bin),
         version: VERSION,
         platform,
+        vm: None,
         out: dir.join("out"),
     }
 }

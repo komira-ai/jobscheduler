@@ -9,7 +9,6 @@
 use serde_json::{Map, Value, json};
 
 use super::super::deb::Platform;
-use crate::channels::apt::state::VM_PAYLOAD;
 
 /// The name of the host's repository entry of the stable suite: the file stem of
 /// `/etc/hostkeeper/repositories/komira-stable.sources`.
@@ -113,31 +112,6 @@ pub const PARAMS: [(&str, Param); 17] = [
     ("verify_deadline_secs", Param::Integer(VERIFY_DEADLINE_SECS)),
 ];
 
-/// The bound of the VM payload's `prepare`, in seconds. The package has no hook program, so
-/// hostkeeper's own step runs: it does nothing here, because the package is staged by the
-/// installer and no running service of the package is cordoned.
-pub const VM_PAYLOAD_PREPARE_SECS: u64 = 300;
-
-/// The bound of the VM payload's `cutover`. The built-in step waits for the manifest's run set
-/// to be running, and the set is empty, so it ends at once; the bound is a margin.
-pub const VM_PAYLOAD_CUTOVER_SECS: u64 = 300;
-
-/// The bound of the VM payload's `verify`. The built-in step waits for the (empty) run set to be
-/// healthy; the bound is a margin.
-pub const VM_PAYLOAD_VERIFY_SECS: u64 = 300;
-
-/// The bound of the VM payload's `rollback`: hostkeeper's own step puts the previous package
-/// back through the installer.
-pub const VM_PAYLOAD_ROLLBACK_SECS: u64 = 300;
-
-/// The bound of the VM payload's `cleanup`: removing what the update left behind.
-pub const VM_PAYLOAD_CLEANUP_SECS: u64 = 120;
-
-/// The time from the end of `cutover` to the end of the verdict of the VM payload. hostkeeper
-/// refuses a deadline below `verify` plus `rollback` (a failed verify must be able to roll
-/// back), so it is their sum.
-pub const VM_PAYLOAD_VERIFY_DEADLINE_SECS: u64 = VM_PAYLOAD_VERIFY_SECS + VM_PAYLOAD_ROLLBACK_SECS;
-
 /// The package identifier of the Mac installer package (`crates/xtask/src/macpkg.rs`).
 pub const MAC_PACKAGE: &str = "com.komira.js-agent";
 
@@ -236,59 +210,12 @@ pub fn manifest() -> Value {
     )
 }
 
-/// The hook manifest of the VM payload package (`js-vm-payload`).
-///
-/// The package holds files and no service, so the manifest is the smallest hostkeeper accepts:
-///
-/// - `hook` has no `command`, so the daemon runs its built-in steps: `prepare` and `cleanup` do
-///   nothing, and `cutover` and `verify` wait for the manifest's run set, which is empty and
-///   counts as live at once. hostkeeper's validator takes a `drain` or `resume` only with a
-///   command, so neither is named.
-/// - every bound but `prepare` is above 0, and `verifyDeadlineSecs` is at least `verify` plus
-///   `rollback`, as the validator requires.
-/// - there is no `run`, no `params` and no `healthUrl`: the package starts nothing.
-/// - `minHostkeeper` and `installerBounds` are js-agent's: the same installer stages and
-///   activates the package.
-#[must_use]
-pub fn vm_payload_manifest() -> Value {
-    json!({
-        "package": VM_PAYLOAD,
-        "hook": {
-            "timeoutSecs": {
-                "prepare": int64(VM_PAYLOAD_PREPARE_SECS),
-                "cutover": int64(VM_PAYLOAD_CUTOVER_SECS),
-                "verify": int64(VM_PAYLOAD_VERIFY_SECS),
-                "rollback": int64(VM_PAYLOAD_ROLLBACK_SECS),
-                "cleanup": int64(VM_PAYLOAD_CLEANUP_SECS),
-            },
-            "verifyDeadlineSecs": int64(VM_PAYLOAD_VERIFY_DEADLINE_SECS),
-            "cleanupRetries": CLEANUP_RETRIES,
-        },
-        "minHostkeeper": MIN_HOSTKEEPER,
-        "installerBounds": installer_bounds(),
-    })
-}
-
 /// The installer's bounds as the manifest writes them (64-bit integers, so strings).
 fn installer_bounds() -> Map<String, Value> {
     INSTALLER_BOUNDS
         .iter()
         .map(|(name, secs)| ((*name).to_owned(), int64(*secs)))
         .collect()
-}
-
-/// The targets of the VM payload: the one platform `linux-x86_64` (the package is amd64 only),
-/// with one entry of the installer `apt` for the `.deb` of `version` whose SHA-256 is `digest`.
-#[must_use]
-pub fn vm_payload_targets(version: &str, digest: &str) -> Value {
-    let entry = json!({
-        "installer": "apt",
-        "repository": REPOSITORY,
-        "packageVersion": version,
-        "digest": digest,
-        "manifest": vm_payload_manifest(),
-    });
-    json!({ Platform::LinuxX86_64.name(): { "entries": [entry] } })
 }
 
 /// A hook manifest of js-agent: its package, the hook's command, the units to run and the

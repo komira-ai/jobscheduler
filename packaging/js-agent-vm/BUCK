@@ -1,0 +1,29 @@
+# The VM files of js-agent's amd64 package (README.md; docs/design/vm-leases-linux.md, sections
+# 1.4, 2.2 and 2.7): `:files` is one directory laid out as the package installs them, built on the
+# build farm from js-vmm, Firecracker's release and the guest image. The release's farm job
+# `vm-files` (artifacts.yml, through farm.yml) builds it, and `cargo xtask release deb --vm <dir>`
+# puts it in js-agent's amd64 package and checks it there.
+
+load("@buildrules//rules/core:pinned_file.bzl", "pinned_file")
+load("//images/vm-guest:defs.bzl", "release_bin", "vm_files")
+
+# Firecracker v1.18.0, the release the probe booted (docs/design/vm-leases-linux.md, section 4):
+# its x86_64 archive, by the SHA-256 the release publishes beside it
+# (firecracker-v1.18.0-x86_64.tgz.sha256.txt).
+pinned_file(
+    name = "firecracker-v1.18.0-x86_64.tgz",
+    url = "https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz",
+    sha256 = "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd",
+    size_bytes = 7606252,
+)
+
+# What artifacts.yml's `vm-files` builds, through farm.yml:
+# `buck2 build //packaging/js-agent-vm:files --out <dir>`.
+vm_files(
+    name = "files",
+    driver = release_bin("js-vmm", "js-vmm"),
+    firecracker = ":firecracker-v1.18.0-x86_64.tgz",
+    firecracker_version = "v1.18.0",
+    image = "//images/vm-guest:blackbox",
+    visibility = ["PUBLIC"],
+)

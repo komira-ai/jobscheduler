@@ -128,7 +128,7 @@ fn a_published_mac_package_adds_the_macos_arm64_entry_and_sets_mac() {
     let args = with_mac(&dir, &Serve::Text(&sums_text), &Serve::Text(PKG_BYTES));
     let printed = run(&args).expect("the run passes");
     let lines = format!(
-        "set=true\npackage-version=1.2.3\ntargets={}\nset-mac=true\nset-vm-payload=false\n",
+        "set=true\npackage-version=1.2.3\ntargets={}\nset-mac=true\n",
         targets_with_mac()
     );
     assert_eq!(
@@ -165,7 +165,7 @@ fn an_unpublished_mac_package_leaves_the_linux_targets_as_they_are() {
     let args = with_mac(&dir, &Serve::Missing, &Serve::Missing);
     let printed = run(&args).expect("the run passes");
     let lines = format!(
-        "set=true\npackage-version=1.2.3\ntargets={}\nset-mac=false\nset-vm-payload=false\n",
+        "set=true\npackage-version=1.2.3\ntargets={}\nset-mac=false\n",
         golden()
     );
     assert_eq!(
@@ -187,7 +187,7 @@ fn a_403_for_the_mac_sums_is_an_unpublished_mac_package() {
     let args = with_mac(&dir, &Serve::Forbidden, &Serve::Forbidden);
     let printed = run(&args).expect("the run passes");
     let lines = format!(
-        "set=true\npackage-version=1.2.3\ntargets={}\nset-mac=false\nset-vm-payload=false\n",
+        "set=true\npackage-version=1.2.3\ntargets={}\nset-mac=false\n",
         golden()
     );
     assert_eq!(

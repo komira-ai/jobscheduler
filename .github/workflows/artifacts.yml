@@ -1,10 +1,10 @@
 # The files of a release, built and signed: the archives of the binaries (`*.tar.gz`), the
-# Debian package of js-agent for each of amd64 and arm64 (`js-agent_<version>_<arch>.deb`, made
-# by the two Linux legs of `build` with `cargo xtask release deb`), the container image of
+# Debian package of js-agent for each of amd64 and arm64 (`js-agent_<version>_<arch>.deb`; the
+# arm64 one is made by the arm64 leg of `build` with `cargo xtask release deb`, the amd64 one by
+# `deb-amd64`, which adds the VM files that `vm-files`, a call of farm.yml, builds on the build
+# farm: packaging/js-agent-vm/README.md), the container image of
 # js-lease-server for each of the two Linux targets (`js-lease-server-<version>-<target>.oci.tar`,
-# made by the same legs with `cargo xtask release image`), the VM payload package
-# (`js-vm-payload_<version>_amd64.deb`, built on the build farm by `vm-payload`, a call of
-# farm.yml; packaging/js-vm-payload/README.md), and one SHA256SUMS over all of them;
+# made by the two Linux legs with `cargo xtask release image`), and one SHA256SUMS over all of them;
 # on a push to main also their build provenance (`attest`) and, beside each package and each
 # image, the bundle of that file's own provenance attestation (`<file>.sigstore.json`), which
 # release.yml's apt jobs verify a package with before they put it in the apt repository and a
@@ -32,7 +32,7 @@
 #
 # Of the jobs of this file, only `attest` holds `id-token: write` and `attestations: write` to
 # sign, and only for a push to main (its `if:`; crates/xtask/tests/release_workflow holds both).
-# The two other jobs that hold `id-token: write` are `macos-farm` and `vm-payload`, because a call
+# The two other jobs that hold `id-token: write` are `macos-farm` and `vm-files`, because a call
 # grants the token that the jobs of the file it calls hold (to join the farm's network). Those are
 # jobs of macos-farm.yml and farm.yml, whose tokens name those files as their workflow, so no
 # token of theirs can sign as this file; crates/xtask/tests/apt_workflow refuses `id-token: write`
@@ -77,7 +77,9 @@ jobs:
         # and js-mdm are Linux-only; the client, the agent and the js-bundle CLI also build for
         # Apple silicon, in
         # `build-macos` or `macos-farm` below. `deb` is the platform `release deb` makes the
-        # Debian package of js-agent for, and `deb_arch` the architecture its file name carries.
+        # Debian package of js-agent for, and `deb_arch` the architecture its file name carries;
+        # only the arm64 leg has them, because the amd64 package waits for the VM files from the
+        # farm and `deb-amd64` makes it (a leg of a matrix cannot wait for another job).
         include:
           # Static musl binaries: they run on gcr.io/distroless/cc-debian12 and on any
           # Linux host of their architecture, whatever its libc. rustls links ring, which
@@ -85,8 +87,6 @@ jobs:
           - target: x86_64-unknown-linux-musl
             runner: ubuntu-24.04
             builds: js-lease-server:js-lease-server js-cli:js js-agent:js-agent js-bundle-cli:js-bundle js-mdm:js-mdm
-            deb: linux-x86_64
-            deb_arch: amd64
           - target: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
             builds: js-lease-server:js-lease-server js-cli:js js-agent:js-agent js-bundle-cli:js-bundle js-mdm:js-mdm
@@ -298,29 +298,73 @@ jobs:
       version: ${{ inputs.version }}
       what: release
 
-  # The VM payload package of the release, `js-vm-payload_<version>_amd64.deb`
-  # (packaging/js-vm-payload/README.md), built on the build farm with its test by farm.yml as
-  # `buck2 build //packaging/js-vm-payload:release -c js_vm_payload.version=<version>`, and
-  # uploaded by it as `dist-js-vm-payload`, which `sums` takes with the other `dist-*`. Its guest
-  # image is built only on the farm, so the release waits for the farm here: without it there is
-  # no SHA256SUMS and nothing is published. The call grants `id-token: write`, which farm.yml's job
-  # holds for the farm's network; its token names farm.yml, not this file, as the workflow (see the
-  # top of this file). Its farm-built js-vmm needs glibc 2.34 at most (buildrules links Rust for
-  # `x86_64-linux-gnu.2.34`), which every Linux host of the farm has.
-  vm-payload:
+  # The VM files of js-agent's amd64 package (packaging/js-agent-vm/README.md): js-vmm, Firecracker
+  # and the guest image, built on the build farm by farm.yml as
+  # `buck2 build //packaging/js-agent-vm:files` and uploaded by it as the directory artifact
+  # `js-agent-vm-files`, which `deb-amd64` puts into the package. The name is not `dist-*`, so
+  # `sums` does not take it as a release file. The guest image is built only on the farm, so the
+  # release waits for the farm here: without it there is no SHA256SUMS and nothing is published.
+  # The call grants `id-token: write`, which farm.yml's job holds for the farm's network; its token
+  # names farm.yml, not this file, as the workflow (see the top of this file). The farm-built
+  # js-vmm needs glibc 2.34 at most (buildrules links Rust for `x86_64-linux-gnu.2.34`), which
+  # every Linux host of the farm has.
+  vm-files:
     permissions:
       contents: read
       id-token: write
     uses: ./.github/workflows/farm.yml
     with:
-      vm_payload_version: ${{ inputs.version }}
+      vm_files: true
 
-  # One SHA256SUMS over every asset (the archives, the three .debs and the two images), checked before anything is
+  # The Debian package of js-agent for amd64, with the VM files. It is made here and not in
+  # `build`, because a leg of a matrix cannot wait for another job and the arm64 leg and the
+  # archives must not wait for the farm. The js-agent binary is the released one: the one in the
+  # x86_64 archive that `build` uploaded, the same bytes. `release deb` refuses a binary that
+  # does not print this version, and checks the package it wrote against the VM files it was
+  # given. It lands in dist, which `sums` takes with the other `dist-*`. No repository code
+  # other than xtask runs here, and the job holds `contents: read` only.
+  deb-amd64:
+    runs-on: ubuntu-24.04
+    needs: [build, vm-files]
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist-x86_64-unknown-linux-musl
+          path: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: js-agent-vm-files
+          path: vm
+      - name: Unpack the x86_64 js-agent archive
+        run: tar -xzf "release/js-agent-${VERSION}-x86_64-unknown-linux-musl.tar.gz"
+      - name: Package js-agent as a .deb with the VM files
+        run: cargo xtask release deb --binary "js-agent-${VERSION}-x86_64-unknown-linux-musl/js-agent" --version "$VERSION" --platform linux-x86_64 --vm vm --out dist
+      - name: Show the control file of the .deb
+        run: dpkg-deb --info "dist/js-agent_${VERSION}_amd64.deb"
+      - name: List the files of the .deb
+        run: dpkg-deb --contents "dist/js-agent_${VERSION}_amd64.deb"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist-deb-amd64
+          path: dist/js-agent_${{ inputs.version }}_amd64.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # One SHA256SUMS over every asset (the archives, the two .debs and the two images), checked before anything is
   # attested or published. No repository code runs here.
   sums:
-    needs: [build, build-macos, macos-farm, vm-payload]
+    needs: [build, build-macos, macos-farm, deb-amd64]
     # The Apple silicon archives come from whichever of `build-macos` and `macos-farm` ran.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.vm-payload.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.deb-amd64.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -340,7 +384,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          expected="js-$VERSION-aarch64-apple-darwin.tar.gz js-$VERSION-aarch64-unknown-linux-musl.tar.gz js-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent-$VERSION-aarch64-apple-darwin.tar.gz js-agent-$VERSION-aarch64-unknown-linux-musl.tar.gz js-agent-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent_${VERSION}_amd64.deb js-agent_${VERSION}_arm64.deb js-bundle-$VERSION-aarch64-apple-darwin.tar.gz js-bundle-$VERSION-aarch64-unknown-linux-musl.tar.gz js-bundle-$VERSION-x86_64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-aarch64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-aarch64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-x86_64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-x86_64-unknown-linux-musl.tar.gz js-mdm-$VERSION-aarch64-unknown-linux-musl.tar.gz js-mdm-$VERSION-x86_64-unknown-linux-musl.tar.gz js-vm-payload_${VERSION}_amd64.deb"
+          expected="js-$VERSION-aarch64-apple-darwin.tar.gz js-$VERSION-aarch64-unknown-linux-musl.tar.gz js-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent-$VERSION-aarch64-apple-darwin.tar.gz js-agent-$VERSION-aarch64-unknown-linux-musl.tar.gz js-agent-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent_${VERSION}_amd64.deb js-agent_${VERSION}_arm64.deb js-bundle-$VERSION-aarch64-apple-darwin.tar.gz js-bundle-$VERSION-aarch64-unknown-linux-musl.tar.gz js-bundle-$VERSION-x86_64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-aarch64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-aarch64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-x86_64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-x86_64-unknown-linux-musl.tar.gz js-mdm-$VERSION-aarch64-unknown-linux-musl.tar.gz js-mdm-$VERSION-x86_64-unknown-linux-musl.tar.gz"
           actual="$(ls | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
           if [ "$actual" != "$expected" ]; then
             echo "::error::unexpected assets: '$actual' (expected '$expected')"
@@ -406,14 +450,6 @@ jobs:
         env:
           BUNDLE: ${{ steps.provenance-deb-arm64.outputs.bundle-path }}
         run: cp "$BUNDLE" "dist/js-agent_${VERSION}_arm64.deb.sigstore.json"
-      - id: provenance-deb-vm-payload
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/js-vm-payload_${{ inputs.version }}_amd64.deb
-      - name: Name the bundle of the VM payload .deb
-        env:
-          BUNDLE: ${{ steps.provenance-deb-vm-payload.outputs.bundle-path }}
-        run: cp "$BUNDLE" "dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json"
       - id: provenance-image-x86-64
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:

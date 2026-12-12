@@ -232,15 +232,13 @@ vm_image_test = rule(
     },
 )
 
-def _vm_payload_impl(ctx):
-    out = ctx.actions.declare_output("js-vm-payload_{}_amd64.deb".format(ctx.attrs.version))
+def _vm_files_impl(ctx):
+    out = ctx.actions.declare_output(ctx.label.name, dir = True)
     work = ctx.actions.declare_output("work", dir = True)
     ctx.actions.run(
         cmd_args(
             _tool(ctx),
             "payload",
-            "--version",
-            ctx.attrs.version,
             "--driver",
             ctx.attrs.driver,
             "--firecracker",
@@ -254,52 +252,21 @@ def _vm_payload_impl(ctx):
             "--out",
             out.as_output(),
         ),
-        category = "vm_payload",
+        category = "vm_files",
     )
     return [DefaultInfo(default_output = out)]
 
-# The VM payload package (packaging/js-vm-payload/README.md): `js-vm-payload_<version>_amd64.deb`,
-# holding the driver helper, Firecracker and its jailer with their manifest, and the guest image.
-vm_payload = rule(
-    impl = _vm_payload_impl,
+# The VM files of js-agent's amd64 package (packaging/js-agent-vm/README.md): one directory laid
+# out as the package installs them, holding the driver helper, Firecracker and its jailer with
+# their manifest, the guest image, `SHA256SUMS` of the store and Firecracker's licences. The
+# release's `cargo xtask release deb --vm <dir>` puts them in the package and checks them there.
+vm_files = rule(
+    impl = _vm_files_impl,
     attrs = {
         "driver": attrs.source(),
         "firecracker": attrs.source(),
         "firecracker_version": attrs.string(),
         "image": attrs.source(),
-        "version": attrs.string(),
         "_tool": attrs.dep(default = _TOOL),
-    },
-)
-
-def _vm_payload_test_impl(ctx):
-    marker = ctx.actions.declare_output("passed")
-    ctx.actions.run(
-        cmd_args(_tool(ctx), "payload-check", "--deb", ctx.attrs.deb, "--marker", marker.as_output()),
-        category = "vm_payload_test",
-    )
-    return [DefaultInfo(default_output = marker)]
-
-# The package's test, run when the target is built: the package holds exactly its files, owned by
-# root, and its manifests and SHA256SUMS name each file by its SHA-256 (`js-vm-image payload-check`).
-vm_payload_test = rule(
-    impl = _vm_payload_test_impl,
-    attrs = {
-        "deb": attrs.source(),
-        "_tool": attrs.dep(default = _TOOL),
-    },
-)
-
-def _vm_payload_release_impl(ctx):
-    return [DefaultInfo(default_output = ctx.attrs.deb, other_outputs = ctx.attrs.test[DefaultInfo].default_outputs)]
-
-# The package a release publishes: `deb` as the default output, with the default output of its
-# test `test` built beside it, so a build of the target fails when the test fails. `buck2 build
-# --out` copies the default output alone, the package.
-vm_payload_release = rule(
-    impl = _vm_payload_release_impl,
-    attrs = {
-        "deb": attrs.source(),
-        "test": attrs.dep(),
     },
 )

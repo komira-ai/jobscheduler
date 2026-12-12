@@ -1,6 +1,5 @@
-//! Reads a VM payload package back ([`read_package`]) and checks it ([`check`]): what the
-//! `payload-check` action runs on the package the build made, and what the tests of the agent and
-//! the driver read the package's files with.
+//! Reads a Debian package back ([`read_package`]) and checks the VM files of js-agent's amd64
+//! package ([`check`]): what `cargo xtask release deb --vm` runs on the package it made.
 //!
 //! Nothing is unpacked to disk and no file is held in memory but the small ones the check parses
 //! (the two manifests and `SHA256SUMS`): the data archive is read as a stream.
@@ -14,8 +13,8 @@ use serde::Deserialize;
 
 use crate::manifest::{self, KERNEL, MANIFEST, Manifest, ROOTFS};
 use crate::payload::{
-    self, ARCHITECTURE, FIRECRACKER, JAILER, NAME, POSTINST, STORE, SUMS, bin_manifest,
-    hash_reader, sums,
+    self, ARCHITECTURE, DEPENDS, DOC, FIRECRACKER, JAILER, PACKAGE, RETIRED, STORE, SUMS,
+    SUMS_CHECK, bin_manifest, hash_reader, sums,
 };
 use crate::{Error, io};
 
@@ -249,11 +248,14 @@ struct BinManifest {
     jailer: String,
 }
 
-/// Checks the package `deb`: it is `js-vm-payload` for `amd64` with the package's postinst; it
-/// holds exactly the files of [`payload::files`], with their modes, every entry owned by `root`;
-/// `bin/manifest.json` names the SHA-256 of `bin/firecracker` and `bin/jailer` in the package's
-/// own form; `base` is a guest image whose manifest names each of its files by its SHA-256 and
-/// size, in the manifest's own form; and `SHA256SUMS` names every store file by its SHA-256.
+/// Checks the VM files of js-agent's amd64 package `deb`: the package is [`PACKAGE`] for
+/// [`ARCHITECTURE`], depends on [`DEPENDS`], conflicts with and replaces [`RETIRED`], and its
+/// postinst runs [`SUMS_CHECK`]; it holds every file of [`payload::files`], with its mode, and no
+/// other file in the store, beside `SHA256SUMS` or among Firecracker's licences; every entry is
+/// owned by `root`; `bin/manifest.json` names the SHA-256 of `bin/firecracker` and `bin/jailer`
+/// in its own form; `base` is a guest image whose manifest names each of its files by its
+/// SHA-256 and size, in the manifest's own form; and `SHA256SUMS` names every store file by its
+/// SHA-256. js-agent's other files are not looked at but for their owner.
 ///
 /// # Errors
 ///
@@ -318,9 +320,20 @@ pub fn check(deb: &Path) -> Result<Checked, Error> {
     }
 }
 
-/// The control file names the package and its architecture, and the postinst is the package's.
+/// Whether the control field `value`, a comma-separated list, names the package `name` as one of
+/// its items (alone, or as one alternative of an item).
+fn names(value: Option<&str>, name: &str) -> bool {
+    value.is_some_and(|value| {
+        value
+            .split([',', '|'])
+            .any(|item| item.split_whitespace().next() == Some(name))
+    })
+}
+
+/// The control file names js-agent for amd64, depends on [`DEPENDS`], conflicts with and replaces
+/// [`RETIRED`], and the postinst checks the store.
 fn check_control(control: &Control, wrong: &mut Vec<String>) {
-    for (field, want) in [("Package", NAME), ("Architecture", ARCHITECTURE)] {
+    for (field, want) in [("Package", PACKAGE), ("Architecture", ARCHITECTURE)] {
         let got = control.field(field);
         if got != Some(want) {
             wrong.push(format!("control: {field} is {got:?}, not {want:?}"));
@@ -330,12 +343,38 @@ fn check_control(control: &Control, wrong: &mut Vec<String>) {
         Some(version) if payload::is_version(version) => {}
         got => wrong.push(format!("control: Version is {got:?}, not a Debian version")),
     }
-    if control.postinst.as_deref() != Some(POSTINST) {
-        wrong.push("postinst is not the package's".to_owned());
+    for (field, want) in [
+        ("Depends", DEPENDS),
+        ("Conflicts", RETIRED),
+        ("Replaces", RETIRED),
+    ] {
+        let got = control.field(field);
+        if !names(got, want) {
+            wrong.push(format!(
+                "control: {field} is {got:?}, which does not name {want}"
+            ));
+        }
+    }
+    let checks = control
+        .postinst
+        .as_deref()
+        .is_some_and(|text| text.lines().any(|line| line.trim() == SUMS_CHECK));
+    if !checks {
+        wrong.push(format!("postinst does not run `{SUMS_CHECK}`"));
     }
 }
 
-/// The package holds exactly the files of [`payload::files`], with their modes.
+/// The directories only the VM files are in: a file the package holds there must be one of them.
+fn vm_only(path: &str) -> bool {
+    let sums_dir = SUMS.rsplit_once('/').map_or(SUMS, |(dir, _)| dir);
+    [STORE, sums_dir, DOC].iter().any(|dir| {
+        path.strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// The package holds every file of [`payload::files`], with its mode, and no other file where
+/// only they are.
 fn check_files(seen: &BTreeMap<String, Seen>, wrong: &mut Vec<String>) {
     let want: BTreeMap<String, u32> = payload::files()
         .into_iter()
@@ -350,10 +389,11 @@ fn check_files(seen: &BTreeMap<String, Seen>, wrong: &mut Vec<String>) {
             Some(_) => {}
         }
     }
-    for path in seen.keys().filter(|path| !want.contains_key(*path)) {
-        wrong.push(format!(
-            "it holds {path}, which is not a file of the package"
-        ));
+    let extra = seen
+        .keys()
+        .filter(|path| vm_only(path) && !want.contains_key(*path));
+    for path in extra {
+        wrong.push(format!("it holds {path}, which is not one of the VM files"));
     }
 }
 

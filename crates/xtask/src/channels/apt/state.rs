@@ -44,21 +44,9 @@ pub const POOL_DIR: &str = "pool/jobscheduler";
 /// The agent package the release publishes.
 pub const PACKAGE: &str = "js-agent";
 
-/// The VM payload package the release publishes beside [`PACKAGE`]: the VM monitor, Firecracker
-/// and the guest image.
-pub const VM_PAYLOAD: &str = "js-vm-payload";
-
-/// The architectures [`VM_PAYLOAD`] is built for: `amd64` alone.
-pub const VM_PAYLOAD_ARCHS: &[&str] = &["amd64"];
-
-/// `<package>_<version>_<architecture>.deb`, the package file and its name in the pool.
-pub fn package_file_name(package: &str, version: &str, architecture: &str) -> String {
-    format!("{package}_{version}_{architecture}.deb")
-}
-
 /// `js-agent_<version>_<architecture>.deb`, the package file and its name in the pool.
 pub fn file_name(version: &str, architecture: &str) -> String {
-    package_file_name(PACKAGE, version, architecture)
+    format!("{PACKAGE}_{version}_{architecture}.deb")
 }
 
 /// The architectures that are read and written even when no `Release` lists them yet.

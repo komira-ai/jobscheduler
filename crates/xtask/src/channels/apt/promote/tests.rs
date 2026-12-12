@@ -235,7 +235,7 @@ fn a_promotion_lists_the_testing_entries_in_stable_with_no_package_written_and_k
     lab.publish(Suite::Testing, "t", &lab.debs, "1.2.3");
     let sums = lab.sums(&lab.debs, "1.2.3");
     let said = lab.promote("p", "1.2.3", &sums).expect("promote");
-    assert_eq!(said, ["apt promote: added 3, dropped 0, listed 4"]);
+    assert_eq!(said, ["apt promote: added 2, dropped 0, listed 3"]);
     let listed = lab.listed("p");
     let digest = |arch: &str| {
         sha256_hex(
@@ -247,13 +247,6 @@ fn a_promotion_lists_the_testing_entries_in_stable_with_no_package_written_and_k
         [
             ("another".to_owned(), "9.9.9".to_owned(), "ee".to_owned()),
             ("js-agent".to_owned(), "1.2.3".to_owned(), digest("amd64")),
-            (
-                "js-vm-payload".to_owned(),
-                "1.2.3".to_owned(),
-                sha256_hex(
-                    &std::fs::read(lab.debs.join("js-vm-payload_1.2.3_amd64.deb")).expect("deb")
-                )
-            ),
             ("js-agent".to_owned(), "1.2.3".to_owned(), digest("arm64")),
         ]
     );
@@ -291,7 +284,7 @@ fn promoting_a_version_twice_writes_the_same_index_and_changes_no_entry() {
     lab.promote("one", "1.2.3", &sums).expect("first");
     lab.write_stable("one");
     let said = lab.promote("two", "1.2.3", &sums).expect("second");
-    assert_eq!(said, ["apt promote: added 0, dropped 0, listed 4"]);
+    assert_eq!(said, ["apt promote: added 0, dropped 0, listed 3"]);
     assert_eq!(lab.listed("one"), lab.listed("two"));
     for rel in [
         "main/binary-amd64/Packages",
@@ -348,54 +341,6 @@ fn an_entry_whose_digest_is_not_the_one_in_sha256sums_is_refused() {
 }
 
 #[test]
-fn a_release_whose_vm_payload_is_not_in_sha256sums_or_testing_or_differs_is_refused() {
-    // Catches: a promotion of the agent packages alone, or of a VM payload other than the one
-    // that was verified.
-    let name = "js-vm-payload_1.2.3_amd64.deb";
-    let lab = Lab::new("promote-payload", "1.2.3");
-    lab.publish(Suite::Testing, "t", &lab.debs, "1.2.3");
-    let sums = lab.sums(&lab.debs, "1.2.3");
-    let text = std::fs::read_to_string(&sums).expect("sums");
-    let rewrite = |keep: &dyn Fn(&str) -> Option<String>| -> String {
-        text.lines().filter_map(keep).collect()
-    };
-
-    let without = rewrite(&|l| (!l.ends_with(name)).then(|| format!("{l}\n")));
-    std::fs::write(&sums, without).expect("write");
-    let e = lab.promote("p", "1.2.3", &sums).unwrap_err().to_string();
-    assert!(e.contains(&format!("SHA256SUMS lists no {name}")), "{e}");
-
-    let other = sha256_hex(b"other bytes");
-    let forged = rewrite(&|l| match l.split_once("  ") {
-        Some((_, n)) if n == name => Some(format!("{other}  {n}\n")),
-        _ => Some(format!("{l}\n")),
-    });
-    std::fs::write(&sums, forged).expect("write");
-    let e = lab.promote("q", "1.2.3", &sums).unwrap_err().to_string();
-    assert!(
-        e.contains(&format!(
-            "testing lists {name} with sha256 {}, but SHA256SUMS lists {other}",
-            sha256_hex(&std::fs::read(lab.debs.join(name)).expect("deb"))
-        )),
-        "{e}"
-    );
-
-    // Testing lists the agent packages but not the payload.
-    std::fs::write(&sums, &text).expect("write");
-    let packages = key("testing", "main/binary-amd64/Packages");
-    let listing = String::from_utf8(lab.aws.get(&packages).expect("packages")).expect("text");
-    let kept: Vec<&str> = listing
-        .split("\n\n")
-        .filter(|stanza| !stanza.contains("Package: js-vm-payload\n"))
-        .collect();
-    assert_eq!(kept.len() + 1, listing.split("\n\n").count());
-    lab.aws.put(&packages, kept.join("\n\n").as_bytes());
-    let e = lab.promote("r", "1.2.3", &sums).unwrap_err().to_string();
-    assert!(e.contains(&format!("testing does not list {name}")), "{e}");
-    assert!(!lab.path("r-promoted").exists());
-}
-
-#[test]
 fn sums_that_do_not_list_a_package_or_cannot_be_read_refuse_the_promotion() {
     // Catches: a promotion with no digest to hold the entries to.
     let lab = Lab::new("promote-no-sums", "1.2.3");
@@ -445,17 +390,6 @@ fn a_stable_that_is_newer_or_lists_the_version_with_other_bytes_is_refused() {
         let bytes = deb::build("1.2.3", arch, &files);
         std::fs::write(other.join(deb::file_name("1.2.3", arch)), bytes).expect("write");
     }
-    let payload = deb::build_of(
-        "js-vm-payload",
-        "1.2.3",
-        "amd64",
-        &deb::payload_files(b"monitor", b"another notice"),
-    );
-    std::fs::write(
-        other.join(deb::payload_file_name("1.2.3", "amd64")),
-        payload,
-    )
-    .expect("write");
     // The pool already holds the testing bytes, so the stable index is built directly.
     let current = lab.path("s-current");
     read(&lab.aws, Suite::Stable, BUCKET, &current).expect("read");

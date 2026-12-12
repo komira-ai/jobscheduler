@@ -1,5 +1,5 @@
-//! `release deb --binary <path> --version <X.Y.Z> --platform linux-x86_64|linux-arm64 --out
-//! <dir>`: the Debian package of one Linux platform's `js-agent`,
+//! `release deb --binary <path> --version <X.Y.Z> --platform linux-x86_64|linux-arm64 [--vm <dir>]
+//! --out <dir>`: the Debian package of one Linux platform's `js-agent`,
 //! `<out>/js-agent_<version>_<arch>.deb` (`amd64` for `linux-x86_64`, `arm64` for `linux-arm64`).
 //! The package may not exist already. Nothing here runs `dpkg`; `artifacts.yml` runs
 //! `dpkg-deb --info` and `dpkg-deb --contents` on the result and its `sums` job lists the file
@@ -7,6 +7,17 @@
 //!
 //! The package holds [`FILES`], every one owned by `root:root`: what hostkeeper's native apt
 //! installer puts on a host, and what a host without hostkeeper places by hand.
+//!
+//! With `--vm <dir>`, which only `linux-x86_64` takes, the package also holds the VM files
+//! ([`js_vm_image::payload::files`]: the driver helper, Firecracker and its jailer, the guest
+//! image, the store's `SHA256SUMS` and Firecracker's licences), read from `<dir>`, where the
+//! build farm's `//packaging/js-agent-vm:files` laid them out at their paths
+//! (packaging/js-agent-vm/README.md). Its control file then depends on `e2fsprogs` as well and
+//! conflicts with and replaces `js-vm-payload`, the package the files shipped in before; and once
+//! written the package is read back and its VM files checked
+//! ([`js_vm_image::payload_read::check`]), and a package that fails is removed. Every file is held
+//! in memory while the package is made: the guest image's root disk, the largest, is a few
+//! hundred MiB, which a hosted runner holds.
 //!
 //! The package depends on [`DEPENDS`] alone (the binary is static musl): the program its
 //! [`POSTINST`] runs, which every host that runs the package's units already has, so
@@ -191,6 +202,10 @@ impl Platform {
 /// The arguments of `release deb`.
 #[derive(clap::Args)]
 pub struct DebArgs {
+    /// The VM files, laid out at their paths in the package (`//packaging/js-agent-vm:files`);
+    /// `linux-x86_64` alone.
+    #[arg(long)]
+    pub vm: Option<PathBuf>,
     /// The built program, of the platform `--platform` names. Never run.
     #[arg(long)]
     pub binary: PathBuf,
@@ -248,13 +263,43 @@ pub fn files(binary: &[u8]) -> Vec<File> {
         .collect()
 }
 
-/// The `control` file of `version` for `architecture` holding `files`.
+/// The VM files read from `dir`, where they lie at their paths in the package, with their
+/// modes, paths without the leading slash.
+///
+/// # Errors
+/// [`Error::Io`] for a file `dir` lacks or that cannot be read.
+pub fn vm_files(dir: &Path) -> Result<Vec<File>, Error> {
+    js_vm_image::payload::files()
+        .into_iter()
+        .map(|file| {
+            let rel = file.path.trim_start_matches('/').to_owned();
+            let from = dir.join(&rel);
+            let bytes = std::fs::read(&from).map_err(|e| io_error(&from, &e))?;
+            Ok((rel, file.mode, bytes))
+        })
+        .collect()
+}
+
+/// Whether `files` hold the VM files: the driver helper among them.
+fn holds_vm(files: &[File]) -> bool {
+    let driver = js_vm_image::payload::DRIVER.trim_start_matches('/');
+    files.iter().any(|(path, _, _)| path == driver)
+}
+
+/// The `control` file of `version` for `architecture` holding `files`: with the VM files it
+/// depends on `e2fsprogs` as well, and conflicts with and replaces `js-vm-payload`.
 #[must_use]
 pub fn control(version: Version, architecture: &str, files: &[File]) -> String {
+    use js_vm_image::payload::{DEPENDS as VM_DEPENDS, RETIRED};
     let bytes: usize = files.iter().map(|(_, _, content)| content.len()).sum();
+    let relations = if holds_vm(files) {
+        format!("Depends: {DEPENDS}, {VM_DEPENDS}\nConflicts: {RETIRED}\nReplaces: {RETIRED}\n")
+    } else {
+        format!("Depends: {DEPENDS}\n")
+    };
     let mut text = format!(
         "Package: {NAME}\nVersion: {version}\nArchitecture: {architecture}\n\
-         Maintainer: {MAINTAINER}\nInstalled-Size: {}\nDepends: {DEPENDS}\n\
+         Maintainer: {MAINTAINER}\nInstalled-Size: {}\n{relations}\
          Section: admin\nPriority: optional\nHomepage: {HOMEPAGE}\nDescription: {SYNOPSIS}\n",
         bytes.div_ceil(1024),
     );
@@ -426,12 +471,20 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 
 /// Runs `release deb`: the line to print, `<name>: sha256 <hex>, <n> bytes`.
 ///
-/// The binary is read and judged before anything is written.
+/// The binary and the VM files are read and judged before anything is written; a package with
+/// the VM files is checked once written.
 ///
 /// # Errors
-/// [`Error::Io`] for the binary, the directory or the package (an existing package is
-/// refused); [`Error::VersionNotInBinary`] for a binary that does not hold [`version_marker`].
+/// [`Error::VmNotForPlatform`] for `--vm` with `linux-arm64`; [`Error::Io`] for the binary, a VM
+/// file, the directory or the package (an existing package is refused);
+/// [`Error::VersionNotInBinary`] for a binary that does not hold [`version_marker`];
+/// [`Error::VmFilesCheck`] for a package whose VM files fail their check.
 pub fn run(args: &DebArgs) -> Result<String, Error> {
+    if args.vm.is_some() && args.platform != Platform::LinuxX86_64 {
+        return Err(Error::VmNotForPlatform {
+            platform: args.platform.name(),
+        });
+    }
     let binary = std::fs::read(&args.binary).map_err(|e| io_error(&args.binary, &e))?;
     if !holds(&binary, version_marker(args.version).as_bytes()) {
         return Err(Error::VersionNotInBinary {
@@ -439,10 +492,24 @@ pub fn run(args: &DebArgs) -> Result<String, Error> {
             version: args.version.to_string(),
         });
     }
-    let package = build(args.version, args.platform, &files(&binary))?;
+    let mut packaged = files(&binary);
+    if let Some(dir) = &args.vm {
+        packaged.extend(vm_files(dir)?);
+    }
+    let package = build(args.version, args.platform, &packaged)?;
     std::fs::create_dir_all(&args.out).map_err(|e| io_error(&args.out, &e))?;
     let name = file_name(args.version, args.platform);
-    write_new(&args.out.join(&name), &package)?;
+    let path = args.out.join(&name);
+    write_new(&path, &package)?;
+    if args.vm.is_some()
+        && let Err(e) = js_vm_image::payload_read::check(&path)
+    {
+        let _ = std::fs::remove_file(&path);
+        return Err(Error::VmFilesCheck {
+            path: path.display().to_string(),
+            why: e.to_string(),
+        });
+    }
     Ok(format!(
         "{name}: sha256 {}, {} bytes",
         hex::encode(Sha256::digest(&package)),
@@ -452,3 +519,6 @@ pub fn run(args: &DebArgs) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod vm_tests;

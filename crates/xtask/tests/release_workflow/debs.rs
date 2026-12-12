@@ -1,29 +1,34 @@
-//! The Debian packages of js-agent in the release: in artifacts.yml each Linux leg makes its
-//! architecture's package, `sums` lists both, `attest` signs them and writes each package's
-//! bundle, and `verify` checks them; release.yml's `publish` uploads them with their bundles. No
-//! hostkeeper archive, index or package verb is run by either file any more.
+//! The Debian packages of js-agent in the release: in artifacts.yml the arm64 leg of `build`
+//! makes the arm64 package and the job `deb-amd64` makes the amd64 one (vm_files.rs), `sums`
+//! lists both, `attest` signs them and writes each package's bundle, and `verify` checks them;
+//! release.yml's `publish` uploads them with their bundles. No hostkeeper archive, index or
+//! package verb is run by either file any more.
 
 use super::{artifacts_workflow, job, jobs, legs, step, workflow};
 
 /// The two architectures a .deb is made for, with the platform `release deb` names each by.
 const DEBS: [(&str, &str); 2] = [("amd64", "linux-x86_64"), ("arm64", "linux-arm64")];
 
-/// The `deb` and `deb_arch` of each leg, by target.
+/// The `deb` and `deb_arch` of each leg, by target: the arm64 leg alone makes its package in
+/// `build`; the amd64 package waits for the VM files from the farm, so `deb-amd64` makes it and
+/// the x86_64 leg names no `deb`.
 const LEG_DEBS: [(&str, &str, &str); 2] = [
-    ("x86_64-unknown-linux-musl", "linux-x86_64", "amd64"),
+    ("x86_64-unknown-linux-musl", "", ""),
     ("aarch64-unknown-linux-musl", "linux-arm64", "arm64"),
 ];
 
-/// Asserts that the matrix names, for each leg, the platform and the architecture of its .deb
-/// (the two Linux legs, the only legs of the matrix; the Apple silicon build has none), that every leg builds `js-agent`, and that the
-/// `build` job packages it in three named steps (`release deb`, `dpkg-deb --info`, `dpkg-deb
-/// --contents`), each running one command under `matrix.deb != ''`, after the binaries are
-/// checked and before the artifact is uploaded, with the binary just built, the release version
-/// and `dist`; and that the upload carries the `.deb` beside the `.tar.gz`. Catches a leg that
-/// ships no package, a package made from another leg's binary, a package made on the Mac leg,
-/// and a package left out of the artifact, which `sums` would then miss.
+/// Asserts that the matrix names the platform and the architecture of the .deb for the arm64
+/// leg alone (the two Linux legs are the only legs of the matrix; the x86_64 leg has none, its
+/// package is made by `deb-amd64`), that every leg builds `js-agent`, and that the `build` job
+/// packages the arm64 binary in three named steps (`release deb`, `dpkg-deb --info`, `dpkg-deb
+/// --contents`), each running one command under
+/// `matrix.deb != ''`, after the binaries are checked and before the artifact is uploaded, with
+/// the binary just built, the release version and `dist`; and that the upload carries the `.deb`
+/// beside the `.tar.gz`. Catches a leg that ships no package, a package made from another leg's
+/// binary, a package made on the Mac leg, an x86_64 leg that still makes the amd64 package
+/// without the VM files, and a package left out of the artifact, which `sums` would then miss.
 #[test]
-fn each_linux_leg_packages_the_agent_as_a_deb_and_uploads_it() {
+fn the_arm64_leg_packages_the_agent_as_a_deb_and_uploads_it() {
     let text = artifacts_workflow();
     let jobs = jobs(&text);
     let build = job(&jobs, "build");
@@ -86,17 +91,10 @@ fn each_linux_leg_packages_the_agent_as_a_deb_and_uploads_it() {
     assert!(joined.contains(
         "path: |\n            dist/*.tar.gz\n            dist/*.deb\n            dist/*.oci.tar\n"
     ));
-    // The platform the matrix names is one `release deb` is given for the architecture.
-    for (arch, platform) in DEBS {
-        assert!(
-            legs.iter().any(|l| l.deb == platform && l.deb_arch == arch),
-            "{arch} {platform}"
-        );
-    }
 }
 
 /// Asserts that `sums` runs no repository code and no hostkeeper verb (it downloads the legs'
-/// artifacts and sums them), lists the archives, the three .debs (the VM payload package is amd64 alone) and the two images, and writes
+/// artifacts and sums them), lists the archives, the two .debs and the two images, and writes
 /// SHA256SUMS over exactly the archives, the .debs and the images, after the list of assets is
 /// checked. Catches sums that leave a package out, a leftover index, and a checkout beside the
 /// sums.
@@ -162,19 +160,10 @@ fn attest_verify_and_publish_carry_the_debs_and_their_bundles() {
         attest.contains("VERSION: ${{ inputs.version }}"),
         "{attest}"
     );
-    // The VM payload package is amd64 alone and is attested after the two of js-agent
-    // (artifacts.rs holds its steps).
-    let vm_payload = attest
-        .find("subject-path: dist/js-vm-payload_${{ inputs.version }}_amd64.deb\n")
-        .expect("the VM payload .deb's attestation");
-    let last_agent = attest
-        .find("subject-path: dist/js-agent_${{ inputs.version }}_arm64.deb\n")
-        .expect("the arm64 .deb's attestation");
-    assert!(last_agent < vm_payload, "{attest}");
-    // One for each of the three .debs and two for the images (images.rs reads the latter).
+    // One for each of the two .debs and two for the images (images.rs reads the latter).
     assert_eq!(
         attest.matches("cp \"$BUNDLE\"").count(),
-        DEBS.len() + 1 + 2,
+        DEBS.len() + 2,
         "{attest}"
     );
     assert!(
@@ -217,10 +206,10 @@ fn attest_verify_and_publish_carry_the_debs_and_their_bundles() {
         publish.contains("for package in ./*.deb ./*.oci.tar; do"),
         "{publish}"
     );
-    // The body of a new draft names the VM payload package beside the two of js-agent.
+    // The body of a new draft says that the amd64 package carries the VM files.
     assert!(
         publish.contains(
-            "the js-agent .deb packages for amd64 and arm64, the VM payload .deb package (js-vm-payload) for amd64, and the js-lease-server container images"
+            "the js-agent .deb packages for amd64 (with the VM files: js-vmm, Firecracker and the guest image) and arm64, and the js-lease-server container images"
         ),
         "{publish}"
     );
