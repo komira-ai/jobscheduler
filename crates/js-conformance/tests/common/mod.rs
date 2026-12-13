@@ -15,6 +15,7 @@ pub fn hello(host: &str, shape: &Shape) -> Hello {
         pool: "pool".into(),
         agent_version: "0.1.0".into(),
         swap_bytes: None,
+        zswap: None,
         agent_start_secs: None,
         instance: None,
         shape: WireShape {

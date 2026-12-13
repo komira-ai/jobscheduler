@@ -685,3 +685,7 @@ mod terms_tests;
 #[cfg(test)]
 #[path = "memory_live_tests.rs"]
 mod live_tests;
+
+#[cfg(test)]
+#[path = "memory_switch_tests.rs"]
+mod switch_tests;

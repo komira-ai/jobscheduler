@@ -16,6 +16,7 @@ fn hello() -> Hello {
         pool: "macs".into(),
         agent_version: "0.1.0".into(),
         swap_bytes: None,
+        zswap: None,
         agent_start_secs: None,
         instance: None,
         shape: WireShape {

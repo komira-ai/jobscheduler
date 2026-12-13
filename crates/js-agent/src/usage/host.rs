@@ -16,6 +16,8 @@ pub const PROC_STAT: &str = "/proc/stat";
 pub const PROC_CPU_PRESSURE: &str = "/proc/pressure/cpu";
 /// The kernel's memory accounting of the host.
 pub const PROC_MEMINFO: &str = "/proc/meminfo";
+/// The kernel's switch for zswap: `Y` when the compressed swap cache is on, `N` when off.
+pub const ZSWAP_ENABLED: &str = "/sys/module/zswap/parameters/enabled";
 /// The kernel's account of the agent process itself.
 pub const PROC_SELF_STATUS: &str = "/proc/self/status";
 /// Microseconds in one tick of `/proc/stat`. The kernel reports it in `USER_HZ`, which is 100 a
@@ -112,6 +114,24 @@ pub fn host_swap_bytes(platform: &Platform, files: &dyn FileReader) -> Option<u6
             .ok()
             .as_deref()
             .and_then(parse_meminfo_swap_total_bytes),
+    }
+}
+
+/// Whether zswap is on: `/sys/module/zswap/parameters/enabled` reading `Y` or `y` is `Some(true)`,
+/// `N` or `n` is `Some(false)` (the text trimmed). `None` when the file cannot be read (a kernel
+/// without zswap has none), when it holds anything else, and on a Mac, which has no zswap. Never
+/// an error: a host without the figure still joins.
+pub fn host_zswap(platform: &Platform, files: &dyn FileReader) -> Option<bool> {
+    match platform.is_macos() {
+        true => None,
+        false => files
+            .read(ZSWAP_ENABLED)
+            .ok()
+            .and_then(|text| match text.trim() {
+                "Y" | "y" => Some(true),
+                "N" | "n" => Some(false),
+                _ => None,
+            }),
     }
 }
 

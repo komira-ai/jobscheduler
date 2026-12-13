@@ -99,7 +99,8 @@ pub use ids::{
 pub use isa::{Arch, ArmVersion, IsaLevel, UnknownArch, UnknownIsaLevel, X86Level, normalise_arch};
 pub use job::{
     DISK_GIB_KEY, EXEC_KEY, ExecMode, ImageDigestRef, ImageRefError, JobContainer, OS_VERSION_KEY,
-    Os, PlatformConflict, Requirements, RequirementsError, UnknownExecMode, UnknownOs,
+    Os, PlatformConflict, Requirements, RequirementsError, SWAP_BYTES_KEY, UnknownExecMode,
+    UnknownOs, ZSWAP_KEY,
 };
 pub use job_id::{JobId, JobIdError, JobIdFault, MAX_JOB_ID_LEN};
 pub use labels::{LabelError, Labels, RESERVED_PREFIX, ReservedKey};

@@ -6,7 +6,8 @@ use std::fmt;
 
 use js_elastic::SignedIdentity;
 use js_types::{
-    ACCEL_KEYS, Accelerator, HostId, Model, ProviderId, Resources, Shape, TypeError, accelerator_of,
+    ACCEL_KEYS, Accelerator, HostId, Model, ProviderId, Resources, SWAP_BYTES_KEY, Shape,
+    TypeError, ZSWAP_KEY, accelerator_of,
 };
 use serde::{Deserialize, Serialize};
 
@@ -351,6 +352,12 @@ pub struct Hello {
     /// from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_bytes: Option<u64>,
+    /// Whether zswap is on, as the agent read it when it started: zswap's `enabled` parameter
+    /// (`/sys/module/zswap/parameters/enabled`) reads `Y` (true) or `N` (false). Absent from an
+    /// agent that predates the field, from one that could not read it, and from a Mac's agent; a
+    /// server from before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zswap: Option<bool>,
     /// When the agent program that sends the hello started, in whole seconds since the Unix
     /// epoch: the wall clock as the program read it once at its start. A handover in place runs
     /// the new program in the same process, and that program reads its own start, so the time
@@ -404,15 +411,24 @@ mod signed_identity {
     }
 }
 
+/// Whether `key` is a capability [`Hello::to_shape`] derives from a field of the hello.
+fn swap_fact(key: &str) -> bool {
+    key == SWAP_BYTES_KEY || key == ZSWAP_KEY
+}
+
 impl Hello {
     /// The shape the host offers: its resource vector and its capabilities. The
     /// `accelerator.*` capabilities the host sent are dropped and replaced by the facts of
     /// [`Hello::accelerator`], so a host cannot report an accelerator its class, count and
-    /// devices do not state.
+    /// devices do not state. The `swap-bytes` and `zswap` capabilities the host sent are dropped
+    /// the same way and replaced by [`Hello::swap_bytes`] (its value in bytes, when sent) and
+    /// [`Hello::zswap`] (`true`, only when sent as true), so a host cannot claim swap facts its
+    /// fields do not state.
     pub fn to_shape(&self) -> Result<Shape, TypeError> {
         let resources = self.shape.to_resources()?;
         let mut capabilities = self.capabilities.clone();
-        capabilities.retain(|key, _| !ACCEL_KEYS.contains(&key.as_str()));
+        capabilities
+            .retain(|key, _| !ACCEL_KEYS.contains(&key.as_str()) && !swap_fact(key.as_str()));
         let facts = self
             .accelerator()
             .map_or_else(Vec::new, |found| found.to_capabilities());
@@ -421,6 +437,12 @@ impl Hello {
                 .into_iter()
                 .map(|(key, value)| (key.to_owned(), value)),
         );
+        if let Some(swap) = self.swap_bytes {
+            capabilities.insert(SWAP_BYTES_KEY.to_owned(), swap.to_string());
+        }
+        if self.zswap == Some(true) {
+            capabilities.insert(ZSWAP_KEY.to_owned(), "true".to_owned());
+        }
         Ok(Shape::new(resources, capabilities))
     }
 

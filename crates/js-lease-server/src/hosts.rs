@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
-use js_caps::{FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, UNIX_SOCKETS};
+use js_caps::{FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, SWAP_BYTES, UNIX_SOCKETS, ZSWAP};
 use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
 use js_types::sched::usage::NodeLoad;
@@ -295,7 +295,8 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// places nothing (a request cannot name it), so only the listing carries it. The memory cap on
 /// the host's jobs ([`MEMORY_CAP_BYTES`]) is listed as the host is placed by it: the one its last
 /// hello reported, or none, whatever the pool's shape names, so an operator reads which hosts the
-/// placer may judge by memory curve. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
+/// placer may judge by memory curve. So are the swap size ([`SWAP_BYTES`]) and zswap ([`ZSWAP`])
+/// its hello reported. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
 /// ([`LOCAL_MOUNTS`]) its agent gives a native job, so an operator reads which Macs take a job
 /// that asks for them.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
@@ -307,7 +308,13 @@ fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
             .entry(FULL_DISK_ACCESS.to_owned())
             .or_insert_with(|| state.clone());
     }
-    for key in [MEMORY_CAP_BYTES, UNIX_SOCKETS, LOCAL_MOUNTS] {
+    for key in [
+        MEMORY_CAP_BYTES,
+        SWAP_BYTES,
+        ZSWAP,
+        UNIX_SOCKETS,
+        LOCAL_MOUNTS,
+    ] {
         listed.remove(key);
         let value = claimed.and_then(|claim| claim.get(key));
         listed.extend(value.map(|value| (key.to_owned(), value.clone())));
@@ -723,6 +730,52 @@ mod tests {
         let expected = caps(&[("arch", "x86_64"), ("memory-cap-bytes", "251658240000")]);
         assert_eq!(listed(host(&plain, Some(&capped))), expected);
         assert_eq!(listed(host(&naming, Some(&capped))), expected);
+    }
+
+    /// Asserts the swap size and zswap a registered host is listed with, each map in full: none
+    /// for a host with no claim and for one whose claim reports neither, though the pool's shape
+    /// names them; the claim's (`68719476736`, `true`) in place of the pool's; the claim's size
+    /// alone when it reports no zswap; and the pool's other capabilities kept. It catches a
+    /// listing that never shows which hosts report swap facts, and one that shows a value the
+    /// placer does not place the host by.
+    #[test]
+    fn a_registered_host_lists_the_swap_facts_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |pool: &[(&str, &str)], claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(pool));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let plain = [("arch", "x86_64")];
+        let naming = [("arch", "x86_64"), ("swap-bytes", "1"), ("zswap", "true")];
+        let swapping = [
+            ("os", "linux"),
+            ("swap-bytes", "68719476736"),
+            ("zswap", "true"),
+        ];
+        let swap_only = [("os", "linux"), ("swap-bytes", "68719476736")];
+        assert_eq!(listed(host(&naming, None)), caps(&plain));
+        assert_eq!(
+            listed(host(&naming, Some(&[("os", "linux")]))),
+            caps(&plain)
+        );
+        let expected = caps(&[
+            ("arch", "x86_64"),
+            ("swap-bytes", "68719476736"),
+            ("zswap", "true"),
+        ]);
+        assert_eq!(listed(host(&plain, Some(&swapping))), expected);
+        assert_eq!(listed(host(&naming, Some(&swapping))), expected);
+        let expected = caps(&[("arch", "x86_64"), ("swap-bytes", "68719476736")]);
+        assert_eq!(listed(host(&naming, Some(&swap_only))), expected);
     }
 
     /// Asserts the Unix sockets and mounts a registered Mac is listed with, each map in full:

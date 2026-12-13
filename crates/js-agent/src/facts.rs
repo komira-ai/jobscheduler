@@ -609,6 +609,8 @@ pub struct Detected {
     pub gpus: Gpus,
     /// Bytes of swap, never room: [`crate::usage::host_swap_bytes`].
     pub swap_bytes: Option<u64>,
+    /// Whether zswap is on: [`crate::usage::host_zswap`].
+    pub zswap: Option<bool>,
     /// Things worth the operator's attention, such as a failed GPU probe.
     pub warnings: Vec<String>,
 }
@@ -652,6 +654,7 @@ pub fn detect(
             memory_bytes,
             gpus: probed.unwrap_or_else(|_| Gpus::none()),
             swap_bytes: crate::usage::host_swap_bytes(platform, files),
+            zswap: crate::usage::host_zswap(platform, files),
             warnings: [cpu_note, cgroup_warning, gpu_warning]
                 .into_iter()
                 .flatten()
@@ -779,6 +782,7 @@ fn accepted(gpus: Gpus) -> Result<Gpus, String> {
         pool: "gpu-check".to_owned(),
         agent_version: "0".to_owned(),
         swap_bytes: None,
+        zswap: None,
         agent_start_secs: None,
         instance: None,
         shape: WireShape {
