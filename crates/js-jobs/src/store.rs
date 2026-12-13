@@ -51,6 +51,7 @@ pub use cordons::{CordonWrite, UncordonWrite};
 pub use ends::EndTold;
 pub use freed::FreedPage;
 pub use held::{HeldRequeue, RequeuedFor};
+pub use hosts::JobRows;
 
 pub use index::Backfill;
 pub use live::LiveFilter;
