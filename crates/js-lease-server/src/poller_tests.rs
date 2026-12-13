@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use js_jobs::{JobId, JobState, NewJob};
+use js_types::Clock;
 
 use super::{pass, poked_pass};
 use crate::agent_api::job_rig::{FakeAgent, Rig, clocked_rig, spec};
@@ -120,12 +121,23 @@ fn queue(rig: &Rig, name: &str) {
     rig.jobs.insert_queued(new).unwrap();
 }
 
+/// The rest of the gap at the server's clock now: [`super::BEAT_PASS_GAP`] less the time since
+/// the last pass a heartbeat brought began. Read off the clock, not summed from the test's own
+/// steps: the rig's store moves the same clock on each of its syncs.
+fn gap_left(rig: &Rig) -> Duration {
+    let began = *rig.agents.poller.beat_pass.lock().unwrap();
+    let began = began.expect("a heartbeat's pass ran");
+    let since = rig.agents.clock.now().millis() - began.millis();
+    super::BEAT_PASS_GAP - Duration::from_millis(since)
+}
+
 /// Asserts that a heartbeat's poke that comes less than the gap after the last pass a
 /// heartbeat brought began runs no pass and answers the rest of the gap, and that one at the
-/// gap's end runs it: a pass that places `job-a`, `job-b` queued and a poke 100 ms on (no
-/// pass: 150 ms left, `job-b` still queued), then a poke 150 ms later, whose pass places it. It
-/// catches a heartbeat's pass that is not spaced, one put off past the gap, and a wait told
-/// from the wrong start.
+/// gap's end runs it: a pass that places `job-a`, `job-b` queued and a poke 100 ms on (no pass:
+/// the rest of the gap, less than 150 ms as the store's syncs move the clock too, and `job-b`
+/// still queued), then a poke when that rest is over, whose pass places it. It catches a
+/// heartbeat's pass that is not spaced, one put off past the gap, and a wait told from the
+/// wrong start.
 #[tokio::test]
 async fn a_heartbeats_poke_within_the_gap_runs_no_pass_until_the_gap_is_over() {
     let rig = rig_with_a_queued_job("poller_gap");
@@ -134,10 +146,12 @@ async fn a_heartbeats_poke_within_the_gap_runs_no_pass_until_the_gap_is_over() {
     assert_eq!(rig.job(&id("job-a")).state, JobState::Placed);
     queue(&rig, "job-b");
     rig.advance(Duration::from_millis(100));
+    let left = gap_left(&rig);
+    assert!(left > Duration::ZERO && left <= Duration::from_millis(150));
     rig.agents.poller.poke_after_beat();
-    assert_eq!(pass(&rig.agents).await, Some(Duration::from_millis(150)));
+    assert_eq!(pass(&rig.agents).await, Some(left));
     assert_eq!(rig.job(&id("job-b")).state, JobState::Queued);
-    rig.advance(Duration::from_millis(150));
+    rig.advance(gap_left(&rig));
     rig.agents.poller.poke_after_beat();
     assert_eq!(pass(&rig.agents).await, None);
     assert_eq!(rig.job(&id("job-b")).state, JobState::Placed);
