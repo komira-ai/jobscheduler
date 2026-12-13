@@ -173,6 +173,12 @@ impl Engine {
         *tally = (tally.0.saturating_add(1), job.clone(), named);
     }
 
+    /// Forgets when `worker`'s `memory-curve` terms were last said: its host is gone, and a host
+    /// that comes back under its name has its terms said at its first refusal.
+    pub(super) fn forget_memory_said(&mut self, worker: &WorkerId) {
+        self.refused.memory_said.remove(worker);
+    }
+
     /// The refusals the walks since the last call booked, emptying the book, with the hosts
     /// refused as `memory-curve` whose terms are due at info at the engine's time
     /// ([`MEMORY_TERMS_EVERY_MS`]).
@@ -246,9 +252,10 @@ impl Refused {
     /// Tells `metrics` each refusal by host and kind, logs one debug line per host (its count
     /// for each kind, with the job and the figures of the latest refusal of that kind, and last
     /// its count for a provider down ([`PROVIDER_DOWN`]), with the latest job and the providers
-    /// down there that it named), and then, when any host refused, one info line for the whole
-    /// pass ([`summary`]): how many hosts refused, the count of each reason over them, and each
-    /// host's count of each reason.
+    /// down there that it named), then one info line for each host whose `memory-curve` terms
+    /// are due ([`MEMORY_TERMS_EVERY_MS`], [`Refused::announce_memory_terms`]), and then, when
+    /// any host refused, one info line for the whole pass ([`summary`]): how many hosts refused,
+    /// the count of each reason over them, and each host's count of each reason.
     pub fn announce(&self, metrics: &dyn PassMetrics) {
         let hosts: BTreeSet<&HostId> = self.hosts.keys().chain(self.down.keys()).collect();
         let mut tallies = Vec::with_capacity(hosts.len());

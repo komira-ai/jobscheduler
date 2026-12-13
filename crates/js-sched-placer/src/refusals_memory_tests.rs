@@ -12,7 +12,7 @@ use js_types::HostId;
 
 use crate::engine::jobs::{OpenHost, PassMetrics};
 use crate::engine::memory_terms::MemoryTerms;
-use crate::engine::rig::{at, engine_with, every, host};
+use crate::engine::rig::{at, candidate, engine_with, every, host};
 use crate::engine::{Engine, Settings};
 use crate::map;
 use crate::sizes::curve_rig::capture_targets;
@@ -100,7 +100,7 @@ fn a_memory_curve_refusal_says_its_figures_and_terms_at_info() {
 /// the count and latest job of that pass alone. Catches a line at every pass (hundreds a
 /// minute in a stretch) and a host never said again once said.
 #[test]
-fn a_host_s_terms_are_said_again_only_a_minute_later() {
+fn a_hosts_terms_are_said_again_only_a_minute_later() {
     let mut engine = engine();
     tick(&mut engine, 1_000);
     refuse(&mut engine, "a", "j1");
@@ -144,4 +144,21 @@ fn each_host_keeps_its_own_minute() {
     refuse(&mut engine, "a", "j5");
     refuse(&mut engine, "b", "j6");
     assert_eq!(said(&mut engine), [line("a", 1, "j5")]);
+}
+
+/// Asserts a host that is gone and comes back under its name has its terms said at its first
+/// refusal: `a` said at 1 s, gone at 10 s, up again and refused at 20 s, said then. Catches a
+/// gone host's minute kept, so the host's first stretch after it is back shows no terms.
+#[test]
+fn a_host_that_is_gone_and_back_is_said_at_its_first_refusal() {
+    let mut engine = engine();
+    tick(&mut engine, 1_000);
+    refuse(&mut engine, "a", "j1");
+    assert_eq!(said(&mut engine), [line("a", 1, "j1")]);
+    engine.host_gone(&host("a"));
+    let back = candidate("a", &[]);
+    engine.host_up(&back.host, &back.shape, at(20_000));
+    tick(&mut engine, 20_000);
+    refuse(&mut engine, "a", "j2");
+    assert_eq!(said(&mut engine), [line("a", 1, "j2")]);
 }
