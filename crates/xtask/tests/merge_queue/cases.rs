@@ -2,8 +2,8 @@
 //! checked, or hold the queue, is refused with exactly its own lines.
 
 use crate::check::{
-    AGGREGATE, ALWAYS, CANCEL, COMPARE_BASE, COMPARE_STEP, GROUP, NOT_REUSED, QUEUE_RUN_IF, fail_if,
-    problems, ruleset,
+    AGGREGATE, ALWAYS, CANCEL, COMPARE_BASE, COMPARE_STEP, GROUP, NOT_REUSED, QUEUE_RUN_IF,
+    fail_if, problems, ruleset,
 };
 use crate::read;
 

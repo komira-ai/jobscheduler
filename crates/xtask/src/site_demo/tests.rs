@@ -498,9 +498,12 @@ fn the_end_of_the_wait_names_the_server_that_did_not_answer() {
 
 /// The committed recording, read: the block of the home page of the documentation that holds it.
 fn committed() -> String {
-    let page =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(PAGE))
-            .expect("the page of the recording");
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(PAGE),
+    )
+    .expect("the page of the recording");
     recording(&page).expect("the page shows a recording")
 }
 

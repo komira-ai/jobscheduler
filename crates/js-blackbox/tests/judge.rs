@@ -577,7 +577,10 @@ fn the_install_smokes_server_and_pool_are_the_install_pages() {
     // Catches: the install page's "Start the server" changed and the install smoke still running
     // the old command line or pool, so that a page whose example no longer starts is not seen.
     let page = repository_file("docs/install.md");
-    let pool = page_block(&page, "```toml\n# agent-pool.toml: the pool the agents join\n");
+    let pool = page_block(
+        &page,
+        "```toml\n# agent-pool.toml: the pool the agents join\n",
+    );
     assert_eq!(pool, INSTALL_POOL);
     assert!(INSTALL_POOL.contains(&format!("name = \"{INSTALL_POOL_NAME}\"\n")));
 

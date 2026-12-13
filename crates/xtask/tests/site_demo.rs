@@ -88,9 +88,12 @@ impl Setup {
 /// The committed recording: the `text` block of the home page of the documentation (docs/index.md)
 /// that holds it.
 fn committed() -> String {
-    let page =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(PAGE))
-            .expect("the page of the recording");
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(PAGE),
+    )
+    .expect("the page of the recording");
     recording(&page).expect("the page shows a recording")
 }
 

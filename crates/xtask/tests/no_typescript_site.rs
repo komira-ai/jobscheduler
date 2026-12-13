@@ -80,8 +80,8 @@ fn walk(dir: &Path, prefix: &str, found: &mut Vec<String>) {
 
 /// Whether the file at `path` (from the root), named `name`, belongs to a TypeScript or npm site.
 fn of_a_site(path: &str, name: &str) -> bool {
-    let tsconfig = name == "tsconfig.json"
-        || (name.starts_with("tsconfig.") && name.ends_with(".json"));
+    let tsconfig =
+        name == "tsconfig.json" || (name.starts_with("tsconfig.") && name.ends_with(".json"));
     path.starts_with(OLD_SITE)
         || TYPESCRIPT.iter().any(|end| name.ends_with(end))
         || NPM_FILES.contains(&name)
