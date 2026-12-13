@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use js_caps::{FLAG_SET, SWAP_BYTES, ZSWAP};
 use js_sizing::MEMORY_SLOTS;
-use js_types::{Resources, Shape};
+use js_types::{HostId, Resources, Shape};
 
 use super::HostCharge;
 use super::tests::{
@@ -19,7 +19,9 @@ use super::tests::{
     walk, world,
 };
 use crate::engine::Engine;
+use crate::engine::jobs_walker::walker;
 use crate::engine::rig::{at, capped_shape, host};
+use crate::room::Room;
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
 
@@ -259,4 +261,47 @@ fn a_host_that_takes_the_mean_charge_charges_no_class_floor() {
     assert!(on_a.iter().all(|slot| *slot <= GIB), "{on_a:?}");
     let on_c = charge(&engine, "c").unwrap().jobs;
     assert_eq!(on_c.iter().max(), Some(&(50 * GIB)));
+}
+
+/// What a queued job of `compile` holds when it waits for hosts `a` and `b`, both named for
+/// memory, held to 20 GiB and read at 9 GiB, `b` reporting `facts`: the starts of its memory
+/// there, in slots from now, and the host and start it holds ([`Engine::reservation`]), as the
+/// walk's backfill asks at [`NOW_MS`].
+fn reserved(facts: &[(&str, &str)]) -> ([Option<usize>; 2], BTreeMap<HostId, usize>) {
+    let (mut engine, tables) = world((Curves::On, naming(&["a", "b"])), &["a", "b"], BIG);
+    hello(&mut engine, "b", facts);
+    let job = queued_of(&tables, "c-1", "compile");
+    hear(&mut engine, "a", (1, 9 * GIB), NOW_MS - 1_000);
+    hear(&mut engine, "b", (1, 9 * GIB), NOW_MS - 1_000);
+    let open = open_of(&[("a", Some(ROOM)), ("b", Some(ROOM))]);
+    engine.set_room(Room::of(&open, &[]));
+    let (a, b) = (host("a"), host("b"));
+    let hosts = [&a, &b];
+    let now = at(NOW_MS);
+    engine.begin_curve_walk(hosts.into_iter(), std::slice::from_ref(&job), now);
+    let walker = walker(&job, now).expect("a job of compile is offered");
+    let memory = engine.memory_booking(&walker, &hosts, now);
+    let starts = [
+        engine.memory_start(&a, &memory),
+        engine.memory_start(&b, &memory),
+    ];
+    let held = engine.reservation(&walker, (hosts.into_iter(), false), now);
+    (starts, held)
+}
+
+/// Asserts a job that waits holds a host by its mean row where the host takes the mean charge:
+/// `compile` adds 10 GiB at its peak by its mean row, so it fits `b`, which reports swap and
+/// zswap, from now (9 GiB and 10 GiB is 19 GiB), and never fits `a` by today's row (9 GiB and
+/// 12,416 MiB is over 20 GiB), so it holds `b` from slot 0. With `b` reporting neither fact,
+/// it fits neither host at any start, and holds the first host it would fill least, `a`.
+/// Catches a reservation that tests a host taking the mean charge by today's row, which would
+/// find no start on `b` and hold `a`.
+#[test]
+fn a_waiting_job_holds_the_host_its_mean_row_fits_on_a_host_that_takes_the_mean() {
+    let (starts, held) = reserved(&swapped());
+    assert_eq!(starts, [None, Some(0)]);
+    assert_eq!(held, BTreeMap::from([(host("b"), 0)]));
+    let (starts, held) = reserved(&[]);
+    assert_eq!(starts, [None, None]);
+    assert_eq!(held, BTreeMap::from([(host("a"), 0)]));
 }
