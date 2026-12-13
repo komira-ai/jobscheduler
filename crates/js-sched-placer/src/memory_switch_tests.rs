@@ -15,13 +15,13 @@ use js_types::{Resources, Shape};
 
 use super::HostCharge;
 use super::tests::{
-    charge, flat_of, hear, low, memory_refusal, naming, open_of, peak, placed_on, running, walk,
-    world,
+    Figures, charge, flat_of, hear, low, memory_refusal, naming, open_of, peak, placed_on, running,
+    walk, world,
 };
 use crate::engine::Engine;
 use crate::engine::rig::{at, capped_shape, host};
 use crate::sizes::Curves;
-use crate::sizes::curve_rig::{queued_of, teach_memory};
+use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
 
 /// The farm time of the walks, in milliseconds: the memory charge's tests' time.
 const NOW_MS: u64 = 5_000_000;
@@ -179,10 +179,7 @@ fn a_host_that_stops_reporting_swap_is_charged_today_s_charge_from_the_next_walk
 
 /// The jobs of `queued` a walk over host `on` alone places, with `on` read 9 GiB in use and
 /// reporting `facts`, and the `memory-curve` refusal of `on`.
-fn placed(
-    facts: &[(&str, &str)],
-    queued: &[&str],
-) -> (Vec<String>, Option<(String, u64, u64, u64)>) {
+fn placed(facts: &[(&str, &str)], queued: &[&str]) -> (Vec<String>, Option<Figures>) {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     hello(&mut engine, "a", facts);
     let queued: Vec<_> = queued
@@ -215,7 +212,7 @@ fn a_queued_job_is_tested_and_counted_by_its_mean_row_on_a_host_that_takes_the_m
 }
 
 /// Asserts a host that takes the mean charge has no class live floor: `long` holds 1 GiB for
-/// 300 s in each of its 24 runs; a job of it 10 s old runs on `a` and on `c`, and one 200 s old
+/// 320 s (8 s a point) in each of its 24 runs; a job of it 10 s old runs on `a` and on `c`, and one 200 s old
 /// runs on `b` and reports holding 50 GiB. On `a`, which reports swap and zswap, the young job is
 /// charged at most its class's 1 GiB at every slot; on `c`, which reports neither, today's charge
 /// raises it to the 50 GiB its older class-mate holds from the slot it turns 128 s old. Catches
@@ -224,7 +221,11 @@ fn a_queued_job_is_tested_and_counted_by_its_mean_row_on_a_host_that_takes_the_m
 fn a_host_that_takes_the_mean_charge_charges_no_class_floor() {
     let names = ["a", "b", "c"];
     let (mut engine, tables) = world((Curves::On, naming(&names)), &names, BIG);
-    teach_memory(engine.sizes(), &tables, ("long", 24), &[1_024; 300]);
+    for n in 0..24 {
+        let id = format!("long-{n:02}");
+        let job = memory_run_at(&tables, (&id, "long"), (8, &[1_024; 40]));
+        assert!(engine.sizes().observe(&job, run_booking()), "{id}");
+    }
     hello(&mut engine, "a", &swapped());
     let model = queued_of(&tables, "model", "long");
     let flat = flat_of("compile", BIG);
