@@ -10,6 +10,14 @@
 //! whatever the number of hosts: the count of each reason, over all hosts and per host. The
 //! book holds a few entries per host, whatever the number of jobs.
 //!
+//! A host refused as `memory-curve` also gets an info line of its own, so the default log level
+//! shows what filled its memory charge: the latest such refusal's figures (`counted + new >
+//! limit`) and the terms of the charge at the slot it names ([`super::memory_terms`]): the
+//! jobs' charge, the leases, the residual, the host's reading and the jobs and classes charged
+//! the most. A pass says it for a host at most once in [`MEMORY_TERMS_EVERY_MS`] of farm time,
+//! the first pass that refuses the host after that long saying it again, so a stretch of
+//! refusals shows its terms about once a minute per host rather than at every pass.
+//!
 //! A host the walk's own ledger ([`crate::room::Room`]) finds full by the memory its
 //! allocations book is refused before the scheduler sees it, and is booked the same way as a
 //! `booked-memory` refusal with the ledger's figures ([`crate::room::Room::memory_refusal`]).
@@ -34,7 +42,7 @@ use std::fmt::Write as _;
 use js_jobs::JobId;
 use js_sched::{CurveTerms, HostRefusal, MeasuredSplit, Refusal, RefusalKind};
 use js_types::HostId;
-use js_types::sched::WorkerId;
+use js_types::sched::{FarmTime, WorkerId};
 use tracing::{debug, info, warn};
 
 use super::Engine;
@@ -45,6 +53,11 @@ use crate::map;
 /// The reason a host refused a queued job for a mount provider down there that the job names,
 /// as the pass's line and the metrics spell it.
 const PROVIDER_DOWN: &str = "provider-down";
+
+/// The least farm time, in milliseconds, between two info lines of one host's `memory-curve`
+/// terms: a pass says them for a host refused as `memory-curve` when no pass has said them for
+/// it in this long.
+pub(super) const MEMORY_TERMS_EVERY_MS: u64 = 60_000;
 
 /// How often a host refused jobs for a provider down, the latest job and the providers down
 /// there that it named.
@@ -71,6 +84,9 @@ pub(crate) struct Book {
     /// The hosts refused jobs for a provider down ([`PROVIDER_DOWN`]).
     down: BTreeMap<HostId, DownTally>,
     dropped: u64,
+    /// When a pass last said each host's `memory-curve` terms at info: kept across passes, so
+    /// they are said at most once in [`MEMORY_TERMS_EVERY_MS`].
+    memory_said: BTreeMap<WorkerId, FarmTime>,
 }
 
 /// What the book held when the pass took it.
@@ -83,6 +99,8 @@ pub struct Refused {
     down: BTreeMap<HostId, DownTally>,
     /// Refusals the scheduler's buffer could not keep.
     dropped: u64,
+    /// The hosts whose latest `memory-curve` refusal, with its terms, this pass says at info.
+    memory_due: BTreeSet<HostId>,
 }
 
 impl Engine {
@@ -155,9 +173,29 @@ impl Engine {
         *tally = (tally.0.saturating_add(1), job.clone(), named);
     }
 
-    /// The refusals the walks since the last call booked, emptying the book.
+    /// The refusals the walks since the last call booked, emptying the book, with the hosts
+    /// refused as `memory-curve` whose terms are due at info at the engine's time
+    /// ([`MEMORY_TERMS_EVERY_MS`]).
     pub fn take_refused(&mut self) -> Refused {
-        let book = std::mem::take(&mut self.refused);
+        let now = self.now;
+        let mut book = std::mem::take(&mut self.refused);
+        let mut said = std::mem::take(&mut book.memory_said);
+        let curve = book.hosts.iter();
+        let curve = curve.filter(|(_, kinds)| kinds.contains_key(&RefusalKind::MemoryCurve));
+        let due: Vec<WorkerId> = curve
+            .map(|(worker, _)| worker.clone())
+            .filter(|worker| {
+                let last = said.get(worker).map(|at| at.as_millis());
+                let since = last.map(|last| now.as_millis().saturating_sub(last));
+                since.is_none_or(|since| since >= MEMORY_TERMS_EVERY_MS)
+            })
+            .collect();
+        for worker in &due {
+            said.insert(worker.clone(), now);
+        }
+        self.refused.memory_said = said;
+        let memory_due = due.iter().filter_map(|worker| map::host_id(worker).ok());
+        let memory_due = memory_due.collect();
         // Every worker of the engine is a host's (`map::worker`), so each name is a host id.
         let hosts = book.hosts.into_iter().filter_map(|(worker, kinds)| {
             let kinds = kinds
@@ -170,6 +208,7 @@ impl Engine {
             hosts: hosts.collect(),
             down: book.down,
             dropped: book.dropped,
+            memory_due,
         }
     }
 }
@@ -240,6 +279,7 @@ impl Refused {
             debug!(host = %host, refusals = %said, "a host refused queued jobs in this pass");
             tallies.push((host, counts));
         }
+        self.announce_memory_terms();
         if let Some((hosts, reasons, refusals)) = summary(&tallies) {
             info!(hosts, reasons = %reasons, refusals = %refusals, "queued jobs were refused in this pass");
         }
@@ -247,6 +287,31 @@ impl Refused {
             warn!(
                 dropped = self.dropped,
                 "refusals the scheduler could not keep were counted and not logged"
+            );
+        }
+    }
+}
+
+impl Refused {
+    /// Logs at info, for each host whose `memory-curve` terms are due ([`MEMORY_TERMS_EVERY_MS`]),
+    /// how many jobs it refused as `memory-curve` in the pass and the latest one's figures
+    /// (`counted + new > limit`), then what filled its charge at the slot it names
+    /// ([`MemoryTerms`]).
+    fn announce_memory_terms(&self) {
+        let due = self.hosts.iter();
+        let due = due.filter(|(host, _)| self.memory_due.contains(*host));
+        let due = due.flat_map(|(host, kinds)| {
+            let tally = kinds.get(&RefusalKind::MemoryCurve);
+            tally.map(|tally| (host, tally))
+        });
+        for (host, (count, (job, latest, memory))) in due {
+            let detail = detail(latest, memory.as_ref());
+            info!(
+                host = %host,
+                refused = count,
+                job = %job,
+                detail = %detail,
+                "a host refused queued jobs as memory-curve; what filled its memory charge"
             );
         }
     }
@@ -354,3 +419,7 @@ fn figures(refusal: &Refusal) -> String {
 #[cfg(test)]
 #[path = "refusals_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "refusals_memory_tests.rs"]
+mod memory_tests;
