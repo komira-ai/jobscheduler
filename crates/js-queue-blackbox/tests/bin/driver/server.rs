@@ -16,6 +16,7 @@ use std::time::Duration;
 use js_blackbox::{FARM_POOL, MAC_POOL, SERVER_ARGS, arguments, render};
 use js_queue_blackbox::config::{ClassedClient, config_file};
 use js_queue_blackbox::metrics::Scrape;
+use js_queue_blackbox::ports::Reserved;
 use rustls::crypto::ring::default_provider;
 use serde_json::{Value, json};
 use ureq::Agent;
@@ -79,13 +80,6 @@ fn directory(path: &Path, mode: u32) -> Result<(), String> {
     fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
         .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// A port of the loopback no one listens on now.
-fn free_port() -> Result<u16, String> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    Ok(port)
 }
 
 /// A token of 64 hex digits, from the system's random source.
@@ -241,8 +235,17 @@ impl Files {
         }
         put(&etc.join("tls.pem"), &ctx.pki.server.cert, 0o444)?;
         put(&etc.join("agent-client-ca.pem"), &ctx.pki.ca_pem(), 0o444)?;
-        let (agent_port, job_port, ready_port, metrics_port) =
-            (free_port()?, free_port()?, free_port()?, free_port()?);
+        // Every port the server binds, picked together so that no two are the same (a port
+        // picked and let go may be picked again), and let go before the server binds them.
+        let ports = Reserved::loopback(5)
+            .and_then(|reserved| reserved.ports())
+            .map_err(|e| format!("loopback ports: {e}"))?;
+        let [agent_port, job_port, ready_port, metrics_port, listen_port] = ports[..] else {
+            return Err(format!(
+                "loopback ports: 5 asked for, {} given",
+                ports.len()
+            ));
+        };
         let text = |p: &Path| p.display().to_string();
         let args = render(
             SERVER_ARGS,
@@ -276,7 +279,7 @@ impl Files {
                     class: *class,
                 });
             }
-            let listen = format!("127.0.0.1:{}", free_port()?);
+            let listen = format!("127.0.0.1:{listen_port}");
             let file = config_file(&argv, &pools, &listen, &clients).map_err(|e| e.to_string())?;
             let path = etc.join("js-server.toml");
             put(&path, &file, 0o444)?;
