@@ -26,7 +26,7 @@ This rule replaces the 99% line and branch rule kbf uses (rule R6 of `docs/desig
 The pages of `docs/` and this README are checked by the build: `docs/docs.toml` lists the pages, and `//:docs` (the farm lane builds it, `docs/farm.md`) runs every block a page holds, checks every link, and only then writes the site, `jobscheduler.dev`, into `buck-out`. A block runs in an empty directory with no network and the client `js` of the same commit on its path, and what it prints must be what the page shows. This one shows `js` refusing a server it would reach over plain `http://` off the loopback, before it connects or reads the token file:
 
 ```sh exit=2
-js --server http://jobs.example:7301 --token-fil token pool list
+js --server http://jobs.example:7301 --token-file token pool list
 ```
 
 ```output
