@@ -35,6 +35,7 @@ mod estimate_feed;
 mod feed_retention;
 mod job_wall;
 mod listen;
+pub(crate) mod log_level;
 mod pack_limit;
 mod placement;
 pub(crate) mod placement_curves;
@@ -362,6 +363,9 @@ pub struct Cli {
     /// `store:unreachable` holds. The first tick that succeeds clears both.
     #[arg(long, default_value = DEFAULT_UNREACHABLE_AFTER, value_parser = parse_duration)]
     pub store_unreachable_after: Duration,
+    /// The least severe level of the lines the server writes: error, warn, info, debug or trace.
+    #[arg(long, value_enum, default_value = log_level::DEFAULT_LOG_LEVEL)]
+    pub log_level: log_level::LogLevel,
 }
 
 /// What a client may hold open (see the module doc of `listener`). The flags set
@@ -564,6 +568,7 @@ pub struct Config {
     pub(crate) store: Option<StoreSetting>,
     /// `--store-unreachable-after`, `server.store_unreachable_after`.
     pub(crate) store_unreachable_after: Duration,
+    pub(crate) log_level: log_level::LogLevel,
 }
 
 impl Config {
@@ -650,6 +655,7 @@ impl Config {
             logs: file::LogsConfig::None,
             store,
             store_unreachable_after: cli.store_unreachable_after,
+            log_level: cli.log_level,
         })
     }
 
@@ -779,6 +785,7 @@ impl Config {
             logs,
             store,
             store_unreachable_after: server.store_unreachable_after,
+            log_level: server.log_level,
         })
     }
 

@@ -12,12 +12,15 @@ const INIT: &str = env!("CARGO_BIN_EXE_js-vm-overlay-init");
 const IMAGE: &str = env!("CARGO_BIN_EXE_js-vm-image");
 const FAKE: &str = env!("CARGO_BIN_EXE_js-vm-image-fake-init");
 
-/// A root holding the stand-ins at the guest's paths.
+/// A root holding the stand-ins at the guest's paths, each a symbolic link to the fake: the fake
+/// records each run by the path it was run by, so it need not be copied. A copy would hold the
+/// file open for writing while another test's `Command` forks, and the child keeps that
+/// descriptor until it execs, so running the copy can fail with "Text file busy" (ETXTBSY).
 fn guest(dir: &Path) {
     for program in ["usr/bin/mount", "usr/sbin/pivot_root", "usr/sbin/init"] {
         let at = dir.join(program);
         fs::create_dir_all(at.parent().expect("parent")).expect("dir");
-        fs::copy(FAKE, &at).expect("copy");
+        std::os::unix::fs::symlink(FAKE, &at).expect("link");
     }
     std::os::unix::fs::symlink("usr/sbin", dir.join("sbin")).expect("sbin");
 }

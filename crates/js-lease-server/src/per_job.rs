@@ -6,9 +6,10 @@
 //! in this order:
 //!
 //! 1. **The listing is committed** ([`commit_listing`]). Each listed job is compared with the
-//!    store, one transaction per step, each step carrying the allocation change that goes with
-//!    it: `starting` moves placed to starting; `running` moves to running and stamps the start
-//!    (the wall clock runs from there), and tells the metrics the time from the job's placement
+//!    store (the listed jobs' rows read together first, [`listed_rows`]), one transaction per
+//!    step, each step carrying the allocation change that goes with it: `starting` moves placed
+//!    to starting; `running` moves to running and stamps the start (the wall clock runs from
+//!    there), and tells the metrics the time from the job's placement
 //!    to that commit ([`MetricsSink::job_started`]); a result moves the job to its end (or, for a start
 //!    refused for a cause of the host with an attempt left under the job's retry policy, back
 //!    to the queue for its next attempt, [`crate::job_retry`]) and its allocation to
@@ -34,7 +35,8 @@
 //!    the agent gave up on can still be applied after a newer one), so its container is freed
 //!    only once two applied beats in a row leave it out: the count of each such job is kept in
 //!    the host's row ([`JobReply::missing`]).
-//! 4. **The reply is built** from what the store holds now: a stop for every job of the host
+//! 4. **The reply is built** from what the store holds now (the host's live allocations as
+//!    step 3 read them, less those it freed): a stop for every job of the host
 //!    with a cancel intent that has not ended, every listed job that ended, or whose attempt
 //!    there a retry ended, without the host reporting it, and every listed job with no live
 //!    allocation on this host that the store records a reason to stop or that is an orphan
@@ -61,8 +63,8 @@ use js_agent_wire::{
 };
 use js_jobs::{
     AllocationId, AllocationRecord, AllocationStep, Booked, CpuPeak, CpuThrottle, DispatchKind,
-    JobEnd, JobId, JobRecord, JobState, JobStoreError, LogLengths, Orphan, Output, ResourceUsage,
-    StartFailure,
+    JobEnd, JobId, JobRecord, JobRows, JobState, JobStoreError, LogLengths, Orphan, Output,
+    ResourceUsage, StartFailure,
 };
 use js_types::{CpuSeries, HostId, MemorySeries, Os, Resources, VmImage};
 use tracing::warn;
@@ -238,7 +240,9 @@ pub(crate) fn serve(
         .chain(retired.iter().map(String::as_str))
         .collect();
     let mut missing = BTreeMap::new();
-    for (allocation, job) in jobs.live_on(host)? {
+    let mut live = jobs.live_on(host)?;
+    let mut freed = BTreeSet::new();
+    for (allocation, job) in &live {
         let over = job.as_ref().is_none_or(attempt_over);
         let gone = !held.contains(allocation.job.as_str());
         if (allocation.step != AllocationStep::Releasing) | !over | !gone {
@@ -247,13 +251,17 @@ pub(crate) fn serve(
         let before = missed.map(|missed| missed.get(&allocation.job).copied().unwrap_or(0));
         match before {
             Some(0) => {
-                missing.insert(allocation.job, 1);
+                missing.insert(allocation.job.clone(), 1);
             }
             _ => {
                 job_alloc::free_allocation(jobs, &allocation.job, Freed::HostConfirmed)?;
+                freed.insert(allocation.job.clone());
             }
         }
     }
+    // The reply is built over the live allocations read here, less those just freed: nothing
+    // since has written another job's allocation or record.
+    live.retain(|(allocation, _)| !freed.contains(&allocation.job));
     let before = row.orphans.cloned().unwrap_or_default();
     let (orphans, now) = orphans::held(jobs, &before, &reported.unknown)?;
     let listing = Listing {
@@ -266,7 +274,8 @@ pub(crate) fn serve(
         &listing,
         (&orphans, &before, now),
     );
-    let (commands, exclusive) = commands_now(jobs, context, (listed, retired), &judged, room)?;
+    let listing = (listed, retired);
+    let (commands, exclusive) = commands_over(jobs, context, &live, listing, &judged, room)?;
     Ok(JobReply {
         commands,
         job_acks: reported.acks,
@@ -302,6 +311,23 @@ pub(crate) fn serve(
 pub(crate) fn commands_now(
     jobs: &ServerJobs,
     context: &BeatContext<'_>,
+    listing: (&[HeldJob], &[String]),
+    judged: &Judged,
+    room: usize,
+) -> Result<(Vec<Command>, Option<String>), JobStoreError> {
+    let live = jobs.live_on(context.host)?;
+    commands_over(jobs, context, &live, listing, judged, room)
+}
+
+/// [`commands_now`] over `live`, the host's live allocations as the caller read them, which
+/// [`serve`] reads once for its step 3 and its reply.
+///
+/// # Errors
+/// The [`JobStoreError`] of the read of the host's dispatch queue, for a host that polls.
+fn commands_over(
+    jobs: &ServerJobs,
+    context: &BeatContext<'_>,
+    live: &[(AllocationRecord, Option<JobRecord>)],
     (listed, retired): (&[HeldJob], &[String]),
     judged: &Judged,
     room: usize,
@@ -311,22 +337,21 @@ pub(crate) fn commands_now(
         .map(|job| job.job_id.as_str())
         .chain(retired.iter().map(String::as_str))
         .collect();
-    let live = jobs.live_on(context.host)?;
     let (queued_starts, queued_stops) = carried_by_queue(jobs, context)?;
-    let exclusive = exclusive_of(&live);
+    let exclusive = exclusive_of(live);
     let stopped_by_queue: BTreeSet<String> = live
         .iter()
         .filter(|(allocation, _)| queued_stops.contains(&allocation.allocation_id))
         .map(|(allocation, _)| allocation.job.to_string())
         .collect();
-    let stops = stops_for(&live, listed, judged)
+    let stops = stops_for(live, listed, judged)
         .into_iter()
         .filter(|(job_id, _)| !stopped_by_queue.contains(job_id))
         .map(|(job_id, reason)| Command::JobStop {
             job_id,
             reason: Some(reason),
         });
-    let starts = starts_for(&live, (&held, &queued_starts), context)
+    let starts = starts_for(live, (&held, &queued_starts), context)
         .into_iter()
         .map(|spec| Command::JobStart(Box::new(spec)));
     let mut commands: Vec<Command> = stops.chain(starts).collect();
@@ -360,18 +385,29 @@ fn carried_by_queue(
 /// (or of another allocation) and for an end the job's state cannot take. A result whose
 /// outcome this version does not know is left unanswered and changes nothing. A listed job
 /// with no live allocation on the host is set apart as [`judge`] reads it.
+///
+/// The listed jobs' allocations and records are read before the first commit, many keys to a
+/// read ([`listed_rows`]); a job the listing names again is read again for that entry, since
+/// the commit of its first entry may have moved it.
 fn commit_listing(
     jobs: &ServerJobs,
     context: &BeatContext<'_>,
     listed: &[HeldJob],
 ) -> Result<Reported, JobStoreError> {
     let mut reported = Reported::default();
-    for held in listed {
+    let mut judged = BTreeSet::new();
+    for (held, rows) in listed.iter().zip(listed_rows(jobs, listed)?) {
+        let rows = match judged.insert(held.job_id.as_str()) {
+            true => rows,
+            false => listed_rows(jobs, std::slice::from_ref(held))?
+                .pop()
+                .flatten(),
+        };
         let (id, stale) = (
             held.job_id.clone(),
             held.result.as_ref().map(|_| Ack::Stale),
         );
-        let ack = match judge(jobs, context.host, held)? {
+        let ack = match judge(context.host, held, rows)? {
             Listed::Placed(job) => report(jobs, context, *job, held, &mut reported.starts)?,
             Listed::Stop(reason) => {
                 reported.stopped.insert(id, reason);
@@ -402,14 +438,17 @@ fn commit_listing(
 /// Only records the store holds stop a job: a store that is empty, older than the host's
 /// work or another farm's holds no end, cancel or attempt of a job it never placed, so its
 /// jobs read as unknown, never as stopped.
-fn judge(jobs: &ServerJobs, host: &HostId, held: &HeldJob) -> Result<Listed, JobStoreError> {
-    let Ok(id) = JobId::parse(&held.job_id) else {
+///
+/// `rows` is what [`listed_rows`] read of the job: `None` for an id that is no job id, else
+/// its allocation and its record, or the error of a row of them that cannot be read.
+fn judge(host: &HostId, held: &HeldJob, rows: Option<JobRows>) -> Result<Listed, JobStoreError> {
+    let Some(rows) = rows else {
         return Ok(Listed::Unknown);
     };
-    // The allocation is read first: a job read after it is as new as the allocation or newer,
+    // The allocation was read first: a job read after it is as new as the allocation or newer,
     // so an allocation that moved on is explained by the job's end or its ended attempt here.
-    let allocation = jobs.get_allocation(&id)?;
-    let Some(job) = jobs.get_job(&id)? else {
+    let (allocation, job) = rows?;
+    let Some(job) = job else {
         return Ok(Listed::Unknown);
     };
     let current = |allocation: &AllocationRecord| {
@@ -447,12 +486,35 @@ pub(crate) fn unknown_of(
     listed: &[HeldJob],
 ) -> Result<BTreeMap<String, bool>, JobStoreError> {
     let mut unknown = BTreeMap::new();
-    for held in listed {
-        if let Listed::Unknown = judge(jobs, host, held)? {
+    for (held, rows) in listed.iter().zip(listed_rows(jobs, listed)?) {
+        if let Listed::Unknown = judge(host, held, rows)? {
             unknown.insert(held.job_id.clone(), held.result.is_some());
         }
     }
     Ok(unknown)
+}
+
+/// What the store holds of each job of `listed`, in listing order, for [`judge`]: `None` for an
+/// id that is no job id, else the job's allocation and record
+/// ([`js_jobs::JobStore::rows_of_jobs`]), all of them read in two reads whatever the listing's
+/// length.
+///
+/// # Errors
+/// The [`JobStoreError`] of a read.
+fn listed_rows(
+    jobs: &ServerJobs,
+    listed: &[HeldJob],
+) -> Result<Vec<Option<JobRows>>, JobStoreError> {
+    let ids: Vec<Option<JobId>> = listed
+        .iter()
+        .map(|held| JobId::parse(&held.job_id).ok())
+        .collect();
+    let named: Vec<JobId> = ids.iter().flatten().cloned().collect();
+    let mut rows = jobs.rows_of_jobs(&named)?.into_iter();
+    Ok(ids
+        .iter()
+        .map(|id| id.as_ref().and_then(|_| rows.next()))
+        .collect())
 }
 
 /// Commits what the host reports of `job`, which it holds: a state moves the job forward, a
@@ -896,6 +958,10 @@ pub(crate) fn exclusive_of(live: &[(AllocationRecord, Option<JobRecord>)]) -> Op
 #[cfg(test)]
 #[path = "per_job_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "per_job_reads_tests.rs"]
+mod reads_tests;
 
 #[cfg(test)]
 #[path = "per_job_refused_tests.rs"]

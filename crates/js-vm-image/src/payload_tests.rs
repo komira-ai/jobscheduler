@@ -149,9 +149,12 @@ fn the_layout_is_the_driver_the_store_the_sums_and_firecrackers_licences() {
         .collect();
     let want = [
         ("/usr/bin/js-vmm", 0o755),
-        ("/usr/share/doc/js-agent/firecracker/LICENSE", 0o644),
-        ("/usr/share/doc/js-agent/firecracker/NOTICE", 0o644),
-        ("/usr/share/doc/js-agent/firecracker/THIRD-PARTY", 0o644),
+        ("/usr/share/js-agent/licenses/firecracker/LICENSE", 0o644),
+        ("/usr/share/js-agent/licenses/firecracker/NOTICE", 0o644),
+        (
+            "/usr/share/js-agent/licenses/firecracker/THIRD-PARTY",
+            0o644,
+        ),
         ("/usr/share/js-agent/vm/SHA256SUMS", 0o644),
         ("/var/lib/js-vm/base/manifest.json", 0o644),
         ("/var/lib/js-vm/base/rootfs.ext4", 0o644),
@@ -233,15 +236,15 @@ fn the_files_hold_the_inputs_at_the_layout() {
         assert_eq!(bytes(&path), fs::read(image.join(name)).unwrap(), "{name}");
     }
     assert_eq!(
-        bytes("/usr/share/doc/js-agent/firecracker/LICENSE"),
+        bytes("/usr/share/js-agent/licenses/firecracker/LICENSE"),
         b"Apache License"
     );
     assert_eq!(
-        bytes("/usr/share/doc/js-agent/firecracker/NOTICE"),
+        bytes("/usr/share/js-agent/licenses/firecracker/NOTICE"),
         b"notice"
     );
     assert_eq!(
-        bytes("/usr/share/doc/js-agent/firecracker/THIRD-PARTY"),
+        bytes("/usr/share/js-agent/licenses/firecracker/THIRD-PARTY"),
         b"third party"
     );
     let sha = |name: &str| manifest::sha256(&fs::read(image.join(name)).unwrap());

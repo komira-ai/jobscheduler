@@ -17,7 +17,7 @@ flags:
 | `/var/lib/js-vm/bin/firecracker`, `jailer` | Firecracker v1.18.0's release binaries for x86_64, unchanged |
 | `/var/lib/js-vm/bin/manifest.json` | `{"firecracker": "<sha256>", "jailer": "<sha256>"}`, which the agent checks both binaries against when it starts |
 | `/usr/share/js-agent/vm/SHA256SUMS` | the SHA-256 of every file of the store, which the postinst checks |
-| `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files |
+| `/usr/share/js-agent/licenses/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files |
 
 The arm64 package carries none of them: Firecracker's pinned archive and the guest image are
 x86_64's. An arm64 agent given the VM flags fails the start check's first item, which names the

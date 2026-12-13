@@ -205,6 +205,7 @@ fn beside() -> Vec<(Vec<&'static str>, String)> {
         key("--max-job-wall", "12h"),
         key("--store", "/store"),
         key("--store-unreachable-after", "90s"),
+        key("--log-level", "debug"),
         key("--metrics-listen", "127.0.0.1:9100"),
         key("--ready-listen", "127.0.0.1:9101"),
     ];
