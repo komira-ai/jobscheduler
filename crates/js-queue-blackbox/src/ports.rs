@@ -25,10 +25,10 @@ impl Reserved {
     ///
     /// The error of the bind that failed.
     pub fn loopback(count: usize) -> io::Result<Self> {
-        let listeners = (0..count)
+        (0..count)
             .map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
-            .collect::<io::Result<Vec<_>>>()?;
-        Ok(Self { listeners })
+            .collect::<io::Result<Vec<_>>>()
+            .map(|listeners| Self { listeners })
     }
 
     /// The ports, in the order they were picked.
