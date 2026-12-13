@@ -251,7 +251,7 @@ fn reports(out: &mut String, hosts: &[HostSeen]) {
 
 /// `permille` thousandths written as a decimal number, exactly: its whole part, then its
 /// fraction without trailing zeros.
-fn decimal(permille: u64) -> String {
+pub(super) fn decimal(permille: u64) -> String {
     let text = format!("{}.{:03}", permille / 1000, permille % 1000);
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

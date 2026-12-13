@@ -35,6 +35,13 @@ pub struct Run {
     pub cpu: Option<Vec<u64>>,
     /// Its memory in MiB for each second of its run, when it has a usable series.
     pub memory: Option<Vec<u64>>,
+    /// How the attempt ended (`endState`), empty when the record leaves it out.
+    pub end_state: String,
+    /// How the attempt ended as its result says (`endedReason`), empty when the record leaves it
+    /// out.
+    pub ended_reason: String,
+    /// Whether its memory series says it is partial.
+    pub memory_partial: bool,
 }
 
 /// The records of a file.
@@ -212,6 +219,13 @@ impl Input {
             prediction: read,
             cpu: series(value, "cpuSeries", (1000, 16)),
             memory: series(value, "memorySeries", (1, 1)),
+            end_state: text(value, "endState").to_owned(),
+            ended_reason: text(value, "endedReason").to_owned(),
+            memory_partial: value
+                .get("memorySeries")
+                .and_then(|memory| memory.get("partial"))
+                .and_then(Value::as_bool)
+                == Some(true),
         });
     }
 }

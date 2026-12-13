@@ -15,7 +15,8 @@
 //!
 //! This crate is the part that decides: the pass conditions of each scenario ([`order`],
 //! [`backfill`], [`cost`]), the reader of `/metrics` ([`metrics`]), the configuration file the
-//! farm's flags become where a scenario needs one ([`config`]), and the packages ([`deb`]).
+//! farm's flags become where a scenario needs one ([`config`]), the packages ([`deb`]), and the
+//! loopback ports a server is given, chosen together so that no two are the same ([`ports`]).
 //!
 //! # The scenarios
 //!
@@ -35,6 +36,7 @@ pub mod cost;
 pub mod deb;
 pub mod metrics;
 pub mod order;
+pub mod ports;
 
 /// Q1: how many pr-check jobs are submitted before the release job.
 pub const Q1_CHECKS: usize = 20;

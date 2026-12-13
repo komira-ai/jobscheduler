@@ -18,6 +18,7 @@ use crate::report::report;
 use crate::rows::{self, RowsError};
 use crate::shadow::{self, ShadowError};
 use crate::sim::Farm;
+use crate::spans;
 use crate::trace::{self, TraceError};
 
 /// `js-cpu-replay`: replays the job service's recorded jobs against ways of packing CPU on a
@@ -86,6 +87,17 @@ pub enum Command {
         /// How many rows each table of the largest misses keeps.
         #[arg(long, default_value_t = 20)]
         top: usize,
+        /// Names the classes `class 1`, `class 2` and so on instead of as recorded.
+        #[arg(long)]
+        hide_classes: bool,
+    },
+    /// Prints, per class and memory slot, the largest second less the mean of the slot's seconds
+    /// over the runs that reached it, and the runs whose memory a class would not learn, from the
+    /// records `js usage --json` prints.
+    Spans {
+        /// The records, one `GetUsage` page or one usage record per line; a name ending in
+        /// `.gz` is read compressed.
+        records: PathBuf,
         /// Names the classes `class 1`, `class 2` and so on instead of as recorded.
         #[arg(long)]
         hide_classes: bool,
@@ -267,6 +279,13 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
         } => {
             let input = predicted::parse(&read(records)?)?;
             out.write_all(predicted::report(&input, *top, *hide_classes).as_bytes())?;
+        }
+        Command::Spans {
+            records,
+            hide_classes,
+        } => {
+            let input = predicted::parse(&read(records)?)?;
+            out.write_all(spans::report(&input, *hide_classes).as_bytes())?;
         }
         Command::Pressure {
             samples,
