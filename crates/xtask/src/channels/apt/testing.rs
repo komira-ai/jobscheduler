@@ -221,15 +221,12 @@ impl Gpg for FakeGpg {
     }
 }
 
-/// The files of release `version`: its three packages, `js-agent` for each architecture
-/// (different bytes for each) and the VM payload for `amd64`.
+/// The files of release `version`: its packages, `js-agent` for each architecture
+/// (different bytes for each).
 pub fn release_files(dir: &Path, version: &str) {
     for arch in ["amd64", "arm64"] {
         let files = deb::files(arch.as_bytes(), b"notice");
         let bytes = deb::build(version, arch, &files);
         std::fs::write(dir.join(deb::file_name(version, arch)), bytes).expect("write");
     }
-    let files = deb::payload_files(b"monitor", b"notice");
-    let bytes = deb::build_of("js-vm-payload", version, "amd64", &files);
-    std::fs::write(dir.join(deb::payload_file_name(version, "amd64")), bytes).expect("write");
 }

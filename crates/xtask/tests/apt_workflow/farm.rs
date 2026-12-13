@@ -15,11 +15,12 @@
 //! buck2-farm action, under its watchdog) and the time limit of every step. The steps that install
 //! the pinned tools around `cargo xtask fetch` are `tests/pinned_tool_cache`'s:
 //! - its `on` is exactly `pull_request` with no filter, `push` to `branches: [main]` and
-//!   `workflow_call` with exactly the inputs [`CALL_INPUTS`], each an optional string that
-//!   defaults to the empty string (release.yml's `blackbox` calls it with the target it tests in
-//!   place of building `//:ci`, and the address, SHA-256 and size of the js-agent package the
-//!   target's tests run on; artifacts.yml's `vm-payload` calls it with the release's version, to
-//!   build the VM payload package), and its top-level `permissions` are `{}`;
+//!   `workflow_call` with exactly the inputs [`CALL_INPUTS`], each optional with its default
+//!   (strings that default to the empty string, and the switch `vm_files`, a boolean that
+//!   defaults to false; release.yml's `blackbox` calls it with the target it tests in place of
+//!   building `//:ci`, and the address, SHA-256 and size of the js-agent package the target's
+//!   tests run on; artifacts.yml's `vm-files` calls it with `vm_files: true`, to build the VM
+//!   files of js-agent's amd64 package), and its top-level `permissions` are `{}`;
 //! - its jobs are exactly [`JOB`], on [`RUNNER`], under [`JOB_IF`], with `permissions` exactly
 //!   `contents: read` and `id-token: write`;
 //! - farm-connect is used by exactly one step, pinned by a 40-digit commit, whose `with:` is
@@ -33,10 +34,10 @@
 //!   failed: the patch exists only then), with `actions/upload-artifact` and a `with:` of exactly
 //!   [`upload_inputs`]: that artifact name and the check's patch file, so the command the summary
 //!   prints downloads what was uploaded;
-//! - exactly one step uploads the artifact [`VM_ARTIFACT`], the VM payload package that the build
-//!   step wrote to the runner's temporary directory (`--out` of [`CI_ARGS`]), under exactly
-//!   [`VM_UPLOAD_IF`] (only when artifacts.yml gave `vm_payload_version`: a pull request's run
-//!   has none, so it uploads nothing), with `actions/upload-artifact` and a `with:` of exactly
+//! - exactly one step uploads the artifact [`VM_ARTIFACT`], the directory of the VM files that the
+//!   build step wrote to the runner's temporary directory (`--out` of [`CI_ARGS`]), under exactly
+//!   [`VM_UPLOAD_IF`] (only when artifacts.yml gave `vm_files`: a pull request's run has it
+//!   false, so it uploads nothing), with `actions/upload-artifact` and a `with:` of exactly
 //!   [`vm_upload_inputs`]; its place after the build is `super::farm_steps`'.
 //!
 //! [`token_problems`] holds every other workflow to the same scope: in a workflow that starts on
@@ -82,11 +83,12 @@ pub const CONNECT_INPUTS: [(&str, &str); 6] = [
 pub const UPLOAD: &str = "actions/upload-artifact@";
 /// The exact `if:` of the upload of the patch.
 pub const UPLOAD_IF: &str = "${{ failure() }}";
-/// The artifact the VM payload package is uploaded as, which artifacts.yml's `sums` takes with the
-/// other `dist-*`.
-pub const VM_ARTIFACT: &str = "dist-js-vm-payload";
-/// The exact `if:` of the upload of the VM payload package: the release's version was given.
-pub const VM_UPLOAD_IF: &str = "${{ inputs.vm_payload_version }}";
+/// The artifact the directory of the VM files is uploaded as. Its name does not start with
+/// `dist-`, so artifacts.yml's `sums`, which takes every `dist-*`, does not take it as a release
+/// file.
+pub const VM_ARTIFACT: &str = "js-agent-vm-files";
+/// The exact `if:` of the upload of the VM files: artifacts.yml asked for them.
+pub const VM_UPLOAD_IF: &str = "${{ inputs.vm_files }}";
 
 /// The patch file the table's check writes, below the runner's temporary directory, as its step's
 /// shell names it and as the upload's `with:` does.
@@ -109,33 +111,29 @@ pub fn upload_inputs() -> BTreeMap<&'static str, String> {
     ])
 }
 
-/// The `with:` of the upload of the VM payload package, exactly: the package the build step wrote
-/// with `--out`, kept for the days the release needs it.
+/// The `with:` of the upload of the VM files, exactly: the directory the build step wrote with
+/// `--out`, kept for the days the release needs it.
 pub fn vm_upload_inputs() -> BTreeMap<&'static str, String> {
     BTreeMap::from([
         ("name", VM_ARTIFACT.to_owned()),
-        (
-            "path",
-            "${{ runner.temp }}/js-vm-payload_${{ inputs.vm_payload_version }}_amd64.deb"
-                .to_owned(),
-        ),
+        ("path", "${{ runner.temp }}/js-agent-vm-files".to_owned()),
         ("if-no-files-found", "error".to_owned()),
         ("retention-days", "7".to_owned()),
     ])
 }
 
-/// The inputs of `workflow_call`, in the file's order: the target the last step tests, the
-/// js-agent package its black-box tests run on, and the version the last step builds the VM
-/// payload package as.
-pub const CALL_INPUTS: [&str; 5] = [
-    "target",
-    "js_agent_url",
-    "js_agent_sha256",
-    "js_agent_size",
-    "vm_payload_version",
+/// The inputs of `workflow_call`, in the file's order, each with its type and default: the target
+/// the last step tests, the js-agent package its black-box tests run on, and whether the last
+/// step builds the VM files in place of `//:ci`.
+pub const CALL_INPUTS: [(&str, &str, &str); 5] = [
+    ("target", "string", ""),
+    ("js_agent_url", "string", ""),
+    ("js_agent_sha256", "string", ""),
+    ("js_agent_size", "string", ""),
+    ("vm_files", "boolean", "false"),
 ];
 /// What a [`FILE`] whose `on` is anything else is refused with.
-pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the optional string inputs target, js_agent_url, js_agent_sha256, js_agent_size and vm_payload_version, each defaulting to the empty string, alone";
+pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the optional inputs target, js_agent_url, js_agent_sha256 and js_agent_size (strings defaulting to the empty string) and vm_files (a boolean defaulting to false), alone";
 /// What a [`FILE`] with any top-level permission is refused with.
 pub const TOP_PERMISSIONS_PROBLEM: &str = "farm.yml: the top-level permissions must be `{}`";
 
@@ -151,8 +149,8 @@ fn scalar_map(node: &Node) -> Option<BTreeMap<&str, &str>> {
 }
 
 /// Whether `on` is exactly `pull_request` with no filter, `push` with `branches: [main]` and
-/// `workflow_call` with the inputs [`CALL_INPUTS`], each an optional string that defaults to the
-/// empty string, with nothing else but its description.
+/// `workflow_call` with the inputs [`CALL_INPUTS`], each optional, of its type and with its
+/// default, with nothing else but its description.
 fn pull_request_and_push_to_main(on: Option<&Node>) -> bool {
     let Some(on) = on.filter(|on| matches!(on.value, Value::Map(_))) else {
         return false;
@@ -171,21 +169,24 @@ fn pull_request_and_push_to_main(on: Option<&Node>) -> bool {
     names(Some(on)) == ["pull_request", "push", "workflow_call"] && unfiltered && to_main && called
 }
 
-/// Whether `inputs` are exactly [`CALL_INPUTS`], in that order, each an optional string with a
-/// description and the empty string as its default.
+/// Whether `inputs` are exactly [`CALL_INPUTS`], in that order, each optional, of its type, with a
+/// description and its default.
 fn call_inputs(inputs: &Node) -> bool {
     let given = entries(inputs);
     given.len() == CALL_INPUTS.len()
-        && given.iter().zip(CALL_INPUTS).all(|((key, input), name)| {
-            key.as_str() == Some(name)
-                && scalar_map(input).is_some_and(|m| {
-                    m.keys().copied().collect::<Vec<_>>()
-                        == ["default", "description", "required", "type"]
-                        && m.get("type") == Some(&"string")
-                        && m.get("required") == Some(&"false")
-                        && m.get("default") == Some(&"")
-                })
-        })
+        && given
+            .iter()
+            .zip(CALL_INPUTS)
+            .all(|((key, input), (name, kind, default))| {
+                key.as_str() == Some(name)
+                    && scalar_map(input).is_some_and(|m| {
+                        m.keys().copied().collect::<Vec<_>>()
+                            == ["default", "description", "required", "type"]
+                            && m.get("type") == Some(&kind)
+                            && m.get("required") == Some(&"false")
+                            && m.get("default") == Some(&default)
+                    })
+            })
 }
 
 /// Whether `branches` is the list `[main]`.
@@ -300,7 +301,7 @@ fn uploads_patch(step: &Node) -> bool {
     uploads(step, PATCH_ARTIFACT)
 }
 
-/// What is wrong with the upload of the VM payload package among the steps `all`.
+/// What is wrong with the upload of the VM files among the steps `all`.
 fn vm_upload_problems(all: &[Node]) -> Vec<String> {
     let found: Vec<&Node> = all.iter().filter(|s| uploads(s, VM_ARTIFACT)).collect();
     let [step] = found[..] else {

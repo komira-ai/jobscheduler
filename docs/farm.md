@@ -10,18 +10,18 @@ The lane is additive and advisory. `.github/workflows/farm.yml` runs it on every
 on every pull request from a branch of this repository (not a fork's, not Dependabot's). No check
 of it is required, and a build farm outage turns it red and holds nothing.
 
-Two uses of it hold the release back. The first is the release's VM payload package: `artifacts.yml` calls
-`farm.yml` as its job `vm-payload` with the release's version (`vm_payload_version`) and no target,
-and the last step runs `buck2 build //packaging/js-vm-payload:release -c js_vm_payload.version=<X.Y.Z>
---out <file>`, which builds the package and its test, and uploads the package as the artifact
-`dist-js-vm-payload` ([release.md](release.md), step 4). `sums` needs that job, so while the build farm
+Two uses of it hold the release back. The first is the VM files of the release's js-agent amd64 package: `artifacts.yml` calls
+`farm.yml` as its job `vm-files` with `vm_files: true` and no target,
+and the last step runs `buck2 build //packaging/js-agent-vm:files --out <dir>`, which builds the
+files, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset;
+[release.md](release.md), step 4). The job `deb-amd64` needs it and `sums` needs `deb-amd64`, so while the build farm
 cannot be reached the release makes no `SHA256SUMS` and publishes nothing; re-run the failed jobs
 once the farm answers. The job signs nothing: `attest` of `artifacts.yml` attests the package. The
 second is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
 last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo
-//images/vm-guest:test //packaging/js-vm-payload:release`, with the same setup and `local: 0` (a
+//images/vm-guest:test //packaging/js-agent-vm:files`, with the same setup and `local: 0` (a
 build of a test target runs no test), and the release tells the fleet about itself only when every test passed
 ([release.md](release.md), step 8a). So
 while the build farm cannot be reached, a release is published but not deployed; re-run its failed
@@ -55,9 +55,9 @@ The members listed below leave out some of these steps. The summary line must re
 4. komira's buck2-farm action builds `//:ci`, `//:mojo`, `//images/vm-guest:test`, the test of
    the Linux VM guest image, which builds the image
    ([images/vm-guest/README.md](../images/vm-guest/README.md)), and
-   `//packaging/js-vm-payload:release`, the VM payload package with its test
-   ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)). A pull request's run
-   builds it and uploads nothing: only a call with `vm_payload_version` uploads the package.
+   `//packaging/js-agent-vm:files`, the VM files of js-agent's amd64 package
+   ([packaging/js-agent-vm/README.md](../packaging/js-agent-vm/README.md)). A pull request's run
+   builds it and uploads nothing: only a call with `vm_files` uploads the directory.
 
 `//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
 (komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
@@ -195,7 +195,7 @@ neither. Then:
 ```sh
 buck2 build //crates/js-sched-placer:test    # one member's tests
 buck2 build //src/js_types:js_types          # one Mojo package, its tests and README examples
-buck2 build //:ci //:mojo //images/vm-guest:test //packaging/js-vm-payload:release   # what farm.yml builds
+buck2 build //:ci //:mojo //images/vm-guest:test //packaging/js-agent-vm:files   # what farm.yml builds
 buck2 log what-failed                        # the failing actions and their commands
 ```
 
@@ -318,7 +318,7 @@ The same step builds `//images/vm-guest:test`. Its inputs are pinned, so it come
 unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either builds the kernel,
 the toolchain and the root again, which took 76 minutes on the farm in one build of the branch
 that added it (the build's log, from its start to the image action, queueing included), alongside
-`//:ci` and within the step's 120. It builds `//packaging/js-vm-payload:release` (the package and its test) too, from that image,
+`//:ci` and within the step's 120. It builds `//packaging/js-agent-vm:files` (the VM files) too, from that image,
 js-vmm and Firecracker's pinned release; it is built again when one of them or `crates/js-vm-image`
 changed.
 

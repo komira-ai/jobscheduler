@@ -49,6 +49,8 @@ js-lease-server = { path = "../js-lease-server" }
 js-mac-provision = { path = "../js-mac-provision" }
 # `gen-job-surface` reads, by default, the job service's descriptor set that js-proto builds.
 js-proto = { path = "../js-proto" }
+# `release deb --vm`: the VM files of js-agent's amd64 package, and their check in the package.
+js-vm-image = { path = "../js-vm-image" }
 prost.workspace = true
 prost-types.workspace = true
 # `mac-farm`'s REAPI client: the channel to the farm (TLS with the system's roots when `--tls true`)

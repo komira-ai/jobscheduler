@@ -89,6 +89,7 @@ fn live(engine: &mut Engine, name: &str, (flat_millis, memory_bytes): (u64, u64)
         kind: None,
         memory_key: None,
         memory_class: None,
+        mean_keys: None,
         started_ms: Some(NOW_MS - 10_000),
     };
     engine.book.live.insert(JobId::parse(name).unwrap(), held);

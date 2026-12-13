@@ -45,15 +45,14 @@
 //!   ([`release::code_signature`]): on a Mac, refuses a js-agent program unless it is signed as the
 //!   release signs it (Developer ID Application, the team, its identifier, hardened runtime,
 //!   timestamp, its designated requirement), against the table of [`release::mac_programs`].
-//! - `release deb --binary <path> --version <X.Y.Z> --platform linux-x86_64|linux-arm64 --out <dir>`
-//!   ([`release::deb`]): the js-agent Debian package of one Linux platform, byte for byte the same
-//!   for the same inputs.
+//! - `release deb --binary <path> --version <X.Y.Z> --platform linux-x86_64|linux-arm64 [--vm <dir>]
+//!   --out <dir>` ([`release::deb`]): the js-agent Debian package of one Linux platform, byte for
+//!   byte the same for the same inputs; with `--vm` (linux-x86_64 alone) it also carries the VM
+//!   files the build farm laid out in `<dir>`, and is checked once written.
 //! - `release desired --repo <owner/repo> --version <X.Y.Z> --after-run <id> --dir <dir> [--output <file>]
 //!   [--pkg-url <url>]`
 //!   ([`release::desired`]): the targets the hostkeeper set of js-agent is given for a release, or
-//!   `set=false`; when `SHA256SUMS` lists the VM payload `.deb` it also writes
-//!   `set-vm-payload` and the `vm-payload-targets` of the js-vm-payload set (`set-vm-payload=false`
-//!   when it does not). Refused unless the release's `.deb`s are in the stable apt index at the digests
+//!   `set=false`. Refused unless the release's `.deb`s are in the stable apt index at the digests
 //!   of its `SHA256SUMS`. With `--pkg-url` the published signed Mac package is added as the
 //!   `macos-arm64` target (`set-mac=true`), or left out when it is not published (`set-mac=false`).
 //! - `release turn --repo <owner/repo> --workflow <file> --run-number <N> --version <X.Y.Z> [--poll-seconds <S>]

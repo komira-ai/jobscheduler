@@ -23,10 +23,9 @@
 //!   `NAME=${VAR:+set}` and each earlier job's answer as `--require`, and every step after the
 //!   gate runs only when the gate said `enabled=true`.
 //! - The jobs that use `dist` (every index job and the testing write job) check it first:
-//!   `sha256sum --check --strict SHA256SUMS`, then the js-agent `.deb` of each architecture and
-//!   the VM payload `.deb` (`js-vm-payload`, amd64) against its bundle (a step each, in that
-//!   order, see [`super::apt_dist`]) with the signer of artifacts.yml, main and the commit; all
-//!   come after the two downloads and before the verb. The index job passes the key and the passphrase to
+//!   `sha256sum --check --strict SHA256SUMS`, then the js-agent `.deb` of each architecture
+//!   against its bundle (a step each, in that order, see [`super::apt_dist`]) with the signer of
+//!   artifacts.yml, main and the commit; all come after the two downloads and before the verb. The index job passes the key and the passphrase to
 //!   `apt sign` as `--key-env` and `--passphrase-env`.
 //! - The last attempt's write is the one that passes `--last` (it fails on a lost race instead of
 //!   asking for a fourth attempt).

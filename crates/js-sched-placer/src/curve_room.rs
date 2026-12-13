@@ -78,7 +78,7 @@ use super::{Engine, jobs};
 use crate::curves::CurveView;
 use crate::map;
 use crate::place::SchedPlacer;
-use crate::sizes::{Curves, JobSizes, SIZE_FALLBACK_LABEL, class_name, millis};
+use crate::sizes::{Curves, JobSizes, MeanKeys, SIZE_FALLBACK_LABEL, class_name, millis};
 
 /// A live allocation on a host, as the host's table charges it, and as the memory shadow
 /// projects it.
@@ -107,6 +107,9 @@ pub(super) struct LiveJob {
     /// The name of its class ([`class_name`]), once its record is read, when it left its memory
     /// at 0: what a `memory-curve` refusal of its host names it by ([`super::memory_terms`]).
     pub(super) memory_class: Option<String>,
+    /// What its flat memory figure is read from, once its record is read, when it left its memory
+    /// at 0: the memory shadow's mean charge reads it ([`super::memory_mean`]).
+    pub(super) mean_keys: Option<MeanKeys>,
     /// When it started, in milliseconds since the epoch, once it has.
     pub(super) started_ms: Option<u64>,
 }
@@ -535,6 +538,7 @@ impl Engine {
                     kind: None,
                     memory_key: None,
                     memory_class: None,
+                    mean_keys: None,
                     started_ms: None,
                 });
         }
@@ -557,6 +561,7 @@ impl Engine {
             held.kind = leaves_cpu(job).then(|| kind.clone()).flatten();
             held.memory_key = leaves_memory(job).then(|| key.clone());
             held.memory_class = leaves_memory(job).then(|| class_name(job));
+            held.mean_keys = leaves_memory(job).then(|| JobSizes::mean_keys_of(job));
             held.started_ms = started;
         });
     }

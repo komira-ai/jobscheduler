@@ -25,6 +25,7 @@ mod macos_farm;
 mod secrets;
 mod skip_rule;
 mod smoke;
+mod vm_files;
 
 use calls::{ARTIFACTS_CALLS, CALLERS, calls};
 
@@ -602,8 +603,7 @@ fn expected_assets(sums: &[String]) -> Vec<String> {
 /// Asserts that `sums` expects exactly the archives (each of `js-lease-server`, `js`,
 /// `js-agent`, `js-bundle` and `js-mdm` for both Linux targets, `js`, `js-agent` and `js-bundle`
 /// for darwin, which is also what the matrix builds), the two .debs
-/// of js-agent (`js-agent_<version>_amd64.deb` and `js-agent_<version>_arm64.deb`), the VM payload
-/// package (`js-vm-payload_<version>_amd64.deb`, built on the farm) and the two
+/// of js-agent (`js-agent_<version>_amd64.deb` and `js-agent_<version>_arm64.deb`) and the two
 /// images of js-lease-server (`js-lease-server-<version>-<target>.oci.tar`); and that the
 /// list is in `LC_ALL=C` order once `$VERSION` is a version, as `ls | LC_ALL=C sort` prints the
 /// files. Catches a missing or extra name (a build that stops making an asset must fail here,
@@ -629,8 +629,6 @@ fn the_sums_job_expects_every_linux_binary_for_both_architectures_and_the_list_i
     for arch in ["amd64", "arm64"] {
         wanted.push(format!("js-agent_${{VERSION}}_{arch}.deb"));
     }
-    // The VM payload package, which is amd64 alone.
-    wanted.push("js-vm-payload_${VERSION}_amd64.deb".to_owned());
     // The two images of js-lease-server, one per Linux target.
     for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
         wanted.push(format!("js-lease-server-$VERSION-{target}.oci.tar"));

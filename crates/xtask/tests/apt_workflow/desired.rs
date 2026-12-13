@@ -1,5 +1,5 @@
 //! `hostkeeper-desired.yml`: the run that sets the desired version of the hostkeeper services
-//! `js-agent` and `js-vm-payload` on the hostkeeper coordinator for a published release, by their
+//! `js-agent` on the hostkeeper coordinator for a published release, by its
 //! targets, started by
 //! release.yml's job `desired` for the release its run published, or by hand, once `cargo xtask
 //! release desired` has refused a release whose .debs the stable index does not list.
@@ -10,31 +10,25 @@
 //!   one required string `version`;
 //! - its concurrency is not [`GROUP`] with `cancel-in-progress: false` (one run at a time; a running
 //!   run is never cancelled, and a waiting one is replaced by a newer one);
-//! - its jobs are not `check`, `set-desired`, `set-desired-mac` and `set-desired-vm-payload`;
+//! - its jobs are not `check`, `set-desired` and `set-desired-mac`;
 //!   `check`'s `if:` is not [`DESIRED_IF`] (the repository variable is the gate, at the job level,
 //!   only `main` runs it, and only a dispatch does),
 //!   `set-desired`'s is not [`SET_IF`] (the same gate, and `check` said `set=true`),
-//!   `set-desired-mac`'s is not [`SET_MAC_IF`] (that, and `check` said `set-mac=true`) or
-//!   `set-desired-vm-payload`'s is not [`SET_VM_PAYLOAD_IF`] (that, the variable
-//!   `JS_VM_PAYLOAD_SETS_DESIRED` is `true` as well, and `check` said `set-vm-payload=true`);
+//!   `set-desired-mac`'s is not [`SET_MAC_IF`] (that, and `check` said `set-mac=true`);
 //! - `check` needs a job, holds other than `actions: read` and `contents: read`, does not run
 //!   [`CHECK`] as its step `desired` with `VERSION` read from the input, `GH_TOKEN` from the
 //!   token (no `RUN_ID`: no run of another workflow is waited for) and `PKG_URL` the package repository's address ([`PKG_URL`]), or does
 //!   not hand on that step's outputs ([`OUTPUTS`]);
 //! - `set-desired` needs anything but `check` (and `set-desired-mac` anything but `check` and
-//!   `set-desired`, so the Macs are set after the Linux nodes; `set-desired-vm-payload` anything
-//!   but `check`, the two services being set independently), is not hostkeeper's reusable
+//!   `set-desired`, so the Macs are set after the Linux nodes), is not hostkeeper's reusable
 //!   workflow
 //!   ([`SET_DESIRED`]) pinned to [`CLIENT_COMMIT`] with the comment `# v`[`CLIENT_RELEASE`],
 //!   holds other than `contents: read` and `id-token: write`, or its inputs are not exactly those
-//!   [`with_wanted`] gives, no more: the service, the host group ([`HOST_GROUP`] for
-//!   `set-desired`, [`HOST_GROUP_MAC`] for `set-desired-mac`, [`HOST_GROUP`] for
-//!   `set-desired-vm-payload`), what `check` handed on (the same version to all three, the
-//!   targets to the first two, and `vm-payload-targets` to the VM payload's call, which gives the
-//!   service [`SERVICE_VM_PAYLOAD`] where the other two give `js-agent`), the hostkeeper release
-//!   the pin names, the coordinator's two repository variables, the audience, `wait: false`, and
-//!   the tailnet's inputs from their repository variables;
-//! - a job other than `set-desired-vm-payload` sets the service [`SERVICE_VM_PAYLOAD`].
+//!   [`with_wanted`] gives, no more: the service `js-agent`, the host group ([`HOST_GROUP`] for
+//!   `set-desired`, [`HOST_GROUP_MAC`] for `set-desired-mac`), what `check` handed on (the same
+//!   version and the targets to both), the hostkeeper release the pin names, the coordinator's
+//!   two repository variables, the audience, `wait: false`, and the tailnet's inputs from their
+//!   repository variables.
 //!
 //! [`coordinator_problems`] refuses a workflow that reads a coordinator setting other than
 //! hostkeeper's two variables ([`COORDINATOR_VARS`]) and the tailnet's name: the version is set
@@ -63,14 +57,6 @@ pub const SET_IF: &str = "${{ github.ref == 'refs/heads/main' && vars.JS_AGENT_S
 /// signed macOS package in the package repository (`set-mac`).
 pub const SET_MAC_IF: &str = "${{ github.ref == 'refs/heads/main' && vars.JS_AGENT_SETS_DESIRED == 'true' && needs.check.outputs.set == 'true' && needs.check.outputs.set-mac == 'true' }}";
 
-/// The `if:` of `set-desired-vm-payload`: the gate again, the VM payload's own repository variable
-/// (`true`, exactly), `check` chose a release, and that release lists the VM payload package
-/// (`set-vm-payload`).
-pub const SET_VM_PAYLOAD_IF: &str = "${{ github.ref == 'refs/heads/main' && vars.JS_AGENT_SETS_DESIRED == 'true' && vars.JS_VM_PAYLOAD_SETS_DESIRED == 'true' && needs.check.outputs.set == 'true' && needs.check.outputs.set-vm-payload == 'true' }}";
-
-/// The hostkeeper service of the VM payload package, which only `set-desired-vm-payload` sets.
-pub const SERVICE_VM_PAYLOAD: &str = "js-vm-payload";
-
 /// The command of the step `desired` of `check`.
 pub const CHECK: &str = "cargo xtask release desired --repo \"$GITHUB_REPOSITORY\" --version \"$VERSION\" --pkg-url \"$PKG_URL\" --dir \"$RUNNER_TEMP/desired\" --output \"$GITHUB_OUTPUT\"";
 
@@ -80,14 +66,7 @@ pub const CHECK: &str = "cargo xtask release desired --repo \"$GITHUB_REPOSITORY
 pub const PKG_URL: &str = "https://packages.komira.ai/pkg/jobscheduler";
 
 /// The outputs `check` hands on, each its step `desired`'s.
-pub const OUTPUTS: &[&str] = &[
-    "set",
-    "set-mac",
-    "set-vm-payload",
-    "package-version",
-    "targets",
-    "vm-payload-targets",
-];
+pub const OUTPUTS: &[&str] = &["set", "set-mac", "package-version", "targets"];
 
 /// hostkeeper's reusable workflow that sets the desired version (the CI client).
 pub const SET_DESIRED: &str = "komira-ai/hostkeeper/.github/workflows/set-desired.yml";
@@ -166,23 +145,15 @@ pub fn desired_problems(text: &str) -> Vec<String> {
     let jobs = entry(&doc, "jobs").map_or(&[][..], entries);
     let mut found: Vec<&str> = jobs.iter().filter_map(|(k, _)| k.as_str()).collect();
     found.sort_unstable();
-    if found
-        != [
-            "check",
-            "set-desired",
-            "set-desired-mac",
-            "set-desired-vm-payload",
-        ]
-    {
+    if found != ["check", "set-desired", "set-desired-mac"] {
         problems.push(format!(
-            "jobs are {found:?}, not check, set-desired, set-desired-mac and set-desired-vm-payload"
+            "jobs are {found:?}, not check, set-desired and set-desired-mac"
         ));
     }
     for (name, want) in [
         ("check", DESIRED_IF),
         ("set-desired", SET_IF),
         ("set-desired-mac", SET_MAC_IF),
-        ("set-desired-vm-payload", SET_VM_PAYLOAD_IF),
     ] {
         let condition = job(jobs, name).and_then(|j| at(j, &["if"]));
         if condition != Some(want) {
@@ -204,23 +175,6 @@ pub fn desired_problems(text: &str) -> Vec<String> {
         &["check", "set-desired"],
         job(jobs, "set-desired-mac"),
     ));
-    problems.extend(set_desired_problems(
-        text,
-        "set-desired-vm-payload",
-        &with_wanted_vm_payload(),
-        &["check"],
-        job(jobs, "set-desired-vm-payload"),
-    ));
-    for (name, j) in jobs {
-        let name = name.as_str().unwrap_or_default();
-        if name != "set-desired-vm-payload"
-            && at(j, &["with", "service"]) == Some(SERVICE_VM_PAYLOAD)
-        {
-            problems.push(format!(
-                "{name}: sets the service {SERVICE_VM_PAYLOAD}, which only set-desired-vm-payload sets"
-            ));
-        }
-    }
     problems
 }
 
@@ -310,22 +264,7 @@ pub fn with_wanted(host_group: &str) -> [(&str, &str); 15] {
     ]
 }
 
-/// What each input of hostkeeper's workflow must be for the VM payload package: those
-/// [`with_wanted`] gives for [`HOST_GROUP`], but for the service [`SERVICE_VM_PAYLOAD`] and the
-/// targets `check` handed on as `vm-payload-targets`.
-pub fn with_wanted_vm_payload() -> [(&'static str, &'static str); 15] {
-    let mut wanted = with_wanted(HOST_GROUP);
-    for (key, want) in &mut wanted {
-        match *key {
-            "service" => *want = SERVICE_VM_PAYLOAD,
-            "targets" => *want = "${{ needs.check.outputs.vm-payload-targets }}",
-            _ => {}
-        }
-    }
-    wanted
-}
-
-/// One line per way the job `name` (`set-desired`, `set-desired-mac` or `set-desired-vm-payload`)
+/// One line per way the job `name` (`set-desired` or `set-desired-mac`)
 /// is not hostkeeper's workflow, called with the inputs `wanted` for the release `check` handed
 /// on, after the jobs `after`.
 fn set_desired_problems(

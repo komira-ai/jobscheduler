@@ -2,7 +2,8 @@
 
 `cargo xtask release deb` builds `js-agent_<version>_amd64.deb` and `js-agent_<version>_arm64.deb`
 from the files in this directory and the release's static `js-agent` binary
-(`crates/xtask/src/release/deb.rs`, which compiles these texts in). The release publishes them to
+(`crates/xtask/src/release/deb.rs`, which compiles these texts in). With `--vm <dir>` the amd64
+package also carries the VM files, below. The release publishes them to
 the apt repository at `https://packages.komira.ai/apt` (pool `pool/jobscheduler/`), and
 hostkeeper installs the stable suite's package on a host as the service `js-agent`: its native apt
 installer installs the package at `activate`, switches
@@ -24,6 +25,29 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `../crun_host_setup.sh` | `/usr/share/js-agent/crun_host_setup.sh` | the host setup script, mode 0755 |
 | `LICENSE` | `/usr/share/doc/js-agent/copyright` | |
 
+With `--vm <dir>`, which is allowed for the amd64 package only, the package also holds the VM files
+that `//packaging/js-agent-vm:files` builds on the build farm (`packaging/js-agent-vm/README.md`),
+each at the path the host's VM flags name (`--vm-driver /usr/bin/js-vmm --vm-store /var/lib/js-vm`):
+
+| file | installed at | mode | |
+|---|---|---|---|
+| the driver helper (`crates/js-vmm`) | `/usr/bin/js-vmm` | 0755 | |
+| the guest image `//images/vm-guest:blackbox` | `/var/lib/js-vm/base/manifest.json`, `rootfs.ext4`, `vmlinux` | 0644 | |
+| Firecracker v1.18.0 and its jailer | `/var/lib/js-vm/bin/firecracker`, `jailer` | 0755 | the release binaries, unchanged |
+| the SHA-256 of those two | `/var/lib/js-vm/bin/manifest.json` | 0644 | `{"firecracker": "<sha256>", "jailer": "<sha256>"}` |
+| the SHA-256 of every store file | `/usr/share/js-agent/vm/SHA256SUMS` | 0644 | the `postinst` checks it (below) |
+| Firecracker's licence files | `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | 0644 | |
+
+The arm64 package carries none of them (Firecracker's pinned archive and the guest image are x86_64):
+an arm64 agent given the VM flags fails the start check's driver item, which names the missing
+`/usr/bin/js-vmm`, and serves containers only. The release passes `--vm` for the amd64 package, which
+its job `deb-amd64` makes from the farm's directory (`docs/release.md`); the pull request check
+`.github/workflows/js-agent-deb.yml` has no farm and builds the amd64 package without it, js-agent alone.
+After writing a package made with `--vm`, the verb checks its VM files
+(`js_vm_image::payload_read::check`): the control fields below, the `postinst` line below, every
+entry root-owned, exactly these files with these modes, and each file's SHA-256 against the two
+manifests and `SHA256SUMS`.
+
 The package has one maintainer script, `postinst`, which acts at `configure` (and at the abort
 steps that put a configured package back):
 
@@ -43,10 +67,17 @@ steps that put a configured package back):
    no uid of `/etc/passwd` and no gid of `/etc/group`. When no such block ends below 2^32 the
    postinst writes nothing, warns on standard error and the install goes on; the agent's start
    check then names the missing range.
+3. When `/usr/share/js-agent/vm/SHA256SUMS` exists (the amd64 package with the VM files), on
+   `configure` only, it checks every store file against it, with `sha256sum --check --strict --quiet`
+   run in `/var/lib/js-vm`. A difference fails the install and names the file.
 
-Its one
+Its
 `Depends`, `systemd | systemd-standalone-sysusers`, is what provides `systemd-sysusers`; every
-host that runs the package's units has `systemd`, so it adds nothing to install there. Removing
+host that runs the package's units has `systemd`, so it adds nothing to install there. The amd64
+package with the VM files adds `e2fsprogs` to `Depends` (`mkfs.ext4` makes each run's disks), and has
+`Conflicts: js-vm-payload` and `Replaces: js-vm-payload`: it supersedes that retired package whole, so dpkg
+removes one if it is installed and the overlapping store files move to `js-agent`. No host has it
+(hostkeeper refused it, having no run unit or hook command to install it for). Removing
 or purging the package leaves the account and its ranges. The package has no conffile and enables no unit: the
 install changes nothing a running agent reads until hostkeeper restarts the unit.
 

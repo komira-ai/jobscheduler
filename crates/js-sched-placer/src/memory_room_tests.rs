@@ -208,6 +208,7 @@ pub(super) fn running(
         kind: None,
         memory_key: class.map(JobSizes::key_of),
         memory_class: class.map(class_name),
+        mean_keys: None,
         started_ms: age_ms.map(|age| NOW_MS - age),
     };
     engine.book.live.insert(job, held);

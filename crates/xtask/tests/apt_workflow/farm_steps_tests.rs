@@ -46,19 +46,18 @@ fn number(name: &str) -> usize {
 
 /// The names of the two buck2-farm steps of the committed file.
 const TOOL_STEP: &str = "buck2 build the buildrules command line on the build farm, local 0";
-const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM payload package, on the build farm, local 0";
+const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM files, on the build farm, local 0";
 
-/// The name of the upload step of the VM payload package, and the step as the committed file
-/// writes it.
-const VM_UPLOAD_NAME: &str = "Upload the VM payload package";
+/// The name of the upload step of the VM files.
+const VM_UPLOAD_NAME: &str = "Upload the VM files";
 
-/// The upload step of the VM payload package, as the committed file writes it: from its name to
+/// The upload step of the VM files, as the committed file writes it: from its name to
 /// the line before the stop of buck2's daemon.
 fn vm_upload_step() -> String {
     let text = text_of(FILE);
     let start = text
         .find(&format!("      - name: {VM_UPLOAD_NAME}\n"))
-        .expect("the upload of the VM payload package");
+        .expect("the upload of the VM files");
     let end = start
         + text[start..]
             .find("      # No daemon outlives the job")
@@ -244,29 +243,27 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
-    // The lane's build that builds the guest image's test in place of the release target: the VM
-    // payload package would then be built by no pull request, and its test by none.
+    // The lane's build that builds the guest image's test in place of the VM files target: the VM
+    // files would then be built by no pull request.
     assert_eq!(
         problems_with(
             &format!("          args: {CI_ARGS}\n"),
             &format!(
                 "          args: {}\n",
-                CI_ARGS.replace("js-vm-payload:release'", "js-vm-payload:test'")
+                CI_ARGS.replace("js-agent-vm:files'", "js-agent-vm:test'")
             ),
         ),
         [ci_with(number(CI_STEP))]
     );
-    // The release's build of the VM payload package without `--out` (the upload would find no
-    // file), as another version than the one asked for, and not as a build of the release target.
+    // The release's build of the VM files without `--out` (the upload would find no directory),
+    // into another directory than the one the upload takes, and not as a build of the VM files
+    // target.
     for (from, to) in [
-        (" --out {1}/js-vm-payload_{0}_amd64.deb", ""),
+        (" --out {0}/js-agent-vm-files", ""),
+        ("--out {0}/js-agent-vm-files", "--out {0}/vm-files"),
         (
-            "-c js_vm_payload.version={0} --out {1}/js-vm-payload_{0}",
-            "-c js_vm_payload.version=0.0.0 --out {1}/js-vm-payload_{0}",
-        ),
-        (
-            "build //packaging/js-vm-payload:release -c",
-            "build //packaging/js-vm-payload:test -c",
+            "build //packaging/js-agent-vm:files --out",
+            "build //packaging/js-agent-vm:test --out",
         ),
     ] {
         assert_eq!(CI_ARGS.matches(from).count(), 1, "{from}");
@@ -360,7 +357,7 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
         problems_of(&late),
         ["job build: farm-connect does not come after the build of assert_remote"]
     );
-    // The upload of the VM payload package before the build that writes it, and after the stop of
+    // The upload of the VM files before the build that writes it, and after the stop of
     // the daemon.
     let upload = vm_upload_step();
     let early = with(&upload, "").replace(
@@ -369,7 +366,7 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
     );
     assert_eq!(
         problems_of(&early),
-        ["job build: the upload of the VM payload package does not come after the build of //:ci"]
+        ["job build: the upload of the VM files does not come after the build of //:ci"]
     );
     let after_stop = with(&upload, "").replace(
         "      # A stale table's fix, for the contributor",
@@ -377,9 +374,7 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
     );
     assert_eq!(
         problems_of(&after_stop),
-        [
-            "job build: the stop of buck2's daemon does not come after the upload of the VM payload package"
-        ]
+        ["job build: the stop of buck2's daemon does not come after the upload of the VM files"]
     );
     let kill_if = format!("        if: {KILL_IF}\n        continue-on-error: true\n");
     assert_eq!(

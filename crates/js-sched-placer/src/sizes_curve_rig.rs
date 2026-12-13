@@ -179,6 +179,16 @@ pub(crate) fn failed_of(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     )
 }
 
+/// A successful run of `class` recorded as `id` and freed in `tables`, of ten seconds, that
+/// peaked at `peak` bytes and recorded no series: its class keeps the peak among its memory
+/// samples and keeps no memory run.
+pub(crate) fn peak_run(tables: &Tables, (id, class): (&str, &str), peak: u64) -> JobRecord {
+    let end = exited(0, peak, Duration::from_secs(10));
+    let spec = of_class(class, needs(0, 0));
+    let wall = Duration::from_secs(10);
+    ran_for(tables, (id, None), spec, booked(2000, 16 * GIB), end, wall)
+}
+
 /// A successful run of `class` recorded as `id` and freed in `tables`, whose memory series is
 /// `points` MiB (one second a point) and whose wall time and peak are the series': it records
 /// no CPU series.

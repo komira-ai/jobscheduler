@@ -107,6 +107,7 @@ pub(super) fn live(
         kind: None,
         memory_key: None,
         memory_class: None,
+        mean_keys: None,
         started_ms: age_ms.map(|age| NOW_MS - age),
     };
     engine.book.live.insert(job, held);

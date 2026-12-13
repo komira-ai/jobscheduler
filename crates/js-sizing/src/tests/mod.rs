@@ -11,6 +11,7 @@ mod memory_agree;
 mod memory_ahead;
 mod memory_curve;
 mod memory_first_run;
+mod memory_mean;
 mod memory_mixed;
 mod memory_remaining;
 mod memory_spans;
