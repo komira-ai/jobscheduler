@@ -312,11 +312,13 @@ along with them.
 - `code`: the gRPC code.
 
 This includes the state-changing calls `SubmitJob`, `CancelJob`, `CordonHost`,
-`UncordonHost`, `ClearHostTaint` and `RetireHost`. The line is at info, except for a read call that
-answered: `GetJob`, `ListJobs`, `GetResult`, `GetLogs`, `ListHosts`, `ListPools`,
-`ListProviders` and `GetUsage`, when the outcome is `ok`, write their line at debug, since their
-clients poll them many times a second. A read call that is refused or fails writes its line at
-info like any other. No line holds a token or its digest. A request whose token is no client's
+`UncordonHost`, `ClearHostTaint` and `RetireHost`. The line is at info, except for a read call
+that answered, a submit that answered, and a call answered `not-found`: `GetJob`, `ListJobs`,
+`GetResult`, `GetLogs`, `ListHosts`, `ListPools`, `ListProviders`, `GetUsage` and `SubmitJob`,
+when the outcome is `ok`, and every call whose outcome is `not-found`, write their line at debug,
+since their clients poll them many times a second, submit once per job, or probe for a job that
+is not there. A call that is denied, refused or fails otherwise writes its line at info like any
+other. The server writes debug lines with `--log-level debug` (`server.log_level = "debug"`). No line holds a token or its digest. A request whose token is no client's
 reaches no call and writes no call line. The job record does not take a `cancelled_by` field:
 the line is the record of who cancelled.
 

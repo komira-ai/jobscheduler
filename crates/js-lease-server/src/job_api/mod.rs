@@ -52,10 +52,11 @@
 //! `failed`, [`roles::outcome`]) and the gRPC code (`code`). It is the audit line of the calls
 //! that change state, `SubmitJob`, `CancelJob`, `CordonHost`, `UncordonHost`,
 //! `ClearHostTaint` and `RetireHost`, denied ones among them. The line is at info, except for
-//! a read call ([`READ_CALLS`]) that answered: that line is at debug, since its clients poll
-//! it hundreds of times a second and an info line each would bury everything else in the log.
-//! Every read call that is refused or fails still writes its line at info. No line holds a
-//! token or its digest.
+//! a read call or a `SubmitJob` ([`QUIET_CALLS`]) that answered, and a call of any kind
+//! answered `not-found`: that line is at debug, since clients poll the reads hundreds of times
+//! a second, submit once per job, and probe for jobs that are not there, and an info line each
+//! would bury everything else in the log. Every other call that is denied, refused or fails
+//! still writes its line at info. No line holds a token or its digest.
 //!
 //! # One context per group
 //!
@@ -364,9 +365,11 @@ fn logged<T>(
     line(call, caller, target, answer.as_ref().err());
 }
 
-/// The calls that change nothing: the job reads and the fleet reads. Their line is at debug
-/// when they answered ([`line`]). A call not named here is logged at info.
-const READ_CALLS: [&str; 8] = [
+/// The calls whose line is at debug when they answered ([`line`]): the job reads and the fleet
+/// reads, which change nothing, and `SubmitJob`, which clients make once per job. A call not
+/// named here is logged at info.
+const QUIET_CALLS: [&str; 9] = [
+    "SubmitJob",
     "GetJob",
     "ListJobs",
     "GetResult",
@@ -378,8 +381,8 @@ const READ_CALLS: [&str; 8] = [
 ];
 
 /// The line of [`logged`], for the status a call failed with (`None`: it answered): at debug
-/// for a read call that answered, else at info. Not generic, so every call writes its line
-/// through the same code.
+/// for a call of [`QUIET_CALLS`] that answered and for any call answered `not-found`, else at
+/// info. Not generic, so every call writes its line through the same code.
 fn line(call: &'static str, caller: Option<&Caller>, target: Target<'_>, failed: Option<&Status>) {
     let code = failed.map_or(Code::Ok, Status::code);
     let client = caller.map_or("", |caller| caller.name.as_str());
@@ -390,7 +393,11 @@ fn line(call: &'static str, caller: Option<&Caller>, target: Target<'_>, failed:
         Target::None => ("", ""),
     };
     let outcome = roles::outcome(failed);
-    match failed.is_none() && READ_CALLS.contains(&call) {
+    let quiet = match outcome {
+        "ok" => QUIET_CALLS.contains(&call),
+        other => other == "not-found",
+    };
+    match quiet {
         true => {
             tracing::debug!(call, client, role, job, target, outcome, code = ?code, "job service call");
         }

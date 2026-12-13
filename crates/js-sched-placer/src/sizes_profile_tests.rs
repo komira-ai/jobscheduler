@@ -93,22 +93,29 @@ fn process_sink() {
     });
 }
 
-/// A subscriber that keeps every line this test's thread logs, until the guard drops.
+/// A subscriber that keeps every line at info or above this test's thread logs, until the guard
+/// drops.
 pub(crate) fn capture() -> (Lines, tracing::subscriber::DefaultGuard) {
-    subscribed(false)
+    subscribed(false, tracing::Level::INFO)
 }
 
 /// [`capture`], each line written with its target.
 pub(crate) fn capture_targets() -> (Lines, tracing::subscriber::DefaultGuard) {
-    subscribed(true)
+    subscribed(true, tracing::Level::INFO)
 }
 
-/// A subscriber that keeps every line this test's thread logs, with its target when `target`
-/// says so.
-fn subscribed(target: bool) -> (Lines, tracing::subscriber::DefaultGuard) {
+/// [`capture_targets`], the debug lines kept too.
+pub(crate) fn capture_debug_targets() -> (Lines, tracing::subscriber::DefaultGuard) {
+    subscribed(true, tracing::Level::DEBUG)
+}
+
+/// A subscriber that keeps every line at `level` or above this test's thread logs, with its
+/// target when `target` says so.
+fn subscribed(target: bool, level: tracing::Level) -> (Lines, tracing::subscriber::DefaultGuard) {
     process_sink();
     let lines = Lines::default();
     let subscriber = tracing_subscriber::fmt()
+        .with_max_level(level)
         .with_writer(lines.clone())
         .with_ansi(false)
         .without_time()

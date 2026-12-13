@@ -17,7 +17,7 @@ use crate::engine::jobs::PassMetrics;
 use crate::engine::refusals::Refused;
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
-use crate::sizes::curve_rig::{capture_targets, queued_of};
+use crate::sizes::curve_rig::{capture_debug_targets, queued_of};
 
 /// Metrics that keep nothing.
 struct Quiet;
@@ -89,7 +89,7 @@ fn cpu_curve_refusal_names_its_slot_and_terms() {
 
 /// The one line the pass logs for host `a` of the refusals `refused`.
 fn announced(refused: &Refused) -> String {
-    let (lines, guard) = capture_targets();
+    let (lines, guard) = capture_debug_targets();
     refused.announce(&Quiet);
     drop(guard);
     let logged = lines.taken();

@@ -34,7 +34,7 @@ use crate::engine::jobs::{JobHosts, JobStarts, NoStarts, OpenHost, PassMetrics};
 use crate::engine::rig::{Tables, at, host};
 use crate::place::SchedPlacer;
 use crate::sizes::curve_rig::{
-    booking, capture_targets, memory_run, queued_of, run_booking, spec_of_class, teach_memory,
+    booking, capture_debug_targets, memory_run, queued_of, run_booking, spec_of_class, teach_memory,
 };
 use crate::sizes::{Curves, JobSizes};
 
@@ -346,7 +346,7 @@ fn a_judged_host_commits_with_its_memory_left_to_the_walk() {
 fn a_second_placement_in_a_pass_is_tested_at_the_first_flat_booking() {
     for (memory_mib, placed) in [(7_056, 2), (7_055, 1)] {
         let (placer, _, tables) = crowded(named(&["a"]), 2);
-        let (lines, _guard) = capture_targets();
+        let (lines, _guard) = capture_debug_targets();
         let told = Told::default();
         let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
         let offer = (offering(memory_mib), Some(2_000));
@@ -448,7 +448,7 @@ fn a_job_that_ended_after_the_read_leaves_the_store_looser() {
 fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
     for (used, placed) in [(3_472, true), (3_473, false), (20_000, false)] {
         let (placer, _, tables) = crowded(named(&["a"]), 1);
-        let (lines, _guard) = capture_targets();
+        let (lines, _guard) = capture_debug_targets();
         let told = Told::default();
         let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
         let offer = (offering(6_000), Some(used));

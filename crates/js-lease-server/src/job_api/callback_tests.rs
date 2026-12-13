@@ -353,9 +353,9 @@ fn rows_holding_key(store: &dyn Store) -> Vec<String> {
 /// and hold the key in no spelling; of every row of the store, after the job ran on a host and
 /// its allocation was freed (so its events and its usage row are written), only the job's
 /// `callback/` row holds the key, and after the delivery none does; the scrape's callback
-/// counts are exactly the one delivery; and the log lines the calls and the delivery wrote
-/// are exactly the ones below, which name the job and never the key or the URL's path or
-/// query. Catches the key in an answer, an event, a usage row, a metric, a log line or any row
+/// counts are exactly the one delivery; and the info lines the calls and the delivery wrote
+/// are exactly the one below (the submits that answered write theirs at debug), which names
+/// the job and never the key or the URL's path or query. Catches the key in an answer, an event, a usage row, a metric, a log line or any row
 /// besides its own, and a key kept after its delivery ended.
 #[tokio::test]
 async fn the_signing_key_is_never_returned_or_logged() {
@@ -459,7 +459,7 @@ async fn the_signing_key_is_never_returned_or_logged() {
     let ours: String = ours.map(|line| format!("{line}\n")).collect();
     assert_eq!(
         ours,
-        " INFO js_lease_server::job_api: job service call call=\"SubmitJob\" client=\"default\" role=\"operator\" job=\"secret-1\" target=\"secret-1\" outcome=\"ok\" code=Ok\n INFO js_lease_server::job_api: job service call call=\"SubmitJob\" client=\"default\" role=\"operator\" job=\"secret-1\" target=\"secret-1\" outcome=\"ok\" code=Ok\n INFO js_lease_server::callbacks: a callback was tried job=secret-1 result=\"delivered\"\n"
+        " INFO js_lease_server::callbacks: a callback was tried job=secret-1 result=\"delivered\"\n"
     );
 }
 
