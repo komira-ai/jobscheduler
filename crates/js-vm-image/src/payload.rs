@@ -116,7 +116,9 @@ pub fn files() -> Vec<Packaged> {
             mode,
         })
         .collect();
-    let docs = FIRECRACKER_LICENSES.iter().map(|name| format!("{LICENSES}/{name}"));
+    let docs = FIRECRACKER_LICENSES
+        .iter()
+        .map(|name| format!("{LICENSES}/{name}"));
     all.extend(
         docs.chain([SUMS.to_owned()])
             .map(|path| Packaged { path, mode: 0o644 }),
@@ -246,7 +248,10 @@ pub fn build(inputs: &Inputs, out: &Path) -> Result<Built, Error> {
         .collect();
     all.push((SUMS.to_owned(), Content::Bytes(sums(&digests).into_bytes())));
     for name in FIRECRACKER_LICENSES {
-        all.push((format!("{LICENSES}/{name}"), Content::Path(release.join(name))));
+        all.push((
+            format!("{LICENSES}/{name}"),
+            Content::Path(release.join(name)),
+        ));
     }
     all.push((DRIVER.to_owned(), Content::Path(inputs.driver.clone())));
     // Every input is opened before anything is written, so a missing one leaves no `out`.

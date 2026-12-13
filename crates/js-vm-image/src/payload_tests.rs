@@ -151,7 +151,10 @@ fn the_layout_is_the_driver_the_store_the_sums_and_firecrackers_licences() {
         ("/usr/bin/js-vmm", 0o755),
         ("/usr/share/js-agent/licenses/firecracker/LICENSE", 0o644),
         ("/usr/share/js-agent/licenses/firecracker/NOTICE", 0o644),
-        ("/usr/share/js-agent/licenses/firecracker/THIRD-PARTY", 0o644),
+        (
+            "/usr/share/js-agent/licenses/firecracker/THIRD-PARTY",
+            0o644,
+        ),
         ("/usr/share/js-agent/vm/SHA256SUMS", 0o644),
         ("/var/lib/js-vm/base/manifest.json", 0o644),
         ("/var/lib/js-vm/base/rootfs.ext4", 0o644),
