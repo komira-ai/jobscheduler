@@ -1,3 +1,11 @@
 load("//:buildrules.bzl", "cargo_package")
 
-cargo_package(path = ".")
+# What the tests read beyond the package, which a Buck2 action sees only when declared: tests/skill.rs runs the skill's example
+# transcripts, and tests/api.rs holds the allow file of undocumented elements to the job service's descriptor set.
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "//:docs/api-undocumented.txt",
+        "//:skills/jobscheduler/examples",
+    ],
+)

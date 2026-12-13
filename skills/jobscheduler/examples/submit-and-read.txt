@@ -1,0 +1,79 @@
+# Submit a job, read it back, list the jobs, and cancel it. Each command runs as written here with `--server` and
+# `--token-file` added, the two flags every call needs (skill.md, "Connect"). The service here holds no host, so the job stays
+# queued until it is cancelled.
+$ js job submit --id demo-1 --spec.image registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --spec.args hello --spec.needs.cpu-millis 500 --spec.needs.memory-bytes 268435456 --spec.wall-limit-seconds 10m
+job.id: demo-1
+job.spec.job_id: demo-1
+job.spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+job.spec.args[0]: hello
+job.spec.needs.cpu_millis: 500
+job.spec.needs.memory_bytes: 268435456
+job.spec.wall_limit_seconds: 600
+job.state: queued
+job.times.queued_at_ms: 1798761600000
+job.client: default
+job.attempt: 1
+$ js job get --job-id demo-1
+job.id: demo-1
+job.spec.job_id: demo-1
+job.spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+job.spec.args[0]: hello
+job.spec.needs.cpu_millis: 500
+job.spec.needs.memory_bytes: 268435456
+job.spec.wall_limit_seconds: 600
+job.state: queued
+job.times.queued_at_ms: 1798761600000
+job.client: default
+job.attempt: 1
+$ js job list --states queued
+jobs[0].id: demo-1
+jobs[0].spec.job_id: demo-1
+jobs[0].spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+jobs[0].spec.args[0]: hello
+jobs[0].spec.needs.cpu_millis: 500
+jobs[0].spec.needs.memory_bytes: 268435456
+jobs[0].spec.wall_limit_seconds: 600
+jobs[0].state: queued
+jobs[0].times.queued_at_ms: 1798761600000
+jobs[0].client: default
+jobs[0].attempt: 1
+$ js job cancel --job-id demo-1
+job.id: demo-1
+job.spec.job_id: demo-1
+job.spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+job.spec.args[0]: hello
+job.spec.needs.cpu_millis: 500
+job.spec.needs.memory_bytes: 268435456
+job.spec.wall_limit_seconds: 600
+job.state: cancelled
+job.times.queued_at_ms: 1798761600000
+job.times.ended_at_ms: 1798761600000
+job.client: default
+job.attempt: 1
+$ js job cancel --job-id demo-1
+job.id: demo-1
+job.spec.job_id: demo-1
+job.spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+job.spec.args[0]: hello
+job.spec.needs.cpu_millis: 500
+job.spec.needs.memory_bytes: 268435456
+job.spec.wall_limit_seconds: 600
+job.state: cancelled
+job.times.queued_at_ms: 1798761600000
+job.times.ended_at_ms: 1798761600000
+job.client: default
+job.attempt: 1
+$ js job list --states queued
+$ js job list
+jobs[0].id: demo-1
+jobs[0].spec.job_id: demo-1
+jobs[0].spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+jobs[0].spec.args[0]: hello
+jobs[0].spec.needs.cpu_millis: 500
+jobs[0].spec.needs.memory_bytes: 268435456
+jobs[0].spec.wall_limit_seconds: 600
+jobs[0].state: cancelled
+jobs[0].times.queued_at_ms: 1798761600000
+jobs[0].times.ended_at_ms: 1798761600000
+jobs[0].client: default
+jobs[0].attempt: 1

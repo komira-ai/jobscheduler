@@ -7,14 +7,43 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# The build tools of the documentation site (docs/docs.toml): `js-docs-svg` checks the SVG diagrams the pages show, the example
-# files of the doc_examples target `diagrams` of the root BUCK. Not part of a release.
+# The build tools of the documentation site (docs/docs.toml), each run by a doc_examples target of the root BUCK whose marker the
+# site's render waits for. Not part of a release.
+#
+# `js-docs-svg` checks the SVG diagrams the pages show, the example files of the target `diagrams`.
 [[bin]]
 name = "js-docs-svg"
 path = "src/bin/svg.rs"
 
+# `js-docs-api` holds the API pages (`:docs_api`) to the job service's descriptor set: every method has its page or a reason in
+# `[api.excluded]`, and the allow file of undocumented elements lists only elements that still have no comment, sorted (target
+# `api_pages`).
+[[bin]]
+name = "js-docs-api"
+path = "src/bin/api.rs"
+
+# `js-docs-skill` runs the examples of the skill (skills/jobscheduler/examples) with `js` against a fake job service in memory and
+# holds each command's output to the transcript written by hand (target `skill_examples`).
+[[bin]]
+name = "js-docs-skill"
+path = "src/bin/skill.rs"
+
 [dependencies]
+# `js-docs-skill` runs the client's own code (`js_cli::run_with`) over a dialer into the fake.
+js-cli = { path = "../js-cli" }
+js-client = { path = "../js-client", features = ["jobs"] }
+# The fake's messages and service trait, and the descriptor set's types for `js-docs-api`.
+js-proto = { path = "../js-proto" }
+prost.workspace = true
+prost-types.workspace = true
 thiserror.workspace = true
+# `io-util`: the in-memory stream each connection of the fake is served over.
+tokio = { workspace = true, features = ["io-util", "rt"] }
+toml.workspace = true
+tonic = { workspace = true, features = ["transport"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 
 [lints]
 workspace = true

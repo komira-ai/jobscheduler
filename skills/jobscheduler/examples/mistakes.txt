@@ -1,0 +1,46 @@
+# What js answers when a command is wrong: an image not pinned by digest (to `job submit` and to `job run`, which submits as
+# `job submit` does and so fails as it does), a job with no wall limit, a job id no job has, the same id given to another job,
+# and a flag spelt wrong. Each failure is one line on stderr and an exit status that says what kind it is (skill.md, "Exit
+# status"); nothing is sent for a flag clap refuses.
+$ js job submit --id demo-2 --spec.image registry.example/tools/hello:1 --spec.wall-limit-seconds 10m
+2> js: rejected: field: spec.image
+[exit 4]
+$ js job run --id demo-2 --spec.image registry.example/tools/hello:1 --spec.wall-limit-seconds 10m
+2> js: rejected: field: spec.image
+[exit 4]
+$ js job submit --id demo-2 --spec.image registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+2> js: rejected: wall-time-not-positive: the job has no wall limit, or one of 0
+[exit 4]
+$ js job get --job-id demo-2
+2> js: refused: unknown-job
+[exit 3]
+$ js job submit --id demo-2 --spec.image registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --spec.wall-limit-seconds 10m
+job.id: demo-2
+job.spec.job_id: demo-2
+job.spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+job.spec.wall_limit_seconds: 600
+job.state: queued
+job.times.queued_at_ms: 1798761600000
+job.client: default
+job.attempt: 1
+$ js job submit --id demo-2 --spec.image registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --spec.wall-limit-seconds 10m
+job.id: demo-2
+job.spec.job_id: demo-2
+job.spec.image: registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+job.spec.wall_limit_seconds: 600
+job.state: queued
+job.times.queued_at_ms: 1798761600000
+job.client: default
+job.attempt: 1
+$ js job submit --id demo-2 --spec.image registry.example/tools/hello@sha256:2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae --spec.wall-limit-seconds 10m
+2> js: refused: job-id-conflict: the job id names a different job
+[exit 3]
+$ js job get --jobid demo-2
+2> error: unexpected argument '--jobid' found
+2>
+2>   tip: a similar argument exists: '--job-id'
+2>
+2> Usage: js job get [OPTIONS] --job-id <TEXT>
+2>
+2> For more information, try '--help'.
+[exit 2]
