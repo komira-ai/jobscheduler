@@ -4,9 +4,12 @@
 use js_state::conformance::Backend;
 use js_state::{Cond, Store, StoreError, Txn};
 
-use super::{host, rig};
+use super::{host, job_id, rig};
+use crate::codec::{DecodeError, FORMAT, LATER_FORMAT};
 use crate::interfere::INJECTED;
-use crate::{AllocationStep, EndReason, JobEnd, JobState, JobStoreError, StartFailure, keys};
+use crate::{
+    AllocationStep, EndReason, JobEnd, JobRows, JobState, JobStoreError, StartFailure, keys,
+};
 
 /// A host's live allocations are its booked and releasing ones, in job id order, each with its
 /// job; a freed allocation and another host's are left out, and a releasing allocation whose
@@ -66,6 +69,99 @@ pub fn live_on_lists_the_live_allocations_of_one_host<B: Backend>(backend: &B) {
         Vec::new(),
         "{name}: a host with nothing booked lists something"
     );
+}
+
+/// The rows of many jobs read at once ([`crate::JobStore::rows_of_jobs`]) are what a get of
+/// each job's allocation and then its record gives, in the order asked for: a placed job's
+/// allocation and record, a queued job's record and no allocation, an ended job's releasing
+/// allocation and no record once its row was deleted at its retention end, nothing for an id
+/// the store never held, the same answer again for an id asked twice; a row this build cannot
+/// read is the error of its job alone, its allocation's before its record's; nothing asked
+/// is nothing read; a failed read of the allocations or of the jobs is the call's error.
+pub fn rows_of_jobs_reads_each_job_as_its_gets_do<B: Backend>(backend: &B) {
+    let name = "rows_of_jobs_reads_each_job_as_its_gets_do";
+    let rig = rig(backend);
+    let placed = rig.placed("r-placed");
+    let queued = rig.queue("r-queued");
+    let swept = rig.running("r-swept");
+    rig.jobs
+        .end_job(&swept, super::exited(0))
+        .expect("the job ends");
+    rig.delete_raw(&keys::job(&swept));
+    let later = rig.queue("r-later");
+    rig.put_raw(&keys::job(&later), vec![LATER_FORMAT]);
+    let truncated = rig.placed("r-truncated");
+    rig.put_raw(&keys::allocation(&truncated), vec![FORMAT, 0]);
+    rig.put_raw(&keys::job(&truncated), vec![LATER_FORMAT]);
+    let never = job_id("r-never");
+    let ids = [
+        placed.clone(),
+        queued,
+        swept,
+        never,
+        placed,
+        later.clone(),
+        truncated.clone(),
+    ];
+
+    let rows = rig.jobs.rows_of_jobs(&ids).expect("reads");
+    let gets: Vec<JobRows> = ids
+        .iter()
+        .map(|id| Ok((rig.jobs.get_allocation(id)?, rig.jobs.get_job(id)?)))
+        .collect();
+    assert_eq!(rows, gets, "{name}: the rows differ from the gets");
+    let shapes: Vec<_> = rows
+        .iter()
+        .map(|rows| {
+            let (allocation, job) = rows.as_ref().ok()?;
+            Some((
+                allocation.as_ref().map(|allocation| allocation.step),
+                job.as_ref().map(|job| job.state),
+            ))
+        })
+        .collect();
+    let placed_rows = Some((Some(AllocationStep::Booked), Some(JobState::Placed)));
+    assert_eq!(
+        shapes,
+        [
+            placed_rows,
+            Some((None, Some(JobState::Queued))),
+            Some((Some(AllocationStep::Releasing), None)),
+            Some((None, None)),
+            placed_rows,
+            None,
+            None,
+        ],
+        "{name}: the rows are not each job's"
+    );
+    assert_eq!(
+        rows[5..],
+        [
+            Err(JobStoreError::UnknownRow {
+                key: keys::job(&later),
+            }),
+            Err(JobStoreError::Corrupt {
+                key: keys::allocation(&truncated),
+                why: DecodeError::Truncated,
+            }),
+        ],
+        "{name}: a row that cannot be read is not its job's error alone"
+    );
+    assert_eq!(
+        rig.jobs.rows_of_jobs(&[]),
+        Ok(Vec::new()),
+        "{name}: nothing asked"
+    );
+    for (reads, what) in [(0, "the allocations"), (1, "the jobs")] {
+        rig.store.fail_read_after(reads);
+        assert_eq!(
+            rig.jobs.rows_of_jobs(&ids[..1]),
+            Err(JobStoreError::Store(js_state::StoreError::Failed(
+                INJECTED.to_owned()
+            ))),
+            "{name}: a failed read of {what} is not the call's error"
+        );
+    }
 }
 
 /// A job's end and its allocation's free are one commit, and a failed or raced commit writes
