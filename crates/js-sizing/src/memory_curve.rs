@@ -321,6 +321,50 @@ impl MemoryCurve {
             .collect()
     }
 
+    /// What the mean charge (`docs/design/memory-host-charge.md`, section 1) charges a running
+    /// job of this curve, `age_ms` old and holding `held` bytes by a fresh report (0 with none),
+    /// at memory slot `k` ahead ([`crate::memory_slot_ms`]): `max(m(k), held * s(k))`, in
+    /// bytes, rounded down; `None` when no kept run reached the job's own age (the job has
+    /// outlived every kept run of its class).
+    ///
+    /// The population is the kept runs that reached the job's own age. `m(k)` is their mean,
+    /// each run at its decay weight, of what each held at the ages slot `k` covers, a run that
+    /// had ended by an age counting 0 there; a slot that covers several ages takes the mean of
+    /// those ages, not the largest. `s(k)` is the share of the population, by the same weights,
+    /// still running at those ages, so a job's report is carried ahead only as far as its
+    /// class's runs ran. No margin is added and the flat booking caps nothing. When every run
+    /// of the population is too old to weigh, each counts as one.
+    #[must_use]
+    pub fn mean_charge_at(&self, age_ms: u64, held: u64, k: usize) -> Option<u64> {
+        let own = memory_slot(age_ms);
+        let population: Vec<&(u128, Vec<u32>)> = self
+            .runs
+            .iter()
+            .filter(|(_, slots)| slots.len() > own)
+            .collect();
+        if population.is_empty() {
+            return None;
+        }
+        let weighs = population.iter().any(|(weight, _)| *weight > 0);
+        let (from, to) = covered(age_ms, k);
+        let mut sum = 0u128;
+        let mut running = 0u128;
+        let mut total = 0u128;
+        for (weight, slots) in population {
+            let weight = if weighs { *weight } else { 1 };
+            for slot in from..=to {
+                total += weight;
+                if let Some(mib) = slots.get(slot) {
+                    sum += weight * u128::from(*mib) * u128::from(MIB);
+                    running += weight;
+                }
+            }
+        }
+        let mean = sum / total;
+        let carried = u128::from(held) * running / total;
+        Some(u64::try_from(mean.max(carried)).unwrap_or(u64::MAX))
+    }
+
     /// The remaining maximum of a job just started.
     #[must_use]
     pub fn age0(&self) -> u64 {

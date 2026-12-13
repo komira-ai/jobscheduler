@@ -10,8 +10,10 @@ use std::time::Duration;
 
 use js_jobs::JobState;
 use js_registry::HostMark;
-use js_sched_placer::curves::{CurveView, HostMemoryShadow, MemoryShadowView};
-use js_sched_placer::telemetry::Telemetry;
+use js_sched_placer::curves::{
+    CurveView, HELD_SLOTS, HeldCount, HostMemoryShadow, MemoryHeld, MemoryShadowView,
+};
+use js_sched_placer::telemetry::{FIT_BOUNDS_PERMILLE, Telemetry};
 use js_types::HostId;
 
 use super::{
@@ -455,9 +457,10 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
 /// and `on`): how each placement compared with a booking that follows the classes' memory
 /// curves and with one that charges each job its remaining maximum, and each host's projected
-/// memory and remaining-maximum charge against its readings, and the placements the memory charge
-/// admitted under `on` that the shadow refused. They count; the booking by remaining maximum on
-/// the named hosts under `on` is the placer's.
+/// memory and remaining-maximum charge, the projection against its readings, the placements the
+/// memory charge admitted under `on` that the shadow refused, and what each prediction of a host's
+/// or a running job's memory later met ([`memory_held`]). They count; the booking by remaining
+/// maximum on the named hosts under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_curve_placements_total";
     let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";
@@ -540,24 +543,6 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             "What each host's live jobs are charged now by their remaining maximum memory (the host's remaining maximum charge), as the last placement walk ended, in bytes; a host with no fresh reading has no line, as it books flat then.",
             |seen| seen.remaining_bytes,
         ),
-        (
-            "js_host_memory_remaining_max_checks_total",
-            "counter",
-            "Readings of each host compared with the charge by remaining maximum the walk before them made.",
-            |seen| Some(seen.remaining_checks),
-        ),
-        (
-            "js_host_memory_remaining_max_low_total",
-            "counter",
-            "Readings of each host that showed more memory in use than the charge by remaining maximum the walk before them made.",
-            |seen| Some(seen.remaining_too_low),
-        ),
-        (
-            "js_host_memory_remaining_max_short_bytes_total",
-            "counter",
-            "What each host's readings showed beyond the charge by remaining maximum, summed over the readings counted in js_host_memory_remaining_max_low_total, in bytes.",
-            |seen| Some(seen.remaining_short_bytes),
-        ),
     ];
     for &(name, kind, help, of) in per_host {
         family(out, name, kind, help);
@@ -565,6 +550,72 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             if let Some(value) = of(seen) {
                 let _ = writeln!(out, "{name}{{host=\"{}\"}} {value}", label(host.as_str()));
             }
+        }
+    }
+    memory_held(out, &view.held);
+}
+
+/// The families of step A of `docs/design/memory-host-charge.md`, written with the memory
+/// shadow's: for each host, charge and slot ahead, what was held over what was predicted, and
+/// the pairs in which it was above and by how much, for the hosts' charges
+/// (`js_host_memory_held_*`) and for the running jobs' own rows (`js_job_memory_held_*`).
+fn memory_held(out: &mut String, held: &MemoryHeld) {
+    let series = [
+        (
+            "js_host_memory_held",
+            "each host's memory charge H(k) as a placement walk ended, against the host's first reading at or after the moment slot k ahead is for (within 15 s of it), counted only while no job was placed on the host since the prediction",
+            &held.hosts,
+        ),
+        (
+            "js_job_memory_held",
+            "each running job's own row at slot k ahead as a placement walk ended, against the job's first report from its host at or after the moment slot k ahead is for (within 15 s of it), whatever was placed since",
+            &held.jobs,
+        ),
+    ];
+    for (prefix, what, hosts) in series {
+        let mut rows: Vec<(String, &HeldCount)> = Vec::new();
+        for (host, pairs) in hosts {
+            let host = label(host.as_str());
+            for (charge, counts) in [("today", &pairs.today), ("mean", &pairs.mean)] {
+                for (slot, count) in HELD_SLOTS.iter().zip(counts) {
+                    let labels = format!("host=\"{host}\",slot=\"{slot}\",charge=\"{charge}\"");
+                    rows.push((labels, count));
+                }
+            }
+        }
+        let name = format!("{prefix}_over_predicted");
+        let help = format!(
+            "What was held over what was predicted, one observation per pair (a prediction of 0 taken as one byte): {what}. charge is today (the memory charge the walk judges) or mean (the recency-weighted mean of the classes' recent runs, with no margin); slot is the memory slot ahead: 0, 8, 32, 64, 90 or 119, that is now, 16 s, 64 s, 128 s, 960 s and from 1888 s on. Nothing is placed by it."
+        );
+        family(out, &name, "histogram", &help);
+        for (labels, count) in &rows {
+            let mut below = 0;
+            for (bound, seen) in FIT_BOUNDS_PERMILLE.iter().zip(&count.ratio.counts) {
+                below += seen;
+                let le = placement::decimal(*bound);
+                let _ = writeln!(out, "{name}_bucket{{{labels},le=\"{le}\"}} {below}");
+            }
+            let total = count.ratio.count();
+            let _ = writeln!(out, "{name}_bucket{{{labels},le=\"+Inf\"}} {total}");
+            let sum = placement::decimal(count.ratio.sum_permille);
+            let _ = writeln!(out, "{name}_sum{{{labels}}} {sum}");
+            let _ = writeln!(out, "{name}_count{{{labels}}} {total}");
+        }
+        let name = format!("{prefix}_above_total");
+        let help = format!(
+            "The pairs of {prefix}_over_predicted in which what was held was above what was predicted."
+        );
+        family(out, &name, "counter", &help);
+        for (labels, count) in &rows {
+            let _ = writeln!(out, "{name}{{{labels}}} {}", count.above);
+        }
+        let name = format!("{prefix}_above_bytes_total");
+        let help = format!(
+            "What was held beyond what was predicted, in bytes, summed over the pairs counted in {prefix}_above_total."
+        );
+        family(out, &name, "counter", &help);
+        for (labels, count) in &rows {
+            let _ = writeln!(out, "{name}{{{labels}}} {}", count.above_bytes);
         }
     }
 }

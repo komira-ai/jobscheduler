@@ -1,7 +1,7 @@
 //! What the memory shadow counts of the memory charge (`docs/design/memory-over-time.md`,
 //! section 2) beside the per-slot curve's counts: placements the charge would have made at the
-//! same walk, sooner, or not at all, and the fullest slot of each host's charge `H` compared with
-//! its readings.
+//! same walk, sooner, or not at all, and the fullest slot of each host's charge `H`; what its
+//! readings later showed against `H` slot by slot is recorded by step A (`memory_held.rs`).
 //! Walked at farm times the tests set over a host whose room holds it to 20 GiB of memory. A class
 //! `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is taught 24 runs; a class
 //! `short` holds 2 GiB throughout its 20 s, so its curve is flat. Both are charged at each slot
@@ -16,13 +16,14 @@ use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
 use super::super::curve_room::LiveJob;
-use crate::curves::{CurveSettings, HostMemoryShadow};
+use crate::curves::{CurveSettings, HeldCount, HeldPairs, HostMemoryShadow};
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{capture_targets, queued_of, teach_memory};
 use crate::sizes::{Curves, JobSizes, class_name};
+use crate::telemetry::RatioHistogram;
 
 /// The farm time of the first walk, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
@@ -273,8 +274,8 @@ fn a_placement_the_remaining_maximum_would_not_have_made_is_counted_later() {
 /// Asserts that a placement on a host with no fresh reading is the same and never later: with no
 /// reading at all, and with a reading 16 s old (stale), the same 10 GiB job that is later on a
 /// host with a 15 GiB reading is counted the same, with no line; the host has no charge
-/// (`remaining_bytes` is `None`), and a reading heard after the walk is compared with nothing by
-/// the remaining maximum (no check counted) while the per-slot projection still counts it.
+/// (`remaining_bytes` is `None`), and a reading heard after the walk meets no prediction of a
+/// charge (step A records nothing for the host) while the per-slot projection still counts it.
 /// Catches a stale reading kept in the charge, a host with no reading charged 0 and judged, and a
 /// comparison made against no charge.
 #[test]
@@ -293,12 +294,8 @@ fn a_placement_on_a_host_with_no_fresh_reading_is_the_same_never_later() {
         engine.heard(&host("a"), Some(&reading(2, 20 * GIB)), at(NOW_MS + 1_000));
         let seen = engine.memory_shadow_view().unwrap().hosts[&host("a")];
         assert_eq!(seen.remaining_bytes, None);
-        let counts = (
-            seen.remaining_checks,
-            seen.remaining_too_low,
-            seen.remaining_short_bytes,
-        );
-        assert_eq!(counts, (0, 0, 0));
+        let held = engine.memory_shadow_view().unwrap().held;
+        assert_eq!(held.hosts.get(&host("a")), None);
         assert_eq!(seen.checks, 1);
         assert_eq!(remaining_lines(lines.taken()), Vec::<String>::new());
     }
@@ -335,12 +332,13 @@ fn a_job_the_charge_refuses_too_does_not_start_its_time() {
 }
 
 /// Asserts the record of a host that holds more than its charge: a host with no jobs and a fresh
-/// reading of 5 GiB has the charge 5 GiB; a reading of 7 GiB 2 s after the walk is counted too low
-/// by 2 GiB and logged with both figures in MiB, and one of 4 GiB 2 s later is within it; each is
-/// a check, and the per-slot projection counts the same two. Catches a reading compared with the
-/// wrong charge, a shortfall not summed, and a check not counted when the reading is within.
+/// reading of 5 GiB has the charge 5 GiB at every slot; a reading of 7 GiB 2 s after the walk meets
+/// slot 0, held over predicted 1.4 and above it by 2 GiB, by today's charge and the mean charge
+/// alike, and one of 4 GiB 2 s later meets no other slot (slot 8 is 16 s ahead); the per-slot
+/// projection counts both readings, and no line names the remaining maximum. Catches a reading
+/// compared with the wrong charge, a shortfall not summed, and a reading met twice.
 #[test]
-fn a_host_that_holds_more_than_its_charge_is_recorded_too_low() {
+fn a_host_that_holds_more_than_its_charge_is_recorded_above_it() {
     let mut engine = engine_in(Curves::Shadow);
     engine.heard(&host("a"), Some(&reading(1, 5 * GIB)), at(NOW_MS - 1_000));
     let (lines, _guard) = capture_targets();
@@ -357,17 +355,21 @@ fn a_host_that_holds_more_than_its_charge_is_recorded_too_low() {
         too_low: 1,
         short_bytes: 2 * GIB,
         remaining_bytes: Some(5 * GIB),
-        remaining_checks: 2,
-        remaining_too_low: 1,
-        remaining_short_bytes: 2 * GIB,
     };
     assert_eq!(seen, expected);
-    assert_eq!(
-        remaining_lines(lines.taken()),
-        [
-            " INFO js_sched_placer::sizes::profile: placement curves: a host held more memory than its jobs' remaining maxima charged host=a charged_mib=5120 measured_mib=7168"
-        ]
-    );
+    let mut above = RatioHistogram::default();
+    above.observe(1_400);
+    let count = HeldCount {
+        ratio: above,
+        above: 1,
+        above_bytes: 2 * GIB,
+    };
+    let mut pairs = HeldPairs::default();
+    pairs.today[0] = count.clone();
+    pairs.mean[0] = count;
+    let held = engine.memory_shadow_view().unwrap().held;
+    assert_eq!(held.hosts.get(&host("a")), Some(&pairs));
+    assert_eq!(remaining_lines(lines.taken()), Vec::<String>::new());
 }
 
 /// Asserts that `off` keeps nothing of the remaining maximum: the walk that counts a later

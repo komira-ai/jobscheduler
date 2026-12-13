@@ -224,6 +224,14 @@ impl RemainingBook {
         }
     }
 
+    /// What `job`, a live job of `host` or one the walk placed there, is charged at each slot
+    /// ahead in `host`'s charge; `None` when the host has no charge.
+    pub(super) fn part_of(&self, host: &HostId, job: &JobId) -> Option<&[u64]> {
+        let (_, parts) = self.parts.get(host)?;
+        let part = parts.iter().find(|part| part.job == *job)?;
+        Some(part.ahead.as_slice())
+    }
+
     /// What filled `host`'s charge, `charge`, at `slot`, for a `memory-curve` refusal there.
     fn terms(&self, host: &HostId, charge: &HostCharge, slot: usize) -> MemoryTerms {
         let kept = self.parts.get(host);
@@ -445,6 +453,7 @@ impl Engine {
         if self.curves == Curves::Off {
             return;
         }
+        self.held_reported(host, memory, now);
         let held = &mut self.remaining.held_now;
         held.retain(|_, held| held.host != *host);
         for (job, bytes) in memory {
