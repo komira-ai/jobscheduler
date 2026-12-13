@@ -11,7 +11,7 @@ use super::JobSizes;
 use super::tests::{GIB, MIB, booked, exited, needs, of_class, output, ran_for};
 use crate::engine::rig::Tables;
 
-pub(crate) use super::profile::tests::capture_targets;
+pub(crate) use super::profile::tests::{capture_debug_targets, capture_targets};
 
 /// The seconds each point of the series of this module covers: a series of more than 128 s has
 /// no more than 128 points.

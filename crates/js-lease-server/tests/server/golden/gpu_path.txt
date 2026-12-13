@@ -30,6 +30,7 @@
 --job-retention default=7d required=false
 --key-share-percent default=none required=false
 --listen default=127.0.0.1:7300 required=false
+--log-level default=info required=false values=error|warn|info|debug|trace
 --max-connections default=256 required=false
 --max-job-wall default=none required=false
 --max-requests default=100 required=false
