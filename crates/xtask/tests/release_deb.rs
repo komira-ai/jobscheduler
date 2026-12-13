@@ -148,3 +148,40 @@ fn a_platform_without_a_package_is_a_usage_error() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("macos-arm64"));
     assert!(!dir.join("out").exists());
 }
+
+/// Asserts that `--vm` reaches the run: with `linux-arm64`, whose package carries no VM files, it
+/// is refused with status 1 and its reason, and with `linux-x86_64` a directory that does not
+/// hold the VM files is refused naming the first one it lacks; neither writes a package.
+#[test]
+fn the_vm_flag_is_refused_for_arm64_and_for_a_directory_without_the_vm_files() {
+    let dir = TestDir::under(env!("CARGO_TARGET_TMPDIR"), "release-deb-vm");
+    binary(&dir);
+    let run = |platform: &str| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["release", "deb", "--binary"])
+            .arg(dir.join("js-agent"))
+            .args(["--version", VERSION, "--platform", platform, "--vm"])
+            .arg(dir.join("vm"))
+            .arg("--out")
+            .arg(dir.join("out"))
+            .output()
+            .expect("run xtask")
+    };
+    let arm = run("linux-arm64");
+    assert_eq!(arm.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(arm.stderr).expect("utf-8"),
+        "xtask: --vm is for linux-x86_64 alone: the linux-arm64 package carries no VM files\n"
+    );
+    let empty = run("linux-x86_64");
+    assert_eq!(empty.status.code(), Some(1));
+    let stderr = String::from_utf8(empty.stderr).expect("utf-8");
+    assert!(
+        stderr.starts_with(&format!(
+            "xtask: {}: ",
+            dir.join("vm/usr/bin/js-vmm").display()
+        )),
+        "{stderr}"
+    );
+    assert!(!dir.join("out").exists());
+}

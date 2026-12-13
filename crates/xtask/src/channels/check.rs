@@ -30,12 +30,19 @@ use super::{Error, is_plain_version};
 /// Where the package puts the binary (below the root).
 pub const BINARY: &str = "usr/bin/js-agent";
 
-/// The files of the package below the root: the paths of `release deb`'s table
-/// ([`crate::release::deb::FILES`]), in its order.
-pub fn files() -> impl Iterator<Item = &'static str> {
-    crate::release::deb::FILES
+/// The files of the package of the Debian architecture `arch` below the root: the paths of
+/// `release deb`'s table ([`crate::release::deb::FILES`]), in its order, then, for the amd64
+/// package, which the release makes with the VM files, theirs
+/// ([`js_vm_image::payload::files`]).
+pub fn files(arch: &str) -> Vec<String> {
+    let own = crate::release::deb::FILES
         .iter()
-        .map(|file| file.path.trim_start_matches('/'))
+        .map(|file| file.path.trim_start_matches('/').to_owned());
+    let vm = js_vm_image::payload::files()
+        .into_iter()
+        .filter(|_| arch == js_vm_image::payload::ARCHITECTURE)
+        .map(|file| file.path.trim_start_matches('/').to_owned());
+    own.chain(vm).collect()
 }
 
 /// The units of the package: the package enables none of them.
@@ -330,8 +337,8 @@ fn installed_problems(r: &Apt, installed: &str) -> Vec<String> {
             r.version
         ));
     }
-    for rel in files() {
-        if !r.root.join(rel).is_file() {
+    for rel in files(r.arch) {
+        if !r.root.join(&rel).is_file() {
             problems.push(format!("the package's file /{rel} is not installed"));
         }
     }
@@ -464,7 +471,7 @@ pub fn check_apt(host: &dyn Host, r: &Apt) -> Result<Vec<String>, Error> {
         "check-apt: {PACKAGE} {} installed from the suite testing on {}; it says {said:?}; its {} files are there; the agent's start check accepts the job user {JOB_USER} and its subordinate ranges; no unit is enabled and nothing runs",
         r.version,
         r.arch,
-        crate::release::deb::FILES.len()
+        files(r.arch).len()
     )])
 }
 

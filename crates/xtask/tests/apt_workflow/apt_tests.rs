@@ -21,7 +21,6 @@ const ROLE_STEP: &str = "        env:\n          ROLE_ARN: ${{ vars.APT_PUBLISH_
 const SUMS_STEP: &str =
     "      - name: The files are exactly the assets of this run, and match SHA256SUMS\n";
 const VERIFY_STEP: &str = "      - name: The amd64 .deb is the one artifacts.yml attested, from main at this commit (from its bundle)\n";
-const PAYLOAD_STEP: &str = "      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)\n";
 
 #[test]
 fn the_apt_jobs_of_release_yml_pass_and_are_the_eighteen_the_design_names() {
@@ -291,36 +290,6 @@ const DEFECTS: &[(&str, &str, &str, &str)] = &[
         " --bundle \"dist/js-agent_${VERSION}_amd64.deb.sigstore.json\"",
         "",
         "testing-apt-index-2: no step verifies the amd64 .deb from its bundle",
-    ),
-    (
-        "testing-apt-index",
-        "gh attestation verify \"dist/js-vm-payload_${VERSION}_amd64.deb\"",
-        "echo \"dist/js-vm-payload_${VERSION}_amd64.deb\"",
-        "testing-apt-index: no step verifies the VM payload .deb from its bundle with `gh attestation verify \"dist/js-vm-payload_${VERSION}_amd64.deb\" --bundle \"dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json\"",
-    ),
-    (
-        "testing-apt-write-2",
-        "gh attestation verify \"dist/js-vm-payload_${VERSION}_amd64.deb\"",
-        "gh attestation verify \"dist/js-agent_${VERSION}_arm64.deb\"",
-        "testing-apt-write-2: no step verifies the VM payload .deb from its bundle",
-    ),
-    (
-        "stable-apt-index-3",
-        " --bundle \"dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json\"",
-        " --bundle \"dist/js-agent_${VERSION}_amd64.deb.sigstore.json\"",
-        "stable-apt-index-3: no step verifies the VM payload .deb from its bundle",
-    ),
-    (
-        "testing-apt-index-3",
-        "      - name: The VM payload .deb is the one artifacts.yml attested, from main at this commit (from its bundle)\n        if: ${{ steps.gate.outputs.enabled == 'true' }}\n        env:\n          GH_TOKEN: ${{ github.token }}\n          REPO: ${{ github.repository }}\n        run: gh attestation verify \"dist/js-vm-payload_${VERSION}_amd64.deb\" --bundle \"dist/js-vm-payload_${VERSION}_amd64.deb.sigstore.json\" --repo \"$REPO\" --signer-workflow \"$REPO/.github/workflows/artifacts.yml\" --source-ref refs/heads/main --source-digest \"$COMMIT\" --deny-self-hosted-runners\n",
-        "",
-        "testing-apt-index-3: no step verifies the VM payload .deb from its bundle",
-    ),
-    (
-        "testing-apt-index",
-        " --source-digest \"$COMMIT\" --deny-self-hosted-runners\n      - name: Merge",
-        " --deny-self-hosted-runners\n      - name: Merge",
-        "testing-apt-index: the verification of the VM payload .deb lacks --source-digest \"$COMMIT\"",
     ),
     (
         "testing-apt-write",
@@ -926,20 +895,6 @@ fn the_files_of_dist_are_checked_in_order_before_the_verb_runs() {
                 .to_owned()
         ),
         "{late}"
-    );
-    let payload_late = swapped_steps(
-        &text,
-        "testing-apt-index",
-        PAYLOAD_STEP,
-        "      - name: Merge the .debs into the index",
-        "      - name: Sign Release with the signing subkey",
-    );
-    assert!(
-        problems_of(&payload_late).contains(
-            &"testing-apt-index: the verb runs before the .debs are verified from their bundles"
-                .to_owned()
-        ),
-        "{payload_late}"
     );
 }
 

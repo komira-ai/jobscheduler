@@ -41,19 +41,19 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` (`js-lease-server`, `js`, `js-agent`, `js-bundle`, `js-mdm`, for each of the two Linux architectures) and `aarch64-apple-darwin` (`js`, `js-agent`, `js-bundle`), each Linux target on a GitHub-hosted runner of its own architecture, checks that
    the Linux ones are static and that `--version` prints the release version, and packages them:
    `cargo xtask release stage` lays down the files of each archive (`crates/xtask/src/release/stage.rs`
-   lists them) and `tar` makes it. Each of the two Linux targets also packages the `js-agent` it
-   built as a Debian package with `cargo xtask release deb` (below), which `dpkg-deb` then reads,
-   and builds the `js-lease-server` it built into a container image with `cargo xtask release image`
+   lists them) and `tar` makes it. The arm64 leg also packages the `js-agent` it
+   built as a Debian package with `cargo xtask release deb` (below), which `dpkg-deb` then reads;
+   the amd64 one is made by the job `deb-amd64` (below). Each Linux leg
+   builds the `js-lease-server` it built into a container image with `cargo xtask release image`
    (below). The Apple silicon archives are built by the job `build-macos` on a hosted `macos-15`
    runner (`cargo xtask release macos-leg` builds the three binaries and checks each one's minimum
    macOS and version), or, when the repository variable `MACOS_ON_FARM` is `true`, by the call job
    `macos-farm` on a Mac of the build farm from a Linux runner ([mac-farm.md](mac-farm.md)); the two
-   upload the same artifact and exactly one runs. `vm-payload` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM payload package `js-vm-payload_X.Y.Z_amd64.deb` ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)), which only the farm can build, and uploads it as the artifact `dist-js-vm-payload`; `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the three Debian packages and the two images.
+   upload the same artifact and exactly one runs. `vm-files` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM files of js-agent's amd64 package (`buck2 build //packaging/js-agent-vm:files --out <dir>`, [packaging/js-agent-vm/README.md](../packaging/js-agent-vm/README.md)), which only the farm can build, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset). `deb-amd64` needs `build` and `vm-files`, unpacks the released x86_64 `js-agent` binary and makes `js-agent_X.Y.Z_amd64.deb` with `cargo xtask release deb ... --vm <dir>`, which checks the package's VM files after writing it (`js_vm_image::payload_read::check`); `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the two Debian packages and the two images.
 5. artifacts.yml's `attest` attests every archive and Debian package with build provenance
    (`actions/attest-build-provenance`, from `SHA256SUMS`), after refusing sums other than the ones
    `sums` made and files that differ from them; it then attests each Debian package and each image
-   alone and keeps the bundle of that attestation beside it as `<file>.sigstore.json` (the VM
-   payload package in its own step, `provenance-deb-vm-payload`). Its `verify`
+   alone and keeps the bundle of that attestation beside it as `<file>.sigstore.json`. Its `verify`
    then checks the attestations the way a user does (below), and each Debian package and each image
    from its bundle. The
    signer of every attestation is `.github/workflows/artifacts.yml`, not `release.yml`: the apt jobs
@@ -112,9 +112,9 @@ A gap to know: a run superseded by a newer one is made up by the newer release, 
 change. If that newer run then fails at `publish` or later, nothing releases either change until the
 next push that ships code. Nothing runs on a timer.
 
-7. The apt jobs (off until their settings exist, below) publish the three Debian packages into the
+7. The apt jobs (off until their settings exist, below) publish the two Debian packages into the
    suite `testing` of the apt repository at `https://packages.komira.ai/apt`; `check-apt` installs
-   `js-agent` (alone: not the VM payload package) from that suite in a clean Ubuntu container on an amd64 and an arm64 runner; only when
+   `js-agent` from that suite in a clean Ubuntu container on an amd64 and an arm64 runner; only when
    both installs passed are the same packages promoted into the suite `stable`
    ([The apt repository](#the-apt-repository)).
 8. `gamma` (off until its variables are set, below) sets the release as the desired version of the
@@ -160,8 +160,7 @@ next push that ships code. Nothing runs on a timer.
 10. `desired` (while the variable JS_AGENT_SETS_DESIRED is `true`) starts
    `.github/workflows/hostkeeper-desired.yml` with the release's version as soon as the suite
    `stable` lists the release, `blackbox` passed and `pkg-upload` has ended; that workflow sets the release as
-   hostkeeper's desired version of `js-agent`, and, while the variable JS_VM_PAYLOAD_SETS_DESIRED
-   is `true` as well, of `js-vm-payload` ([Deploying through
+   hostkeeper's desired version of `js-agent` ([Deploying through
    hostkeeper](#deploying-through-hostkeeper)). Then `deployed` ends the run's turn.
 11. When any job of the run failed (the deploy path, the beta stage, the smoke bundle), `release-red`
    opens an issue titled `RELEASE-RED: jobscheduler <first failing job> failed on main at <commit>`
@@ -272,15 +271,13 @@ For version `X.Y.Z`:
 | `js-agent-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-agent` binary for arm64 Linux hosts and `LICENSE` |
 | `js-bundle-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-bundle` binary for arm64 Linux hosts and `LICENSE` |
 | `js-mdm-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-mdm` binary for arm64 Linux hosts and `LICENSE` |
-| `js-agent_X.Y.Z_amd64.deb` | the Debian package of `js-agent` for x86_64 Linux hosts (below) |
-| `js-agent_X.Y.Z_arm64.deb` | the Debian package of `js-agent` for arm64 Linux hosts |
-| `js-vm-payload_X.Y.Z_amd64.deb` | the VM payload package for x86_64 Linux hosts: `js-vmm`, Firecracker and the guest image ([packaging/js-vm-payload/README.md](../packaging/js-vm-payload/README.md)); built on the build farm, amd64 only |
-| `js-agent_X.Y.Z_<arch>.deb.sigstore.json` | for each of the three Debian packages (js-agent for amd64 and arm64, js-vm-payload for amd64), the Sigstore bundle of its own build provenance attestation |
-| `js-vm-payload_X.Y.Z_amd64.deb.sigstore.json` | the Sigstore bundle of the VM payload package's own build provenance attestation |
+| `js-agent_X.Y.Z_amd64.deb` | the Debian package of `js-agent` for x86_64 Linux hosts (below); it carries the VM files (`js-vmm`, Firecracker and the guest image), which the build farm builds |
+| `js-agent_X.Y.Z_arm64.deb` | the Debian package of `js-agent` for arm64 Linux hosts; it carries no VM file |
+| `js-agent_X.Y.Z_<arch>.deb.sigstore.json` | for each of the two Debian packages, the Sigstore bundle of its own build provenance attestation |
 | `js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar` | the `js-lease-server` container image for x86_64 Linux hosts, an OCI image layout that `docker load` reads (below) |
 | `js-lease-server-X.Y.Z-aarch64-unknown-linux-musl.oci.tar` | the same image for arm64 Linux hosts |
 | `js-lease-server-X.Y.Z-<target>.oci.tar.sigstore.json` | for each of the two images, the Sigstore bundle of its own build provenance attestation |
-| `SHA256SUMS` | SHA-256 of the thirteen archives, the three Debian packages and the two images (not of the bundles) |
+| `SHA256SUMS` | SHA-256 of the thirteen archives, the two Debian packages and the two images (not of the bundles) |
 
 Each archive unpacks to a directory named like the archive without `.tar.gz`.
 
@@ -301,9 +298,9 @@ archives carry no declaration: the agent is updated through hostkeeper (below).
 ### The Debian package of js-agent
 
 `js-agent` is a hostkeeper service, named `js-agent`, installed on a Linux host from its Debian
-package by hostkeeper's `apt` installer. `build` makes the package of each Linux architecture from
-the binary it just built, with `cargo xtask release deb --binary <path> --version X.Y.Z --platform
-linux-x86_64|linux-arm64 --out dist` (`crates/xtask/src/release/deb.rs`), and `dpkg-deb` reads its
+package by hostkeeper's `apt` installer. `build` makes the arm64 package, and `deb-amd64` the amd64 one, from
+the binary built for that architecture, with `cargo xtask release deb --binary <path> --version X.Y.Z --platform
+linux-x86_64|linux-arm64 [--vm <dir>] --out dist` (`crates/xtask/src/release/deb.rs`), and `dpkg-deb` reads its
 control and its files back:
 
 | File | Mode | From |
@@ -318,12 +315,23 @@ control and its files back:
 | `/usr/share/js-agent/crun_host_setup.sh` | 0755 | `packaging/js-agent/crun_host_setup.sh`, the held host setup script |
 | `/usr/share/js-agent/tmpfiles.conf` | 0644 | `packaging/js-agent/tmpfiles.conf`, the directories of that unit, which its `ExecStartPre` applies (outside tmpfiles.d, so boot reads only the crun unit's file) |
 | `/usr/share/doc/js-agent/copyright` | 0644 | `LICENSE` |
+| `/usr/bin/js-vmm` | 0755 | amd64 with `--vm` only: the VM driver helper (`crates/js-vmm`), built on the build farm |
+| `/var/lib/js-vm/base/manifest.json`, `rootfs.ext4`, `vmlinux` | 0644 | amd64 with `--vm` only: the guest image `//images/vm-guest:blackbox` |
+| `/var/lib/js-vm/bin/firecracker`, `jailer` | 0755 | amd64 with `--vm` only: the Firecracker v1.18.0 release binaries |
+| `/var/lib/js-vm/bin/manifest.json` | 0644 | amd64 with `--vm` only: the SHA-256 of `firecracker` and `jailer` |
+| `/usr/share/js-agent/vm/SHA256SUMS` | 0644 | amd64 with `--vm` only: the SHA-256 of every store file, which `postinst` checks |
+| `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | 0644 | amd64 with `--vm` only: Firecracker's licence files |
 
-The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its one dependency,
+The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its dependency,
 `systemd | systemd-standalone-sysusers` (the binary is static), provides the `systemd-sysusers` its
 one maintainer script, `postinst` (`packaging/js-agent/deb/postinst`), runs to make the job user
 from the package's sysusers file and to give it a subordinate uid and gid range where it has none
-(`packaging/js-agent/deb/README.md`); nothing enables or starts its units. hostkeeper runs
+(`packaging/js-agent/deb/README.md`); nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
+(the last six rows), also depends on `e2fsprogs` (`mkfs.ext4` makes each run's disks), and conflicts with and
+replaces `js-vm-payload`, the separate package it supersedes; its `postinst` checks, on `configure`, the SHA-256 of every
+store file against `/usr/share/js-agent/vm/SHA256SUMS` and fails the install naming a file that differs. After writing the package
+the verb checks those files (`js_vm_image::payload_read::check`). The arm64 package carries no VM file (Firecracker's pinned
+archive and the guest image are x86_64), and an arm64 agent given the VM flags serves containers only. hostkeeper runs
 `js-agent-crun.service` (the manifest's `run` unit, below); `js-agent.service` is the unit of a host
 that installs the package by hand and starts it as that unit's header says. The bytes depend
 only on the binary and the packaging files: root-owned entries, a fixed modification time, sorted
@@ -334,7 +342,7 @@ with `--flags-file`), which names the host's certificate and key (`--host-cert` 
 
 The `.deb` replaces the hostkeeper archive package of earlier releases (`js-agent-X.Y.Z-<platform>.tar.zst`
 and `js-agent-index.json`): hostkeeper installs native packages only. The pull-request check
-`.github/workflows/js-agent-deb.yml` builds the x86_64 package the same way on every pull request
+`.github/workflows/js-agent-deb.yml` builds the x86_64 package the same way, without `--vm` (a pull request has no build farm files, so it is js-agent alone), on every pull request
 that changes a crate, the lock file, the toolchain or the packaging, and publishes nothing.
 
 ### The js-lease-server image
@@ -479,7 +487,7 @@ of every other product of the repository as they are.
 | Job | Environment | What it does |
 |---|---|---|
 | `testing-apt-read` | `apt-publish` | assumes the publish role through the job's OIDC token (`channels assume`) and reads the suite's index and the ETag of each file from the bucket (`channels apt read`) |
-| `testing-apt-index` | `apt-signing` | checks the three packages against `SHA256SUMS` and their attestation by artifacts.yml at this commit (the VM payload package from its bundle, in a step of its own after the arm64 package's), merges them into the index read (`channels apt index`) and signs `Release` (`InRelease`, `Release.gpg`) with the repository's subkey (`channels apt sign`), which it then removes |
+| `testing-apt-index` | `apt-signing` | checks the two packages against `SHA256SUMS` and their attestation by artifacts.yml at this commit, merges them into the index read (`channels apt index`) and signs `Release` (`InRelease`, `Release.gpg`) with the repository's subkey (`channels apt sign`), which it then removes |
 | `testing-apt-write` | `apt-publish` | checks the packages again, uploads each once to the pool (never over other bytes), writes the signed index with `If-Match` on the ETags read, and invalidates `/apt/dists/*` on the CDN (`channels apt write`) |
 | `check-apt` | none | on an amd64 and an arm64 runner, in a clean Ubuntu container pinned by digest: adds the repository with its keyring, installs `js-agent=X.Y.Z` from `testing`, and checks the version, the files, that the agent's own start check accepts the job user `jsjob` (a system account with no home and no login) and its subordinate uid and gid ranges, that nothing is enabled and that nothing runs (`channels check-apt`) |
 | `stable-apt-read`, `stable-apt-index`, `stable-apt-write` | as above | only when `check-apt` passed on both: read both suites, list in `stable` the entries `testing` holds for this version, held to the digests of `SHA256SUMS` (`channels apt promote`), sign, and write the index alone (`--no-pool`): `stable` serves the very bytes `testing` was checked with |
@@ -595,28 +603,12 @@ the job `set-desired` names `all-in-one`, the Linux build nodes, and the job `se
 `mac-build`, the Macs, with the same version and targets, only when the release has a macOS package
 (`set-mac=true`, below). Which hosts of a group are ordered the package is the group's.
 
-**The VM payload package.** It is a hostkeeper service of its own, `js-vm-payload`, set by a
-fourth job, `set-desired-vm-payload`, beside `set-desired`: a platform's list of targets holds one
-entry per installer, so the package cannot be a second `apt` entry of js-agent's targets. The job
-names the host group `all-in-one`, the release's version and the `linux-x86_64` entry that `check`
-wrote as `vm-payload-targets`, and runs only when `check` said `set-vm-payload=true`: `SHA256SUMS`
-lists the package and the index of the suite `stable`, read through the CDN, lists it at the same
-digest (a release before the package has neither, and then `set-vm-payload=false`). It does not
-need `set-desired`; the two services are set independently. It is off by default as well: it runs
-only while the repository variable `JS_VM_PAYLOAD_SETS_DESIRED` is `true`, exactly, besides
-`JS_AGENT_SETS_DESIRED`; unset, the service's version is never set and no host is ordered the
-package, whatever the coordinator's host group lists. To turn it on, the operator (1) adds an entry
-to the coordinator's allow-list (`[[remote_operator]]`, below) that admits the service
-`js-vm-payload` as it admits `js-agent`, (2) lists `js-vm-payload` in the host group
-`all-in-one` on the coordinator, and (3) sets `JS_VM_PAYLOAD_SETS_DESIRED` to `true`.
-
 **It is off by default.** Until the repository variable `JS_AGENT_SETS_DESIRED` is `true`, exactly,
 every job is skipped. Its other settings are repository variables, none of them secret:
 
 | Variable | Meaning |
 |---|---|
 | `JS_AGENT_SETS_DESIRED` | `true` turns the workflow on |
-| `JS_VM_PAYLOAD_SETS_DESIRED` | `true` turns on the fourth job, which sets the service `js-vm-payload`; it needs `JS_AGENT_SETS_DESIRED` too |
 | `HOSTKEEPER_COORDINATOR_URL` | the coordinator's private listener, `https://<host>[:<port>]` |
 | `HOSTKEEPER_COORDINATOR_CA` | the PEM certificates of the CA that listener chains to |
 | `HOSTKEEPER_TAILNET_CLIENT_ID` | the client ID of the tailnet's federated identity for this repository; empty: the runner does not join the tailnet |
@@ -766,8 +758,7 @@ names. A release whose assets have no `.sigstore.json` was signed by `release.ym
 
 A Debian package can also be checked from its bundle, as the apt jobs do, with
 `gh attestation verify js-agent_X.Y.Z_amd64.deb --bundle js-agent_X.Y.Z_amd64.deb.sigstore.json`
-and the same flags (download the bundle with `-p 'js-agent_*_amd64.deb.sigstore.json'`). The VM payload package
-is `js-vm-payload_X.Y.Z_amd64.deb` with its bundle `js-vm-payload_X.Y.Z_amd64.deb.sigstore.json`, the same way.
+and the same flags (download the bundle with `-p 'js-agent_*_amd64.deb.sigstore.json'`).
 
 A `js-lease-server` image is checked from its bundle before it is loaded, and is deployed by its digest:
 

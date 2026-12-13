@@ -175,6 +175,22 @@ pub enum Error {
         /// The version asked for.
         version: String,
     },
+    /// `release deb --vm` for a platform whose package carries no VM files: only the amd64
+    /// package does, as Firecracker's release and the guest image are x86_64's.
+    #[error("--vm is for linux-x86_64 alone: the {platform} package carries no VM files")]
+    VmNotForPlatform {
+        /// The platform asked for.
+        platform: &'static str,
+    },
+    /// The package `release deb --vm` wrote failed the check of its VM files
+    /// (`js_vm_image::payload_read::check`); the package was removed.
+    #[error("the VM files of {path} fail their check, so it was removed: {why}")]
+    VmFilesCheck {
+        /// The package.
+        path: String,
+        /// What the check found.
+        why: String,
+    },
     /// The binary does not hold the version as text, so it is not a build of the version the
     /// image would name.
     #[error("{path} does not hold the version {version}: it is not a build of that version")]

@@ -6,8 +6,8 @@
 //! that is otherwise clean (the `*_tests` modules, one table of defects each).
 //!
 //! The workflow `farm.yml` ([`farm`]), the advisory build on the build farm, is held the same way
-//! (its `farm_tests` module), including its optional inputs and the upload of the VM payload
-//! package that artifacts.yml's call of it builds, and so is every other workflow's grant of
+//! (its `farm_tests` module), including its optional inputs and the upload of the VM files
+//! that artifacts.yml's call of it builds, and so is every other workflow's grant of
 //! `id-token: write` on a pull request, which only that job has.
 //!
 //! The job `pkg-upload` of `release.yml` ([`pkg_upload`]), which publishes the signed macOS

@@ -120,8 +120,8 @@ brings the kernel and the first process; the image brings everything the command
 The fixed guest image is `//images/vm-guest:blackbox` (`images/vm-guest/BUCK`, Read): a Buck2 directory of
 `vmlinux`, `rootfs.ext4` and `manifest.json`, named `blackbox@sha256:<digest of manifest.json>`. Its users today:
 
-- **The package that installs the VM files** puts it in `<store>/base/` (`packaging/js-vm-payload/BUCK`, attribute
-  `image`, on `main`; those files move into js-agent's own package, 1.7).
+- **The package that installs the VM files** puts it in `<store>/base/` (`packaging/js-agent-vm/BUCK`, attribute
+  `image`: js-agent's own amd64 package, 1.7).
 - **The planned black-box rule.** buildrules' `blackbox_test` was to gain `vm_image = "//images/vm-guest:blackbox"` and
   turn it into the platform properties `kbf-lease=vm` and `vm.image=<name>@sha256:<hex>`, and kbf was to accept
   `kbf-lease=vm` and send `runtime = vm` with `vm.image` (step 3d). Neither is built: no target of this repository
@@ -208,8 +208,8 @@ the constant, and its own accounting still refuses a start that does not fit wit
 ### 1.7 What ships where: one package, js-agent's
 
 A Linux host's agent has one package, VMs included. hostkeeper installs a package only when it has a unit to run or a
-hook command, and refuses one with neither, by design; a package of VM files alone (the VM payload package that
-`main` builds, `packaging/js-vm-payload/`) therefore cannot be installed by it. Today's VM files (`js-vmm`,
+hook command, and refuses one with neither, by design; a package of VM files alone (the VM payload package the release
+built before, `packaging/js-vm-payload/`) therefore could not be installed by it. Today's VM files (`js-vmm`,
 Firecracker, the jailer and the fixed guest image) move into js-agent's own package, root disk included; that move is
 the starting point of this design, not part of it. That move also retires `js-vm-payload` as a package: the release
 stops building and publishing it, hostkeeper's desired state and the apt suites drop it, and `packaging/js-vm-payload/`
@@ -225,13 +225,13 @@ In the end state js-agent's amd64 package holds, for VMs, only what no OCI image
 | Path | What |
 |---|---|
 | `/usr/bin/js-vmm` | The driver: the helper the agent starts once per VM, and the root disk builder (2.7). The path the hosts' `--vm-driver` names today. |
-| `/usr/lib/js-agent/vm/firecracker`, `jailer` | Firecracker v1.18.0 and its jailer for x86_64, from the pinned release archive (`packaging/js-vm-payload/BUCK` on `main`), unchanged. |
+| `/usr/lib/js-agent/vm/firecracker`, `jailer` | Firecracker v1.18.0 and its jailer for x86_64, from the pinned release archive (`packaging/js-agent-vm/BUCK`), unchanged. |
 | `/usr/lib/js-agent/vm/vmlinux` | The guest kernel (2.10). |
 | `/usr/lib/js-agent/vm/initrd` | The guest agent: an uncompressed `newc` cpio archive holding `kbf-guest` as `/init`, and nothing else (2.10). |
 | `/usr/lib/js-agent/vm/manifest.json` | `js-vmm` and the four files above by SHA-256 and size, which the agent's start check reads (1.5). |
 | `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files. |
 
-- **No root disk.** The fixed guest image's `rootfs.ext4` is nearly all of the VM files' size: today's `js-vm-payload`
+- **No root disk.** The fixed guest image's `rootfs.ext4` is nearly all of the VM files' size: the retired `js-vm-payload`
   `.deb` is about 93 MiB beside a js-agent `.deb` of about 7 MiB (the sizes of the release's `.deb` files; not
   measured for this page), and a js-agent package that carries the root disk is about that big. It leaves the package in step I10, with the rest of `base/`.
 - **Only the amd64 package.** Firecracker's pinned archive is x86_64. The arm64 package carries no VM file, and an
@@ -245,7 +245,7 @@ In the end state js-agent's amd64 package holds, for VMs, only what no OCI image
   `Priority: required` on Ubuntu, so hostkeeper's install finds nothing else to install.
 - **How the package is built.** `cargo xtask release deb` builds the js-agent packages on GitHub's hosted runners
   (`packaging/js-agent/deb/README.md`, `crates/xtask/src/release/deb.rs`), but the guest kernel and `js-vmm` are built
-  on the build farm. So a new farm job of artifacts.yml, `vm-files` (a call of farm.yml, as `vm-payload` is today), builds
+  on the build farm. So a new farm job of artifacts.yml, `vm-files` (a call of farm.yml), builds
   one Buck2 target that gathers them (`//packaging/js-agent-vm:files`: `js-vmm` from the release build, the pinned
   Firecracker archive's two binaries, `:guest`'s `vmlinux` and `initrd`, and the manifest), and a job `deb-amd64`
   makes the amd64 package: it needs `build` (for the x86_64 `js-agent` binary) and `vm-files`, and runs

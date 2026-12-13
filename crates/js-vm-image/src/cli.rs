@@ -12,9 +12,8 @@
 //! js-vm-image image --name <name> --kernel <file> --rootfs <file> --out <dir> --reference <file>
 //! js-vm-image check --image <dir> --reference <file> --config <file> --fragment <file>
 //!     --e2fsprogs <dir> --unit <path> --flag <flag> --marker <file>
-//! js-vm-image payload --version <version> --driver <file> --firecracker <tgz>
-//!     --firecracker-version <vX.Y.Z> --image <dir> --work <dir> --out <file>
-//! js-vm-image payload-check --deb <file> --marker <file>
+//! js-vm-image payload --driver <file> --firecracker <tgz> --firecracker-version <vX.Y.Z>
+//!     --image <dir> --work <dir> --out <dir>
 //! ```
 //!
 //! Exit status 0 on success, 1 when the action failed (the reason on stderr), 2 for a command
@@ -30,7 +29,7 @@ use crate::archive::{self, How, MERGED};
 use crate::exec::{Exec, System};
 use crate::rootfs::Add;
 use crate::tree::{Kind, Node, Policy, Tree};
-use crate::{Error, check, io, kernel, manifest, payload, payload_read, rootfs};
+use crate::{Error, check, io, kernel, manifest, payload, rootfs};
 
 /// The build actions and the test of the Linux VM guest image.
 #[derive(Debug, Parser)]
@@ -159,11 +158,8 @@ enum Command {
         #[arg(long)]
         marker: PathBuf,
     },
-    /// The VM payload package.
+    /// The VM files of js-agent's amd64 package, as one directory.
     Payload {
-        /// The package's version.
-        #[arg(long)]
-        version: String,
         /// The built `js-vmm`.
         #[arg(long)]
         driver: PathBuf,
@@ -179,18 +175,9 @@ enum Command {
         /// The working directory, emptied first.
         #[arg(long)]
         work: PathBuf,
-        /// The package file to write; it must not exist.
+        /// The directory to write; it must not exist.
         #[arg(long)]
         out: PathBuf,
-    },
-    /// The VM payload package's test.
-    PayloadCheck {
-        /// The package.
-        #[arg(long)]
-        deb: PathBuf,
-        /// The marker written on a pass: the package's version and the image's reference.
-        #[arg(long)]
-        marker: PathBuf,
     },
 }
 
@@ -357,7 +344,6 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
             exec,
         ),
         Command::Payload {
-            version,
             driver,
             firecracker,
             firecracker_version,
@@ -366,7 +352,6 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
             out,
         } => {
             let inputs = payload::Inputs {
-                version,
                 driver,
                 firecracker,
                 firecracker_version,
@@ -374,11 +359,6 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
                 work,
             };
             payload::build(&inputs, &out).map(drop)
-        }
-        Command::PayloadCheck { deb, marker } => {
-            let checked = payload_read::check(&deb)?;
-            let text = format!("{} {}\n", checked.version, checked.reference);
-            std::fs::write(&marker, text).map_err(io(format!("write {}", marker.display())))
         }
     }
 }
@@ -760,21 +740,18 @@ mod tests {
         );
     }
 
-    /// Asserts that `payload` writes the package its flags name and `payload-check` passes it,
-    /// writing the version and the image's reference as its marker, and that `payload-check` of
-    /// a package that fails writes no marker. Catches flags that reach the build in other places,
-    /// and a test target marked passed for a package that is wrong.
+    /// Asserts that `payload` writes the VM files its flags name into the directory `--out`
+    /// names, the same files the library builds of the same inputs, and that `payload-check`, the
+    /// verb the farm's test of the retired package ran, is no verb any more. Catches flags that
+    /// reach the build in other places.
     #[test]
-    fn payload_builds_the_package_and_payload_check_marks_it() {
+    fn payload_writes_the_vm_files_its_flags_name() {
         let fixture = crate::payload::tests::Fixture::new("cli-payload");
         let inputs = &fixture.inputs;
-        let deb = fixture.dir.join("js-vm-payload.deb");
-        let marker = fixture.dir.join("passed");
+        let out = fixture.dir.join("files");
         let path = |p: &Path| p.display().to_string();
         let words = [
             "payload".to_owned(),
-            "--version".to_owned(),
-            "1.2.3".to_owned(),
             "--driver".to_owned(),
             path(&inputs.driver),
             "--firecracker".to_owned(),
@@ -786,29 +763,15 @@ mod tests {
             "--work".to_owned(),
             path(&inputs.work),
             "--out".to_owned(),
-            path(&deb),
+            path(&out),
         ];
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         run(cli(&words), &mut Fake::default()).expect("payload");
-        let check = |deb: &Path| {
-            let words = [
-                "payload-check",
-                "--deb",
-                &path(deb),
-                "--marker",
-                &path(&marker),
-            ];
-            run(cli(&words), &mut Fake::default())
-        };
-        check(&deb).expect("payload-check");
+        let library = fixture.build("library");
         assert_eq!(
-            fs::read_to_string(&marker).expect("marker"),
-            format!("1.2.3 {}\n", fixture.reference)
+            crate::payload::tests::tree(&out),
+            crate::payload::tests::tree(&library)
         );
-        fs::remove_file(&marker).expect("remove");
-        let other = fixture.dir.join("not-a-package.deb");
-        fs::write(&other, b"not a package").expect("write");
-        assert!(check(&other).is_err());
-        assert!(!marker.exists());
+        assert!(Cli::try_parse_from(["js-vm-image", "payload-check", "--deb", "x"]).is_err());
     }
 }

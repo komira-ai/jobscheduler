@@ -14,9 +14,14 @@
 #    /etc/group, the same block in both files. When there is none below 2^32 nothing is
 #    written and the install goes on with a warning: the agent's start check then names the
 #    missing range.
+# 3. On configure, in the amd64 package, which carries the VM files (packaging/js-agent-vm): every
+#    file of the VM store /var/lib/js-vm checked against /usr/share/js-agent/vm/SHA256SUMS with
+#    sha256sum, which names each file that differs, and the install fails. A package without that
+#    file (arm64's, or amd64's built without the VM files) checks nothing; the release's build
+#    refuses an amd64 package with the VM files whose postinst lacks the check.
 #
-# Everything is read and written below $DPKG_ROOT when dpkg sets it. Only shell built-ins and
-# systemd-sysusers run. Nothing is started or enabled, and nothing is removed at purge.
+# Everything is read and written below $DPKG_ROOT when dpkg sets it. Only shell built-ins,
+# systemd-sysusers and sha256sum run. Nothing is started or enabled, and nothing is removed at purge.
 set -e
 
 JOB_USER=jsjob
@@ -133,11 +138,22 @@ subids() {
 	done
 }
 
+# vm_store ROOT: every file of ROOT's VM store checked against the package's SHA256SUMS, when
+# the package carries one; in a subshell, so the script's own directory does not change.
+vm_store() (
+	[ -f "$1/usr/share/js-agent/vm/SHA256SUMS" ] || exit 0
+	cd "$1/var/lib/js-vm"
+	sha256sum --check --strict --quiet "$1/usr/share/js-agent/vm/SHA256SUMS"
+)
+
 case "$1" in
 configure | abort-upgrade | abort-deconfigure | abort-remove)
 	systemd-sysusers ${DPKG_ROOT:+--root="$DPKG_ROOT"} js-agent.conf
 	subids "${DPKG_ROOT:-}"
 	;;
 esac
+if [ "$1" = configure ]; then
+	vm_store "${DPKG_ROOT:-}"
+fi
 
 exit 0

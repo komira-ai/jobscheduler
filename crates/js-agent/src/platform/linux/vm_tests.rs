@@ -252,15 +252,15 @@ fn each_failed_start_check_logs_its_name_and_reports_no_vm_key() {
             "no-driver",
             |host, store| host.remove(&format!("{}/js-vmm", store.parent().unwrap().display())),
             format!(
-                "driver: {driver} is missing: --vm-driver names the js-vmm binary, which the \
-                 js-vm-payload package installs"
+                "driver: {driver} is missing: --vm-driver names the js-vmm binary, which \
+                 js-agent's amd64 package installs"
             ),
         ),
         (
             "no-rootfs",
             |host, store| host.remove(&format!("{}/base/rootfs.ext4", store.display())),
             format!(
-                "image: {}/base/rootfs.ext4 is missing: the js-vm-payload package installs the \
+                "image: {}/base/rootfs.ext4 is missing: js-agent's amd64 package installs the \
                  guest image there",
                 store.display()
             ),
@@ -379,7 +379,7 @@ fn cli(flags: &[&str]) -> Cli {
 /// refuse one without the other and a path that is not absolute, naming the flag; and a driver
 /// that is not there is not refused by the flags but by the start check, whose warning names
 /// it. Catches a VM flag that an engine host or a host that runs no job would take, and an
-/// agent that exits at every start of its unit while its VM payload is not installed.
+/// agent that exits at every start of its unit while its VM files are not installed.
 #[test]
 fn the_vm_flags_are_the_crun_runtimes_and_need_each_other() {
     let off = cli(&[]);
@@ -439,7 +439,7 @@ fn the_vm_flags_are_the_crun_runtimes_and_need_each_other() {
         String::from_utf8(err).unwrap(),
         warning(
             "driver: /nonexistent/js-vmm is missing: --vm-driver names the js-vmm binary, which \
-             the js-vm-payload package installs"
+             js-agent's amd64 package installs"
         )
     );
 }

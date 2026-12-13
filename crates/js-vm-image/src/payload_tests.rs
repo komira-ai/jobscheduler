@@ -1,16 +1,17 @@
-//! The VM payload package, built from small stand-ins of its inputs: a `js-vmm`, a release archive
-//! laid out as Firecracker's, and a guest image made by [`manifest::write`].
+//! The VM files of js-agent's amd64 package, built from small stand-ins of their inputs: a
+//! `js-vmm`, a release archive laid out as Firecracker's, and a guest image made by
+//! [`manifest::write`].
 
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use flate2::Compression;
 use js_testkit::dir::TestDir;
 use tar::EntryType;
 
 use super::*;
 use crate::archive::tests::{E, tar_of};
-use crate::payload_read::{Item, check, read_package};
 
 /// The Firecracker release the stand-in archive is laid out as.
 pub(crate) const FC: &str = "v1.18.0";
@@ -90,7 +91,6 @@ impl Fixture {
         let firecracker = dir.join("firecracker.tgz");
         fs::write(&firecracker, release_of(&release_members())).expect("release");
         let inputs = Inputs {
-            version: "1.2.3".to_owned(),
             driver,
             firecracker,
             firecracker_version: FC.to_owned(),
@@ -104,46 +104,55 @@ impl Fixture {
         }
     }
 
-    /// Builds the package to `<dir>/<name>` and returns its path.
-    pub(crate) fn build(&self, name: &str) -> std::path::PathBuf {
+    /// Builds the files into the directory `<dir>/<name>` and returns its path.
+    pub(crate) fn build(&self, name: &str) -> PathBuf {
         let out = self.dir.join(name);
         build(&self.inputs, &out).expect("build");
         out
     }
 }
 
-/// Every entry of the data archive of `deb`, with the bytes of each file.
-pub(crate) fn items(deb: &Path) -> Vec<(Item, Vec<u8>)> {
+/// Every file under `dir`, by its absolute path in the package (`/` and its path under `dir`),
+/// with its mode and bytes, in path order.
+pub(crate) fn tree(dir: &Path) -> Vec<(String, u32, Vec<u8>)> {
+    use std::os::unix::fs::PermissionsExt as _;
     let mut all = Vec::new();
-    read_package(deb, &mut |item, reader| {
-        let mut bytes = Vec::new();
-        reader.read_to_end(&mut bytes).expect("read");
-        all.push((item.clone(), bytes));
-        Ok(())
-    })
-    .expect("read package");
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(at) = todo.pop() {
+        for entry in fs::read_dir(&at).expect("read dir") {
+            let path = entry.expect("entry").path();
+            let meta = fs::metadata(&path).expect("metadata");
+            if meta.is_dir() {
+                todo.push(path);
+                continue;
+            }
+            let rel = path.strip_prefix(dir).expect("under dir");
+            all.push((
+                format!("/{}", rel.display()),
+                meta.permissions().mode() & 0o7777,
+                fs::read(&path).expect("read"),
+            ));
+        }
+    }
+    all.sort();
     all
 }
 
-/// Asserts the package's layout: the paths and modes of every file, which the agent's start check
-/// and the helper read and the build and the check both take from here. Catches a file moved or
-/// renamed in one of them only.
+/// Asserts the layout: the paths and modes of every file, which the agent's start check, the
+/// helper, js-agent's package and its check all take from here. Catches a file moved or renamed
+/// in one of them only, and a path too long for the package's tar names.
 #[test]
-fn the_package_layout_is_the_driver_the_store_and_their_documents() {
+fn the_layout_is_the_driver_the_store_the_sums_and_firecrackers_licences() {
     let listed: Vec<(String, u32)> = files()
         .into_iter()
         .map(|file| (file.path, file.mode))
         .collect();
     let want = [
         ("/usr/bin/js-vmm", 0o755),
-        ("/usr/share/doc/js-vm-payload/copyright", 0o644),
-        ("/usr/share/doc/js-vm-payload/firecracker/LICENSE", 0o644),
-        ("/usr/share/doc/js-vm-payload/firecracker/NOTICE", 0o644),
-        (
-            "/usr/share/doc/js-vm-payload/firecracker/THIRD-PARTY",
-            0o644,
-        ),
-        ("/usr/share/js-vm-payload/SHA256SUMS", 0o644),
+        ("/usr/share/doc/js-agent/firecracker/LICENSE", 0o644),
+        ("/usr/share/doc/js-agent/firecracker/NOTICE", 0o644),
+        ("/usr/share/doc/js-agent/firecracker/THIRD-PARTY", 0o644),
+        ("/usr/share/js-agent/vm/SHA256SUMS", 0o644),
         ("/var/lib/js-vm/base/manifest.json", 0o644),
         ("/var/lib/js-vm/base/rootfs.ext4", 0o644),
         ("/var/lib/js-vm/base/vmlinux", 0o644),
@@ -165,7 +174,7 @@ fn the_package_layout_is_the_driver_the_store_and_their_documents() {
             "bin/manifest.json"
         ]
     );
-    assert_eq!(file_name("1.2.3"), "js-vm-payload_1.2.3_amd64.deb");
+    assert!(SUMS_CHECK.contains(&format!("\"$1{SUMS}\"")));
     for file in files() {
         assert!(
             file.path.len() + 1 < 100,
@@ -175,53 +184,42 @@ fn the_package_layout_is_the_driver_the_store_and_their_documents() {
     }
 }
 
-/// Asserts that a package built from the stand-ins holds every file of the layout under its
-/// directories, all owned by root, with the inputs' bytes; that `bin/manifest.json` names the
-/// SHA-256 of both binaries and `SHA256SUMS` every store file; that the control file and the
-/// postinst are the package's; and that the package passes its own check, which reports the
-/// version and the image's reference. Catches a package that the agent would refuse, or whose
-/// postinst would fail the install, from the first host.
+/// Asserts that the files built from the stand-ins are exactly the layout's, with its modes and
+/// the inputs' bytes; that `bin/manifest.json` names the SHA-256 of both binaries and
+/// `SHA256SUMS` every store file, as `sha256sum --check` reads it; and that the build reports the
+/// image's reference and both binaries' digests. Catches files the agent would refuse, or whose
+/// check at install would fail, from the first host.
 #[test]
-fn the_package_holds_the_inputs_at_the_layout_and_passes_its_check() {
+fn the_files_hold_the_inputs_at_the_layout() {
     let fixture = Fixture::new("payload-build");
-    let deb = fixture.build("payload.deb");
-    let all = items(&deb);
-    let listed: Vec<(&str, u32, bool)> = all
+    let out = fixture.dir.join("files");
+    let built = build(&fixture.inputs, &out).expect("build");
+    let all = tree(&out);
+    let listed: Vec<(&str, u32)> = all
         .iter()
-        .map(|(item, _)| (item.path.as_str(), item.mode, item.directory))
+        .map(|(path, mode, _)| (path.as_str(), *mode))
         .collect();
-    let dirs = [
-        "/",
-        "/usr",
-        "/usr/bin",
-        "/usr/share",
-        "/usr/share/doc",
-        "/usr/share/doc/js-vm-payload",
-        "/usr/share/doc/js-vm-payload/firecracker",
-        "/usr/share/js-vm-payload",
-        "/var",
-        "/var/lib",
-        "/var/lib/js-vm",
-        "/var/lib/js-vm/base",
-        "/var/lib/js-vm/bin",
-    ];
-    let mut want: Vec<(&str, u32, bool)> = dirs.iter().map(|dir| (*dir, 0o755, true)).collect();
     let packaged = files();
-    want.extend(
-        packaged
-            .iter()
-            .map(|file| (file.path.as_str(), file.mode, false)),
-    );
-    want.sort_by_key(|(path, _, _)| *path);
+    let want: Vec<(&str, u32)> = packaged
+        .iter()
+        .map(|file| (file.path.as_str(), file.mode))
+        .collect();
     assert_eq!(listed, want);
-    assert!(all.iter().all(|(item, _)| item.owner == (0, 0)));
 
     let bytes = |path: &str| -> Vec<u8> {
-        let found = all.iter().find(|(item, _)| item.path == path);
-        found.map(|(_, bytes)| bytes.clone()).expect(path)
+        let found = all.iter().find(|(at, _, _)| at == path);
+        found.map(|(_, _, bytes)| bytes.clone()).expect(path)
     };
     let fc = manifest::sha256(FIRECRACKER_BYTES);
     let jailer = manifest::sha256(JAILER_BYTES);
+    assert_eq!(
+        built,
+        Built {
+            reference: fixture.reference.clone(),
+            firecracker: fc.clone(),
+            jailer: jailer.clone(),
+        }
+    );
     assert_eq!(bytes(DRIVER), DRIVER_BYTES);
     assert_eq!(bytes("/var/lib/js-vm/bin/firecracker"), FIRECRACKER_BYTES);
     assert_eq!(bytes("/var/lib/js-vm/bin/jailer"), JAILER_BYTES);
@@ -235,12 +233,16 @@ fn the_package_holds_the_inputs_at_the_layout_and_passes_its_check() {
         assert_eq!(bytes(&path), fs::read(image.join(name)).unwrap(), "{name}");
     }
     assert_eq!(
-        bytes("/usr/share/doc/js-vm-payload/firecracker/LICENSE"),
+        bytes("/usr/share/doc/js-agent/firecracker/LICENSE"),
         b"Apache License"
     );
     assert_eq!(
-        bytes("/usr/share/doc/js-vm-payload/copyright"),
-        COPYRIGHT.as_bytes()
+        bytes("/usr/share/doc/js-agent/firecracker/NOTICE"),
+        b"notice"
+    );
+    assert_eq!(
+        bytes("/usr/share/doc/js-agent/firecracker/THIRD-PARTY"),
+        b"third party"
     );
     let sha = |name: &str| manifest::sha256(&fs::read(image.join(name)).unwrap());
     assert_eq!(
@@ -254,81 +256,40 @@ fn the_package_holds_the_inputs_at_the_layout_and_passes_its_check() {
             manifest::sha256(&bin_manifest(&fc, &jailer)),
         )
     );
-
-    let control = read_package(&deb, &mut |_, _| Ok(())).unwrap();
-    assert_eq!(control.postinst.as_deref(), Some(POSTINST));
-    let size: usize = packaged.iter().map(|file| bytes(&file.path).len()).sum();
-    assert_eq!(
-        control.control,
-        format!(
-            "Package: js-vm-payload\nVersion: 1.2.3\nArchitecture: amd64\n\
-             Maintainer: komira-ai <noreply@komira.com>\nInstalled-Size: {}\n\
-             Depends: e2fsprogs\nSection: admin\nPriority: optional\n\
-             Homepage: https://github.com/komira-ai/jobscheduler\n\
-             Description: what js-agent runs VM leases with on Linux\n \
-             The driver helper js-vmm (/usr/bin/js-vmm, the agent's --vm-driver) and the VM \
-             store\n (/var/lib/js-vm, the agent's --vm-store): Firecracker v1.18.0 and its \
-             jailer with\n their manifest, and the guest image {}.\n .\n It starts nothing, \
-             and a host whose agent is not given both flags does not use it.\n",
-            size.div_ceil(1024),
-            fixture.reference,
-        )
-    );
-    assert_eq!(
-        check(&deb).unwrap(),
-        crate::payload_read::Checked {
-            version: "1.2.3".to_owned(),
-            reference: fixture.reference.clone(),
-        }
-    );
 }
 
-/// Asserts that two builds of the same inputs, in other work directories, are the same bytes, and
-/// that the package's `ar` members are `debian-binary`, `control.tar.gz` and `data.tar.gz`, in
-/// that order, dated [`MTIME`] and owned by root; and that the work directory is left empty.
-/// Catches a release whose package differs from the one its digest was taken of, a package
-/// dpkg would refuse, and a build that keeps a second copy of the image in its outputs.
+/// Asserts that two builds of the same inputs, in other work directories, are the same files with
+/// the same modes and bytes, and that the work directory is left empty. Catches a release whose
+/// package differs from one built again of the same commit, and a build that keeps a second copy
+/// of the image in its outputs.
 #[test]
-fn the_same_inputs_make_the_same_package() {
+fn the_same_inputs_make_the_same_files() {
     let mut fixture = Fixture::new("payload-same");
-    let first = fs::read(fixture.build("first.deb")).unwrap();
+    let first = tree(&fixture.build("first"));
     fixture.inputs.work = fixture.dir.join("other-work");
-    let second = fs::read(fixture.build("second.deb")).unwrap();
+    let second = tree(&fixture.build("second"));
     assert_eq!(first, second);
     assert_eq!(fs::read_dir(&fixture.inputs.work).unwrap().count(), 0);
-    assert_eq!(&first[..8], b"!<arch>\n");
-    assert_eq!(
-        String::from_utf8_lossy(&first[8..68]),
-        "debian-binary   1788220800  0     0     100644  4         `\n"
-    );
-    assert_eq!(&first[68..72], b"2.0\n");
-    assert!(
-        String::from_utf8_lossy(&first[72..132])
-            .starts_with("control.tar.gz  1788220800  0     0     100644  ")
-    );
 }
 
-/// Asserts each refusal of the build, with its exact text: a version that is not Debian's, a
-/// Firecracker version without its `v`, an image whose manifest does not match its files, a
-/// release archive that is not one, that lacks a file the package needs or holds one as a link,
-/// a driver that is not there, and a package file that is already there; and that nothing is
-/// written in place of the package. Catches a package made of a wrong or partial input.
+/// Asserts each refusal of the build, with its exact text: a Firecracker version without its `v`
+/// or not Debian's, an image whose manifest does not match its files, a release archive that is
+/// not one, that lacks a file the package needs or holds one as a link, a driver that is not
+/// there, and an output directory that is already there; and that a refused input leaves no
+/// output. Catches files made of a wrong or partial input.
 #[test]
 fn a_wrong_input_is_refused_naming_it() {
     let fixture = Fixture::new("payload-refused");
-    let out = fixture.dir.join("out.deb");
+    let out = fixture.dir.join("out");
     let refused = |inputs: &Inputs| build(inputs, &out).unwrap_err().to_string();
 
     let mut inputs = fixture.inputs.clone();
-    inputs.version = "v1.2.3".to_owned();
+    inputs.firecracker_version = "1.18.0".to_owned();
     assert_eq!(
         refused(&inputs),
-        "--version \"v1.2.3\": a version is a digit, then digits, letters, '.', '+', '~' and \
-         '-'; Firecracker's starts with 'v'"
+        "--firecracker-version \"1.18.0\": Firecracker's version is 'v', then a digit, then \
+         digits, letters, '.', '+', '~' and '-'"
     );
-    let mut inputs = fixture.inputs.clone();
-    inputs.firecracker_version = "1.18.0".to_owned();
-    assert!(refused(&inputs).starts_with("--firecracker-version \"1.18.0\": "));
     inputs.firecracker_version = "v1/18".to_owned();
     assert!(refused(&inputs).starts_with("--firecracker-version \"v1/18\": "));
 
@@ -386,41 +347,38 @@ fn a_wrong_input_is_refused_naming_it() {
     assert!(refused(&inputs).starts_with(&format!("read {}: ", inputs.driver.display())));
     assert!(!out.exists());
 
-    fs::write(&out, b"there").unwrap();
-    assert!(refused(&fixture.inputs).starts_with(&format!("write {}: ", out.display())));
-    assert_eq!(fs::read(&out).unwrap(), b"there");
+    fs::create_dir(&out).unwrap();
+    fs::write(out.join("there"), b"there").unwrap();
+    assert!(refused(&fixture.inputs).starts_with(&format!("make {}: ", out.display())));
+    assert_eq!(fs::read(out.join("there")).unwrap(), b"there");
 }
 
-/// Asserts that an `ar` member whose content ends before its length is refused, naming both,
-/// rather than written short, that a sink that takes nothing fails the member, that a member of
-/// odd length is padded to an even one, and that a data path too long for a tar name is refused
-/// rather than cut. Catches a
-/// package whose header promises more than it holds, and one whose next member starts a byte
-/// early.
+/// Asserts that a file is not written over one that cannot be replaced: a path whose parent is a
+/// file fails, naming the path. Catches a build that reports success with a file missing.
 #[test]
-fn a_short_member_is_refused() {
-    let mut sink = Vec::new();
-    let err = member(&mut sink, "data.tar.gz", 5, &mut &b"abc"[..]).unwrap_err();
-    assert_eq!(err.to_string(), "data.tar.gz: 3 bytes of 5");
-    let long = format!("./{}", "a".repeat(98));
-    let err = tar_header(&long, 0o644).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        format!("{long}: a tar name holds fewer than 100 bytes")
+fn a_file_that_cannot_be_written_is_an_error_naming_it() {
+    let fixture = Fixture::new("payload-unwritable");
+    let blocker = fixture.dir.join("blocker");
+    fs::write(&blocker, b"a file").unwrap();
+    let to = blocker.join("x");
+    let bytes = write_file(&to, &Content::Bytes(b"x".to_vec()), 0o644).unwrap_err();
+    assert!(
+        bytes
+            .to_string()
+            .starts_with(&format!("write {}: ", to.display()))
     );
-    let mut full: &mut [u8] = &mut [];
-    let err = member(&mut full, "odd", 3, &mut &b"abc"[..]).unwrap_err();
-    assert_eq!(err.kind(), std::io::ErrorKind::WriteZero);
-    let mut sink = Vec::new();
-    member(&mut sink, "odd", 3, &mut &b"abc"[..]).unwrap();
-    assert_eq!(
-        String::from_utf8(sink).unwrap(),
-        "odd             1788220800  0     0     100644  3         `\nabc\n"
+    let free = fixture.dir.join("free/x");
+    let missing = fixture.dir.join("missing");
+    let copied = write_file(&free, &Content::Path(missing.clone()), 0o644).unwrap_err();
+    assert!(
+        copied
+            .to_string()
+            .starts_with(&format!("read {}: ", missing.display()))
     );
 }
 
-/// Asserts the versions the package takes: a digit first, then Debian's characters. Catches a
-/// version dpkg would refuse reaching the control file.
+/// Asserts the versions the build takes: a digit first, then Debian's characters. Catches a
+/// version dpkg would refuse reaching a file name or a control file.
 #[test]
 fn a_version_is_debians_without_an_epoch() {
     for good in ["1.2.3", "0.1.0+ci~1", "2026.12.1-1"] {

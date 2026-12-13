@@ -15,7 +15,8 @@
 //!
 //! On Linux the backend is on only when the start check passes (`check`): it reads the
 //! host once at start and, when something is missing (the driver and the store's files among
-//! it, which the js-vm-payload package installs), the agent logs which check failed and what
+//! it, which js-agent's amd64 package installs at `/usr/bin/js-vmm` and `/var/lib/js-vm`; the
+//! arm64 package carries no VM file, so an arm64 agent given the flags fails the driver item), the agent logs which check failed and what
 //! is missing, reports no `vm.*` key and runs its containers as before. A Linux host also names the one
 //! guest image its store holds, `<store>/base/manifest.json`, in the hello's `vm.image`
 //! ([`store_image`]), and refuses a VM start for another image
@@ -191,7 +192,7 @@ impl VmSettings {
     /// The VM flags checked for their form alone: `None` when neither is given, and both
     /// absolute paths otherwise. What the paths hold is not read: the Linux build leaves that to
     /// its start check, which names a missing file and runs the agent without VMs instead of
-    /// ending it (`check::start_check`), so an agent whose payload is not installed yet does not
+    /// ending it (`check::start_check`), so an agent whose VM files are not installed yet does not
     /// exit at every start of its unit.
     ///
     /// # Errors

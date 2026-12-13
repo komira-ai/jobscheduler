@@ -1,6 +1,7 @@
-//! The check of a VM payload package, against packages made wrong one way at a time from a good
-//! one (built from the stand-ins of [`crate::payload::tests`]), and the reader against files that
-//! are not packages.
+//! The check of js-agent's amd64 package, against packages made wrong one way at a time from a
+//! good one (js-agent's control file and postinst lines, one file of its own, and the VM files
+//! built from the stand-ins of [`crate::payload::tests`]), and the reader against files that are
+//! not packages.
 
 use std::fs;
 use std::path::PathBuf;
@@ -9,29 +10,61 @@ use tar::EntryType;
 
 use super::*;
 use crate::archive::tests::{E, ar_of, tar_of};
-use crate::payload::tests::{Fixture, gz, items};
-use crate::payload::{Content, Entry, write_package};
+use crate::payload::tests::{Fixture, file, gz, tree};
+
+/// A file of js-agent's own, which the check reads for its owner alone.
+const AGENT: &str = "/usr/bin/js-agent";
+
+/// The control file of the good package.
+const CONTROL: &str = "Package: js-agent\nVersion: 1.2.3\nArchitecture: amd64\n\
+                       Depends: systemd | systemd-standalone-sysusers, e2fsprogs\n\
+                       Conflicts: js-vm-payload\nReplaces: js-vm-payload\n";
+
+/// The postinst of the good package: js-agent's checks the store with this line.
+fn postinst() -> String {
+    format!("#!/bin/sh\nset -e\nvm_store() (\n\tcd \"$1/var/lib/js-vm\"\n\t{SUMS_CHECK}\n)\n")
+}
+
+/// The gzip-compressed tar of the control archive: `control`, and `postinst` when there is one.
+fn control_tar(control: &str, postinst: Option<&str>) -> Vec<u8> {
+    let mut entries = vec![file("./control", control.as_bytes())];
+    if let Some(text) = postinst {
+        let mut script = file("./postinst", text.as_bytes());
+        script.mode = 0o755;
+        entries.push(script);
+    }
+    gz(&tar_of(&entries))
+}
 
 /// A good package and what it holds.
 struct Base {
     fixture: Fixture,
     deb: PathBuf,
+    /// The files of its data archive, every one owned by root.
     items: Vec<(Item, Vec<u8>)>,
-    control: Control,
 }
 
 impl Base {
     fn new(name: &str) -> Base {
         let fixture = Fixture::new(name);
-        let deb = fixture.build("good.deb");
-        let items = items(&deb);
-        let control = read_package(&deb, &mut |_, _| Ok(())).unwrap();
-        Base {
+        let vm = fixture.build("vm");
+        let mut items: Vec<(Item, Vec<u8>)> = tree(&vm)
+            .into_iter()
+            .map(|(path, mode, bytes)| (file_item(&path, mode), bytes))
+            .collect();
+        items.push((file_item(AGENT, 0o755), b"js-agent".to_vec()));
+        items.sort_by(|a, b| a.0.path.cmp(&b.0.path));
+        let mut base = Base {
             fixture,
-            deb,
+            deb: PathBuf::new(),
             items,
-            control,
-        }
+        };
+        base.deb = base.pack(
+            "good.deb",
+            &control_tar(CONTROL, Some(&postinst())),
+            &base.items,
+        );
+        base
     }
 
     /// The bytes of the file at `path`.
@@ -40,44 +73,35 @@ impl Base {
         found.map(|(_, bytes)| bytes.clone()).expect(path)
     }
 
-    /// The control archive's entries: `control`, and `postinst` when there is one.
-    fn control_entries(control: &str, postinst: Option<&str>) -> Vec<Entry> {
-        let mut entries = vec![
-            ("./".to_owned(), 0o755, None),
-            (
-                "./control".to_owned(),
-                0o644,
-                Some(Content::Bytes(control.as_bytes().to_vec())),
-            ),
-        ];
-        if let Some(text) = postinst {
-            entries.push((
-                "./postinst".to_owned(),
-                0o755,
-                Some(Content::Bytes(text.as_bytes().to_vec())),
-            ));
-        }
-        entries
-    }
-
-    /// Writes the package `name` of `control` and `items`.
-    fn repack(&self, name: &str, control: &[Entry], items: &[(Item, Vec<u8>)]) -> PathBuf {
-        let data: Vec<Entry> = items
+    /// Writes the package `name` of the control archive `control` and `items`, after a directory
+    /// entry `/usr` owned by root.
+    fn pack(&self, name: &str, control: &[u8], items: &[(Item, Vec<u8>)]) -> PathBuf {
+        let paths: Vec<String> = items
             .iter()
-            .map(|(item, bytes)| match (item.directory, item.path.as_str()) {
-                (true, "/") => ("./".to_owned(), item.mode, None),
-                (true, path) => (format!(".{path}/"), item.mode, None),
-                (false, path) => (
-                    format!(".{path}"),
-                    item.mode,
-                    Some(Content::Bytes(bytes.clone())),
-                ),
-            })
+            .map(|(item, _)| format!(".{}", item.path))
             .collect();
+        let mut entries = vec![E {
+            path: "./usr/",
+            kind: EntryType::Directory,
+            mode: 0o755,
+            owner: (0, 0),
+            data: &[],
+            pax: &[],
+        }];
+        for ((item, bytes), path) in items.iter().zip(&paths) {
+            let mut entry = file(path, bytes);
+            entry.mode = item.mode;
+            entry.owner = item.owner;
+            entries.push(entry);
+        }
+        let data = gz(&tar_of(&entries));
         let out = self.fixture.dir.join(name);
-        let work = self.fixture.dir.join(format!("{name}-work"));
-        fs::create_dir(&work).unwrap();
-        write_package(&out, &work, control, &data).unwrap();
+        let members = [
+            ("debian-binary", &b"2.0\n"[..]),
+            ("control.tar.gz", control),
+            ("data.tar.gz", &data[..]),
+        ];
+        fs::write(&out, ar_of(&members)).unwrap();
         out
     }
 
@@ -97,15 +121,23 @@ impl Base {
                 .iter()
                 .filter_map(|(item, bytes)| {
                     let path = item.path.strip_prefix(&store)?;
-                    let file = !item.directory && path != "runs/x";
-                    file.then(|| (path.to_owned(), manifest::sha256(bytes)))
+                    (path != "runs/x").then(|| (path.to_owned(), manifest::sha256(bytes)))
                 })
                 .collect();
             let listed = sums(&digests).into_bytes();
             set(&mut items, SUMS, listed);
         }
-        let control = Self::control_entries(&self.control.control, Some(POSTINST));
-        self.repack(name, &control, &items)
+        self.pack(name, &control_tar(CONTROL, Some(&postinst())), &items)
+    }
+}
+
+/// A regular file of the data archive at `path`, with `mode`, owned by root.
+fn file_item(path: &str, mode: u32) -> Item {
+    Item {
+        path: path.to_owned(),
+        mode,
+        directory: false,
+        owner: (0, 0),
     }
 }
 
@@ -124,16 +156,25 @@ fn failure(deb: &Path) -> String {
 
 /// The line the check gives for a `SHA256SUMS` that does not match.
 const SUMS_WRONG: &str =
-    "/usr/share/js-vm-payload/SHA256SUMS does not name every store file by its SHA-256";
+    "/usr/share/js-agent/vm/SHA256SUMS does not name every store file by its SHA-256";
 
-/// Asserts that a package that lacks a store file, the guest image's kernel, or the manifests, or holds a file the
-/// package does not have, or a file in another mode, fails the check naming each. Catches a
-/// package the agent would refuse to start VMs from, or that lays a file into the store that
-/// nothing owns.
+/// Asserts that a package that lacks a store file, the guest image's kernel, or the manifests, or
+/// holds a file that is not one of the VM files in the store, beside `SHA256SUMS` or among
+/// Firecracker's licences, or a VM file in another mode, fails the check naming each; and that
+/// js-agent's own files elsewhere are left alone. Catches a package the agent would refuse to
+/// start VMs from, or that lays a file into the store that nothing owns.
 #[test]
 fn a_missing_extra_or_wrong_mode_file_fails_the_check() {
     let base = Base::new("payload-check-files");
     assert!(check(&base.deb).is_ok());
+    let deb = base.changed("own.deb", false, |items| {
+        let mut own = items[0].clone();
+        own.0.path = "/usr/share/js-agent/tmpfiles.conf".to_owned();
+        items.push(own.clone());
+        own.0.path = "/usr/share/doc/js-agent/copyright".to_owned();
+        items.push(own);
+    });
+    assert!(check(&deb).is_ok());
     let jailer = "/var/lib/js-vm/bin/jailer";
 
     let deb = base.changed("missing.deb", false, |items| {
@@ -152,14 +193,21 @@ fn a_missing_extra_or_wrong_mode_file_fails_the_check() {
 
     let deb = base.changed("extra.deb", true, |items| {
         let mut extra = items[0].clone();
-        extra.0.path = format!("{STORE}/runs/x");
-        extra.0.directory = false;
         extra.0.mode = 0o644;
-        items.push(extra);
+        for path in [
+            format!("{STORE}/runs/x"),
+            "/usr/share/js-agent/vm/extra".to_owned(),
+            "/usr/share/doc/js-agent/firecracker/extra".to_owned(),
+        ] {
+            extra.0.path = path;
+            items.push(extra.clone());
+        }
     });
     assert_eq!(
         failure(&deb),
-        "it holds /var/lib/js-vm/runs/x, which is not a file of the package"
+        "it holds /usr/share/doc/js-agent/firecracker/extra, which is not one of the VM files; \
+         it holds /usr/share/js-agent/vm/extra, which is not one of the VM files; it holds \
+         /var/lib/js-vm/runs/x, which is not one of the VM files"
     );
 
     let kernel = "/var/lib/js-vm/base/vmlinux";
@@ -273,42 +321,62 @@ fn a_file_that_differs_from_its_manifest_fails_the_check() {
     );
 }
 
-/// Asserts that a control file naming another package or architecture or with a version that is
-/// not the package's form, and a package without the package's postinst, fail the check naming the
-/// field or the script. Catches a package apt would install as something else, a marker written
-/// with a version the release did not give, or an install that does not check the store's files.
+/// Asserts that a control file naming another package or architecture, with a version that is
+/// not Debian's, or that does not depend on e2fsprogs or does not conflict with and replace the
+/// retired package, and a package whose postinst does not check the store or that has none, fail
+/// the check naming the field or the script; and that the fields are read as Debian lists, with
+/// versions and alternatives. Catches a package apt would install as something else, one whose
+/// helper finds no `mkfs.ext4`, one dpkg refuses beside a `js-vm-payload` that holds the same
+/// files, and an install that does not check the store's files.
 #[test]
 fn a_wrong_control_file_or_postinst_fails_the_check() {
     let base = Base::new("payload-check-control");
-    let other = base
-        .control
-        .control
-        .replace("Package: js-vm-payload", "Package: other")
+    let other = CONTROL
+        .replace("Package: js-agent", "Package: other")
         .replace("Architecture: amd64", "Architecture: arm64")
-        .replace("Version: 1.2.3", "Version: 1:2.3");
-    let control = Base::control_entries(&other, None);
-    let deb = base.repack("control.deb", &control, &base.items);
+        .replace("Version: 1.2.3", "Version: 1:2.3")
+        .replace(", e2fsprogs", "")
+        .replace("Conflicts: js-vm-payload\n", "")
+        .replace("Replaces: js-vm-payload", "Replaces: js-vm-payload-old");
+    let deb = base.pack("control.deb", &control_tar(&other, None), &base.items);
     assert_eq!(
         failure(&deb),
-        "control: Package is Some(\"other\"), not \"js-vm-payload\"; control: Architecture is \
+        "control: Package is Some(\"other\"), not \"js-agent\"; control: Architecture is \
          Some(\"arm64\"), not \"amd64\"; control: Version is Some(\"1:2.3\"), not a Debian \
-         version; postinst is not the package's"
+         version; control: Depends is Some(\"systemd | systemd-standalone-sysusers\"), which \
+         does not name e2fsprogs; control: Conflicts is None, which does not name js-vm-payload; \
+         control: Replaces is Some(\"js-vm-payload-old\"), which does not name js-vm-payload; \
+         postinst does not run `sha256sum --check --strict --quiet \
+         \"$1/usr/share/js-agent/vm/SHA256SUMS\"`"
     );
-    let control = Base::control_entries(&base.control.control, Some("#!/bin/sh\n"));
-    let deb = base.repack("postinst.deb", &control, &base.items);
-    assert_eq!(failure(&deb), "postinst is not the package's");
-    assert_eq!(base.control.field("Version"), Some("1.2.3"));
-    assert_eq!(base.control.field("Missing"), None);
+    let control = control_tar(CONTROL, Some("#!/bin/sh\n"));
+    let deb = base.pack("postinst.deb", &control, &base.items);
+    assert_eq!(
+        failure(&deb),
+        format!("postinst does not run `{SUMS_CHECK}`")
+    );
+    let listed = CONTROL
+        .replace(", e2fsprogs", ", e2fsprogs (>= 1.47) | other")
+        .replace(
+            "Conflicts: js-vm-payload",
+            "Conflicts: a, js-vm-payload (<< 1)",
+        );
+    let deb = base.pack(
+        "lists.deb",
+        &control_tar(&listed, Some(&postinst())),
+        &base.items,
+    );
+    assert!(check(&deb).is_ok());
+    let control = read_package(&base.deb, &mut |_, _| Ok(())).unwrap();
+    assert_eq!(control.field("Version"), Some("1.2.3"));
+    assert_eq!(control.field("Missing"), None);
 }
 
 /// The good package's control archive, gzip-compressed, of odd length (so its member is padded).
-fn odd_control(base: &Base) -> Vec<u8> {
-    let mut text = base.control.control.clone();
+fn odd_control() -> Vec<u8> {
+    let mut text = CONTROL.to_owned();
     loop {
-        let control = gz(&tar_of(&[crate::payload::tests::file(
-            "./control",
-            text.as_bytes(),
-        )]));
+        let control = gz(&tar_of(&[file("./control", text.as_bytes())]));
         if control.len() % 2 == 1 {
             return control;
         }
@@ -322,13 +390,10 @@ fn odd_control(base: &Base) -> Vec<u8> {
 #[test]
 fn an_entry_not_owned_by_root_or_not_a_file_is_refused() {
     let base = Base::new("payload-check-owner");
-    let control = odd_control(&base);
+    let control = odd_control();
     let mut entries: Vec<E<'_>> = Vec::new();
     for (item, bytes) in &base.items {
-        if item.directory {
-            continue;
-        }
-        let mut entry = crate::payload::tests::file(&item.path[1..], bytes);
+        let mut entry = file(&item.path[1..], bytes);
         entry.mode = item.mode;
         if item.path.ends_with("/jailer") {
             entry.owner = (1000, 1001);
@@ -345,11 +410,13 @@ fn an_entry_not_owned_by_root_or_not_a_file_is_refused() {
     fs::write(&deb, ar_of(&members)).unwrap();
     assert_eq!(
         failure(&deb),
-        "/var/lib/js-vm/bin/jailer is owned by 1000:1001, not root; postinst is not the \
-         package's"
+        format!(
+            "/var/lib/js-vm/bin/jailer is owned by 1000:1001, not root; postinst does not run \
+             `{SUMS_CHECK}`"
+        )
     );
 
-    let mut link = crate::payload::tests::file("link", b"/etc/passwd");
+    let mut link = file("link", b"/etc/passwd");
     link.kind = EntryType::Symlink;
     let data = gz(&tar_of(&[link]));
     let members = [
@@ -399,7 +466,7 @@ fn a_file_that_is_not_a_package_is_refused() {
     let mut bad = ar_of(&[("debian-binary", b"2.0\n")]);
     bad[8 + 58] = b'x';
     assert_eq!(read(&bad), "not an ar member header");
-    let control = odd_control(&base);
+    let control = odd_control();
     assert_eq!(
         read(&ar_of(&[("control.tar.gz", &control)])),
         "its members are [\"control.tar.gz\"], not debian-binary, control.tar.gz (of at most \

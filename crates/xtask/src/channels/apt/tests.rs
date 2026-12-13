@@ -21,8 +21,7 @@ fn a_failed_aws_call_is_told_by_what_it_says() {
 }
 
 #[test]
-fn the_package_files_of_a_version_are_the_agent_per_architecture_and_the_payload_and_must_all_be_there()
- {
+fn the_package_files_of_a_version_are_the_agent_per_architecture_and_must_all_be_there() {
     // Catches: an index or upload for one architecture only, or for another version's files.
     let dir = scratch("package-files");
     release_files(&dir, "1.2.3");
@@ -30,20 +29,13 @@ fn the_package_files_of_a_version_are_the_agent_per_architecture_and_the_payload
     let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
         names,
-        [
-            "js-agent_1.2.3_amd64.deb",
-            "js-agent_1.2.3_arm64.deb",
-            "js-vm-payload_1.2.3_amd64.deb"
-        ]
+        ["js-agent_1.2.3_amd64.deb", "js-agent_1.2.3_arm64.deb"]
     );
     assert_eq!(files[0].1, dir.join("js-agent_1.2.3_amd64.deb"));
     std::fs::remove_file(dir.join("js-agent_1.2.3_arm64.deb")).expect("remove");
     let e = package_files(&dir, "1.2.3").unwrap_err().to_string();
     assert!(e.contains("js-agent_1.2.3_arm64.deb is not in"), "{e}");
     std::fs::write(dir.join("js-agent_1.2.3_arm64.deb"), "x").expect("restore");
-    std::fs::remove_file(dir.join("js-vm-payload_1.2.3_amd64.deb")).expect("remove");
-    let e = package_files(&dir, "1.2.3").unwrap_err().to_string();
-    assert!(e.contains("js-vm-payload_1.2.3_amd64.deb is not in"), "{e}");
     assert!(package_files(&dir, "1.2.4").is_err());
     assert!(matches!(
         package_files(&dir, "v1.2.3"),
@@ -52,16 +44,11 @@ fn the_package_files_of_a_version_are_the_agent_per_architecture_and_the_payload
 }
 
 #[test]
-fn the_package_names_of_a_version_are_the_agent_per_architecture_then_the_payload() {
-    // Catches: a release whose index, upload or promotion leaves out one of its packages, or
-    // lists the payload for the arm64 architecture.
+fn the_package_names_of_a_version_are_the_agent_per_architecture() {
+    // Catches: a release whose index, upload or promotion leaves out one of its packages.
     assert_eq!(
         package_names("1.2.3").expect("names"),
-        [
-            "js-agent_1.2.3_amd64.deb",
-            "js-agent_1.2.3_arm64.deb",
-            "js-vm-payload_1.2.3_amd64.deb"
-        ]
+        ["js-agent_1.2.3_amd64.deb", "js-agent_1.2.3_arm64.deb"]
     );
     assert!(matches!(package_names("1.2"), Err(Error::Usage(_))));
 }
