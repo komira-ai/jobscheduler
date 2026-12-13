@@ -21,7 +21,7 @@ use crate::job_expiry::JobLimits;
 use crate::job_store::ServerIds;
 
 /// What one beat cost the store.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cost {
     /// Its reads and its commits, each a round trip.
     round_trips: usize,
@@ -97,15 +97,20 @@ async fn steady_beat(name: &str, live: usize) -> Cost {
     cost
 }
 
-/// Asserts that one steady heartbeat of a host costs the same round trips whether it runs one
-/// live job or eight, and gets no job or allocation row by itself: the live allocations' jobs
-/// and the listed jobs' allocations and jobs are read many keys to a read. It catches a beat
-/// that reads each live or listed job with reads of its own, whose cost grows with the jobs
-/// the host runs.
+/// Asserts that one steady heartbeat of a host costs 14 round trips whether it runs one live
+/// job or eight (12 reads and the beat's two row commits), and gets no job or allocation row by
+/// itself: the live allocations' jobs and the listed jobs' allocations and jobs are read many
+/// keys to a read, and the reply is built over the live allocations the beat already read. It
+/// catches a beat that reads each live or listed job with reads of its own, whose cost grows
+/// with the jobs the host runs, and one that reads the host's live allocations again for its
+/// reply.
 #[tokio::test]
 async fn a_heartbeat_costs_the_same_round_trips_for_one_live_job_as_for_eight() {
     let one = steady_beat("beat_cost_one", 1).await;
     let eight = steady_beat("beat_cost_eight", 8).await;
-    assert_eq!(eight.single_row_reads, 0, "{eight:?}");
-    assert_eq!(eight, one);
+    let bounded = Cost {
+        round_trips: 14,
+        single_row_reads: 0,
+    };
+    assert_eq!((one, eight), (bounded, bounded));
 }
