@@ -197,7 +197,7 @@ fn a_missing_extra_or_wrong_mode_file_fails_the_check() {
         for path in [
             format!("{STORE}/runs/x"),
             "/usr/share/js-agent/vm/extra".to_owned(),
-            "/usr/share/doc/js-agent/firecracker/extra".to_owned(),
+            "/usr/share/js-agent/licenses/firecracker/extra".to_owned(),
         ] {
             extra.0.path = path;
             items.push(extra.clone());
@@ -205,7 +205,7 @@ fn a_missing_extra_or_wrong_mode_file_fails_the_check() {
     });
     assert_eq!(
         failure(&deb),
-        "it holds /usr/share/doc/js-agent/firecracker/extra, which is not one of the VM files; \
+        "it holds /usr/share/js-agent/licenses/firecracker/extra, which is not one of the VM files; \
          it holds /usr/share/js-agent/vm/extra, which is not one of the VM files; it holds \
          /var/lib/js-vm/runs/x, which is not one of the VM files"
     );

@@ -36,7 +36,7 @@ each at the path the host's VM flags name (`--vm-driver /usr/bin/js-vmm --vm-sto
 | Firecracker v1.18.0 and its jailer | `/var/lib/js-vm/bin/firecracker`, `jailer` | 0755 | the release binaries, unchanged |
 | the SHA-256 of those two | `/var/lib/js-vm/bin/manifest.json` | 0644 | `{"firecracker": "<sha256>", "jailer": "<sha256>"}` |
 | the SHA-256 of every store file | `/usr/share/js-agent/vm/SHA256SUMS` | 0644 | the `postinst` checks it (below) |
-| Firecracker's licence files | `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | 0644 | |
+| Firecracker's licence files | `/usr/share/js-agent/licenses/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | 0644 | not under `/usr/share/doc`, where Ubuntu's minimized images install only `copyright` files and changelogs |
 
 The arm64 package carries none of them (Firecracker's pinned archive and the guest image are x86_64):
 an arm64 agent given the VM flags fails the start check's driver item, which names the missing
