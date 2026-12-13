@@ -59,7 +59,7 @@ The check reads the version from the job service. On a host, three places say it
 
 1. With the build running and before the roll starts, start the check, naming each host:
 
-   ```sh
+   ```sh ignore (needs a live job service, a client token and hosts; js-handover-check is not in the docs sandbox)
    js-handover-check --server https://<job service> \
      --token-file <client token file> --out-dir <workspace scratch directory> \
      --host <host> --host <host> ...

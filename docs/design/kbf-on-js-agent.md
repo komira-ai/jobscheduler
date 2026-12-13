@@ -103,87 +103,81 @@ Citation forms: `path:line@commit`: kbf `89af8f2ef` (kbf main when written) and 
 ## 4. Component diagrams
 
 ### 4.1 Today
-```mermaid
-flowchart LR
-  subgraph FE[Frontend host]
-    envoy[Envoy] --> fea[kbf frontend a]
-    envoy --> feb[kbf frontend b]
-    fea --> pg[(Postgres)]
-    feb --> pg
-    signer[kbf-signer]
-    coord[kbf-coordinator]
-    mdm[MDM stack]
-  end
-  subgraph LX[Linux node x6]
-    sad[kbf storage-and-daemon, one process, user kbf]
-    minio[MinIO pod, cold, HDD]
-    legacy[bzlcache, rbe-cache pods]
-    upd[kbf-updater + kbf-host-install]
-    sad -- flush --> minio
-  end
-  subgraph MC[Mac x2]
-    md[kbf daemon, sandbox-exec]
-    mupd[kbf-updater]
-  end
-  sad -- worker stream mTLS --> envoy
-  md -- worker stream mTLS --> envoy
-  md -- blobs over network --> sad
+```diagram
+alt: Today kbf runs frontends behind Envoy, Linux storage nodes and Mac daemons that stream work to Envoy.
+node envoy 1 0 "Envoy" "frontend host"
+node fea 0 1 "frontend a" "kbf"
+node feb 2 1 "frontend b" "kbf"
+node pg 1 2 "Postgres" "frontend host"
+node sad 0 3 "Linux node" "storage+daemon" main
+node md 2 3 "Mac daemon" "sandbox-exec"
+node minio 0 4 "MinIO" "cold, HDD pod"
+edge envoy fea "routes"
+edge envoy feb "routes"
+edge fea pg "reads"
+edge feb pg "reads"
+edge sad envoy "mTLS"
+edge md envoy "mTLS"
+edge md sad "blobs"
+edge sad minio "flush"
 ```
+
+Detail the diagram leaves out:
+
+- The frontend host also runs `kbf-signer`, `kbf-coordinator` and the MDM stack.
+- Each of the six Linux nodes runs `kbf storage-and-daemon` as one process under user `kbf`, a MinIO pod (cold, HDD), the `bzlcache` and `rbe-cache` pods, and `kbf-updater` with `kbf-host-install`.
+- Each of the two Macs runs the `kbf` daemon under `sandbox-exec` and `kbf-updater`.
+- The worker streams from the Linux node and the Mac to Envoy use mTLS; the Mac fetches blobs over the network from the Linux node.
 
 ### 4.2 Target (branch A, decided)
-```mermaid
-flowchart LR
-  client[buck2/Bazel] --> envoy
-  subgraph FE[Frontend host]
-    envoy[Envoy]
-    subgraph FP[kbf frontends, js-server libraries in process]
-      core[scheduler core]
-      lc[NEW kbf-lease-client and executor module]
-      mint[NEW minter: presign-only key]
-      inp[NEW job-facing read listener]
-      cp[NEW CommitPack, untrusted-input variant]
-    end
-    pg[(Postgres: pack index, AC, leases)]
-  end
-  ls[js-lease-server, deployed]
-  subgraph LW[Linux worker host]
-    ag[js-agent, root: launches the task]
-    eng[Docker/Podman rootful]
-    task[action's own image: kbf-task from kbf-tools, per-run uid]
-    lupd[kbf-updater + helper]
-  end
-  subgraph MC[Mac]
-    mag[js-agent root, runtime NEW]
-    sb[sandbox: pool user + Seatbelt]
-    vm[VM: Virtualization.framework]
-  end
-  subgraph EL[Elastic Lambda host]
-    eag[js-agent + engine]
-  end
-  lc -- run API --> ls
-  ag -- hello/heartbeat HTTPS --> ls
-  mag --> ls
-  eag -- tailnet --> ls
-  task -- inputs, bearer read grant --> inp
-  task -- one presigned PUT, by kbf-task --> store[(tierstore proxies, Silo hot and cold)]
-  cp -- ranged reads, hash every byte --> store
-  mint -.-> store
+```diagram
+alt: In the target design the kbf frontend leases hosts from the deployed lease server, and each task reads and writes the tierstore.
+node client 0 0 "buck2/Bazel" "client"
+node envoy 1 0 "Envoy" "frontend host"
+node fe 1 1 "frontend" "kbf, in process" main
+node pg 2 1 "Postgres" "pack index, AC"
+node ls 0 2 "js-lease" "deployed" remote
+node agl 0 3 "js-agent" "Linux, root"
+node mag 1 3 "js-agent" "Mac, runtime"
+node eag 2 3 "js-agent" "elastic Lambda"
+node task 0 4 "task" "action image"
+node store 1 5 "tierstore" "Silo hot, cold"
+edge client envoy "Execute"
+edge envoy fe "routes"
+edge fe pg "index, AC"
+edge fe ls "run API"
+edge agl ls "hello, hb"
+edge mag ls "hello, hb"
+edge eag ls "tailnet"
+edge agl task "starts"
+edge task fe "read grant"
+edge task store "one PUT"
+edge fe store "read, hash"
 ```
 
+Detail the diagram leaves out:
+
+- The frontend process holds the scheduler core and four NEW parts: the `kbf-lease-client` and executor module, the minter (presign-only key), the job-facing read listener, and CommitPack in its untrusted-input variant. Postgres holds the pack index, the action cache and the leases.
+- `js-lease-server` is deployed. On a Linux worker host `js-agent` runs as root and launches the task through rootful Docker or Podman; the task is the action's own image, with `kbf-task` from `kbf-tools`, under a per-run uid; `kbf-updater` and its helper run beside it. The agent's hello and heartbeat go to the lease server over HTTPS.
+- On the Mac, `js-agent` runs as root with a NEW runtime, a sandbox (pool user and Seatbelt) or a VM (Virtualization.framework). The elastic Lambda host runs `js-agent` and the engine and reaches the lease server over the tailnet.
+- The task sends its inputs request with a bearer read grant to the read listener, and makes one presigned PUT, by `kbf-task`, to the tierstore proxies (Silo, hot and cold).
+- CommitPack makes ranged reads from the store and hashes every byte; the minter presigns for the store (dashed edge).
+
 ### 4.3 Storage shape (decided; the storage design owns the detail)
-```mermaid
-flowchart TB
-  subgraph N[Each of the six storage nodes]
-    px[tierstore front, own uid]
-    hot[(hot Silo: native, systemd, 200 GB loopback XFS image on the root SSD)]
-    cold[(cold: MinIO HDD pod until the takeover window, Silo after)]
-    px --> hot
-    px --> cold
-  end
-  rec[reconciler x1, lease-guarded]
-  rec --> hot
-  rec --> cold
+```diagram
+alt: Each storage node runs a tierstore front over a hot Silo and a cold store, and one reconciler copies hot to cold.
+node px 1 0 "tierstore" "front, own uid"
+node hot 0 1 "hot Silo" "native, XFS"
+node cold 2 1 "cold" "MinIO, Silo"
+node rec 1 2 "reconciler" "x1, lease-guard"
+edge px hot "writes"
+edge px cold "reads"
+edge rec hot "tails"
+edge rec cold "copies"
 ```
+
+Detail the diagram leaves out: each of the six storage nodes has a tierstore front under its own uid; the hot store is a native Silo under systemd on a 200 GB loopback XFS image on the root SSD; the cold store is a MinIO HDD pod until the takeover window and Silo after. There is one lease-guarded reconciler for all six nodes.
+
 The six hot images form one erasure-coded Silo deployment behind every proxy (decided; section 6.6).
 
 ### 4.4 Processes per host type (owner, package)
@@ -218,21 +212,28 @@ The six hot images form one erasure-coded Silo deployment behind every proxy (de
 
 The bar asks for the whole life of an elastic host, which the first draft left to a word in a diagram.
 
-```mermaid
-sequenceDiagram
-  participant SC as scaler (js-scaler step)
-  participant PV as provider (js-provider-lambdalabs)
-  participant H as elastic host
-  participant F as js-lease-server
-  participant D as registry
-  SC->>PV: acquire n hosts for pool P (spend: owner's go)
-  PV->>H: launch with boot script (pinned agent sha256, tailnet key; certificate: G9)
-  H->>H: drop instance metadata access, join tailnet, start js-agent
-  H->>F: Hello with host certificate (tailnet)
-  F->>D: verify host certificate
-  F-->>H: Welcome (protocol range, capabilities)
-  H->>F: heartbeat, first lease only after the pool check loop passes
+```diagram
+alt: The scaler asks the provider for a host, the host boots and joins the tailnet, and the lease server checks its certificate.
+node sc 1 0 "scaler" "js-scaler step"
+node pv 1 1 "provider" "lambdalabs"
+node h 1 2 "host" "elastic"
+node f 0 3 "lease srv" "js-lease-server"
+node d 2 3 "registry" "certificate"
+edge sc pv "acquire"
+edge pv h "launch"
+edge h f "hello, hb" both
+edge f d "verify"
 ```
+
+The messages, in order:
+
+1. The scaler asks the provider to acquire n hosts for pool P (spend: the owner's go).
+2. The provider launches the host with a boot script (pinned agent sha256, tailnet key; certificate: G9).
+3. The host drops instance metadata access, joins the tailnet and starts `js-agent`.
+4. The host sends Hello with its host certificate over the tailnet to the lease server.
+5. The lease server asks the registry to verify the host certificate.
+6. The lease server answers Welcome (protocol range, capabilities).
+7. The host sends heartbeats; the first lease comes only after the pool check loop passes.
 
 - **Citations.** Boot script and pinned agent hash: `crates/js-lease-server/src/bootstrap/mod.rs:284`. Metadata dropped before the agent starts, tailnet join: `docs/design/pools-providers-network.md:1035-1041` and jobscheduler `6473b9dd3`. Pool check loop: jobscheduler `394482a3b`. Removed by G3 (join tokens and host credentials are deleted; a host is admitted by its host certificate): `docs/design/registration.md`, Admission. Pure scaler step: jobscheduler `daf3dba4e`. No live launch is recorded (R8).
 - **Route to the farm.** The host reaches the lease server, the frontend read listener and the tierstore proxies over the tailnet (INFERRED from the join design; they must be reachable on the tailnet, a NEW ACL decision, and the job network's IP-literal hosts must be routable from it). The task's PUTs go straight from the cloud host to the farm store with the presigned URL. Whether the tailnet counts as the declared private-network posture for that leg or TLS is required on it is the storage design's decision 4 (section 6.4).
@@ -370,36 +371,46 @@ Actors: C client, F kbf frontend (executor module, minter, read listener, Commit
 
 **New js primitives (NEW, generic, R1).** `JobSpec.upload`, `secrets` and `network`: the agent writes `upload` and `secrets` as 0400 files of the run's uid on a per-run tmpfs mounted read-only at fixed paths (interim, kbf#1934: argv behind two default-off switches); the run's args and a read-only mount of an agent root (`kbf-tools`); and an entrypoint override (until then an image with an ENTRYPOINT is refused). There is no upload code and no report relay in the agent, and the ordered `steps` primitive is not needed (D2 closed). Whether js can sequence runs (Q7): it cannot today, and P0 does not need it.
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant C as buck2 / Bazel
-  participant F as kbf frontend (executor module)
-  participant D as Postgres
-  participant L as js-lease-server
-  participant G as js-agent
-  participant X as task container (kbf-task, then the action)
-  participant O as tierstore proxy (Silo)
-  C->>F: Execute(action) [S1]
-  F->>D: AC lookup, miss: commit operation and lease (term, seq, epoch E) [S1 S2 S3]
-  F->>F: place on a leased host, mint the read grant and one presigned PUT [S2 S3]
-  F->>L: POST run on the leased host (spec, grants) [S3]
-  G->>L: heartbeat (pool-file floor 1 s)
-  L-->>G: Start in the reply [S3]
-  G->>G: write grant files (0400, run uid) on a per-run tmpfs [S3]
-  G->>X: start the container (job network: proxies and read listener only) [S4 S5]
-  X->>F: read inputs under the bearer read grant, check sha256 [S4]
-  X->>X: run the action as a child, write ONE pack [S5 S6]
-  X->>O: PUT the pack to its slot (create-only) [S6]
-  X->>G: exit code (0, or 10 to 14), container exits [S6]
-  G->>L: RunResult in a heartbeat [S7]
-  F->>L: GET run: the result [S7]
-  F->>D: accept if lease current, ack [S7]
-  F->>O: CommitPack: hash every byte, footer equals manifest, key is the lease's [S8]
-  F->>D: adopt in place (index rows), AC entry via Role::Ingest [S8]
-  F-->>C: ActionResult
-  O-->>O: unindexed cas/b/ keys collected by GC after the grace period [S10]
+```diagram
+alt: One action passes from the client through the frontend, the lease server, the agent and the task container to the store.
+node c 0 0 "buck2/Bazel" "client"
+node f 1 0 "frontend" "executor module" main
+node d 2 0 "Postgres" "AC, leases"
+node l 1 1 "lease srv" "js-lease-server"
+node g 0 2 "js-agent" "on the host"
+node x 1 2 "task" "kbf-task"
+node o 2 2 "tierstore" "proxy, Silo"
+edge c f "Execute" both
+edge f d "lease, AC"
+edge f l "run API" both
+edge g l "heartbeat" both
+edge g x "start/exit" both
+edge x f "inputs"
+edge x o "PUT pack"
+edge f o "CommitPack"
 ```
+
+The messages, in order (the numbers are the diagram's autonumber; tags in brackets are the stages S1 to S10 below):
+
+1. The client sends Execute(action) to the frontend [S1].
+2. The frontend looks up the action cache in Postgres; on a miss it commits the operation and the lease (term, seq, epoch E) [S1 S2 S3].
+3. The frontend places the action on a leased host and mints the read grant and one presigned PUT [S2 S3].
+4. The frontend posts the run (spec, grants) to the lease server for the leased host [S3].
+5. The agent sends a heartbeat to the lease server (pool-file floor 1 s).
+6. The lease server answers with Start in the reply [S3].
+7. The agent writes the grant files (0400, run uid) on a per-run tmpfs [S3].
+8. The agent starts the container; the job network reaches the proxies and the read listener only [S4 S5].
+9. The task reads its inputs from the frontend under the bearer read grant and checks each sha256 [S4].
+10. The task runs the action as a child and writes ONE pack [S5 S6].
+11. The task PUTs the pack to its slot, create-only [S6].
+12. The task gives the agent its exit code (0, or 10 to 14), and the container exits [S6].
+13. The agent sends the RunResult to the lease server in a heartbeat [S7].
+14. The frontend gets the run (the result) from the lease server [S7].
+15. The frontend accepts the result if the lease is current and acknowledges it in Postgres [S7].
+16. The frontend runs CommitPack on the store: it hashes every byte, the footer equals the manifest, the key is the lease's [S8].
+17. The frontend adopts the pack in place (index rows) and writes the action-cache entry through `Role::Ingest` [S8].
+18. The frontend returns the ActionResult to the client.
+19. The store's garbage collector collects unindexed `cas/b/` keys after the grace period [S10].
 
 ### S1 Submit
 C → Envoy → F: Execute(action). F reads Action/Command, validates, pins the image digest (`JobSpec::require_pinned`; tag-only is refused, jobscheduler#311), looks up the AC (closure check on a hit). A miss commits the operation and places the action on a leased host in process (kbf places, 12:29Z). No agent is involved. AC and blob rows are in Postgres (rev 7 §J, design only). The AC key must be instance-scoped before untrusted tenants share a farm (R13, storage design decision 10, gate C7).
@@ -408,30 +419,42 @@ C → Envoy → F: Execute(action). F reads Action/Command, validates, pins the 
 Actors F, G. Placement is kbf's own, in process, on the hosts it has leased whole from the lease server (12:29Z); js-sched's load admission is not used for kbf work in P0, and which load signal the executor module uses at the virtual-worker boundary is not specified here. Load arrives on the heartbeat, up to 5 s stale (`crates/js-agent-wire/src/lib.rs:124`); stale load invites herding, so the interval is a number to lower, measured in S2. There is no reservation (R7). Memory has one setting, `memory_schedulable_percent`. An agent can misreport usage (trusted base).
 
 ### S3 Lease
-```mermaid
-sequenceDiagram
-  participant F as frontend
-  participant D as Postgres
-  participant L as lease server
-  participant G as js-agent
-  F->>D: commit lease (term, seq), then submit
-  F->>L: POST run on the leased host
-  G->>L: heartbeat
-  L-->>G: Start(task spec) in the reply
-  G->>G: validate, scratch 0700, grant files 0400 (run uid) on a per-run tmpfs
-  G->>G: start the container; return its exit code once it is dead
+```diagram
+alt: The frontend commits the lease, posts the run to the lease server, and the agent takes it on its next heartbeat.
+node f 1 0 "frontend" "kbf"
+node d 2 0 "Postgres" "lease rows"
+node l 1 1 "lease srv" "js-lease-server"
+node g 1 2 "js-agent" "leased host"
+edge f d "commit"
+edge f l "POST run"
+edge g l "heartbeat" both
 ```
+
+The messages, in order:
+
+1. The frontend commits the lease (term, seq) in Postgres, then submits.
+2. The frontend posts the run to the lease server for the leased host.
+3. The agent sends a heartbeat.
+4. The lease server answers with Start(task spec) in the reply.
+5. The agent validates, makes scratch 0700 and writes the grant files 0400 (run uid) on a per-run tmpfs.
+6. The agent starts the container and returns its exit code once it is dead.
+
 Commit before submit; one accepted result per operation, fenced by lease id. The mint is a local signature (I10), so it costs no store call. The grant files are mounted read-only at fixed paths and nowhere else; they are not in the state root or the run records (interim argv delivery is the exception, 8.3). Start and result each wait for a heartbeat: pool-file floor 1 s today, the cost accepted on 12:29Z; a held (long-poll) reply is an additive option. A rootful podman start replaces one under crun: lease overhead is stage S2.
 
 ### S4 Stage inputs
-```mermaid
-sequenceDiagram
-  participant X as kbf-task
-  participant F as frontend (read listener)
-  X->>F: GET <grant-url>/<hex>/<size> with the bearer read grant (Action, Command, input root, blobs)
-  F-->>X: bytes, within the grant's scope
-  X->>X: check each blob's sha256 against its digest, lay out the tree
+```diagram
+alt: The task asks the frontend read listener for each input blob and gets bytes within its grant.
+node x 0 0 "kbf-task" "in container"
+node f 2 0 "frontend" "read listener"
+edge x f "GET blob" both
 ```
+
+The messages, in order:
+
+1. The task sends GET `<grant-url>/<hex>/<size>` with the bearer read grant to the frontend (Action, Command, input root, blobs).
+2. The frontend answers with the bytes, within the grant's scope.
+3. The task checks each blob's sha256 against its digest and lays out the tree.
+
 - **Rules.** An HMAC bearer read grant scoped to the build's inputs, bound to lease and epoch, short-lived. The tool refuses a blob whose SHA-256 differs from its digest and any name that is absolute or contains `..`. A node-wide read key (`--pack-read`; tierstore read-only keys are bucket-wide) is never used.
 - **Where bytes flow.** The frontend listener serves them (decided), so input bytes funnel through the frontend host; stage S3 records frontend bytes per second and NIC use against store-direct signed ranged GETs, which stay a later option if the funnel shows on the critical path.
 - **Lost.** The node input cache, hard links and shared trees; every job refetches. A host-shared, digest-verified, read-only cache populated only by operator-side code is later work and must not be writable by the run uid.
@@ -448,87 +471,126 @@ Actors G, X. The task container runs the action's own digest-pinned image (pre-p
 If the owner prefers to drop the requirement, the grant-theft and integrity cases become residual risks (bounded as above); it is cheap to keep (an allocator in the agent) and there is no wire change.
 
 ### S6 Upload
-```mermaid
-sequenceDiagram
-  participant T as kbf-task (in the container)
-  participant O as tierstore proxy
-  participant G as js-agent
-  participant L as lease server
-  T->>T: action exited; collect outputs under kbf-outputs rules; write ONE pack, manifest at offset 0
-  T->>O: PUT the pack to its slot (presigned, create-only, If-None-Match: *)
-  O-->>T: ack (object visible only after a complete body)
-  T->>G: exit 0 (or 10 to 14), container exits
-  G->>G: container removed, uid's processes killed and verified gone
-  G->>L: exit code in the next heartbeat
+```diagram
+alt: The task puts one pack to the tierstore proxy, then exits, and the agent reports the exit code on a heartbeat.
+node t 0 0 "kbf-task" "in container"
+node o 2 0 "tierstore" "proxy"
+node g 0 1 "js-agent" "on the host"
+node l 0 2 "lease srv" "js-lease-server"
+edge t o "PUT, ack" both
+edge t g "exit code"
+edge g l "heartbeat"
 ```
+
+The messages, in order:
+
+1. The task's action has exited; it collects outputs under the `kbf-outputs` rules and writes ONE pack, manifest at offset 0.
+2. The task PUTs the pack to its slot (presigned, create-only, `If-None-Match: *`).
+3. The proxy acknowledges (the object is visible only after a complete body).
+4. The task exits 0 (or 10 to 14) and the container exits, which the agent sees.
+5. The agent removes the container and kills the uid's processes and verifies they are gone.
+6. The agent sends the exit code to the lease server in the next heartbeat.
+
 The ack follows the hot put plus the journal object; puts are create-only (a second PUT answers 412, probed); reserved `_journal/` and `_tiering/` keys are refused; multipart is refused for presign keys. The tool opens outputs with `openat2(RESOLVE_BENEATH)` and `O_NOFOLLOW`, accepts regular files only, and checks link count and device. It makes ONE PUT and never retries; after exit 13 the frontend uses a new key and a new lease row, so a retry of a half-sent body never risks a create-only conflict that would be read as another writer. A lapsed URL fails the PUT (exit 13) and the frontend re-mints. The agent reads nothing the task wrote: only the exit code crosses. After the container is removed it kills every process of the run uid and verifies none remain before it removes the tmpfs. Because the action runs in the same container as the tool, it can also PUT to the slot or take over the tool: all of that stays inside its own lease's key and its own result. Egress is host-level (job network and nft table); a cloud host's metadata block must hold for the container and the agent (C5). On a Mac sandbox the same tool runs under the pool uid (section 10.2); the VM route is open (Q21).
 
 
 ### S7 Result
-```mermaid
-sequenceDiagram
-  participant G as js-agent
-  participant L as lease server
-  participant F as frontend
-  participant D as Postgres
-  G->>L: RunResult (exit code; resent each heartbeat until acked)
-  F->>L: GET run
-  F->>D: lease current? record result
+```diagram
+alt: The agent reports the run result to the lease server, and the frontend reads it and records it in Postgres.
+node g 0 1 "js-agent" "on the host"
+node l 1 1 "lease srv" "js-lease-server"
+node f 2 1 "frontend" "kbf"
+node d 2 2 "Postgres" "lease rows"
+edge g l "RunResult"
+edge f l "GET run"
+edge f d "record"
 ```
+
+The messages, in order:
+
+1. The agent sends the RunResult (exit code; resent each heartbeat until acknowledged) to the lease server.
+2. The frontend gets the run from the lease server.
+3. The frontend checks in Postgres that the lease is current and records the result.
+
 The result carries outcome, per-step status and the container's exit code; nothing else crosses from the task. Exit 0 means a pack is stored at the key the frontend chose; exit 10 to 14, or exit 0 with no object, is an uncached infrastructure failure: the frontend re-queues with a new key and a new lease row. A result for a fenced lease is dropped; its key is never indexed and the GC collects it. Taint from a failed removal stops that host's work. Proposed rule (js owner decides, Q8): the host's lease slot frees when the run ends, not at `ResultAck`. If the agent loses the lease server mid-run, the container continues to its own limit; the URL's expiry is the hard bound on a late upload (Q7). If the lease server restarts, its in-memory runs are gone (`410 run-forgotten`): kbf marks the attempt lost and re-queues with a new key (12:29Z).
 
 
 ### S8 Cache write
-```mermaid
-sequenceDiagram
-  participant F as frontend (CommitPack)
-  participant O as store
-  participant D as Postgres
-  F->>F: exit 0 seen; the pack key is the lease's own
-  F->>O: ranged reads of each pack (trailer, footer, then every record)
-  F->>F: hash every byte, footer equals manifest, key in the lease's slots
-  F->>D: adopt in place (index rows), AC entry via Role::Ingest (exit 0, not do_not_cache, accepted epoch)
+```diagram
+alt: The frontend reads the pack back from the store, checks every byte, and adopts it into Postgres.
+node f 0 0 "frontend" "CommitPack"
+node o 2 0 "store" "tierstore, Silo"
+node d 0 1 "Postgres" "index, AC"
+edge f o "ranged rd"
+edge f d "adopt"
 ```
+
+The steps, in order:
+
+1. The frontend has seen exit 0 and the pack key is the lease's own.
+2. The frontend makes ranged reads of each pack from the store (trailer, footer, then every record).
+3. The frontend hashes every byte, checks that the footer equals the manifest and that the key is in the lease's slots.
+4. The frontend adopts the pack in place (index rows) and writes the action-cache entry via `Role::Ingest` (exit 0, not `do_not_cache`, accepted epoch) in Postgres.
+
 - **Placement.** CommitPack runs in the frontend, bounded by a byte-weighted semaphore and the per-commit read budget (6.3 item 4). Per output byte there is one PUT by the task, one read and SHA-256 by the frontend, and index rows: no copy and no R=2 re-write, which is less data movement than the earlier draft's list, read-back, hash and CAS write. At 300 executions per second and 1 MB outputs that is about 300 MB/s into the store and 300 MB/s back to the frontend, which is a lot for one frontend NIC; S5 measures it, and the same code can run as a separate `--mode=ingest` process next to the store if the frontend host lacks headroom.
 - **Latency.** Execute waits for the commit, so the hash and index write are on the critical path of every uncached action. This is a latency cost of the owner model (no kbf process beside the agent hashes first), reported in S5, not hidden as throughput.
 - **Refusals.** A pack that fails any check is refused: the action is an uncached infrastructure failure and is rerun with a new grant; its key is garbage. Refusals are counted by reason and by host; a host whose packs are repeatedly refused is an operator alert.
 - **Never cached.** Nonzero exit, `do_not_cache` (read from the Action, not from the host), infrastructure error, fallback mode without the namespace rule.
 
 ### S9 Cold flush
-```mermaid
-sequenceDiagram
-  participant P as front
-  participant H as hot Silo
-  participant R as reconciler
-  participant K as cold (MinIO HDD, Silo after the takeover window)
-  P->>H: acked put (plus journal object)
-  R->>H: tail journals
-  R->>K: copy create-only, checkpoint, evict behind the checkpoint
+```diagram
+alt: The reconciler tails the hot journals and copies each object to the cold store create-only.
+node p 0 0 "front" "tierstore"
+node h 1 0 "hot Silo" "native"
+node r 1 1 "reconciler" "lease-guarded"
+node k 1 2 "cold" "MinIO, Silo"
+edge p h "acked put"
+edge r h "tail"
+edge r k "copy"
 ```
+
+The steps, in order:
+
+1. The front sends an acked put (plus the journal object) to the hot Silo.
+2. The reconciler tails the journals of the hot Silo.
+3. The reconciler copies create-only to the cold store (MinIO HDD, Silo after the takeover window), checkpoints, and evicts behind the checkpoint.
+
 One lease-guarded reconciler tails journals, copies hot to cold create-only, checkpoints, and evicts behind the checkpoint above 80% down to 70% (`crates/tierstore/src/reconciler.rs:98-130`, `crates/tierstore/src/lease.rs:10-23`). Adopted `cas/b/` packs are CAS: they are copied like any CAS object (6.6, VERIFY the prefix filter).
 
 ### S10 Cancel
-```mermaid
-sequenceDiagram
-  participant F as frontend
-  participant G as js-agent
-  participant O as store
-  F->>F: js-sched cancel, attempt marked dead
-  F-->>G: DELETE run at the lease server; Cancel in the next heartbeat reply
-  G->>G: SIGTERM, then --stop-grace (default 10 s, max 3600 s), then forced removal; an in-flight upload is dropped
+```diagram
+alt: The frontend cancels through the lease server, and the agent stops the container and drops an in-flight upload.
+node f 0 0 "frontend" "kbf"
+node g 1 1 "js-agent" "on the host"
+node o 2 2 "store" "tierstore, Silo"
+edge f g "cancel"
+edge g o "drop PUT" dashed
 ```
+
+The steps, in order:
+
+1. The frontend cancels through the scheduler and marks the attempt dead.
+2. The frontend deletes the run at the lease server, and the agent gets Cancel in the next heartbeat reply.
+3. The agent sends SIGTERM, then after `--stop-grace` (default 10 s, max 3600 s) forces removal; an in-flight upload to the store is dropped.
+
 A presigned URL cannot be revoked. What bounds it: a short expiry; create-only, so a late write can never replace an object; the epoch, since CommitPack adopts only keys of the accepted lease's slots; and the GC, which collects the unindexed keys of a dead epoch after the grace period. A dropped connection leaves no visible object. Nothing under a dead epoch is ever indexed.
 
 ### S11 Drain
-```mermaid
-sequenceDiagram
-  participant U as kbf-updater
-  participant F as frontend (cordon)
-  participant G as js-agent host
-  U->>F: cordon the host (no new leases)
-  U->>G: wait until the host holds no run, uploads included (bounded)
-  U->>G: switch: install, restart, hello
+```diagram
+alt: The updater cordons the host through the frontend, waits until it holds no run, and then switches it.
+node u 0 0 "kbf-updater" "host updater"
+node f 2 0 "frontend" "cordon"
+node g 1 1 "js-agent" "host"
+edge u f "cordon"
+edge u g "drain"
 ```
+
+The steps, in order:
+
+1. The updater cordons the host at the frontend (no new leases).
+2. The updater waits until the host holds no run, uploads included (bounded).
+3. The updater switches the host: install, restart, hello.
+
 Cordon through the scheduler first, signal the process last. **Worker host:** the updater cordons the host id, waits until the host holds no run (the task's upload is part of its run), and only then switches. A js-agent SIGTERM alone stops jobs after `--drain-wait` (`crates/js-agent/src/lib.rs:127-132`). The wait has an upper bound (a configured cap, default one lease max wall); past it, the updater does not signal, leaves the host cordoned and reports the exact blocker, and the owner rule "never remove a stuck host from role counts" holds. **Frontend:** `/readyz` 503, lb-wait, refuse new, wait for open executions (15 minutes per rev 7 §6; the coordinator path waits with no default deadline, kbf#1881); uploads go to the store, not through the frontend; a commit in flight is re-driven from the result, which the agent resends until acknowledged. **Tierstore front:** readyz 503, lb-wait 10 s, in-flight up to 15 min (`crates/tierstore/src/server/mod.rs:95-106`); an upload longer than that is cut (INFERRED), which a 128 MiB pack does not reach. **Storage (until retirement):** the existing storage drain. **Mac:** wait for leases.
 
 ---
@@ -643,20 +705,29 @@ The task contract is runtime-neutral: a launch of container-or-native steps and 
 ### 10.3 Packaging (DECIDED 2026-10-29: OCI distribution per the Mac packaging design, draft 2)
 There is no usable Mac-native container standard, and none is needed. OCI is the transport and the pin (distribution protocol, image manifests with `artifactType`, content digests); it is not a runtime format. The Mac has no namespaces and no bind or overlay mounts, and a change of root followed by an exec is killed (komira-ai/kbf#1902), so the private root a container format exists for cannot be had. The useful half, content-addressed digest-pinned distribution, is kept and the runtime is dropped.
 
-```mermaid
-flowchart LR
-  subgraph REG["OCI registries, digest-pinned"]
-    li["Linux image: pinned as today (container-image)"]
-    mb["Mac task bundle: one darwin/arm64 manifest, toolchains only"]
-    vb["Mac VM base: macOS + guest agent, no Xcode (private registry)"]
-  end
-  li --> lc["Linux: container now, Firecracker later"]
-  mb --> ms["Mac sandbox: layers unpack to sibling sealed read-only trees, run in place, pool user + Seatbelt"]
-  mb --> mv["Mac VM: same trees as a read-only raw block device"]
-  vb --> mv
-  x["Xcode host-installed from a pinned archive"] -.-> ms
-  x -. "staged into a host-local derived disk, never pushed" .-> mv
+```diagram
+alt: Linux images and Mac bundles are pinned by digest in OCI registries and feed the Linux container, the Mac sandbox and the Mac VM.
+node li 0 0 "Linux image" "pinned digest"
+node mb 1 0 "Mac bundle" "darwin/arm64"
+node vb 2 0 "Mac VM base" "no Xcode"
+node lc 0 1 "Linux" "container"
+node ms 1 1 "Mac sandbox" "pool user"
+node x 1 2 "Xcode" "pinned archive" ghost
+node mv 2 2 "Mac VM" "raw block dev"
+edge li lc "pulls"
+edge mb ms "unpacks"
+edge mb mv "as a disk"
+edge vb mv "boots"
+edge x ms "installed" dashed
+edge x mv "derived" dashed
 ```
+
+Detail the diagram leaves out:
+
+- The registries are digest-pinned. The Linux image is pinned as today (`container-image`). The Mac task bundle is one darwin/arm64 manifest, toolchains only. The Mac VM base is macOS plus a guest agent, no Xcode, in a private registry.
+- The Linux image runs as a container now and under Firecracker later.
+- The bundle's layers unpack to sibling sealed read-only trees that run in place under a pool user and Seatbelt in the Mac sandbox, and the same trees are a read-only raw block device in the Mac VM.
+- Xcode is host-installed from a pinned archive for the sandbox; for the VM it is staged into a host-local derived disk that is never pushed.
 
 - **Bundle.** An OCI image manifest with `artifactType: application/vnd.komira.js.bundle.v1`. Layers are deterministic tar+zstd and are sibling trees, never a union. The config declares what the bundle needs from the host in a closed vocabulary, never as profile text or a path. **It holds toolchains only (the Mac packaging design E2).** That design decided it carries no kbf job-side program because the upload was the agent's step. Under the 12:30Z ruling the task tool uploads, so the tool must reach the sandbox or the VM some other way (the agent places it by digest from its own store, or a bundle layer carries it): the Mac side decides (Q21; on Linux the `kbf-tools` root answers Q22).
 - **One darwin manifest digest is the pin; an index is never pinned or accepted by the agent.** A job pins one darwin/arm64 manifest digest in a new `JobSpec.bundle` (`name@sha256:<digest>`, at most one per job; an index digest is refused as `bundle-index`). An index digest in the action key would couple Linux and Mac cache keys. This supersedes the earlier draft's "one image index digest names Linux and Mac content together". Linux and Mac keep separate pins; the bundle digest reaches kbf's action key as a platform property `bundle` (a reservation until an action needs a bundle tool), because the tools live outside the input root.

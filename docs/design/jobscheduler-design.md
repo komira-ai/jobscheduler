@@ -421,7 +421,7 @@ A pool is a named set of hosts with a shape, a class and caps. It names containe
 
 **Target (Planned).** Machine providers and platforms are declared once and a pool names platforms. The single `provider` key stays as shorthand: a pool that names one elastic provider gets a Default platform whose machine providers are `static` followed by it, so registered hosts are preferred and the elastic provider tops up. Operator limits per pool are `allowed_instance_types`, `max_price_cents_per_hour` and `max_machines`, per machine provider; they bound what pass 2 may acquire (section 5.6).
 
-```toml
+```toml ignore (target config sketch with key-file, region, image and shape placeholders in its strings)
 # Configuration selects and limits. It never says what an instance type provides
 # and never defines an accelerator alias; both are code in the provider crate.
 [[machine_provider]]

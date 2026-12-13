@@ -5,6 +5,10 @@ use super::{NetworkPlan, Section};
 use crate::error::StartupError;
 use crate::network::{OAuthClient, valid_tag};
 
+/// The keys of a `tailscale` network table, which holds every key of the other kind.
+pub(super) const TAILSCALE_KEYS: &[&str] =
+    &["kind", "oauth_client_file", "tag", "binary", "api_url"];
+
 pub(super) fn read_network(
     table: Option<toml::Table>,
     head: String,
@@ -20,7 +24,7 @@ pub(super) fn read_network(
             Ok(NetworkPlan::Default)
         }
         "tailscale" => {
-            s.only(&["kind", "oauth_client_file", "tag", "binary", "api_url"])?;
+            s.only(TAILSCALE_KEYS)?;
             let file = s.required_path("oauth_client_file")?;
             let tag = s.required_string("tag")?;
             if !valid_tag(&tag) {

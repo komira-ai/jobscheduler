@@ -134,8 +134,7 @@ as owner), any script, and another identifier or version.
   its plist (a release that ships the helper, which needs it), and does nothing for it when the tree holds none. A
   systemd host does neither. `prepare` drains the agent before hostkeeper swaps the files, as on Linux.
 - `pf_unit` is a launchd-only parameter of the hook too. When it is present the launchd cutover, before the agent
-  starts, boots the pf job out, runs the staged release's `js-agent __pf-anchor --flags-file
-  <flags_file>` to its end, and bootstraps the job's plist from the staged release's tree: the agent checks the anchor
+  starts, boots the pf job out, runs the staged release's `js-agent __pf-anchor --flags-file <flags_file>` to its end, and bootstraps the job's plist from the staged release's tree: the agent checks the anchor
   at its start, and the job's own first run would race that check. The rollback, after it restores the helper and before
   it starts the previous agent, boots the pf job out and bootstraps the previous release's plist when the previous tree
   carries one, and installs no anchor: the anchor in force stays loaded through a boot-out, and the previous release's
@@ -164,13 +163,11 @@ as owner), any script, and another identifier or version.
    job says so in a notice and the release has no signed package.
 3. `pkg-upload` runs on ubuntu in the environment `apt-publish`, after `publish` and `beta-macos-pkg` passed (a
    package job that failed uploads nothing), never on a pull request. It downloads the artifact `js-agent-macos-pkg-signed`, gates on the
-   settings as the apt jobs do (`channels gate`), assumes `vars.APT_PUBLISH_ROLE_ARN`, and runs `channels pkg upload
-   --dir <dir> --version <V> --bucket <b> --work <dir>`. The verb checks that `<dir>/SHA256SUMS` lists exactly the
+   settings as the apt jobs do (`channels gate`), assumes `vars.APT_PUBLISH_ROLE_ARN`, and runs `channels pkg upload --dir <dir> --version <V> --bucket <b> --work <dir>`. The verb checks that `<dir>/SHA256SUMS` lists exactly the
    package with its digest, puts the package and then `SHA256SUMS` under the key prefix `pkg/jobscheduler/<V>/` (the one
    prefix the jobscheduler role may write; If-None-Match `*`, single part), and counts a 412 answer as success only when
    the stored object's digest equals the local one. The package is public at
-   `https://<APT_HOSTNAME>/pkg/jobscheduler/<V>/js-agent-<V>-macos-arm64.pkg`. A last step of the job runs `channels
-   descriptor write --bucket <b> --distribution-id <id> --work <dir>`: it reads `hostkeeper-repository.json` at the
+   `https://<APT_HOSTNAME>/pkg/jobscheduler/<V>/js-agent-<V>-macos-arm64.pkg`. A last step of the job runs `channels descriptor write --bucket <b> --distribution-id <id> --work <dir>`: it reads `hostkeeper-repository.json` at the
    bucket's root with its ETag and merges in the one part this repository owns, `formats.macos-pkg.path` `pkg`,
    `macos-arm64` among the platforms, and `packages.js-agent` as `{"dir": "jobscheduler"}`, every other key left as
    it was. It writes the result with `If-Match` on the ETag (a `412` reads and decides again, three attempts), writes
@@ -179,8 +176,7 @@ as owner), any script, and another identifier or version.
    with another `path` for the format, or with `js-agent` in another directory.
 4. `release desired --pkg-url <base>` (the base is `https://packages.komira.ai/pkg/jobscheduler`) downloads
    `<base>/<V>/SHA256SUMS` and the package and checks the package's sha256 against it. When they are there it adds the
-   `macos-arm64` entry, `{"installer":"macos-pkg","repository":"komira-stable","packageVersion":V,"digest":<sha256 of
-   the signed package>,"bytes":"<size>","manifest":<the Mac manifest>}`, and writes `set-mac=true`. When the SHA256SUMS
+   `macos-arm64` entry, `{"installer":"macos-pkg","repository":"komira-stable","packageVersion":V,"digest":<sha256 of the signed package>,"bytes":"<size>","manifest":<the Mac manifest>}`, and writes `set-mac=true`. When the SHA256SUMS
    is absent (404, or the 403 CloudFront over a bucket it may not list answers for a missing object) it writes
    `set-mac=false` and the targets have no `macos-arm64`, so the Linux entries are unaffected; any other failure is
    an error.
@@ -206,9 +202,7 @@ install and on every update (`crates/js-agent/src/update_hook/step/host_setup.rs
   the scratch root's parent, `/var/db/js-agent/scratch`, shares a device with the state root, the hook gives that
   directory the APFS volume `js-agent-scratch` in the Data volume's container, with a quota of nine tenths of the
   container so that jobs that fill it leave room for the system and the state root. A volume of that name that is
-  there already is used. The volume is made unmounted (`diskutil apfs addVolume <container> APFS js-agent-scratch
-  -quota <N>G -nomount`) and mounted on the scratch root's parent (`diskutil mount nobrowse -mountPoint
-  /var/db/js-agent/scratch <device>`, unmounted first if it is mounted elsewhere; a Mac whose volume is mounted there
+  there already is used. The volume is made unmounted (`diskutil apfs addVolume <container> APFS js-agent-scratch -quota <N>G -nomount`) and mounted on the scratch root's parent (`diskutil mount nobrowse -mountPoint /var/db/js-agent/scratch <device>`, unmounted first if it is mounted elsewhere; a Mac whose volume is mounted there
   already needs no mount); a volume root that ignores ownership is given it (`diskutil enableOwnership`, which macOS
   keeps for the volume across mounts and boots). A volume rather than a disk image or a second partition: it needs
   no space set aside and shares the container's free space up to its quota. The volume is mounted on the parent, not

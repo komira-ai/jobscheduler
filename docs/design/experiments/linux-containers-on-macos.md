@@ -36,7 +36,7 @@ Each file was downloaded with `curl` and checked with `shasum -a 256` against th
 
 The package is a component package: identifier `com.apple.container-installer`, `install-location` `/usr/local`, `auth="root"`, 50 files, about 466 MiB installed, no `Scripts` and no `Distribution`. Installing it needs root. Running it does not:
 
-```sh
+```sh ignore (macOS commands: pkgutil and the container tool on a Mac; needs the installer package and network)
 pkgutil --expand-full container-1.7.1-installer-signed.pkg pkgx     # no install, no root
 R=$PWD/pkgx/Payload
 $R/bin/container system start --app-root $PWD/app --install-root $R \

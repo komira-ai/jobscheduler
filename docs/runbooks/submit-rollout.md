@@ -42,14 +42,14 @@ it and the tree write does not.
 
 1. **Before.** While the older version still runs, take a 30-minute window:
 
-   ```sh
+   ```sh ignore (held script that reads live frontend metrics of a node; not in the sandbox)
    tools/held/submit-rollout/submit_rpc.sh measure --out-dir <scratch dir>/before
    ```
 
    A reading can also be taken from another machine, streaming the script to the node; nothing is
    written there:
 
-   ```sh
+   ```sh ignore (runs a held script over ssh on a farm node, which needs ssh, bash and a reachable node)
    ssh <node> 'bash -s -- snapshot -' < tools/held/submit-rollout/submit_rpc.sh > first.txt
    # ... the window ...
    ssh <node> 'bash -s -- snapshot -' < tools/held/submit-rollout/submit_rpc.sh > second.txt
@@ -58,7 +58,7 @@ it and the tree write does not.
 
 2. **Roll out.** A dry run first:
 
-   ```sh
+   ```sh ignore (held script that rolls out a commit to the live farm; needs cluster access and git)
    tools/held/submit-rollout/submit_rollout.sh --commit <full sha of the change> --out-dir <scratch dir>/rollout
    ```
 

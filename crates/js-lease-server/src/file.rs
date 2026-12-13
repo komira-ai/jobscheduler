@@ -38,6 +38,8 @@ mod agentless;
 mod brake;
 mod budget;
 mod clients;
+#[cfg(test)]
+mod docs_keys_tests;
 mod joined;
 mod launching;
 mod lifetime;

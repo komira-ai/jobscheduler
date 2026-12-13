@@ -22,7 +22,7 @@ use js_scaler::SIZE_TOLERANCE_PERCENT;
 use super::Section;
 use crate::error::StartupError;
 
-const KEYS: &[&str] = &[
+pub(super) const KEYS: &[&str] = &[
     "allowed_instance_types",
     "max_price_cents_per_hour",
     "max_machines",

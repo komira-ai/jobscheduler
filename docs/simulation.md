@@ -160,13 +160,13 @@ feature, and the `state-postgres` job runs them against its Postgres service
 they need the server `KBF_TEST_POSTGRES_URL` names and fail, never skip, without it. Where
 you build, one family runs with:
 
-```sh
+```sh ignore (runs a cargo test of this workspace; cargo is not on the docs tool path)
 cargo test -p js-sim-cell --features slow-families --test smoke
 ```
 
 and one scenario of it by its test name:
 
-```sh
+```sh ignore (runs one cargo test of this workspace; cargo is not on the docs tool path)
 cargo test -p js-sim-cell --features slow-families --test smoke -- a_partition_of_ten_agents_that_heals_settles_every_run --exact
 ```
 
@@ -236,7 +236,7 @@ A few fixed seeds find only the races those seeds hit. The test binary `sweep`
 (`tests/sweep.rs`, over `js_sim_cell::sweep`) runs the smoke family over a range of seeds
 split into shards, one shard a run:
 
-```sh
+```sh ignore (runs a sharded cargo release test sweep of this workspace)
 cargo test --release --locked -p js-sim-cell --test sweep -- --start 0 --count 400 --shards 4 --shard 1
 ```
 
@@ -698,7 +698,7 @@ own, `crates/js-sim/tests/golden/trace-hashes.txt`.)
 hash and print the command
 that regenerates the lines:
 
-```sh
+```sh ignore (runs a cargo test that rewrites golden files in this workspace)
 cargo test -p js-sim-cell --features slow-families --test replay -- --ignored regenerate_golden_hashes
 ```
 

@@ -21,7 +21,7 @@ The first live launch needs an explicit go from the CEO. Until then the pool sta
 
 ### 1.1 The machine provider
 
-```toml
+```toml ignore (a template: region and ami id are placeholders the operator replaces)
 [[machine_provider]]
 name   = "aws"
 kind   = "ec2"

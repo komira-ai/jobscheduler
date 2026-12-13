@@ -35,15 +35,21 @@
   buildrules = git
   komira = git
 
+# buildrules main at the commit below, which has the whole of docs_site (rules/docs/defs.bzl): the checks
+# of the pages and the site built behind them, with check-dist and the publish bundle on it, which the root
+# BUCK calls for docs/docs.toml; no release tag holds it yet. It is the commit tierstore pins, with the same
+# komira commit below. A bump is one change: this line, then the generated tables if `buildrules check`
+# finds them stale (docs/farm.md, "A stale table: the fix is a patch of the run", takes them from the
+# farm), and the farm lane's run of the new pin.
 [external_cell_buildrules]
   git_origin = https://github.com/komira-ai/buildrules
-  commit_hash = 777bb5f1abde235850876a54c8f3c1624c9f3996
+  commit_hash = a820245b8ec6e7ae3351c90999ef40678ab145c2
 
 # komira main at the commit below, the one tierstore pins, which has `json` (src/js_types depends on
 # komira//src/json:json) and loads under the buck2 release farm.yml installs. komira's own .buckconfig
-# pins buildrules at an ancestor of the commit above, whose Mojo and mopm rules are the same (the commits
-# between them change no file under rules/mojo or rules/mopm); only the pin above is read (buildrules is
-# one cell, and the root's pin wins). A bump is one change: this line, and toolchains/mojo_pins.bzl
+# pins buildrules at an ancestor of the commit above; the commits between them only add to the Mojo and
+# mopm rules (a newer unit-graph format, new pins), and change none that komira's packages use. Only the
+# pin above is read (buildrules is one cell, and the root's pin wins). A bump is one change: this line, and toolchains/mojo_pins.bzl
 # and mopm_pins.bzl from komira's tools/build/cells/toolchains/ at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git

@@ -160,7 +160,7 @@ More runs only refine it: each slot is booked from the runs that reached it, by 
 number. Nothing turns a class flat for want of runs, and nothing widens a curve for having few: a curve that is wrong
 is corrected by the host's reading (section 3), not by a margin, and no rule is tuned to one kind of job. For a job
 `n` of a class with at least one kept run, its booking at its own age slot `s` is:
-```
+```text
 B_n(s) = clamp( slot_mean(s) )  for s in 0..63, once a kept run reached s       (Curve::of, curve.rs)
        = clamp( flat_n )        for s in 0..63, while no kept run reached s
 B_n(H) = clamp( tail )          the slot "from 128 s on", once a kept run lasted past 128 s
@@ -386,7 +386,7 @@ no job is placed, moved, throttled or killed by it, and the start path is unchan
 ## 3. The packing rule, and current use
 
 ### Today, at slot 0 (READ, `horizon.rs:57-78`, #1055)
-```
+```text
 L_h(0) = max( measured, max(before, F_covered) + U_seen ) + U_unseen + V_cpu
 ```
 - `measured` is the larger of the last two 5 s reading windows.
@@ -402,7 +402,7 @@ L_h(0) = max( measured, max(before, F_covered) + U_seen ) + U_unseen + V_cpu
 Slots `k` are 0 to 63 (2 s each, the next 128 s) and `H` (from 128 s on). A job `j` on host `h` is at age slot
 `i_j`, and `s = i_j + k` is the age slot that slot `k` falls in. Its charge `C_j(k)` is, in order, the first case
 that applies:
-```
+```text
 flat job:                                   C_j(k) = flat_j                                  every k and H
 curve job, i_j < 64, slot_runs(i_j) >= 1    (its own age is inside the recorded runs):
     k < 64, s < 64:                         C_j(k) = B_j(s)                              0 where no run reached s
@@ -421,7 +421,7 @@ reached and 0 after (`Curve::level`): every class keeps a profile under `shadow`
 only a job that named its CPU, whose class has no profile yet, or whose start the placer has not read yet (its age is
 unknown) is charged its flat number at every slot.
 The host's booked CPU, with the reading faded into it, is then:
-```
+```text
 B_h    = max( 0, P_h + V_cpu - sum_j flat_j )                             what the scheduler books beyond the jobs
 E_h    = measured + V_cpu - sum_{j seen} C_j(0)                            the reading beside the jobs it holds, now
 R_h(k) = max( B_h, max(0, E_h) x f(k) )
@@ -464,7 +464,7 @@ L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 
 ### The packing rule
 A job `n` fits host `h` when both hold:
-```
+```text
 1. for every k in 0..63 and H:   L_h(k) + B_n(k)  <=  cores_h x (1 + s_cpu)       CPU, slot by slot
 2. the existing checks, unchanged: Capacity::has_room for memory, disk and GPUs, and js-sched's predicate
 ```

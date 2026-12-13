@@ -209,7 +209,7 @@ struct Capacity { available: Option<u64>, recent_refusals: u32, recent_interrupt
 
 In configuration an option is a table of the provider (an `instance_types` entry stays the one-option shorthand):
 
-```toml
+```toml ignore (id holds an instance-type placeholder; a sketch of a provider option table)
 [[provider.option]]
 shape = "linux-x86-16"
 id = "<instance-type>"                      # opaque to the scheduler; the provider's own name for the machine
@@ -245,7 +245,7 @@ hand or by the operator's own tooling) and `vsphere`, `proxmox` and bare metal w
 
 **One hierarchy.** A pool's `providers` is the ordered list of 5.8. To mix clouds, list them:
 
-```toml
+```toml ignore (a design: it names keys the server does not read yet)
 [[pool]]
 name = "build"
 shape = "linux-x86-16"
@@ -348,8 +348,7 @@ No second swap starts while a victim has not read back Absent (Unknown included)
    fewest bookings, then lowest host id; a host whose expected drain is beyond the grace ranks after all of those, by expected drain, and ties there break the same way (smallest, then memory, then fewest bookings, then lowest host id). A registered `default` host is never chosen (the scheduler did not
    create it). **Never chosen:** a host that holds a whole-node lease or a reservation (the next smallest is taken); a host already tainted
    for a reclaim; a host holding a run that has already been evicted `max_evictions` (default 3) times; and a host whose removal would push
-   the whole-node ceiling below the whole-node hosts reserved plus held (the ceiling counts hosts, `min(max_whole_node, capable_hosts -
-   keep_for_ordinary)`, whole-node.md section 6, so a swap is checked by host count). If no host can be chosen, nothing happens.
+   the whole-node ceiling below the whole-node hosts reserved plus held (the ceiling counts hosts, `min(max_whole_node, capable_hosts - keep_for_ordinary)`, whole-node.md section 6, so a swap is checked by host count). If no host can be chosen, nothing happens.
 2. *Choose the biggest option the provider can get.* Walk the entry's catalog from the biggest option (cores, then memory) downward and
    take the first that has capacity, meets the pool's constraints and is not cooling down. A type with no capacity (spot or on-demand) is
    skipped, so the walk falls through the catalog; the lifecycle is whatever the option declares, and a change from spot to on-demand is
@@ -368,8 +367,7 @@ No second swap starts while a victim has not read back Absent (Unknown included)
    (at most `max_machines` times the depth of the catalog). `max_evictions` is an extra bound on one request, not the only one.
 4. *Wait one window.* The window starts when the new machine is up (registered and serving), not when the victim was marked. A drain in
    progress blocks the next swap, since no second swap starts while a victim has not read back Absent; so a repeat comes at the later of
-   the window's end and the victim's disappearance. The window and the drain overlap, so swaps come at most once per `max(swap_window,
-   drain)`, where the drain is at most `swap_drain_grace`. At the window's end the same test runs on the new samples; if the queue has eased,
+   the window's end and the victim's disappearance. The window and the drain overlap, so swaps come at most once per `max(swap_window, drain)`, where the drain is at most `swap_drain_grace`. At the window's end the same test runs on the new samples; if the queue has eased,
    nothing more is done, and if it has not, the swap repeats with the next victim and the biggest option again. Overshoot is accepted:
    the pool may end with bigger machines than the load needed. There is no logic to consolidate machines or to undo an overshoot except
    the scale-down below.

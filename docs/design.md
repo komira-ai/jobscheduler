@@ -707,7 +707,7 @@ Consequences:
 
 ### 9.2 The daemon splits three ways
 
-> **Superseded by [kbf-on-js-agent.md](kbf-on-js-agent.md).** The split is now `js-agent` (standalone, no kbf process beside it), ordered steps in
+> **Superseded by [kbf-on-js-agent.md](design/kbf-on-js-agent.md).** The split is now `js-agent` (standalone, no kbf process beside it), ordered steps in
 > one lease (a task that fetches, runs and then writes kbf packs to presigned PUTs itself through the kbf task tool in its container, with the agent relaying its report), and a frontend CommitPack in kbf that verifies the packs and builds the cache entry. There is
 > no `kbf-executor` and no mounted input/output contract. The text below is the earlier plan.
 Today's daemon (`crates/kbf-daemon/src/daemon.rs`) becomes:

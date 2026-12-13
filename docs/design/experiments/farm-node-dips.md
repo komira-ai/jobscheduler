@@ -57,7 +57,7 @@ The fleet-wide windows where the booked CPU fell under 35% of the 528 cores, wit
 
 One such buck2 line, from a PR build during the 06:07-06:28 dip:
 
-```
+```text
 [2026-11-23T06:20:11.906+00:00] Waiting on komira//src/bench_runner:komira_bench_runner_main (...) -- mojo_build [re_execute], and 1 other actions
 ```
 

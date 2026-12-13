@@ -22,7 +22,7 @@ The first live launch needs an explicit go from the CEO. Until then the pool sta
 
 ### 1.1 The machine provider
 
-```toml
+```toml ignore (a template: project id, zone, network and image paths are placeholders)
 [[machine_provider]]
 name       = "gcp"
 kind       = "gce"
@@ -119,7 +119,7 @@ instance list during the run, and that the CEO has given the go for this live la
    `js job submit --spec.image <image>@sha256:<digest> --spec.command <program> --spec.needs.whole-host true --spec.wall-limit-seconds 30m`. The answer is the job, `queued`.
 3. Watch `/v1/pools` every 10 s and the instance list:
 
-   ```
+   ```sh ignore (gcloud lists instances of a real GCP project; no gcloud, credentials or network in the sandbox)
    gcloud compute instances list --project <project id> --filter="labels.js-scheduler=<scheduler id>"
    ```
 

@@ -225,6 +225,18 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
+    // The lane's build without the documentation site (`//:docs`, `//:docs_check_dist`): a page
+    // whose block fails, or a link that names nothing, would then turn no pull request red.
+    for site in [" //:docs //:docs_check_dist", " //:docs_check_dist"] {
+        assert_eq!(CI_ARGS.matches(site).count(), 1, "{site}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(site, "")),
+            ),
+            [ci_with(number(CI_STEP))]
+        );
+    }
     // The lane's build that ignores the caller's target: release.yml's gate would build //:ci
     // and never its black-box tests.
     assert_eq!(

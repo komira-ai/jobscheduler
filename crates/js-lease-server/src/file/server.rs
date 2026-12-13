@@ -33,7 +33,7 @@ use crate::rate::HelloLimit;
 use crate::store_health::UNREACHABLE_AFTER;
 use crate::usage_setup::{DEFAULT_HISTORY_RETENTION_DAYS, DEFAULT_PROFILE_STORE_BYTES};
 
-const SERVER_KEYS: &[&str] = &[
+pub(super) const SERVER_KEYS: &[&str] = &[
     "listen",
     "agent_listen",
     "advertise_url",

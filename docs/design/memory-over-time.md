@@ -398,7 +398,7 @@ share a host; jobs whose peaks would meet are refused.
 **What the refusal says filled the charge.** After those figures, the refusal (on the pass's line `a host refused
 queued jobs in this pass`, and on its debug line) says what made up `H(k)` at the slot it names:
 
-```
+```text
 memory-curve x1 (latest job c-2: counted 13772MiB + new 12416MiB > limit 20480MiB slot=0 ahead=0s jobs=13772MiB
 leases=0MiB residual=0MiB reading=1356MiB reported=0/2 held=0MiB above_held=0MiB top=[c-1 compile age=-
 charge=12416MiB held=- by=curve; run-1 compile age=30s charge=1356MiB held=- by=curve] classes=[compile n=2

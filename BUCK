@@ -1,5 +1,7 @@
 # Written once by `buildrules sync`; yours after that. The workspace's targets: :check, and one aggregate per step.
+load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
 load("//:buildrules.bzl", "cargo_workspace")
+load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
 
 cargo_workspace(path = ".")
 
@@ -62,4 +64,40 @@ filegroup(
         "//src/js_proto:js_proto",
         "//src/js_types:js_types",
     ],
+)
+
+# The documentation site (docs/docs.toml, which says what is a page and why): the checks of README.md and of every page of docs/, and
+# the site built behind them, `:docs` (buildrules' rules/docs/README.md, "docs_site"). Every block of a page runs in its own action,
+# `:docs_blocks_<page>`: an sh block in buildrules' busybox, with the client `js` of this commit as the one tool on its PATH; a
+# TOML or JSON block is parsed whole. The farm lane builds `:docs` and `:docs_check_dist` (.github/workflows/farm.yml).
+docs_site(
+    name = "docs",
+    manifest = "docs/docs.toml",
+    tools = {"js": ":js_bin"},
+    interpreters = {"sh": "buildrules//rules/pins:busybox"},
+    examples = [":diagrams"],
+    example_roots = ["docs/design/diagrams"],
+    pages = ["README.md"] + glob(["docs/**/*.md"]),
+)
+
+# The SVG diagrams a design page shows (docs/design/jobscheduler-design.md), the example files of the site: each is held to what a
+# page may show (crates/js-docs, `js-docs-svg`), and the marker exists only when every one passed.
+doc_examples(
+    name = "diagrams",
+    srcs = glob(["docs/design/diagrams/*.svg"]),
+    run = ":svg_check",
+    args = glob(["docs/design/diagrams/*.svg"]),
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The programs the site binds, each one binary with RunInfo (crates/js-blackbox/driver.bzl): the client `js` (crates/js-cli) and the
+# check of the diagrams (crates/js-docs).
+program(
+    name = "js_bin",
+    exe = "//crates/js-cli" + bin_unit("js-cli", "js"),
+)
+
+program(
+    name = "svg_check",
+    exe = "//crates/js-docs" + bin_unit("js-docs", "js-docs-svg"),
 )

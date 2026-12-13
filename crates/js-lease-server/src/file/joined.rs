@@ -68,7 +68,7 @@ use crate::agent_pool::{MAX_MACHINES, capabilities_fit, share_class, shipped_cla
 use crate::config::retired;
 use crate::error::StartupError;
 
-const KEYS: &[&str] = &[
+pub(super) const KEYS: &[&str] = &[
     "kind",
     "name",
     "class",
@@ -85,7 +85,7 @@ const KEYS: &[&str] = &[
     "prepare_timeout",
 ];
 
-const SHAPE_KEYS: &[&str] = &["cpu_millis", "memory_bytes", "gpus", "gpu_class"];
+pub(super) const SHAPE_KEYS: &[&str] = &["cpu_millis", "memory_bytes", "gpus", "gpu_class"];
 
 /// The keys of a pool that launches, which a joined pool refuses.
 const LAUNCHING: &[&str] = &[
