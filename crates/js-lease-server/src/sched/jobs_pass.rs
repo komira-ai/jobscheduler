@@ -1,7 +1,8 @@
-//! The server's pass over the queued jobs ([`Agents::place_jobs`], which the tick runs and the
-//! placement poller runs for a submit's poke, and [`Agents::place_jobs_after_beat`], which the
-//! poller runs for a heartbeat's poke and which is skipped when nothing the pass depends on
-//! changed since the last one, [`crate::poller`]): it reads the hosts it offers from the job
+//! The server's pass over the queued jobs ([`Agents::place_jobs`], which the tick runs, and
+//! [`Agents::place_jobs_if_changed`], which the placement poller runs for a submit's or a
+//! heartbeat's poke and which is skipped when nothing the pass depends on changed since the last
+//! one, and walks only the jobs queued since when they are all that changed,
+//! [`crate::poller`]): it reads the hosts it offers from the job
 //! store before each pass ([`super::jobs_rows`]: every host whose `node/` row is live, whichever
 //! server took its hello, each with the network ceiling its hello advertises, whether it
 //! reported that it runs host jobs and the machine provider its binding names, with its position
@@ -104,19 +105,22 @@ impl Agents {
     /// the pass of the server that holds it takes the taint on. The taint rows such a pass took
     /// on are returned too.
     ///
-    /// The tick, and the placement poller after a submit's poke, run this pass whatever
-    /// changed; after a heartbeat's poke the poller runs [`Agents::place_jobs_after_beat`].
+    /// The tick runs this pass whatever changed, a walk of the whole queue; after a submit's
+    /// or a heartbeat's poke the placement poller runs [`Agents::place_jobs_if_changed`].
     pub(crate) fn place_jobs(&self) -> Vec<(HostId, JobId)> {
         self.pass_over_queue(Pass::Always)
     }
 
-    /// The pass the placement poller runs for a heartbeat's poke: [`Agents::place_jobs`],
-    /// skipped when nothing it depends on changed since the last pass that ran
+    /// The pass the placement poller runs for a submit's or a heartbeat's poke:
+    /// [`Agents::place_jobs`], skipped when nothing it depends on changed since the last pass
+    /// that ran, and walking only the jobs queued since, from where the last pass's walk ended,
+    /// when they are all that changed and they queue behind every job it walked
     /// ([`SchedPlacer::place_jobs_if_changed`](super::place::SchedPlacer::place_jobs_if_changed)):
-    /// the job tables, the engine's picture of the hosts, the hosts offered with what each
-    /// offers, the hosts heard from and what pass 2 told. The hosts are read from the rows and
-    /// the registry first either way, so a changed row brings the pass back.
-    pub(crate) fn place_jobs_after_beat(&self) -> Vec<(HostId, JobId)> {
+    /// the job tables (a queued job's queue status aside), the engine's picture of the hosts,
+    /// the hosts offered with what each offers, the hosts heard from and what pass 2 told. The
+    /// hosts are read from the rows and the registry first either way, so a changed row brings
+    /// the pass back.
+    pub(crate) fn place_jobs_if_changed(&self) -> Vec<(HostId, JobId)> {
         self.pass_over_queue(Pass::IfChanged)
     }
 
@@ -131,12 +135,13 @@ impl Agents {
         placer.is_some_and(|placer| placer.note_inserted(inserted))
     }
 
-    /// [`Agents::place_jobs`], or [`Agents::place_jobs_after_beat`] as `pass` says. Nothing
+    /// [`Agents::place_jobs`], or [`Agents::place_jobs_if_changed`] as `pass` says. Nothing
     /// once the server drains ([`crate::drain`]): its hosts are leaving for another server,
     /// which places the queued jobs as they say hello there. A pass is timed from its read of
     /// the hosts to its last taint, while it holds [`Agents::placing`], and told to the meter
     /// with its kind (`js_placement_pass_duration_seconds`) and the queued jobs it examined and
-    /// placed ([`PassJobs`]): none for a pass that was skipped or whose read failed.
+    /// placed ([`PassJobs`]): those it walked, none for a pass that was skipped or whose read
+    /// failed.
     fn pass_over_queue(&self, pass: Pass) -> Vec<(HostId, JobId)> {
         let (Some(jobs), Some(placer)) = (&self.jobs, &self.placer) else {
             return Vec::new();

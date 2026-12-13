@@ -76,22 +76,22 @@ const REQUEST: &[Bound] = &[
     },
 ];
 
-/// A placement pass: the one the tick and a submit's poke run whatever changed, or the one a
+/// A placement pass: the one the tick runs whatever changed, or the one a submit's or a
 /// heartbeat's poke runs, which is skipped when nothing it depends on changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PlacementPass {
     /// [`crate::agents::Agents::place_jobs`].
     Always,
-    /// [`crate::agents::Agents::place_jobs_after_beat`].
+    /// [`crate::agents::Agents::place_jobs_if_changed`].
     IfChanged,
 }
 
 /// The placement passes, in the order they are written, as the metric spells them.
 const PLACEMENT_PASSES: [&str; 2] = ["always", "if-changed"];
 
-/// The queued jobs one placement pass examined (every job the job tables it took hold queued;
-/// none for a pass that was skipped or whose read failed) and placed (each placement it
-/// committed).
+/// The queued jobs one placement pass examined (every job the job tables it took hold queued,
+/// or only the jobs queued since the last pass when it walked those alone; none for a pass that
+/// was skipped or whose read failed) and placed (each placement it committed).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct PassJobs {
     /// The queued jobs the pass examined.
@@ -214,13 +214,13 @@ pub(super) fn write(out: &mut String, requests: &Requests) {
     }
     drop(routes);
     let name = "js_placement_pass_duration_seconds";
-    let help = "How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's and a submit's, run whatever changed) or if-changed (a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed).";
+    let help = "How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's, run whatever changed) or if-changed (a submit's or a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed, and walks only the jobs queued since the last pass when they are all that changed).";
     family(out, name, "histogram", help);
     for (pass, histogram) in PLACEMENT_PASSES.iter().zip(&requests.passes) {
         series(out, name, ("pass", pass), histogram);
     }
     let name = "js_placement_pass_jobs_examined_total";
-    let help = "Queued jobs the placement passes examined, by pass: each pass that ran counts every job queued in the job tables it took, placed or not; an if-changed pass that was skipped, and a pass whose read failed, count none. Over js_placement_pass_duration_seconds_count, the queued jobs a pass examines.";
+    let help = "Queued jobs the placement passes examined, by pass: each pass that ran counts every job queued in the job tables it took, placed or not, or, when an if-changed pass walked only the jobs queued since the last pass, those; an if-changed pass that was skipped, and a pass whose read failed, count none. Over js_placement_pass_duration_seconds_count, the queued jobs a pass examines.";
     pass_counters(out, (name, help), &requests.examined);
     let name = "js_placement_pass_jobs_placed_total";
     let help = "Queued jobs the placement passes placed, by pass: each placement a pass committed.";

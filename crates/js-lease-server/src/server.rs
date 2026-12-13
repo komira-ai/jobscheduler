@@ -693,22 +693,13 @@ async fn tick_loop<T: Ticker>(
     }
 }
 
-/// The placement poller of `shared`'s agent side: one pass over the queued jobs after each
-/// poke ([`crate::poller::poked`], [`crate::poller::run`]), until `stopped` fires (or its
-/// sender is dropped), which it heeds only between passes. A panic in a pass ends it as one in
-/// the tick ends the tick loop: `/healthz` then answers that the server is not ticking, and the
-/// supervisor of the process must restart it.
-async fn poll_loop(shared: Arc<Shared>, mut stopped: oneshot::Receiver<()>) {
+/// The placement poller of `shared`'s agent side ([`crate::poller::poll`]), until `stopped`
+/// fires (or its sender is dropped), which it heeds only between passes. A panic in a pass ends
+/// it as one in the tick ends the tick loop: `/healthz` then answers that the server is not
+/// ticking, and the supervisor of the process must restart it.
+async fn poll_loop(shared: Arc<Shared>, stopped: oneshot::Receiver<()>) {
     let _alive = Alive(shared.clone());
-    let agents = Arc::clone(shared.agents());
-    loop {
-        tokio::select! {
-            biased;
-            _ = &mut stopped => return,
-            () = crate::poller::poked(&agents) => {}
-        }
-        crate::poller::run(&agents).await;
-    }
+    crate::poller::poll(Arc::clone(shared.agents()), stopped).await;
 }
 
 /// One tick: the server's own, and then the scaler's turn when there is one. Not generic, so that

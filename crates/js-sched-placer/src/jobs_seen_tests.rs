@@ -218,10 +218,9 @@ fn each_input_of_a_pass_brings_the_next_one_back() {
     rig.ran(&both, &[]);
     rig.skipped(&both);
 
-    // The pass that reads the new job writes its queue status, a write of its own: the next
-    // pass runs once more, finds it written, and the one after is skipped.
+    // The pass that reads the new job writes its queue status, a write of its own that changes
+    // nothing a placement reads: the next pass is skipped.
     rig.queue_whole_cores("four");
-    rig.ran(&both, &[]);
     rig.ran(&both, &[]);
     rig.skipped(&both);
 
@@ -275,7 +274,6 @@ fn each_input_of_a_pass_brings_the_next_one_back() {
         machine: "m-1".to_owned(),
     };
     rig.placer.note_outcomes([(three, told)]);
-    rig.ran(&both, &[]);
     rig.ran(&both, &[]);
     rig.skipped(&both);
 }
@@ -457,9 +455,10 @@ fn a_placement_from_a_picture_another_server_changed_does_not_book_the_host() {
     only_a.open.get_mut(&host("a")).unwrap().capacity = Some(capacity);
     rig.queue_whole_cores("late");
     // The first pass writes the job's queue status; the second reads the tables as they
-    // stand after that write and writes nothing, so what it read is current for this server.
+    // stand after that write (from the store's feed) and is skipped, a queue status changing
+    // nothing a placement reads, so what this server keeps is current.
     rig.ran(&nowhere, &[]);
-    rig.ran(&nowhere, &[]);
+    rig.skipped(&nowhere);
 
     let cores = js_types::Resources::new(8000, 1 << 30, 0, None).unwrap();
     let other = JobStore::new(Arc::clone(&rig.tables.store), RandomIds).unwrap();
@@ -490,7 +489,17 @@ fn a_placement_from_a_picture_another_server_changed_does_not_book_the_host() {
         (8000, 1),
         "host a is booked beyond its cores"
     );
-    rig.ran(&only_a, &[]);
+    // The next pass the poller brings is skipped (the failed claim wrote nothing); the tick's,
+    // which runs whatever changed, reads the tables again and finds no room either.
+    rig.skipped(&only_a);
+    let sinks = (
+        &rig.failures as &dyn JobStarts,
+        &rig.failures as &dyn PassMetrics,
+    );
+    let ticked = rig
+        .placer
+        .place_jobs_with(&rig.tables.jobs, &only_a.hosts(), sinks);
+    assert_eq!(ticked, Ok(Vec::new()));
     assert_eq!(
         state(&late),
         JobState::Queued,

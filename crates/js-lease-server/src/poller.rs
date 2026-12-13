@@ -1,18 +1,29 @@
 //! The placement poller: the task that runs the server's pass over the queued jobs each time it
-//! is poked. It is the only place an event asks for placement; the tick's forced pass
-//! ([`Agents::place_jobs`]) beside it is the net for what only the clock changes.
+//! is poked. It is the only place an event asks for placement; the tick's pass
+//! ([`Agents::place_jobs`]) beside it, which walks the whole queue whatever changed, is the net
+//! for what only the clock changes.
 //!
 //! - A submit commits its job as queued and pokes it ([`Poller::poke`]); the submit's answer is
-//!   the queued job, never a placement. The pass that poke brings is the forced one
-//!   ([`Agents::place_jobs`]).
+//!   the queued job, never a placement.
 //! - A heartbeat of a host that lists its jobs pokes it after the listing's commit
-//!   ([`Poller::poke_after_beat`]). The pass that poke brings, when no submit poked too, is the
-//!   heartbeat's ([`Agents::place_jobs_after_beat`]): skipped when nothing it depends on changed
-//!   since the last pass, so a quiet fleet's beats cost no pass.
+//!   ([`Poller::poke_after_beat`]).
+//!
+//! Either poke brings the same pass ([`Agents::place_jobs_if_changed`]): skipped when nothing it
+//! depends on changed since the last pass that ran, so a quiet fleet's beats cost no pass, and a
+//! walk of the jobs queued since alone, from where the last pass's walk ended, when they are all
+//! that changed, so a submit behind a queue that waits costs a walk of its own job, not of the
+//! queue.
+//!
+//! The passes heartbeats bring are spaced: one begins at least [`BEAT_PASS_GAP`] after the last
+//! one began, on the server's clock. A heartbeat's poke that comes sooner is answered when the gap
+//! is over ([`run`] says how long that is, and the server's poller waits for it, or for the next
+//! poke, whichever comes first), so the beats of a busy fleet bring at most one pass a gap and a
+//! room a beat freed is placed at most a gap later. A submit's poke is not spaced: its pass runs
+//! at once, and answers every poke it found.
 //!
 //! A poke is a [`Notify`] permit: pokes that arrive while a pass runs, or before the task first
 //! waits, are kept as one, so the task runs one more pass after the last poke, and that pass
-//! reads every commit made before it; it is forced when any of the pokes it answers was a
+//! reads every commit made before it; it is not spaced when any of the pokes it answers was a
 //! submit's. Pokes never queue up behind each other: however many submits and heartbeats come
 //! while a pass runs, one pass follows it.
 //!
@@ -22,39 +33,48 @@
 //! writes ([`Agents::keep_taints`]) before it waits again. One pass of the server runs at a time
 //! whoever runs it ([`Agents::placing`]). A server that drains runs no pass, poked or not.
 //!
-//! The server runs [`pass`] in a loop on a task it spawns with its tick loop ([`crate::server`])
-//! and ends with it. The server in process ([`crate::in_process`]) spawns no task: its caller
-//! runs the poller's turn itself ([`poked_pass`], [`crate::in_process::InProcess::poll`]) after
-//! each request, and a poke it does not take waits for the next tick, whose pass places the
-//! job.
+//! The server runs [`poll`] on a task it spawns with its tick loop ([`crate::server`]) and ends
+//! with it. The server in process ([`crate::in_process`]) spawns no task: its caller runs the
+//! poller's turn itself ([`poked_pass`], [`crate::in_process::InProcess::poll`]) after each
+//! request, which runs the pass at once whichever poke brought it (the caller, not a task,
+//! decides when a turn comes, so there is no wait to put a pass off by), and a poke it does not
+//! take waits for the next tick, whose pass places the job.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use tokio::sync::Notify;
+use js_types::{Clock, Timestamp};
+use tokio::sync::{Notify, oneshot};
 
 use crate::agents::Agents;
 use crate::util::blocking;
+
+/// The least time from the start of one pass a heartbeat's poke brings to the start of the next.
+pub(crate) const BEAT_PASS_GAP: Duration = Duration::from_millis(250);
 
 /// The wake signal of the placement poller.
 #[derive(Default)]
 pub(crate) struct Poller {
     /// The poke: one permit, kept until the poller takes it.
     poked: Notify,
-    /// Whether a poke the poller has not answered yet asks for the forced pass (a submit's).
-    forced: AtomicBool,
+    /// Whether a poke the poller has not answered yet is a submit's, whose pass is not spaced.
+    submitted: AtomicBool,
+    /// When the last pass a heartbeat's poke brought began, on the server's clock.
+    beat_pass: Mutex<Option<Timestamp>>,
 }
 
 impl Poller {
-    /// Asks the poller for the forced pass over the queued jobs, as a submit does. Returns at
+    /// Asks the poller for a pass over the queued jobs at once, as a submit does. Returns at
     /// once: the pass runs on the poller's task.
     pub(crate) fn poke(&self) {
-        self.forced.store(true, Ordering::SeqCst);
+        self.submitted.store(true, Ordering::SeqCst);
         self.poked.notify_one();
     }
 
-    /// Asks the poller for the heartbeat's pass, which runs only when something it depends on
-    /// changed since the last pass. Returns at once.
+    /// Asks the poller for a pass over the queued jobs, as a heartbeat does: it runs once
+    /// [`BEAT_PASS_GAP`] has passed since the last pass a heartbeat brought began. Returns at
+    /// once.
     pub(crate) fn poke_after_beat(&self) {
         self.poked.notify_one();
     }
@@ -68,50 +88,106 @@ impl Poller {
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         std::future::Future::poll(waiting, &mut cx).is_ready()
     }
+
+    /// How long a pass a heartbeat's poke brings waits at `now`: `None` when [`BEAT_PASS_GAP`]
+    /// has passed since the last one began (or none did), and `now` is kept as this one's start.
+    pub(crate) fn beat_wait(&self, now: Timestamp) -> Option<Duration> {
+        let mut last = self
+            .beat_pass
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let due = last.map_or(0, |at| at.plus(BEAT_PASS_GAP).millis());
+        let wait = due.saturating_sub(now.millis());
+        if wait == 0 {
+            *last = Some(now);
+            return None;
+        }
+        Some(Duration::from_millis(wait))
+    }
 }
 
-/// One turn of the poller of `agents`: waits for a poke, runs a pass over the queued jobs on the
-/// pool for blocking calls (the forced one when a submit poked, the heartbeat's otherwise) and
-/// keeps the taints of the hosts its host jobs were placed on: [`poked`], then [`run`], which
-/// the server's poller ([`crate::server`]) runs in a loop with its stop checked between them.
-#[cfg(any(test, feature = "in-process"))]
-pub(crate) async fn pass(agents: &Arc<Agents>) {
+/// One turn of the poller of `agents`: waits for a poke and answers it as [`run`] does.
+#[cfg(test)]
+pub(crate) async fn pass(agents: &Arc<Agents>) -> Option<Duration> {
     poked(agents).await;
-    run(agents).await;
+    run(agents).await
+}
+
+/// The server's placement poller over `agents`: one pass over the queued jobs after each poke
+/// ([`poked`], [`run`]), and a heartbeat's pass the gap put off once its wait is over, unless a
+/// poke comes first ([`run_put_off`]), until `stopped` fires (or its sender is dropped), which
+/// it heeds only between passes.
+pub(crate) async fn poll(agents: Arc<Agents>, mut stopped: oneshot::Receiver<()>) {
+    let mut put_off: Option<Duration> = None;
+    loop {
+        let due = async move {
+            match put_off {
+                Some(wait) => tokio::time::sleep(wait).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = &mut stopped => return,
+            () = poked(&agents) => put_off = run(&agents).await,
+            () = due => {
+                put_off = None;
+                run_put_off(&agents).await;
+            }
+        }
+    }
 }
 
 /// The poller's wait: until a poke comes, or at once when one is waiting.
-pub(crate) async fn poked(agents: &Arc<Agents>) {
+async fn poked(agents: &Arc<Agents>) {
     agents.poller.poked.notified().await;
 }
 
-/// The poller's pass, once poked: the forced one when a submit poked, the heartbeat's
-/// otherwise, on the pool for blocking calls, then the taints of the hosts its host jobs were
-/// placed on.
-pub(crate) async fn run(agents: &Arc<Agents>) {
+/// The poller's answer to a poke: the pass over the queued jobs, on the pool for blocking
+/// calls, then the taints of the hosts its host jobs were placed on; `None` then. When no poke
+/// it answers was a submit's and [`BEAT_PASS_GAP`] has not passed since the last pass a
+/// heartbeat brought began, no pass runs, and the answer is how long until it has: [`poll`]
+/// runs [`run_put_off`] then, unless a poke comes first.
+pub(crate) async fn run(agents: &Arc<Agents>) -> Option<Duration> {
     // Taken after the wake: a submit's poke that comes after this read brings a permit of its
-    // own, so its forced pass follows this one.
-    let forced = agents.poller.forced.swap(false, Ordering::SeqCst);
+    // own, so its pass follows this one.
+    let submitted = agents.poller.submitted.swap(false, Ordering::SeqCst);
+    if !submitted && let Some(wait) = agents.poller.beat_wait(agents.clock.now()) {
+        return Some(wait);
+    }
+    place(agents).await;
+    None
+}
+
+/// The pass a heartbeat's poke brought that [`run`] put off, once its wait is over: it runs
+/// whatever the clock reads, and begins the next gap.
+async fn run_put_off(agents: &Arc<Agents>) {
+    let now = agents.clock.now();
+    *agents
+        .poller
+        .beat_pass
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(now);
+    place(agents).await;
+}
+
+/// The pass over the queued jobs, on the pool for blocking calls, then the taints of the hosts
+/// its host jobs were placed on.
+async fn place(agents: &Arc<Agents>) {
     let placing = Arc::clone(agents);
-    let tainted = blocking(move || match forced {
-        true => placing.place_jobs(),
-        false => placing.place_jobs_after_beat(),
-    })
-    .await;
+    let tainted = blocking(move || placing.place_jobs_if_changed()).await;
     agents.keep_taints(tainted).await;
 }
 
-/// The poller's turn when a poke is waiting: takes it and runs [`pass`]'s pass over the queued
-/// jobs, and says whether it did; nothing when no poke is waiting. What the server in process
-/// runs in place of the poller's task.
+/// The poller's turn when a poke is waiting: takes it and runs the pass over the queued jobs,
+/// whichever poke it was, and says whether it did; nothing when no poke is waiting. What the
+/// server in process runs in place of the poller's task.
 #[cfg(any(test, feature = "in-process"))]
 pub(crate) async fn poked_pass(agents: &Arc<Agents>) -> bool {
     let poked = agents.poller.take_poke();
     if poked {
-        // The poke just taken is given back for `pass`, whose wait then ends at once; whether
-        // it asks for the forced pass is kept as it was.
-        agents.poller.poked.notify_one();
-        pass(agents).await;
+        agents.poller.submitted.store(false, Ordering::SeqCst);
+        place(agents).await;
     }
     poked
 }
