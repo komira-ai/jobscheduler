@@ -21,6 +21,7 @@ mod auth;
 mod backfill;
 mod beat_rows;
 mod binary;
+mod binary_log_level;
 mod brake_reset;
 mod catalog_cache;
 mod catalog_config;
