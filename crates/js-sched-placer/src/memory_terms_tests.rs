@@ -25,6 +25,7 @@ fn part(
         base: vec![base; MEMORY_SLOTS],
         curved,
         held,
+        floors: true,
     }
 }
 
@@ -109,4 +110,41 @@ fn terms_of_a_host_with_no_job_and_of_a_slot_past_a_short_row() {
             .contains("top=[short s age=1s charge=64MiB held=64MiB by=curve]"),
         "{read}"
     );
+}
+
+/// Asserts what set the charges of jobs on a host charged by the mean charge, which has no class
+/// floor: `car`, curve 1 GiB, holding 4 GiB and charged 2 GiB (its report carried ahead by half
+/// of its class's runs still running) is `by=held`; `own`, holding 3 GiB and charged it, is
+/// `by=held`; `mid`, charged its curve's 2 GiB, is `by=curve`. Catches a carried report named
+/// `floor` on a host where no floor is charged, which would send a reader after a class floor
+/// that does not exist.
+#[test]
+fn on_a_host_with_no_class_floor_a_charge_above_the_curve_is_the_job_s_report() {
+    let mean = |mut part: Part| {
+        part.floors = false;
+        part
+    };
+    let parts = [
+        mean(part(
+            ("car", Some("c"), Some(30)),
+            (GIB, 2 * GIB, true),
+            Some(4 * GIB),
+        )),
+        mean(part(
+            ("own", Some("c"), Some(20)),
+            (GIB, 3 * GIB, true),
+            Some(3 * GIB),
+        )),
+        mean(part(
+            ("mid", Some("d"), Some(10)),
+            (2 * GIB, 2 * GIB, true),
+            None,
+        )),
+    ];
+    let terms = MemoryTerms::at(5, &parts, (0, 0, 7 * GIB));
+    let top = terms.to_string();
+    let expected = "top=[own c age=20s charge=3072MiB held=3072MiB by=held; \
+                    car c age=30s charge=2048MiB held=4096MiB by=held; \
+                    mid d age=10s charge=2048MiB held=- by=curve]";
+    assert!(top.contains(expected), "{top}");
 }

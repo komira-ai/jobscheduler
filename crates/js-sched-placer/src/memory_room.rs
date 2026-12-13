@@ -80,17 +80,29 @@
 //! memory ([`js_sched::Scheduler::set_memory_judged`]): none of its memory tests of the job is made
 //! there, the flat memory guard included. So a host is judged so only when its agent reports a
 //! memory cap on its jobs together at or below the host's memory ([`js_caps::MEMORY_CAP_BYTES`],
-//! the js-agent package's `MemoryMax=` on `jobscheduler.slice`): where a wrong curve overfills the
-//! host, the kernel then ends a job inside the jobs' slice and the host stays up. A host that
-//! reports no such cap (an agent of an earlier release, or a host without the package's slice), a
-//! memory curve host with no fresh reading, a host the settings do not book for memory, and every
-//! host under `shadow` keep the flat test and the scheduler's flat memory guard. The cap is read
-//! from the host's last hello at each walk, so an agent that starts reporting one (or stops) is
-//! judged accordingly at the next walk. The stored booking stays the flat one in every mode.
+//! the js-agent package's `MemoryMax=` on `jobscheduler.slice`): the jobs together never take the
+//! memory outside the slice, which holds the storage daemons' cache. A host that reports no such
+//! cap (an agent of an earlier release, or a host without the package's slice), a memory curve
+//! host with no fresh reading, a host the settings do not book for memory, and every host under
+//! `shadow` keep the flat test and the scheduler's flat memory guard. The cap is read from the
+//! host's last hello at each walk, so an agent that starts reporting one (or stops) is judged
+//! accordingly at the next walk. The stored booking stays the flat one in every mode.
+//!
+//! A judged host whose last hello also reported swap ([`js_caps::SWAP_BYTES`], more than 0) and
+//! zswap on ([`js_caps::ZSWAP`]) is charged by the mean charge in place of the charge above
+//! (`docs/design/memory-host-charge.md`, section 6, step C, [`super::memory_mean`]): each job its
+//! class's recency-weighted mean row, with its report carried ahead only as far as its class's
+//! runs ran, and no 90th percentile, margin, flat cap, class floor, report at every slot or
+//! largest of the ages a slot covers. A queued job is tested there by its mean row from age 0
+//! ([`AgeZero`]). Where the jobs then hold more than they were charged, the slice reclaims
+//! their memory into zswap and swap and the jobs slow down; nothing of the scheduler's ends a job
+//! for it. A host that reports neither, or one of them, keeps the charge above, and a host that
+//! stops reporting them (its swap turned off, or an agent of the release before) is charged by it
+//! again from the next walk.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use js_caps::MEMORY_CAP_BYTES;
+use js_caps::{FLAG_SET, MEMORY_CAP_BYTES, SWAP_BYTES, ZSWAP};
 use js_jobs::JobId;
 use js_sched::{Refusal, RefusalKind};
 use js_sizing::{
@@ -214,6 +226,24 @@ pub(super) struct RemainingBook {
     /// walk's placements on it included: what a `memory-curve` refusal of it says filled the
     /// charge ([`MemoryTerms`]).
     parts: BTreeMap<HostId, (u64, Vec<Part>)>,
+    /// The hosts of `judged` charged by the mean charge ([`Engine::charged_by_mean`]).
+    mean: BTreeSet<HostId>,
+}
+
+/// What a queued job is charged at each slot from age 0 on the hosts whose memory the walk
+/// judges: by today's charge ([`Engine::age0_charge`]) and by the mean charge
+/// ([`Engine::mean_age0`]). Empty when the walk judges none of the hosts it was made for.
+#[derive(Debug, Default)]
+pub(super) struct AgeZero {
+    today: Vec<u64>,
+    mean: Vec<u64>,
+}
+
+impl AgeZero {
+    /// The row a host charged by the mean charge (`mean`), or by today's, tests the job by.
+    pub(super) fn on(&self, mean: bool) -> &[u64] {
+        if mean { &self.mean } else { &self.today }
+    }
 }
 
 impl RemainingBook {
@@ -239,6 +269,16 @@ impl RemainingBook {
         let others = (charge.leases, charge.residual, reading);
         MemoryTerms::at(slot, parts, others)
     }
+}
+
+/// Whether a host's capabilities say its swap can take what its jobs hold beyond their charge:
+/// swap of more than 0 bytes ([`SWAP_BYTES`]) and zswap on ([`ZSWAP`], [`FLAG_SET`]), both as
+/// its agent's last hello reported them.
+fn swap_backed(capabilities: &BTreeMap<String, String>) -> bool {
+    let swap = capabilities.get(SWAP_BYTES);
+    let swap = swap.and_then(|bytes| bytes.parse::<u64>().ok());
+    let zswap = capabilities.get(ZSWAP).is_some_and(|on| on == FLAG_SET);
+    swap.is_some_and(|bytes| bytes > 0) & zswap
 }
 
 /// What a live job adds to its host's charge: its charge at each slot ahead to `S`, and, once
@@ -331,6 +371,15 @@ impl Engine {
     fn books_memory_by_curve(&self, host: &HostId) -> bool {
         let named = self.curve.memory_hosts.books(host) & self.curve.hosts.books(host);
         (self.curves == Curves::On) & named & self.memory_capped(host)
+    }
+
+    /// Whether the walk charges `host` by the mean charge when it judges it: the walk judges its
+    /// memory slot by slot ([`Engine::books_memory_by_curve`]) and its last hello reported swap
+    /// and zswap on ([`swap_backed`]).
+    fn takes_mean(&self, host: &HostId) -> bool {
+        let shape = self.hosts.get(host);
+        let swapped = shape.is_some_and(|shape| swap_backed(shape.capabilities()));
+        self.books_memory_by_curve(host) & swapped
     }
 
     /// Whether `host`'s last hello reported a memory cap on its jobs together
@@ -476,6 +525,7 @@ impl Engine {
         self.remaining.curves.clear();
         self.begin_floors();
         self.remaining.judged.clear();
+        self.remaining.mean.clear();
         let live = &self.book.live;
         self.remaining
             .held_now
@@ -486,7 +536,12 @@ impl Engine {
             let limit = self.room.memory_capacity(host);
             let used = self.fresh_reading(host, now);
             if let Some((limit, used)) = limit.zip(used) {
-                let (charge, its) = self.charge_of(host, (limit, used), now);
+                let (charge, its) = if self.takes_mean(host) {
+                    self.remaining.mean.insert((*host).clone());
+                    self.mean_charge_of(host, (limit, used), now)
+                } else {
+                    self.charge_of(host, (limit, used), now)
+                };
                 charges.insert((*host).clone(), charge);
                 parts.insert((*host).clone(), (used, its));
             }
@@ -502,9 +557,10 @@ impl Engine {
     }
 
     /// The hosts of `free` whose memory `walker` fits: each host whose memory the walk judges
-    /// ([`Engine::begin_remaining_walk`]) where its charge at age 0 fits the host's charge at
-    /// every slot, and every other host of `free` (the room tested its memory). A judged host it
-    /// does not fit is refused as `memory-curve`, with the first slot over.
+    /// ([`Engine::begin_remaining_walk`]) where its charge at age 0 by the host's charge
+    /// ([`AgeZero::on`]) fits the host's charge at every slot, and every other host of `free`
+    /// (the room tested its memory). A judged host it does not fit is refused as `memory-curve`,
+    /// with the first slot over.
     pub(super) fn within_memory<'a>(
         &mut self,
         walker: &Walker,
@@ -515,17 +571,17 @@ impl Engine {
         if !free.iter().any(|host| judged(self, host)) {
             return free;
         }
-        let key = self.memory_key_of(&walker.job);
-        let booking = self.age0_charge(key.as_ref(), walker.charge.memory_bytes, now);
+        let bookings = self.age0_both(walker, now);
         let mut kept = Vec::with_capacity(free.len());
         for host in free {
+            let booking = bookings.on(self.charged_by_mean(host));
             let charge = self
                 .remaining
                 .charges
                 .get(host)
                 .filter(|_| judged(self, host));
             let over = charge.and_then(|charge| {
-                let over = charge.first_slot_over(&booking)?;
+                let over = charge.first_slot_over(booking)?;
                 let terms = self.remaining.terms(host, charge, over.0);
                 Some((charge.refusal_at(over), terms))
             });
@@ -538,6 +594,23 @@ impl Engine {
             }
         }
         kept
+    }
+
+    /// What `walker` is charged at each slot from age 0 at `now`, by today's charge and by the mean
+    /// charge ([`AgeZero`]).
+    pub(super) fn age0_both(&mut self, walker: &Walker, now: FarmTime) -> AgeZero {
+        let flat = walker.charge.memory_bytes;
+        let key = self.memory_key_of(&walker.job);
+        AgeZero {
+            today: self.age0_charge(key.as_ref(), flat, now),
+            mean: self.mean_age0(&walker.job, flat, now),
+        }
+    }
+
+    /// Whether the walk under way charges `host` by the mean charge: it has a charge and its last
+    /// hello reported swap and zswap on as the walk began ([`Engine::begin_remaining_walk`]).
+    pub(super) fn charged_by_mean(&self, host: &HostId) -> bool {
+        self.remaining.mean.contains(host)
     }
 
     /// Whether the walk under way judges `host`'s memory slot by slot: the settings book it for
@@ -605,6 +678,7 @@ impl Engine {
                 base,
                 curved: curve.is_some(),
                 held: now_held,
+                floors: true,
             });
             held.push(Held {
                 ahead,

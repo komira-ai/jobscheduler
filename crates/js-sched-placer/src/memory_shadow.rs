@@ -351,12 +351,12 @@ impl Engine {
             let table = tables.get(*host);
             table.is_some_and(|table| table.first_over(&booking).is_none())
         });
-        let charges = &self.remaining.charges;
-        let remaining_fits = refused.iter().any(|host| {
-            let charge = charges.get(*host);
-            charge.is_some_and(|charge| charge.fits(&age0))
-        });
         let mean = self.judge_mean(walker, (room, capable), &age0, now);
+        let remaining_fits = refused.iter().any(|host| {
+            let own = self.own_row(host, (&age0, &mean.row));
+            let charge = self.remaining.charges.get(*host);
+            charge.is_some_and(|charge| charge.fits(own))
+        });
         Judged {
             booking,
             refused_fits,
@@ -456,10 +456,12 @@ impl Engine {
         host: &HostId,
         (since, now): (Option<FarmTime>, FarmTime),
     ) {
+        let own = self.own_row(host, (&judged.age0, &judged.mean.row));
+        let own = own.to_vec();
         let over = match self.remaining.charges.get_mut(host) {
             Some(charge) => {
-                let over = !charge.fits(&judged.age0);
-                charge.add(&judged.age0);
+                let over = !charge.fits(&own);
+                charge.add(&own);
                 over
             }
             None => false,
@@ -496,10 +498,22 @@ impl Engine {
         }
     }
 
+    /// The row a job charged `age0` from age 0 by today's charge and `mean` by the mean charge
+    /// adds to `host`'s charge when the walk places it there: `mean` on a host the walk charges
+    /// by the mean charge ([`Engine::charged_by_mean`]), else `age0`.
+    fn own_row<'r>(&self, host: &HostId, (age0, mean): (&'r [u64], &'r [u64])) -> &'r [u64] {
+        if self.charged_by_mean(host) {
+            mean
+        } else {
+            age0
+        }
+    }
+
     /// Keeps `walker`, which the walk at `now` placed on `host` and whose charge from age 0
     /// `judged` holds, beside the host's jobs, for what a later `memory-curve` refusal of the
     /// host says filled its charge ([`super::memory_terms`]): its class's curve from age 0 (its
-    /// flat booking when it has none) before its class's live floor raised it.
+    /// flat booking when it has none) before its class's live floor raised it; on a host the walk
+    /// charges by the mean charge, its mean row from age 0, which no floor raises.
     fn placed_part(&mut self, walker: &Walker, judged: &Judged, host: &HostId, now: FarmTime) {
         let key = self.memory_key_of(&walker.job);
         let flat = walker.charge.memory_bytes;
@@ -509,6 +523,8 @@ impl Engine {
         let base = curve
             .as_ref()
             .map_or_else(|| vec![flat; MEMORY_SLOTS], |curve| curve.ahead(0));
+        let mean = self.charged_by_mean(host);
+        let base = if mean { judged.mean.row.clone() } else { base };
         self.held_placed(host, &walker.job, key.clone(), flat);
         let queued = self.memory.queued.get(&walker.job);
         let class = queued.filter(|_| key.is_some()).map(|q| q.class.clone());
@@ -516,10 +532,13 @@ impl Engine {
             job: walker.job.clone(),
             class,
             age_ms: None,
-            ahead: judged.age0.clone(),
+            ahead: self
+                .own_row(host, (&judged.age0, &judged.mean.row))
+                .to_vec(),
             base,
             curved: curve.is_some(),
             held: None,
+            floors: !mean,
         };
         self.remaining.placed(host, part);
     }
