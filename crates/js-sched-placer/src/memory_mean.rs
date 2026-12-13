@@ -1,7 +1,12 @@
-//! The mean memory charge in shadow (`docs/design/memory-host-charge.md`, section 6, step B):
-//! under `--placement-curves shadow` and `on`, beside today's memory test, what charging each
-//! host's memory as the recency-weighted mean of what its jobs' classes recently used, with no
-//! margin of any kind (section 1 of that page), would have placed. Nothing it computes reaches a
+//! The mean memory charge (`docs/design/memory-host-charge.md`, section 1): each host's memory
+//! charged as the recency-weighted mean of what its jobs' classes recently used, with no margin
+//! of any kind.
+//!
+//! It places on the hosts whose memory the walk judges slot by slot and whose agent reported swap
+//! and zswap on (section 6, step C, [`super::memory_room`]): there the walk's charge of the host
+//! is [`Engine::mean_charge_of`]'s, and a queued job is tested by [`Engine::mean_age0`]. On every
+//! other host it is the shadow of step B below: under `--placement-curves shadow` and `on`,
+//! beside today's memory test, what it would have placed; nothing that shadow computes reaches a
 //! placement, a refusal or an agent.
 //!
 //! At each walk, each open host the room holds to a memory capacity and whose last reading is at
@@ -48,6 +53,7 @@ use super::Engine;
 use super::curve_room::LiveJob;
 use super::jobs_walker::Walker;
 use super::memory_room::HostCharge;
+use super::memory_terms::Part;
 use crate::map;
 use crate::sizes::{MeanKeys, day_of};
 
@@ -88,7 +94,7 @@ pub(super) struct MeanPass {
 #[derive(Debug)]
 pub(super) struct MeanJudged {
     /// Its charge at each slot from age 0, which a placement adds to its host's `H`.
-    row: Vec<u64>,
+    pub(super) row: Vec<u64>,
     /// Whether it fits the charge of a host today's memory test refuses it.
     fits: bool,
 }
@@ -103,7 +109,7 @@ impl Engine {
             let limit = self.room.memory_capacity(host);
             let used = self.fresh_reading(host, now);
             if let Some((limit, used)) = limit.zip(used) {
-                let charge = self.mean_charge_of(host, (limit, used), now);
+                let (charge, _) = self.mean_charge_of(host, (limit, used), now);
                 charges.insert((*host).clone(), charge);
             }
         }
@@ -116,16 +122,21 @@ impl Engine {
     }
 
     /// The mean charge of `host`, which can book `limit` and whose fresh reading showed `used`,
-    /// as the walk at `now` finds it.
-    fn mean_charge_of(
+    /// as the walk at `now` finds it. With it, each of the host's jobs' part in `S`, for what a
+    /// refusal of the host says filled its charge ([`Part`]): its mean row before its report
+    /// raised it as the base, and no class floor.
+    pub(super) fn mean_charge_of(
         &mut self,
         host: &HostId,
         (limit, used): (u64, u64),
         now: FarmTime,
-    ) -> HostCharge {
+    ) -> (HostCharge, Vec<Part>) {
         let here = self.book.live.iter().filter(|(_, held)| held.host == *host);
-        let jobs: Vec<(LiveJob, Option<u64>)> = here
-            .map(|(job, held)| (held.clone(), self.held_now(job, host, now)))
+        let jobs: Vec<((JobId, LiveJob), Option<u64>)> = here
+            .map(|(job, held)| {
+                let now_held = self.held_now(job, host, now);
+                ((job.clone(), held.clone()), now_held)
+            })
             .collect();
         let read_ms = self.memory_reading(host).map(|(at, _)| at.as_millis());
         let mut charge = HostCharge {
@@ -135,13 +146,20 @@ impl Engine {
             limit,
         };
         let (mut flat, mut present) = (0u64, 0u64);
-        for (held, now_held) in jobs {
+        let mut parts = Vec::new();
+        for ((job, held), now_held) in jobs {
             let age = held
                 .started_ms
                 .map_or(0, |at| now.as_millis().saturating_sub(at));
-            let row = match &held.mean_keys {
-                Some(keys) => self.mean_row_of(keys, (age, now_held), held.memory_bytes, now),
-                None => vec![held.memory_bytes; MEMORY_SLOTS],
+            let flat_row = || (vec![held.memory_bytes; MEMORY_SLOTS], false);
+            let ((row, curved), base) = match &held.mean_keys {
+                Some(keys) => {
+                    let booked = held.memory_bytes;
+                    let row = self.mean_row_by(keys, (age, now_held), booked, now);
+                    let (base, _) = self.mean_row_by(keys, (age, None), booked, now);
+                    (row, base)
+                }
+                None => (flat_row(), flat_row().0),
             };
             // Only a job the reading saw is netted from it: one started since holds memory the
             // reading does not show yet.
@@ -153,6 +171,16 @@ impl Engine {
             }
             flat = flat.saturating_add(held.memory_bytes);
             charge.add(&row);
+            parts.push(Part {
+                job,
+                class: held.memory_class.clone(),
+                age_ms: held.started_ms.map(|_| age),
+                ahead: row,
+                base,
+                curved,
+                held: now_held,
+                floors: false,
+            });
         }
         charge.leases = self.sched.load_view(&map::worker(host)).map_or(0, |view| {
             let all = view
@@ -161,7 +189,7 @@ impl Engine {
             all.saturating_sub(flat)
         });
         charge.residual = used.saturating_sub(present.saturating_add(charge.leases));
-        charge
+        (charge, parts)
     }
 
     /// What a job whose flat figure `keys` read, `age_ms` old (0: queued, or placed and not
@@ -174,14 +202,36 @@ impl Engine {
         booked: u64,
         now: FarmTime,
     ) -> Vec<u64> {
+        self.mean_row_by(keys, (age_ms, now_held), booked, now).0
+    }
+
+    /// [`Engine::mean_row_of`], with whether the row is its class's mean row (else its report or
+    /// its flat figure at every slot).
+    fn mean_row_by(
+        &mut self,
+        keys: &MeanKeys,
+        (age_ms, now_held): (u64, Option<u64>),
+        booked: u64,
+        now: FarmTime,
+    ) -> (Vec<u64>, bool) {
         let flat = self.sizes.mean_memory_of(keys, day_of(now));
         let flat = flat.unwrap_or(booked);
         let curve = self.memory_charge(&keys.own, booked, now);
         match curve.map(|curve| curve.mean_charge(age_ms, now_held)) {
-            Some(Some(row)) => row,
+            Some(Some(row)) => (row, true),
             // It has outlived every kept run of its class.
-            Some(None) => vec![now_held.unwrap_or(flat); MEMORY_SLOTS],
-            None => vec![flat; MEMORY_SLOTS],
+            Some(None) => (vec![now_held.unwrap_or(flat); MEMORY_SLOTS], false),
+            None => (vec![flat; MEMORY_SLOTS], false),
+        }
+    }
+
+    /// What the queued `job` of the walk under way, booking `booked` flat, is charged at each slot
+    /// from age 0 at `now` by the mean charge: its mean row from age 0 when it left its memory at
+    /// 0 ([`Engine::mean_row_of`]), else `booked` at every slot.
+    pub(super) fn mean_age0(&mut self, job: &JobId, booked: u64, now: FarmTime) -> Vec<u64> {
+        match self.mean_keys_of(job) {
+            Some(keys) => self.mean_row_of(&keys, (0, None), booked, now),
+            None => vec![booked; MEMORY_SLOTS],
         }
     }
 
@@ -196,29 +246,30 @@ impl Engine {
         age0: &[u64],
         now: FarmTime,
     ) -> MeanJudged {
-        let booked = walker.charge.memory_bytes;
-        let keys = self.mean_keys_of(&walker.job);
-        let row = match keys {
-            Some(keys) => self.mean_row_of(&keys, (0, None), booked, now),
-            None => vec![booked; MEMORY_SLOTS],
-        };
+        let row = self.mean_age0(&walker.job, walker.charge.memory_bytes, now);
         let hosts = room.iter().filter(|host| capable.contains(host));
         let hosts = hosts.filter(|host| !self.port_held_on(host, &walker.host_ports));
         let mut refused = hosts
             .filter(|host| self.room.fits_without_memory(host, walker.booked))
-            .filter(|host| self.refused_today(host, walker.booked, age0));
+            .filter(|host| self.refused_today(host, walker.booked, (age0, &row)));
         let charges = &self.memory.mean.charges;
         let fits = refused.any(|host| charges.get(host).is_some_and(|charge| charge.fits(&row)));
         MeanJudged { row, fits }
     }
 
-    /// Whether today's memory test refuses a job that books `booked` and is charged `age0` from
-    /// age 0 on `host`: the flat booking ([`crate::room::Room::memory_refusal`]), or, on a host the
-    /// walk judges by the memory charge, that charge.
-    fn refused_today(&self, host: &HostId, booked: Booked, age0: &[u64]) -> bool {
+    /// Whether the memory test the walk makes refuses a job that books `booked` and is charged
+    /// `age0` from age 0 by today's charge and `row` by the mean charge on `host`: the flat
+    /// booking ([`crate::room::Room::memory_refusal`]), or, on a host the walk judges by the memory
+    /// charge, that charge, by `row` on a host it charges by the mean charge.
+    fn refused_today(&self, host: &HostId, booked: Booked, (age0, row): (&[u64], &[u64])) -> bool {
         let flat = self.room.memory_refusal(host, booked).is_some();
+        let own = if self.charged_by_mean(host) {
+            row
+        } else {
+            age0
+        };
         let charge = self.remaining.charges.get(host);
-        let fits = charge.is_some_and(|charge| charge.fits(age0));
+        let fits = charge.is_some_and(|charge| charge.fits(own));
         flat | (self.judges_memory(host) & !fits)
     }
 

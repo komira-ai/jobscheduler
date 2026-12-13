@@ -25,7 +25,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::super::jobs_walker::Walker;
-use super::super::memory_room::HostCharge;
+use super::super::memory_room::{AgeZero, HostCharge};
 use super::{Engine, HostTable, booking_of};
 
 /// `used / limit`, compared exactly; a limit of 0 is taken as 1.
@@ -111,26 +111,27 @@ impl HostCharge {
 }
 
 impl Engine {
-    /// What `walker` is charged of memory at each slot from age 0 at `now`, when the walk judges
-    /// the memory of some host of `hosts`; empty when it judges none of theirs.
+    /// What `walker` is charged of memory at each slot from age 0 at `now`, by today's charge and
+    /// by the mean charge ([`AgeZero`]), when the walk judges the memory of some host of `hosts`;
+    /// empty when it judges none of theirs.
     pub(in crate::engine) fn memory_booking(
         &mut self,
         walker: &Walker,
         hosts: &[&HostId],
         now: FarmTime,
-    ) -> Vec<u64> {
+    ) -> AgeZero {
         if !hosts.iter().any(|host| self.judges_memory(host)) {
-            return Vec::new();
+            return AgeZero::default();
         }
-        let key = self.memory_key_of(&walker.job);
-        self.age0_charge(key.as_ref(), walker.charge.memory_bytes, now)
+        self.age0_both(walker, now)
     }
 
     /// The first slot from now, in slots of 2 s, from which `memory`, what a job is charged at each
     /// slot of its age ([`Engine::memory_booking`]), fits `host`, on a host whose memory the walk
     /// judges ([`HostCharge`]); `None` when it fits from no slot of the first 128 s. 0 on any other
     /// host, whose memory the room judges.
-    pub(in crate::engine) fn memory_start(&self, host: &HostId, memory: &[u64]) -> Option<usize> {
+    pub(in crate::engine) fn memory_start(&self, host: &HostId, memory: &AgeZero) -> Option<usize> {
+        let memory = memory.on(self.charged_by_mean(host));
         let charge = self.remaining.charges.get(host);
         let charge = charge.filter(|_| self.judges_memory(host));
         charge.map_or(Some(0), |charge| charge.earliest(memory))
@@ -144,8 +145,9 @@ impl Engine {
         &self,
         walker: &Walker,
         host: &HostId,
-        memory: &[u64],
+        memory: &AgeZero,
     ) -> Fill {
+        let memory = memory.on(self.charged_by_mean(host));
         let flat = walker.request.resources.cpu_millis;
         let own = walker.curve.as_ref().map(|own| &own.curve);
         let table = self.book.tables.get(host);

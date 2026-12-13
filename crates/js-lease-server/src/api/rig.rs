@@ -41,18 +41,23 @@ pub(super) struct Rig {
 
 impl Rig {
     pub(super) async fn new(name: &str) -> Self {
-        Self::build(name, false, None).await
+        Self::build(name, false, None, None).await
+    }
+
+    /// A rig whose host `a` said hello reporting `swap` bytes of swap and zswap on.
+    pub(super) async fn with_swap(name: &str, swap: u64) -> Self {
+        Self::build(name, false, None, Some(swap)).await
     }
 
     /// A rig whose server serves the status routes (to private peers).
     pub(super) async fn serving_status(name: &str) -> Self {
-        Self::build(name, true, None).await
+        Self::build(name, true, None, None).await
     }
 
     /// A rig whose server serves the status routes (to private peers), with the counters of
     /// the host credentials of live logs that `logs` holds.
     pub(super) async fn serving_status_with_logs(name: &str, logs: Arc<LogGrants>) -> Self {
-        Self::build(name, true, Some(logs)).await
+        Self::build(name, true, Some(logs), None).await
     }
 
     /// A new empty directory for the rig of the test `name`, unique to this process.
@@ -60,7 +65,12 @@ impl Rig {
         TestDir::under(std::env::temp_dir(), &format!("rig_unit-{name}"))
     }
 
-    async fn build(name: &str, status: bool, logs: Option<Arc<LogGrants>>) -> Self {
+    async fn build(
+        name: &str,
+        status: bool,
+        logs: Option<Arc<LogGrants>>,
+        swap: Option<u64>,
+    ) -> Self {
         let dir = Self::dir(name);
         let clock = ManualClock::new(Timestamp::from_millis(T0));
         let shared_clock = SharedClock::new(clock.clone());
@@ -95,7 +105,8 @@ impl Rig {
             host_id: "a".into(),
             pool: "builders".into(),
             agent_version: "0.1.0".into(),
-            swap_bytes: None,
+            swap_bytes: swap,
+            zswap: swap.map(|_| true),
             agent_start_secs: None,
             instance: None,
             shape: WireShape {
@@ -157,6 +168,38 @@ async fn the_host_listing_shows_the_mark() {
         .unwrap();
     let body = rig.hosts().await;
     assert_eq!(body, GOLDEN, "{body}");
+}
+
+/// Asserts that the served host listing (`GET /v1/hosts`, through the router with the client
+/// token) gives a host the swap size and zswap its hello reported among its capabilities, and a
+/// host whose hello reported neither none of them. Catches swap facts the listing's response
+/// drops, and facts listed for a host that reported none.
+#[tokio::test]
+async fn the_served_host_listing_gives_the_swap_facts_the_hello_reported() {
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    let served = |rig: Rig| async move {
+        let request = axum::http::Request::get("/v1/hosts")
+            .header(header::AUTHORIZATION, format!("Bearer {}", "c".repeat(40)))
+            .body(Body::empty())
+            .unwrap();
+        let reply = router(rig.shared.clone(), true).oneshot(request).await;
+        let (status, body) = text(reply.unwrap()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let listing: serde_json::Value = serde_json::from_str(&body).unwrap();
+        listing["hosts"][0]["capabilities"].clone()
+    };
+    let swapped = served(Rig::with_swap("listing_swap", 64 << 30).await).await;
+    let expected = serde_json::json!({
+        "arch": "arm64",
+        "os": "macos",
+        "swap-bytes": "68719476736",
+        "zswap": "true",
+    });
+    assert_eq!(swapped, expected);
+    let plain = served(Rig::new("listing_no_swap").await).await;
+    assert_eq!(plain, serde_json::json!({ "arch": "arm64", "os": "macos" }));
 }
 
 pub(super) const GOLDEN: &str = r#"{"hosts":[{"id":"a","source":"registered","state":"live","lost":false,"phase":"serving","shape":{"cpu_millis":8000,"memory_bytes":17179869184,"gpus":0},"memory":{"configured_bytes":17179869184,"schedulable_percent":100,"bookable_bytes":17179869184},"capabilities":{"arch":"arm64","os":"macos"},"labels":{},"agent_version":"0.1.0","releasing":false,"mark":"draining"}]}"#;

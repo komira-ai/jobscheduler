@@ -23,11 +23,20 @@
 //! group run on host `b`, 364 to 390 s old, and report holding 16 GiB each: less than the 19 to
 //! 22 GiB that group held twelve minutes in, more than anything the class's runs taught it. Host
 //! `a` books 219,119 MiB and its reading shows 145,781 MiB in use.
+//!
+//! Host `a` reports no swap here, as the farm's nodes did then, so it keeps today's charge, and
+//! the tests up to the last assert today's figures. The last asserts the mean charge's figures
+//! for the same burst on an `a` whose agent reports a 64 GiB swap file and zswap on
+//! (`docs/design/memory-host-charge.md`, sections 5 and 6, step C): no class floor and no
+//! margin, so the burst is charged its class's mean row and swap, not the charge, carries what
+//! the jobs then grow past it.
 
 use std::collections::BTreeMap;
 
+use js_caps::{FLAG_SET, SWAP_BYTES, ZSWAP};
 use js_jobs::{Booked, JobRecord};
 use js_sizing::{MEMORY_SLOTS, TAIL_SLOT};
+use js_types::{Resources, Shape};
 
 use super::super::Engine;
 use super::tests::{
@@ -35,7 +44,7 @@ use super::tests::{
     world,
 };
 use super::{ClassHeld, HostCharge};
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
 use crate::sizes::{Curves, JobSizes};
 
@@ -119,7 +128,19 @@ struct Farm {
 
 impl Farm {
     fn new(reported: bool) -> Self {
+        Self::with_swap(reported, false)
+    }
+
+    /// [`Farm::new`], with `a`'s agent reporting a 64 GiB swap file and zswap on when `swap`.
+    fn with_swap(reported: bool, swap: bool) -> Self {
         let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a", "b"], BIG);
+        if swap {
+            let mut caps = capped_shape(88_000, BIG).capabilities().clone();
+            caps.insert(SWAP_BYTES.to_owned(), (64 * GIB).to_string());
+            caps.insert(ZSWAP.to_owned(), FLAG_SET.to_owned());
+            let resources = Resources::new(88_000, BIG, 0, None).unwrap();
+            engine.host_up(&host("a"), &Shape::new(resources, caps), at(0));
+        }
         teach(&mut engine, &tables);
         let model = queued_of(&tables, "model", "sdk_exec");
         let flat = flat();
@@ -355,4 +376,34 @@ fn a_class_s_live_floor_is_the_most_held_by_a_job_at_least_as_old() {
     assert_eq!(held.at_least_as_old(400_000), Some(7 * GIB));
     assert_eq!(held.at_least_as_old(400_001), None);
     assert_eq!(ClassHeld::of(Vec::new()).at_least_as_old(0), None);
+}
+
+/// Asserts the mean charge's figures for the burst, on an `a` whose agent reports a 64 GiB swap
+/// file and zswap on, beside the large jobs on `b` reporting 16 GiB: each new job is charged its
+/// class's mean row from age 0, the weighted mean by run with the runs that had ended counting 0
+/// and no margin: 512 MiB at slot 0; (48 x 4,864) / 64 = 3,648 MiB at slot 32 (64 s, past the
+/// short runs' end); (44 x 9,504 + 4 x 10,560) / 64 = 7,194 MiB at its tail slot. No class floor
+/// raises it to the 16 GiB its class-mates hold. So the walk places all ten (145,781 MiB and ten
+/// times 7,194 is 217,721 MiB, within 219,119 MiB), refuses none, and leaves `a` charged that
+/// much at its tail slot. Today's charge, which `a` keeps when it reports no swap, places four
+/// ([`a_burst_beside_jobs_that_outgrew_their_class_is_held_to_what_they_hold`]). The change is
+/// the owner's decision the design states: such a burst is placed by its class's mean and the
+/// node's swap, not a margin, carries what it grows past it. Catches the class floor or the
+/// margin kept on a host that takes the mean charge, and a placement counted by today's row.
+#[test]
+fn on_a_host_with_swap_the_burst_is_charged_its_class_s_mean_row() {
+    let mut farm = Farm::with_swap(true, true);
+    hear(&mut farm.engine, "a", (1, USED), NOW_MS - 1_000);
+    let (placed, refused) = farm.walk(&farm.queue(0, BURST), &[]);
+    let all: Vec<String> = (0..BURST)
+        .map(|n| format!("{}@a", job_id("new", n)))
+        .collect();
+    assert_eq!(placed, all);
+    assert_eq!(refused, None);
+    let held = charge(&farm.engine, "a").unwrap();
+    let ten = |mib: u64| USED + 10 * mib * MIB;
+    assert_eq!(held.held_at(0), ten(512));
+    assert_eq!(held.held_at(32), ten(3_648));
+    assert_eq!(held.held_at(TAIL_SLOT), ten(7_194));
+    assert!(ten(7_194) <= ROOM);
 }

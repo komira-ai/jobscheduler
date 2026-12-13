@@ -75,6 +75,52 @@ fn the_swap_size_is_swaptotal_and_the_hello_carries_it() {
     assert_eq!(found.swap_bytes, None);
 }
 
+/// Asserts whether zswap is on: `Y` of `/sys/module/zswap/parameters/enabled` is on and `N` is
+/// off (the text trimmed, either case), a missing file, an empty file and any other text leave it
+/// absent, and a Mac's agent reports none even when the file reads; never a warning; and that the
+/// hello carries it as `zswap`, with no key when there is none. It catches `N` read as on, an
+/// unreadable file read as off (which would say zswap is off when the host did not tell), a Mac
+/// reading a Linux file, and a figure lost between the facts and the hello.
+#[test]
+fn zswap_is_the_enabled_parameter_and_the_hello_carries_it() {
+    let path = "/sys/module/zswap/parameters/enabled";
+    let mut host = linux_host();
+    let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
+    assert_eq!(found.zswap, None);
+    let replies = vec![crate::support::welcome(1)];
+    let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &host, replies, 1);
+    assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+    assert!(sent.borrow()[0].1.get("zswap").is_none());
+
+    for (text, expected) in [
+        ("Y\n", Some(true)),
+        ("y", Some(true)),
+        ("N\n", Some(false)),
+        ("n", Some(false)),
+        ("", None),
+        ("maybe\n", None),
+        ("YN", None),
+    ] {
+        host.files = host.files.with(path, text);
+        let found = detect(&host.platform, &host.commands, &host.files, host.metal).unwrap();
+        assert_eq!(found.zswap, expected, "{text:?}");
+        assert!(found.warnings.is_empty(), "{:?}", found.warnings);
+    }
+
+    for (text, wire) in [("Y\n", true), ("N\n", false)] {
+        host.files = host.files.with(path, text);
+        let replies = vec![crate::support::welcome(1)];
+        let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &host, replies, 1);
+        assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+        assert_eq!(sent.borrow()[0].1["zswap"], serde_json::json!(wire));
+    }
+
+    let mut mac = mac_host();
+    mac.files = mac.files.with(path, "Y\n");
+    let found = detect(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
+    assert_eq!(found.zswap, None);
+}
+
 /// Asserts that the agent reports the alias table's family (`nvidia-a100`), the class it
 /// read as the variant spelling, the count, and the least memory of any device as the
 /// memory per device: two identical A100-SXM4-80GB lines of 81920 and 81000 MiB report

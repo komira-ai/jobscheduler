@@ -12,6 +12,8 @@
 //! | [`EXEC`] | an [`ExecMode`] name | the agent runs jobs, in that mode |
 //! | [`DISK_GIB`] | whole GiB | the agent has a work volume (`--scratch-root`) and could read its free space |
 //! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (`jobscheduler.slice`, which the js-agent package caps at 85% of the host) has a `memory.max` other than `max`: the lowest such value |
+//! | [`SWAP_BYTES`] | whole bytes | the agent runs on Linux and read `SwapTotal` of `/proc/meminfo` |
+//! | [`ZSWAP`] | [`FLAG_SET`] | the agent runs on Linux and zswap's `enabled` parameter (`/sys/module/zswap/parameters/enabled`) reads `Y` |
 //! | [`RUN_FILES`] | [`FLAG_SET`] | the agent runs containers and writes a start's run files |
 //! | [`SCRATCH_QUOTA`] | [`SCRATCH_QUOTA_PROJECT`] | the agent enforces a quota on each run's scratch disk |
 //! | [`SCRATCH_DEFAULT_GIB`] | whole GiB | the quota it enforces on a run that names none |
@@ -105,6 +107,17 @@ pub const DISK_GIB: &str = js_types::DISK_GIB_KEY;
 /// below its memory; every other host keeps the flat memory test
 /// (`docs/design/memory-over-time.md`, section 1). A request cannot name it.
 pub const MEMORY_CAP_BYTES: &str = "memory-cap-bytes";
+
+/// The capability key of the host's swap size, in whole bytes: `SwapTotal` of `/proc/meminfo`
+/// as the agent read it when it started, 0 for a host with no swap. Derived from the hello's
+/// `swap_bytes` when the server builds the host's shape; an agent cannot claim it any other way
+/// and a request cannot name it.
+pub const SWAP_BYTES: &str = js_types::SWAP_BYTES_KEY;
+
+/// The capability key of zswap being on: [`FLAG_SET`] when the agent's hello stated zswap on,
+/// absent otherwise. Derived from the hello's `zswap` when the server builds the host's shape; an
+/// agent cannot claim it any other way and a request cannot name it.
+pub const ZSWAP: &str = js_types::ZSWAP_KEY;
 
 /// The capability key of an agent that writes a start's run files (`JobSpec::files`) and
 /// mounts them at `/run/js-files`. An agent without it ignores the field, so the server
@@ -214,6 +227,8 @@ pub const DETECTED_KEYS: &[&str] = &[
     EXEC,
     DISK_GIB,
     MEMORY_CAP_BYTES,
+    SWAP_BYTES,
+    ZSWAP,
     RUN_FILES,
     SCRATCH_QUOTA,
     SCRATCH_DEFAULT_GIB,

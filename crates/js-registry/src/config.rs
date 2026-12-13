@@ -6,7 +6,7 @@ use js_agent_wire::{
 };
 use js_caps::{
     LOCAL_MOUNTS, MEMORY_CAP_BYTES, SCRATCH_DEFAULT_GIB, SCRATCH_QUOTA, SCRATCH_QUOTA_PROJECT,
-    UNIX_SOCKETS, VM_MOUNTS,
+    SWAP_BYTES, UNIX_SOCKETS, VM_MOUNTS, ZSWAP,
 };
 use js_provider::HostBook;
 use js_types::{
@@ -476,12 +476,15 @@ impl PoolConfig {
 
 /// The capabilities a registered host is placed by as its claim reports them in every pool, the
 /// pool's own value of each dropped ([`placement_shape`]): its memory cap
-/// ([`MEMORY_CAP_BYTES`]), and the Unix sockets ([`UNIX_SOCKETS`]) and mounts ([`LOCAL_MOUNTS`])
+/// ([`MEMORY_CAP_BYTES`]), its swap size ([`SWAP_BYTES`]) and whether zswap is on ([`ZSWAP`]), as
+/// its hello stated them, and the Unix sockets ([`UNIX_SOCKETS`]) and mounts ([`LOCAL_MOUNTS`])
 /// its agent gives a native job, which only the agent knows it can give, and the VM slots
 /// (`vm.slots`) and guest image (`vm.image`) its agent reports, and whether it makes a VM job's
 /// mounts ([`VM_MOUNTS`]), which only the agent knows it can run.
 const REPORTED_KEYS: &[&str] = &[
     MEMORY_CAP_BYTES,
+    SWAP_BYTES,
+    ZSWAP,
     UNIX_SOCKETS,
     LOCAL_MOUNTS,
     VM_MOUNTS,
@@ -495,7 +498,8 @@ const REPORTED_KEYS: &[&str] = &[
 /// claim, so its real family, variant facts and measured memory are matched, and so is its
 /// memory cap ([`MEMORY_CAP_BYTES`], the cap the kernel holds its jobs to together):
 /// the claim's when it reports one, none when it does not, in every pool, so the placer judges
-/// a host's memory by curve only where its agent says the kernel bounds its jobs. The same holds
+/// a host's memory by curve only where its agent says the kernel bounds its jobs. Its swap size
+/// ([`SWAP_BYTES`]) and zswap ([`ZSWAP`]) are the claim's the same way. The same holds
 /// for what a native job may ask of the host beyond its network level ([`REPORTED_KEYS`]: Unix
 /// sockets and mounts below its run directory): the claim's, whatever the pool's shape names,
 /// so a joined pool's Mac takes a job that asks for them when its agent reported it can give
@@ -587,6 +591,39 @@ mod tests {
             let capped = shape(&[(cap, "2")]);
             let placed = placement_shape(&pool, Some(&capped), by_hello);
             assert_eq!(placed, shape(&[("os", "linux"), (cap, "2")]), "{by_hello}");
+            let plain = shape(&[]);
+            let placed = placement_shape(&pool, Some(&plain), by_hello);
+            assert_eq!(placed, shape(&[("os", "linux")]), "{by_hello}");
+            let placed = placement_shape(&pool, None, by_hello);
+            assert_eq!(placed, shape(&[("os", "linux")]), "{by_hello}");
+        }
+    }
+
+    /// Asserts that a host is placed by the swap size and zswap its own claim reports, in a pool
+    /// that does not place by hello and in one that does: the claim's values replace the pool's,
+    /// a claim that reports none drops the pool's, and the pool's other capabilities stay. It
+    /// catches a pool that could vouch for swap facts no agent reported, which a placer reading
+    /// them would take for the host's own.
+    #[test]
+    fn a_host_is_placed_by_the_swap_facts_its_claim_reports_and_never_the_pools() {
+        let resources = Resources::new(4000, 8 << 30, 0, None).unwrap();
+        let shape = |caps: &[(&str, &str)]| {
+            let caps = caps.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+            Shape::new(resources.clone(), caps.collect())
+        };
+        let pool = shape(&[("os", "linux"), (SWAP_BYTES, "1"), (ZSWAP, "true")]);
+        for by_hello in [false, true] {
+            let swapping = shape(&[(SWAP_BYTES, "2"), (ZSWAP, "true")]);
+            let placed = placement_shape(&pool, Some(&swapping), by_hello);
+            let expected = shape(&[("os", "linux"), (SWAP_BYTES, "2"), (ZSWAP, "true")]);
+            assert_eq!(placed, expected, "{by_hello}");
+            let no_zswap = shape(&[(SWAP_BYTES, "0")]);
+            let placed = placement_shape(&pool, Some(&no_zswap), by_hello);
+            assert_eq!(
+                placed,
+                shape(&[("os", "linux"), (SWAP_BYTES, "0")]),
+                "{by_hello}"
+            );
             let plain = shape(&[]);
             let placed = placement_shape(&pool, Some(&plain), by_hello);
             assert_eq!(placed, shape(&[("os", "linux")]), "{by_hello}");

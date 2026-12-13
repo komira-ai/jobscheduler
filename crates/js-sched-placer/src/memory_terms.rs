@@ -7,6 +7,8 @@
 //! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its curve
 //! (or its flat booking) gave before the class's live floor and its own report raised it, and
 //! what it reports holding. A job the walk places on the host is kept the same way from age 0.
+//! On a host charged by the mean charge ([`super::memory_mean`]) no class floor raises a charge:
+//! there a charge above its curve's is its own report, carried ahead.
 //! At a refusal [`MemoryTerms::at`] reads them at the slot over the limit: `jobs + leases +
 //! residual` is exactly the refusal's `counted`. Measurement only: nothing booked, admitted or
 //! refused changes.
@@ -44,6 +46,9 @@ pub(super) struct Part {
     pub(super) curved: bool,
     /// What it holds now, by a fresh report of its agent.
     pub(super) held: Option<u64>,
+    /// Whether its class's live floor may raise it: today's charge. The mean charge has no
+    /// floor, so there a charge above `base` is its report carried ahead.
+    pub(super) floors: bool,
 }
 
 impl Part {
@@ -53,17 +58,15 @@ impl Part {
     }
 
     /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its curve (or
-    /// flat booking) gave, `held` when its own report raised it, else `floor` (its class's live
-    /// floor).
+    /// flat booking) gave, `held` when its own report raised it (on a host with no class floor,
+    /// any charge above its curve's), else `floor` (its class's live floor).
     fn by(&self, slot: usize) -> By {
         let charge = self.at(slot);
         if charge == row_at(&self.base, slot) {
             return if self.curved { By::Curve } else { By::Flat };
         }
-        if self.held == Some(charge) {
-            return By::Held;
-        }
-        By::Floor
+        let floored = self.floors && self.held != Some(charge);
+        if floored { By::Floor } else { By::Held }
     }
 }
 

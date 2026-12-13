@@ -431,6 +431,55 @@ fn a_host_is_placed_by_the_memory_cap_its_latest_hello_reports_in_every_pool() {
     }
 }
 
+/// Catches: a host placed by swap facts its agent no longer reports, or not by ones it reports
+/// since an update, while the server runs on. A host says hello reporting neither swap size nor
+/// zswap and the placer is told neither; it says hello again with 64 GiB of swap and zswap on and
+/// the placer is told `swap-bytes` and `zswap`, as the listing places it; with swap and zswap off
+/// it is told the size and no `zswap`; and again with neither field, and the placer is told none.
+#[test]
+fn a_host_is_placed_by_the_swap_facts_its_latest_hello_reports_in_every_pool() {
+    let name = ProviderId::new("builders").unwrap();
+    let told = Arc::new(Shapes::default());
+    let (registry, clock) = told_by(PoolConfig::new(name, class(), floor(), 4), &told);
+    let grace = std::time::Duration::from_millis(js_agent_wire::DEFAULT_GRACE_MS + 1);
+    let with = |swap: u64, zswap: bool| {
+        let mut said = hello("a");
+        said.swap_bytes = Some(swap);
+        said.zswap = Some(zswap);
+        said
+    };
+    let cases = [
+        (hello("a"), "up a 8000 ".to_owned(), None, None),
+        (
+            with(64 << 30, true),
+            "up a 8000 swap-bytes=68719476736,zswap=true".to_owned(),
+            Some("68719476736"),
+            Some("true"),
+        ),
+        (
+            with(64 << 30, false),
+            "up a 8000 swap-bytes=68719476736".to_owned(),
+            Some("68719476736"),
+            None,
+        ),
+        (hello("a"), "up a 8000 ".to_owned(), None, None),
+    ];
+    for (said, line, swap, zswap) in cases {
+        clock.advance(grace);
+        say(&registry, &said);
+        assert_eq!(told.said(), [line]);
+        let placed = registry.hosts().remove(0).placement_shape();
+        assert_eq!(
+            placed.capabilities().get("swap-bytes").map(String::as_str),
+            swap
+        );
+        assert_eq!(
+            placed.capabilities().get("zswap").map(String::as_str),
+            zswap
+        );
+    }
+}
+
 /// The farm's Mac pool: macOS hosts on [`ARCH`] that run jobs under `sandbox-exec`, joined
 /// (each host placed on the pool's shape, not on its hello), its shape naming neither key.
 fn mac_pool() -> Fixture {

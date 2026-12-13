@@ -31,6 +31,13 @@ pub const OS_VERSION_KEY: &str = "os_version";
 /// The capability key a request names its least free disk by, in whole GiB. A host
 /// reports the free space of its work volume under it.
 pub const DISK_GIB_KEY: &str = "disk-gib";
+/// The capability key a host reports its swap size under, in whole bytes, as its agent's hello
+/// stated it (`Hello::swap_bytes` of `js-agent-wire`). A request cannot name it.
+pub const SWAP_BYTES_KEY: &str = "swap-bytes";
+/// The capability key a host reports zswap under: present with the value `true` when its agent's
+/// hello stated zswap on (`Hello::zswap` of `js-agent-wire` is `Some(true)`), absent otherwise.
+/// A request cannot name it.
+pub const ZSWAP_KEY: &str = "zswap";
 /// The capability key a request names the mode its host runs jobs in by. A host reports
 /// the mode it runs in under it.
 pub const EXEC_KEY: &str = "exec";

@@ -284,6 +284,18 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 
 ## 2. What a job is charged
 
+### On a host with swap and zswap: the mean charge
+A judged host whose agent's hello reports swap (`swap-bytes`, more than 0) and zswap on (`zswap`) is charged by
+the mean charge of [memory-host-charge.md](memory-host-charge.md), section 1, in place of the charge this section
+describes (that page's step C; `crates/js-sched-placer/src/memory_room.rs`, `memory_mean.rs`):
+- each job is charged its class's recency-weighted mean row by run, with no margin, no 90th percentile, no cap at
+  flat and no class floor; a slot that covers several ages takes their mean;
+- its own report is carried ahead only by the share of its class's runs still running;
+- a queued job is tested by its mean row from age 0.
+
+The rest of this section is the charge of every other judged host: one that reports neither fact, or one of them.
+A host that stops reporting them is charged by it again from the next walk.
+
 ### The charge at each slot ahead
 The remaining maximum below is the largest of a job's charge row, and the figure the shadow's own
 counts and section 6's tables still name. The charge itself is the row of section 2's last part,
@@ -518,7 +530,8 @@ From the first defence to the last.
      job from the slot where it reaches 128 s, and one already in its tail at every slot. A job older than every
      reporting job of its class is not raised by them: they say nothing of a run that reached its age. Neither this
      nor the floor of a running job sees a burst of a class placed before any of its jobs has grown. `R` and `L` are held at every slot: what the host holds beyond its jobs now
-     is assumed to stay.
+     is assumed to stay. A host charged by the mean charge (section 2) has no class floor: there a job's report is
+     carried ahead by the share of its class's runs still running, and swap carries what a burst grows past it.
    - Swap is added because swapped pages have left the non-file figure.
    - A placed job that has not started yet is charged its age-0 row, so it counts before it uses anything.
    - A miss stops new jobs within one heartbeat.
@@ -542,8 +555,13 @@ From the first defence to the last.
    - **A job that names more than 90% of a host's memory can no longer be placed (INFERRED from the fit test against
      the cut capacity).** It waits with no host. Before the
      change the lead reads the largest named memory in `js usage`. Today's largest common booking is 16 GiB.
-4. **Swap with zswap in front: the cushion.**
-   - **Recommend 32 GiB of swap per named host,** encrypted with a key made at each boot, with zswap (zstd) in front.
+4. **Swap with zswap in front: the cushion, and on a host charged by the mean charge the only margin.**
+   - **The farm's Linux nodes run a 64 GiB swap file with zswap (lz4) in front.** The agent reports both in its
+     hello (`swap-bytes`, `zswap`), and a judged host that reports both is charged by the mean charge (section 2):
+     where its jobs then hold more than they were charged, the jobs' slice reclaims their memory into zswap and then
+     swap, and the jobs slow down. Nothing of ours ends a job for it.
+   - The earlier recommendation was 32 GiB of swap per named host, encrypted with a key made at each boot, with
+     zswap (zstd) in front.
    - zswap keeps the first pages compressed in memory, so a small miss costs CPU, not disk.
    - Encryption is needed because run files on a tmpfs can be swapped (`crates/js-agent/src/cli.rs:221-224`).
    - Swap counts in `H` and is never room. A host that swaps takes nothing new.
@@ -551,9 +569,11 @@ From the first defence to the last.
      projected" lines. If that is above 16 GiB, the cushion grows to match. If it is above 32 GiB, the step stops.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
-5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today.
-   The job is retried on another host and its class is taught (build step 1). One such end on a named host means the
-   lead turns memory curves off (section 6).
+5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today;
+   on a host with swap, only once the slice's memory and the swap are both full. The job is retried on another host
+   and its class is taught (build step 1). One such end on a named host means the lead turns memory curves off
+   (section 6), and on a host charged by the mean charge it stops the switch of the next node
+   ([memory-host-charge.md](memory-host-charge.md), step C).
    - The js-agent package gives `jobscheduler.slice` `MemoryMax=85%` (`packaging/js-agent/deb/jobscheduler-slice.conf`),
      the one host-level backstop B14 allows. It is a cap on all the jobs together, above the 90% of it that is booked,
      and it leaves the daemons beside the jobs what they use at their peak (93% left 17.6 GiB of 251.7, less than
@@ -574,8 +594,9 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
   (`flat_memory_refusal`, `crates/js-sched/src/admission/horizon.rs:161-172`). It is on by default.
 - It is skipped only on a host whose agent reports a memory cap at or below the host's memory
   (`memory-cap-bytes`, "Only a capped host is judged by curve" above). Without the cap, runs that hold more than
-  their curve charges have nothing to end one of them: the host runs out of memory as a whole. With it, the kernel
-  ends a job inside the slice and the host stays up.
+  their curve charges have nothing to bound them: the host runs out of memory as a whole. With it, the jobs together
+  stay within the slice and the host stays up: what they hold beyond their charge goes to zswap and swap where the
+  host has them, and the kernel ends a job inside the slice only when its memory and the swap are both full.
 - It exists to bound a memory misfit shared by many keys, which the curves cannot see (`horizon.rs:34-41`), such as
   a toolchain change that raises every class at once.
 - It must be skipped on a named host. Left on, it holds the flat sum to the host's memory, and curves give nothing

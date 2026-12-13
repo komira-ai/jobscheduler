@@ -133,6 +133,8 @@ fn a_request_names_only_some_detected_keys() {
         "exec",
         "disk-gib",
         "memory-cap-bytes",
+        "swap-bytes",
+        "zswap",
         "run-files",
         "scratch-quota",
         "scratch-default-gib",
