@@ -1,17 +1,56 @@
 //! The list of the jobs that have not ended ([`JobStore::list_live_jobs`]), read through the
 //! active space and the space of rows this build cannot read, so its cost grows with the live
-//! jobs, not with the ended ones the table keeps until their retention ends.
+//! jobs, not with the ended ones the table keeps until their retention ends. A [`LiveFilter`]
+//! passes over the rows whose labels or client it rules out before they are decoded, so a
+//! listing of one client's or one label's jobs decodes only those.
 
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
 use js_state::{ResumeToken, Store};
 
 use super::index::Span;
 use super::{JobPage, JobStore, MAX_PAGE, same_key};
+use crate::codec::peek::peek_job;
 use crate::codec::{DecodeError, decode_job};
 use crate::error::JobStoreError;
-use crate::ids::IdSource;
+use crate::ids::{ClientName, IdSource};
 use crate::keys;
+
+/// What [`JobStore::list_live_jobs`] keeps, judged from a job row's labels and client before the
+/// row is decoded: a job that carries every label of `labels` with the same value and, when
+/// `client` names one, was submitted by that client. The default keeps every job.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LiveFilter {
+    /// The labels every kept job carries, each with the same value.
+    pub labels: BTreeMap<String, String>,
+    /// The client every kept job was submitted by; `None` keeps the jobs of every client and
+    /// those recorded with none.
+    pub client: Option<ClientName>,
+}
+
+impl LiveFilter {
+    /// Whether the job row `row` is one this filter rules out by its labels or its client,
+    /// read without decoding it ([`peek_job`]). A row whose fields cannot be read so is not ruled
+    /// out: it is decoded, and decoding answers it.
+    fn rules_out(&self, row: &[u8]) -> bool {
+        if self.labels.is_empty() && self.client.is_none() {
+            return false;
+        }
+        let Some(peek) = peek_job(row) else {
+            return false;
+        };
+        let labelled = self
+            .labels
+            .iter()
+            .all(|(key, value)| peek.label(key) == Some(value.as_bytes()));
+        let by = self
+            .client
+            .as_ref()
+            .is_none_or(|client| peek.client() == Some(client.as_str().as_bytes()));
+        !(labelled && by)
+    }
+}
 
 /// Where a read of an index space begins for a list that resumes after the job table's key
 /// `after`: the entries of the jobs whose rows sort after it. The entries of a space sort as
@@ -47,18 +86,25 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// of either resumes the other. It reads a page of `limit` entries of the active space and
     /// of the space of job rows this build cannot read, from where `after` falls in them, and
     /// the rows of the first `limit` of those entries in id order, in batched reads by key. Each
-    /// row is judged, not its entry: a row gone since is passed over, one that has ended since
-    /// is left out, and one a later build wrote is left out, logged and named in
+    /// row is judged, not its entry: a row gone since is passed over, one that `filter` rules
+    /// out by its labels or client ([`LiveFilter`]) is left out without being decoded, one that
+    /// has ended since is left out, and one a later build wrote is left out, logged and named in
     /// [`JobPage::skipped`], as [`JobStore::list_jobs`] does. So a page can hold fewer jobs
     /// than the limit, or none, and still have a next page; it resumes after the last entry it
-    /// took. The ended rows of the table are never read.
+    /// took, whatever the filter left out. The ended rows of the table are never read.
+    ///
+    /// A row the filter rules out is not decoded, so a row of another label or client that would
+    /// not parse, or that a later build wrote in a format this build reads, is neither an error
+    /// nor named in [`JobPage::skipped`]: only the rows the filter keeps are judged so.
     ///
     /// # Errors
-    /// [`JobStoreError::Corrupt`] when a row does not parse; [`JobStoreError::Store`].
+    /// [`JobStoreError::Corrupt`] when a row the filter does not rule out does not parse;
+    /// [`JobStoreError::Store`].
     pub fn list_live_jobs(
         &self,
         after: Option<&ResumeToken>,
         limit: NonZeroUsize,
+        filter: &LiveFilter,
     ) -> Result<JobPage, JobStoreError> {
         let limit = limit.min(MAX_PAGE);
         let from = Place::of(after);
@@ -82,6 +128,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let mut jobs = Vec::new();
         let mut skipped = Vec::new();
         for (key, row) in self.rows_at(&rows)? {
+            if filter.rules_out(&row.value) {
+                continue;
+            }
             match decode_job(&row.value).and_then(|job| same_key(&key, keys::job(&job.id), job)) {
                 Ok(job) => jobs.extend((!job.state.is_ended()).then_some(job)),
                 Err(DecodeError::Newer) => {
@@ -98,6 +147,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "live_tests.rs"]
+mod live_tests;
 
 #[cfg(test)]
 mod tests {

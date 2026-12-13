@@ -11,7 +11,7 @@ use super::{Rig, cancelled, exited, job_id, rig};
 use crate::codec::{DecodeError, FORMAT, LATER_FORMAT, encode_job};
 use crate::error::JobStoreError;
 use crate::interfere::Read;
-use crate::{JobPage, JobState, keys};
+use crate::{JobPage, JobState, LiveFilter, keys};
 
 fn limit(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("a limit above zero")
@@ -24,7 +24,7 @@ fn walk<S: Store>(rig: &Rig<S>, after: Option<ResumeToken>, limit: NonZeroUsize)
     loop {
         let page = rig
             .jobs
-            .list_live_jobs(token.as_ref(), limit)
+            .list_live_jobs(token.as_ref(), limit, &LiveFilter::default())
             .expect("a page of live jobs");
         token = page.resume.clone();
         pages.push(page);
@@ -107,7 +107,10 @@ fn mixed<S: Store>(rig: &Rig<S>) {
 pub fn list_live_jobs_pages_as_the_table_filtered_to_live_jobs<B: Backend>(backend: &B) {
     let name = "list_live_jobs_pages_as_the_table_filtered_to_live_jobs";
     let rig = rig(backend);
-    let empty = rig.jobs.list_live_jobs(None, limit(5)).expect("a page");
+    let empty = rig
+        .jobs
+        .list_live_jobs(None, limit(5), &LiveFilter::default())
+        .expect("a page");
     assert_eq!(
         (empty.jobs.len(), empty.skipped.len(), empty.resume),
         (0, 0, None),
@@ -136,13 +139,19 @@ pub fn list_live_jobs_pages_as_the_table_filtered_to_live_jobs<B: Backend>(backe
             .map(|page| page.jobs.len() + page.skipped.len());
         assert!(largest.max() <= Some(size), "{name}: page size {size}");
     }
-    let one = rig.jobs.list_live_jobs(None, limit(7)).expect("a page");
+    let one = rig
+        .jobs
+        .list_live_jobs(None, limit(7), &LiveFilter::default())
+        .expect("a page");
     assert_eq!(
         (one.jobs.len(), one.resume),
         (5, None),
         "{name}: a page of every live entry is not the last"
     );
-    let short = rig.jobs.list_live_jobs(None, limit(6)).expect("a page");
+    let short = rig
+        .jobs
+        .list_live_jobs(None, limit(6), &LiveFilter::default())
+        .expect("a page");
     assert_eq!(
         short.resume.as_ref().map(ResumeToken::key),
         Some("job/i-queued"),
@@ -185,7 +194,10 @@ pub fn list_live_jobs_reads_no_ended_row<B: Backend>(backend: &B) {
     rig.placed("l-2");
     rig.running("l-3");
     let _ = rig.store.take_reads();
-    let page = rig.jobs.list_live_jobs(None, limit(100)).expect("a page");
+    let page = rig
+        .jobs
+        .list_live_jobs(None, limit(100), &LiveFilter::default())
+        .expect("a page");
     let listed: Vec<String> = page.jobs.iter().map(|job| job.id.to_string()).collect();
     assert_eq!(listed, ["l-1", "l-2", "l-3"], "{name}");
     assert_eq!(
@@ -224,7 +236,10 @@ pub fn list_live_jobs_judges_the_row_not_the_entry<B: Backend>(backend: &B) {
     );
     let inner = rig.store.inner();
     inner.txn(past).expect("reachable").expect("commits");
-    let page = rig.jobs.list_live_jobs(None, limit(10)).expect("a page");
+    let page = rig
+        .jobs
+        .list_live_jobs(None, limit(10), &LiveFilter::default())
+        .expect("a page");
     let listed: Vec<String> = page.jobs.iter().map(|job| job.id.to_string()).collect();
     assert_eq!(listed, ["r-kept"], "{name}: an entry trusted over its row");
     let entries = rig.jobs.index_entries().expect("reads");
@@ -236,7 +251,9 @@ pub fn list_live_jobs_judges_the_row_not_the_entry<B: Backend>(backend: &B) {
     let broken = Txn::new().put(keys::job(&gone), vec![FORMAT, 0], Cond::Any);
     inner.txn(broken).expect("reachable").expect("commits");
     assert_eq!(
-        rig.jobs.list_live_jobs(None, limit(10)).map(drop),
+        rig.jobs
+            .list_live_jobs(None, limit(10), &LiveFilter::default())
+            .map(drop),
         Err(JobStoreError::Corrupt {
             key: "job/r-gone".to_owned(),
             why: DecodeError::Truncated,

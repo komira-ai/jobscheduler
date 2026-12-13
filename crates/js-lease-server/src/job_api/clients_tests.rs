@@ -312,6 +312,141 @@ async fn a_listing_by_client_keeps_that_clients_jobs() {
     assert_eq!(listed(&rig, None).await, every);
 }
 
+/// The pages `ListJobs` answers `token` for the states of a job that has not ended, the labels
+/// `labels` and the client `client`, `size` jobs to a page, following each page's token: each
+/// page's ids.
+async fn live_pages(
+    rig: &Writes,
+    token: &str,
+    labels: &[(&str, &str)],
+    client: Option<&str>,
+    size: u32,
+) -> Vec<Vec<String>> {
+    let live = [
+        v1::JobState::Queued,
+        v1::JobState::Placed,
+        v1::JobState::Starting,
+        v1::JobState::Running,
+    ];
+    let mut pages = Vec::new();
+    let mut page_token = String::new();
+    loop {
+        let request = ListJobsRequest {
+            states: live.iter().map(|state| i32::from(*state)).collect(),
+            labels: labels
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+            client: client.map(str::to_owned),
+            page_size: size,
+            page_token,
+            ..ListJobsRequest::default()
+        };
+        let answer: ListJobsResponse = rig.grpc_as(token, "ListJobs", request).await.unwrap();
+        pages.push(answer.jobs.into_iter().map(|job| job.id).collect());
+        if answer.next_page_token.is_empty() {
+            return pages;
+        }
+        page_token = answer.next_page_token;
+    }
+}
+
+/// The ids of every job of [`live_pages`] in one page of 100.
+async fn live_listed(
+    rig: &Writes,
+    token: &str,
+    labels: &[(&str, &str)],
+    client: Option<&str>,
+) -> Vec<String> {
+    live_pages(rig, token, labels, client, 100).await.concat()
+}
+
+/// Asserts, over queued jobs of the clients `ci` and `ops` and one recorded with no client, each
+/// carrying an `instance` label (and some a `tier`), that a listing of the live states keeps
+/// exactly the jobs with every label asked for, by the right client: a client caller lists its
+/// own jobs of the label and never another client's of the same label, and none when it names
+/// another client; an operator lists every client's jobs of the label, those of the client it
+/// names, none for a client that has no job or a client text that is not a client name, and every
+/// client's job (the one with no client among them) when it names no label and no client; a
+/// label of a key no job carries, or of another value, keeps none; and a client caller's walk a
+/// job to a page lists its own jobs of the label once each. Catches
+/// a label or client filter that drops a job it should keep or keeps one it should drop, when
+/// that filter is judged before the job is decoded.
+#[tokio::test]
+async fn a_live_listing_keeps_the_jobs_of_its_labels_and_client() {
+    let rig = served(three()).await;
+    let spec = |id: &str, labels: &[(&str, &str)]| v1::JobSpec {
+        labels: labels
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..wire(id)
+    };
+    let one = [("instance", "fe-1")];
+    let gold = [("instance", "fe-1"), ("tier", "gold")];
+    for (token, id, labels) in [
+        (CI, "a-ci", &gold[..]),
+        (OPS, "b-ops", &one[..]),
+        (CI, "c-ci", &[("instance", "fe-2")][..]),
+        (OPS, "e-ops", &gold[..]),
+        (CI, "f-ci", &one[..]),
+    ] {
+        submit_as(&rig, token, Via::Grpc, &spec(id, labels))
+            .await
+            .expect("recorded");
+    }
+    let unnamed = js_jobs::NewJob {
+        id: Some(job_id("d-none")),
+        spec: crate::agent_api::job_rig::spec(),
+        priority: 0,
+        client: None,
+    };
+    rig.jobs.insert_queued(unnamed).expect("recorded");
+    let none = Vec::<String>::new();
+
+    assert_eq!(live_listed(&rig, CI, &one, None).await, ["a-ci", "f-ci"]);
+    assert_eq!(live_listed(&rig, CI, &gold, None).await, ["a-ci"]);
+    assert_eq!(live_listed(&rig, OPS, &one, None).await, ["b-ops", "e-ops"]);
+    assert_eq!(live_listed(&rig, CI, &one, Some("ops")).await, none);
+    assert_eq!(
+        live_listed(&rig, TOKEN, &one, None).await,
+        ["a-ci", "b-ops", "e-ops", "f-ci"]
+    );
+    assert_eq!(
+        live_listed(&rig, TOKEN, &gold, None).await,
+        ["a-ci", "e-ops"]
+    );
+    assert_eq!(
+        live_listed(&rig, TOKEN, &one, Some("ops")).await,
+        ["b-ops", "e-ops"]
+    );
+    assert_eq!(
+        live_listed(&rig, TOKEN, &[], Some("ci")).await,
+        ["a-ci", "c-ci", "f-ci"]
+    );
+    assert_eq!(live_listed(&rig, TOKEN, &one, Some("nobody")).await, none);
+    assert_eq!(
+        live_listed(&rig, TOKEN, &one, Some("not a name")).await,
+        none
+    );
+    assert_eq!(
+        live_listed(&rig, TOKEN, &[], None).await,
+        ["a-ci", "b-ops", "c-ci", "d-none", "e-ops", "f-ci"]
+    );
+    assert_eq!(
+        live_listed(&rig, TOKEN, &[("zone", "fe-1")], None).await,
+        none
+    );
+    assert_eq!(
+        live_listed(&rig, TOKEN, &[("instance", "fe-3")], None).await,
+        none
+    );
+    assert_eq!(
+        live_pages(&rig, CI, &one, None, 1).await,
+        [vec!["a-ci".to_owned()], vec!["f-ci".to_owned()]]
+    );
+}
+
 /// A log written to a buffer, for the thread that made it.
 struct Captured {
     text: Arc<Mutex<Vec<u8>>>,
