@@ -776,8 +776,8 @@ The live mode books today's memory figure, so its fallback is today's:
   days, read from the job records.
 
 ### The `cpu-curve` refusal line
-Each pass logs one info line per host that refused queued jobs (`a host refused queued jobs in this pass`), and each
-refusal is a debug line (`a host refused a queued job`). For `cpu-curve` the figures read, in this order
+Each pass logs one debug line per host that refused queued jobs (`a host refused queued jobs in this pass`) and one info line with
+the counts per reason and per host (`queued jobs were refused in this pass`); each refusal is a debug line (`a host refused a queued job`). For `cpu-curve` the figures read, in this order
 (`crates/js-sched-placer/src/refusals.rs`, `figures`), all in millicores:
 
 - `counted <n>m + new <n>m > limit <n>m`: what the host's CPU table held at the first slot over, what the job books

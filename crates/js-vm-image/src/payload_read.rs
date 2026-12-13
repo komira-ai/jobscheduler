@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use crate::manifest::{self, KERNEL, MANIFEST, Manifest, ROOTFS};
 use crate::payload::{
-    self, ARCHITECTURE, DEPENDS, DOC, FIRECRACKER, JAILER, PACKAGE, RETIRED, STORE, SUMS,
+    self, ARCHITECTURE, DEPENDS, FIRECRACKER, JAILER, LICENSES, PACKAGE, RETIRED, STORE, SUMS,
     SUMS_CHECK, bin_manifest, hash_reader, sums,
 };
 use crate::{Error, io};
@@ -367,7 +367,7 @@ fn check_control(control: &Control, wrong: &mut Vec<String>) {
 /// The directories only the VM files are in: a file the package holds there must be one of them.
 fn vm_only(path: &str) -> bool {
     let sums_dir = SUMS.rsplit_once('/').map_or(SUMS, |(dir, _)| dir);
-    [STORE, sums_dir, DOC].iter().any(|dir| {
+    [STORE, sums_dir, LICENSES].iter().any(|dir| {
         path.strip_prefix(dir)
             .is_some_and(|rest| rest.starts_with('/'))
     })

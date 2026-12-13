@@ -145,6 +145,7 @@ where
     booked_on_sums_the_live_allocations_of_a_host(backend);
     placement_books_the_jobs_host_ports(backend);
     live_on_lists_the_live_allocations_of_one_host(backend);
+    rows_of_jobs_reads_each_job_as_its_gets_do(backend);
     two_servers_beating_one_host_at_once_apply_each_beat_once(backend);
     a_beat_or_hello_that_loses_its_version_reads_the_row_again(backend);
     a_guarded_write_commits_at_the_node_version_and_fails_after_it_moved(backend);
@@ -385,6 +386,7 @@ macro_rules! job_store_tests {
             booked_on_sums_the_live_allocations_of_a_host,
             placement_books_the_jobs_host_ports,
             live_on_lists_the_live_allocations_of_one_host,
+            rows_of_jobs_reads_each_job_as_its_gets_do,
             two_servers_beating_one_host_at_once_apply_each_beat_once,
             a_beat_or_hello_that_loses_its_version_reads_the_row_again,
             a_guarded_write_commits_at_the_node_version_and_fails_after_it_moved,

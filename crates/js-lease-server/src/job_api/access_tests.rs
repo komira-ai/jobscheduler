@@ -588,13 +588,14 @@ pub(super) fn line(
 
 /// Asserts, with a subscriber that collects every event, that each state-changing call
 /// (`SubmitJob`, `CancelJob`, `CordonHost`, `UncordonHost`, `ClearHostTaint`, `RetireHost`) writes exactly
-/// one info event of this crate, whose fields are exactly the method, the client, its role,
-/// the target (the job, or the host), the outcome and the code; that a client's cordon, its
-/// clear of a taint, its retirement and its cancel of
-/// another client's job each log `denied` (the cancel although its answer is `unknown-job`),
-/// and a cancel of a job with no row `not-found`; and that no field of any event holds a
-/// token, at any level. Catches a call with no line or two, a line that misses who called or what it
-/// named, a denial logged as a success or as a missing job, and a token in a log.
+/// one event of this crate, whose fields are exactly the method, the client, its role,
+/// the target (the job, or the host), the outcome and the code; that the event is at info, but
+/// at debug, with no info event at all, for a `SubmitJob` that answered and a cancel of a job
+/// with no row (`not-found`); that a client's cordon, its clear of a taint, its retirement and
+/// its cancel of another client's job each log `denied` at info (the cancel although its answer
+/// is `unknown-job`); and that no field of any event holds a token, at any level. Catches a call
+/// with no line or two, a line that misses who called or what it named, a denial logged as a
+/// success or as a missing job, a submit that writes an info line per job, and a token in a log.
 #[tokio::test]
 async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
     let (events, _scope) = Events::scoped();
@@ -606,16 +607,19 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
             CI,
             Call::Submit("ci-job"),
             line("SubmitJob", "ci", "client", "ci-job", "ok", "Ok"),
+            Level::DEBUG,
         ),
         (
             CI,
             Call::Cancel("ci-job"),
             line("CancelJob", "ci", "client", "ci-job", "ok", "Ok"),
+            Level::INFO,
         ),
         (
             CI,
             Call::Cancel("kbf-job"),
             line("CancelJob", "ci", "client", "kbf-job", "denied", "NotFound"),
+            Level::INFO,
         ),
         (
             CI,
@@ -628,6 +632,7 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
                 "not-found",
                 "NotFound",
             ),
+            Level::DEBUG,
         ),
         (
             CI,
@@ -640,6 +645,7 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
                 "denied",
                 "PermissionDenied",
             ),
+            Level::INFO,
         ),
         (
             CI,
@@ -652,6 +658,7 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
                 "denied",
                 "PermissionDenied",
             ),
+            Level::INFO,
         ),
         (
             CI,
@@ -664,6 +671,7 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
                 "denied",
                 "PermissionDenied",
             ),
+            Level::INFO,
         ),
         (
             CI,
@@ -676,44 +684,49 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
                 "denied",
                 "PermissionDenied",
             ),
+            Level::INFO,
         ),
         (
             OPS,
             Call::ClearTaint,
             line("ClearHostTaint", "ops", "operator", "h1", "ok", "Ok"),
+            Level::INFO,
         ),
         (
             OPS,
             Call::Retire,
             line("RetireHost", "ops", "operator", "h1", "ok", "Ok"),
+            Level::INFO,
         ),
         (
             OPS,
             Call::Cordon,
             line("CordonHost", "ops", "operator", "h1", "ok", "Ok"),
+            Level::INFO,
         ),
         (
             OPS,
             Call::Uncordon,
             line("UncordonHost", "ops", "operator", "h1", "ok", "Ok"),
+            Level::INFO,
         ),
         (
             OPS,
             Call::Cancel("kbf-job"),
             line("CancelJob", "ops", "operator", "kbf-job", "ok", "Ok"),
+            Level::INFO,
         ),
         (
             OPS,
             Call::Submit("ci-job"),
             line("SubmitJob", "ops", "operator", "ci-job", "ok", "Ok"),
+            Level::DEBUG,
         ),
     ];
-    for (token, call, wants) in cases {
+    for (token, call, wants, level) in cases {
         answer(&rig, token, call).await;
         let taken = events.take();
-        let lines = info(&taken);
-        assert_eq!(lines.len(), 1, "{call:?}: {lines:#?}");
-        assert_eq!(lines[0].fields, wants, "{call:?}");
+        one_call_line(&taken, level, &wants, call);
         seen.extend(taken);
     }
     for event in &seen {
@@ -723,6 +736,22 @@ async fn each_state_change_logs_one_line_with_who_what_and_how_it_ended() {
             }
         }
     }
+}
+
+/// Asserts that `taken` holds exactly one `job service call` line of this crate, at `level`,
+/// whose fields are `wants`, and that it holds no other info event when that line is one.
+fn one_call_line(taken: &[Event], level: Level, wants: &BTreeMap<String, String>, call: Call) {
+    let mut lines = Vec::new();
+    for at_level in [Level::INFO, Level::DEBUG] {
+        let called = at(at_level, taken).into_iter().filter(|event| {
+            let message = event.fields.get("message");
+            message.is_some_and(|m| m == "job service call")
+        });
+        lines.extend(called.map(|event| (at_level, &event.fields)));
+    }
+    assert_eq!(lines, [(level, wants)], "{call:?}: {taken:#?}");
+    let others = usize::from(level == Level::INFO);
+    assert_eq!(info(taken).len(), others, "{call:?}: {taken:#?}");
 }
 
 /// The events of this crate at `level` among `events`.
@@ -736,14 +765,15 @@ pub(super) fn at(level: Level, events: &[Event]) -> Vec<&Event> {
 
 /// Asserts that a read call that answered writes its one line at debug and none at info, with
 /// the same fields as an info line, for each of the eight read calls, a job read and a fleet
-/// read among them; and, at the boundary, that the same reads refused or failed write their
-/// line at info: another client's job (`denied`), a job with no row (`not-found`), a result
-/// asked for before its job ended (`refused`) and a client's fleet read (`denied`). Catches
-/// the line of every answered poll at info, which buries the refusals and errors of an
-/// incident under hundreds of lines a second, and a refusal or failure that drops out of
-/// the info log with them.
+/// read among them; that a read of a job with no row (`not-found`, as a probe for a job that is
+/// not there reads) does too; and, at the boundary, that the same reads refused or failed write
+/// their line at info: another client's job (`denied`, although its answer is the same
+/// `NotFound`), a result asked for before its job ended (`refused`) and a client's fleet read
+/// (`denied`). Catches the line of every answered poll or probe at info, which buries the
+/// refusals and errors of an incident under hundreds of lines a second, and a refusal or
+/// failure that drops out of the info log with them.
 #[tokio::test]
-async fn an_answered_read_logs_at_debug_and_a_refused_one_at_info() {
+async fn an_answered_or_missing_read_logs_at_debug_and_a_refused_one_at_info() {
     let (events, _scope) = Events::scoped();
     let rig = served().await;
     recorded(&rig, "kbf-job", Some("kbf"));
@@ -791,6 +821,7 @@ async fn an_answered_read_logs_at_debug_and_a_refused_one_at_info() {
             CI,
             Call::Get("kbf-job"),
             line("GetJob", "ci", "client", "kbf-job", "denied", "NotFound"),
+            Level::INFO,
         ),
         (
             CI,
@@ -803,6 +834,7 @@ async fn an_answered_read_logs_at_debug_and_a_refused_one_at_info() {
                 "not-found",
                 "NotFound",
             ),
+            Level::DEBUG,
         ),
         (
             CI,
@@ -815,6 +847,7 @@ async fn an_answered_read_logs_at_debug_and_a_refused_one_at_info() {
                 "refused",
                 "FailedPrecondition",
             ),
+            Level::INFO,
         ),
         (
             CI,
@@ -827,32 +860,17 @@ async fn an_answered_read_logs_at_debug_and_a_refused_one_at_info() {
                 "denied",
                 "PermissionDenied",
             ),
+            Level::INFO,
         ),
     ];
     for (token, call, wants) in answered {
         let (code, _) = answer(&rig, token, call).await;
         assert_eq!(code, Code::Ok, "{call:?}");
-        let taken = events.take();
-        assert!(info(&taken).is_empty(), "{call:?}: {taken:#?}");
-        let debug = at(Level::DEBUG, &taken);
-        let lines: Vec<_> = debug
-            .iter()
-            .filter(|event| {
-                event
-                    .fields
-                    .get("message")
-                    .is_some_and(|m| m == "job service call")
-            })
-            .collect();
-        assert_eq!(lines.len(), 1, "{call:?}: {taken:#?}");
-        assert_eq!(lines[0].fields, wants, "{call:?}");
+        one_call_line(&events.take(), Level::DEBUG, &wants, call);
     }
-    for (token, call, wants) in refused {
+    for (token, call, wants, level) in refused {
         answer(&rig, token, call).await;
-        let taken = events.take();
-        let lines = info(&taken);
-        assert_eq!(lines.len(), 1, "{call:?}: {lines:#?}");
-        assert_eq!(lines[0].fields, wants, "{call:?}");
+        one_call_line(&events.take(), level, &wants, call);
     }
 }
 
