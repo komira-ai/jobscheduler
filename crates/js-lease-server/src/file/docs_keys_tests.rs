@@ -582,8 +582,8 @@ fn an_unknown_key_of_a_pool_file_is_named_with_its_page_and_line() {
 /// Asserts which blocks are read and how they are classified: a bare `toml` block is a
 /// configuration file (a root key), a pool file (a `name` and a `class`) or neither (a
 /// `Cargo.toml` fragment, a block with only a `name`); a block that is not TOML is skipped; a
-/// block with attributes, another language, an indented fence and a block that never closes are
-/// not read as a `toml` block; a value that holds no table where the loader reads one is left
+/// block with attributes, another language and a block that never closes are not read as a
+/// `toml` block, and an indented fence (a block in a list item) is; a value that holds no table where the loader reads one is left
 /// to the loader.
 #[test]
 fn the_blocks_are_classified_by_their_top_level_keys() {

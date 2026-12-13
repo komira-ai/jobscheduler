@@ -1,10 +1,10 @@
 # The farm lane: `buck2 build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test
 # //packaging/js-agent-vm:files`, the Cargo workspace through buildrules (BUCK, buildrules.bzl,
-# .buckconfig), the Mojo packages of src/ through komira's rules, the documentation site, the test of the Linux VM guest image (images/vm-guest/README.md,
-# which builds the image) and the VM files of js-agent's amd64 package
-# (packaging/js-agent-vm/README.md), with every action run on the build farm or taken from its
-# cache (docs/farm.md). `//:ci` is every member's `:fmt` (rustfmt), `:lint` (clippy with `-D warnings`)
-# and `:test` (each test target run as a build action), but for the members whose
+# .buckconfig), the Mojo packages of src/ through komira's rules, the documentation site, the
+# test of the Linux VM guest image (images/vm-guest/README.md, which builds the image) and the VM
+# files of js-agent's amd64 package (packaging/js-agent-vm/README.md), with every action run on
+# the build farm or taken from its cache (docs/farm.md). `//:ci` is every member's `:fmt`
+# (rustfmt), `:lint` (clippy with `-D warnings`) and `:test` (each test target run as a build action), but for the members whose
 # `[package.metadata.buildrules]` keeps their tests in ci.yml; docs/farm.md says which and why.
 # `//:mojo` is every Mojo package, each built only once its tests and its README's examples passed.
 # `//:docs` is the site of README.md and docs/ (docs/docs.toml), built only once every block of
