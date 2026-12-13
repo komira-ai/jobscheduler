@@ -218,9 +218,9 @@ fn a_package_missing_any_of_its_files_is_named() {
     ];
     let vm = [
         "usr/bin/js-vmm",
-        "usr/share/doc/js-agent/firecracker/LICENSE",
-        "usr/share/doc/js-agent/firecracker/NOTICE",
-        "usr/share/doc/js-agent/firecracker/THIRD-PARTY",
+        "usr/share/js-agent/licenses/firecracker/LICENSE",
+        "usr/share/js-agent/licenses/firecracker/NOTICE",
+        "usr/share/js-agent/licenses/firecracker/THIRD-PARTY",
         "usr/share/js-agent/vm/SHA256SUMS",
         "var/lib/js-vm/base/manifest.json",
         "var/lib/js-vm/base/rootfs.ext4",

@@ -11,7 +11,7 @@
 //!     bin/firecracker, bin/jailer               Firecracker's release binaries
 //!     bin/manifest.json                         {"firecracker": "<sha256>", "jailer": "<sha256>"}
 //! /usr/share/js-agent/vm/SHA256SUMS             the SHA-256 of every store file, for the postinst
-//! /usr/share/doc/js-agent/firecracker/          Firecracker's LICENSE, NOTICE and THIRD-PARTY
+//! /usr/share/js-agent/licenses/firecracker/    Firecracker's LICENSE, NOTICE and THIRD-PARTY
 //! ```
 //!
 //! The files hold no `runs/` and no `jail/`: the helper makes them in the store when a VM
@@ -68,11 +68,14 @@ pub const SUMS: &str = "/usr/share/js-agent/vm/SHA256SUMS";
 pub const SUMS_CHECK: &str =
     "sha256sum --check --strict --quiet \"$1/usr/share/js-agent/vm/SHA256SUMS\"";
 
-/// The directory of Firecracker's licence files.
-pub const DOC: &str = "/usr/share/doc/js-agent/firecracker";
+/// The directory of Firecracker's licence files, which the package installs with its own data
+/// and not under `/usr/share/doc`: Ubuntu's minimized images, such as the one release.yml's
+/// `check-apt` installs in, keep only the `copyright` files and changelogs under `/usr/share/doc`
+/// and drop every other file there.
+pub const LICENSES: &str = "/usr/share/js-agent/licenses/firecracker";
 
-/// The files of Firecracker's release that the package carries in [`DOC`].
-pub const FIRECRACKER_DOCS: [&str; 3] = ["LICENSE", "NOTICE", "THIRD-PARTY"];
+/// The files of Firecracker's release that the package carries in [`LICENSES`].
+pub const FIRECRACKER_LICENSES: [&str; 3] = ["LICENSE", "NOTICE", "THIRD-PARTY"];
 
 /// What the package with the files depends on beyond js-agent's own needs: `e2fsprogs`, whose
 /// `mkfs.ext4` the helper makes each run's disks with.
@@ -113,7 +116,7 @@ pub fn files() -> Vec<Packaged> {
             mode,
         })
         .collect();
-    let docs = FIRECRACKER_DOCS.iter().map(|name| format!("{DOC}/{name}"));
+    let docs = FIRECRACKER_LICENSES.iter().map(|name| format!("{LICENSES}/{name}"));
     all.extend(
         docs.chain([SUMS.to_owned()])
             .map(|path| Packaged { path, mode: 0o644 }),
@@ -242,8 +245,8 @@ pub fn build(inputs: &Inputs, out: &Path) -> Result<Built, Error> {
         .map(|(path, content)| (format!("{STORE}/{path}"), content))
         .collect();
     all.push((SUMS.to_owned(), Content::Bytes(sums(&digests).into_bytes())));
-    for name in FIRECRACKER_DOCS {
-        all.push((format!("{DOC}/{name}"), Content::Path(release.join(name))));
+    for name in FIRECRACKER_LICENSES {
+        all.push((format!("{LICENSES}/{name}"), Content::Path(release.join(name))));
     }
     all.push((DRIVER.to_owned(), Content::Path(inputs.driver.clone())));
     // Every input is opened before anything is written, so a missing one leaves no `out`.
@@ -297,7 +300,7 @@ fn unpack_release(archive: &Path, version: &str, work: &Path) -> Result<PathBuf,
         (format!("{dir}/firecracker-{version}-x86_64"), FIRECRACKER),
         (format!("{dir}/jailer-{version}-x86_64"), JAILER),
     ];
-    wanted.extend(FIRECRACKER_DOCS.map(|name| (format!("{dir}/{name}"), name)));
+    wanted.extend(FIRECRACKER_LICENSES.map(|name| (format!("{dir}/{name}"), name)));
     let file = File::open(archive).map_err(io(what("open")))?;
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
     let mut found = BTreeSet::new();

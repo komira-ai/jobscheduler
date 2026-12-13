@@ -229,7 +229,7 @@ In the end state js-agent's amd64 package holds, for VMs, only what no OCI image
 | `/usr/lib/js-agent/vm/vmlinux` | The guest kernel (2.10). |
 | `/usr/lib/js-agent/vm/initrd` | The guest agent: an uncompressed `newc` cpio archive holding `kbf-guest` as `/init`, and nothing else (2.10). |
 | `/usr/lib/js-agent/vm/manifest.json` | `js-vmm` and the four files above by SHA-256 and size, which the agent's start check reads (1.5). |
-| `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files. |
+| `/usr/share/js-agent/licenses/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | Firecracker's licence files. |
 
 - **No root disk.** The fixed guest image's `rootfs.ext4` is nearly all of the VM files' size: the retired `js-vm-payload`
   `.deb` is about 93 MiB beside a js-agent `.deb` of about 7 MiB (the sizes of the release's `.deb` files; not
