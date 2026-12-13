@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use xtask::site_demo::{Error, SiteDemo, run};
+use xtask::site_demo::{Error, PAGE, SiteDemo, recording, run};
 
 const XTASK: &str = env!("CARGO_BIN_EXE_xtask");
 const FAKE: &str = env!("CARGO_BIN_EXE_xtask-fake");
@@ -85,50 +85,24 @@ impl Setup {
     }
 }
 
-/// The committed recording, read.
+/// The committed recording: the `text` block of the home page of the documentation (docs/index.md)
+/// that holds it.
 fn committed() -> String {
-    std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/test/demo.transcript"),
-    )
-    .expect("site/test/demo.transcript")
-}
-
-/// The `text` blocks of a Markdown page: the lines between each fence line that is exactly
-/// ```` ```text ```` and the next fence line, each block one string with a line break after each line.
-fn text_blocks(page: &str) -> Vec<String> {
-    let mut blocks = Vec::new();
-    let mut open: Option<String> = None;
-    for line in page.lines() {
-        match (open.take(), line) {
-            (None, "```text") => open = Some(String::new()),
-            (None, _) => {}
-            (Some(block), "```") => blocks.push(block),
-            (Some(block), line) => open = Some(block + line + "\n"),
-        }
-    }
-    blocks
-}
-
-/// Catches a home page of the documentation site (docs/index.md, which carries the site's landing
-/// page) whose demo is not the committed recording: one of its `text` blocks is the recording, byte
-/// for byte, so the page shows what `cargo xtask site-demo` printed.
-#[test]
-fn the_home_page_of_the_docs_shows_the_committed_recording() {
     let page =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/index.md"))
-            .expect("docs/index.md");
-    assert!(
-        text_blocks(&page).contains(&committed()),
-        "docs/index.md shows no text block that is site/test/demo.transcript"
-    );
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(PAGE))
+            .expect("the page of the recording");
+    recording(&page).expect("the page shows a recording")
 }
 
-/// Catches a reader of the page's blocks that finds a block it should not, or misses one: an
-/// unclosed block, another language and a block after it are told apart.
+/// Catches a home page of the documentation that lost its recording, or shows one cut short: the page
+/// holds a recording, and it ends with the list command and nothing the list printed.
 #[test]
-fn the_text_blocks_of_a_page_are_read_whole() {
-    let page = "# P\n\n```text\na\n\nb\n```\n\n```sh\nc\n```\n```text\n```\n```text\nd\n";
-    assert_eq!(text_blocks(page), ["a\n\nb\n".to_owned(), String::new()]);
+fn the_home_page_of_the_docs_shows_the_recording() {
+    let text = committed();
+    assert!(
+        text.ends_with(" --token-file client-token job list\n"),
+        "{text}"
+    );
 }
 
 /// Catches a transcript in another shape than the page shows: the pool file, the four commands of the
@@ -484,9 +458,9 @@ fn the_xtask_binary_records_with_its_flags() {
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "recorded ./site/test/demo.transcript\n"
+        "recorded ./target/demo.transcript\n"
     );
-    assert!(s.root.join("site/test/demo.transcript").is_file());
+    assert!(s.root.join("target/demo.transcript").is_file());
     assert!(s.root.join("target/debug/cargo-args").is_file());
 
     let out = run_cli(&["--bin-dir", "target/release", "--out", "t.transcript"]);

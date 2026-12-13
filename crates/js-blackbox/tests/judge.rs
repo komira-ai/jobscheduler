@@ -553,42 +553,35 @@ fn the_packaged_tmpfiles_file_opens_the_walk_and_the_one_of_1013_does_not() {
     assert_eq!(TMPFILES, "usr/lib/tmpfiles.d/js-agent-crun.conf");
 }
 
-/// The text of the first `<pre>` of the install page that starts with `start`, its tags dropped
-/// and `&lt;`, `&gt;` and `&amp;` read back.
+/// The text of the install page after the first `start`, up to the closing fence of its block (a line
+/// that is exactly ```` ``` ````), without the line break before that fence.
 fn page_block(page: &str, start: &str) -> String {
     let at = page
         .find(start)
         .unwrap_or_else(|| panic!("the install page has no {start:?}"));
     let rest = &page[at + start.len()..];
-    let block = &rest[..rest.find("</pre>").expect("the block's end")];
-    let mut text = String::new();
-    let mut in_tag = false;
-    for c in block.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' if in_tag => in_tag = false,
-            _ if !in_tag => text.push(c),
-            _ => {}
-        }
-    }
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
+    rest[..rest.find("\n```\n").expect("the block's end")].to_owned()
+}
+
+#[test]
+fn a_block_of_the_install_page_is_read_to_its_closing_fence() {
+    // Catches: a block read past its fence into the next one, or cut at a fence of another
+    // language inside it.
+    let page = "# P\n\n```toml\n# a\nx = 1\n```sh\ny\n```\n\n```sh\nz\n```\n";
+    assert_eq!(page_block(page, "```toml\n# a\n"), "x = 1\n```sh\ny");
+    assert_eq!(page_block(page, "```sh\nz"), "");
 }
 
 #[test]
 fn the_install_smokes_server_and_pool_are_the_install_pages() {
     // Catches: the install page's "Start the server" changed and the install smoke still running
     // the old command line or pool, so that a page whose example no longer starts is not seen.
-    let page = repository_file("site/content/install.html");
-    let pool = page_block(
-        &page,
-        "# agent-pool.toml: the pool the agents join</span>\n",
-    );
+    let page = repository_file("docs/install.md");
+    let pool = page_block(&page, "```toml\n# agent-pool.toml: the pool the agents join\n");
     assert_eq!(pool, INSTALL_POOL);
     assert!(INSTALL_POOL.contains(&format!("name = \"{INSTALL_POOL_NAME}\"\n")));
 
-    let command = page_block(&page, "<span class=\"p\">$</span> js-lease-server ");
+    let command = page_block(&page, "\njs-lease-server ");
     let page_flags: Vec<&str> = command
         .split_whitespace()
         .filter(|w| w.starts_with("--"))
@@ -624,7 +617,7 @@ fn the_install_smokes_server_and_pool_are_the_install_pages() {
     // The flags the install smoke adds after the command line, for its agent to be admitted by
     // its certificate, are the ones the page names beside it, and not on the command line.
     for flag in ["--tls-cert", "--tls-key", "--agent-client-ca"] {
-        assert!(page.contains(&format!("<code>{flag}</code>")), "{flag}");
+        assert!(page.contains(&format!("`{flag}`")), "{flag}");
         assert!(!page_flags.contains(&flag), "{flag}");
     }
 }

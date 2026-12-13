@@ -45,8 +45,9 @@ js: refused: no-capable-host: no host and no catalog could ever serve the job
 $ js --server http://127.0.0.1:7301 --token-file client-token job list
 ```
 
-`cargo xtask site-demo` in the repository builds both programs and runs these commands again; the recording is
-`site/test/demo.transcript`. The [install page](install.md) has the steps for a pool of agents.
+`cargo xtask site-demo` in the repository builds both programs and runs these commands again, and writes the recording under
+`target/`; the tests of `crates/xtask` hold the block above to the commands it runs. The [install page](install.md) has the steps
+for a pool of agents.
 
 ## A job, an agent, a placement core
 
