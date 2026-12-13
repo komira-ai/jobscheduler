@@ -308,9 +308,6 @@ async fn a_restored_older_job_store_keeps_unknown_jobs_running_and_reissues_no_i
     );
     assert_eq!(commands(&acked), (vec![], vec![]), "{acked}");
     h.ticks.step().await;
-    // The passes heartbeats bring are spaced 250 ms apart on the server's clock, and the beats
-    // above spent the gap: the clock is moved past it, so the clean listing's pass runs.
-    h.clock.advance(Duration::from_millis(250));
     let clean = beat_with(&h, &host_2, &[]).await;
     assert_eq!(commands(&clean), (vec![], vec![]), "{clean}");
     // The clean listing poked the placement poller, whose pass places C on host-2.

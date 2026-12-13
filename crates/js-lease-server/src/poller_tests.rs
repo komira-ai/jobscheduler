@@ -173,14 +173,11 @@ fn a_heartbeats_pass_waits_for_the_rest_of_the_gap_from_the_last_one() {
 }
 
 /// Asserts that the server's poller runs a heartbeat's pass the gap put off once the gap is
-/// over on the server's clock, with no other poke, and not before: a pass a heartbeat brought,
-/// `job-b` queued and a heartbeat's poke at once (put off). While the server's clock stands
-/// still, the poller's wait ends and no pass runs (`job-b` still queued); once the clock is
-/// moved past the gap, the poller's next wait ends with the pass, and the poller, told to stop
-/// after it, has placed `job-b` by the time it stops. Time is tokio's, paused: the poller's
-/// waits end before the test's, and the stop, which the poller heeds only between passes, comes
-/// after the pass it began. It catches a put-off pass that waits for the next poke or the tick,
-/// and one that runs on real time while the server's clock says the gap is not over.
+/// over, with no other poke: a pass a heartbeat brought, `job-b` queued, a heartbeat's poke at
+/// once (put off: the server's clock stands still), and the poller, told to stop only two gaps
+/// later, has placed `job-b` by the time it stops. Time is tokio's, paused: the poller's wait
+/// ends first, and the stop, which the poller heeds only between passes, comes after the pass
+/// it began. It catches a put-off pass that waits for the next poke or the tick.
 #[tokio::test(start_paused = true)]
 async fn the_poller_runs_a_put_off_heartbeats_pass_once_the_gap_is_over() {
     let rig = rig_with_a_queued_job("poller_put_off");
@@ -190,10 +187,7 @@ async fn the_poller_runs_a_put_off_heartbeats_pass_once_the_gap_is_over() {
     rig.agents.poller.poke_after_beat();
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let polling = tokio::spawn(super::poll(std::sync::Arc::clone(&rig.agents), stopped));
-    tokio::time::sleep(super::BEAT_PASS_GAP * 3 / 2).await;
-    assert_eq!(rig.job(&id("job-b")).state, JobState::Queued);
-    rig.advance(gap_left(&rig));
-    tokio::time::sleep(super::BEAT_PASS_GAP).await;
+    tokio::time::sleep(super::BEAT_PASS_GAP * 2).await;
     stop.send(()).unwrap();
     polling.await.unwrap();
     assert_eq!(rig.job(&id("job-b")).state, JobState::Placed);

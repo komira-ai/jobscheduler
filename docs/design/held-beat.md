@@ -45,7 +45,7 @@ interval: up to 10 s with the defaults (`--tick 5s`, interval 5 s), up to 2 s at
    last walk of the whole queue, the unit the held hosts' starts are counted in; past it the whole queue
    is walked again. A queued job's queue status, which the passes write, is no change: no
    placement reads it. The passes heartbeats bring are spaced, one at least 250 ms after the last began
-   on the server's clock; a heartbeat's poke that comes sooner is answered when the 250 ms are over on that clock (the poller's real-time wait only says when to read the clock again, so a server whose clock a test moves by hand runs no further heartbeat pass until the test moves it, a submit pokes it or its tick runs)
+   on the server's clock; a heartbeat's poke that comes sooner is answered when the 250 ms are over
    (the server in process, whose caller decides when a turn comes, runs it at its next turn). A
    submit's pass is not spaced. So
    placement has one place where an event asks for it, the poller. The tick keeps its own pass
