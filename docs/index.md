@@ -6,8 +6,8 @@ jobscheduler is a generic scheduler for jobs and compute. A client submits a job
 machine provider of the pool, could ever serve it, and records it as queued. An agent on each host tells the server what the host
 offers, keeps telling it that the host is alive, and runs the container or native jobs the server places on it.
 
-Sources: [`README.md`](../README.md), the module documentation of `crates/js-lease-server/src/lib.rs` and of
-`crates/js-agent/src/lib.rs`.
+Sources: [`README.md`](https://github.com/komira-ai/jobscheduler/blob/main/README.md), the module documentation of
+`crates/js-lease-server/src/lib.rs` and of `crates/js-agent/src/lib.rs`.
 
 **Install.** Works today on Linux x86_64 and arm64, and Apple silicon, from a release:
 
