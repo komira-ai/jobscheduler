@@ -648,7 +648,12 @@ fn the_check_names_each_stale_place_by_file_and_line() {
     );
     put(&dir, "docs/guide/page.md", "`js lease nothing` /v1/guide\n");
     let tree = Program::new("js", tree());
-    let stale = check(dir.path(), &[tree.clone()], &["/v1/jobs/{job_id}"]).expect("the check runs");
+    let stale = check(
+        dir.path(),
+        std::slice::from_ref(&tree),
+        &["/v1/jobs/{job_id}"],
+    )
+    .expect("the check runs");
     let shown: Vec<String> = stale.iter().map(Stale::to_string).collect();
     assert_eq!(
         shown,
@@ -662,13 +667,13 @@ fn the_check_names_each_stale_place_by_file_and_line() {
         ]
     );
     let bare = scratch("bare");
-    let said = check(bare.path(), &[tree.clone()], &[])
+    let said = check(bare.path(), std::slice::from_ref(&tree), &[])
         .expect_err("no source")
         .to_string();
     assert!(said.starts_with("cannot read "), "{said}");
     std::fs::create_dir_all(bare.path().join("crates/js-lease-server/src")).expect("src");
     std::fs::write(bare.path().join("crates/js-lease-server/src/lib.rs"), "").expect("lib.rs");
-    let said = check(bare.path(), &[tree.clone()], &[])
+    let said = check(bare.path(), std::slice::from_ref(&tree), &[])
         .expect_err("no docs")
         .to_string();
     let docs = bare.path().join("docs");
