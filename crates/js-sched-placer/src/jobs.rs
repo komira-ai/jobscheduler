@@ -2,13 +2,14 @@
 //! 5.3, steps 5 and 6, 5.4, 6.2 and 6.7, and section 8, rows 11, 12, 17 and 25).
 //!
 //! With the job tables, the server runs a **pass** over the
-//! queue on each tick (the server's `Agents::place_jobs`) and on its placement poller: the same
-//! pass when a submit pokes it, and `Agents::place_jobs_after_beat` when a heartbeat of a host
-//! that speaks the per-job messages pokes it: a job end, a cancel, a
-//! confirmed container, a host that joins and a heartbeat that changes a host's load all come to
-//! the server as one of those. The tick's pass always runs; a heartbeat's runs only when
-//! something it depends on changed since the last pass ([`SchedPlacer::place_jobs_if_changed`],
-//! `jobs_seen`). A pass ([`SchedPlacer::place_jobs_with`]):
+//! queue on each tick (the server's `Agents::place_jobs`) and on its placement poller
+//! (`Agents::place_jobs_if_changed`) when a submit or a heartbeat of a host that speaks the
+//! per-job messages pokes it: a job end, a cancel, a confirmed container, a host that joins and
+//! a heartbeat that changes a host's load all come to the server as one of those. The tick's
+//! pass always runs; the poller's runs only when something it depends on changed since the last
+//! pass ([`SchedPlacer::place_jobs_if_changed`], `jobs_seen`), and walks only the jobs queued
+//! since when they are all that changed (`jobs_resume`). A pass
+//! ([`SchedPlacer::place_jobs_with`]):
 //!
 //! 1. **Reads the tables as they stand**: every live (booked or releasing) allocation, every
 //!    queued job in queue order and every mark; taken again only when the job store wrote since
@@ -118,17 +119,19 @@ use js_jobs::{
 use js_registry::{HostState, HostView, WholeNodeConfig};
 use js_sched::Event;
 use js_sched::ceiling::within_ceiling;
-use js_sched::queue_status::{self, Outcome};
+use js_sched::queue_status::Outcome;
 use js_types::Timestamp;
 use js_types::sched::{FarmTime, LeaseId as SchedLeaseId, LeaseKind, OperationId, WorkKey};
-use js_types::{HostId, JobNetwork, QueueCode, QueueNote};
+use js_types::{HostId, JobNetwork};
 use tracing::warn;
 
 use super::curve_room::shadow::ShadowRound;
 use super::jobs_backfill::JobWalk;
+use super::jobs_noted::Noted;
 use super::jobs_request::booking;
 pub(crate) use super::jobs_request::job_capabilities;
 pub use super::jobs_request::job_request;
+use super::jobs_resume::{Resume, WalkEnd};
 use super::jobs_retry::placeable;
 use super::jobs_walker::{Walker, walker};
 use super::whole_jobs::{WholeJobStep, WholeJobs};
@@ -380,6 +383,21 @@ impl Engine {
         now: FarmTime,
         hold: bool,
     ) -> (Vec<Decided>, Vec<(JobId, bool)>) {
+        let (decided, waiting, _) = self.walk_from((queued, 0, None), open, now, hold);
+        (decided, waiting)
+    }
+
+    /// [`Engine::walk_holding`] of the jobs of `queued` from `from` on, behind those before it,
+    /// which a walk that ended at `seed` walked (`jobs_resume`): the walk goes on from where that
+    /// one ended, the hosts it held held still; with no `seed`, `from` is 0 and every job is
+    /// walked. Also answers where this walk ends.
+    pub(super) fn walk_from(
+        &mut self,
+        (queued, from, seed): (&[JobRecord], usize, Option<WalkEnd>),
+        open: &BTreeMap<HostId, OpenHost>,
+        now: FarmTime,
+        hold: bool,
+    ) -> (Vec<Decided>, Vec<(JobId, bool)>, WalkEnd) {
         let nodes: BTreeMap<HostId, (super::Node, &OpenHost)> = open
             .iter()
             .filter_map(|(host, offer)| {
@@ -406,6 +424,7 @@ impl Engine {
         self.begin_curve_walk(nodes.keys(), queued, now);
         let sized = queued
             .iter()
+            .skip(from)
             .map(|job| (job, self.sized_job(job, day, open)));
         let walkers: Vec<Walker> = sized
             .filter_map(|(job, sized)| Some(self.shaped(walker(&sized, now)?, job, now)))
@@ -444,8 +463,12 @@ impl Engine {
             self.book_provider_down(job, host, named);
         }
         let hosts: BTreeSet<HostId> = nodes.keys().cloned().collect();
-        let order: Vec<usize> = (0..walkers.len()).collect();
-        let ends = walkers.iter().map(|w| self.job_end(w, now)).collect();
+        let ends: Vec<Option<usize>> = walkers.iter().map(|w| self.job_end(w, now)).collect();
+        let seed = seed.unwrap_or_else(|| WalkEnd::start(&hosts, now));
+        let began = seed.began();
+        let (mut walked, (walkers, usable, ends)) = seed.behind((walkers, usable, ends));
+        let behind = walked.waited.len();
+        let order: Vec<usize> = (behind..walkers.len()).collect();
         let mut walk = JobWalk {
             engine: self,
             walkers: &walkers,
@@ -455,10 +478,13 @@ impl Engine {
             settled: false,
             now,
         };
-        let placed = js_sched::walk_in_order(&order, &hosts, &mut walk);
+        let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
+        let ends = std::mem::take(&mut walk.ends);
         self.sched.drop_matches();
         self.end_curve_walk(now);
-        let decided = walkers.into_iter().zip(placed).zip(&usable);
+        let end = WalkEnd::of(began, walked, (&walkers, &ends));
+        let walkers = walkers.into_iter().skip(behind);
+        let decided = walkers.zip(placed).zip(usable.iter().skip(behind));
         let mut placements = Vec::new();
         let mut waiting = Vec::new();
         for ((walker, host), capable) in decided {
@@ -469,7 +495,7 @@ impl Engine {
                 None => waiting.push((walker.job, !capable.is_empty())),
             }
         }
-        (placements, waiting)
+        (placements, waiting, end)
     }
 
     /// One placement round for `walker`, held to `room`, the hosts the walk leaves open to
@@ -650,18 +676,23 @@ impl SchedPlacer {
     ) -> Result<Vec<JobId>, JobStoreError> {
         let _pass = self.pass();
         let taken = self.taken(jobs, hosts, sinks.1)?;
-        self.pass_seen(jobs, hosts, sinks, taken)
+        self.pass_seen(jobs, hosts, sinks, taken, None)
     }
 
     /// The steps of a pass ([`SchedPlacer::place_jobs_with`]) on `tables`, the job tables it
-    /// took, under the pass's lock.
+    /// took, under the pass's lock; the jobs it placed. With `resume`, where the walk of the
+    /// last pass ended, and when the jobs it walked are still the first of the queue, on the
+    /// same hosts, and every job behind them books a shape, only those behind them are walked,
+    /// from there, and the whole-host jobs are left as they are (`jobs_resume`). Also answers
+    /// where this pass's walk ended, when it placed nothing. The pass tells `metrics` first how
+    /// many queued jobs it examines: every job `tables` hold, or those it walks from `resume`.
     pub(super) fn place_queued<S: js_state::Store, I: IdSource>(
         &self,
         jobs: &JobStore<S, I>,
         hosts: &JobHosts<'_>,
         (starts, metrics): (&dyn JobStarts, &dyn PassMetrics),
-        tables: &super::jobs_seen::Tables,
-    ) -> Vec<JobId> {
+        (tables, resume): (&super::jobs_seen::Tables, Option<Resume>),
+    ) -> (Vec<JobId>, Option<Resume>) {
         // A host whose cordon the job store holds takes no new job, whichever server placed the
         // cordon (the registry knows another server's only from its tick). Each cordon lapses
         // by the clock, so it is judged at this pass.
@@ -678,6 +709,12 @@ impl SchedPlacer {
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
+        let from = resume.and_then(|resume| resume.matching((hosts.open, now), &ready));
+        let (behind, seed) = from.map_or((0, None), |(behind, end)| (behind, Some(end)));
+        let resumed: Option<BTreeSet<&JobId>> = seed
+            .as_ref()
+            .map(|_| ready.iter().skip(behind).map(|job| &job.id).collect());
+        metrics.jobs_examined(resumed.as_ref().map_or(queued.len(), BTreeSet::len));
         let open: BTreeSet<HostId> = hosts.open.keys().cloned().collect();
         // The whole-host engine holds a job to the capabilities it records (`layered-rootfs` and
         // each `mount-provider.<name>` for its layers and mounts), but not to the hosts that run
@@ -712,7 +749,10 @@ impl SchedPlacer {
             });
             engine.rank_hosts(hosts.open);
             engine.set_room(Room::of(hosts.open, live));
-            engine.whole_jobs(&input, now)
+            match &resumed {
+                Some(_) => Vec::new(),
+                None => engine.whole_jobs(&input, now),
+            }
         };
         self.read_live_curves(jobs, live);
         let mut noted = Noted {
@@ -745,7 +785,11 @@ impl SchedPlacer {
                 }
             }
         }
-        let (decided, waiting) = self.engine().walk_jobs(&ready, hosts.open, now);
+        let walk = (&ready[..], behind, seed);
+        let (decided, waiting, end) = self.engine().walk_from(walk, hosts.open, now, true);
+        let next = decided
+            .is_empty()
+            .then(|| Resume::new(&ready, hosts.open, end));
         self.engine().take_refused().announce(metrics);
         let mut pictured = room::Pictured::of(live);
         for (job, host, booked, mut placement) in self.sized_from_of(&ready, decided, now) {
@@ -779,7 +823,9 @@ impl SchedPlacer {
             waits.insert(job.id.clone(), Outcome::WholeHost { emptying: host });
         }
         let committed: BTreeSet<&JobId> = placed.iter().collect();
-        let unplaced = queued.iter().filter(|job| !committed.contains(&job.id));
+        let walked = |job: &&JobRecord| resumed.as_ref().is_none_or(|ids| ids.contains(&job.id));
+        let unplaced = queued.iter().filter(walked);
+        let unplaced = unplaced.filter(|job| !committed.contains(&job.id));
         for job in unplaced {
             let notes = noted.waiting(&job.id, waits.remove(&job.id));
             if !job.queue.changed_by(&notes) {
@@ -798,7 +844,7 @@ impl SchedPlacer {
                 }
             }
         }
-        placed
+        (placed, next)
     }
 
     /// Writes `step`, one decision of the engine for a whole-host job: the job a commit placed,
@@ -844,46 +890,6 @@ impl SchedPlacer {
                 Ok(Some(job.clone()))
             }
         }
-    }
-}
-
-/// What a pass records on each queued job's queue status (`docs/design/queue-status.md`): the
-/// code each showed when the pass read it, and what pass 2 told of each since the last pass.
-pub(super) struct Noted {
-    codes: BTreeMap<JobId, QueueCode>,
-    outcomes: BTreeMap<JobId, Vec<Outcome>>,
-    /// What pass 2 told of each job whose notes were taken this pass, until its write lands.
-    taken: BTreeMap<JobId, Vec<Outcome>>,
-}
-
-impl Noted {
-    /// The notes of `job`: what pass 2 told of it, then `last`, the pass's own outcome.
-    fn notes(&mut self, job: &JobId, last: Option<Outcome>) -> Vec<QueueNote> {
-        let current = self.codes.get(job).copied().unwrap_or_default();
-        let told = self.outcomes.remove(job).unwrap_or_default();
-        let mut outcomes = told.clone();
-        self.taken.insert(job.clone(), told);
-        outcomes.extend(last);
-        queue_status::notes(current, &outcomes)
-    }
-
-    /// What pass 2 told of `job`, whose write with its notes did not land, given back: to this
-    /// pass, for the job's queue status write after a placement that failed.
-    fn unwritten(&mut self, job: &JobId) {
-        let told = self.taken.remove(job).unwrap_or_default();
-        self.outcomes.insert(job.clone(), told);
-    }
-
-    /// The notes of `job`, placed on `host`, for its placement's commit.
-    fn placed(&mut self, job: &JobId, host: &HostId) -> Vec<QueueNote> {
-        let host = host.clone();
-        self.notes(job, Some(Outcome::Placed { host }))
-    }
-
-    /// The notes of the queued `job` the pass did not place, which waits as `wait` says (none
-    /// for a job the pass does not walk).
-    fn waiting(&mut self, job: &JobId, wait: Option<Outcome>) -> Vec<QueueNote> {
-        self.notes(job, wait)
     }
 }
 

@@ -3,10 +3,11 @@
 //! heard on a connection of this server's own ([`Listener`]) and turned into the wakes this
 //! server already has for its own writes.
 //!
-//! - **The queue** pokes the placement poller ([`crate::poller::Poller::poke_after_beat`]): a
-//!   job another server queued, an allocation it freed or a cancel it took is placed now, not at
-//!   the next tick. The pass reads the store's head first and is skipped when nothing it reads
-//!   changed, so a notice for something it has seen costs a read.
+//! - **The queue** pokes the placement poller as a submit does ([`crate::poller::Poller::poke`]),
+//!   so its pass is not spaced like a heartbeat's: a job another server queued, an allocation it
+//!   freed or a cancel it took is placed now, not at the next tick. The pass reads the store's
+//!   head first and is skipped when nothing it reads changed, so a notice for something it has
+//!   seen costs a read.
 //! - **A host** wakes the host's held heartbeat ([`crate::held_beat`]) and held dispatch poll
 //!   ([`crate::dispatch_state`]), as a placement of this server's own does: a start or stop
 //!   another server wrote for the host goes out now, not at the poll's recheck or the beat's
@@ -105,7 +106,9 @@ pub(crate) fn heard_by(agents: &Agents, heard: &Heard) {
             agents.dispatching.wakes.wake_all();
         }
         Heard::Notice(notice) => match Wake::of(notice) {
-            Some(Wake::Queue) => agents.poller.poke_after_beat(),
+            // A commit another server made to the queue (a submit, a requeue, a free, a
+            // cancel): a change of the store, like a submit here, so its pass is not spaced.
+            Some(Wake::Queue) => agents.poller.poke(),
             Some(Wake::Host(host)) => {
                 agents.wakes.wake(&host);
                 agents.dispatching.wakes.wake(&host);

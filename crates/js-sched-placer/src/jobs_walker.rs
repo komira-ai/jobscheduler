@@ -16,6 +16,7 @@ use super::jobs::{job_network, job_request};
 use super::whole_jobs;
 
 /// A queued job, as a pass offers it to the engine.
+#[derive(Debug, Clone)]
 pub(super) struct Walker {
     pub(super) job: JobId,
     /// Whether the job runs on the machine itself (host isolation).

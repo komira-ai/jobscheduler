@@ -202,9 +202,10 @@ impl InProcess {
 
     /// The placement poller's turn, which the server runs on a task of its own and this seam
     /// leaves to its caller: when a submit or a heartbeat has poked the poller since the last
-    /// turn, one pass over the queued jobs (the forced one after a submit, the heartbeat's
-    /// skip-if-unchanged one otherwise), and `true`; otherwise nothing, and `false`. A caller
-    /// that never calls it has its jobs placed by the next tick.
+    /// turn, one pass over the queued jobs, at once (skipped when nothing it depends on changed,
+    /// and walking only the jobs queued since when they are all that changed), and `true`;
+    /// otherwise nothing, and `false`. A caller that never calls it has its jobs placed by the
+    /// next tick.
     pub async fn poll(&self) -> bool {
         crate::poller::poked_pass(self.shared.agents()).await
     }
