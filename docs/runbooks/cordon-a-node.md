@@ -91,8 +91,7 @@ It extends and lifts only its own cordon:
 
 - With no cordon in force, the first call places one, held by the verb's holder.
 - When a cordon is in force that another holder holds (an operator's, which names no holder, or a
-  requester's with another name), the server leaves it exactly as it was: the verb prints `kept
-  host=<id> reason=already_cordoned holder=<holder, or -> expires_in_ms=<n>`, renews nothing, lifts
+  requester's with another name), the server leaves it exactly as it was: the verb prints `kept host=<id> reason=already_cordoned holder=<holder, or -> expires_in_ms=<n>`, renews nothing, lifts
   nothing and exits 3. A cordon that is found is no longer extended, so a requester that died is
   not kept alive by the next one: its cordon lapses within its last `--lease-secs`, and the next
   run then places its own.
@@ -145,7 +144,7 @@ last renewal (at most an hour).
 
 ## A measurement window
 
-```sh
+```sh ignore (needs root js-agent on a node, a running cordon and the placeholder measure_the_node command)
 log=$(mktemp)
 js-agent cordon --flags-file /etc/js-agent/flags --state-root /var/lib/js-agent/state \
     --for 2h > "$log" &

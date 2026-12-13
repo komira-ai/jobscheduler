@@ -1,8 +1,8 @@
 # Results of the report's measurements
 
-This directory is where the measured results behind [the report](../jobscheduler.html) go. It holds none yet: every cell of the report's section "What we have measured, and what not yet" is open, and a cell is filled only from a result produced as this page says.
+This directory is where the measured results behind the report, `docs/report/jobscheduler.html`, go. It holds none yet: every cell of the report's section "What we have measured, and what not yet" is open, and a cell is filled only from a result produced as this page says.
 
-A result is one run of one plan of [`crates/js-measure/plans`](../../../crates/js-measure/plans) against a job server, and the analysis of its records by `js-analysis`. The harness and the record format are documented in [`crates/js-measure/src/lib.rs`](../../../crates/js-measure/src/lib.rs); the statistics in [`docs/design/bench-analysis.md`](../../design/bench-analysis.md).
+A result is one run of one plan of `crates/js-measure/plans` against a job server, and the analysis of its records by `js-analysis`. The harness and the record format are documented in `crates/js-measure/src/lib.rs`; the statistics in [`docs/design/bench-analysis.md`](../../design/bench-analysis.md).
 
 ## The plans
 
@@ -123,8 +123,8 @@ One line per minute of each host a run used, over the run's window.
 
 ### `analysis.md` and `analysis.json`
 
-The report of `js-analysis`: per setting, arm and metric the measured runs with a value, the missing ones, the warm-ups, the mean and its 95% interval, the median, the standard deviation, the range, std/mean and its 95% interval; the comparison of each arm with the baseline (the 95% Welch interval of the difference of means, the relative change and its interval, a permutation p-value, a verdict, and whether it is underpowered); the runs per arm that resolve a 5% and a 10% effect; and, last, every run. The fields are the types of [`crates/js-analysis/src/types.rs`](../../../crates/js-analysis/src/types.rs).
+The report of `js-analysis`: per setting, arm and metric the measured runs with a value, the missing ones, the warm-ups, the mean and its 95% interval, the median, the standard deviation, the range, std/mean and its 95% interval; the comparison of each arm with the baseline (the 95% Welch interval of the difference of means, the relative change and its interval, a permutation p-value, a verdict, and whether it is underpowered); the runs per arm that resolve a 5% and a 10% effect; and, last, every run. The fields are the types of `crates/js-analysis/src/types.rs`.
 
 ## Checking the plans
 
-`cargo test -p js-measure --test suite plans::` checks that every plan validates, that its workload expands to the jobs this page describes, that this page names every column the harness writes, and that a run of each plan on the simulated farm, cut to 3 runs per arm after 1 warm-up, analyses to the golden in [`crates/js-measure/tests/golden`](../../../crates/js-measure/tests/golden). The goldens are simulated runs, not measurements: the simulated farm places every job alike whatever it asks for, so the two arms of a plan give the same numbers there, and the goldens check the path from plan to report, not a difference of arms.
+`cargo test -p js-measure --test suite plans::` checks that every plan validates, that its workload expands to the jobs this page describes, that this page names every column the harness writes, and that a run of each plan on the simulated farm, cut to 3 runs per arm after 1 warm-up, analyses to the golden in `crates/js-measure/tests/golden`. The goldens are simulated runs, not measurements: the simulated farm places every job alike whatever it asks for, so the two arms of a plan give the same numbers there, and the goldens check the path from plan to report, not a difference of arms.

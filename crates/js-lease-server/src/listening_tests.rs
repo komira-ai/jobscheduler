@@ -6,7 +6,7 @@
 use js_jobs::{JobId, JobState, NewJob, Wake};
 use js_state::postgres::Heard;
 use js_state::{Notice, StoreError};
-use js_types::HostId;
+use js_types::{Clock, HostId};
 
 use super::{heard_by, start};
 use crate::agent_api::job_rig::{Rig, clocked_rig, spec};
@@ -52,6 +52,21 @@ async fn a_queue_notice_brings_the_pass_that_places_what_another_server_queued()
     heard_by(&rig.agents, &Heard::Notice(Wake::Queue.notice()));
     assert!(rig.agents.poller.take_poke(), "the notice pokes the poller");
     run(&rig.agents).await;
+    assert_eq!(rig.job(&id).state, JobState::Placed);
+}
+
+/// Asserts that a queue notice's pass runs at once even right after a heartbeat's pass began:
+/// the notice tells of a commit to the queue, like a submit, and is not spaced like a beat. A
+/// heartbeat's pass is begun (its gap starts now), then the notice comes, and the pass it
+/// brings is not put off and places the job. It catches a queue notice spaced like a heartbeat,
+/// whose pass would run up to a gap later.
+#[tokio::test]
+async fn a_queue_notice_right_after_a_heartbeats_pass_brings_its_pass_at_once() {
+    let (rig, id) = queued_elsewhere("listening_queue_unspaced");
+    assert_eq!(rig.agents.poller.beat_wait(rig.agents.clock.now()), None);
+    heard_by(&rig.agents, &Heard::Notice(Wake::Queue.notice()));
+    assert!(rig.agents.poller.take_poke(), "the notice pokes the poller");
+    assert_eq!(run(&rig.agents).await, None, "the pass is not put off");
     assert_eq!(rig.job(&id).state, JobState::Placed);
 }
 

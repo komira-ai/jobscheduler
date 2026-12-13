@@ -47,7 +47,7 @@ agent, and the update hook reads the same file. The rules:
 - A regular file (a link is followed), owned by root or by the user running the agent, and not
   writable by group or others.
 
-```
+```text
 # /etc/js-agent/flags
 --server=https://js.example.com:8443
 --pool=farm
@@ -60,7 +60,7 @@ agent, and the update hook reads the same file. The rules:
 `--server`, `--pool`, `--host-cert` and `--host-key` are required. `--host-id` and `--ca-cert` are optional (a host of a host group may give `--host-id-from-facts=/var/lib/hostkeeper/facts.json` instead of `--host-id`, never both). Set the mode
 and owner:
 
-```
+```sh ignore (changes owner and mode of the flags file as root on a node; absent in the docs sandbox)
 chown root:root /etc/js-agent/flags
 chmod 644 /etc/js-agent/flags
 ```
@@ -78,7 +78,7 @@ against the name in `--server`. The agent's journal shows one line when lookups 
 What the agent remembers is lost when it restarts. To let a node start, or restart, while the name
 cannot be looked up, give the address beside the name:
 
-```
+```text
 --server=https://js.example.com:8443
 --server-address=192.0.2.10
 ```
@@ -151,14 +151,14 @@ override that sets `ExecStart=`, and move `--server` and `--pool` into `/etc/js-
 hostkeeper's coordinator decides which services a node runs. All the `hostkeeper ctl` commands
 below take the coordinator's address, its CA and an operator token file:
 
-```
+```sh ignore (hostkeeper ctl calls the hostkeeper control endpoint over the network with an operator token)
 hostkeeper ctl --endpoint https://hostkeeper.example.com:9443 --ca-file ./ca.pem \
     --token-file ./operator-token services assign --node-id node-5 --service js-agent
 ```
 
 You can instead name the service when you approve the node's enrollment:
 
-```
+```sh ignore (hostkeeper ctl approves an enrollment over the network with an operator token and placeholder ids)
 hostkeeper ctl --endpoint https://hostkeeper.example.com:9443 --ca-file ./ca.pem \
     --token-file ./operator-token enrollment approve --request-id REQUEST_ID \
     --key-sha256 KEY_SHA256 --host-id node-5 --role farm --services js-agent
@@ -178,7 +178,7 @@ prints (`targets=...`): one `apt` entry per Linux platform, naming the repositor
 `/usr/bin/js-agent update-hook`, its bounds, the run unit `js-agent-crun.service` and the hook's
 params):
 
-```
+```sh ignore (hostkeeper ctl sets a desired release over the network; the request file and token file are absent)
 hostkeeper ctl --endpoint https://hostkeeper.example.com:9443 --ca-file ./ca.pem \
     --token-file ./operator-token releases set-desired --service js-agent --request ./request.json
 ```
@@ -215,14 +215,14 @@ you set `--host-id`), `source: registered` and `state: live` with a recent heart
 
 The unit is active, and the package is the release's:
 
-```
+```sh ignore (systemctl and dpkg-query read an installed js-agent on a Debian host, absent in the sandbox)
 systemctl status js-agent-crun.service
 dpkg-query --show js-agent
 ```
 
 hostkeeper's view of the node and of the service:
 
-```
+```sh ignore (hostkeeper admin and ctl read a running hostkeeper and its control endpoint; absent in the sandbox)
 hostkeeper admin status
 hostkeeper ctl --endpoint https://hostkeeper.example.com:9443 --ca-file ./ca.pem \
     --token-file ./operator-token releases status --service js-agent

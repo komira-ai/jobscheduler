@@ -1,28 +1,48 @@
-//! The documentation check: every `js` command the runbooks show, and every `/v1/` route the
-//! runbooks and the gateway's page name, exists. It is used by the `doc_refs` test rather
-//! than a verb: `cargo test -p xtask --test doc_refs`.
+//! The documentation check: every command and flag of `js`, `js-agent` and `js-lease-server` the
+//! pages show, and every `/v1/` route the runbooks and the gateway's page name, exists. It is used
+//! by the `doc_refs` test rather than a verb: `cargo test -p xtask --test doc_refs`.
 //!
-//! **Which documents.** Every `.md` file of [`RUNBOOKS`], in name order, then
-//! [`GATEWAY_DOC`] ([`documents`]).
+//! **Which documents.** `README.md` and every `.md` file under `docs/`, at any depth, but
+//! `docs/agents/` (the shared core of `AGENTS.md`, not a page): the page set of `docs/docs.toml`,
+//! in name order ([`documents`]). The routes are read from the runbooks and the gateway's page
+//! only ([`names_routes`]): the other pages, the design pages above all, name routes that are
+//! proposals.
 //!
 //! **What is a command.** A line of a fenced block (between two lines that start with three
-//! backticks), joined with the lines after it while it ends with `\`, that starts with `js `
-//! once its indentation and a `$ ` prompt are dropped; and an inline code span (between two
-//! backticks) outside a fenced block that starts with `js ` ([`commands`]). A continued line
-//! that a fence closes is read as it stands. `js-agent` and other programs are not `js`, and
-//! neither is a `js` behind `sudo`, a variable assignment or `$(`, nor in a `~~~` fence: the
-//! documents show none.
+//! backticks), joined with the lines after it while it ends with `\`, that starts with a program
+//! name and a space once its indentation and a `$ ` prompt are dropped; and an inline code span
+//! (between two backticks) outside a fenced block that starts so ([`commands`]). The programs are
+//! those of [`Program`]. A fence's language is the first word of its info string (`sh`, and
+//! `sh ignore (a reason)` too: the attributes follow it). Which fences are read depends on the
+//! page. A page outside `docs/design/` is read as a page of what exists: every fence but
+//! `output`, `diagram`, `toml` and `json` ones (which hold output, a picture or a file), and
+//! every span. A page under `docs/design/` describes proposals: only the lines of `sh` fences are
+//! read, no span, since a proposal's `text` fence and prose show flags the program does not have
+//! yet. A continued line that a fence closes is read as it stands. A program name behind
+//! `sudo`, a variable assignment or `$(` is not read, nor is one in a `~~~` fence: the pages
+//! show none. `js-agent` is not `js`, and neither is `jsx`.
 //!
-//! **What a command must be** ([`resolve`]). Its words are read as the parser of `js` reads
-//! them, against the tree it parses with (`js_cli::command()`, built so that the global flags
-//! and `--help` are on every command): a `--name` or `--name=value` must be a flag of the
-//! command the words so far name (a flag that takes a value takes the next word when it has
-//! no `=`), and while that command has subcommands the next other word must be one of them.
-//! A word after a command without subcommands is its argument. A placeholder such as
-//! `<client token>` or `'a b'` is one word. The words end at `--` (the rest is the program
-//! a command runs), at `...` (the text leaves the rest out), and at a shell operator (`|`,
-//! `||`, `&&`, `;`, an output redirect, a `#` comment). Flags are read by their long names
-//! only: a word with one dash is read as a command word.
+//! **What a command must be** ([`resolve_program`]). Its words are read as the parser of the
+//! program reads them, against the tree it parses with (built so that the global flags and
+//! `--help` are on every command): a `--name` or `--name=value` must be a flag of the command
+//! the words so far name (a flag that takes a value takes the next word when it has no `=`), and
+//! while that command has subcommands the next other word must be one of them. A word after a
+//! command without subcommands is its argument. A placeholder such as `<client token>` or
+//! `'a b'` is one word. The synopsis marks of a page are read as the page means them: a word
+//! leaves out the `[` that opens and the `]` and `...` that close an optional part
+//! (`[--pool <name>]...`). The words end at `--` (the rest is the program a command runs), at a
+//! word that starts `...` (the text leaves the rest out), and at a shell operator (`|`, `||`,
+//! `&&`, `;`, an output redirect, a `#` comment). Flags are read by their long names only: a
+//! word with one dash is read as a command word. Hidden flags count: the program accepts them.
+//!
+//! **Verbs outside the parser.** `js-agent` and `js-lease-server` answer some first words before
+//! they parse a flag (`js-agent cordon`, `js-agent update-hook`, `js-lease-server job-store`).
+//! A [`Verb`] of the program names one: with its own tree (`js-agent cordon` is
+//! `js_agent::cordon::Args`) its flags are read as above, against that tree; without one the
+//! verb is accepted by name and its words are not read, as no parser of it is reachable from
+//! here (the hand-parsed `update-hook` of both programs, `js-agent clear-taint`,
+//! `crun-start-refused`, `crun-gpu-dropin` and the hidden `__` verbs, `js-lease-server
+//! job-store`). The test lists them with the source line that names each.
 //!
 //! **What is a route.** Every text that starts `/v1/`, anywhere in the document (in a URL,
 //! code or prose), up to the first character that cannot be in a route template (a
@@ -48,6 +68,18 @@ use syn::visit::Visit;
 use syn::{
     Attribute, Expr, ExprLit, ExprMethodCall, ImplItemFn, ItemFn, ItemImpl, ItemMod, Lit, Meta,
 };
+
+/// The front page, from the repository root.
+pub const README: &str = "README.md";
+
+/// The directory of the pages, from the repository root.
+pub const DOCS: &str = "docs";
+
+/// The directory under [`DOCS`] that is no page: the shared core of `AGENTS.md`.
+pub const AGENTS_DOCS: &str = "docs/agents";
+
+/// The pages that describe proposals, as a path prefix from the repository root.
+pub const DESIGN: &str = "docs/design/";
 
 /// The runbooks, from the repository root.
 pub const RUNBOOKS: &str = "docs/runbooks";
@@ -78,6 +110,51 @@ pub enum DocError {
         /// The parser's message.
         message: String,
     },
+}
+
+/// A program the pages show, with the first words it answers before it parses a flag.
+#[derive(Debug, Clone)]
+pub struct Program {
+    /// The name the pages write.
+    pub name: &'static str,
+    /// The parser of the program's flags, built.
+    pub tree: clap::Command,
+    /// The first words that the program answers before it parses its flags.
+    pub verbs: Vec<Verb>,
+}
+
+/// A first word a program answers before it parses its flags (`js-agent cordon`).
+#[derive(Debug, Clone)]
+pub struct Verb {
+    /// The word.
+    pub name: &'static str,
+    /// The parser of the words after it, built; none when no parser of it is reachable and
+    /// the verb is accepted by name alone.
+    pub tree: Option<clap::Command>,
+}
+
+impl Program {
+    /// The program `name` whose flags `tree` parses, with no verb.
+    #[must_use]
+    pub fn new(name: &'static str, mut tree: clap::Command) -> Self {
+        tree.build();
+        Self {
+            name,
+            tree,
+            verbs: Vec::new(),
+        }
+    }
+
+    /// This program with the verb `name`, whose words `tree` parses (none: accepted by name).
+    #[must_use]
+    pub fn verb(mut self, name: &'static str, tree: Option<clap::Command>) -> Self {
+        let tree = tree.map(|mut tree| {
+            tree.build();
+            tree
+        });
+        self.verbs.push(Verb { name, tree });
+        self
+    }
 }
 
 /// A place where a document names a command or a route that does not exist.
@@ -112,35 +189,41 @@ pub struct Mention {
     pub text: String,
 }
 
-/// Every place under `root` where a document of [`documents`] names a command that `tree`
-/// does not parse, or a route that is neither one of `gateway` (route templates) nor one
-/// the server's source routes; in the order of the documents, then of their lines.
+/// Every place under `root` where a document of [`documents`] names a command that its
+/// program (one of `programs`) does not parse, or, in a document of [`names_routes`], a route
+/// that is neither one of `gateway` (route templates) nor one the server's source routes; in
+/// the order of the documents, then of their lines.
 ///
 /// # Errors
 ///
-/// [`DocError::Read`] for a document, the runbooks' directory or a source file of the
+/// [`DocError::Read`] for a document, a directory of the pages or a source file of the
 /// server that cannot be read (a `mod` whose file is missing), and [`DocError::Parse`] for
 /// a source file that does not parse.
-pub fn check(root: &Path, tree: &clap::Command, gateway: &[&str]) -> Result<Vec<Stale>, DocError> {
-    let mut tree = tree.clone();
-    tree.build();
+pub fn check(root: &Path, programs: &[Program], gateway: &[&str]) -> Result<Vec<Stale>, DocError> {
     let mut known: Vec<String> = gateway.iter().map(|route| (*route).to_owned()).collect();
     known.extend(server_routes(&root.join(SERVER_SRC))?);
     let mut stale = Vec::new();
     for file in documents(root)? {
         let text = read(&root.join(&file))?;
+        let design = file.starts_with(DESIGN);
         let mut found: Vec<Stale> = Vec::new();
-        for mention in commands(&text) {
-            if let Err((token, why)) = resolve(&tree, &mention.text) {
-                found.push(Stale {
-                    file: file.clone(),
-                    line: mention.line,
-                    token,
-                    why,
-                });
+        for program in programs {
+            for mention in commands(&text, design, program.name) {
+                if let Err((token, why)) = resolve_program(program, &mention.text) {
+                    found.push(Stale {
+                        file: file.clone(),
+                        line: mention.line,
+                        token,
+                        why,
+                    });
+                }
             }
         }
-        for mention in routes(&text) {
+        let named = match names_routes(&file) {
+            true => routes(&text),
+            false => Vec::new(),
+        };
+        for mention in named {
             if !route_exists(&mention.text, &known) {
                 found.push(Stale {
                     file: file.clone(),
@@ -156,75 +239,122 @@ pub fn check(root: &Path, tree: &clap::Command, gateway: &[&str]) -> Result<Vec<
     Ok(stale)
 }
 
-/// The documents the check reads, from the repository root: every `.md` file of
-/// [`RUNBOOKS`] in name order, then [`GATEWAY_DOC`].
+/// The documents the check reads, from the repository root, in name order: [`README`] and
+/// every `.md` file under [`DOCS`] at any depth, but those under [`AGENTS_DOCS`].
 ///
 /// # Errors
 ///
-/// [`DocError::Read`] when the runbooks' directory cannot be listed.
+/// [`DocError::Read`] when [`DOCS`] or a directory under it cannot be listed.
 pub fn documents(root: &Path) -> Result<Vec<String>, DocError> {
-    let dir = root.join(RUNBOOKS);
-    let failed = |source| DocError::Read {
-        path: dir.clone(),
-        source,
-    };
-    let mut names: Vec<String> = Vec::new();
-    for entry in std::fs::read_dir(&dir).map_err(failed)?.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.ends_with(".md") {
-            names.push(format!("{RUNBOOKS}/{name}"));
+    let mut names = vec![README.to_owned()];
+    let mut dirs = vec![DOCS.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        let path = root.join(&dir);
+        let entries = std::fs::read_dir(&path).map_err(|source| DocError::Read {
+            path: path.clone(),
+            source,
+        })?;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let page = format!("{dir}/{name}");
+            if page == AGENTS_DOCS {
+                continue;
+            }
+            if entry.path().is_dir() {
+                dirs.push(page);
+            } else if name.ends_with(".md") {
+                names.push(page);
+            }
         }
     }
     names.sort();
-    names.push(GATEWAY_DOC.to_owned());
     Ok(names)
 }
 
-/// The `js` commands `text` shows: in its fenced blocks and in its inline code spans.
+/// Whether the check reads the `/v1/` routes of the document `file` (from the repository
+/// root): the runbooks and [`GATEWAY_DOC`].
 #[must_use]
-pub fn commands(text: &str) -> Vec<Mention> {
+pub fn names_routes(file: &str) -> bool {
+    file.strip_prefix(RUNBOOKS)
+        .is_some_and(|rest| rest.starts_with('/'))
+        || file == GATEWAY_DOC
+}
+
+/// The commands of the program `program` that `text` shows: in its fenced blocks and, unless
+/// the page is a `design` page, in its inline code spans. A command is a text that starts
+/// with the program's name and a space.
+#[must_use]
+pub fn commands(text: &str, design: bool, program: &str) -> Vec<Mention> {
+    let start = format!("{program} ");
     let mut found = Vec::new();
-    let mut fenced = false;
+    // Outside a fenced block, none; inside one, whether its lines are read.
+    let mut fence: Option<bool> = None;
     let mut joined: Option<Mention> = None;
     for (index, line) in text.lines().enumerate() {
-        if line.trim_start().starts_with("```") {
-            fenced = !fenced;
-            found.extend(joined.take().and_then(command_of));
+        if let Some(info) = line.trim_start().strip_prefix("```") {
+            found.extend(
+                joined
+                    .take()
+                    .and_then(|logical| command_of(logical, &start)),
+            );
+            fence = match fence {
+                Some(_) => None,
+                None => Some(reads(info, design)),
+            };
             continue;
         }
-        if !fenced {
-            let spans = line.split('`').skip(1).step_by(2);
-            let spans = spans.filter(|span| span.starts_with("js "));
-            found.extend(spans.map(|span| Mention {
-                line: index + 1,
-                text: span.to_owned(),
-            }));
-            continue;
+        match fence {
+            None if design => {}
+            None => {
+                let spans = line.split('`').skip(1).step_by(2);
+                let spans = spans.filter(|span| span.starts_with(start.as_str()));
+                found.extend(spans.map(|span| Mention {
+                    line: index + 1,
+                    text: span.to_owned(),
+                }));
+            }
+            Some(false) => {}
+            Some(true) => {
+                let mut logical = joined.take().unwrap_or(Mention {
+                    line: index + 1,
+                    text: String::new(),
+                });
+                let part = line.trim_end();
+                logical
+                    .text
+                    .push_str(part.strip_suffix('\\').unwrap_or(part));
+                logical.text.push(' ');
+                if part.ends_with('\\') {
+                    joined = Some(logical);
+                } else {
+                    found.extend(command_of(logical, &start));
+                }
+            }
         }
-        let mut logical = joined.take().unwrap_or(Mention {
-            line: index + 1,
-            text: String::new(),
-        });
-        let part = line.trim_end();
-        logical
-            .text
-            .push_str(part.strip_suffix('\\').unwrap_or(part));
-        logical.text.push(' ');
-        if part.ends_with('\\') {
-            joined = Some(logical);
-            continue;
-        }
-        found.extend(command_of(logical));
     }
     found
 }
 
-/// The `js` command a fenced line (joined across continuations) shows, if it shows one.
-fn command_of(logical: Mention) -> Option<Mention> {
+/// The languages of the fences a page outside `docs/design/` shows that hold no command: the
+/// output of one, a picture, and files that docblocks reads itself.
+const NOT_COMMANDS: [&str; 4] = ["output", "diagram", "toml", "json"];
+
+/// Whether the lines of a fence whose info string is `info` are read as commands: the language
+/// is its first word, the attributes after it do not matter.
+fn reads(info: &str, design: bool) -> bool {
+    let language = info.split_whitespace().next().unwrap_or("");
+    match design {
+        true => language == "sh",
+        false => !NOT_COMMANDS.contains(&language),
+    }
+}
+
+/// The command starting `start` that a fenced line (joined across continuations) shows, if
+/// it shows one.
+fn command_of(logical: Mention, start: &str) -> Option<Mention> {
     let shown = logical.text.trim_start();
     let shown = shown.strip_prefix("$ ").unwrap_or(shown);
-    shown.starts_with("js ").then(|| Mention {
+    shown.starts_with(start).then(|| Mention {
         line: logical.line,
         text: shown.trim_end().to_owned(),
     })
@@ -255,8 +385,9 @@ fn in_route(c: char) -> bool {
     c.is_ascii_alphanumeric() || "_-{}:.*%/".contains(c)
 }
 
-/// Whether `command` (starting with `js`) is a command of `tree` (a built tree); when it is
-/// not, the first word that does not resolve and what is missing.
+/// Whether `command` (starting with the program's name) is a command of `tree` (a built
+/// tree), the program being the one `tree` parses; when it is not, the first word that does not
+/// resolve and what is missing.
 ///
 /// # Errors
 ///
@@ -264,13 +395,55 @@ fn in_route(c: char) -> bool {
 /// none of its subcommands.
 pub fn resolve(tree: &clap::Command, command: &str) -> Result<(), (String, String)> {
     let words = split(command);
-    let mut at = tree;
-    let mut path = vec![tree.get_name().to_owned()];
-    let mut rest = words.iter().skip(1);
+    walk(tree, vec![tree.get_name().to_owned()], words.iter().skip(1))
+}
+
+/// Whether `command` (starting with the name of `program`) is a command of it: its first
+/// word is a verb of the program (then its words are read against the verb's tree, or not read
+/// at all when it has none), or it is read against the program's own tree; when it is not, the
+/// first word that does not resolve and what is missing.
+///
+/// # Errors
+///
+/// As [`resolve`].
+pub fn resolve_program(program: &Program, command: &str) -> Result<(), (String, String)> {
+    let words = split(command);
+    let verb = words
+        .get(1)
+        .and_then(|word| program.verbs.iter().find(|verb| verb.name == word.as_str()));
+    match verb {
+        None => walk(
+            &program.tree,
+            vec![program.name.to_owned()],
+            words.iter().skip(1),
+        ),
+        Some(Verb { tree: None, .. }) => Ok(()),
+        Some(Verb {
+            name,
+            tree: Some(tree),
+        }) => walk(
+            tree,
+            vec![program.name.to_owned(), (*name).to_owned()],
+            words.iter().skip(2),
+        ),
+    }
+}
+
+/// Reads `rest` (words after the command's name, `path` the names that led to `at`) against
+/// the tree `at`.
+fn walk<'a>(
+    mut at: &clap::Command,
+    mut path: Vec<String>,
+    mut rest: impl Iterator<Item = &'a String>,
+) -> Result<(), (String, String)> {
     while let Some(word) = rest.next() {
-        let word = word.as_str();
+        let word = word.trim_start_matches('[');
         if ends(word) {
             break;
+        }
+        let word = word.trim_end_matches(['.', ']']);
+        if word.is_empty() {
+            continue;
         }
         if let Some(long) = word.strip_prefix("--") {
             let (name, value) = long.split_once('=').unzip();
@@ -302,10 +475,11 @@ pub fn resolve(tree: &clap::Command, command: &str) -> Result<(), (String, Strin
     Ok(())
 }
 
-/// Whether `word` ends the words of `js`: the program's own arguments, an elision, or a
-/// shell operator.
+/// Whether `word` (without the `[` that opens an optional part) ends the words of a command:
+/// the program's own arguments, an elision, or a shell operator.
 fn ends(word: &str) -> bool {
-    ["--", "...", "|", "||", "&&", ";"].contains(&word)
+    ["--", "|", "||", "&&", ";"].contains(&word)
+        || word.starts_with("...")
         || word.starts_with(['>', '#'])
         || word.starts_with("2>")
 }

@@ -18,7 +18,7 @@ Examples use the host id `mac-1` and the group `mac-build`. Replace them.
   the one `js host list` shows for it, and the one its flags file gives (`--host-id`, or
   `--host-id-from-facts`). On the Mac:
 
-  ```
+  ```sh ignore (reads the host certificate on a Mac; no such file or openssl in the docs sandbox)
   openssl x509 -noout -text -in /var/lib/hostkeeper/identity/host.crt | grep -A1 'Subject Alternative Name'
   ```
 
@@ -34,10 +34,10 @@ Examples use the host id `mac-1` and the group `mac-build`. Replace them.
 ## 2. Name the certificate in the group's flags
 
 The group's config package (`js-agent-config-mac-build`,
-[packaging/js-agent-macos/README.md](../../packaging/js-agent-macos/README.md), "Config
+`packaging/js-agent-macos/README.md`, "Config
 packages") adds two lines to `/etc/js-agent/flags` and keeps the others:
 
-```
+```text
 --host-cert=/var/lib/hostkeeper/identity/host.crt
 --host-key=/var/lib/hostkeeper/identity/host.key
 ```
@@ -50,6 +50,5 @@ hostkeeper's renewal in place needs no restart.
 ## 3. What the Mac does when the package lands
 
 The config hook restarts the agent so that it reads the new flags, and the agent says hello with
-its certificate. Check it with `js host list --server https://<job service> --token-file <operator
-token>`: the Mac is `live` under its host id. An agent that holds a flags file naming `--token-file`
+its certificate. Check it with `js host list --server https://<job service> --token-file <operator token>`: the Mac is `live` under its host id. An agent that holds a flags file naming `--token-file`
 or `--instance-file` still starts: it reads neither file and warns once for each.

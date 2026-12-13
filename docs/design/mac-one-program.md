@@ -153,10 +153,10 @@ The question is whether launchd leaves a supervisor running when the agent's job
 
 **Apple's documentation.** `launchd.plist(5)`, read on macOS 26.6 with `man launchd.plist`:
 
-> AbandonProcessGroup <boolean>
+> AbandonProcessGroup `<boolean>`
 > When a job dies, launchd kills any remaining processes with the same process group ID as the job. Setting this key to true disables that behavior.
 
-> ExitTimeOut <integer>
+> ExitTimeOut `<integer>`
 > The amount of time launchd waits between sending the SIGTERM signal and before sending a SIGKILL signal when the job is to be stopped.
 
 So launchd sends `SIGTERM` to the job's own process, then `SIGKILL` after `ExitTimeOut` (120 s in the agent's plist), and then kills what is left in the job's process group. No page we found says launchd kills descendants that left that group.

@@ -35,7 +35,7 @@ use crate::config::{Clients, Entry, Role, Taken, Token, token_at};
 use crate::error::StartupError;
 
 /// The fields of a `[[client]]` table.
-const CLIENT_KEYS: &[&str] = &["name", "token_file", "role", "class", "trusted"];
+pub(super) const CLIENT_KEYS: &[&str] = &["name", "token_file", "role", "class", "trusted"];
 
 /// What the `class` of a `[[client]]` table must be.
 const CLASS_MUST: &str = "must be \"default\", \"pr-check\", \"target\" or \"release\"";

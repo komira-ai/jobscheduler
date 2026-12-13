@@ -324,10 +324,8 @@ max_spend_per_day  = "96.00"      # required too: the hard total bound (6.2 Caps
 idle = "10m"                      # required of a pool with accelerators (6.4)
 max_age = "6h"                    # required of a pool with accelerators: a host is retired at this age, busy or not
 min_host_lifetime = "15m"         # required of a pool with accelerators: idle never releases a younger host
-provider = { kind = "lambdalabs", api_key_file = "/run/credentials/js/lambda-key",
-             types = [{ name = "gpu_1x_a10" }] }
-network  = { kind = "tailscale", oauth_client_file = "/run/credentials/js/ts-oauth",
-             tag = "tag:js-agent" }
+provider = { kind = "lambdalabs", api_key_file = "/run/credentials/js/lambda-key", types = [{ name = "gpu_1x_a10" }] }
+network  = { kind = "tailscale", oauth_client_file = "/run/credentials/js/ts-oauth", tag = "tag:js-agent" }
 agent    = { x86_64 = { url = "https://pkgs.example.org/js-agent-x86_64", sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } }
 ```
 
@@ -382,12 +380,9 @@ max_age = "6h"
 min_host_lifetime = "15m"
 boot_timeout = "15m"          # default
 launch = "plan"               # default; "live" spends money
-provider = { kind = "lambdalabs", api_key_file = "/run/credentials/js/lambda-key",
-             regions = ["us-west-1", "us-east-1"], ssh_key = "my-key",   # regions, ssh_key optional
-             types = [{ name = "gpu_1x_h100_sxm5" }, { name = "gpu_8x_h100_sxm5" }] }
+provider = { kind = "lambdalabs", api_key_file = "/run/credentials/js/lambda-key", regions = ["us-west-1", "us-east-1"], ssh_key = "my-key", types = [{ name = "gpu_1x_h100_sxm5" }, { name = "gpu_8x_h100_sxm5" }] }   # regions, ssh_key optional
 network  = { kind = "tailscale", oauth_client_file = "/run/credentials/js/ts-oauth", tag = "tag:js-agent" }
-agent    = { x86_64  = { url = "https://pkgs.example.org/js-agent-x86_64",  sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" },
-             aarch64 = { url = "https://pkgs.example.org/js-agent-aarch64", sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } }
+agent    = { x86_64  = { url = "https://pkgs.example.org/js-agent-x86_64",  sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }, aarch64 = { url = "https://pkgs.example.org/js-agent-aarch64", sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" } }
 ```
 
 A pool whose hosts already have a route to the scheduler omits `network` (mode `default`). The
@@ -762,7 +757,7 @@ flag that already says it for the server's first start, `--boot initialise` (`bo
 later start is `--boot resume`, which also refuses a missing records file. A pool in `plan`
 mode starts without the file.
 
-```
+```text
 Planned -> Launching -> Booting -> Registered -> Draining -> Releasing -> Gone
               |  \-> Refused (dropped at the end of the step)    \-> Releasing (boot_timeout: no hello, host-contract)
               \-> Unresolved (Unknown) -> Booting (list shows it) | Failed (list lacks it after hold)
@@ -1360,8 +1355,7 @@ auth keys expire after 90 days and are not used.
    `/etc/jobscheduler/ts-authkey`, then `Run(["systemd-run", "--unit=tailscaled", "tailscaled", ...])`, a bounded wait for
    `tailscaled`'s socket (`Run(["sh", "-c", <constant loop>, "sh", <socket path>])`: at most 30
    checks, one second apart, then a `logger` line and a non-zero exit, which stops the boot), and
-   `Run(["tailscale", "up", "--auth-key=file:/etc/jobscheduler/ts-authkey", "--hostname=<name>",
-   "--accept-dns=true"])`. DNS is accepted because `advertise_url` is a MagicDNS name and the
+   `Run(["tailscale", "up", "--auth-key=file:/etc/jobscheduler/ts-authkey", "--hostname=<name>", "--accept-dns=true"])`. DNS is accepted because `advertise_url` is a MagicDNS name and the
    server's certificate is for that name, so the host must resolve it. Then `Run(["rm", "-f", "/etc/jobscheduler/ts-authkey"])`. The EXIT trap (7.3) removes the file
    too, if `tailscale up` fails.
 
@@ -1490,7 +1484,7 @@ client bounds every call, `http.rs`), and a panic is caught per pool.
 config has no `status_token_file`. The client token that exists on main stays as it is, with no new
 field. A launched host must not reach these routes: the ACL gives it the agent port only (8.3). `/healthz` is open, as today (`api.rs`).
 
-```jsonc
+```text
 { "pools": [ { "name": "gpu", "kind": "lambdalabs", "network": "tailscale", "exec": "container",
     "launch": "plan", "state": "available",      // checking | available | unavailable
     "credentials": { "ok": true, "checked_at_ms": 0 },

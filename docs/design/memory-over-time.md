@@ -415,7 +415,7 @@ memory-curve; what filled its memory charge`, with `host=`, `refused=` the count
 `detail=` the figures and terms below), at most once a minute of farm time per host
 (`MEMORY_TERMS_EVERY_MS`, `crates/js-sched-placer/src/refusals.rs`):
 
-```
+```text
 memory-curve x1 (latest job c-2: counted 13772MiB + new 12416MiB > limit 20480MiB slot=0 ahead=0s jobs=13772MiB
 leases=0MiB residual=0MiB reading=1356MiB reported=0/2 held=0MiB above_held=0MiB top=[c-1 compile age=-
 charge=12416MiB held=- by=curve; run-1 compile age=30s charge=1356MiB held=- by=curve] classes=[compile n=2

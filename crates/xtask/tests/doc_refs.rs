@@ -1,18 +1,60 @@
-//! The documentation check (`xtask::doc_refs`): the runbooks and the gateway's page name only
-//! `js` commands, flags and `/v1/` routes that exist; and the check's own rules, each on a
-//! small tree, text or source directory made here.
+//! The documentation check (`xtask::doc_refs`): the pages (README.md and everything under docs/
+//! but docs/agents/) name only commands and flags of `js`, `js-agent` and `js-lease-server`, and
+//! (in the runbooks and the gateway's page) `/v1/` routes, that exist; and the check's own rules,
+//! each on a small tree, text or source directory made here.
 
 use std::path::Path;
 
-use clap::{Arg, ArgAction, Command};
+use clap::{Arg, ArgAction, Command, CommandFactory as _};
 use js_testkit::dir::TestDir;
 use xtask::doc_refs::{
-    DocError, Mention, Stale, check, commands, documents, resolve, route_exists, routes,
-    server_routes,
+    DocError, Mention, Program, Stale, check, commands, documents, names_routes, resolve,
+    resolve_program, route_exists, routes, server_routes,
 };
 
 /// The repository root.
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The first words `js-agent` answers before it parses a flag, which no parser reachable from a
+/// test reads (the others are the constants the crates export), each with the source file that
+/// holds the word as `const VERB: &str = "<word>";`. `crun-start-refused` and `image-pull` have
+/// an exported constant, but only on Linux; the pages are the same on every platform.
+const AGENT_WORDS: [(&str, &str); 5] = [
+    ("clear-taint", "crates/js-agent/src/clear_taint/mod.rs"),
+    ("crun-start-refused", "crates/js-agent/src/start_refused.rs"),
+    ("crun-gpu-dropin", "crates/js-agent/src/gpu_dropin.rs"),
+    ("image-pull", "crates/js-agent/src/image/pull.rs"),
+    ("__image-fetch", "crates/js-agent/src/image/fetch.rs"),
+];
+
+/// The first word `js-lease-server` answers before it parses a flag, which is private to the
+/// crate, with its source file as in [`AGENT_WORDS`].
+const SERVER_WORDS: [(&str, &str); 1] = [("job-store", "crates/js-lease-server/src/cutover.rs")];
+
+/// The programs the pages show, as the real parsers read them: `js`; `js-agent` with `cordon`
+/// read by its own parser and every other verb accepted by name; and `js-lease-server` with its
+/// verbs accepted by name.
+fn programs() -> Vec<Program> {
+    let mut agent = Program::new("js-agent", js_agent::Cli::command())
+        .verb(
+            js_agent::cordon::VERB,
+            Some(js_agent::cordon::Args::command()),
+        )
+        .verb(js_agent::update_hook::VERB, None)
+        .verb(js_agent::update_hook::config::VERB, None)
+        .verb(js_agent::mac_supervisor::VERB, None)
+        .verb(js_agent::mac_accounts::cycle::VERB, None)
+        .verb(js_mac_provision::daemon::PF_ANCHOR_VERB, None);
+    for (word, _) in AGENT_WORDS {
+        agent = agent.verb(word, None);
+    }
+    let mut server = Program::new("js-lease-server", js_lease_server::Cli::command())
+        .verb(js_lease_server::update_hook::VERB, None);
+    for (word, _) in SERVER_WORDS {
+        server = server.verb(word, None);
+    }
+    vec![Program::new("js", js_cli::command()), agent, server]
+}
 
 /// A scratch directory under the target directory, removed when the test ends.
 fn scratch(name: &str) -> TestDir {
@@ -37,33 +79,42 @@ fn gateway() -> Vec<&'static str> {
         .collect()
 }
 
-/// Asserts that every `js` command the runbooks show resolves against the tree `js` parses
-/// with, and every `/v1/` route they and `docs/http-gateway.md` name is a route of the
-/// gateway or of the lease server, or the start of one. On a failure it lists each place as
-/// `file:line: token: why`.
+/// Asserts that every command of `js`, `js-agent` and `js-lease-server` the pages show
+/// resolves against the parser of the program, and every `/v1/` route the runbooks and
+/// `docs/http-gateway.md` name is a route of the gateway or of the lease server, or the start of
+/// one. On a failure it lists each place as `file:line: token: why`.
 #[test]
-fn the_runbooks_name_only_commands_and_routes_that_exist() {
-    let stale = check(Path::new(ROOT), &js_cli::command(), &gateway()).expect("the check runs");
+fn the_pages_name_only_commands_flags_and_routes_that_exist() {
+    let stale = check(Path::new(ROOT), &programs(), &gateway()).expect("the check runs");
     let shown: Vec<String> = stale.iter().map(Stale::to_string).collect();
     assert!(shown.is_empty(), "{}", shown.join("\n"));
 }
 
-/// Asserts that the check reads the runbooks and the page of the repository, and that the
-/// server's own routes it reads hold the agent, host, pool and usage routes.
+/// Asserts that the check reads the pages of the repository (the front page first, a runbook,
+/// a design page and the gateway's page, no page of `docs/agents/`, and more than a hundred
+/// pages: `find docs -name '*.md' -not -path 'docs/agents/*'` gave 110 when this was written,
+/// and README.md is one more), in name order, and that the server's own routes it reads hold
+/// the agent, host, pool and usage routes.
 #[test]
 fn the_check_reads_the_repositorys_documents_and_routes() {
-    let read = documents(Path::new(ROOT)).expect("the runbooks are listed");
+    let read = documents(Path::new(ROOT)).expect("the pages are listed");
     for file in [
+        "README.md",
+        "docs/index.md",
         "docs/runbooks/cordon-a-node.md",
         "docs/runbooks/first-live-launch.md",
+        "docs/design/configuration.md",
         "docs/http-gateway.md",
     ] {
         assert!(read.iter().any(|name| name == file), "{file}: {read:?}");
     }
-    assert_eq!(
-        read.last().map(String::as_str),
-        Some("docs/http-gateway.md")
+    assert_eq!(read.first().map(String::as_str), Some("README.md"));
+    assert!(read.is_sorted(), "{read:?}");
+    assert!(
+        read.iter().all(|name| !name.starts_with("docs/agents")),
+        "{read:?}"
     );
+    assert!(read.len() > 100, "{}", read.len());
     let server = server_routes(&Path::new(ROOT).join("crates/js-lease-server/src"))
         .expect("the server's source reads");
     for route in [
@@ -77,6 +128,64 @@ fn the_check_reads_the_repositorys_documents_and_routes() {
             "{route}: {server:?}"
         );
     }
+}
+
+/// Asserts that each first word the check accepts by name is still the program's: the source
+/// file of [`AGENT_WORDS`] and [`SERVER_WORDS`] holds `const VERB: &str = "<word>";`. Catches a
+/// verb that is renamed while the pages, and this table, keep the old word.
+#[test]
+fn the_verbs_accepted_by_name_are_the_programs_verbs() {
+    for (word, file) in AGENT_WORDS.into_iter().chain(SERVER_WORDS) {
+        let source = std::fs::read_to_string(Path::new(ROOT).join(file)).expect("the source");
+        let declared = format!("const VERB: &str = \"{word}\";");
+        assert!(source.contains(&declared), "{file}: {declared}");
+    }
+}
+
+/// Asserts the real programs as the pages meet them: the flags of `js-agent` (also a hidden
+/// one), of its `cordon` verb and of `js-lease-server` are accepted, and a flag that is not
+/// one of the program is refused with the program's name in the message.
+#[test]
+fn the_programs_are_the_real_parsers() {
+    let programs = programs();
+    let run = |program: usize, command: &str| resolve_program(&programs[program], command);
+    assert_eq!(
+        run(
+            1,
+            "js-agent --server https://x --pool p --label a=b --capability c=d --version"
+        ),
+        Ok(())
+    );
+    assert_eq!(run(1, "js-agent --token-file f"), Ok(()));
+    assert_eq!(
+        run(
+            1,
+            "js-agent cordon --server u --state-root d --for 2h --take-over"
+        ),
+        Ok(())
+    );
+    assert_eq!(
+        run(
+            2,
+            "js-lease-server --listen 127.0.0.1:1 --boot initialise --agent-pool-config p"
+        ),
+        Ok(())
+    );
+    assert_eq!(run(0, "js --json job list --states failed"), Ok(()));
+    assert_eq!(
+        run(1, "js-agent --cap c=d"),
+        Err((
+            "--cap".to_owned(),
+            "`js-agent` has no flag --cap".to_owned()
+        ))
+    );
+    assert_eq!(
+        run(1, "js-agent cordon --cap c=d"),
+        Err((
+            "--cap".to_owned(),
+            "`js-agent cordon` has no flag --cap".to_owned()
+        ))
+    );
 }
 
 /// A small `js`: the global `--server` (with a value) and `--json`, `lease acquire
@@ -106,7 +215,8 @@ fn tree() -> Command {
 /// its value given after `=` or as the next word (which is then not read as a command), a
 /// flag without a value, a placeholder with a space in it, a group named alone, an argument
 /// after a command without subcommands, white space at the end, and every word after `--`,
-/// `...` or a shell operator.
+/// `...` or a shell operator; and the synopsis marks of a page: an optional part (`[--json]`,
+/// `[--server <u>]...`, a `[` or `]` alone) and an elision that closes one (`...]`).
 #[test]
 fn a_command_of_the_tree_resolves() {
     let tree = tree();
@@ -127,6 +237,12 @@ fn a_command_of_the_tree_resolves() {
         "js lease list 2>/dev/null --x",
         "js lease list # --x",
         "js lease list   ",
+        "js lease list [--json]",
+        "js lease list [--server <url>]... [--json]...",
+        "js lease [ ] list",
+        "js lease list [...]",
+        "js lease list [--json ...] --nope",
+        "js lease list ...] --nope",
     ] {
         assert_eq!(resolve(&tree, command), Ok(()), "{command}");
     }
@@ -169,14 +285,19 @@ fn a_command_that_is_not_in_the_tree_is_refused_by_its_word() {
         refused("js lease acquire --probe=h"),
         pair("--probe=h", "`js lease acquire` has no flag --probe")
     );
+    assert_eq!(
+        refused("js job get [--probe-host h]"),
+        pair("--probe-host", "`js job get` has no flag --probe-host")
+    );
 }
 
-/// Asserts which text `commands` reads as a command, with its line: a fenced line starting
-/// `js ` (also indented, after a `$ ` prompt, and joined across `\` continuations, at its
-/// first line, also when a fence closes it), and an inline span starting `js `; and which
-/// it does not: a fenced line of
-/// another program, `js-agent`, a span that is not a command, text outside a span, and
-/// a fence's own lines.
+/// Asserts which text `commands` reads as a command of one program, with its line, on a page
+/// that is not a design page: a fenced line starting `js ` (also indented, after a `$ ` prompt,
+/// and joined across `\` continuations, at its first line, also when a fence closes it, in a
+/// fence of any language but `output`, `diagram`, `toml` and `json`, with attributes after the
+/// language or none) and an inline span starting `js `; and which it does not: a fenced line
+/// of another program, `js-agent`, a span that is not a command, text outside a span, a fence's
+/// own lines, and the lines of the four languages that hold no command.
 #[test]
 fn commands_are_read_from_fences_and_spans() {
     let text = "Run `js lease list` or `js-agent cordon`, not js job get.\n\
@@ -190,19 +311,82 @@ fn commands_are_read_from_fences_and_spans() {
                 `js` and `jsx` and `js job logs a` here.\n\
                 ```\n\
                 js lease list --json \\\n\
+                ```\n\
+                ```sh ignore (a reason here)\n\
+                js job get --job-id b\n\
+                ```\n\
+                ```output\n\
+                js nonsense\n\
+                ```\n\
+                ```text\n\
+                js lease list\n\
+                ```\n\
+                ```diagram\n\
+                js diagram\n\
+                ```\n\
+                ```toml\n\
+                js toml\n\
+                ```\n\
+                ```json\n\
+                js json\n\
                 ```\n";
     let mention = |line: usize, text: &str| Mention {
         line,
         text: text.to_owned(),
     };
     assert_eq!(
-        commands(text),
+        commands(text, false, "js"),
         [
             mention(1, "js lease list"),
             mention(3, "js --server x        lease acquire --probe-host h"),
             mention(5, "js job get --job-id a"),
             mention(9, "js job logs a"),
             mention(11, "js lease list --json"),
+            mention(14, "js job get --job-id b"),
+            mention(20, "js lease list"),
+        ]
+    );
+    assert_eq!(
+        commands(text, false, "js-agent"),
+        [
+            mention(1, "js-agent cordon"),
+            mention(6, "js-agent cordon --for 2h")
+        ]
+    );
+    assert!(commands(text, false, "js-lease-server").is_empty());
+}
+
+/// Asserts which text `commands` reads on a design page, which describes proposals: only the
+/// lines of `sh` fences (also `sh` with attributes, joined across continuations), not the
+/// spans, nor the fences of another language (`text`, a bare fence, `bash`, `output`).
+#[test]
+fn a_design_page_is_read_in_its_sh_fences_only() {
+    let text = "A span `js-agent --span` and\n\
+                ```text\n\
+                js-agent --in-text\n\
+                ```\n\
+                ```\n\
+                js-agent --in-a-bare-fence\n\
+                ```\n\
+                ```bash\n\
+                js-agent --in-bash\n\
+                ```\n\
+                ```sh\n\
+                js-agent --in-sh \\\n\
+                \x20 --continued\n\
+                ```\n\
+                ```sh ignore (a sketch of a proposal)\n\
+                js-agent --in-an-ignored-sh\n\
+                ```\n";
+    let found: Vec<(usize, String)> = commands(text, true, "js-agent")
+        .into_iter()
+        .map(|mention| (mention.line, mention.text))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (12, "js-agent --in-sh    --continued".to_owned()),
+            (16, "js-agent --in-an-ignored-sh".to_owned()),
         ]
     );
 }
@@ -428,10 +612,12 @@ fn a_server_source_that_cannot_be_read_is_named() {
     );
 }
 
-/// Asserts the whole check on a repository made here: every stale place of every document
-/// (runbooks in name order, a file that is not `.md` left out, then the gateway's page), each
-/// document's places in line order with the file, line, word and reason, as the test prints
-/// them; and that a repository without runbooks is refused naming the directory.
+/// Asserts the whole check on a repository made here: every stale place of every page (the
+/// front page, then the pages in name order: the gateway's, then the runbooks, a file that is
+/// not `.md` and a page of `docs/agents/` left out), each page's places in line order with the
+/// file, line, word and reason, as the test prints them; the routes read in the runbooks and
+/// the gateway's page only; and that a repository without a source for the server, without
+/// `docs/` or without a page it lists is refused naming what cannot be read.
 #[test]
 fn the_check_names_each_stale_place_by_file_and_line() {
     let dir = scratch("repo");
@@ -442,6 +628,7 @@ fn the_check_names_each_stale_place_by_file_and_line() {
         "fn f(r: R) { r.route(\"/v1/leases\", x); }\n",
     )
     .expect("lib.rs");
+    put(&dir, "README.md", "Try `js frob` and /v1/readme.\n");
     put(
         &dir,
         "docs/runbooks/b.md",
@@ -453,44 +640,267 @@ fn the_check_names_each_stale_place_by_file_and_line() {
         "```\njs lease acquire --probe-host h\njs lease acquire --class x\n```\nSee /v1/leases.\n",
     );
     put(&dir, "docs/runbooks/notes.txt", "`js nothing`\n");
+    put(&dir, "docs/agents/core.md", "`js nothing`\n");
     put(
         &dir,
         "docs/http-gateway.md",
         "Routes /v1/jobs and /v1/frob.\n",
     );
-    let stale = check(dir.path(), &tree(), &["/v1/jobs/{job_id}"]).expect("the check runs");
+    put(&dir, "docs/guide/page.md", "`js lease nothing` /v1/guide\n");
+    let tree = Program::new("js", tree());
+    let stale = check(
+        dir.path(),
+        std::slice::from_ref(&tree),
+        &["/v1/jobs/{job_id}"],
+    )
+    .expect("the check runs");
     let shown: Vec<String> = stale.iter().map(Stale::to_string).collect();
     assert_eq!(
         shown,
         [
+            "README.md:1: frob: `js` has no command frob",
+            "docs/guide/page.md:1: nothing: `js lease` has no command nothing",
+            "docs/http-gateway.md:1: /v1/frob: no route of the gateway or of the server starts so",
             "docs/runbooks/a.md:3: --class: `js lease acquire` has no flag --class",
             "docs/runbooks/b.md:1: /v1/hosts: no route of the gateway or of the server starts so",
             "docs/runbooks/b.md:1: host: `js` has no command host",
-            "docs/http-gateway.md:1: /v1/frob: no route of the gateway or of the server starts so",
         ]
     );
     let bare = scratch("bare");
-    let said = check(bare.path(), &tree(), &[])
+    let said = check(bare.path(), std::slice::from_ref(&tree), &[])
         .expect_err("no source")
         .to_string();
     assert!(said.starts_with("cannot read "), "{said}");
     std::fs::create_dir_all(bare.path().join("crates/js-lease-server/src")).expect("src");
     std::fs::write(bare.path().join("crates/js-lease-server/src/lib.rs"), "").expect("lib.rs");
-    let said = check(bare.path(), &tree(), &[])
-        .expect_err("no runbooks")
+    let said = check(bare.path(), std::slice::from_ref(&tree), &[])
+        .expect_err("no docs")
         .to_string();
-    let runbooks = bare.path().join("docs/runbooks");
+    let docs = bare.path().join("docs");
     assert!(
-        said.starts_with(&format!("cannot read {}: ", runbooks.display())),
+        said.starts_with(&format!("cannot read {}: ", docs.display())),
         "{said}"
     );
-    put(&bare, "docs/runbooks/a.md", "");
-    let said = check(bare.path(), &tree(), &[])
-        .expect_err("no page")
+    put(&bare, "docs/a.md", "");
+    let said = check(bare.path(), &[tree], &[])
+        .expect_err("no front page")
         .to_string();
-    let page = bare.path().join("docs/http-gateway.md");
+    let page = bare.path().join("README.md");
     assert!(
         said.starts_with(&format!("cannot read {}: ", page.display())),
         "{said}"
+    );
+}
+
+/// Asserts that `documents` lists the front page and every `.md` file under `docs/` at any
+/// depth in name order, leaving out `docs/agents/` and what is under it, and files that are not
+/// `.md` (also one in a directory named like a page's file).
+#[test]
+fn the_documents_are_the_front_page_and_the_pages_but_those_of_agents() {
+    let dir = scratch("documents");
+    for path in [
+        "README.md",
+        "docs/index.md",
+        "docs/b/c.md",
+        "docs/design/d.md",
+        "docs/design/diagram.svg",
+        "docs/agents/core.md",
+        "docs/agents/deep/more.md",
+        "docs/notes.txt",
+        "docs/agentsy.md",
+    ] {
+        put(&dir, path, "");
+    }
+    assert_eq!(
+        documents(dir.path()).expect("the pages are listed"),
+        [
+            "README.md",
+            "docs/agentsy.md",
+            "docs/b/c.md",
+            "docs/design/d.md",
+            "docs/index.md"
+        ]
+    );
+}
+
+/// Asserts which pages the routes are read in: the runbooks (not a file named like the
+/// directory) and the gateway's page.
+#[test]
+fn routes_are_read_in_the_runbooks_and_the_gateways_page() {
+    for file in [
+        "docs/runbooks/a.md",
+        "docs/runbooks/x/b.md",
+        "docs/http-gateway.md",
+    ] {
+        assert!(names_routes(file), "{file}");
+    }
+    for file in [
+        "README.md",
+        "docs/design/a.md",
+        "docs/runbooks.md",
+        "docs/runbooks",
+        "docs/http-gateway.md.bak",
+    ] {
+        assert!(!names_routes(file), "{file}");
+    }
+}
+
+/// The places the check finds in the pages `pages` (path, text) of a repository made here, as
+/// the test prints them.
+fn stale_in(name: &str, pages: &[(&str, &str)]) -> Vec<String> {
+    let dir = scratch(name);
+    put(&dir, "crates/js-lease-server/src/lib.rs", "");
+    put(&dir, "README.md", "");
+    for (path, text) in pages {
+        put(&dir, path, text);
+    }
+    let stale = check(dir.path(), &programs(), &gateway()).expect("the check runs");
+    stale.iter().map(Stale::to_string).collect()
+}
+
+/// Asserts that a flag `js-agent` does not have is refused in an `sh` fence (also one with
+/// attributes after the language, and in a bare fence and a `text` fence of a page that is not
+/// a design page), in an inline span, after a `$ ` prompt and across a `\` continuation; that
+/// the flags before it are read as the program reads them (`--server` takes its value); and
+/// that a flag it has is accepted.
+#[test]
+fn a_flag_js_agent_does_not_have_is_refused() {
+    let page = "# Page\n\n\
+                ```sh\n\
+                js-agent --server https://x --no-such-flag\n\
+                ```\n\
+                Run `js-agent --pool p --no-such-span` or `js-agent --pool p`.\n\
+                ```sh ignore (a reason here)\n\
+                $ js-agent --pool p \\\n\
+                \x20   --bogus-continued\n\
+                ```\n\
+                ```\n\
+                js-agent --bare-fence\n\
+                ```\n\
+                ```text\n\
+                js-agent --text-fence\n\
+                ```\n";
+    assert_eq!(
+        stale_in("agent-flags", &[("docs/page.md", page)]),
+        [
+            "docs/page.md:4: --no-such-flag: `js-agent` has no flag --no-such-flag",
+            "docs/page.md:6: --no-such-span: `js-agent` has no flag --no-such-span",
+            "docs/page.md:8: --bogus-continued: `js-agent` has no flag --bogus-continued",
+            "docs/page.md:12: --bare-fence: `js-agent` has no flag --bare-fence",
+            "docs/page.md:15: --text-fence: `js-agent` has no flag --text-fence",
+        ]
+    );
+}
+
+/// Asserts that a flag `js-lease-server` does not have is refused, after flags it has (one
+/// with its value after `=`, one with it as the next word), and that the words of its verbs
+/// are not read (`job-store` and `update-hook` have parsers the check cannot reach).
+#[test]
+fn a_flag_js_lease_server_does_not_have_is_refused() {
+    let page = "```sh\n\
+                js-lease-server --listen=127.0.0.1:1 --boot initialise --not-a-flag\n\
+                js-lease-server job-store copy --from a --store b --not-read\n\
+                js-lease-server update-hook [--name=value ...] <prepare|cutover> --params <file>\n\
+                ```\n";
+    assert_eq!(
+        stale_in("server-flags", &[("docs/page.md", page)]),
+        ["docs/page.md:2: --not-a-flag: `js-lease-server` has no flag --not-a-flag"]
+    );
+}
+
+/// Asserts that a flag the `cordon` verb of `js-agent` does not have is refused naming the
+/// verb, after flags it has; that a flag of the agent itself is not the verb's (`--pool`); and
+/// that the other verbs of the agent are accepted by name with their words unread.
+#[test]
+fn a_flag_after_js_agent_cordon_is_read_against_the_verb() {
+    let page = "```sh\n\
+                js-agent cordon --for 1h --bogus\n\
+                js-agent cordon --server u --pool p\n\
+                js-agent clear-taint --by me --whatever\n\
+                js-agent update-hook --whatever\n\
+                js-agent __pf-anchor --flags-file f\n\
+                ```\n";
+    assert_eq!(
+        stale_in("cordon-flags", &[("docs/page.md", page)]),
+        [
+            "docs/page.md:2: --bogus: `js-agent cordon` has no flag --bogus",
+            "docs/page.md:3: --pool: `js-agent cordon` has no flag --pool",
+        ]
+    );
+}
+
+/// Asserts that a `js` subcommand that does not exist is refused naming the group, in a fence
+/// and in a span, and that a `js` command that does is accepted with the global flags.
+#[test]
+fn a_js_subcommand_that_does_not_exist_is_refused() {
+    let page = "```sh\n\
+                js --json job frobnicate\n\
+                js --json job list\n\
+                ```\n\
+                Or `js frobnicate`.\n";
+    assert_eq!(
+        stale_in("js-commands", &[("docs/page.md", page)]),
+        [
+            "docs/page.md:2: frobnicate: `js job` has no command frobnicate",
+            "docs/page.md:5: frobnicate: `js` has no command frobnicate",
+        ]
+    );
+}
+
+/// Asserts that the fences that hold no command are not scanned (`output`, `output stderr`,
+/// `diagram`, `toml`, `json`), and that the synopsis marks of a page are read (`[--pool
+/// <name>]...` is the flag `--pool`; an unknown flag in brackets is refused by its name).
+#[test]
+fn output_and_file_fences_are_not_scanned_and_synopsis_marks_are_read() {
+    let page = "```output\n\
+                js nonsense\n\
+                js-agent --nonsense\n\
+                ```\n\
+                ```output stderr\n\
+                js-lease-server --nonsense\n\
+                ```\n\
+                ```diagram\n\
+                js-agent --nonsense\n\
+                ```\n\
+                ```toml\n\
+                js-agent --nonsense\n\
+                ```\n\
+                ```json\n\
+                js-agent --nonsense\n\
+                ```\n\
+                ```text\n\
+                js-agent --server <url> [--pool <name>] [--label <key=value>]... ...\n\
+                js-agent [--no-such <value>]\n\
+                ```\n";
+    assert_eq!(
+        stale_in("quiet-fences", &[("docs/page.md", page)]),
+        ["docs/page.md:19: --no-such: `js-agent` has no flag --no-such"]
+    );
+}
+
+/// Asserts that a design page, which describes proposals, is read in its `sh` fences only: a
+/// `text` fence and a span with a flag the program does not have yet are not scanned, the same
+/// line in an `sh` fence (also one with attributes) is refused; while a page that is not a
+/// design page (`docs/design.md`, which is no page of the directory) is read in both.
+#[test]
+fn a_design_page_is_scanned_in_its_sh_fences_but_not_in_its_text_fences() {
+    let page = "A span: `js-agent --proposed-span`.\n\
+                ```text\n\
+                js-agent --proposed-flag\n\
+                ```\n\
+                ```sh ignore (a sketch of a proposal)\n\
+                js-agent --proposed-flag\n\
+                ```\n";
+    assert_eq!(
+        stale_in(
+            "design",
+            &[("docs/design/proposal.md", page), ("docs/design.md", page)]
+        ),
+        [
+            "docs/design.md:1: --proposed-span: `js-agent` has no flag --proposed-span",
+            "docs/design.md:3: --proposed-flag: `js-agent` has no flag --proposed-flag",
+            "docs/design.md:6: --proposed-flag: `js-agent` has no flag --proposed-flag",
+            "docs/design/proposal.md:6: --proposed-flag: `js-agent` has no flag --proposed-flag",
+        ]
     );
 }

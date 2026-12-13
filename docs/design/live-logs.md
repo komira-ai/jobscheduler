@@ -136,8 +136,7 @@ The stdout chunks add up: 1,048,576 + 1,048,576 + 524,288 = 2,621,440. What a re
    answers `data` = bytes `[0, 262144)`, `offset` 0, `next_offset` 262,144, `first_byte_at_ms` from that chunk, `eof` false. The client
    calls again from 262,144; four calls read the first chunk. A call from 2,621,440 before the job has ended finds nothing new and,
    with `follow`, waits for a new chunk, the job's end or the follow cap (section 8).
-2. **The job ends.** The agent reports the result at once, with `logs` = `{stdout_bytes: 2621440, stderr_bytes: 100, stdout_dropped:
-   0, stderr_dropped: 0}`. In the background it uploads anything not yet uploaded (here the last stdout chunk, if its 2 s had not
+2. **The job ends.** The agent reports the result at once, with `logs` = `{stdout_bytes: 2621440, stderr_bytes: 100, stdout_dropped: 0, stderr_dropped: 0}`. In the background it uploads anything not yet uploaded (here the last stdout chunk, if its 2 s had not
    passed), writes `js/H/build-42/stdout.log` (2,621,440 bytes) and `js/H/build-42/stderr.log` (100 bytes), then deletes the four chunks.
 3. **Between the finals and the deletes**, a reader sees both a final and chunks. The final wins.
 4. **After the end.** `GetLogs(build-42, stdout, from_offset = 2359296)` finds `js/H/build-42/stdout.log` and answers `data` = bytes
@@ -294,7 +293,7 @@ minute, or lives less than half of the `DurationSeconds` asked (a store that sho
 
 **The session policy**, exactly, for the bucket `logs`, the prefix `js` and a host whose segment is `H`:
 
-```json
+```json ignore (the Version field holds a placeholder that stands for the current policy language version)
 {
   "Version": "<policy language version>",
   "Statement": [

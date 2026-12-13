@@ -21,7 +21,7 @@ The farm is five Linux build nodes of 88 threads and 251 GiB, and a group of Mac
 A host judged by memory curve is charged, at each of the 120 slots `k` ahead (64 of 2 s, then 56
 spans of 32 s):
 
-```
+```text
 H(k) = L + R + Σ_j b_j(k)
 
 b_j(k) = max( m_j(k),  h_j · s_j(k) )

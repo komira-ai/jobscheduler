@@ -45,7 +45,7 @@ It is a held step: the owner runs it, on the Swarm manager node, with the script
    (a full build with remote execution through the job service).
 2. While it runs, read the farm with a dry run, which changes nothing:
 
-   ```sh
+   ```sh ignore (held owner script that drives a live job service and a farm; needs the network and a client token)
    tools/held/live-update-drill/live_update_drill.sh --server https://<job service> \
      --token-file <client token file> --out-dir <workspace scratch directory>
    ```
@@ -55,7 +55,7 @@ It is a held step: the owner runs it, on the Swarm manager node, with the script
    that finds no running job means the build has not reached the farm yet.
 3. Run the drill:
 
-   ```sh
+   ```sh ignore (held owner script that updates agents on a live job service; needs the network and a client token)
    tools/held/live-update-drill/live_update_drill.sh --server https://<job service> \
      --token-file <client token file> --out-dir <workspace scratch directory> --update
    ```

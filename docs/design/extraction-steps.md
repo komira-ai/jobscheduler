@@ -78,7 +78,7 @@ dependencies on other kbf crates (4.3). Where `SizingPolicy` (resource-vector wi
     crates; copy the crates built in the kbf workspace into it with history; kbf pins it by revision; the layering test becomes a cross-repository dependency check; each crate enters `coverage-baseline` at zero (R6); the
     public-repo lint runs on the new repository. *Proves:* golden traces and corpus unchanged.
 
-# Gates carried with the ladder
+## Gates carried with the ladder
 
 Moved from design.md sections 10.4, 13.4, 13.6 and 13.7. Section numbers refer to design.md.
 

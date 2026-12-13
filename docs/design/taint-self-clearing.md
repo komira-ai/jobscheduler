@@ -76,14 +76,11 @@ saw.
 
 ### What the taint names
 
-The first taint of a process names the process in one line: `pid <pid> (<comm>, state <state>, cgroup <cgroup>, owner <name>
-(<uid>), cmd "<command line>") is running after job <run>`, and ` (leftover of slot <n>)` when it is of the finished job's own
+The first taint of a process names the process in one line: `pid <pid> (<comm>, state <state>, cgroup <cgroup>, owner <name> (<uid>), cmd "<command line>") is running after job <run>`, and ` (leftover of slot <n>)` when it is of the finished job's own
 slot. The owner is the name of the user the host's user database has for that uid, with the uid in brackets, or the bare uid when
 it has none; `cmd` is the process's command line (`/proc/<pid>/cmdline`, its separators as spaces, cut at 80 bytes with `...`) and
 is left out when it is empty or cannot be read. The same rendering names the process in a `daemonised-child` note. The detail goes
-to the journal twice, in the finding line and in a line for the taint itself, `tainted: <reason> (check <check>, run <run>):
-<detail>`, and to the agent's health route (`/healthz`), whose reason for not being placeable reads `the agent holds a taint on this
-host: <detail>`. The detail is of this process's taint only: a taint read from the marker at start has none (the marker holds no
+to the journal twice, in the finding line and in a line for the taint itself, `tainted: <reason> (check <check>, run <run>): <detail>`, and to the agent's health route (`/healthz`), whose reason for not being placeable reads `the agent holds a taint on this host: <detail>`. The detail is of this process's taint only: a taint read from the marker at start has none (the marker holds no
 text), nor has one made with no finding; its line and its health reason carry no detail. The heartbeat does not carry it, and a
 clear ends it.
 

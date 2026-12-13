@@ -55,10 +55,13 @@ pub(super) fn read_agents(
     Ok(agents)
 }
 
+/// The keys of a file a launched host downloads.
+pub(super) const ARTIFACT_KEYS: &[&str] = &["url", "sha256"];
+
 /// A file a launched host downloads: an `https://` `url` and its `sha256`.
 pub(super) fn read_artifact(table: toml::Table, head: String) -> Result<Artifact, StartupError> {
     let mut s = Section::open(table, head);
-    s.only(&["url", "sha256"])?;
+    s.only(ARTIFACT_KEYS)?;
     let url = s.required_string("url")?;
     if !https_url(&url) {
         return Err(s.fail("url", "must be an https:// URL: the host refuses any other"));

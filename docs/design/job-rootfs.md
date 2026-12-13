@@ -459,8 +459,7 @@ so it would run a job with layers on its image alone. Placement must never send 
 
 ## 3. The agent wire
 
-`JobStartSpec` (`crates/js-agent-wire/src/per_job.rs`) gains three fields, each `#[serde(default, skip_serializing_if =
-"Vec::is_empty")]`, so a start without them is the same text as today:
+`JobStartSpec` (`crates/js-agent-wire/src/per_job.rs`) gains three fields, each `#[serde(default, skip_serializing_if = "Vec::is_empty")]`, so a start without them is the same text as today:
 
 ```rust
 /// The read-only layers of the job's root, base first, above `image`.
@@ -632,7 +631,7 @@ the Docker runtime's.
 `crun` cannot mount an overlay at `/`: it enters `root.path` before it makes the mounts of the configuration. So, as
 Docker's daemon does, the agent mounts the root itself, on the host, and gives the result to `crun` as `root.path`:
 
-```
+```text
 mount -t overlay overlay <mounts>/<lease>/rootfs \
   -o lowerdir=<mounts>/<lease>/src/<n-1>:...:<mounts>/<lease>/src/0,upperdir=<lease>/rootfs-upper,workdir=<lease>/rootfs-work,
      index=off,metacopy=off,redirect_dir=off,xino=off,nosuid,nodev
@@ -1093,8 +1092,7 @@ and is not reported as the user's build error.
 **The detail reaches the client.** `JobState::FailedToStart` gains the agent's code, stored in a new tag of the job's
 row and shown in `Job.start_failure_detail`; `end_of` maps `input-unavailable` to `StartFailure::InputUnavailable` and
 every other refusal to `AgentRefused`, with the code. The code is the part of the detail before its first `:`: an
-`input-unavailable` refusal carries the agent's reason after it (`input-unavailable: <path>: No such file or directory
-(os error 2)`), one line, each host path replaced with `<path>`, at most 256 bytes, so a burst of them can be explained
+`input-unavailable` refusal carries the agent's reason after it (`input-unavailable: <path>: No such file or directory (os error 2)`), one line, each host path replaced with `<path>`, at most 256 bytes, so a burst of them can be explained
 from the job records. A result with `input_failure` maps to `FAILED` with reason
 `INPUT_FAILED` and the code, whatever its outcome; a result without it maps as today.
 

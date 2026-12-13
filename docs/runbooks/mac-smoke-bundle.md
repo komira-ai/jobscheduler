@@ -4,7 +4,7 @@ The smoke bundle is a darwin bundle of one program that prints a single line: th
 
 The bundle, by digest (the tag is `1`):
 
-```
+```text
 ghcr.io/komira-ai/js/smoke:1@sha256:9e02a9ff48c04e969131abf064e01af65a167038ecc85764a8236a75cb1dc9a7
 ```
 
@@ -14,7 +14,7 @@ The host runs jobs from bundles already: `js-agent` has a bundle store (`--bundl
 
 1. To `/etc/js-agent/flags`, the registry path the bundle may be pulled from:
 
-   ```
+   ```text
    --image-allow=ghcr.io/komira-ai/js/smoke
    ```
 
@@ -22,7 +22,7 @@ The host runs jobs from bundles already: `js-agent` has a bundle store (`--bundl
 
 2. To the file `--bundle-allow-file` names, the bundle's manifest digest, on a line of its own:
 
-   ```
+   ```text
    sha256:9e02a9ff48c04e969131abf064e01af65a167038ecc85764a8236a75cb1dc9a7
    ```
 
@@ -30,7 +30,7 @@ The host runs jobs from bundles already: `js-agent` has a bundle store (`--bundl
 
 ## The job
 
-```
+```sh ignore (submits a job to a live job service with a Mac pool; needs the network and a client token)
 js job run --server https://js.example.com:<job port> --token-file <client token> --ca-cert <ca.pem> \
   --spec.image ghcr.io/komira-ai/js/smoke:1@sha256:9e02a9ff48c04e969131abf064e01af65a167038ecc85764a8236a75cb1dc9a7 \
   --spec.constraints.os macos --spec.constraints.arch arm64 \
@@ -41,7 +41,7 @@ No `--spec.constraints.exec`: a job on `macos` that names an image is started na
 
 What `js` prints: the job's stdout, one line, on stdout, for instance
 
-```
+```text
 js-smoke host=mac-1.example.com user=kbf-acct-3 uid=703 macos=15.6 args=proof
 ```
 

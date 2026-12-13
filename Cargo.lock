@@ -1441,6 +1441,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-docs"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "js-elastic"
 version = "0.1.0"
 dependencies = [

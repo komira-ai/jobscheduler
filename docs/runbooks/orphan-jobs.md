@@ -35,12 +35,12 @@ store first (section 2).
 only for a host that holds one. `js_unknown_jobs_found_total{host="..."}` counts each orphan once,
 when a heartbeat first lists it. To see a host's orphans and how long it has listed each:
 
-```
+```sh ignore (curls a running lease server with a client token; no network or server in the sandbox)
 curl -s -H "Authorization: Bearer $(cat client-token)" \
   https://js.example.ts.net:<port>/v1/hosts/host-a/orphans
 ```
 
-```
+```json
 {"host": "host-a", "orphans": [{"job_id": "j1", "listed_for_secs": 42, "end_asked": false}]}
 ```
 
@@ -64,12 +64,12 @@ is right again, the jobs it holds are judged by its records on the next heartbea
 When the store is right and the job is work nobody wants (a job a client cancelled before a restore,
 say), end it on its host:
 
-```
+```sh ignore (POSTs to a running lease server to end a job; no network or server in the sandbox)
 curl -s -X POST -H "Authorization: Bearer $(cat client-token)" \
   https://js.example.ts.net:<port>/v1/hosts/host-a/orphans/j1/end
 ```
 
-```
+```json
 {"host": "host-a", "job_id": "j1", "end": "asked"}
 ```
 

@@ -39,7 +39,7 @@ whose flags still name it does not start the new agent. The packaged units of th
 name no `--runtime` and move with the binary, but the flags a host keeps elsewhere do not. Before
 the update reaches a host, look for the flag where an operator may have put it:
 
-```
+```sh ignore (greps files of a js-agent host that do not exist in the docs sandbox)
 grep -n -e '--runtime' /etc/js-agent/flags /etc/systemd/system/js-agent*.service.d/*.conf
 ```
 
@@ -301,8 +301,7 @@ update hook's steps; on a crun node they go like this:
    agent, once. The new agent says hello as the agent process that handed the jobs over (the old
    agent leaves its process id in the state root, the file `handover-process`, and the new one
    takes it at its start; beside it the old agent leaves its version in `handover-version`, which
-   the new agent names in its start line, `js-agent: starting <version> pid <pid> (handed over
-   from <previous version>)`), so the server takes that hello at once: the node stays live in
+   the new agent names in its start line, `js-agent: starting <version> pid <pid> (handed over from <previous version>)`), so the server takes that hello at once: the node stays live in
    `js host list` through the update and is placed work again from the new agent's first
    heartbeat. Only when no id could be left or taken (an old agent from before the file, a file
    the new agent refuses, which it names in a warning, or one left longer ago than the old
@@ -382,7 +381,7 @@ list them.
 By hand, on a node in that state: do nothing, and the unit comes back by itself within
 `RestartSec` after the last job left ends. To bring it back at once, at the cost of those jobs:
 
-```
+```sh ignore (kills a systemd unit as root on a js-agent host; no systemd in the docs sandbox)
 systemctl kill --kill-whom=all --signal=SIGKILL js-agent-crun.service
 ```
 
@@ -406,8 +405,7 @@ its steps treat the record so:
   the previous one). It moves
   the record aside as `record.rolled-back-<target>-<ms>.json` in the same directory, says so in
   its detail, and goes on. Otherwise it fails `state_invalid` with the record kept, and the
-  detail names the first thing left (`... its rollback is not complete: <what>; the rollback step
-  finishes it`).
+  detail names the first thing left (`... its rollback is not complete: <what>; the rollback step finishes it`).
 - `prepare` also sets a record aside when the host has left it for the release this update
   starts from: something other than the record's own steps (a hostkeeper force, which runs no
   hook, a manual install, another update) took the host to the update's previous release. That
@@ -430,8 +428,7 @@ its steps treat the record so:
   When one of those three fails, the record is judged as without the key. A first install's
   record is judged as without the key too: its rollback stops the agent it started.
 - the updater's `rollback` that follows rolls back the update on record, with the record's own
-  target, previous version, digest and releases, and its detail begins `the record is of the
-  update to <target>, not <ordered>`. It is refused, record kept, when the record returns the
+  target, previous version, digest and releases, and its detail begins `the record is of the update to <target>, not <ordered>`. It is refused, record kept, when the record returns the
   host to another previous version or release than the order's, and for a first install's
   record.
 
@@ -446,8 +443,7 @@ Such a hook refuses a session the lease server shows with no version (`version_m
 session is of no version on container, ...`), having changed nothing. When that happens and the
 unit is active with the release link on the previous release, move the record aside under the
 hook's lock, keeping its bytes, as the newer hook does:
-`flock -n /var/lib/js-agent-update mv -n /var/lib/js-agent-update/record.json
-/var/lib/js-agent-update/record.rolled-back-<target>-manual.json`.
+`flock -n /var/lib/js-agent-update mv -n /var/lib/js-agent-update/record.json /var/lib/js-agent-update/record.rolled-back-<target>-manual.json`.
 
 The ledger is one file per lease, `<image store>/oci-labels/<lease>.json` (the image store is
 `oci` beside the scratch root), mode 0600, root's. Version 2 of the file holds:

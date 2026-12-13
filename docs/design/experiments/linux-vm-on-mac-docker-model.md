@@ -52,7 +52,7 @@ The launcher is Lima with its `vz` driver.
 
 **Everything under one folder.** Lima keeps its instances under `LIMA_HOME`, but it downloads images into the Go user cache directory, `~/Library/Caches/lima`, and no setting moves that. The run therefore started `limactl` through a two-line wrapper that sets `HOME` and `LIMA_HOME` to directories inside one folder:
 
-```sh
+```sh ignore (a two-line limactl wrapper script with a root placeholder; needs Lima on a Mac)
 #!/bin/sh
 # limactl with every file it writes kept under <root>
 exec env HOME=<root>/home LIMA_HOME=<root>/lima-home <root>/lima-bin/bin/limactl "$@"
@@ -126,7 +126,7 @@ What does not exist for arm64, or not on a Mac, and the shortcut taken for each:
 
 3. **Images.** The agent pulls only from registries on its `--image-allow` list. A registry's token realm must be on the registry's own host, and no flag allows another. Docker Hub's realm is `auth.docker.io`, so a Docker Hub image is refused at pull time, after placement:
 
-   ```
+   ```text
    the token realm https://auth.docker.io/token is not the registry's host or an allowed host
    ```
 
@@ -176,7 +176,7 @@ So the job ran as uid 1000 in a user namespace mapped onto the `jsjob` range, wi
 
 **The proof: a Linux arm64 build of this repository, as a job.** This used the `rust:1-bookworm` arm64 image, network `open`, and 20 CPUs and 40 GiB booked. The job's script:
 
-```sh
+```sh ignore (build job script: needs git, network, rustup and cargo, run inside a Linux VM job)
 set -e
 git config --global advice.detachedHead false
 cd /scratch

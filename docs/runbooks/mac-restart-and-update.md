@@ -7,7 +7,7 @@ the package again, the agent says hello again, and the lease server places on it
 says why (and which parts have not yet run on a Mac, [below](#what-has-been-checked-on-a-mac)), what a Mac must keep for that to stay true, how to check a Mac after a restart, how to
 take one out of service for a restart or a macOS update and put it back, and what is still to be
 proven on a Mac. The package itself is in
-[packaging/js-agent-macos/README.md](../../packaging/js-agent-macos/README.md) and its design in
+`packaging/js-agent-macos/README.md` and its design in
 [docs/design/mac-hostkeeper-package.md](../design/mac-hostkeeper-package.md).
 
 In short:
@@ -222,7 +222,7 @@ management a newly installed item is expected to be allowed (the drill below con
 this package); only a person at the Mac's console can switch it back on (System Settings, General,
 Login Items & Extensions), and only a device management profile (Apple's Managed Login Items
 payload) can allow it in advance. The package is signed; its programs are signed ad hoc by the
-linker ([packaging/js-agent-macos/README.md](../../packaging/js-agent-macos/README.md)).
+linker (`packaging/js-agent-macos/README.md`).
 
 Read the state as root:
 

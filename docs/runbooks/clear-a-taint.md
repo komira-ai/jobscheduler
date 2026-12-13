@@ -32,8 +32,7 @@ the machine is reimaged (docs/runbooks/host-jobs.md).
 `js host list` (or the hostkeeper host page) shows the taint the server stores for each host: its
 reason, check and run. On the host, `journalctl -u js-agent-crun` has the finding that tainted it,
 and a line `tainted: <reason> (check <check>, run <run>): <what changed>` naming what the check saw. A
-process taint names the process: `pid <pid> (<command>, state <state>, cgroup <cgroup>, owner <user>
-(<uid>), cmd "<command line>") is running after job <run>`, so the line says whether it is the host's
+process taint names the process: `pid <pid> (<command>, state <state>, cgroup <cgroup>, owner <user> (<uid>), cmd "<command line>") is running after job <run>`, so the line says whether it is the host's
 own helper or a job's leftover. The agent's health route (`/healthz`) gives the same text in its
 reason, `the agent holds a taint on this host: <what changed>`. A taint read back from the marker after
 a restart has no such line (the marker holds no text); read the journal of the run that made it.

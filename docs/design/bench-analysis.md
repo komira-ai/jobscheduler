@@ -134,8 +134,7 @@ gives, for each requested relative effect `e` (`--effect`, default 5% and 10%):
 
 - **`min_runs_ci`**: the smallest n >= 3 with `t(0.975, 2(n-1)) * v * sqrt(2/n) <= e`. At this n
   the interval just resolves an effect of size e (about 50% chance to see it).
-- **`min_runs_power80`**: the smallest n with `(t(0.975, 2(n-1)) + t(0.8, 2(n-1))) * v *
-  sqrt(2/n) <= e`: about 80% power to see a true effect of e.
+- **`min_runs_power80`**: the smallest n with `(t(0.975, 2(n-1)) + t(0.8, 2(n-1))) * v * sqrt(2/n) <= e`: about 80% power to see a true effect of e.
 
 The search stops at 200 runs per arm (`>200` in the table). Planning table, equal spread (ci /
 power80):
@@ -167,7 +166,7 @@ by overlap of the two per-arm intervals.
 
 ## Command line
 
-```sh
+```sh ignore (usage synopsis of js-analysis with placeholders; the tool and RUNS.jsonl are not in the docs sandbox)
 js-analysis RUNS.jsonl [--baseline ARM | --ladder] [--compare-cv BASE ARM]... \
     [--effect 0.05]... [--json OUT.json]
 ```

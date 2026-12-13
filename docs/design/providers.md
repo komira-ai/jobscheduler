@@ -133,7 +133,7 @@ shorthand above: it makes a `default` platform of the `static` provider followed
 and the elastic provider tops up; it is refused beside `platforms`. A `join_token_file` is accepted and ignored with a warning: a host is admitted by its host certificate. The keys and their checks are in `crates/js-lease-server/src/lib.rs` and jobscheduler-design.md, section 4.2
 (komira-ai/jobscheduler#678).
 
-```toml
+```toml ignore (a fragment: the keys an elastic pool must set are left out)
 [[machine_provider]]
 name = "registered"
 kind = "static"                             # the hosts that register themselves

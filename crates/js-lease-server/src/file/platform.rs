@@ -43,7 +43,7 @@ const STATIC: &str = "static";
 /// Platform kinds that are planned and not built.
 const UNBUILT_PLATFORMS: &[&str] = &["kubernetes", "cloud_run", "ecs"];
 
-const PLATFORM_KEYS: &[&str] = &["name", "kind", "machine_providers"];
+pub(super) const PLATFORM_KEYS: &[&str] = &["name", "kind", "machine_providers"];
 
 const HOSTLESS_PLATFORM_KEYS: &[&str] = &["name", "kind"];
 
