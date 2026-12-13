@@ -35,11 +35,10 @@ use super::clients::CLIENT_KEYS;
 use super::joined::{KEYS as JOINED_KEYS, SHAPE_KEYS};
 use super::limits::KEYS as LIMIT_KEYS;
 use super::logs::LOGS_KEYS;
-use super::network::TAILSCALE_KEYS;
 use super::pins::ARTIFACT_KEYS;
 use super::platform::PLATFORM_KEYS;
 use super::server::SERVER_KEYS;
-use super::{POOL_KEYS, ROOT_KEYS};
+use super::{POOL_KEYS, ROOT_KEYS, TAILSCALE_KEYS};
 use crate::agent_pool;
 
 /// The keys of one kind of table, and the tables inside it that are walked.

@@ -141,7 +141,7 @@ fn a_run_passes_when_every_file_passes() {
 #[test]
 fn a_run_names_every_file_that_fails_and_exits_1() {
     let dir = scratch("fail");
-    let bad = put(&dir, "bad.svg", "<svg></svg>");
+    let bad = put(&dir, "bad.svg", "<svg role=\"img\"></svg>");
     let good = put(&dir, "good.svg", GOOD);
     let untitled = put(
         &dir,
@@ -167,7 +167,7 @@ fn a_run_with_no_file_or_a_file_it_cannot_read_exits_2() {
         .to_str()
         .expect("a UTF-8 path")
         .to_owned();
-    let (status, err) = run(&[missing.clone()]);
+    let (status, err) = run(std::slice::from_ref(&missing));
     assert_eq!(status, 2);
     assert!(
         err.starts_with(&format!("{missing}: cannot read it: ")),
@@ -179,7 +179,7 @@ fn a_run_with_no_file_or_a_file_it_cannot_read_exits_2() {
 fn the_binary_forwards_its_arguments_and_status() {
     let dir = scratch("binary");
     let good = put(&dir, "good.svg", GOOD);
-    let bad = put(&dir, "bad.svg", "<svg></svg>");
+    let bad = put(&dir, "bad.svg", "<svg role=\"img\"></svg>");
     let exe = env!("CARGO_BIN_EXE_js-docs-svg");
     let passed = Command::new(exe)
         .arg(&good)

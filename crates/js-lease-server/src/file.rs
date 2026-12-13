@@ -57,6 +57,8 @@ pub(crate) use launching::LaunchingProvider;
 use launching::{distinct, least_floor};
 pub use limits::ProviderLimits;
 pub use logs::{AccessKey, LogsConfig, Minting, ObjectStoreLogs};
+#[cfg(test)]
+use network::TAILSCALE_KEYS;
 use network::read_network;
 use pins::{LIVE_NEEDS, read_agents};
 pub use platform::{
