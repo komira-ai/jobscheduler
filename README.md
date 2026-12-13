@@ -20,3 +20,20 @@ Every crate must keep zero uncovered lines and branches. The rule is a ratchet, 
 The file is also compared with the base branch's, so editing it to match new uncovered code does not help: a pull request fails when any crate's missed-line or missed-branch count is higher than on the base branch (`js-coverage against-base --base <file> --head coverage-baseline`), and a crate that is new enters at zero. Lowering a count or removing a crate passes.
 
 This rule replaces the 99% line and branch rule kbf uses (rule R6 of `docs/design.md`): here `coverage-baseline` is the floors file, and every crate's floor is zero. A crate moved in from kbf reaches zero uncovered lines and branches before it moves; until then it stays in kbf under kbf's floors.
+
+## Documentation
+
+The pages of `docs/` and this README are checked by the build: `docs/docs.toml` lists the pages, and `//:docs` (the farm lane builds it, `docs/farm.md`) runs every block a page holds, checks every link, and only then writes the site, `jobscheduler.dev`, into `buck-out`. A block runs in an empty directory with no network and the client `js` of the same commit on its path, and what it prints must be what the page shows. This one shows `js` refusing a server it would reach over plain `http://` off the loopback, before it connects or reads the token file:
+
+```sh exit=2
+js --server http://jobs.example:7301 --token-fil token pool list
+```
+
+```output
+```
+
+```output stderr
+js: --server: "http://jobs.example:7301" is plain http to a host off the loopback: a bearer token never crosses a network in clear, use https://
+```
+
+A block that needs a host, a server, root or the network says so on its fence line (`ignore (reason)`), and the build shows it without running it.
