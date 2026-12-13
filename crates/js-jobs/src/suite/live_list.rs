@@ -101,9 +101,12 @@ fn mixed<S: Store>(rig: &Rig<S>) {
 /// the two rows a later build wrote, as a walk of the whole table filtered to those jobs does;
 /// a page is never larger than its limit; a page holding every live entry is the last; the
 /// walk from a token of the table's list (the key of an ended row, the bare table prefix, a key
-/// before the table, a key past it) resumes where the table's would. Catches a job lost or
-/// listed twice where the two index spaces meet, an ended job listed, a token that skips or
-/// repeats an entry, a next page after the last entry, and a token read in the wrong space.
+/// before the table, a key past it) resumes where the table's would; and a list filtered by a
+/// label no job carries lists no job and still skips (and so names) the two rows a later build
+/// wrote, whose labels it cannot read. Catches a job lost or listed twice where the two index
+/// spaces meet, an ended job listed, a token that skips or repeats an entry, a next page after
+/// the last entry, a token read in the wrong space, and a filter that drops a row it cannot read
+/// without a word.
 pub fn list_live_jobs_pages_as_the_table_filtered_to_live_jobs<B: Backend>(backend: &B) {
     let name = "list_live_jobs_pages_as_the_table_filtered_to_live_jobs";
     let rig = rig(backend);
@@ -159,6 +162,19 @@ pub fn list_live_jobs_pages_as_the_table_filtered_to_live_jobs<B: Backend>(backe
     );
     let all = walk(&rig, None, NonZeroUsize::MAX);
     assert_eq!((all.len(), ids(&all)), (1, live.clone()), "{name}");
+    let none_labelled = LiveFilter {
+        labels: [("absent".to_owned(), "x".to_owned())].into(),
+        client: None,
+    };
+    let filtered = rig
+        .jobs
+        .list_live_jobs(None, limit(100), &none_labelled)
+        .expect("a filtered page");
+    assert_eq!(
+        (filtered.jobs.len(), filtered.skipped, filtered.resume),
+        (0, later.clone(), None),
+        "{name}: a filter does not pass over a row whose labels it cannot read"
+    );
 
     let from = |key: &str| ids(&walk(&rig, Some(ResumeToken::after(key)), limit(2)));
     assert_eq!(
