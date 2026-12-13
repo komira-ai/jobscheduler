@@ -335,8 +335,8 @@ fn each_placement_pass_is_timed_under_its_kind() {
     rig.register("host-a", true);
     let recorder = metered(&rig);
     rig.agents.place_jobs();
-    rig.agents.place_jobs_after_beat();
-    rig.agents.place_jobs_after_beat();
+    rig.agents.place_jobs_if_changed();
+    rig.agents.place_jobs_if_changed();
     let text = rendered(&recorder);
     let name = "js_placement_pass_duration_seconds";
     let lines: Vec<&str> = text
@@ -401,7 +401,7 @@ fn a_placement_pass_counts_the_queued_jobs_it_examined_and_placed() {
             "js_placement_pass_jobs_placed_total{pass=\"if-changed\"} 0",
         ]
     );
-    rig.agents.place_jobs_after_beat();
+    rig.agents.place_jobs_if_changed();
     assert_eq!(
         counts(&recorder),
         [

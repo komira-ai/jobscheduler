@@ -1,4 +1,4 @@
-//! What the pass over the queued jobs costs a heartbeat ([`Agents::place_jobs_after_beat`]):
+//! What the pass over the queued jobs costs a heartbeat ([`Agents::place_jobs_if_changed`]):
 //! the job table reads it makes and the placement rounds it runs, counted per heartbeat. A
 //! heartbeat that changes nothing the pass depends on reads no job table and runs no round;
 //! one that frees a host takes the rows that changed from the store's feed, reading no queued

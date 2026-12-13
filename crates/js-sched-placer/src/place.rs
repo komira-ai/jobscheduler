@@ -49,6 +49,7 @@ use js_types::sched::usage::NodeLoad;
 
 use super::curves::{CurveSettings, CurveView, MemoryShadowView};
 use super::engine::jobs::Decided;
+use super::engine::jobs_resume::Resume;
 use super::engine::jobs_seen::{Kept, Seen};
 use super::engine::{Engine, Settings};
 use super::sizes::{ColdCpuOn, ColdMemoryOn, day_of};
@@ -83,6 +84,14 @@ pub struct SchedPlacer {
     /// each job a submit added, and each bringing up to date from the store's feed that changed
     /// a row they hold ([`SchedPlacer::tables`]).
     pub(crate) tables_changed: AtomicU64,
+    /// How many of those changes were other than a job newly queued: each read in full, and
+    /// each bringing up to date that changed a row the tables held or a mark or a cordon
+    /// ([`SchedPlacer::tables`]).
+    pub(crate) tables_reshaped: AtomicU64,
+    /// Where the walk of the last pass that ran ended, while that pass placed nothing and failed
+    /// nothing (`engine::jobs_resume`): the next pass after a heartbeat or a submit walks only
+    /// the jobs queued since, from there, when nothing else changed. Its lock is a leaf.
+    pub(crate) resume: Mutex<Option<Resume>>,
     /// How many passes over the queued jobs were skipped, counted for the tests.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) skipped: AtomicU64,
@@ -103,6 +112,8 @@ impl SchedPlacer {
             seen: Mutex::default(),
             tables: Mutex::default(),
             tables_changed: AtomicU64::new(0),
+            tables_reshaped: AtomicU64::new(0),
+            resume: Mutex::default(),
             #[cfg(any(test, feature = "test-support"))]
             skipped: AtomicU64::new(0),
         }

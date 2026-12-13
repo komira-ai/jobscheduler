@@ -351,7 +351,7 @@ js_request_statements_total{route="GetJob"} 1
 # TYPE js_request_blocking_tasks_total counter
 js_request_blocking_tasks_total{route="/v1/agent/heartbeat"} 7
 js_request_blocking_tasks_total{route="GetJob"} 1
-# HELP js_placement_pass_duration_seconds How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's and a submit's, run whatever changed) or if-changed (a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed).
+# HELP js_placement_pass_duration_seconds How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's, run whatever changed) or if-changed (a submit's or a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed, and walks only the jobs queued since the last pass when they are all that changed).
 # TYPE js_placement_pass_duration_seconds histogram
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.001"} 0
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.0025"} 0
@@ -385,7 +385,7 @@ js_placement_pass_duration_seconds_bucket{pass="if-changed",le="10"} 2
 js_placement_pass_duration_seconds_bucket{pass="if-changed",le="+Inf"} 2
 js_placement_pass_duration_seconds_sum{pass="if-changed"} 0.004
 js_placement_pass_duration_seconds_count{pass="if-changed"} 2
-# HELP js_placement_pass_jobs_examined_total Queued jobs the placement passes examined, by pass: each pass that ran counts every job queued in the job tables it took, placed or not; an if-changed pass that was skipped, and a pass whose read failed, count none. Over js_placement_pass_duration_seconds_count, the queued jobs a pass examines.
+# HELP js_placement_pass_jobs_examined_total Queued jobs the placement passes examined, by pass: each pass that ran counts every job queued in the job tables it took, placed or not, or, when an if-changed pass walked only the jobs queued since the last pass, those; an if-changed pass that was skipped, and a pass whose read failed, count none. Over js_placement_pass_duration_seconds_count, the queued jobs a pass examines.
 # TYPE js_placement_pass_jobs_examined_total counter
 js_placement_pass_jobs_examined_total{pass="always"} 5
 js_placement_pass_jobs_examined_total{pass="if-changed"} 3

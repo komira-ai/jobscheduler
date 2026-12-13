@@ -61,10 +61,14 @@ mod curve_room;
 pub mod jobs;
 #[path = "jobs_backfill.rs"]
 mod jobs_backfill;
+#[path = "jobs_noted.rs"]
+mod jobs_noted;
 #[path = "jobs_oldest.rs"]
 pub mod jobs_oldest;
 #[path = "jobs_request.rs"]
 mod jobs_request;
+#[path = "jobs_resume.rs"]
+pub(crate) mod jobs_resume;
 #[path = "jobs_retry.rs"]
 mod jobs_retry;
 #[path = "jobs_seen.rs"]

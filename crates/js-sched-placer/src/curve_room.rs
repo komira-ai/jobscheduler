@@ -115,6 +115,7 @@ pub(super) struct LiveJob {
 }
 
 /// The CPU booking of a queued job that books by its class's curve, or its kind's.
+#[derive(Debug, Clone)]
 pub(super) struct Shaped {
     /// What it books at each slot.
     pub(super) curve: Curve,
@@ -122,6 +123,7 @@ pub(super) struct Shaped {
 
 /// The curve of a queued job's kind, when its class has no curve and its kind has one
 /// (`JobCurve::kind` of `crate::sizes`), for the prediction its placement keeps.
+#[derive(Debug, Clone)]
 pub(super) struct KindCurve {
     /// The kind's name, its `size-fallback` label.
     pub(super) name: String,

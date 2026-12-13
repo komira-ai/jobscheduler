@@ -20,8 +20,8 @@ interval: up to 10 s with the defaults (`--tick 5s`, interval 5 s), up to 2 s at
 1. **Poke the poller.** `SubmitJob` commits the job as queued, pokes the server's placement poller
    (`poller::Poller::poke`) and answers the job as committed: `queued`, with no host, always. It reads
    no queue and runs no pass. The poller is a task the server starts with its tick loop and ends with
-   it (`server::poll_loop`): it waits for a poke and runs the server's pass over the queued jobs
-   (`poller::pass`, `Agents::place_jobs`). The pass is the one the tick runs: it claims the host's room
+   it (`server::poll_loop`, `poller::poll`): it waits for a poke and runs the server's pass over the
+   queued jobs (`Agents::place_jobs_if_changed`, below). The pass places as the tick's does: it claims the host's room
    in the store's own transaction (`place_claimed`), so it stays right with several servers, and one
    pass of a server runs at a time (`Agents::placing`), whoever runs it. A poke is one permit
    (`tokio::sync::Notify`): pokes that come while a pass runs, or before the poller first waits, are
@@ -36,12 +36,23 @@ interval: up to 10 s with the defaults (`--tick 5s`, interval 5 s), up to 2 s at
    (`InProcess::poll`) after each request, and a poke it leaves waits for the next tick.
 
    A heartbeat that lists its jobs pokes the poller too (`Poller::poke_after_beat`), after the
-   listing's commit, and runs no pass itself. The pass that poke brings, when no submit poked, is the
-   heartbeat's (`Agents::place_jobs_after_beat`): skipped when nothing it depends on changed since the
-   last pass, so a quiet fleet's beats cost no pass. So placement has one place where an event asks for
-   it, the poller. The tick keeps its own forced pass (`Agents::place_jobs`) beside it: it is the only
-   thing that notices what the clock alone changes (a refusal bar or a whole-host mark that ends, the
-   regain grace) and it covers a poller task that died. A placement a heartbeat made room for no longer
+   listing's commit, and runs no pass itself. Either poke brings the same pass
+   (`Agents::place_jobs_if_changed`): skipped when nothing it depends on changed since the last pass,
+   so a quiet fleet's beats cost no pass; and when all that changed is jobs queued since, which queue
+   behind every job the last pass walked, a walk of those jobs alone, from where the last pass's walk
+   ended (the hosts it held for the jobs that wait held still), so a submit behind a queue whose head
+   waits costs a walk of its own job, not of the queue. A walk resumes so only within the 2 s slot of the
+   last walk of the whole queue, the unit the held hosts' starts are counted in; past it the whole queue
+   is walked again. A queued job's queue status, which the passes write, is no change: no
+   placement reads it. The passes heartbeats bring are spaced, one at least 250 ms after the last began
+   on the server's clock; a heartbeat's poke that comes sooner is answered when the 250 ms are over
+   (the server in process, whose caller decides when a turn comes, runs it at its next turn). A
+   submit's pass is not spaced. So
+   placement has one place where an event asks for it, the poller. The tick keeps its own pass
+   (`Agents::place_jobs`), a walk of the whole queue whatever changed, beside it: it is the only thing
+   that notices what the clock alone changes (a refusal bar or a whole-host mark that ends, a retry's
+   backoff, a cordon that lapses, the room a running job's curve leaves as it ages, the regain grace)
+   and it covers a poller task that died. A placement a heartbeat made room for no longer
    rides on that heartbeat's own reply: it wakes the host's held heartbeat, or, for a host without
    held heartbeats, rides on its next one.
 2. **Hold the heartbeat.** An agent that reports the hello capability `held-beat` is one whose session
