@@ -305,3 +305,74 @@ fn a_waiting_job_holds_the_host_its_mean_row_fits_on_a_host_that_takes_the_mean(
     assert_eq!(starts, [None, None]);
     assert_eq!(held, BTreeMap::from([(host("a"), 0)]));
 }
+
+/// The memory a host of [`farm_class`] is held to: 80 GiB.
+const HELD_TO: u64 = 80 * GIB;
+
+/// A host `a` named for memory and held to [`HELD_TO`], reporting `facts`, that runs eleven jobs
+/// of `exec`: `big`, 200 s old and reporting 22 GiB, and `exec-00` to `exec-09`, 10 s old and
+/// reporting 5 GiB each; read at 73 GiB in use (the jobs' 72 GiB and 1 GiB beside them). `exec`
+/// was taught 24 runs of 320 s: four holding 22 GiB throughout and 20 holding 1.5 GiB, so its
+/// runs' 90th percentile is 22 GiB and their mean under 5 GiB; `tiny`, 24 runs holding
+/// 200 MiB. The charge of `a`'s jobs at each slot as a walk at [`NOW_MS`] that places nothing
+/// finds it, and the jobs a walk then places of one queued job of `tiny`.
+fn farm_class(facts: &[(&str, &str)]) -> (Vec<u64>, Vec<String>) {
+    let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
+    for n in 0..24 {
+        let (id, mib) = (
+            format!("exec-run-{n:02}"),
+            if n < 4 { 22_528 } else { 1_536 },
+        );
+        let job = memory_run_at(&tables, (&id, "exec"), (8, &[mib; 40]));
+        assert!(engine.sizes().observe(&job, run_booking()), "{id}");
+        let id = format!("tiny-run-{n:02}");
+        let job = memory_run_at(&tables, (&id, "tiny"), (8, &[200; 40]));
+        assert!(engine.sizes().observe(&job, run_booking()), "{id}");
+    }
+    hello(&mut engine, "a", facts);
+    let model = queued_of(&tables, "model", "exec");
+    let flat = flat_of("compile", BIG);
+    running(
+        &mut engine,
+        ("a", "big"),
+        (Some(&model), flat),
+        Some(200_000),
+    );
+    let mut held = BTreeMap::from([("big".to_owned(), 22 * GIB)]);
+    for n in 0..10 {
+        let id = format!("exec-{n:02}");
+        running(&mut engine, ("a", &id), (Some(&model), flat), Some(10_000));
+        held.insert(id, 5 * GIB);
+    }
+    engine.jobs_memory_heard(&host("a"), &held, at(NOW_MS - 1_000));
+    hear(&mut engine, "a", (1, 73 * GIB), NOW_MS - 1_000);
+    let open = open_of(&[("a", Some(HELD_TO))]);
+    assert!(walk(&mut engine, &[], &open, &[], NOW_MS).is_empty());
+    let jobs = charge(&engine, "a").expect("a is judged").jobs;
+    let queued = [queued_of(&tables, "t-1", "tiny")];
+    (
+        jobs,
+        placed_on(&walk(&mut engine, &queued, &open, &[], NOW_MS)),
+    )
+}
+
+/// Asserts that on a host that takes the mean charge, a job that reports what it holds is charged
+/// that report while its class's runs last, never its class's live floor or the 90th percentile
+/// of its class's runs with the margin: `exec`'s ten young jobs reporting 5 GiB and `big`
+/// reporting 22 GiB are charged 72 GiB together at slot 0 and at no slot more, though `big`, in
+/// its tail at 22 GiB, is the class's live floor for the young jobs' tails, and the class's 90th
+/// percentile is 22 GiB. So a queued job of `tiny` (200 MiB by its mean row) is placed, as the
+/// reading (73 GiB of 80) and the mean allow. On a host that reports neither fact, today's charge
+/// raises the young jobs to the class's curve and floor, charging more than 72 GiB from slot 0,
+/// and refuses it. Catches the class floor or the curve's 90th percentile setting a reported
+/// job's charge on a host that takes the mean charge.
+#[test]
+fn on_a_host_with_swap_a_reported_job_is_charged_its_report_not_the_class_floor_or_curve() {
+    let (jobs, placed) = farm_class(&swapped());
+    assert_eq!(jobs[0], 72 * GIB);
+    assert_eq!(jobs.iter().max(), Some(&(72 * GIB)), "{jobs:?}");
+    assert_eq!(placed, ["t-1@a"]);
+    let (jobs, placed) = farm_class(&[]);
+    assert!(jobs[0] > 72 * GIB, "{jobs:?}");
+    assert!(placed.is_empty(), "{placed:?}");
+}
