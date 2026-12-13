@@ -22,8 +22,8 @@ use crate::engine::Engine;
 use crate::engine::jobs_walker::walker;
 use crate::engine::rig::{at, capped_shape, host};
 use crate::room::Room;
-use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
+use crate::sizes::{Curves, bounds_of, day_of};
 
 /// The farm time of the walks, in milliseconds: the memory charge's tests' time.
 const NOW_MS: u64 = 5_000_000;
@@ -266,7 +266,8 @@ fn a_host_that_takes_the_mean_charge_charges_no_class_floor() {
 /// What a queued job of `compile` holds when it waits for hosts `a` and `b`, both named for
 /// memory, held to 20 GiB and read at 9 GiB, `b` reporting `facts`: the starts of its memory
 /// there, in slots from now, and the host and start it holds ([`Engine::reservation`]), as the
-/// walk's backfill asks at [`NOW_MS`].
+/// walk's backfill asks at [`NOW_MS`] of the job in the form the walk offers it (sized from its
+/// class's history, with its flat booking, which today's charge is capped at).
 fn reserved(facts: &[(&str, &str)]) -> ([Option<usize>; 2], BTreeMap<HostId, usize>) {
     let (mut engine, tables) = world((Curves::On, naming(&["a", "b"])), &["a", "b"], BIG);
     hello(&mut engine, "b", facts);
@@ -279,7 +280,11 @@ fn reserved(facts: &[(&str, &str)]) -> ([Option<usize>; 2], BTreeMap<HostId, usi
     let hosts = [&a, &b];
     let now = at(NOW_MS);
     engine.begin_curve_walk(hosts.into_iter(), std::slice::from_ref(&job), now);
-    let walker = walker(&job, now).expect("a job of compile is offered");
+    let bounds = bounds_of(engine.capacities());
+    engine.sizes().set_bounds(bounds);
+    let sized = engine.sizes().sized(&job, day_of(now));
+    let offered = walker(&sized, now).expect("a job of compile is offered");
+    let walker = engine.shaped(offered, &job, now);
     let memory = engine.memory_booking(&walker, &hosts, now);
     let starts = [
         engine.memory_start(&a, &memory),
