@@ -106,8 +106,11 @@ impl Agents {
     /// on are returned too.
     ///
     /// The tick runs this pass whatever changed, a walk of the whole queue; after a submit's
-    /// or a heartbeat's poke the placement poller runs [`Agents::place_jobs_if_changed`].
+    /// or a heartbeat's poke the placement poller runs [`Agents::place_jobs_if_changed`]. A
+    /// heartbeat's pass the poller put off before this one is answered by it and not run
+    /// ([`crate::poller::Poller::answer_owed`]).
     pub(crate) fn place_jobs(&self) -> Vec<(HostId, JobId)> {
+        self.poller.answer_owed();
         self.pass_over_queue(Pass::Always)
     }
 

@@ -270,6 +270,11 @@ fn a_rolling_update_of_two_servers_under_load_fails_no_job() {
             }
         }
         let (claimed, host) = claimed.expect("a job placed on a host that polls");
+        // The calm's beats put off a heartbeat's pass on each server, which would run on real
+        // time, perhaps while the head is held below, and be the waiter taken for the poll's
+        // claim. Each server's tick runs its pass now and answers the put-off one.
+        b.ticks.step().await;
+        c.ticks.step().await;
         let head = HeadLock::take(&url).await;
         let body = fleet.agent(&host).poll_body(false);
         let b_agents = b.addr();

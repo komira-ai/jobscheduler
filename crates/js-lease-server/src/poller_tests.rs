@@ -193,6 +193,24 @@ async fn the_poller_runs_a_put_off_heartbeats_pass_once_the_gap_is_over() {
     assert_eq!(rig.job(&id("job-b")).state, JobState::Placed);
 }
 
+/// Asserts that the tick's pass answers a heartbeat's pass the gap put off before it: a pass a
+/// heartbeat brought, a heartbeat's poke at once (put off), the tick's pass, then `job-b`
+/// queued; the put-off pass, once its wait is over, runs no pass (`job-b` stays queued). It
+/// catches a put-off pass that runs after a pass that already read what its beat committed,
+/// at a moment nothing but its wait decides.
+#[tokio::test]
+async fn the_ticks_pass_answers_a_heartbeats_pass_put_off_before_it() {
+    let rig = rig_with_a_queued_job("poller_tick_answers");
+    rig.agents.poller.poke_after_beat();
+    assert_eq!(pass(&rig.agents).await, None);
+    rig.agents.poller.poke_after_beat();
+    assert!(pass(&rig.agents).await.is_some(), "the pass is put off");
+    rig.agents.place_jobs();
+    queue(&rig, "job-b");
+    super::run_put_off(&rig.agents).await;
+    assert_eq!(rig.job(&id("job-b")).state, JobState::Queued);
+}
+
 /// Asserts that a server that drains places nothing when poked: its hosts are leaving for
 /// another server. It catches a poller that places past the start of a drain.
 #[tokio::test]

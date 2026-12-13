@@ -19,8 +19,10 @@
 //! one began, on the server's clock. A heartbeat's poke that comes sooner is answered when the gap
 //! is over ([`run`] says how long that is, and the server's poller waits for it, or for the next
 //! poke, whichever comes first), so the beats of a busy fleet bring at most one pass a gap and a
-//! room a beat freed is placed at most a gap later. A submit's poke is not spaced: its pass runs
-//! at once, and answers every poke it found.
+//! room a beat freed is placed at most a gap later. A pass that begins before the wait is over,
+//! a submit's or the tick's, reads what those beats committed and answers the put-off pass,
+//! which then does not run. A submit's poke is not spaced: its pass runs at once, and answers
+//! every poke it found.
 //!
 //! A poke is a [`Notify`] permit: pokes that arrive while a pass runs, or before the task first
 //! waits, are kept as one, so the task runs one more pass after the last poke, and that pass
@@ -63,6 +65,9 @@ pub(crate) struct Poller {
     submitted: AtomicBool,
     /// When the last pass a heartbeat's poke brought began, on the server's clock.
     beat_pass: Mutex<Option<Timestamp>>,
+    /// Whether a heartbeat's pass was put off and no pass has begun since: the put-off pass
+    /// runs only while it is set ([`run_put_off`]).
+    owed: AtomicBool,
 }
 
 impl Poller {
@@ -78,6 +83,13 @@ impl Poller {
     /// once.
     pub(crate) fn poke_after_beat(&self) {
         self.poked.notify_one();
+    }
+
+    /// Answers the heartbeat's pass put off before now, if one was: a pass that begins now,
+    /// the tick's or the poller's, reads every commit the beats that poked it made, so the
+    /// put-off pass is not run after it.
+    pub(crate) fn answer_owed(&self) {
+        self.owed.store(false, Ordering::SeqCst);
     }
 
     /// Whether a poke is waiting, taking it if so: what the poller's next wait would see at
@@ -154,6 +166,7 @@ pub(crate) async fn run(agents: &Arc<Agents>) -> Option<Duration> {
     // own, so its pass follows this one.
     let submitted = agents.poller.submitted.swap(false, Ordering::SeqCst);
     if !submitted && let Some(wait) = agents.poller.beat_wait(agents.clock.now()) {
+        agents.poller.owed.store(true, Ordering::SeqCst);
         return Some(wait);
     }
     place(agents).await;
@@ -161,8 +174,12 @@ pub(crate) async fn run(agents: &Arc<Agents>) -> Option<Duration> {
 }
 
 /// The pass a heartbeat's poke brought that [`run`] put off, once its wait is over: it runs
-/// whatever the clock reads, and begins the next gap.
+/// whatever the clock reads, and begins the next gap; nothing when a pass began since the poke
+/// ([`Poller::answer_owed`]), such as the tick's.
 async fn run_put_off(agents: &Arc<Agents>) {
+    if !agents.poller.owed.load(Ordering::SeqCst) {
+        return;
+    }
     let now = agents.clock.now();
     *agents
         .poller
@@ -175,6 +192,7 @@ async fn run_put_off(agents: &Arc<Agents>) {
 /// The pass over the queued jobs, on the pool for blocking calls, then the taints of the hosts
 /// its host jobs were placed on.
 async fn place(agents: &Arc<Agents>) {
+    agents.poller.answer_owed();
     let placing = Arc::clone(agents);
     let tainted = blocking(move || placing.place_jobs_if_changed()).await;
     agents.keep_taints(tainted).await;
