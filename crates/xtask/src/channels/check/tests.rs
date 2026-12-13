@@ -249,6 +249,75 @@ fn a_package_missing_any_of_its_files_is_named() {
     }
 }
 
+/// The dpkg filter of the Ubuntu image `check-apt` installs in (release.yml pins it by digest),
+/// as its `/etc/dpkg/dpkg.cfg.d/excludes` says it, in order: `true` for `path-include`, `false`
+/// for `path-exclude`. Ubuntu's minimized images keep no documentation but copyright files and
+/// changelogs, so a file of the package that the filter drops is not installed there.
+const MINIMIZED: [(bool, &str); 5] = [
+    (false, "/usr/share/man/*"),
+    (false, "/usr/share/locale/*/LC_MESSAGES/*.mo"),
+    (false, "/usr/share/doc/*"),
+    (true, "/usr/share/doc/*/copyright"),
+    (true, "/usr/share/doc/*/changelog.*"),
+];
+
+/// Whether `path` matches the dpkg filter pattern `pattern`: dpkg's `fnmatch` with no flags, in
+/// which `*` matches any run of bytes, `/` included.
+fn matches(pattern: &[u8], path: &[u8]) -> bool {
+    match pattern.iter().position(|&b| b == b'*') {
+        None => pattern == path,
+        Some(star) => path.strip_prefix(&pattern[..star]).is_some_and(|tail| {
+            (0..=tail.len()).any(|skip| matches(&pattern[star + 1..], &tail[skip..]))
+        }),
+    }
+}
+
+/// Whether dpkg installs `path` under [`MINIMIZED`]: the last pattern that matches decides, and a
+/// path no pattern matches is installed.
+fn kept(path: &str) -> bool {
+    MINIMIZED
+        .iter()
+        .rev()
+        .find(|(_, pattern)| matches(pattern.as_bytes(), path.as_bytes()))
+        .is_none_or(|(include, _)| *include)
+}
+
+#[test]
+fn the_minimized_filter_drops_documentation_but_copyright_files_and_changelogs() {
+    // Catches: a filter rule read wrong, so the test below passes a file the image drops.
+    for (path, want) in [
+        ("/usr/bin/js-agent", true),
+        ("/usr/share/doc", true),
+        ("/usr/share/docs/js-agent/LICENSE", true),
+        ("/usr/share/js-agent/licenses/firecracker/NOTICE", true),
+        ("/usr/share/doc/js-agent/copyright", true),
+        ("/usr/share/doc/js-agent/firecracker/copyright", true),
+        ("/usr/share/doc/js-agent/changelog.Debian.gz", true),
+        ("/usr/share/doc/js-agent/changelog", false),
+        ("/usr/share/doc/js-agent/firecracker/LICENSE", false),
+        ("/usr/share/doc/js-agent/README", false),
+        ("/usr/share/man/man1/js-agent.1.gz", false),
+        ("/usr/share/locale/de/LC_MESSAGES/js-agent.mo", false),
+        ("/usr/share/locale/de/LC_MESSAGES/js-agent.po", true),
+    ] {
+        assert_eq!(kept(path), want, "{path}");
+    }
+}
+
+#[test]
+fn every_file_of_each_package_is_installed_by_the_minimized_image() {
+    // Catches: a file the package carries where Ubuntu's minimized images never install it,
+    // which check-apt then finds missing and the release stops before it reaches the hosts.
+    for arch in ["amd64", "arm64"] {
+        let dropped: Vec<String> = files(arch)
+            .into_iter()
+            .map(|rel| format!("/{rel}"))
+            .filter(|path| !kept(path))
+            .collect();
+        assert_eq!(dropped, Vec::<String>::new(), "{arch}");
+    }
+}
+
 #[test]
 fn a_unit_that_the_install_enabled_or_a_process_it_started_is_named() {
     // Catches: a postinst that enables or starts a unit on install, which the package promises
