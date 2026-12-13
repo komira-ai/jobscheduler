@@ -320,7 +320,7 @@ control and its files back:
 | `/var/lib/js-vm/bin/firecracker`, `jailer` | 0755 | amd64 with `--vm` only: the Firecracker v1.18.0 release binaries |
 | `/var/lib/js-vm/bin/manifest.json` | 0644 | amd64 with `--vm` only: the SHA-256 of `firecracker` and `jailer` |
 | `/usr/share/js-agent/vm/SHA256SUMS` | 0644 | amd64 with `--vm` only: the SHA-256 of every store file, which `postinst` checks |
-| `/usr/share/doc/js-agent/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | 0644 | amd64 with `--vm` only: Firecracker's licence files |
+| `/usr/share/js-agent/licenses/firecracker/LICENSE`, `NOTICE`, `THIRD-PARTY` | 0644 | amd64 with `--vm` only: Firecracker's licence files |
 
 The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its dependency,
 `systemd | systemd-standalone-sysusers` (the binary is static), provides the `systemd-sysusers` its

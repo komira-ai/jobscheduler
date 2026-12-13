@@ -163,10 +163,11 @@ impl PassMetrics for Told {
 
 /// Behaviour: in a pass where a host refuses a queued job for CPU (the job behind it, the same
 /// size, is not offered the host: it would wait too), the pass logs one debug line for the refusal
-/// naming the job, the host, the reason and the figures, one info line for the host with the
-/// count and the figures of the latest refusal (so the default log level says why the host is
-/// not full), and tells the metrics the refusal by host and reason. A second pass logs its own
-/// info line and tells the metrics again.
+/// naming the job, the host, the reason and the figures, one debug line for the host with the
+/// count and the figures of the latest refusal, one info line for the pass with the count (so
+/// the default log level says that and why hosts are not full, in one line whatever the number
+/// of hosts), and tells the metrics the refusal by host and reason. A second pass logs its own
+/// lines and tells the metrics again.
 #[test]
 fn a_pass_logs_one_line_per_host_and_counts_each_refusal() {
     process_sink();
@@ -213,7 +214,7 @@ fn a_pass_logs_one_line_per_host_and_counts_each_refusal() {
             .filter(|line| line.contains("a host refused queued jobs in this pass"))
             .collect();
         assert_eq!(summary.len(), 1, "{logged}");
-        assert!(summary[0].starts_with(" INFO "), "{}", summary[0]);
+        assert!(summary[0].starts_with("DEBUG "), "{}", summary[0]);
         assert!(summary[0].contains("host=a"), "{}", summary[0]);
         assert!(
             summary[0].contains(
@@ -233,6 +234,13 @@ fn a_pass_logs_one_line_per_host_and_counts_each_refusal() {
             "{}",
             each[0]
         );
+        let pass_lines: Vec<&str> = logged
+            .lines()
+            .filter(|line| line.contains("queued jobs were refused in this pass"))
+            .collect();
+        let pass_line = " INFO queued jobs were refused in this pass hosts=1 reasons=cpu x1 \
+                         refusals=a: cpu x1";
+        assert_eq!(pass_lines, [pass_line], "{logged}");
         assert_eq!(told.0.lock().unwrap().len(), round);
     }
     assert_eq!(told.0.lock().unwrap()[0], (host("a"), "cpu"));
@@ -338,7 +346,7 @@ fn dropped_refusals_are_announced_with_their_number() {
     assert!(told.0.lock().unwrap().is_empty());
 }
 
-/// Behaviour: a host refused for two kinds in one pass has one info line that names both,
+/// Behaviour: a host refused for two kinds in one pass has one debug line that names both,
 /// each with its count and its latest figures in its own unit (a cold cap counts cold
 /// placements), the metrics are told each refusal, and a book with a host in it is not empty.
 #[test]
@@ -347,6 +355,7 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
     let lines = Lines::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(lines.clone())
+        .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .without_time()
         .with_target(false)
@@ -408,8 +417,66 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
     assert_eq!(told.0.lock().unwrap().len(), 3);
 }
 
+/// Behaviour: at the info level a pass in which three hosts refused queued jobs, for the
+/// scheduler's kinds and for a provider down, logs exactly one line: the number of hosts, the
+/// count of each reason over them by the reason's name, and each host's count of each reason in
+/// its debug line's order; nothing per host. Catches a pass that writes a line per host at
+/// info, which grows the log with the fleet on every pass.
+#[test]
+fn a_pass_says_its_refusals_in_one_info_line_with_the_counts() {
+    process_sink();
+    let lines = Lines::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let job = JobId::parse("j9").unwrap();
+    let latest = |kind, count: u64| {
+        let refusal = Refusal {
+            kind,
+            counted: 8_000,
+            new: 2_000,
+            limit: 8_800,
+            measured_cpu_millis: None,
+            terms: None,
+        };
+        (kind, (count, (job.clone(), refusal, None)))
+    };
+    let tierstore = BTreeSet::from(["tierstore".to_owned()]);
+    let refused = super::Refused {
+        hosts: BTreeMap::from([
+            (
+                host("a"),
+                BTreeMap::from([
+                    latest(RefusalKind::BookedMemory, 1),
+                    latest(RefusalKind::Cpu, 2),
+                ]),
+            ),
+            (host("b"), BTreeMap::from([latest(RefusalKind::Cpu, 1)])),
+        ]),
+        down: BTreeMap::from([
+            (host("b"), (1, job.clone(), tierstore.clone())),
+            (host("c"), (3, job.clone(), tierstore)),
+        ]),
+        dropped: 0,
+    };
+    let told = Told::default();
+    refused.announce(&told);
+    assert_eq!(
+        lines.take(),
+        " INFO queued jobs were refused in this pass hosts=3 \
+         reasons=booked-memory x1, cpu x3, provider-down x4 \
+         refusals=a: cpu x2, booked-memory x1; b: cpu x1, provider-down x1; c: provider-down x3\n"
+    );
+    assert_eq!(told.0.lock().unwrap().len(), 8);
+}
+
 /// Behaviour: on a host whose fresh readings measure 9000 m while its one job books 4000 m,
-/// a job of 200 m is refused for CPU, and the info line of the pass carries the figures the
+/// a job of 200 m is refused for CPU, and the host's debug line of the pass carries the figures the
 /// predicate used: the measurement counted (9000 m) and the measurement itself, where a host
 /// with no fresh reading says it was charged by its bookings (see
 /// [`a_pass_logs_one_line_per_host_and_counts_each_refusal`]). Catches a refusal line that
@@ -420,6 +487,7 @@ fn a_measured_hosts_refusal_line_carries_the_measurement_it_used() {
     let lines = Lines::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(lines.clone())
+        .with_max_level(tracing::Level::DEBUG)
         .with_ansi(false)
         .without_time()
         .with_target(false)
@@ -530,8 +598,9 @@ fn a_cpu_curve_refusal_says_its_slot_and_terms_after_its_figures() {
 
 /// Behaviour: a host whose agent reports a provider down that a queued job names, and that
 /// could run the job but for it, is refused the job as `provider-down`, and the pass says so
-/// on the host's line as it says the scheduler's refusals, naming the job and the providers
+/// on the host's debug line as it says the scheduler's refusals, naming the job and the providers
 /// down there that it names: `provider-down x1 (latest job j1: tierstore down on the host)`,
+/// and counts it on the pass's info line (`refusals=a: provider-down x1`),
 /// and tells the metrics the refusal by host and reason. The refusal itself is one debug line,
 /// as each of the scheduler's is: `job=j1 host=a reason="provider-down" detail=tierstore down on
 /// the host`. A host that reports the provider down but could not run the job anyway (too small
@@ -594,7 +663,7 @@ fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
         .filter(|line| line.contains("a host refused queued jobs in this pass"))
         .collect();
     assert_eq!(said.len(), 1, "{logged}");
-    assert!(said[0].starts_with(" INFO "), "{}", said[0]);
+    assert!(said[0].starts_with("DEBUG "), "{}", said[0]);
     assert!(said[0].contains("host=a"), "{}", said[0]);
     assert!(
         said[0].contains("refusals=provider-down x1 (latest job j1: tierstore down on the host)"),
@@ -608,5 +677,12 @@ fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
     let line = "DEBUG a host refused a queued job job=j1 host=a reason=\"provider-down\" \
                 detail=tierstore down on the host";
     assert_eq!(each, [line], "{logged}");
+    let pass_lines: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("queued jobs were refused in this pass"))
+        .collect();
+    let pass_line = " INFO queued jobs were refused in this pass hosts=1 \
+                     reasons=provider-down x1 refusals=a: provider-down x1";
+    assert_eq!(pass_lines, [pass_line], "{logged}");
     assert_eq!(*told.0.lock().unwrap(), [(host("a"), "provider-down")]);
 }

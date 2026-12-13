@@ -14,6 +14,7 @@ use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize};
 
 use super::{Load, Section};
 use crate::config::backfill::BackfillSetting;
+use crate::config::log_level::{DEFAULT_LOG_LEVEL, LOG_LEVEL_MUST, LogLevel};
 use crate::config::placement_curves::{
     WAIT_BOUND_REMOVED, hosts as curve_hosts, kinds_of, memory_hosts as memory_curve_hosts,
 };
@@ -92,6 +93,7 @@ pub(super) const SERVER_KEYS: &[&str] = &[
     "store",
     "allow_sqlite_store",
     "store_unreachable_after",
+    "log_level",
     "silence_limit",
     "dispatch_lease_secs",
     "dispatch_recheck_ms",
@@ -148,6 +150,9 @@ pub(crate) struct Server {
     /// `dispatch_lease_secs` and `dispatch_recheck_ms`: what the dispatch poll is timed by;
     /// 10 s and 500 ms unless the file sets them.
     pub(crate) dispatch: DispatchTimes,
+    /// `log_level`: the least severe level of the lines the server writes; info unless the
+    /// file sets it.
+    pub(crate) log_level: LogLevel,
 }
 
 /// The alert keys of `[server]`: where each alert the scaler raises is POSTed, and the file
@@ -377,6 +382,7 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
     let store_unreachable_after = s.duration_or("store_unreachable_after", UNREACHABLE_AFTER)?;
     let silence_limit = read_silence_limit(&mut s)?;
     let dispatch = read_dispatch(&mut s)?;
+    let log_level = read_log_level(&mut s)?;
     let max_lease_wall = s.duration("max_lease_wall")?;
     if let Some(wall) = max_lease_wall {
         check_ceiling(&s, wall)?;
@@ -409,7 +415,15 @@ pub(super) fn read_server(table: toml::Table) -> Result<Server, StartupError> {
         store_unreachable_after,
         silence_limit,
         dispatch,
+        log_level,
     })
+}
+
+/// `log_level`: one of the names `--log-level` takes; `info` when the file leaves it out.
+fn read_log_level(s: &mut Section) -> Result<LogLevel, StartupError> {
+    let text = s.string("log_level")?;
+    let text = text.as_deref().unwrap_or(DEFAULT_LOG_LEVEL);
+    LogLevel::named(text).ok_or_else(|| s.fail("log_level", LOG_LEVEL_MUST))
 }
 
 /// The dispatch poll's keys: `dispatch_lease_secs` from 1 to [`MOST_LEASE_SECS`] and

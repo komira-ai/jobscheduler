@@ -12,7 +12,7 @@ use super::tests::{flat_of, hear, low, naming, open_of, peak, placed_on, running
 use crate::engine::jobs::PassMetrics;
 use crate::engine::rig::host;
 use crate::sizes::Curves;
-use crate::sizes::curve_rig::{capture_targets, queued_of};
+use crate::sizes::curve_rig::{capture_debug_targets, queued_of};
 
 /// The farm time of the walks, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
@@ -76,7 +76,7 @@ fn a_memory_curve_refusal_names_the_jobs_and_classes_that_fill_the_charge() {
     assert_eq!(terms.slot, 0);
     assert_eq!(terms.jobs + terms.leases + terms.residual, latest.counted);
 
-    let (lines, guard) = capture_targets();
+    let (lines, guard) = capture_debug_targets();
     refused.announce(&Quiet);
     drop(guard);
     let logged = lines.taken();

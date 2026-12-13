@@ -4,10 +4,11 @@
 //! After each placement round of the walk the engine takes the refusals of that round, which
 //! are those of the one job just offered, and logs each at debug level with the job, the host,
 //! the kind and the figures. It also keeps, per host and kind, how many refusals there were
-//! and the figures of the latest, so the pass can say at info level, once per host, why the
+//! and the figures of the latest, so the pass can say at debug level, once per host, why the
 //! host was not filled, and count each refusal by kind in the server's metrics
-//! ([`crate::engine::jobs::PassMetrics::refused`]). The book holds a few entries per host,
-//! whatever the number of jobs.
+//! ([`crate::engine::jobs::PassMetrics::refused`]). At info level the pass says one line
+//! whatever the number of hosts: the count of each reason, over all hosts and per host. The
+//! book holds a few entries per host, whatever the number of jobs.
 //!
 //! A host the walk's own ledger ([`crate::room::Room`]) finds full by the memory its
 //! allocations book is refused before the scheduler sees it, and is booked the same way as a
@@ -203,14 +204,18 @@ impl Refused {
         memory.as_ref()
     }
 
-    /// Tells `metrics` each refusal by host and kind, and logs one info line per host: its
-    /// count for each kind, with the job and the figures of the latest refusal of that kind,
-    /// and last its count for a provider down ([`PROVIDER_DOWN`]), with the latest job and the
-    /// providers down there that it named.
+    /// Tells `metrics` each refusal by host and kind, logs one debug line per host (its count
+    /// for each kind, with the job and the figures of the latest refusal of that kind, and last
+    /// its count for a provider down ([`PROVIDER_DOWN`]), with the latest job and the providers
+    /// down there that it named), and then, when any host refused, one info line for the whole
+    /// pass ([`summary`]): how many hosts refused, the count of each reason over them, and each
+    /// host's count of each reason.
     pub fn announce(&self, metrics: &dyn PassMetrics) {
         let hosts: BTreeSet<&HostId> = self.hosts.keys().chain(self.down.keys()).collect();
+        let mut tallies = Vec::with_capacity(hosts.len());
         for host in hosts {
             let mut said = Vec::new();
+            let mut counts: Vec<(&'static str, u64)> = Vec::new();
             for (kind, (count, (job, latest, memory))) in self.hosts.get(host).into_iter().flatten()
             {
                 for _ in 0..*count {
@@ -219,6 +224,7 @@ impl Refused {
                 let latest = detail(latest, memory.as_ref());
                 let kind = kind.as_str();
                 said.push(format!("{kind} x{count} (latest job {job}: {latest})"));
+                counts.push((kind, *count));
             }
             if let Some((count, job, named)) = self.down.get(host) {
                 for _ in 0..*count {
@@ -228,9 +234,14 @@ impl Refused {
                 said.push(format!(
                     "{PROVIDER_DOWN} x{count} (latest job {job}: {names} down on the host)"
                 ));
+                counts.push((PROVIDER_DOWN, *count));
             }
             let said = said.join("; ");
-            info!(host = %host, refusals = %said, "a host refused queued jobs in this pass");
+            debug!(host = %host, refusals = %said, "a host refused queued jobs in this pass");
+            tallies.push((host, counts));
+        }
+        if let Some((hosts, reasons, refusals)) = summary(&tallies) {
+            info!(hosts, reasons = %reasons, refusals = %refusals, "queued jobs were refused in this pass");
         }
         if self.dropped > 0 {
             warn!(
@@ -239,6 +250,32 @@ impl Refused {
             );
         }
     }
+}
+
+/// The pass's info line of `tallies` (each host that refused, with its count of each reason in
+/// the order its debug line says them): the number of hosts; the count of each reason over every
+/// host, by the reason's name (`cpu x3, provider-down x1`); and each host's counts, by host
+/// (`a: cpu x2; b: cpu x1, provider-down x1`). `None` when no host refused.
+fn summary(tallies: &[(&HostId, Vec<(&'static str, u64)>)]) -> Option<(usize, String, String)> {
+    if tallies.is_empty() {
+        return None;
+    }
+    let mut reasons: BTreeMap<&'static str, u64> = BTreeMap::new();
+    let mut hosts = Vec::with_capacity(tallies.len());
+    for (host, counts) in tallies {
+        let mut said = Vec::with_capacity(counts.len());
+        for &(reason, count) in counts {
+            let total = reasons.entry(reason).or_default();
+            *total = total.saturating_add(count);
+            said.push(format!("{reason} x{count}"));
+        }
+        hosts.push(format!("{host}: {}", said.join(", ")));
+    }
+    let reasons: Vec<String> = reasons
+        .into_iter()
+        .map(|(reason, count)| format!("{reason} x{count}"))
+        .collect();
+    Some((tallies.len(), reasons.join(", "), hosts.join("; ")))
 }
 
 /// The names `named`, in order, joined by `, `.

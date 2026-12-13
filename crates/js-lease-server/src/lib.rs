@@ -41,6 +41,7 @@
 //! | `--store <path>` | none unless given: an owner-only file (as `--token-file`'s is) holding the store's connection on one line, `postgres://...` or `postgresql://...`, or `sqlite:<absolute path>`; a SQLite store's file lock is taken before anything else (see "The store" below). Its content is never printed |
 //! | `--allow-sqlite-store` | off by default: accepts a `sqlite:` store, which is for tests and single-node development; without it such a store is refused at start naming this flag. No effect with a Postgres store. Needs `--store` |
 //! | `--store-unreachable-after <duration>` | `60s`: how long the store paths of the tick (the job pass over the job tables) may fail tick after tick before `/healthz` answers 503 `store unreachable` and the alert `store:unreachable` holds; the first tick whose store work succeeds clears both. Zero or an unparsable value is refused at start naming the flag |
+//! | `--log-level <level>` | `info`: the least severe level of the lines the server writes to its standard error, one of `error`, `warn`, `info`, `debug` and `trace` (each writes its own lines and those of every more severe level); any other value is refused at start. At `info` a job service call writes its line only when it changed state or was denied, refused or failed (a read that answered, a `SubmitJob` that answered and a call answered `not-found` write theirs at `debug`), and each pass writes one line for the refusals of every host (each host's line, with the figures of its latest refusal of each reason, is at `debug`). Read once at start |
 //! | `--boot initialise\|resume` | required: `initialise` is the first start (a live elastic pool may have no records yet), `resume` a later one (its records must exist); the server reads no lease file at either, so `resume` without one starts |
 //! | `--pool-config <path>` | removed, and hidden from `--help`: the agentless hosts-file pool is not served. A start that gives it is refused naming it, with the migration (run `js-agent` on each listed host and use `--agent-pool-config`, or a `[[pool]]` of `kind = "joined"`; see "Migrating an agentless pool" in `docs/design/configuration.md`). `--agent-pool-config` is required |
 //! | `--agent-token-file <path>` | accepted, hidden from `--help` and not read: a host is admitted by its certificate only (see `--agent-client-ca`), so a start that gives it prints a warning saying it is ignored |
@@ -117,6 +118,7 @@
 //! # store: the path of an owner-only file holding the store's connection (never the
 //! # connection itself); allow_sqlite_store (false): refused as true without store
 //! # store_unreachable_after ("60s"): the flag's name, default and rules
+//! # log_level ("info"): the flag's name, default and values
 //! # silence_limit ("30m", a duration from 10m to 7d; a value outside it is refused naming the
 //! # key): config file only, there is no flag; the limit the welcome carries to an agent that
 //! # reports the `silence-bound` capability (and the server's row of that host keeps), and how
@@ -887,6 +889,7 @@ pub use api::BODY_LIMIT;
 pub use catalogs::Catalogs;
 pub use clock::SharedClock;
 pub use config::backfill::BackfillFlags;
+pub use config::log_level::LogLevel;
 pub use config::{
     BootMode, Cli, Config, CpuSlack, CpuSlackError, CurveFlags, Limits, MIN_TOKEN_BYTES, PackLimit,
     PackLimitError, Placement, TlsFiles, Token, Tunings, is_private_address, parse_duration,

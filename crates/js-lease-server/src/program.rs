@@ -7,7 +7,9 @@ use js_system_clock::SystemClock;
 use tokio::runtime::Builder;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
+use tracing_subscriber::fmt::SubscriberBuilder;
 
+use crate::config::log_level::LogLevel;
 use crate::error::Failure;
 use crate::{Config, IntervalTicker, SharedClock, start};
 
@@ -22,7 +24,7 @@ pub(crate) fn serve(config: Config, out: &mut dyn Write) -> Result<(), Failure> 
 
 async fn serve_until_signal(mut config: Config, out: &mut dyn Write) -> Result<(), Failure> {
     // The subscriber is global; a second server in one process keeps the first's.
-    let _ = tracing_subscriber::fmt()
+    let _ = logger(config.log_level)
         .with_writer(std::io::stderr)
         .try_init();
     let ticker = IntervalTicker::new(config.tick_period());
@@ -67,6 +69,12 @@ async fn serve_until_signal(mut config: Config, out: &mut dyn Write) -> Result<(
     running.shutdown().await.map_err(Failure::Runtime)
 }
 
+/// The builder of the server's log subscriber: it writes the lines at `level` and every more
+/// severe level, and drops the rest. The caller picks the writer.
+fn logger(level: LogLevel) -> SubscriberBuilder {
+    tracing_subscriber::fmt().with_max_level(level.filter())
+}
+
 /// SIGTERM and SIGINT, registered when it is made.
 struct Termination {
     received: mpsc::Receiver<()>,
@@ -93,3 +101,7 @@ impl Termination {
         self.received.recv().await;
     }
 }
+
+#[cfg(test)]
+#[path = "program_tests.rs"]
+mod tests;
