@@ -32,8 +32,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///
     /// # Errors
     /// [`JobStoreError::UnknownRow`] or [`JobStoreError::Corrupt`] when a row cannot be read
-    /// (a live allocation that cannot be read is not taken as none), an allocation row before
-    /// any job row; [`JobStoreError::Store`].
+    /// (a live allocation that cannot be read is not taken as none); the allocations are read
+    /// first, so an unreadable allocation row is the error before an unreadable job row;
+    /// [`JobStoreError::Store`].
     pub fn live_on(
         &self,
         host: &HostId,

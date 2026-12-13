@@ -69,6 +69,40 @@ pub fn live_on_lists_the_live_allocations_of_one_host<B: Backend>(backend: &B) {
         Vec::new(),
         "{name}: a host with nothing booked lists something"
     );
+
+    // A live allocation whose job's row this build cannot read is that row's error, never a
+    // job taken as deleted; a failed read of the jobs is the call's error.
+    let unreadable = rig.queue("h-unreadable");
+    rig.jobs
+        .place(&unreadable, host("host-d"), super::share())
+        .expect("placed on host-d");
+    rig.put_raw(&keys::job(&unreadable), vec![LATER_FORMAT]);
+    assert_eq!(
+        rig.jobs.live_on(&host("host-d")),
+        Err(JobStoreError::UnknownRow {
+            key: keys::job(&unreadable),
+        }),
+        "{name}: a live job's row that cannot be read"
+    );
+    let failing = rig.queue("h-failing");
+    rig.jobs
+        .place(&failing, host("host-e"), super::share())
+        .expect("placed on host-e");
+    // The two scans of the host's entries and the get of its one allocation pass; the get of
+    // its job fails.
+    rig.store.fail_read_after(3);
+    assert_eq!(
+        rig.jobs.live_on(&host("host-e")),
+        Err(JobStoreError::Store(StoreError::Failed(
+            INJECTED.to_owned()
+        ))),
+        "{name}: a failed read of the live jobs"
+    );
+    assert_eq!(
+        rig.jobs.live_on(&host("host-e")).expect("reads").len(),
+        1,
+        "{name}: {failing} is not listed once the reads pass"
+    );
 }
 
 /// The rows of many jobs read at once ([`crate::JobStore::rows_of_jobs`]) are what a get of
