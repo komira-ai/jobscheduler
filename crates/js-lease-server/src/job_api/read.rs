@@ -89,7 +89,11 @@
 //! ([`js_jobs::JobStore::list_live_jobs`]): its windows are of the active-job index and of the
 //! job rows this build cannot read, and it reads only the rows those entries point at, so its
 //! cost grows with the jobs that have not ended, not with the ended jobs the table keeps until
-//! they are swept. Its filters, order, page sizes and tokens are the table's, so a page it
+//! they are swept. It decodes only the rows whose labels and client pass the listing's label
+//! filter and its client (the caller's own for a caller of the role `client`, else the one the
+//! request names), read from the row's bytes before the decode ([`js_jobs::LiveFilter`]), so a
+//! listing of one client's or one label's jobs decodes those jobs and passes over the others.
+//! Its filters, order, page sizes and tokens are the table's, so a page it
 //! fills, or the last, holds the jobs the scan's would, and a token of either read resumes the
 //! other. Its bound counts index entries, not rows of the table, so it cuts a page later than
 //! the scan would, and a page the scan cut short at the bound may come back fuller. A job that ends between two pages leaves the index and is on no later page. A
@@ -109,7 +113,7 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use js_jobs::{ClientName, JobId, JobPage, JobRecord, JobState, MAX_PAGE, keys};
+use js_jobs::{ClientName, JobId, JobPage, JobRecord, JobState, LiveFilter, MAX_PAGE, keys};
 use js_proto::v1::{
     self, GetJobRequest, GetJobResponse, GetLogsRequest, GetLogsResponse, GetResultRequest,
     GetResultResponse, ListJobsRequest, ListJobsResponse,
@@ -308,7 +312,7 @@ impl Reads<'_> {
             .0
             .on_tables(move |jobs| match source {
                 Source::Table(state) => jobs.list_jobs(state, resume.as_ref(), window),
-                Source::Live => jobs.list_live_jobs(resume.as_ref(), window),
+                Source::Live(filter) => jobs.list_live_jobs(resume.as_ref(), window, &filter),
             })
             .await;
         page.map_err(|error| read_failed(&error))
@@ -454,8 +458,20 @@ impl Filter {
             )
         };
         match !self.states.is_empty() && self.states.iter().all(live) {
-            true => Source::Live,
+            true => Source::Live(self.live_filter()),
             false => Source::Table(self.scan_state()),
+        }
+    }
+
+    /// What the read of the jobs that have not ended can rule out from a row's labels and
+    /// client before it decodes the row: the labels, and the caller's own name when it is a
+    /// client, else the client the request names when that is a client name. A request client
+    /// that is not one matches no job, which [`Filter::keeps`] decides after the decode.
+    fn live_filter(&self) -> LiveFilter {
+        let asked = self.client.as_deref().map(ClientName::parse);
+        LiveFilter {
+            labels: self.labels.iter().cloned().collect(),
+            client: self.owner.clone().or(asked.and_then(Result::ok)),
         }
     }
 
@@ -486,15 +502,16 @@ impl Filter {
 }
 
 /// What a listing reads, a window at a time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Source {
     /// The job table, keeping the jobs in the state when one is given
     /// ([`js_jobs::JobStore::list_jobs`]).
     Table(Option<JobState>),
     /// The jobs that have not ended, through the active-job index
     /// ([`js_jobs::JobStore::list_live_jobs`]): what a listing of live states alone reads, at a
-    /// cost that grows with the live jobs, not with the ended ones the table keeps.
-    Live,
+    /// cost that grows with the live jobs, not with the ended ones the table keeps. The rows the
+    /// filter rules out by their labels or client are passed over without being decoded.
+    Live(LiveFilter),
 }
 
 /// The page size a request for `asked` jobs gets.
@@ -571,7 +588,7 @@ async fn list(
             Some(rest) => ctx.scan_window.min(rest),
             None => ctx.scan_window,
         };
-        let page = reads.window(source, resume.clone(), window).await?;
+        let page = reads.window(source.clone(), resume.clone(), window).await?;
         for job in page.jobs.into_iter().filter(|job| filter.keeps(job)) {
             if jobs.len() == size {
                 let next = token_after(jobs.last());

@@ -52,6 +52,7 @@ mod lost_fields;
 mod mark_fields;
 mod memory_retry_fields;
 pub(crate) mod node_fields;
+pub(crate) mod peek;
 mod queue_fields;
 mod result_fields;
 pub(crate) mod rootfs_fields;
@@ -882,6 +883,8 @@ fn take_spec(fields: &mut Fields) -> Result<JobSpec, DecodeError> {
 /// [`DecodeError::Newer`] for a row a later build wrote; another [`DecodeError`] for a bad one.
 pub(crate) fn decode_job(row: &[u8]) -> Result<JobRecord, DecodeError> {
     use job_tag as t;
+    #[cfg(test)]
+    peek::DECODES.with(|count| count.set(count.get() + 1));
     let mut fields = Fields::of_job(row)?;
     let id = fields.need(t::ID, job_id_of)?;
     let spec = take_spec(&mut fields)?;

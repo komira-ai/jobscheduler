@@ -54,6 +54,7 @@ pub use held::{HeldRequeue, RequeuedFor};
 pub use hosts::JobRows;
 
 pub use index::Backfill;
+pub use live::LiveFilter;
 pub use queue::queue_order;
 pub use sizes::{SizesHead, SizesPage, SizesWrite, StoredHead};
 pub use table_changes::{MOST_TABLE_CHANGES, TableChanges};
