@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::time::Duration;
 
 use js_state::postgres::test_database;
 use serde_json::{Value, json};
@@ -216,7 +217,10 @@ fn an_update_during_live_jobs_loses_doubles_and_strands_nothing() {
         first.ticks.step().await;
         assert_eq!(job_state(&first, "job-6").await, "JOB_STATE_QUEUED");
 
-        // The orchestrator sends the agents' next connections to the second server.
+        // The orchestrator sends the agents' next connections to the second server. The passes
+        // its heartbeats bring are spaced 250 ms apart on its clock, and it spent its first on
+        // hearing the store's notices: its clock is moved past that gap, so the next of them runs.
+        second.clock.advance(Duration::from_millis(250));
         for host in &mut hosts {
             host.beat(&second).await;
             host.beat(&second).await;

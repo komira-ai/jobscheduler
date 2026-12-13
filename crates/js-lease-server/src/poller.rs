@@ -18,8 +18,11 @@
 //! one began, on the server's clock. A heartbeat's poke that comes sooner is answered when the gap
 //! is over ([`run`] says how long that is, and the server's poller waits for it, or for the next
 //! poke, whichever comes first), so the beats of a busy fleet bring at most one pass a gap and a
-//! room a beat freed is placed at most a gap later. A submit's poke is not spaced: its pass runs
-//! at once, and answers every poke it found.
+//! room a beat freed is placed at most a gap later. The gap is told on the server's clock alone:
+//! the poller's wait is real time and only says when to read that clock again ([`spaced`]), so a
+//! server whose clock moves only when a test moves it runs one heartbeat's pass, then none until
+//! the test moves its clock past the gap, a submit pokes it or its tick runs. A submit's poke is
+//! not spaced: its pass runs at once, and answers every poke it found.
 //!
 //! A poke is a [`Notify`] permit: pokes that arrive while a pass runs, or before the task first
 //! waits, are kept as one, so the task runs one more pass after the last poke, and that pass
@@ -115,8 +118,8 @@ pub(crate) async fn pass(agents: &Arc<Agents>) -> Option<Duration> {
 
 /// The server's placement poller over `agents`: one pass over the queued jobs after each poke
 /// ([`poked`], [`run`]), and a heartbeat's pass the gap put off once its wait is over, unless a
-/// poke comes first ([`run_put_off`]), until `stopped` fires (or its sender is dropped), which
-/// it heeds only between passes.
+/// poke comes first ([`spaced`]), until `stopped` fires (or its sender is dropped), which it
+/// heeds only between passes.
 pub(crate) async fn poll(agents: Arc<Agents>, mut stopped: oneshot::Receiver<()>) {
     let mut put_off: Option<Duration> = None;
     loop {
@@ -130,10 +133,7 @@ pub(crate) async fn poll(agents: Arc<Agents>, mut stopped: oneshot::Receiver<()>
             biased;
             _ = &mut stopped => return,
             () = poked(&agents) => put_off = run(&agents).await,
-            () = due => {
-                put_off = None;
-                run_put_off(&agents).await;
-            }
+            () = due => put_off = spaced(&agents).await,
         }
     }
 }
@@ -147,28 +147,28 @@ async fn poked(agents: &Arc<Agents>) {
 /// calls, then the taints of the hosts its host jobs were placed on; `None` then. When no poke
 /// it answers was a submit's and [`BEAT_PASS_GAP`] has not passed since the last pass a
 /// heartbeat brought began, no pass runs, and the answer is how long until it has: [`poll`]
-/// runs [`run_put_off`] then, unless a poke comes first.
+/// asks [`spaced`] again then, unless a poke comes first.
 pub(crate) async fn run(agents: &Arc<Agents>) -> Option<Duration> {
     // Taken after the wake: a submit's poke that comes after this read brings a permit of its
     // own, so its pass follows this one.
     let submitted = agents.poller.submitted.swap(false, Ordering::SeqCst);
-    if !submitted && let Some(wait) = agents.poller.beat_wait(agents.clock.now()) {
-        return Some(wait);
+    if submitted {
+        place(agents).await;
+        return None;
     }
-    place(agents).await;
-    None
+    spaced(agents).await
 }
 
-/// The pass a heartbeat's poke brought that [`run`] put off, once its wait is over: it runs
-/// whatever the clock reads, and begins the next gap.
-async fn run_put_off(agents: &Arc<Agents>) {
-    let now = agents.clock.now();
-    *agents
-        .poller
-        .beat_pass
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(now);
-    place(agents).await;
+/// A pass a heartbeat's poke brought: it runs, and begins the next gap, when [`BEAT_PASS_GAP`]
+/// has passed on the server's clock since the last one began ([`Poller::beat_wait`]), and
+/// `None` is the answer; otherwise no pass runs and the answer is the rest of the gap on that
+/// clock, which [`poll`] waits before it asks again.
+async fn spaced(agents: &Arc<Agents>) -> Option<Duration> {
+    let wait = agents.poller.beat_wait(agents.clock.now());
+    if wait.is_none() {
+        place(agents).await;
+    }
+    wait
 }
 
 /// The pass over the queued jobs, on the pool for blocking calls, then the taints of the hosts
