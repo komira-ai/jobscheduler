@@ -40,6 +40,7 @@ crc-catalog 2.5.0 18057
 crc32fast 1.5.3 52272
 crypto-common 0.2.2 15449
 ctutils 0.4.6 35853
+cty 0.2.2 7230
 darling 0.20.11 37614
 darling_core 0.20.11 68006
 darling_macro 0.20.11 2532
@@ -97,6 +98,7 @@ itertools 0.14.0 152715
 itoa 1.0.18 15935
 lazy_static 1.5.1 13937
 libc 0.2.191 855401
+libmimalloc-sys 0.1.49 500217
 libsqlite3-sys 0.39.0 2759088
 linux-raw-sys 0.12.1 3006116
 lock_api 0.4.14 29249
@@ -110,6 +112,7 @@ md-5 0.11.0 17404
 memchr 2.8.3 99165
 miette 7.6.0 114499
 miette-derive 7.6.0 17249
+mimalloc 0.1.52 5382
 mime 0.3.17 15712
 minimal-lexical 0.2.1 94841
 miniz_oxide 0.9.1 70519

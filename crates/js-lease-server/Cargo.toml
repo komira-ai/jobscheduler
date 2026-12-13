@@ -44,9 +44,6 @@ clap.workspace = true
 # on one port (src/listener.rs, `serve_both`).
 hyper = { workspace = true, features = ["http1", "http2", "server"] }
 hyper-util = { workspace = true, features = ["http1", "http2", "server", "server-auto", "service", "tokio"] }
-# The binary's global allocator (src/main.rs): musl's malloc serialises every allocation of
-# the process on one lock; mimalloc keeps a heap per thread.
-mimalloc.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 rustls.workspace = true
 serde.workspace = true
@@ -68,6 +65,13 @@ tracing-subscriber.workspace = true
 ureq.workspace = true
 # The validity of the TLS certificate a reload brings (src/tls.rs).
 x509-parser.workspace = true
+
+# The binary's global allocator on Linux (src/main.rs): musl's malloc, which the release links,
+# serialises every allocation of the process on one lock; mimalloc keeps a heap per thread.
+# Linux only: the server ships for Linux alone, and mimalloc's macOS build includes the
+# CommonCrypto headers, which the cross-compiled macOS lint has no copy of.
+[target.'cfg(target_os = "linux")'.dependencies]
+mimalloc.workspace = true
 
 [features]
 # The in-process server (src/in_process.rs): the test and simulation seam. In no default
