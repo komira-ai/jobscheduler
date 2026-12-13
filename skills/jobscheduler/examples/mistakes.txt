@@ -40,7 +40,7 @@ $ js job get --jobid demo-2
 2>
 2>   tip: a similar argument exists: '--job-id'
 2>
-2> Usage: js job get [OPTIONS] --job-id <TEXT>
+2> Usage: js job get --job-id <TEXT>
 2>
 2> For more information, try '--help'.
 [exit 2]
