@@ -280,7 +280,7 @@ teaches the class: a run slowed by contention may only raise it, as today.
 Per job j on host h, its age slot `i` = floor(age / 2 s); a job not yet seen running is treated as started. Expected
 CPU at slot k ahead (cores):
 
-```
+```text
 if class flat, or N < 8, or n[i] < 4:        E_j(k) = f_j            (today's flat booking)
 else with s = i + k:
     s >= 64:                                  E_j(k) = tail
@@ -288,7 +288,7 @@ else with s = i + k:
 then blur: average with neighbours k-1, k+1; cap each slot at host_share (22 cores).
 ```
 Host load and fit, with `cap = cores x slack`:
-```
+```text
 L_h(k) = sum_j E_j(k) + B_h * max(0, 1 - k/5)
 B_h    = max(0, measured_busy_h - sum over covered jobs of E_j(0))          // 0 when the reading is stale
 fits(n, h)  <=>  for every slot k in 0..64:  L_h(k) + E_n(k) <= cap

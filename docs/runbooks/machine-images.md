@@ -3,7 +3,7 @@
 An elastic provider launches each machine from an image the operator names in the provider's
 `images` table, one image per architecture:
 
-```toml
+```toml ignore (a template: the image id stands for an image the operator built)
 [[machine_provider]]
 name   = "aws"
 kind   = "ec2"

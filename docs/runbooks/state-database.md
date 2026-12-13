@@ -71,8 +71,7 @@ store = "/run/credentials/js/store"   # owner-only; one line
 ```
 
 - **One line**: `postgres://<role>:<password>@<host>:<port>/<database>` (or `postgresql://`). Blank lines and the whitespace around
-  the line are ignored; anything else is refused with `<file> must hold one line: postgres://..., postgresql://... or sqlite:<absolute
-  path>`. The password is in the URL: no password file is read.
+  the line are ignored; anything else is refused with `<file> must hold one line: postgres://..., postgresql://... or sqlite:<absolute path>`. The password is in the URL: no password file is read.
 - **Owner-only**: a regular file owned by the server's user with mode `0600` or `0400`. Any other mode or owner is refused at start,
   naming `--store` (or `server.store`).
 - **TLS** is chosen by the URL's `sslmode` (`disable`, the default, `prefer`, `require`, `verify-ca`, `verify-full`). The two `verify`
@@ -90,7 +89,7 @@ The `sqlite:<absolute path>` form is for tests and single-node development and i
 **The Postgres store.** Take a custom-format dump of the schema as its owner. `pg_dump` reads one snapshot, so the server may run
 meanwhile:
 
-```sh
+```sh ignore (pg_dump of a live PostgreSQL state database; no pg_dump, database or network in the sandbox)
 pg_dump --format=custom --schema=kbf_state --file=<backup dir>/state-<n>.dump '<owner URL>'
 ```
 
@@ -115,7 +114,7 @@ Keep the file mode: the job store and the binding file hold job specs and creden
 2. **Restore the Postgres store** as the schema's owner. `--clean` drops the schema's objects and creates them again from the dump, with
    their grants:
 
-   ```sh
+   ```sh ignore (pg_restore into a live PostgreSQL state database; no pg_restore or database in the sandbox)
    pg_restore --clean --if-exists --single-transaction --exit-on-error --dbname='<owner URL>' <backup dir>/state-<n>.dump
    ```
 
@@ -175,7 +174,7 @@ failed (the line on standard error says why), 2 for a usage error.
 1. Stop the server that runs on the file (`SIGTERM`).
 2. Run the dry run, and keep what it prints:
 
-   ```sh
+   ```sh ignore (js-lease-server job-store copy needs the server binary and a real state file)
    js-lease-server job-store copy --from <state file>.jobs --store <store file>
    ```
 
@@ -197,7 +196,7 @@ failed (the line on standard error says why), 2 for a usage error.
 1. Stop every server on the store.
 2. Export to two new files (neither may exist; both are made owner-only):
 
-   ```sh
+   ```sh ignore (js-lease-server job-store export needs the server binary and a real store file)
    js-lease-server job-store export --store <store file> --jobs-to <dir>/jobs.new --usage-to <dir>/usage.new
    ```
 

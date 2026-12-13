@@ -93,6 +93,44 @@ fn committed() -> String {
     .expect("site/test/demo.transcript")
 }
 
+/// The `text` blocks of a Markdown page: the lines between each fence line that is exactly
+/// ```` ```text ```` and the next fence line, each block one string with a line break after each line.
+fn text_blocks(page: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut open: Option<String> = None;
+    for line in page.lines() {
+        match (open.take(), line) {
+            (None, "```text") => open = Some(String::new()),
+            (None, _) => {}
+            (Some(block), "```") => blocks.push(block),
+            (Some(block), line) => open = Some(block + line + "\n"),
+        }
+    }
+    blocks
+}
+
+/// Catches a home page of the documentation site (docs/index.md, which carries the site's landing
+/// page) whose demo is not the committed recording: one of its `text` blocks is the recording, byte
+/// for byte, so the page shows what `cargo xtask site-demo` printed.
+#[test]
+fn the_home_page_of_the_docs_shows_the_committed_recording() {
+    let page =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/index.md"))
+            .expect("docs/index.md");
+    assert!(
+        text_blocks(&page).contains(&committed()),
+        "docs/index.md shows no text block that is site/test/demo.transcript"
+    );
+}
+
+/// Catches a reader of the page's blocks that finds a block it should not, or misses one: an
+/// unclosed block, another language and a block after it are told apart.
+#[test]
+fn the_text_blocks_of_a_page_are_read_whole() {
+    let page = "# P\n\n```text\na\n\nb\n```\n\n```sh\nc\n```\n```text\n```\n```text\nd\n";
+    assert_eq!(text_blocks(page), ["a\n\nb\n".to_owned(), String::new()]);
+}
+
 /// Catches a transcript in another shape than the page shows: the pool file, the four commands of the
 /// verb with the ports the server really bound (it was asked for port 0 twice), and what the client printed
 /// after each, in order (the refusal of the job, and nothing for the list); with the scratch directory (and

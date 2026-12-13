@@ -19,7 +19,7 @@ Remote Execution API action whose platform names the farm's Mac workers, sent by
 `cargo xtask mac-farm` (`crates/xtask/src/mac_farm.rs`), a client of that API that runs one Cargo
 command of this workspace on a Mac:
 
-```
+```text
 cargo xtask mac-farm --address <grpc://host:port> --instance <name> --tls <true|false> \
   --properties <key=value,...> --scratch <dir> \
   [--env NAME=VALUE]... [--output <path>]... [--download-to <dir>] \

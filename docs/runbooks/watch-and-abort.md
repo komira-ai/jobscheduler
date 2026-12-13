@@ -82,7 +82,7 @@ A webhook configured on a server with no elastic pool starts, with a warning: no
 Stop or disable the lease server (or its elastic pool) first. While the scaler runs it can launch
 again what the abort stopped.
 
-```sh
+```sh ignore (js-watch abort stops cloud instances through the provider API; needs the binary, a config and the network)
 js-watch abort --config FILE --cloud lambda --scheduler-id <id>            # prints, stops nothing
 js-watch abort --config FILE --cloud lambda --scheduler-id <id> --apply    # stops them
 ```

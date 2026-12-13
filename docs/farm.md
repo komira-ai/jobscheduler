@@ -20,8 +20,8 @@ once the farm answers. The job signs nothing: `attest` of `artifacts.yml` attest
 second is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
-last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo
-//images/vm-guest:test //packaging/js-agent-vm:files`, with the same setup and `local: 0` (a
+last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo //:docs
+//:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files`, with the same setup and `local: 0` (a
 build of a test target runs no test), and the release tells the fleet about itself only when every test passed
 ([release.md](release.md), step 8a). So
 while the build farm cannot be reached, a release is published but not deployed; re-run its failed
@@ -52,17 +52,27 @@ The members listed below leave out some of these steps. The summary line must re
    (`buck2 build buildrules//cli:buildrules --out <file>`).
 3. `cargo xtask farm-table` checks the generated table with it, and refuses a stale one and hands
    over its fix (below).
-4. komira's buck2-farm action builds `//:ci`, `//:mojo`, `//images/vm-guest:test`, the test of
+4. komira's buck2-farm action builds `//:ci`, `//:mojo`, `//:docs` and `//:docs_check_dist` (the
+   documentation site, below), `//images/vm-guest:test`, the test of
    the Linux VM guest image, which builds the image
-   ([images/vm-guest/README.md](../images/vm-guest/README.md)), and
+   (`images/vm-guest/README.md`), and
    `//packaging/js-agent-vm:files`, the VM files of js-agent's amd64 package
-   ([packaging/js-agent-vm/README.md](../packaging/js-agent-vm/README.md)). A pull request's run
+   (`packaging/js-agent-vm/README.md`). A pull request's run
    builds it and uploads nothing: only a call with `vm_files` uploads the directory.
 
 `//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
 (komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
 [design/mojo-jobscheduler.md](design/mojo-jobscheduler.md), section 4): a package is made only once
 each of its tests and its README's examples passed, each run as a build action, like a `:test` above.
+
+`//:docs` (the root `BUCK`) is the documentation site: README.md and the pages of `docs/` that
+`docs/docs.toml` lists, through buildrules' `docs_site` (buildrules is the git external cell
+`buildrules`, pinned by commit in `.buckconfig`). Each page's blocks run in an action of their own
+(`//:docs_blocks_<page>`), the manifest and every link are checked, the SVG diagrams of
+`docs/design/diagrams/` are checked as example files (`//:diagrams`, `crates/js-docs`), and the
+site is written into `buck-out` only once all of them passed; `//:docs_check_dist` holds the
+written site to the rules a browser would enforce. A pull request whose page holds a block that
+fails, or a link that names nothing, turns this lane red. Nothing here publishes the site.
 
 Both buck2 commands that reach the build farm run through the buck2-farm action, under its watchdog
 (below, "A dead connection to the build farm"). Its second step fails a run that does not say
@@ -97,7 +107,7 @@ do not need `buildrules` to fix it: the job makes the fix and hands it to you
    command that applies it; the patch is the run's artifact `buildrules-sync`.
 3. You read the patch and apply it from a checkout of the branch, then commit and push:
 
-   ```sh
+   ```sh ignore (needs gh, network and a git checkout; the run id is a placeholder)
    gh run download <run id> -R komira-ai/jobscheduler -n buildrules-sync -D buck-out/buildrules-sync-<run id> && git apply buck-out/buildrules-sync-<run id>/buildrules-sync.patch
    ```
 
@@ -192,10 +202,10 @@ that names the build farm. It holds `[buck2_re_client]` with the endpoints and i
 `[buildrules_re] linux_x86_64_properties` with the worker property set. This repository holds
 neither. Then:
 
-```sh
+```sh ignore (runs buck2 against this repository and its build farm)
 buck2 build //crates/js-sched-placer:test    # one member's tests
 buck2 build //src/js_types:js_types          # one Mojo package, its tests and README examples
-buck2 build //:ci //:mojo //images/vm-guest:test //packaging/js-agent-vm:files   # what farm.yml builds
+buck2 build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files   # what farm.yml builds
 buck2 log what-failed                        # the failing actions and their commands
 ```
 

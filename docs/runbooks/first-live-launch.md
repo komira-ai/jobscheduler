@@ -77,7 +77,7 @@ The lead has decided every item below. The marks are the decisions.
 The config is one file. This is the shape the reader accepts for a Lambda pool (placeholders in angle
 brackets; every path is a file owned by the service user, mode 0600 or 0400, except the TLS certificate):
 
-```toml
+```toml ignore (a template with path and host placeholders, and inline tables that span lines)
 [server]
 listen            = "<tailnet address>:7300"
 agent_listen      = "<tailnet address>:7301"    # required with an elastic pool; differs from listen
@@ -142,7 +142,7 @@ Start the service with the config from step 1 and `launch = "plan"`. A plan pool
 records file. From a peer on the private or tailnet network (not from a launched host, and not from the
 open internet):
 
-```sh
+```sh ignore (curls a running js-lease-server on a tailnet; no network or server in the sandbox)
 curl -sS https://js.example.ts.net:<port>/v1/pools
 curl -sS https://js.example.ts.net:<port>/status      # the same data as a page
 curl -sS https://js.example.ts.net:<port>/healthz
@@ -255,8 +255,7 @@ the Lambda console during the run, and the decisions of "Must land" that are not
 1. Set `launch = "live"` in the pool. This is the one change in the pool. Because the pool is live, it does
    not start without its records file, and in plan mode none was written (the file is written when a
    step changes a record). Set `boot = "initialise"` for this start only: the service otherwise refuses
-   with `<state file>.scaler is missing, and a pool with launch = "live" does not start without its scaler
-   records ...`. **CI** (`a_live_pool_with_no_records_file_starts_only_at_a_first_start`). `initialise`
+   with `<state file>.scaler is missing, and a pool with launch = "live" does not start without its scaler records ...`. **CI** (`a_live_pool_with_no_records_file_starts_only_at_a_first_start`). `initialise`
    marks a first start and takes existing files as they are; do not use it later to
    get past a missing records file, which would forget the machines in flight and the day's spend.
    Check the diff: these two lines are the only changes. Restart the service.
@@ -266,7 +265,7 @@ the Lambda console during the run, and the decisions of "Must land" that are not
    passed (**CI**, `scaler/complete.rs`). Launching needs the checks to pass.
 3. Submit one job that needs the whole host:
 
-   ```sh
+   ```sh ignore (submits a GPU job to a live job service and spends cloud money; needs a token and a server)
    js job submit --server https://js.example.ts.net:<job port> --token-file <client token> --ca-cert <pem> \
       --spec.image <image>@sha256:<digest> --spec.command nvidia-smi --spec.needs.whole-host true \
       --spec.needs.gpus 1 --spec.needs.gpu-class <gpu model> --spec.wall-limit-seconds 30m
@@ -340,7 +339,7 @@ the block exists. The token is retired at the first hello, which limits what a r
 On the host, through a job with the root filesystem visible (or the agent's host-visible mount), and
 before the host is released:
 
-```sh
+```sh ignore (scans a launched host for leaked tokens; the instance file is absent in the sandbox)
 find / -xdev -newer /etc/jobscheduler/instance -type f 2>/dev/null | head -200
 grep -rIl 'tskey-' / --exclude-dir=proc --exclude-dir=sys 2>/dev/null
 grep -rIl 'jobscheduler/token' / --exclude-dir=proc --exclude-dir=sys 2>/dev/null

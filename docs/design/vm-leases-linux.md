@@ -131,7 +131,7 @@ The fixed guest image is `//images/vm-guest:blackbox` (`images/vm-guest/BUCK`, R
 
 In the end state:
 
-```python
+```text
 blackbox_test(
     name = "agent_jobs_mode",
     vm = True,                                     # book a VM, not a container

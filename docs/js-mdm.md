@@ -55,7 +55,7 @@ stderr).
   listeners, certificate lifetime, modes), then one line per installed file against the render
   of the same settings:
 
-  ```
+  ```text
   same       /etc/systemd/system/js-mdm-scep.service
   differs    /etc/systemd/system/js-mdm-proxy.service: installed sha256 ..., rendered sha256 ...
   missing    /etc/systemd/system/js-mdm-cert.timer

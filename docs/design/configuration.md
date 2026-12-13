@@ -121,8 +121,7 @@ A pool of hand-joined agents is one `[[pool]]` of kind `joined`. It launches not
 `max_instances`, `idle`, `boot_timeout` or spend key, and each of those is refused by name. It registers agents;
 `server.agent_listen` is required as for an elastic pool. A file may declare any number of joined and elastic pools, each with its own
 `join_token_file` (accepted and ignored with a warning; see above). The server starts on several joined pools, whose hosts share its one registry (each host in the pool its hello names), and on an elastic pool alone: beside another registering pool an elastic one is refused naming the
-second (`several elastic pools are parsed; this version runs one, as the server keeps one registry of agents`, or `an elastic pool is
-served alone; this version runs several pools only when every one is joined`). A joined pool after the first must not have the first's
+second (`several elastic pools are parsed; this version runs one, as the server keeps one registry of agents`, or `an elastic pool is served alone; this version runs several pools only when every one is joined`). A joined pool after the first must not have the first's
 name, must have its `memory_schedulable_percent` and must not be of class `whole-node`; the flags say the same with a repeated
 `--agent-pool-config` (`crates/js-lease-server/src/lib.rs`).
 
@@ -169,8 +168,7 @@ host without one (`host-contract`).
 
 The server books `floor(memory x percent / 100)` bytes of that memory, computed once where the booked shape is built, and every booking
 path sees that number: a lease, a whole-node lease, a run's memory limit, a reservation and the host listing. The percent is never applied
-twice and a hello is not held to any memory. `GET /v1/hosts` shows, per host, `memory: {configured_bytes, schedulable_percent,
-bookable_bytes}`, where `configured_bytes` is the memory the host reports (the `[shape]`'s for a host that has not said hello since a
+twice and a hello is not held to any memory. `GET /v1/hosts` shows, per host, `memory: {configured_bytes, schedulable_percent, bookable_bytes}`, where `configured_bytes` is the memory the host reports (the `[shape]`'s for a host that has not said hello since a
 restart) and `shape.memory_bytes` is the bookable figure; `GET /v1/pools` and `/status` show the same three for an elastic pool's floor.
 
 The percent of an agent pool (the agent pool file, or a `[[pool]]` whose hosts register) is the placement
@@ -192,8 +190,7 @@ file, the job store and the usage file are kept as without it.
   to `verify-full`) and `sslrootcert` choose its TLS. A Postgres store must hold the state schema already; the server creates none, and
   a database without it is refused when the lock is taken.
 - **The dev flag.** `--allow-sqlite-store` (`server.allow_sqlite_store = true`) accepts a `sqlite:` store. Without it such a store is
-  refused at start with exit status 2: `--store: <file> names a sqlite: store, which is accepted only with --allow-sqlite-store: SQLite
-  is for tests and single-node development`. With a Postgres store the flag is accepted and does nothing, so one file serves both kinds
+  refused at start with exit status 2: `--store: <file> names a sqlite: store, which is accepted only with --allow-sqlite-store: SQLite is for tests and single-node development`. With a Postgres store the flag is accepted and does nothing, so one file serves both kinds
   of environment. Like every flag, it is refused beside `--config`.
 - **No lock on Postgres.** Any number of servers open one Postgres store and serve at once: nothing is taken at start, nothing is checked
   in a commit, and no server is the leader. Every decision (placing a job, booking a host, a periodic duty, a host's heartbeat writes) is a
@@ -203,8 +200,7 @@ file, the job store and the usage file are kept as without it.
 - **The lock of a SQLite store.** A SQLite file is written by one process: the server takes the lock file beside it before anything else and
   holds it for its life. It tries once and does not wait, unless `--ready-listen` is given: then it logs `waiting for the store's writer lock` once,
   tries again every second while another process holds the lock, and takes it before it reads anything from the store or binds any other
-  listener (see "The readiness port"). Without `--ready-listen`, a second server on the same file exits 2 with one line, `--store: another
-  process holds the store's writer lock`, having bound nothing and opened neither the store nor any file of the state file's family.
+  listener (see "The readiness port"). Without `--ready-listen`, a second server on the same file exits 2 with one line, `--store: another process holds the store's writer lock`, having bound nothing and opened neither the store nor any file of the state file's family.
 - **What it keeps.** The host bindings (with each host's taint and cordon; with the job service on, the job store's `cordon/<host>` rows
   are the cordons' record, which every server places by) :
   `hosts/binding/<host id>`, a JSON object with a `version`, whose unknown fields are kept and written
@@ -353,8 +349,7 @@ holds (a Postgres store has none). Any other path, on that port, than `/readyz` 
 
 `GET /readyz/sizes` on the same port answers whether the job sizes are taught: 503 `teaching` until the server has read the ended jobs
 its start rebuilds the sizes from (after it answers `/readyz` 200), then 200 `taught`; 200 `nothing to teach` for a server with no job
-tables or one whose start loaded the job sizes the last server kept in the store, and 200 `not taught: the live allocations were not read`, `not taught: the ended jobs were not read` or `not taught: the server
-stopped before the ended jobs were read` when the read failed or was stopped. A deploy can wait for its 200 before it replaces the server.
+tables or one whose start loaded the job sizes the last server kept in the store, and 200 `not taught: the live allocations were not read`, `not taught: the ended jobs were not read` or `not taught: the server stopped before the ended jobs were read` when the read failed or was stopped. A deploy can wait for its 200 before it replaces the server.
 
 - **Address.** A loopback address only, since the route takes no token; any other address is refused at start naming the flag or the
   key. An address in use is refused at start naming the flag or the key.
@@ -594,7 +589,7 @@ whose start carries a log sink, and for a native job with a sink the most bytes 
 
 The rest of this page is the example of the scheduler's own configuration of section 5.7, which the server does not read yet.
 
-```toml
+```toml ignore (example config with path, account id and region placeholders in its strings)
 [[shape]]                                   # what one host offers; pools and providers refer to it by name
 name = "mac-studio-gpu"                     # GPUs exist only on the Mac Studio machines of the GPU pool (D32)
 gpu_class = "apple-m"
@@ -678,7 +673,7 @@ Capabilities, VMs and the whole-node class (5.13, 5.14, 5.17) add this, all opti
 ones; a pool may state the class its hosts serve, the time it waits for a whole-node host to become ready, and a base image its elastic
 hosts are launched with (so the scaler can count a constrained request as demand); the agent's VM settings are flags (R4), not file keys:
 
-```toml
+```toml ignore (a design: it names keys the server does not read yet)
 [[capability]]                              # beyond the built-in arch, os, os_version, xcode, sim.*, base_images, vms
 key = "acme.metal"
 kind = "count"                              # text | version | set_text | set_version | count
@@ -701,15 +696,14 @@ os = "macos"
 arch = "aarch64"
 ```
 
-```sh
+```text
 # the agent's own flags (5.14): the VM backend is off unless --vms is above zero
 js-agent --vms 2 --vm-driver <absolute-path> --vm-store <dir> --vm-network none \
   --vm-boot-timeout 5m \
   --cap acme.metal=1 --facts-interval 5m
 ```
 
-A pool lists providers in order, and an entry may be a tier of equal providers (several clouds, hosts.md section 8): `providers =
-["registered", ["cloud-a", "cloud-b"], "cloud"]`; a flat list means what it did.
+A pool lists providers in order, and an entry may be a tier of equal providers (several clouds, hosts.md section 8): `providers = ["registered", ["cloud-a", "cloud-b"], "cloud"]`; a flat list means what it did.
 
 A pool specifies `max_machines` and no minimum: `min_machines` and `min` are refused with a message saying so (5.7, D38). `provider = "x"` is
 shorthand for a one-entry `providers`, except that an elastic `x` gets the `default` provider in front of it (5.8).
@@ -717,7 +711,7 @@ shorthand for a one-entry `providers`, except that an elastic `x` gets the `defa
 **Test provider.** The operator-listed pool was a design for tests and conformance and the single-host stepping stone; it is not built (the
 agentless pool was removed, and a file that declares a provider of kind `static` is refused). Its design shape was:
 
-```toml
+```toml ignore (a design: it names keys the server does not read yet)
 [[provider]]                                # TESTS ONLY: hosts the operator lists (not built; the agentless pool was removed)
 name = "listed"
 kind = "static"

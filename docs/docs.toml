@@ -1,0 +1,194 @@
+# The documentation site of jobscheduler: the pages of docs/, written by hand, for the docs tools of buildrules (the docs_site `docs`
+# of the root BUCK; buildrules' tools/docs/README.md has every key). Its paths are relative to the repository. docs/ has no BUCK file
+# of its own, so README.md and the pages under docs/ are files of one package, the root, which calls docs_site.
+#
+# The sections follow the pages of the site under site/ (Start, Concepts, Install, kbf), then the guides, the runbooks, and the design
+# and the notes, which an agent reads only when it needs them (`optional`). README.md is a page of the build, not of the site: its
+# blocks run and its links are checked, but it is the repository's front page on GitHub, and its address on the site would be the
+# home's (`/`). docs/agents/ holds the shared core of AGENTS.md, byte for byte, which starts with an H2; it is not a page of the site.
+#
+# The tool `js` on the PATH of every block is the client built from this commit (crates/js-cli); sh blocks run in buildrules'
+# busybox, with no network and no server. A block that needs a host, a server, root, the network or a tool the build does not bind
+# says so on its fence line (`ignore (reason)`). The SVG diagrams of docs/design/diagrams/, which a design page shows, are example
+# files, checked by the doc_examples target `diagrams` of the root BUCK.
+schema = 1
+name = "jobscheduler"
+summary = "jobscheduler places jobs on hosts by their CPU and memory: a job service, an agent on each host, and a pure placement core."
+domain = "jobscheduler.dev"
+repo = "https://github.com/komira-ai/jobscheduler"
+license = "Apache-2.0"
+lang = "en"
+home = "docs/index.md"
+
+[pages]
+roots = ["docs"]
+exclude = ["docs/agents"]
+
+[[section]]
+name = "Start"
+pages = [
+    "docs/index.md",
+]
+
+[[section]]
+name = "Concepts"
+pages = [
+    "docs/concepts.md",
+    "docs/design.md",
+]
+
+[[section]]
+name = "Install"
+pages = [
+    "docs/install.md",
+    "docs/release.md",
+    "docs/lease-server-update.md",
+    "docs/js-mdm.md",
+]
+
+[[section]]
+name = "kbf"
+pages = [
+    "docs/kbf.md",
+    "docs/design/kbf-today.md",
+    "docs/design/kbf-on-js-agent.md",
+]
+
+[[section]]
+name = "Guide"
+pages = [
+    "docs/http-gateway.md",
+    "docs/usage-store.md",
+    "docs/simulation.md",
+    "docs/layering.md",
+    "docs/ci.md",
+    "docs/farm.md",
+    "docs/mac-farm.md",
+]
+
+[[section]]
+name = "Runbooks"
+pages = [
+    "docs/runbooks/absent-rows.md",
+    "docs/runbooks/agent-handover-check.md",
+    "docs/runbooks/clear-a-taint.md",
+    "docs/runbooks/cordon-a-node.md",
+    "docs/runbooks/crun-host-setup.md",
+    "docs/runbooks/farm-node-enroll.md",
+    "docs/runbooks/first-ec2-launch.md",
+    "docs/runbooks/first-gce-launch.md",
+    "docs/runbooks/first-live-launch.md",
+    "docs/runbooks/fuse-jobs.md",
+    "docs/runbooks/fuse-layers-and-mounts.md",
+    "docs/runbooks/host-jobs.md",
+    "docs/runbooks/live-conformance.md",
+    "docs/runbooks/live-update-drill.md",
+    "docs/runbooks/mac-host-certificate.md",
+    "docs/runbooks/mac-isolation-probe.md",
+    "docs/runbooks/mac-restart-and-update.md",
+    "docs/runbooks/mac-smoke-bundle.md",
+    "docs/runbooks/machine-images.md",
+    "docs/runbooks/orphan-jobs.md",
+    "docs/runbooks/start-timeline.md",
+    "docs/runbooks/state-database.md",
+    "docs/runbooks/submit-rollout.md",
+    "docs/runbooks/watch-and-abort.md",
+]
+
+[[section]]
+name = "Design"
+pages = [
+    "docs/design/absence.md",
+    "docs/design/agent-egress.md",
+    "docs/design/agent-privilege.md",
+    "docs/design/agent-suite.md",
+    "docs/design/agent-wire.md",
+    "docs/design/amendments.md",
+    "docs/design/aws-iam.md",
+    "docs/design/bench-analysis.md",
+    "docs/design/capabilities.md",
+    "docs/design/configuration.md",
+    "docs/design/cpu-over-time.md",
+    "docs/design/decisions.md",
+    "docs/design/deployment.md",
+    "docs/design/estimate-feed.md",
+    "docs/design/experiments/farm-cpu-load-above-booking.md",
+    "docs/design/experiments/farm-node-dips.md",
+    "docs/design/experiments/linux-containers-on-macos.md",
+    "docs/design/experiments/linux-vm-on-mac-docker-model.md",
+    "docs/design/extraction-steps-d.md",
+    "docs/design/extraction-steps.md",
+    "docs/design/generalising.md",
+    "docs/design/held-beat.md",
+    "docs/design/hosts.md",
+    "docs/design/how-a-job-runs.md",
+    "docs/design/invariants.md",
+    "docs/design/job-retry-and-completion-callback.md",
+    "docs/design/job-rootfs.md",
+    "docs/design/jobscheduler-design.md",
+    "docs/design/lease-limits.md",
+    "docs/design/live-logs.md",
+    "docs/design/mac-account-per-job.md",
+    "docs/design/mac-hostkeeper-package.md",
+    "docs/design/mac-isolation-on-farm.md",
+    "docs/design/mac-lease-teardown.md",
+    "docs/design/mac-one-program.md",
+    "docs/design/mac-runtime.md",
+    "docs/design/machines.md",
+    "docs/design/memory-host-charge.md",
+    "docs/design/memory-over-time.md",
+    "docs/design/merged-code.md",
+    "docs/design/mojo-jobscheduler.md",
+    "docs/design/multi-instance.md",
+    "docs/design/placement-by-load.md",
+    "docs/design/placement-profiles-live.md",
+    "docs/design/placement.md",
+    "docs/design/pools-providers-network.md",
+    "docs/design/providers.md",
+    "docs/design/queue-backfill.md",
+    "docs/design/queue-place.md",
+    "docs/design/queue-status.md",
+    "docs/design/registration.md",
+    "docs/design/retries-and-runs.md",
+    "docs/design/risks-f.md",
+    "docs/design/rollout.md",
+    "docs/design/silent-host.md",
+    "docs/design/sizing.md",
+    "docs/design/spawn-disclaim.md",
+    "docs/design/start-latency.md",
+    "docs/design/status.md",
+    "docs/design/taint-self-clearing.md",
+    "docs/design/tree-inputs.md",
+    "docs/design/ucdk.md",
+    "docs/design/vm-backend.md",
+    "docs/design/vm-leases-linux.md",
+    "docs/design/whole-host-benchmarks.md",
+    "docs/design/whole-node.md",
+]
+optional = true
+
+[[section]]
+name = "Notes"
+pages = [
+    "docs/investigations/cpu-curve-booking-2026-12-06.md",
+    "docs/operations/mac-jobs-week.md",
+    "docs/report/results/README.md",
+]
+optional = true
+
+[code]
+timeout_secs = 60
+
+# Each reason is why the build runs no block of that language.
+[code.skip]
+proto = "A protobuf sketch of a design: the job service's .proto files are compiled by the crates' builds."
+rust = "A Rust sketch or a copy of crate code: the crates are compiled and tested by cargo and buck2, not here."
+sql = "A query against the state database, which needs a Postgres the build does not start."
+yaml = "A Kubernetes or workflow sketch: no cluster or runner reads it here."
+
+[examples]
+roots = ["docs/design/diagrams"]
+
+[[binding]]
+name = "js"
+kind = "command"

@@ -92,14 +92,12 @@ New traffic toward a job is refused (`inbound`), and a declared port is the only
 rules, both commented `fwd-<host>`; the prefix `fwd-` is reserved for them
 (`egress/forward.rs`):
 
-- in `prerouting` of `ip js_crun_egress_nat`: `iifname != "jsv*" fib daddr type local tcp
-  dport <host> counter dnat to <job address>:<container>`. `fib daddr type local` leaves alone
+- in `prerouting` of `ip js_crun_egress_nat`: `iifname != "jsv*" fib daddr type local tcp dport <host> counter dnat to <job address>:<container>`. `fib daddr type local` leaves alone
   a packet the host merely routes, and `iifname != "jsv*"` a packet of a job: a job that
   connects to the host's address on a forwarded port meets the `input` refusal, so no job
   reaches another job (or itself) through a forward;
 - at the head of `forward` of `inet js_crun_egress` (`insert rule`, so before `inbound`):
-  `oifname "<jsvN>" ip daddr <job address> tcp dport <container> ct status dnat counter
-  accept`. It names the one interface, address and port, and needs the packet to have been
+  `oifname "<jsvN>" ip daddr <job address> tcp dport <container> ct status dnat counter accept`. It names the one interface, address and port, and needs the packet to have been
   DNATed, so traffic aimed straight at the job's address, at another of its ports or at
   another job still meets `inbound`.
 
@@ -209,10 +207,8 @@ next process.
 
 A start may carry an egress class (`JobStartSpec::egress_class`, `js-agent-wire`'s `EgressClass`).
 The class `target` is for a job that reaches the endpoints the agent's operator lists for it and
-no others, whatever the host list holds. The agent's flag `--egress-target-allow
-<IPV4[/24-32]:PORT>` (repeatable, at most 16, default none) lists them; it is read with the same
-parser and checked against the pool as `--egress-allow` is, and it is refused with `--egress
-none`. The ruleset of such a configuration has a third set, `targetifs`, and after the host
+no others, whatever the host list holds. The agent's flag `--egress-target-allow <IPV4[/24-32]:PORT>` (repeatable, at most 16, default none) lists them; it is read with the same
+parser and checked against the pool as `--egress-allow` is, and it is refused with `--egress none`. The ruleset of such a configuration has a third set, `targetifs`, and after the host
 list's rules a `target-dns-<proto>-<n>` acceptance per resolver and a `target-allow-<n>`
 acceptance per target endpoint, each for an interface in `targetifs`; a configuration with no
 target endpoint renders the text it did before.
@@ -230,8 +226,7 @@ chooses the set the run's interface goes in:
 A `target` run of an agent with no target endpoint is wired (it has its veth and its address) and
 is in no set, so everything it sends meets `default-reject`: it is never given the host's list
 instead. The ceiling `open` gives the class nothing: the run has the whole of IPv4 either way.
-The lifecycle carries the class to the runtime as the label `jobscheduler.dev/egress-class:
-target` (written by the lifecycle for the class `target` only, kept in the run's sidecar, and reserved to the agent like the other
+The lifecycle carries the class to the runtime as the label `jobscheduler.dev/egress-class: target` (written by the lifecycle for the class `target` only, kept in the run's sidecar, and reserved to the agent like the other
 labels), which the crun runtime reads when it wires a run and when it adopts one; a run of any
 other class has no label. A port of the runtime that keeps no list of a class refuses a run that
 has one, rather than wire it into the host's list.

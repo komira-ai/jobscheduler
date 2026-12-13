@@ -3,7 +3,7 @@
 `js-isolation-probe` (crates/js-isolation-probe) is a program that runs **as a job** on a Mac pool host and says
 what a job can write, read, reach and leave behind. It is the acceptance job an operator runs on a Mac after an
 install, and the smoke job of a Mac roll: every answer it gives is compared with the answer pinned in
-[`crates/js-isolation-probe/expected.toml`](../../crates/js-isolation-probe/expected.toml), and the job fails, naming
+`crates/js-isolation-probe/expected.toml`, and the job fails, naming
 each probe, when one differs or did not run.
 
 It is written to change nothing it cannot put back, as a job's user (it refuses to run as root, whose writes would
@@ -30,12 +30,14 @@ Seatbelt profile; a supervisor that gives the job exactly its account's group; n
 
 One line per probe, then the verdict, all on standard output (the job result's 8 KiB stdout tail holds all of it):
 
-    # js-isolation-probe probe as <user> (uid <uid>, gid <gid>, egid <egid>, groups <gid> ...), home <HOME>, account home <home>, in <run dir>
-    write:run-dir: allowed; <run dir>
-    write:private-tmp: denied (EPERM); /private/tmp
-    ...
-    pinned [probe]: <n> as pinned, 0 differ, 0 not run, 0 unpinned
-    verdict: PASS
+```text
+# js-isolation-probe probe as <user> (uid <uid>, gid <gid>, egid <egid>, groups <gid> ...), home <HOME>, account home <home>, in <run dir>
+write:run-dir: allowed; <run dir>
+write:private-tmp: denied (EPERM); /private/tmp
+...
+pinned [probe]: <n> as pinned, 0 differ, 0 not run, 0 unpinned
+verdict: PASS
+```
 
 An answer is one of `allowed`, `denied` (with the error number when the system refused: `EPERM` is the sandbox's
 answer, `EACCES` the file modes'), `n/a` (the place does not exist on this host, or the probe cannot look), `found`
@@ -88,7 +90,7 @@ The three files, made as root in a folder every user may pass (`0755`) and remov
 root, one of a slot account's group and one of group `everyone` (12), which a job must not read: a job holds its own
 account's group and no other.
 
-```
+```sh ignore (submits the isolation probe job to a live job service and Mac pool; needs the network and a token)
 js job run --server <job service> --token-file <client token> --id <id>-probe \
   --spec.image <image>@<digest> --spec.command @bundle/js-isolation-probe \
   --spec.constraints.os macos --spec.constraints.arch arm64 --spec.constraints.exec sandbox-exec \

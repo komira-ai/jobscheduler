@@ -125,7 +125,7 @@ window come from the difference of two scrapes, for example
 When a run's cleanup has passed (its container and directories are gone, its post-job checks
 passed and its slot is free), the agent logs one more line for it:
 
-```
+```text
 js-agent: job: Cleaned { run_id: "<run>", timeline: CleanupTimeline { steps: [("removed", <ms>), ("scratch", <ms>), ("checks", <ms>)], worker_ms: <ms> } }
 ```
 

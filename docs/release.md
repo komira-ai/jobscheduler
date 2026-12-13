@@ -49,7 +49,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    runner (`cargo xtask release macos-leg` builds the three binaries and checks each one's minimum
    macOS and version), or, when the repository variable `MACOS_ON_FARM` is `true`, by the call job
    `macos-farm` on a Mac of the build farm from a Linux runner ([mac-farm.md](mac-farm.md)); the two
-   upload the same artifact and exactly one runs. `vm-files` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM files of js-agent's amd64 package (`buck2 build //packaging/js-agent-vm:files --out <dir>`, [packaging/js-agent-vm/README.md](../packaging/js-agent-vm/README.md)), which only the farm can build, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset). `deb-amd64` needs `build` and `vm-files`, unpacks the released x86_64 `js-agent` binary and makes `js-agent_X.Y.Z_amd64.deb` with `cargo xtask release deb ... --vm <dir>`, which checks the package's VM files after writing it (`js_vm_image::payload_read::check`); `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the two Debian packages and the two images.
+   upload the same artifact and exactly one runs. `vm-files` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM files of js-agent's amd64 package (`buck2 build //packaging/js-agent-vm:files --out <dir>`, `packaging/js-agent-vm/README.md`), which only the farm can build, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset). `deb-amd64` needs `build` and `vm-files`, unpacks the released x86_64 `js-agent` binary and makes `js-agent_X.Y.Z_amd64.deb` with `cargo xtask release deb ... --vm <dir>`, which checks the package's VM files after writing it (`js_vm_image::payload_read::check`); `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the two Debian packages and the two images.
 5. artifacts.yml's `attest` attests every archive and Debian package with build provenance
    (`actions/attest-build-provenance`, from `SHA256SUMS`), after refusing sums other than the ones
    `sums` made and files that differ from them; it then attests each Debian package and each image
@@ -299,8 +299,8 @@ archives carry no declaration: the agent is updated through hostkeeper (below).
 
 `js-agent` is a hostkeeper service, named `js-agent`, installed on a Linux host from its Debian
 package by hostkeeper's `apt` installer. `build` makes the arm64 package, and `deb-amd64` the amd64 one, from
-the binary built for that architecture, with `cargo xtask release deb --binary <path> --version X.Y.Z --platform
-linux-x86_64|linux-arm64 [--vm <dir>] --out dist` (`crates/xtask/src/release/deb.rs`), and `dpkg-deb` reads its
+the binary built for that architecture, with
+`cargo xtask release deb --binary <path> --version X.Y.Z --platform linux-x86_64|linux-arm64 [--vm <dir>] --out dist` (`crates/xtask/src/release/deb.rs`), and `dpkg-deb` reads its
 control and its files back:
 
 | File | Mode | From |
@@ -348,8 +348,7 @@ that changes a crate, the lock file, the toolchain or the packaging, and publish
 ### The js-lease-server image
 
 `build` makes an image of the `js-lease-server` it built for each Linux target, with
-`cargo xtask release image --binary <path> --version X.Y.Z --target
-x86_64-unknown-linux-musl|aarch64-unknown-linux-musl --out dist`
+`cargo xtask release image --binary <path> --version X.Y.Z --target x86_64-unknown-linux-musl|aarch64-unknown-linux-musl --out dist`
 (`crates/xtask/src/release/server_image.rs`). The file is an OCI image layout in a tar: `oci-layout`,
 `index.json`, the blobs under `blobs/sha256/` (the manifest, the config and one gzip layer) and a
 `manifest.json` that engines older than the OCI layout read, which names the same config and layer.
@@ -384,7 +383,7 @@ prints the file's SHA-256 and size and the image's digest.
 The image has no name and no tag. It is identified by its digest: the `sha256` of the manifest that
 `index.json` names. Read it from the tar, or from the line `release image` printed:
 
-```sh
+```sh ignore (names a release OCI tarball by a placeholder version that readers download)
 tar -xOf js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar index.json
 ```
 
@@ -463,7 +462,7 @@ first lets the lock go.
 An example, with the server on the host's network, its state in `/var/lib/js-lease-server` and its
 flags in a file under `/etc/js-lease-server`, run by the image ID `docker load` printed (the manifest's digest on an engine with the containerd image store):
 
-```sh
+```sh ignore (needs docker, a release tarball, host mounts and an image id placeholder)
 docker load -i js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar
 docker run --name js-lease-server --network host --stop-timeout 30 \
   -v /var/lib/js-lease-server:/var/lib/js-lease-server \
@@ -509,7 +508,7 @@ What the project owner sets (Settings, Environments; both restricted to `main`):
 
 To install the agent by hand from the repository:
 
-```sh
+```sh ignore (installs a package as root on a Debian host with curl, apt-get and writes under etc)
 curl -fsSL https://packages.komira.ai/apt/komira-archive-keyring.gpg -o /usr/share/keyrings/komira-archive-keyring.gpg
 cat > /etc/apt/sources.list.d/komira.sources <<'SOURCES'
 Types: deb
@@ -651,8 +650,8 @@ and `release desired` adds it to the targets only when both happened.
 the first install included; a package job that failed uploads nothing, and its first install, which
 `blackbox` needs, does not run, so the farm is told nothing; a package that was built but not
 signed is simply not uploaded), the job `pkg-upload` of
-`release.yml` runs `cargo xtask channels pkg upload --dir <dir> --version X.Y.Z --bucket <b> --work
-<dir>`. It holds the `SHA256SUMS` in `--dir` to list exactly the package, at the digest of the file,
+`release.yml` runs
+`cargo xtask channels pkg upload --dir <dir> --version X.Y.Z --bucket <b> --work <dir>`. It holds the `SHA256SUMS` in `--dir` to list exactly the package, at the digest of the file,
 and refuses before any call otherwise. It then puts the package and, after it, the `SHA256SUMS` to
 `pkg/jobscheduler/X.Y.Z/` of the apt repository's bucket, each with one single-part `put-object` and
 `If-None-Match: *` (the publishing role may write nothing else under `pkg/`, and nothing twice). An
@@ -661,8 +660,8 @@ re-run of the job passes and a different file at a version's key fails and is ne
 package is then at `https://packages.komira.ai/pkg/jobscheduler/X.Y.Z/js-agent-X.Y.Z-macos-arm64.pkg`
 beside its `SHA256SUMS`.
 
-A last step of the same job runs `cargo xtask channels descriptor write --bucket <b> --distribution-id <id>
---work <dir>`: a hostkeeper coordinator finds a `macos-pkg` package through the repository's descriptor,
+A last step of the same job runs
+`cargo xtask channels descriptor write --bucket <b> --distribution-id <id> --work <dir>`: a hostkeeper coordinator finds a `macos-pkg` package through the repository's descriptor,
 `https://packages.komira.ai/hostkeeper-repository.json`, and a package with no entry in its
 `formats.macos-pkg.packages` is looked for in `pkg/<name>/`, which for `js-agent` does not exist. The verb reads
 the descriptor with its ETag and adds only this repository's part: `formats.macos-pkg.path` is `pkg`, the
@@ -730,7 +729,7 @@ Not yet proven: that the Mac archives come out byte-identical when a partly publ
 
 Needs the GitHub CLI (`gh`), signed in.
 
-```sh
+```sh ignore (needs gh signed in, network and a git checkout; the release tag is a placeholder)
 gh release download vX.Y.Z -R komira-ai/jobscheduler -p 'js-lease-server-*-x86_64-unknown-linux-musl.tar.gz' -p SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.tar.gz -R komira-ai/jobscheduler \
@@ -762,7 +761,7 @@ and the same flags (download the bundle with `-p 'js-agent_*_amd64.deb.sigstore.
 
 A `js-lease-server` image is checked from its bundle before it is loaded, and is deployed by its digest:
 
-```sh
+```sh ignore (needs gh, docker, network and a git checkout; the release tag is a placeholder)
 gh release download vX.Y.Z -R komira-ai/jobscheduler -p 'js-lease-server-*-x86_64-unknown-linux-musl.oci.tar*' -p SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 gh attestation verify js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar \
@@ -1073,8 +1072,8 @@ updater's v0.1.3); a newer commit is refused by the updater until its allow-list
 
 `cp-deploy-digest` comes first. It holds no permission and compiles nothing: it downloads the files
 `publish` uploaded (the run's `release-assets` and `bundles` artifacts, the same bytes) and the
-`xtask` that `deploy-tool` built, and runs that `xtask release image-digest --dist dist --repo
-<owner/repo> --version X.Y.Z` (`crates/xtask/src/release/image_digest.rs`). That refuses the image
+`xtask` that `deploy-tool` built, and runs that
+`xtask release image-digest --dist dist --repo <owner/repo> --version X.Y.Z` (`crates/xtask/src/release/image_digest.rs`). That refuses the image
 unless `SHA256SUMS` lists it exactly once with its SHA-256 and its bundle is there, then reads the
 one manifest the image's `index.json` names, checks that the manifest's blob hashes to that digest,
 and outputs `digest=sha256:<hex>` and the release's download addresses of the image and its bundle

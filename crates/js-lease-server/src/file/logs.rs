@@ -28,7 +28,7 @@ use crate::error::StartupError;
 use crate::kinds::SecretFiles;
 
 /// The keys of `[logs]`, in the order a refusal of a key beside `sink = "none"` looks for them.
-const LOGS_KEYS: &[&str] = &[
+pub(super) const LOGS_KEYS: &[&str] = &[
     "sink",
     "url",
     "region",
