@@ -3,7 +3,7 @@
 //! and token file of the stand-in job service in place of its own, the token file, and the record of
 //! everything a server printed.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::fake::Fake;
+use crate::server::served_revisions;
 
 /// The client token of the test: what the token file holds, the one bearer token the job service
 /// may see, and a text no output may hold.
@@ -111,6 +112,8 @@ pub struct Setup {
     pub service: Fake,
     /// Everything every server printed, on stdout and stderr, in the order the cases ran.
     pub printed: RefCell<Vec<String>>,
+    /// The MCP revisions the server serves, newest first, once a server was asked.
+    revisions: OnceCell<[String; 3]>,
 }
 
 impl Setup {
@@ -176,7 +179,18 @@ impl Setup {
             instructions: read_text(&flags.instructions)?,
             service,
             printed: RefCell::new(Vec::new()),
+            revisions: OnceCell::new(),
         })
+    }
+
+    /// The MCP revisions the server serves, newest first ([`served_revisions`]), asked of a server
+    /// of their own the first time.
+    pub fn revisions(&self) -> Result<[String; 3], String> {
+        if let Some(revisions) = self.revisions.get() {
+            return Ok(revisions.clone());
+        }
+        let revisions = served_revisions(self)?;
+        Ok(self.revisions.get_or_init(|| revisions).clone())
     }
 
     /// The catalog's tools.

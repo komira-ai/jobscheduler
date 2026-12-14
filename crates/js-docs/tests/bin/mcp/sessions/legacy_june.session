@@ -2,7 +2,7 @@
 # --allow-writes, its calls run by the real js against the stand-in job service. The client's lines are those of buildrules'
 # tools/docs/protomcp/src/testdata/sessions/legacy_june.session, each the specification's example, with the job service's read tool
 # job_service_get_job called in place of the example's get_weather. A revision is written {june}, {november} or {modern}, which the
-# program fills in, so that no file spells a date.
+# program fills in with the revisions the server names in its refusal of a revision it does not serve.
 #
 # Lines starting "> " are what the client writes to the server's stdin, lines starting "< " the replies it must write to stdout, in
 # this order, each compared as JSON. In a reply, the string "{version}" is any version, the same in every reply of the session (the

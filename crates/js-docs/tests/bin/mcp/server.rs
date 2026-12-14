@@ -11,14 +11,42 @@ use serde_json::{Value, json};
 
 use crate::setup::Setup;
 
-/// The MCP revisions protomcp serves, newest first. Each is a date, built from its parts here so
-/// that no source file of the repository spells a date before the repository went public.
-pub fn revisions() -> [String; 3] {
-    [
-        ["2026", "07", "28"].join("-"),
-        ["2025", "11", "25"].join("-"),
-        ["2025", "06", "18"].join("-"),
-    ]
+/// A protocol revision no server serves: a request naming it is refused with the revisions the
+/// server does serve.
+pub const UNSERVED_REVISION: &str = "2099-12-31";
+
+/// The MCP revisions the server serves, newest first, as it names them itself: the `supported` list
+/// of its -32022 refusal of a request of [`UNSERVED_REVISION`] (MCP's versioning page, "Protocol
+/// Version Negotiation"). The first is the modern revision, the two after it the legacy ones; no
+/// source file of the test spells them.
+pub fn served_revisions(setup: &Setup) -> Result<[String; 3], String> {
+    let mut server = Server::start(setup, &[], &[])?;
+    let reply = server.ask(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {"_meta": {
+            "io.modelcontextprotocol/protocolVersion": UNSERVED_REVISION,
+            "io.modelcontextprotocol/clientCapabilities": {}
+        }}
+    }))?;
+    let supported: Vec<String> = reply["error"]["data"]["supported"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|revision| revision.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let ended = server.finish()?;
+    if !ended.status.success() {
+        return Err(format!(
+            "the server ended with {}: {}",
+            ended.status, ended.stderr
+        ));
+    }
+    <[String; 3]>::try_from(supported)
+        .map_err(|_| format!("the server does not name three revisions it serves: {reply}"))
 }
 
 /// A running server.
@@ -118,7 +146,7 @@ impl<'a> Server<'a> {
     /// Opens a session of the newest legacy revision: `initialize`, then
     /// `notifications/initialized`. Returns the reply to `initialize`.
     pub fn initialize(&mut self) -> Result<Value, String> {
-        let [_, november, _] = revisions();
+        let [_, november, _] = self.setup.revisions()?;
         let reply = self.ask(&json!({
             "jsonrpc": "2.0",
             "id": 0,

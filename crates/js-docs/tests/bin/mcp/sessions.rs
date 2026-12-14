@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 
 use crate::cases::{Case, ended_cleanly, expect_seen, get_job_seen};
 use crate::fake::JOB_ID;
-use crate::server::{Server, revisions};
+use crate::server::Server;
 use crate::setup::Setup;
 
 /// The sessions, in the order `check` runs them, after the cases.
@@ -43,7 +43,7 @@ struct Step {
 /// read and compared, the server ended cleanly, and the job service asked exactly the one call the
 /// session makes.
 fn run(setup: &Setup, text: &str) -> Result<(), String> {
-    let [modern, november, june] = revisions();
+    let [modern, november, june] = setup.revisions()?;
     let text = text
         .replace("{modern}", &modern)
         .replace("{november}", &november)
