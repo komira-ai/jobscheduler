@@ -249,6 +249,41 @@ fn a_reading_older_than_fresh_ms_records_nothing() {
     assert_eq!(pairs(&engine, false), expected);
 }
 
+/// Asserts that a host's prediction and the reading it meets both count the host's swap in use
+/// beside its non-file memory. A host with no job, whose fresh reading shows 1 GiB of non-file
+/// memory and 1 GiB of swap in use, is predicted 2 GiB at each slot by both charges; a reading
+/// 2 s after the walk of 1 GiB and 2 GiB of swap meets slot 0 alone: 3 GiB held over 2 GiB
+/// predicted, 1.5, above by 1 GiB. `/metrics`'s measured figure of the host stays its non-file
+/// memory, 1 GiB. Catches a prediction or a met reading that leaves the swap out (0.5 and not
+/// above, or 3 and above by 2 GiB), and a measured figure that takes the swap in.
+#[test]
+fn the_prediction_and_the_reading_it_meets_both_count_swap_in_use() {
+    let (mut engine, _) = shadowed();
+    let read_swapped = |engine: &mut Engine, (seq, used, swapped): (u64, u64, u64), at_ms| {
+        let load = NodeLoad {
+            seq,
+            mono_usec: seq * 5_000_000,
+            memory_working_set_bytes: used,
+            host_swap_used_bytes: swapped,
+            ..NodeLoad::default()
+        };
+        engine.heard(&host("a"), Some(&load), at(at_ms));
+    };
+    read_swapped(&mut engine, (1, GIB, GIB), NOW_MS - 1_000);
+    walk(&mut engine, &[], &[], NOW_MS);
+    read_swapped(&mut engine, (2, GIB, 2 * GIB), NOW_MS + 2_000);
+    let mut expected = HeldPairs::default();
+    expected.today[0] = count(&[1_500], (1, GIB));
+    expected.mean[0] = count(&[1_500], (1, GIB));
+    assert_eq!(pairs(&engine, false), expected);
+    let view = engine.memory_shadow_view().unwrap();
+    let measured = view
+        .hosts
+        .get(&host("a"))
+        .and_then(|seen| seen.measured_bytes);
+    assert_eq!(measured, Some(GIB));
+}
+
 /// Asserts the jobs' series: each running job's row at the walk against its own later reports.
 /// A `rise` job 50 s old that reports 1 GiB is charged 2 GiB at slot 0 and 0 at slot 8, where none
 /// of its class's runs still ran, by the walk's charge and by the mean charge alike. A `rise` job
