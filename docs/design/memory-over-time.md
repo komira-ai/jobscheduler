@@ -341,7 +341,11 @@ peaks would meet are refused. A queued job is booked flat in the store; from the
 its row.
 
 **What the refusal says filled the charge.** After those figures, the refusal (on the pass's line `a host refused
-queued jobs in this pass`, and on its debug line) says what made up `H(k)` at the slot it names:
+queued jobs in this pass`, and on its debug line) says what made up `H(k)` at the slot it names. Both of those are
+debug lines, so the pass also says it at info, on a line of its own for the host (`a host refused queued jobs as
+memory-curve; what filled its memory charge`, with `host=`, `refused=` the count of the pass, `job=` the latest, and
+`detail=` the figures and terms below), at most once a minute of farm time per host
+(`MEMORY_TERMS_EVERY_MS`, `crates/js-sched-placer/src/refusals.rs`):
 
 ```text
 memory-curve x1 (latest job c-2: counted 13772MiB + new 12416MiB > limit 20480MiB slot=0 ahead=0s jobs=13772MiB

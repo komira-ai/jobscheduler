@@ -351,6 +351,7 @@ impl Engine {
         self.tainted.remove(host);
         self.at_reading.remove(host);
         self.window_from.remove(host);
+        self.forget_memory_said(&worker);
         self.hosts.remove(host);
         self.sizes.host_forgotten(host);
     }
