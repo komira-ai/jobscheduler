@@ -103,6 +103,7 @@ fn a_read_only_mounts_disk_is_placed_by_its_order_among_the_read_only_mounts() {
     assert_eq!(table.position(1), 5);
     assert_eq!(table.position(0), 6);
     assert_eq!(read_only_at(&["/a", "/b", "/c"]).position(2), 7);
+    assert_eq!(read_only_at(&["/a", "/b", "/c"]).position(9), 8);
 }
 
 /// Asserts a directory with no table reads as a run with no mounts. Catches an inputs disk

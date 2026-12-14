@@ -254,7 +254,8 @@ impl MountTable {
     }
 
     /// The place in `vm.json` of the disk of the `READ_ONLY` mount `index`: after the
-    /// [`DRIVES`] and after the disks of the `READ_ONLY` mounts the table lists before it.
+    /// [`DRIVES`] and after the disks of the `READ_ONLY` mounts the table lists before it. For
+    /// an index the table does not list, the place after every `READ_ONLY` mount's disk.
     #[must_use]
     pub fn position(&self, index: u32) -> usize {
         let before = self.mounts.iter().take_while(|m| m.index != index);
