@@ -8,9 +8,9 @@
 # home's (`/`). docs/agents/ holds the shared core of AGENTS.md, byte for byte, which starts with an H2; it is not a page of the site.
 #
 # The tool `js` on the PATH of every block is the client built from this commit (crates/js-cli), and `js-mcp` the MCP server of
-# the site (`[api.mcp]` below, the root BUCK's `:js_mcp`); sh blocks run in buildrules' busybox, with no network and no server. A block that needs a host, a server, root, the network or a tool the build does not bind
-# says so on its fence line (`ignore (reason)`). The SVG diagrams of docs/design/diagrams/, which a design page shows, are example
-# files, checked by the doc_examples target `diagrams` of the root BUCK; the `.mcp.json` example of docs/examples/ is the file the
+# the site (`[api.mcp]` below, the root BUCK's `:js_mcp`); sh blocks run in buildrules' busybox, with no network and no server. A
+# block that needs a host, a server, root, the network or a tool the build does not bind says so on its fence line
+# (`ignore (reason)`). The SVG diagrams of docs/design/diagrams/, which a design page shows, are example files, checked by the doc_examples target `diagrams` of the root BUCK; the `.mcp.json` example of docs/examples/ is the file the
 # end-to-end test of the MCP server starts it from (the doc_examples target `mcp_examples`).
 schema = 1
 name = "jobscheduler"
