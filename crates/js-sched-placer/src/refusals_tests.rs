@@ -462,7 +462,7 @@ fn a_pass_says_its_refusals_in_one_info_line_with_the_counts() {
             (host("b"), (1, job.clone(), tierstore.clone())),
             (host("c"), (3, job.clone(), tierstore)),
         ]),
-        dropped: 0,
+        ..super::Refused::default()
     };
     let told = Told::default();
     refused.announce(&told);
