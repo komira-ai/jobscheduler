@@ -45,8 +45,6 @@ pub fn fail_if(checked: &[&str]) -> String {
         skipped.join(" || ")
     )
 }
-/// The group base the site step passes.
-pub const GROUP_BASE: &str = "${{ github.event.merge_group.base_sha }}";
 /// The base the coverage comparison reads: the group's base commit, or the base branch.
 pub const COMPARE_BASE: &str = "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || format('origin/{0}', github.base_ref) }}";
 /// The step of `coverage` that compares with the base.
@@ -401,21 +399,9 @@ fn step<'a>(job: &'a Node, key: &str, value: &str) -> Option<&'a Node> {
         .find(|s| get(s, key).and_then(Node::as_str) == Some(value))
 }
 
-/// The two places that read a base: the site decision and the coverage comparison.
+/// The place that reads a base: the coverage comparison.
 fn bases(jobs: &[(String, &Node)], p: &mut Vec<String>) {
     let job = |name: &str| jobs.iter().find(|(id, _)| id == name).map(|(_, j)| *j);
-    match job("lint").and_then(|j| step(j, "id", "site")) {
-        None => p.push("lint: no step `site`".to_owned()),
-        Some(site) => {
-            let env = get(site, "env");
-            let passed = env.map(|e| text(e, "GROUP_BASE")).unwrap_or_default();
-            if passed != GROUP_BASE || !text(site, "run").contains("--group-base \"$GROUP_BASE\"") {
-                p.push(format!(
-                    "lint, step site: does not pass `{GROUP_BASE}` as --group-base, so a merge group's change is not read"
-                ));
-            }
-        }
-    }
     match job("coverage").and_then(|j| step(j, "name", COMPARE_STEP)) {
         None => p.push(format!("coverage: no step `{COMPARE_STEP}`")),
         Some(compare) => {

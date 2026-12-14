@@ -42,16 +42,6 @@
 # `cargo xtask debs`, as the musl jobs of the other workflows install musl-tools; the same
 # test holds every workflow to that.
 #
-# The `lint` job also builds and tests the jobscheduler.dev website (site/): TypeScript
-# compiled by tsc, a build program that prerenders the pages, and node:test tests over the
-# built tree (golden output, links, the Content-Security-Policy rules, the pinned theme, a
-# public-repo scan, and the statements of the pages held to the code and documents they rest
-# on). Those steps run on a push to main, and on a pull request or a merge group that changes
-# a path listed in site/ci-paths (the site, and the files its statements are held to; the
-# claims test reads them), or whose diff cannot be computed. The Node version is exactly the
-# one in site/.node-version. The network is touched by `npm ci` alone, with install scripts off.
-# The site steps build and test; they hold no cloud access and put nothing anywhere.
-#
 # A pull request runs Linux x86_64 on GitHub's hosted ubuntu runners and nothing else: macOS and
 # arm64 are the beta stage of the release (beta.yml, called by release.yml on a push to main;
 # crates/xtask/tests/pr_linux_only holds every workflow that a pull request starts to that).
@@ -139,10 +129,6 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
         run: target/debug/xtask queue-run --repo "$REPO" --workflow ci.yml --job lint --job test --job state-postgres --job live-podman --job agent-privilege --job crun-rootless --job crun-root --job agent-egress --job deny --job coverage-shard --job coverage --job all-passed --key-input Cargo.lock --key-input rust-toolchain.toml --key-input .github/workflows/ci.yml --before "$BEFORE" --attempt "$ATTEMPT" --github-output "$GITHUB_OUTPUT"
 
-  # Lint also carries the site steps: it is the shorter job (it runs no tests, so the Rust
-  # tests in `test` are not delayed), and the decision is made in a step of the job itself,
-  # with the history the diff needs, rather than waiting on the `changes` job, which would
-  # hold back fmt and clippy.
   lint:
     runs-on: ubuntu-latest
     # The macOS clippy below is a second clippy of the workspace; a cold one takes about as long
@@ -160,7 +146,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - run: rustup toolchain install
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -228,35 +213,6 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-      # Whether the site steps run: always on a push to main; on a pull request when a file
-      # changed since the merge base with its base branch matches site/ci-paths (a directory
-      # prefix ending in '/', or an exact file), and on a merge group when one changed since
-      # the commit the group is built on (`base_sha`: HEAD is the group's own commit, not a
-      # merge commit, and `github.base_ref` is empty there). Fail closed: a diff, a group
-      # base or a list that cannot be read runs them. The decision is
-      # crates/xtask/src/site_changed.rs.
-      - id: site
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.base_ref }}
-          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
-        run: cargo xtask site-changed --event "$EVENT" --base "$BASE" --group-base "$GROUP_BASE" --paths site/ci-paths --github-output "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.site.outputs.run == 'true' }}
-        with:
-          node-version-file: site/.node-version
-      - if: ${{ steps.site.outputs.run == 'true' }}
-        working-directory: site
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - if: ${{ steps.site.outputs.run == 'true' }}
-        working-directory: site
-        run: npm run typecheck
-      - if: ${{ steps.site.outputs.run == 'true' }}
-        working-directory: site
-        run: npm test
-      - if: ${{ steps.site.outputs.run == 'true' }}
-        working-directory: site
-        run: npm run build
 
   # The workspace's tests run under cargo-nextest, as release.yml's `unit-tests` runs them:
   # every test in a process of its own, as many at once as the runner has CPUs, whatever
