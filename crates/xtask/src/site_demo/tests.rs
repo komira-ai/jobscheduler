@@ -496,16 +496,54 @@ fn the_end_of_the_wait_names_the_server_that_did_not_answer() {
     assert_eq!(named(None), ("http://127.0.0.1:7300".to_owned(), timeout));
 }
 
-/// The committed recording, read: its commands and its first lines.
+/// The committed recording, read: the block of the home page of the documentation that holds it.
 fn committed() -> String {
-    std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../site/test/demo.transcript"),
+    let page = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(PAGE),
     )
-    .expect("site/test/demo.transcript")
+    .expect("the page of the recording");
+    recording(&page).expect("the page shows a recording")
 }
 
-/// Catches the recording on the landing page and the verb that makes it drifting apart (this is the check
-/// that cannot be forgotten: it reads the committed file, so it fails whichever was edited alone): the pool
+/// The opening line of a recording, as a page shows it.
+fn opening() -> String {
+    format!("{POOL_COMMENT}\n")
+}
+
+/// Catches a reader of the page that takes the wrong block, or a block cut short: the first `text` block
+/// that opens with the pool comment is read whole (a blank line and a line that looks like a fence of
+/// another language stay in it), after a `text` block that opens otherwise and an `sh` block that opens
+/// with the comment, both passed over.
+#[test]
+fn the_recording_is_the_first_text_block_that_opens_with_the_pool_comment() {
+    let o = opening();
+    let page = format!(
+        "# P\n\n```text\nother\n```\n\n```sh\n{o}x\n```\n\n```text\n{o}a\n\n```sh\nb\n```\n```text\n{o}later\n```\n"
+    );
+    assert_eq!(recording(&page), Some(format!("{o}a\n\n```sh\nb\n")));
+}
+
+/// Catches a reader that answers for a page with no recording: no block, a `text` block that opens
+/// otherwise, an empty `text` block, and a recording left open at the end of the page are all `None`.
+#[test]
+fn a_page_without_a_closed_recording_has_none() {
+    let o = opening();
+    for page in [
+        String::new(),
+        "# P\n\nno blocks\n".to_owned(),
+        "```text\nother\n```\n".to_owned(),
+        "```text\n```\n".to_owned(),
+        format!("```text\n{o}a\n"),
+        format!("```text\n{}\n```\n", POOL_COMMENT.trim_end_matches("has")),
+    ] {
+        assert_eq!(recording(&page), None, "{page:?}");
+    }
+}
+
+/// Catches the recording on the home page and the verb that makes it drifting apart (this is the check
+/// that cannot be forgotten: it reads the committed page, so it fails whichever was edited alone): the pool
 /// file block opens the file, every `$ ` line is exactly the command the verb runs on the default ports,
 /// the submit is followed by the server's refusal, and the list by nothing.
 #[test]

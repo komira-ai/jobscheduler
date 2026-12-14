@@ -40,7 +40,7 @@
 //! # The install smoke
 //!
 //! A second test of the same package, `//crates/js-blackbox:install_smoke` (driver
-//! tests/bin/install_smoke.rs), is a clean install as the install page (`site/content/install.html`)
+//! tests/bin/install_smoke.rs), is a clean install as the install page (`docs/install.md`)
 //! has a user make one, on the same bare image:
 //!
 //! | step | passes when |

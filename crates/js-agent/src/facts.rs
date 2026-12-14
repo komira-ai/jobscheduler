@@ -73,7 +73,7 @@ pub const APPLE_GPU_CLASS: &str = js_caps::APPLE_M;
 // name looked up on the `PATH` the agent inherited (see the module documentation).
 const GETCONF: &str = "/usr/bin/getconf";
 const NVIDIA_SMI: &str = "/usr/bin/nvidia-smi";
-const SYSCTL: &str = "/usr/sbin/sysctl";
+pub(crate) const SYSCTL: &str = "/usr/sbin/sysctl";
 const SYSTEM_PROFILER: &str = "/usr/sbin/system_profiler";
 const IOREG: &str = "/usr/sbin/ioreg";
 const DF: &str = "/bin/df";
@@ -611,6 +611,8 @@ pub struct Detected {
     pub swap_bytes: Option<u64>,
     /// Whether zswap is on: [`crate::usage::host_zswap`].
     pub zswap: Option<bool>,
+    /// Whether a Mac's compressor and swap are active: [`crate::usage::host_compressor`].
+    pub compressor: Option<bool>,
     /// Things worth the operator's attention, such as a failed GPU probe.
     pub warnings: Vec<String>,
 }
@@ -655,6 +657,7 @@ pub fn detect(
             gpus: probed.unwrap_or_else(|_| Gpus::none()),
             swap_bytes: crate::usage::host_swap_bytes(platform, files),
             zswap: crate::usage::host_zswap(platform, files),
+            compressor: crate::usage::host_compressor(platform, runner),
             warnings: [cpu_note, cgroup_warning, gpu_warning]
                 .into_iter()
                 .flatten()
@@ -783,6 +786,7 @@ fn accepted(gpus: Gpus) -> Result<Gpus, String> {
         agent_version: "0".to_owned(),
         swap_bytes: None,
         zswap: None,
+        compressor: None,
         agent_start_secs: None,
         instance: None,
         shape: WireShape {

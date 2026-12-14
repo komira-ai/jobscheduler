@@ -32,8 +32,8 @@ the workflow and fails when any of them failed, was cancelled or was skipped, so
 not run is a red check, never a skipped one that counts as passed. The one skip it lets pass is a
 push's whose `queue-run` answered `reused=true`; `queue-run` runs on a push alone, so on a pull
 request and a merge group its answer is empty and no job is skipped. Every job but `queue-run`
-runs for a merge group and reads the group's change from its `base_sha` (the site steps of
-`lint`, the coverage comparison with the base); `crates/xtask/tests/merge_queue` holds `ci.yml`
+runs for a merge group and reads the group's change from its `base_sha` (the coverage comparison
+with the base); `crates/xtask/tests/merge_queue` holds `ci.yml`
 and this section to that.
 
 The ruleset of `main` (the body of `POST /repos/{owner}/{repo}/rulesets`):

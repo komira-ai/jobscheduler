@@ -7,18 +7,19 @@
 //! [`FRESH_MS`] old) keeps, for each slot `k` of [`HELD_SLOTS`], its charge `H(k)` with the
 //! moment it is for, the walk's time plus where slot `k` starts ([`memory_slot_ms`]), by two
 //! charges side by side:
-//! - today's, the charge the walk judged ([`super::memory_room::HostCharge::held_at`]), the
-//!   walk's placements on the host included;
+//! - `today`, the charge the walk kept of the host ([`super::memory_room::HostCharge::held_at`]):
+//!   the mean charge as the memory charge computed it, the walk's placements on the host
+//!   included (a host refused for want of swap has none);
 //! - the mean charge of the design's section 1, `L + R + sum_j b_j(k)`, `b_j(k)` being the mean
 //!   row of job `j` with its report carried by the share of its class's runs still running
 //!   ([`js_sizing::MemoryCurve::mean_charge_at`]); the job's flat booking at every slot when it
 //!   named its memory; its report, else its class's flat figure (the plain mean of its last 32
 //!   memory samples, [`js_sizing::Summaries::mean_memory`], else its flat booking), when its
-//!   class has no kept run or it has outlived every one. `L` is today's, and `R` is the reading
+//!   class has no kept run or it has outlived every one. `L` is the walk's, and `R` is the reading
 //!   beyond `L` and what the jobs it saw hold: each one's fresh report, else its mean charge
 //!   now. A job the walk placed adds its mean row from age 0.
 //!
-//! Each running job (one that has started) keeps the same way its own row at the walk: today's
+//! Each running job (one that has started) keeps the same way its own row at the walk: `today`
 //! (its part of the host's charge, [`super::memory_terms::Part`], or its flat booking on a host
 //! with no charge, which books it flat) and its mean row.
 //!
@@ -55,7 +56,7 @@ const SLOTS: usize = HELD_SLOTS.len();
 /// A figure at each slot of [`HELD_SLOTS`].
 type Row = [u64; SLOTS];
 
-/// One prediction waiting for what it is compared with: the moment it is for, and what today's
+/// One prediction waiting for what it is compared with: the moment it is for, and what the walk's
 /// charge and the mean charge predicted there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Predicted {
@@ -186,9 +187,9 @@ impl Engine {
     }
 
     /// Ends step A's part of the walk at `now`: each host with a memory charge and each running
-    /// job keep their predictions at the slots due, by today's charge and the mean charge. A host
-    /// the walks find a job on that its predictions did not know drops them first. What a host or
-    /// job the engine no longer holds kept is dropped.
+    /// job keep their predictions at the slots due, by the walk's charge and the mean charge. A
+    /// host the walks find a job on that its predictions did not know drops them first. What a
+    /// host or job the engine no longer holds kept is dropped.
     pub(super) fn end_held_walk(&mut self, now: FarmTime) {
         let now_ms = now.as_millis();
         let mut on: BTreeMap<HostId, BTreeSet<JobId>> = BTreeMap::new();
@@ -296,7 +297,7 @@ impl Engine {
             let now_held = self.held_now(&job, host, now);
             let age = started_ms.map_or(0, |at| now.as_millis().saturating_sub(at));
             let mean = self.mean_row(key.as_ref(), flat, (age, now_held), now);
-            // Only a job the reading saw is netted from it, as today's charge nets it.
+            // Only a job the reading saw is netted from it, as the memory charge nets it.
             if started_ms.is_some_and(|at| at <= read_ms) {
                 seen = seen.saturating_add(present_of(&mean, now_held));
             }

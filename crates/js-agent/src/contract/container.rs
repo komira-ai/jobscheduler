@@ -214,6 +214,7 @@ mod tests {
             agent_version: "0.1.0".into(),
             swap_bytes: None,
             zswap: None,
+            compressor: None,
             agent_start_secs: None,
             instance: None,
             shape: WireShape {

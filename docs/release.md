@@ -938,7 +938,7 @@ It is one of the gate's tests (the suite `//:blackbox`, step 8a).
 ## The install smoke
 
 `//crates/js-blackbox:install_smoke` is a second `blackbox_test` of the same package: a clean
-install as the install page (`site/content/install.html`) has a user make one. `buck2 test` runs it
+install as the install page ([`docs/install.md`](install.md)) has a user make one. `buck2 test` runs it
 on the build farm, on the farm's bare Ubuntu 24.04 image, with the released js-agent `.deb`
 unpacked onto it (pinned to a release, and replaced by `-c blackbox.js_agent_url=...
 -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the other test's is). Its driver,

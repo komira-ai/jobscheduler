@@ -1,26 +1,27 @@
-//! Which charge a host whose memory the walk judges slot by slot is charged by
-//! (`docs/design/memory-host-charge.md`, section 6, step C): a host whose agent's last hello
-//! reported swap (`swap-bytes`, more than 0) and zswap on (`zswap`) takes the mean charge
-//! ([`super::super::memory_mean`]); every other host keeps today's charge ([`super`]). The rig is
-//! the memory charge's own ([`super::tests`]): `compile` holds 10 GiB for 20 s and then 1 GiB to
-//! its 60th second in each of its 24 runs, which all weigh alike, so its mean row from age 0 is
-//! 10 GiB for ten slots and 1 GiB for twenty, and today's charge is each of those with the margin
-//! (`x1.2 + 128 MiB`).
+//! Which hosts the walk charges by the mean charge and which it refuses for want of swap
+//! (`docs/design/memory-host-charge.md`, section 6, step D): a judged host whose agent's last
+//! hello reported swap (`swap-bytes`, more than 0) and zswap on (`zswap`), or a Mac's compressor
+//! and swap active (`compressor` `true`), takes the mean charge ([`super::super::memory_mean`]);
+//! a judged host whose hello said neither is charged nothing, and every queued job is refused there
+//! as `memory-no-swap` with the facts the hello stated. The rig is the memory charge's own
+//! ([`super::tests`]): `compile` holds 10 GiB for 20 s and then 1 GiB to its 60th second in each
+//! of its 24 runs, which all weigh alike, so its mean row from age 0 is 10 GiB for ten slots and
+//! 1 GiB for twenty.
 
 use std::collections::BTreeMap;
 
-use js_caps::{FLAG_SET, SWAP_BYTES, ZSWAP};
+use js_caps::{COMPRESSOR, FLAG_SET, SWAP_BYTES, ZSWAP};
+use js_sched::RefusalKind;
 use js_sizing::MEMORY_SLOTS;
 use js_types::{HostId, Resources, Shape};
 
 use super::HostCharge;
 use super::tests::{
-    Figures, charge, flat_of, hear, low, memory_refusal, naming, open_of, peak, placed_on, running,
-    walk, world,
+    Figures, charge, flat_of, hear, naming, open_of, placed_on, running, walk, world,
 };
 use crate::engine::Engine;
 use crate::engine::jobs_walker::walker;
-use crate::engine::rig::{at, capped_shape, host};
+use crate::engine::rig::{at, host, unswapped_shape};
 use crate::room::Room;
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
 use crate::sizes::{Curves, bounds_of, day_of};
@@ -28,7 +29,6 @@ use crate::sizes::{Curves, bounds_of, day_of};
 /// The farm time of the walks, in milliseconds: the memory charge's tests' time.
 const NOW_MS: u64 = 5_000_000;
 
-const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The memory the room holds each open host to.
@@ -40,10 +40,20 @@ const BIG: u64 = 256 * GIB;
 /// The swap the farm's nodes have: a 64 GiB file.
 const SWAP: &str = "68719476736";
 
-/// A host of [`BIG`] whose agent reports it as its jobs' cap, and `facts` beside it.
+/// The swap facts of a hello that states none, as a `memory-no-swap` refusal says them.
+const NO_FACTS: &str = "swap-bytes=none zswap=none compressor=none";
+
+/// A refusal for want of swap as the pass counts it: how many, the latest job and the facts.
+type NoSwap = (u64, String, String);
+
+/// The swap facts a Linux host's hello states, as capability keys and values.
+type Facts<'a> = &'a [(&'a str, &'a str)];
+
+/// A host of [`BIG`] whose agent reports its memory cap ([`unswapped_shape`]) and `facts` beside
+/// it: with no facts, a host that reports no swap.
 fn shape_with(facts: &[(&str, &str)]) -> Shape {
-    let capped = capped_shape(88_000, BIG);
-    let mut caps: BTreeMap<String, String> = capped.capabilities().clone();
+    let unswapped = unswapped_shape(88_000, BIG);
+    let mut caps: BTreeMap<String, String> = unswapped.capabilities().clone();
     caps.extend(
         facts
             .iter()
@@ -52,12 +62,21 @@ fn shape_with(facts: &[(&str, &str)]) -> Shape {
     Shape::new(Resources::new(88_000, BIG, 0, None).unwrap(), caps)
 }
 
+/// A Mac of [`BIG`]: its agent reports the compressor as `compressor` and no memory cap.
+fn mac_shape(compressor: &str) -> Shape {
+    let caps = BTreeMap::from([
+        ("arch".to_owned(), "aarch64".to_owned()),
+        (COMPRESSOR.to_owned(), compressor.to_owned()),
+    ]);
+    Shape::new(Resources::new(88_000, BIG, 0, None).unwrap(), caps)
+}
+
 /// The facts of a host with a 64 GiB swap file and zswap on.
 fn swapped() -> [(&'static str, &'static str); 2] {
     [(SWAP_BYTES, SWAP), (ZSWAP, FLAG_SET)]
 }
 
-/// Host `on` says hello again reporting `facts`.
+/// Host `on` says hello again reporting `facts` (none: no swap) beside its memory cap.
 fn hello(engine: &mut Engine, on: &str, facts: &[(&str, &str)]) {
     engine.host_up(&host(on), &shape_with(facts), at(0));
 }
@@ -78,21 +97,16 @@ fn compile_mean() -> Vec<u64> {
     row(&[(10, 10 * GIB), (20, GIB)])
 }
 
-/// What `compile` charges a job from age 0 by today's charge: each of those with the margin.
-fn compile_today() -> Vec<u64> {
-    row(&[(10, peak()), (20, low())])
-}
-
-/// An engine in mode `curves` over hosts `a` and `b`, both named for memory, `a` saying hello
-/// with `facts`, each running a job of `compile` that started at [`NOW_MS`] and one that named
-/// 3 GiB, and each read 1 s before [`NOW_MS`] at 1 GiB in use. The charges of `a` and `b` as a
-/// walk at [`NOW_MS`] that places nothing finds them.
-fn charges(curves: Curves, facts: &[(&str, &str)]) -> (Option<HostCharge>, Option<HostCharge>) {
+/// An engine in mode `curves` over hosts `a` and `b`, both named for memory, saying hello as
+/// `shapes` (`a`'s, `b`'s), each running a job of `compile` that started at [`NOW_MS`] and one
+/// that named 3 GiB, and each read 1 s before [`NOW_MS`] at 1 GiB in use. The charges of `a` and
+/// `b` as a walk at [`NOW_MS`] that places nothing finds them.
+fn charges_of(curves: Curves, shapes: [Shape; 2]) -> (Option<HostCharge>, Option<HostCharge>) {
     let (mut engine, tables) = world((curves, naming(&["a", "b"])), &["a", "b"], BIG);
-    hello(&mut engine, "a", facts);
     let model = queued_of(&tables, "model", "compile");
     let flat = flat_of("compile", BIG);
-    for on in ["a", "b"] {
+    for (on, shape) in ["a", "b"].into_iter().zip(shapes) {
+        engine.host_up(&host(on), &shape, at(0));
         let new = format!("new-{on}");
         running(&mut engine, (on, &new), (Some(&model), flat), Some(0));
         let named = format!("named-{on}");
@@ -102,6 +116,14 @@ fn charges(curves: Curves, facts: &[(&str, &str)]) -> (Option<HostCharge>, Optio
     let open = open_of(&[("a", Some(ROOM)), ("b", Some(ROOM))]);
     assert!(walk(&mut engine, &[], &open, &[], NOW_MS).is_empty());
     (charge(&engine, "a"), charge(&engine, "b"))
+}
+
+/// [`charges_of`] for Linux hosts reporting `facts_a` and `facts_b`.
+fn charges(
+    curves: Curves,
+    (facts_a, facts_b): (Facts<'_>, Facts<'_>),
+) -> (Option<HostCharge>, Option<HostCharge>) {
+    charges_of(curves, [shape_with(facts_a), shape_with(facts_b)])
 }
 
 /// `row` with `bytes` added at every slot.
@@ -119,50 +141,130 @@ fn charged(jobs: Vec<u64>) -> HostCharge {
     }
 }
 
-/// Asserts a judged host whose agent reports a 64 GiB swap file and zswap on is charged by the
-/// mean charge: on `a`, a `compile` job that just started adds its mean row, 10 GiB for ten slots
-/// and 1 GiB for twenty with no margin, and a job that named 3 GiB adds 3 GiB at every slot; on
-/// `b`, whose agent reports neither (as an agent of an earlier release does), the same jobs add
-/// today's charge, the `compile` job its rows with the margin. Each charge is compared whole.
-/// Catches the switch not made on a host that reports both, and one made on a host that reports
-/// neither.
-#[test]
-fn a_host_reporting_swap_and_zswap_takes_the_mean_charge_and_one_reporting_neither_today_s() {
-    let (a, b) = charges(Curves::On, &swapped());
-    assert_eq!(a, Some(charged(plus(compile_mean(), 3 * GIB))));
-    assert_eq!(b, Some(charged(plus(compile_today(), 3 * GIB))));
+/// The charge of `a` or `b` of [`charges_of`] when it takes the mean charge.
+fn mean_charged() -> HostCharge {
+    charged(plus(compile_mean(), 3 * GIB))
 }
 
-/// Asserts a host takes the mean charge only when it reports both facts, with swap of more than
-/// 0 bytes and zswap on, and only where the walk judges its memory: swap alone, zswap alone, no
-/// swap with zswap on, swap with zswap reported as anything but on, a swap size that is no
-/// number, and both facts under `shadow` (which judges no host's memory) each leave `a` at
-/// today's charge, as `b`. Catches a switch on half the facts, on a host with no swap to take
-/// what the jobs hold beyond their charge, and one under `shadow`.
+/// Asserts a judged host whose agent reports a 64 GiB swap file and zswap on is charged by the
+/// mean charge: on `a` and on `b` alike, a `compile` job that just started adds its mean row, 10
+/// GiB for ten slots and 1 GiB for twenty with no margin, and a job that named 3 GiB adds 3 GiB at
+/// every slot, each charge compared whole. Catches a host that reports both facts charged by
+/// anything but the mean row, or kept out of the walk's charges.
 #[test]
-fn a_host_takes_the_mean_charge_only_when_it_reports_swap_and_zswap_on_and_is_judged() {
-    let today = charged(plus(compile_today(), 3 * GIB));
-    let cases: [(Curves, &[(&str, &str)]); 6] = [
-        (Curves::On, &[(SWAP_BYTES, SWAP)]),
-        (Curves::On, &[(ZSWAP, FLAG_SET)]),
-        (Curves::On, &[(SWAP_BYTES, "0"), (ZSWAP, FLAG_SET)]),
-        (Curves::On, &[(SWAP_BYTES, SWAP), (ZSWAP, "false")]),
-        (Curves::On, &[(SWAP_BYTES, "lots"), (ZSWAP, FLAG_SET)]),
-        (Curves::Shadow, &swapped()),
+fn a_judged_host_reporting_swap_and_zswap_takes_the_mean_charge() {
+    let (a, b) = charges(Curves::On, (&swapped(), &swapped()));
+    assert_eq!(a, Some(mean_charged()));
+    assert_eq!(b, Some(mean_charged()));
+}
+
+/// The jobs of `queued` a walk over host `a` alone, saying hello as `shape` and read 9 GiB in
+/// use, places under `curves`, the `memory-curve` refusal of `a` and its refusal for want of swap.
+fn placed_as(
+    curves: Curves,
+    shape: &Shape,
+    queued: &[&str],
+) -> (Vec<String>, Option<Figures>, Option<NoSwap>) {
+    let (mut engine, tables) = world((curves, naming(&["a"])), &["a"], BIG);
+    engine.host_up(&host("a"), shape, at(0));
+    let queued: Vec<_> = queued
+        .iter()
+        .map(|id| queued_of(&tables, id, "compile"))
+        .collect();
+    hear(&mut engine, "a", (1, 9 * GIB), NOW_MS - 1_000);
+    let open = open_of(&[("a", Some(ROOM))]);
+    let decided = walk(&mut engine, &queued, &open, &[], NOW_MS);
+    let refused = engine.take_refused();
+    let curve = refused
+        .latest(&host("a"), RefusalKind::MemoryCurve)
+        .map(|(job, figures)| (job.to_string(), figures.counted, figures.new, figures.limit));
+    let no_swap = refused
+        .no_swap(&host("a"))
+        .map(|(count, job, facts)| (*count, job.to_string(), facts.clone()));
+    (placed_on(&decided), curve, no_swap)
+}
+
+/// [`placed_as`] for a Linux host reporting `facts`.
+fn placed(
+    facts: &[(&str, &str)],
+    queued: &[&str],
+) -> (Vec<String>, Option<Figures>, Option<NoSwap>) {
+    placed_as(Curves::On, &shape_with(facts), queued)
+}
+
+/// Asserts a judged host that reports no swap is refused for memory and charged nothing: `b`,
+/// named for memory and capped, whose hello states neither swap nor zswap, has no charge in the
+/// walk (`a`, reporting both, keeps its mean charge), and a walk of a queued job over a host like
+/// it places nothing, books no `memory-curve` refusal, and counts 1 refusal for want of swap, of
+/// job `c-1`, with the facts text `swap-bytes=none zswap=none compressor=none`. This replaces the earlier test that pinned today's charge for such a host,
+/// `a_judged_host_that_reports_no_swap_is_charged_by_today_s_terms`, which asserted the charge
+/// with the margin (`x1.2 + 128 MiB`) that is now deleted. Catches a host that reports no swap
+/// charged by any terms, or its jobs placed on it.
+#[test]
+fn a_judged_host_that_reports_no_swap_is_refused_for_memory_not_charged() {
+    let (a, b) = charges(Curves::On, (&swapped(), &[]));
+    assert_eq!(a, Some(mean_charged()));
+    assert_eq!(b, None);
+    let (on_a, curve, refused) = placed(&[], &["c-1"]);
+    assert!(on_a.is_empty(), "{on_a:?}");
+    assert_eq!(curve, None);
+    assert_eq!(refused, Some((1, "c-1".to_owned(), NO_FACTS.to_owned())));
+}
+
+/// Asserts a host is charged only when it reports both facts, swap of more than 0 bytes and
+/// zswap on, and refused for want of swap on any half, with the facts it stated said exactly:
+/// swap alone, zswap alone, no swap with zswap on, swap with zswap reported as `false`, and a swap
+/// size that is no number each leave `a` with no charge, every queued job refused there as
+/// `memory-no-swap` with those facts and none placed. Under `shadow`, which judges no host's
+/// memory, the same hellos refuse nothing. Catches a switch on half the facts, a host with no
+/// swap to take what the jobs hold beyond their charge that is charged, wrong facts text, and a
+/// refusal under `shadow`.
+#[test]
+fn a_judged_host_with_half_the_swap_facts_is_refused_with_the_facts_it_stated() {
+    let cases: [(&[(&str, &str)], &str); 5] = [
+        (
+            &[(SWAP_BYTES, SWAP)],
+            "swap-bytes=68719476736 zswap=none compressor=none",
+        ),
+        (
+            &[(ZSWAP, FLAG_SET)],
+            "swap-bytes=none zswap=true compressor=none",
+        ),
+        (
+            &[(SWAP_BYTES, "0"), (ZSWAP, FLAG_SET)],
+            "swap-bytes=0 zswap=true compressor=none",
+        ),
+        (
+            &[(SWAP_BYTES, SWAP), (ZSWAP, "false")],
+            "swap-bytes=68719476736 zswap=false compressor=none",
+        ),
+        (
+            &[(SWAP_BYTES, "lots"), (ZSWAP, FLAG_SET)],
+            "swap-bytes=lots zswap=true compressor=none",
+        ),
     ];
-    for (curves, facts) in cases {
-        let (a, b) = charges(curves, facts);
-        assert_eq!(a.as_ref(), Some(&today), "{facts:?}");
-        assert_eq!(b.as_ref(), Some(&today), "{facts:?}");
+    for (facts, text) in cases {
+        let (a, _) = charges(Curves::On, (facts, &swapped()));
+        assert_eq!(a, None, "{facts:?}");
+        let (on_a, curve, refused) = placed(facts, &["c-1"]);
+        assert!(on_a.is_empty(), "{facts:?}: {on_a:?}");
+        assert_eq!(curve, None, "{facts:?}");
+        assert_eq!(refused, Some((1, "c-1".to_owned(), text.to_owned())));
+        let under = placed_as(Curves::Shadow, &shape_with(facts), &["c-1"]);
+        assert_eq!(under.2, None, "{facts:?}");
     }
+    let (a, b) = charges(Curves::Shadow, (&[], &[]));
+    assert_eq!(a, Some(mean_charged()));
+    assert_eq!(b, Some(mean_charged()));
 }
 
 /// Asserts how one node is taken back: `a` reports both facts and a walk charges it the mean
 /// row; its agent says hello again with neither (its swap turned off, or the release before) and
-/// the next walk charges it today's charge; it reports both again and the walk after charges the
-/// mean row again. Catches a host held to the charge of an earlier hello.
+/// the next walk gives it no charge and refuses a queued job there as `memory-no-swap` with
+/// `swap-bytes=none zswap=none compressor=none`; it reports both again and the walk after charges
+/// the mean row again. Catches a host held to the charge, or the refusal, of an earlier hello.
 #[test]
-fn a_host_that_stops_reporting_swap_is_charged_today_s_charge_from_the_next_walk() {
+fn a_host_that_stops_reporting_swap_is_refused_from_the_next_walk_and_charged_the_mean_again() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     let model = queued_of(&tables, "model", "compile");
     let flat = flat_of("compile", BIG);
@@ -172,56 +274,42 @@ fn a_host_that_stops_reporting_swap_is_charged_today_s_charge_from_the_next_walk
         hello(engine, "a", facts);
         hear(engine, "a", (1, GIB), NOW_MS - 1_000);
         assert!(walk(engine, &[], &open, &[], NOW_MS).is_empty());
-        charge(engine, "a").unwrap().jobs
+        charge(engine, "a").map(|charge| charge.jobs)
     };
-    assert_eq!(jobs_after(&mut engine, &swapped()), compile_mean());
-    assert_eq!(jobs_after(&mut engine, &[]), compile_today());
-    assert_eq!(jobs_after(&mut engine, &swapped()), compile_mean());
-}
-
-/// The jobs of `queued` a walk over host `on` alone places, with `on` read 9 GiB in use and
-/// reporting `facts`, and the `memory-curve` refusal of `on`.
-fn placed(facts: &[(&str, &str)], queued: &[&str]) -> (Vec<String>, Option<Figures>) {
-    let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
-    hello(&mut engine, "a", facts);
-    let queued: Vec<_> = queued
-        .iter()
-        .map(|id| queued_of(&tables, id, "compile"))
-        .collect();
-    hear(&mut engine, "a", (1, 9 * GIB), NOW_MS - 1_000);
-    let open = open_of(&[("a", Some(ROOM))]);
-    let decided = walk(&mut engine, &queued, &open, &[], NOW_MS);
-    (placed_on(&decided), memory_refusal(&mut engine, "a"))
+    assert_eq!(jobs_after(&mut engine, &swapped()), Some(compile_mean()));
+    assert_eq!(jobs_after(&mut engine, &[]), None);
+    let queued = [queued_of(&tables, "c-1", "compile")];
+    assert!(walk(&mut engine, &queued, &open, &[], NOW_MS).is_empty());
+    let refused = engine.take_refused();
+    let tally = refused.no_swap(&host("a"));
+    let tally = tally.map(|(count, job, facts)| (*count, job.to_string(), facts.clone()));
+    assert_eq!(tally, Some((1, "c-1".to_owned(), NO_FACTS.to_owned())));
+    assert_eq!(jobs_after(&mut engine, &swapped()), Some(compile_mean()));
 }
 
 /// Asserts a queued job is tested by its mean row on a host that takes the mean charge, and the
 /// walk counts what it placed there by that row: `a`, held to 20 GiB and read at 9 GiB, takes
-/// `c-1` (9 GiB and its 10 GiB peak is 19 GiB) and refuses `c-2` at slot 0, counting 19 GiB and
-/// adding 10 GiB; reporting neither fact, it refuses `c-1` at once, counting 9 GiB and adding
-/// the peak with the margin (12,416 MiB). Catches a queued job tested by today's charge on a host
-/// that takes the mean, and a placement added to the host's charge by today's row (the walk
-/// would count 21,632 MiB).
+/// `c-1` (9 GiB and its 10 GiB peak is 19 GiB) and refuses `c-2` at slot 0 as `memory-curve`,
+/// counting 19 GiB and adding 10 GiB, with no refusal for want of swap. Catches a queued job
+/// tested by a row with a margin or a cap, and a placement added to the host's charge by any row
+/// but the mean's.
 #[test]
-fn a_queued_job_is_tested_and_counted_by_its_mean_row_on_a_host_that_takes_the_mean() {
-    let (on_mean, refused) = placed(&swapped(), &["c-1", "c-2"]);
+fn a_queued_job_is_tested_and_counted_by_its_mean_row() {
+    let (on_mean, refused, no_swap) = placed(&swapped(), &["c-1", "c-2"]);
     assert_eq!(on_mean, ["c-1@a"]);
     let figures = ("c-2".to_owned(), 19 * GIB, 10 * GIB, ROOM);
     assert_eq!(refused, Some(figures));
-    let (on_today, refused) = placed(&[], &["c-1"]);
-    assert!(on_today.is_empty(), "{on_today:?}");
-    assert_eq!(refused, Some(("c-1".to_owned(), 9 * GIB, peak(), ROOM)));
-    assert_eq!(peak(), 12_416 * MIB);
+    assert_eq!(no_swap, None);
 }
 
 /// Asserts a host that takes the mean charge has no class live floor: `long` holds 1 GiB for
-/// 320 s (8 s a point) in each of its 24 runs; a job of it 10 s old runs on `a` and on `c`, and one 200 s old
-/// runs on `b` and reports holding 50 GiB. On `a`, which reports swap and zswap, the young job is
-/// charged at most its class's 1 GiB at every slot; on `c`, which reports neither, today's charge
-/// raises it to the 50 GiB its older class-mate holds from the slot it turns 128 s old. Catches
-/// the class floor kept on a host that takes the mean charge.
+/// 320 s (8 s a point) in each of its 24 runs; a job of it 10 s old runs on `a` and one 200 s old
+/// runs on `b` and reports holding 50 GiB. Both report swap and zswap. On `a` the young job is
+/// charged at most its class's 1 GiB at every slot, and 1 GiB at slot 0, though its older
+/// class-mate holds 50 GiB. Catches a class floor kept on a host that takes the mean charge.
 #[test]
 fn a_host_that_takes_the_mean_charge_charges_no_class_floor() {
-    let names = ["a", "b", "c"];
+    let names = ["a", "b"];
     let (mut engine, tables) = world((Curves::On, naming(&names)), &names, BIG);
     for n in 0..24 {
         let id = format!("long-{n:02}");
@@ -229,17 +317,12 @@ fn a_host_that_takes_the_mean_charge_charges_no_class_floor() {
         assert!(engine.sizes().observe(&job, run_booking()), "{id}");
     }
     hello(&mut engine, "a", &swapped());
+    hello(&mut engine, "b", &swapped());
     let model = queued_of(&tables, "model", "long");
     let flat = flat_of("compile", BIG);
     running(
         &mut engine,
         ("a", "young-a"),
-        (Some(&model), flat),
-        Some(10_000),
-    );
-    running(
-        &mut engine,
-        ("c", "young-c"),
         (Some(&model), flat),
         Some(10_000),
     );
@@ -254,26 +337,25 @@ fn a_host_that_takes_the_mean_charge_charges_no_class_floor() {
     for on in names {
         hear(&mut engine, on, (1, GIB), NOW_MS - 1_000);
     }
-    let open = open_of(&[("a", Some(ROOM)), ("b", Some(BIG)), ("c", Some(ROOM))]);
+    let open = open_of(&[("a", Some(ROOM)), ("b", Some(BIG))]);
     assert!(walk(&mut engine, &[], &open, &[], NOW_MS).is_empty());
     let on_a = charge(&engine, "a").unwrap().jobs;
     assert_eq!(on_a[0], GIB);
     assert!(on_a.iter().all(|slot| *slot <= GIB), "{on_a:?}");
-    let on_c = charge(&engine, "c").unwrap().jobs;
-    assert_eq!(on_c.iter().max(), Some(&(50 * GIB)));
 }
 
 /// What a queued job of `compile` holds when it waits for hosts `a` and `b`, both named for
-/// memory, held to 20 GiB and read at 9 GiB, `b` reporting `facts`: the starts of its memory
-/// there, in slots from now, and the host and start it holds ([`Engine::reservation`]), as the
-/// walk's backfill asks at [`NOW_MS`] of the job in the form the walk offers it (sized from its
-/// class's history, with its flat booking, which today's charge is capped at).
-fn reserved(facts: &[(&str, &str)]) -> ([Option<usize>; 2], BTreeMap<HostId, usize>) {
+/// memory and held to 20 GiB, `a` and `b` saying hello as `shapes` and read at `used` GiB: the
+/// starts of its memory there, in slots from now, and the host and start it holds
+/// ([`Engine::reservation`]), as the walk's backfill asks at [`NOW_MS`] of the job in the form the
+/// walk offers it.
+fn reserved(shapes: [Shape; 2], used: [u64; 2]) -> ([Option<usize>; 2], BTreeMap<HostId, usize>) {
     let (mut engine, tables) = world((Curves::On, naming(&["a", "b"])), &["a", "b"], BIG);
-    hello(&mut engine, "b", facts);
     let job = queued_of(&tables, "c-1", "compile");
-    hear(&mut engine, "a", (1, 9 * GIB), NOW_MS - 1_000);
-    hear(&mut engine, "b", (1, 9 * GIB), NOW_MS - 1_000);
+    for ((on, shape), used) in ["a", "b"].into_iter().zip(shapes).zip(used) {
+        engine.host_up(&host(on), &shape, at(0));
+        hear(&mut engine, on, (1, used * GIB), NOW_MS - 1_000);
+    }
     let open = open_of(&[("a", Some(ROOM)), ("b", Some(ROOM))]);
     engine.set_room(Room::of(&open, &[]));
     let (a, b) = (host("a"), host("b"));
@@ -294,34 +376,61 @@ fn reserved(facts: &[(&str, &str)]) -> ([Option<usize>; 2], BTreeMap<HostId, usi
     (starts, held)
 }
 
-/// Asserts a job that waits holds a host by its mean row where the host takes the mean charge:
-/// `compile` adds 10 GiB at its peak by its mean row, so it fits `b`, which reports swap and
-/// zswap, from now (9 GiB and 10 GiB is 19 GiB), and never fits `a` by today's row (9 GiB and
-/// 12,416 MiB is over 20 GiB), so it holds `b` from slot 0. With `b` reporting neither fact,
-/// it fits neither host at any start, and holds the first host it would fill least, `a`.
-/// Catches a reservation that tests a host taking the mean charge by today's row, which would
-/// find no start on `b` and hold `a`.
+/// Asserts a job that waits holds a host that takes the mean charge, and has no start on a host
+/// that reports no swap: `compile` adds 10 GiB at its peak by its mean row. With both hosts
+/// reporting swap and zswap, `a` read at 12 GiB never fits it (12 GiB and 10 GiB is over 20 GiB)
+/// and `b` read at 9 GiB fits it from slot 0, so it holds `b` from slot 0. With `b` reporting no
+/// swap and both read at 9 GiB, `b` has no start and `a` fits from slot 0, so it holds `a` from
+/// slot 0; with neither reporting swap, neither host has a start. Catches a memory start given on
+/// a host that is refused for want of swap, and a reservation that holds it.
 #[test]
-fn a_waiting_job_holds_the_host_its_mean_row_fits_on_a_host_that_takes_the_mean() {
-    let (starts, held) = reserved(&swapped());
+fn a_waiting_job_holds_the_swap_backed_host_it_fits_and_no_host_without_swap_has_a_start() {
+    let swap = || shape_with(&swapped());
+    let (starts, held) = reserved([swap(), swap()], [12, 9]);
     assert_eq!(starts, [None, Some(0)]);
     assert_eq!(held, BTreeMap::from([(host("b"), 0)]));
-    let (starts, held) = reserved(&[]);
-    assert_eq!(starts, [None, None]);
+    let (starts, held) = reserved([swap(), shape_with(&[])], [9, 9]);
+    assert_eq!(starts, [Some(0), None]);
     assert_eq!(held, BTreeMap::from([(host("a"), 0)]));
+    let (starts, _) = reserved([shape_with(&[]), shape_with(&[])], [9, 9]);
+    assert_eq!(starts, [None, None]);
+}
+
+/// Asserts a Mac is judged by its compressor and charged like a swap-backed Linux host: `a`
+/// reports `compressor` `true` and no memory cap, `b` reports swap and zswap, and both are charged
+/// the same mean charge (the `compile` job's mean row and 3 GiB at every slot). A Mac that
+/// reports `compressor` `false` has no charge, and a queued job is refused there as
+/// `memory-no-swap` with `swap-bytes=none zswap=none compressor=false`. Catches a Mac not judged
+/// without a memory cap, a compressor on charged differently, and one off that is charged.
+#[test]
+fn a_mac_reporting_the_compressor_takes_the_mean_charge_and_one_reporting_it_off_is_refused() {
+    let (a, b) = charges_of(Curves::On, [mac_shape("true"), shape_with(&swapped())]);
+    assert_eq!(a, Some(mean_charged()));
+    assert_eq!(b, Some(mean_charged()));
+    let (a, b) = charges_of(Curves::On, [mac_shape("false"), shape_with(&swapped())]);
+    assert_eq!(a, None);
+    assert_eq!(b, Some(mean_charged()));
+    let (on_a, curve, refused) = placed_as(Curves::On, &mac_shape("false"), &["c-1"]);
+    assert!(on_a.is_empty(), "{on_a:?}");
+    assert_eq!(curve, None);
+    let facts = "swap-bytes=none zswap=none compressor=false";
+    assert_eq!(refused, Some((1, "c-1".to_owned(), facts.to_owned())));
+    let (on_a, _, refused) = placed_as(Curves::On, &mac_shape("true"), &["c-1"]);
+    assert_eq!(on_a, ["c-1@a"]);
+    assert_eq!(refused, None);
 }
 
 /// The memory a host of [`farm_class`] is held to: 80 GiB.
 const HELD_TO: u64 = 80 * GIB;
 
-/// A host `a` named for memory and held to [`HELD_TO`], reporting `facts`, that runs eleven jobs
-/// of `exec`: `big`, 200 s old and reporting 22 GiB, and `exec-00` to `exec-09`, 10 s old and
-/// reporting 5 GiB each; read at 73 GiB in use (the jobs' 72 GiB and 1 GiB beside them). `exec`
-/// was taught 24 runs of 320 s: four holding 22 GiB throughout and 20 holding 1.5 GiB, so its
-/// runs' 90th percentile is 22 GiB and their mean under 5 GiB; `tiny`, 24 runs holding
+/// A host `a` named for memory and held to [`HELD_TO`], reporting swap and zswap, that runs
+/// eleven jobs of `exec`: `big`, 200 s old and reporting 22 GiB, and `exec-00` to `exec-09`, 10 s
+/// old and reporting 5 GiB each; read at 73 GiB in use (the jobs' 72 GiB and 1 GiB beside them).
+/// `exec` was taught 24 runs of 320 s: four holding 22 GiB throughout and 20 holding 1.5 GiB, so
+/// its runs' 90th percentile is 22 GiB and their mean under 5 GiB; `tiny`, 24 runs holding
 /// 200 MiB. The charge of `a`'s jobs at each slot as a walk at [`NOW_MS`] that places nothing
 /// finds it, and the jobs a walk then places of one queued job of `tiny`.
-fn farm_class(facts: &[(&str, &str)]) -> (Vec<u64>, Vec<String>) {
+fn farm_class() -> (Vec<u64>, Vec<String>) {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     for n in 0..24 {
         let (id, mib) = (
@@ -334,7 +443,7 @@ fn farm_class(facts: &[(&str, &str)]) -> (Vec<u64>, Vec<String>) {
         let job = memory_run_at(&tables, (&id, "tiny"), (8, &[200; 40]));
         assert!(engine.sizes().observe(&job, run_booking()), "{id}");
     }
-    hello(&mut engine, "a", facts);
+    hello(&mut engine, "a", &swapped());
     let model = queued_of(&tables, "model", "exec");
     let flat = flat_of("compile", BIG);
     running(
@@ -363,21 +472,16 @@ fn farm_class(facts: &[(&str, &str)]) -> (Vec<u64>, Vec<String>) {
 
 /// Asserts that on a host that takes the mean charge, a job that reports what it holds is charged
 /// that report while its class's runs last, never its class's live floor or the 90th percentile
-/// of its class's runs with the margin: `exec`'s ten young jobs reporting 5 GiB and `big`
-/// reporting 22 GiB are charged 72 GiB together at slot 0 and at no slot more, though `big`, in
-/// its tail at 22 GiB, is the class's live floor for the young jobs' tails, and the class's 90th
-/// percentile is 22 GiB. So a queued job of `tiny` (200 MiB by its mean row) is placed, as the
-/// reading (73 GiB of 80) and the mean allow. On a host that reports neither fact, today's charge
-/// raises the young jobs to the class's curve and floor, charging more than 72 GiB from slot 0,
-/// and refuses it. Catches the class floor or the curve's 90th percentile setting a reported
-/// job's charge on a host that takes the mean charge.
+/// of its class's runs: `exec`'s ten young jobs reporting 5 GiB and `big` reporting 22 GiB are
+/// charged 72 GiB together at slot 0 and at no slot more, though `big`, in its tail at 22 GiB, is
+/// the class's live floor for the young jobs' tails, and the class's 90th percentile is 22 GiB.
+/// So a queued job of `tiny` (200 MiB by its mean row) is placed, as the reading (73 GiB of 80)
+/// and the mean allow. Catches the class floor or the curve's 90th percentile setting a reported
+/// job's charge.
 #[test]
 fn on_a_host_with_swap_a_reported_job_is_charged_its_report_not_the_class_floor_or_curve() {
-    let (jobs, placed) = farm_class(&swapped());
+    let (jobs, placed) = farm_class();
     assert_eq!(jobs[0], 72 * GIB);
     assert_eq!(jobs.iter().max(), Some(&(72 * GIB)), "{jobs:?}");
     assert_eq!(placed, ["t-1@a"]);
-    let (jobs, placed) = farm_class(&[]);
-    assert!(jobs[0] > 72 * GIB, "{jobs:?}");
-    assert!(placed.is_empty(), "{placed:?}");
 }

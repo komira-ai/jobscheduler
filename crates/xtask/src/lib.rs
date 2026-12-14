@@ -133,12 +133,10 @@
 //!   and its version line, the stage (which renders the two plists) and the plists' lint,
 //!   `pkgbuild` and `productbuild`, the read-back, and the sums of the package and of the program.
 //! - `site-demo [--out <path>] [--bin-dir <dir>] [--port <n>] [--job-port <n>] [--ready-timeout <s>]` ([`site_demo`]):
-//!   records the demonstration on the landing page of jobscheduler.dev, `site/test/demo.transcript`:
-//!   builds the server and the client, starts the server with the job service on and a pool no agent
-//!   joins, submits a GPU job (refused, since no host could serve it) and lists the jobs.
-//! - `site-changed --event <name> --base <ref> [--group-base <commit>] --paths <file> --github-output <file>`
-//!   ([`site_changed`]): whether the site steps of the `lint` job run, from the event and the
-//!   files a pull request or a merge group changes against the entries of `site/ci-paths`.
+//!   records the demonstration the home page of the documentation shows (`docs/index.md`), into
+//!   `target/demo.transcript` by default: builds the server and the client, starts the server with the
+//!   job service on and a pool no agent joins, submits a GPU job (refused, since no host could serve
+//!   it) and lists the jobs.
 //! - `queue-run --repo <owner/name> --workflow <file> --job <name>... --key-input <path>...
 //!   --before <commit> --attempt <n> --github-output <file>` ([`queue_run`]): whether a push to
 //!   main takes the result of the merge queue's run that passed the same tree, instead of running
@@ -207,7 +205,6 @@ pub mod postgres_for_tests;
 pub mod queue_run;
 pub mod release;
 pub mod report;
-pub mod site_changed;
 pub mod site_demo;
 pub mod spawn_sites;
 pub mod test_build;
@@ -273,9 +270,6 @@ pub enum Error {
     /// The site demonstration could not be recorded.
     #[error("site-demo: {0}")]
     SiteDemo(#[from] site_demo::Error),
-    /// The site decision could not be written.
-    #[error(transparent)]
-    SiteChanged(#[from] site_changed::Error),
     /// The answer of `queue-run` could not be written.
     #[error(transparent)]
     QueueRun(#[from] queue_run::Error),
@@ -466,13 +460,13 @@ enum Verb {
     /// Run one coverage shard: the command once for the long tests the plan gives the shard,
     /// and once for each light slice it gives it, each with its own filterset appended.
     CoverageShard(coverage_shard::Args),
-    /// Record the demonstration on the landing page of jobscheduler.dev (a build of the server and
+    /// Record the demonstration the home page of the documentation shows (a build of the server and
     /// the client, a server on 127.0.0.1 with the job service on, a job submitted and the jobs listed).
     SiteDemo {
         /// The repository root, where cargo builds.
         #[arg(long, default_value = ".")]
         root: PathBuf,
-        /// Where to write the transcript (default: `site/test/demo.transcript` under `--root`).
+        /// Where to write the transcript (default: `target/demo.transcript` under `--root`).
         #[arg(long)]
         out: Option<PathBuf>,
         /// Use the `js-lease-server` and `js` in this directory instead of building them.
@@ -492,9 +486,6 @@ enum Verb {
         #[arg(long)]
         scratch: Option<PathBuf>,
     },
-    /// Whether the site steps of the `lint` job run: always off a pull request, and on one when a
-    /// changed file matches `site/ci-paths` (writes `run=true` or `run=false`).
-    SiteChanged(site_changed::Args),
     /// Whether a push to main takes the result of the merge queue's run of the same tree
     /// (writes `reused=true` and the run's id, or `reused=false`, with the reason).
     QueueRun(queue_run::Args),
@@ -737,7 +728,6 @@ fn run(cli: Cli) -> Result<String, Error> {
                 ready_timeout: std::time::Duration::from_secs(ready_timeout),
             })?)
         }
-        Verb::SiteChanged(args) => Ok(site_changed::run(&args)?),
         Verb::QueueRun(args) => Ok(queue_run::run(&args)?),
         Verb::PostgresForTests(args) => Ok(postgres_for_tests::run(&args)?),
         Verb::MacTestArtifact(args) => Ok(mac_test_artifact::run(&args)?),

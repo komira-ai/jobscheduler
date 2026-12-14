@@ -168,6 +168,10 @@ fn hello(host: &str, client: &Client, board: &Board) -> Option<Session> {
         "host_id": host,
         "pool": POOL,
         "agent_version": "0.1.0",
+        // Swap behind the jobs, as the farm's Linux nodes report it: a host judged by its jobs'
+        // memory charges that reported none would be refused every job (`memory-no-swap`).
+        "swap_bytes": HOST_MEMORY_BYTES,
+        "zswap": true,
         "shape": { "cpu_millis": HOST_CPU_MILLIS, "memory_bytes": HOST_MEMORY_BYTES, "gpus": 0 },
         "capabilities": {
             "per-job": "true",

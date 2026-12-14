@@ -11,8 +11,9 @@ use js_agent::{
 use rustix::process::{Pid, test_kill_process};
 
 use crate::support::{
-    AMD_MAC, CPU_CMD, IOREG_CMD, MACHINE_ID, MEMINFO, MEMSIZE_CMD, NVIDIA_CMD, NVIDIA_MIXED,
-    PLATFORM_UUID, PROFILER_CMD, Scratch, linux_host, mac_host, platform, run_scripted,
+    AMD_MAC, COMPRESSOR_CMD, CPU_CMD, IOREG_CMD, MACHINE_ID, MEMINFO, MEMSIZE_CMD, NVIDIA_CMD,
+    NVIDIA_MIXED, PLATFORM_UUID, PROFILER_CMD, Scratch, linux_host, mac_host, platform,
+    run_scripted,
 };
 
 /// Asserts that the recorded `nvidia-smi` output of a two-A100 host gives two GPUs, a
@@ -119,6 +120,68 @@ fn zswap_is_the_enabled_parameter_and_the_hello_carries_it() {
     mac.files = mac.files.with(path, "Y\n");
     let found = detect(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
     assert_eq!(found.zswap, None);
+}
+
+/// Asserts whether a Mac's compressor and swap are active: the two readings `sysctl -n` prints
+/// (`1\n1\n`) are on, either reading 0 is off, and an empty reply, one line, three lines, a
+/// number other than 0 and 1, and a failed run (an unknown oid) leave it absent, never with a
+/// warning; that the hello carries it as `compressor` (false included), with no key when there is
+/// none; and that a Linux
+/// host never runs the probe and reports none. It catches one reading taken for both, an unknown
+/// oid read as off (which would say the compressor is off when the Mac did not tell), a Linux
+/// host running a Mac's command, and a figure lost between the facts and the hello.
+#[test]
+fn the_mac_compressor_is_the_compressor_and_swap_config_and_the_hello_carries_it() {
+    let replies: [(Result<&str, &str>, Option<bool>); 9] = [
+        (Ok("1\n1\n"), Some(true)),
+        (Ok("1\n0\n"), Some(false)),
+        (Ok("0\n1\n"), Some(false)),
+        (Ok("0\n0\n"), Some(false)),
+        (Ok(""), None),
+        (Ok("1\n"), None),
+        (Ok("2\n1\n"), None),
+        (Ok("1\n1\n1\n"), None),
+        (Err("sysctl: unknown oid"), None),
+    ];
+    for (reply, expected) in replies {
+        let mut mac = mac_host();
+        mac.commands = mac.commands.with(COMPRESSOR_CMD, reply);
+        let found = detect(&mac.platform, &mac.commands, &mac.files, mac.metal).unwrap();
+        assert_eq!(found.compressor, expected, "{reply:?}");
+        assert!(found.warnings.is_empty(), "{:?}", found.warnings);
+        let welcomes = vec![crate::support::welcome(1)];
+        let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &mac, welcomes, 1);
+        assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+        let hello = sent.borrow()[0].1.clone();
+        match expected {
+            Some(wire) => assert_eq!(hello["compressor"], serde_json::json!(wire), "{reply:?}"),
+            None => assert!(hello.get("compressor").is_none(), "{reply:?}"),
+        }
+    }
+
+    let linux = linux_host();
+    let found = detect(&linux.platform, &linux.commands, &linux.files, linux.metal).unwrap();
+    assert_eq!(found.compressor, None);
+    assert!(
+        !linux
+            .commands
+            .ran
+            .borrow()
+            .iter()
+            .any(|line| line.contains("vm.compressor"))
+    );
+    let welcomes = vec![crate::support::welcome(1)];
+    let (ran, sent, _) = run_scripted(&["--host-id", "fine"], &linux, welcomes, 1);
+    assert_eq!(ran.status(), crate::support::code(0), "{}", ran.err);
+    assert!(sent.borrow()[0].1.get("compressor").is_none());
+    assert!(
+        !linux
+            .commands
+            .ran
+            .borrow()
+            .iter()
+            .any(|line| line.contains("vm.compressor"))
+    );
 }
 
 /// Asserts that the agent reports the alias table's family (`nvidia-a100`), the class it

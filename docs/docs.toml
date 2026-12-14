@@ -2,8 +2,8 @@
 # of the root BUCK; buildrules' tools/docs/README.md has every key). Its paths are relative to the repository. docs/ has no BUCK file
 # of its own, so README.md and the pages under docs/ are files of one package, the root, which calls docs_site.
 #
-# The sections follow the pages of the site under site/ (Start, Concepts, Install, kbf), then the guides, the runbooks, and the design
-# and the notes, which an agent reads only when it needs them (`optional`). README.md is a page of the build, not of the site: its
+# The sections are the site's own pages first (Start, Concepts, Install, kbf), then the guides, the runbooks, and the design and the
+# notes, which an agent reads only when it needs them (`optional`). README.md is a page of the build, not of the site: its
 # blocks run and its links are checked, but it is the repository's front page on GitHub, and its address on the site would be the
 # home's (`/`). docs/agents/ holds the shared core of AGENTS.md, byte for byte, which starts with an H2; it is not a page of the site.
 #

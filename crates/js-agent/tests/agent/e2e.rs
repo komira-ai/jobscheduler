@@ -56,7 +56,7 @@ fn agent_registers_and_the_host_is_listed() {
     );
     assert_eq!(
         host["capabilities"],
-        json!({ "arch": "arm64", "os": "macos" })
+        json!({ "arch": "arm64", "compressor": "true", "os": "macos" })
     );
     assert_eq!(host["labels"], json!({ "rack": "r1" }));
 
@@ -85,7 +85,7 @@ fn an_apple_gpu_host_is_admitted_and_listed() {
     assert_eq!(host["state"], "live");
     assert_eq!(
         host["capabilities"],
-        json!({ "arch": "arm64", "os": "macos" })
+        json!({ "arch": "arm64", "compressor": "true", "os": "macos" })
     );
     agent.stop();
 }

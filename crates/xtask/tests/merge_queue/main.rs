@@ -22,7 +22,7 @@
 //! - a read of the pull request's event (`github.event.pull_request`, `github.head_ref`) in a
 //!   job, a base branch (`github.base_ref`) read in a step that does not also read the merge
 //!   group's `base_sha`, and any read of the group's `head_sha`;
-//! - the site step and the coverage comparison without the merge group's base;
+//! - the coverage comparison without the merge group's base;
 //! - a job with no `timeout-minutes`, a chain of jobs through `needs` that may run as long as
 //!   the queue's check timeout in `docs/ci.md`, and a ruleset there that requires anything but
 //!   `all-passed`.
