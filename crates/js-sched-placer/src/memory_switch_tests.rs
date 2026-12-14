@@ -133,6 +133,17 @@ fn a_host_reporting_swap_and_zswap_takes_the_mean_charge_and_one_reporting_neith
     assert_eq!(b, Some(charged(plus(compile_today(), 3 * GIB))));
 }
 
+/// Asserts what a judged host whose agent reports no swap is charged: `b`, named for memory and
+/// capped, whose hello states neither swap nor zswap, is charged today's charge, the `compile`
+/// job its rows with the margin (`x1.2 + 128 MiB`) and the job that named 3 GiB 3 GiB at every
+/// slot, the whole charge compared. The charge with margins this pins is the one to be deleted, so
+/// that such a host is refused for memory instead.
+#[test]
+fn a_judged_host_that_reports_no_swap_is_charged_by_today_s_terms() {
+    let (_, b) = charges(Curves::On, &swapped());
+    assert_eq!(b, Some(charged(plus(compile_today(), 3 * GIB))));
+}
+
 /// Asserts a host takes the mean charge only when it reports both facts, with swap of more than
 /// 0 bytes and zswap on, and only where the walk judges its memory: swap alone, zswap alone, no
 /// swap with zswap on, swap with zswap reported as anything but on, a swap size that is no
