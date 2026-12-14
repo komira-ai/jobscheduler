@@ -43,7 +43,7 @@
 # farm), and the farm lane's run of the new pin.
 [external_cell_buildrules]
   git_origin = https://github.com/komira-ai/buildrules
-  commit_hash = 3803804bbdef56a72dbe8c21c9c17a831446e06f
+  commit_hash = e4921f02fb38a4bdd8b00b6bcc0c9329afb2575d
 
 # komira main at the commit below, the one tierstore pins, which has `json` (src/js_types depends on
 # komira//src/json:json) and loads under the buck2 release farm.yml installs. komira's own .buckconfig
