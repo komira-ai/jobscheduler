@@ -55,8 +55,13 @@ The terms:
     expected value of "at least what it holds now".
 - **`L`** is the flat memory of the host's other leases (VMs and action leases), as today.
 - **`R`** is today's residual: what the host's reading shows beyond `L` and beyond what the jobs it
-  saw hold. That is the memory of the storage daemons, the agent and the kernel. It is carried flat
-  to every slot.
+  saw hold. That is the memory of the storage daemons, the agent and the kernel, and what the jobs
+  hold beyond their charge. It is carried flat to every slot.
+  - The reading is the host's non-file memory and its swap in use together
+    (`host_swap_used_bytes` of the heartbeat; 0 from an agent that does not send it). Pages in swap
+    have left the non-file memory and are still held. So a host whose jobs' slice sits at its cap,
+    with the rest in swap, is charged both, and a reading that falls because pages went to swap
+    leaves `R` where it was.
 - **`M`** is `memory_schedulable_percent` of the memory the agent reports.
   - The agent reports the jobs' slice cap, `MemoryMax=85%` of the host's memory
     (`packaging/js-agent/deb/jobscheduler-slice.conf:32`).
@@ -82,7 +87,8 @@ Jobs charged without a curve:
    the agent or any guard of ours.
 3. When RAM and swap are both full, the kernel ends a job inside the slice. `memory.oom.group` makes
    that the whole job. The size of swap is the bound.
-4. The next walk sees the larger reading and the jobs' larger reports, and places less.
+4. The next walk sees the larger reading (the non-file memory and the swap in use) and the jobs'
+   larger reports, and places less. It places again only as the host's memory and swap in use fall.
 
 A Mac follows the same rule, through macOS's compressor and swap files (section 3.6). A judged host whose agent reports
 no swap behind its jobs is not charged: every queued job is refused there as `memory-no-swap`, with the swap facts its
@@ -217,6 +223,10 @@ large runs hold, because under a mean each large run counts only at its weight.
   would then go to disk, as the compiler's files did on 2026-12-05 (INFERRED).
 - **zswap does not use the 15%.** It charges compressed pages to the slice's own memory (kernel
   cgroup v2 documentation).
+- **zswap in the reading.** A page in zswap holds a swap slot, so it counts in the swap in use at
+  its whole size, and its compressed copy counts in the non-file memory. The reading counts that
+  compressed copy twice (INFERRED from the kernel's accounting, not measured). It errs towards
+  refusing, by at most the size of zswap's pool.
 - **So the cap is a kernel limit that protects the storage cache.**
   - It is not a margin on what the jobs are charged. The charge books up to it.
   - It is the one host-level backstop that rule B14 allows.
