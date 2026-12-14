@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use js_guest::mounts::drive_id;
+use js_guest::mounts::{DRIVES, drive_id};
 use js_vm_lease::{VmMount, VmMountMode, VmName, VmSize};
 use serde_json::{Value, json};
 
@@ -174,10 +174,11 @@ pub fn write_seed(path: &Path, token: &[u8]) -> io::Result<()> {
     file.write_all(&seed_block(token))
 }
 
-/// `vm.json`: what Firecracker starts from. Five drives in a fixed order (the guest finds
-/// them by their ids), then one read-only drive `inputs-<index>` for each `READ_ONLY` mount
-/// of `mounts`, in their order; the machine, the vsock device, and neither a network
-/// interface nor a balloon.
+/// `vm.json`: what Firecracker starts from. The five drives of [`DRIVES`], in its order, then
+/// one read-only drive `inputs-<index>` for each `READ_ONLY` mount of `mounts`, in their
+/// order; the machine, the vsock device, and neither a network interface nor a balloon. The
+/// guest finds each drive by its place in this list, never by its id, which Firecracker does
+/// not show the guest ([`js_guest::mounts`], "How the guest finds a disk").
 #[must_use]
 pub fn vm_config(size: VmSize, mounts: &[VmMount]) -> Value {
     let drive = |id: &str, file: &str, root: bool, read_only: bool| {
@@ -188,12 +189,13 @@ pub fn vm_config(size: VmSize, mounts: &[VmMount]) -> Value {
             "is_read_only": read_only,
         })
     };
+    let [rootfs, overlay, seed, inputs, outputs] = DRIVES;
     let mut drives = vec![
-        drive("rootfs", ROOTFS, true, true),
-        drive("overlay", OVERLAY, false, false),
-        drive("seed", SEED, false, true),
-        drive("inputs", INPUTS_IMAGE, false, true),
-        drive("outputs", OUTPUTS, false, false),
+        drive(rootfs, ROOTFS, true, true),
+        drive(overlay, OVERLAY, false, false),
+        drive(seed, SEED, false, true),
+        drive(inputs, INPUTS_IMAGE, false, true),
+        drive(outputs, OUTPUTS, false, false),
     ];
     for mount in mounts {
         if matches!(mount.mode, VmMountMode::ReadOnly { .. }) {

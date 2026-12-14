@@ -3,15 +3,25 @@
 //! guest agent reads at start and makes its mounts from when it gets `Run`.
 //!
 //! Each `READ_ONLY` mount of the job is a read-only disk of its own, whose drive id is
-//! `inputs-<index>` ([`drive_id`]); the guest finds it by that id, which the VMM gives as the
-//! disk's serial (`/dev/disk/by-id/virtio-<id>`). The job's one `READ_WRITE` mount is the
-//! directory `m/<index>` of the outputs disk ([`outputs_dir`]), bound at its target.
+//! `inputs-<index>` ([`drive_id`]). The job's one `READ_WRITE` mount is the directory
+//! `m/<index>` of the outputs disk ([`outputs_dir`]), bound at its target.
+//!
+//! # How the guest finds a disk
+//!
+//! By its place among the drives, never by its id. Firecracker does not give a drive's id to
+//! the guest: the serial of each of its virtio block devices is made of the device and inode
+//! numbers of the file behind it on the host, so `/dev/disk/by-id/virtio-<serial>` names no
+//! drive id. It attaches the drives in the order `vm.json` lists them, the root first, and with
+//! `pci=off` the guest kernel names the devices in that order: `/dev/vda`, `/dev/vdb`, and on
+//! ([`device`]). The host lists the [`DRIVES`] first, in their order, then one drive for each
+//! `READ_ONLY` mount, in the order of the table it writes from the same mounts
+//! ([`MountTable::position`]).
 //!
 //! A table is checked when it is read ([`MountTable::check`]): the guest never mounts at a
 //! target that is not a plain absolute path, at or below its own mount points (`/inputs`,
 //! `/outputs`), twice at one target, or for more mounts than the VM has disks.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +33,29 @@ pub const MAX_READ_ONLY: usize = 8;
 
 /// The guest's own mount points, at and below which no job mount may be.
 pub const RESERVED_TARGETS: [&str; 2] = ["/inputs", "/outputs"];
+
+/// The drives every Linux VM has, by drive id, in the order the host lists them in
+/// `vm.json`: the read-only root, its writable layer, the seed disk holding the token, the
+/// inputs disk and the outputs disk. The job's `READ_ONLY` mounts follow them.
+pub const DRIVES: [&str; 5] = ["rootfs", "overlay", "seed", "inputs", "outputs"];
+
+/// The guest's device of the drive at `position` (from 0) of `vm.json`, named as the kernel
+/// names virtio block devices: `/dev/vda` to `/dev/vdz`, then `/dev/vdaa`, `/dev/vdab`, and on.
+#[must_use]
+pub fn device(position: usize) -> PathBuf {
+    const LETTERS: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
+    let mut name = Vec::new();
+    let mut n = position;
+    loop {
+        name.push(LETTERS[n % 26]);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    name.reverse();
+    PathBuf::from(format!("/dev/vd{}", String::from_utf8_lossy(&name)))
+}
 
 /// The drive id of the disk of the `READ_ONLY` mount with index `index`.
 #[must_use]
@@ -41,7 +74,7 @@ pub fn outputs_dir(index: u32) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GuestMountMode {
-    /// The disk [`drive_id`], mounted read-only.
+    /// The disk [`drive_id`], at [`MountTable::position`], mounted read-only.
     ReadOnly,
     /// The directory [`outputs_dir`] of the outputs disk, bound read-write.
     ReadWrite,
@@ -218,6 +251,17 @@ impl MountTable {
         let mut mounts: Vec<&GuestMount> = self.mounts.iter().collect();
         mounts.sort_by(|a, b| Path::new(&a.target).cmp(Path::new(&b.target)));
         mounts
+    }
+
+    /// The place in `vm.json` of the disk of the `READ_ONLY` mount `index`: after the
+    /// [`DRIVES`] and after the disks of the `READ_ONLY` mounts the table lists before it.
+    #[must_use]
+    pub fn position(&self, index: u32) -> usize {
+        let before = self.mounts.iter().take_while(|m| m.index != index);
+        DRIVES.len()
+            + before
+                .filter(|m| m.mode == GuestMountMode::ReadOnly)
+                .count()
     }
 
     /// The `READ_WRITE` mount, if the run has one.

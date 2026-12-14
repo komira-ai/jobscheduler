@@ -18,8 +18,8 @@ use crate::guest_system::{CommandSystem, Tools};
 use crate::test_dir::TestDir;
 
 pub(super) const TOKEN: [u8; TOKEN_LEN] = [0x5a; TOKEN_LEN];
-pub(super) const INPUTS_DISK: &str = "/dev/disk/by-id/virtio-inputs";
-pub(super) const OUTPUTS_DISK: &str = "/dev/disk/by-id/virtio-outputs";
+pub(super) const INPUTS_DISK: &str = "/dev/vdd";
+pub(super) const OUTPUTS_DISK: &str = "/dev/vde";
 
 pub(super) type Log = Rc<RefCell<Vec<String>>>;
 
@@ -151,7 +151,7 @@ impl Boot {
         std::fs::create_dir_all(&outputs).expect("outputs");
         let args = ServeArgs {
             transport,
-            token_file: PathBuf::from("/dev/disk/by-id/virtio-seed"),
+            token_file: PathBuf::from("/dev/vdc"),
             inputs,
             outputs,
             inputs_disk: Some(INPUTS_DISK.into()),

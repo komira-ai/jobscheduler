@@ -19,9 +19,6 @@ use super::tests::{
 use super::*;
 use crate::guest_system::CommandSystem;
 
-/// The directory the guest finds its disks in, by drive id.
-const DISKS: &str = "/dev/disk/by-id";
-
 /// The error a boot ends with when the host never comes back after its connection ended.
 const NO_HOST: &str = "dialing the host on vsock port 5002: the host is not there";
 
@@ -78,11 +75,6 @@ fn after_disks(log: &Log) -> Vec<String> {
         .collect()
 }
 
-/// The disk of the read-only mount `index`.
-fn disk(index: u32) -> String {
-    format!("{DISKS}/virtio-inputs-{index}")
-}
-
 fn refused_bad_request(detail: &str) -> GuestMsg {
     GuestMsg::Refused {
         reason: Refusal::BadRequest,
@@ -101,11 +93,14 @@ fn pwd_command(cwd: &str) -> RunRequest {
 }
 
 /// Proves the run's mounts are made in order of target, parents first, however the table
-/// lists them: a read-only mount is a disk found by its drive id, `noexec` only when the
+/// lists them: a read-only mount is the disk at its place among the table's read-only
+/// mounts after the five fixed drives (the first listed is `/dev/vdf`), `noexec` only when the
 /// table says so, and the read-write mount is a new directory of the outputs disk bound at
 /// its target; then the working directory; and that all of it exists when the command starts
 /// (the command tests for its directories) and is undone in the reverse order before the
-/// outputs are unmounted and the guest reboots. Catches a child mounted before its parent
+/// outputs are unmounted and the guest reboots. Catches a disk looked for under
+/// `/dev/disk/by-id`, where the VMM puts no drive id, a disk found by index rather than
+/// place, a child mounted before its parent
 /// (hidden by it), the put mount bound from the wrong directory, a mount made after the
 /// command started, and the outputs disk left busy by a bind at the reboot.
 #[test]
@@ -140,9 +135,9 @@ fn mounts_are_made_parents_first_before_the_command_and_undone_in_reverse() {
         after_disks(&log),
         [
             format!("mkdir {w}"),
-            format!("mount-tree {} {w} noexec", disk(0)),
+            format!("mount-tree /dev/vdg {w} noexec"),
             format!("mkdir {d}"),
-            format!("mount-tree {} {d}", disk(1)),
+            format!("mount-tree /dev/vdf {d}"),
             format!("mkdir {p}"),
             format!("mkdir {o}/m/2"),
             format!("bind {o}/m/2 {p}"),
@@ -397,7 +392,7 @@ fn a_mount_that_cannot_be_unmounted_does_not_keep_the_guest_from_rebooting() {
 }
 
 /// Proves the command lines of a boot with mounts are the guest's own tools, and what they
-/// do: a read-only mount of the disk by drive id with `ro,nosuid,nodev` (and `noexec` when
+/// do: a read-only mount of the disk at its place (`/dev/vdf`) with `ro,nosuid,nodev` (and `noexec` when
 /// the table says so), a plain bind of the outputs directory, unmounts in reverse before the
 /// outputs, the directories really made, and no token on any line. Catches a mount of
 /// the wrong device or without `nosuid` and `nodev`, a bind that is read-only, and a token
@@ -430,8 +425,7 @@ fn the_command_lines_of_a_boot_with_mounts_are_the_guests_tools() {
             format!("mount -t ext4 {OUTPUTS_DISK} {o}"),
             format!("mount --bind {o}/m/1 {}", put.display()),
             format!(
-                "mount -t ext4 -o ro,nosuid,nodev,noexec {} {}",
-                disk(0),
+                "mount -t ext4 -o ro,nosuid,nodev,noexec /dev/vdf {}",
                 ro.display()
             ),
             "sync".to_owned(),
