@@ -92,6 +92,10 @@ pub struct NodeLoad {
     /// actions cgroup's `memory.stat`), in bytes; 0 with the whole host's non-file memory,
     /// which counts none. Hot page cache; admission caps this part.
     pub memory_active_file_bytes: u64,
+    /// The whole host's swap in use, in bytes (`SwapTotal - SwapFree` of `/proc/meminfo`): the
+    /// memory that left `memory_working_set_bytes` for swap and is still held. 0 when not
+    /// measured (an agent that does not send it, a Mac's agent) and on a host with none in use.
+    pub host_swap_used_bytes: u64,
     /// The leases that ran for the whole window since the previous reading, by the
     /// agent's own start.
     pub covered: Vec<LeaseId>,

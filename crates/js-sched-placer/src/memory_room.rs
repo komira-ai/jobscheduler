@@ -504,6 +504,10 @@ mod pass_tests;
 mod slots_tests;
 
 #[cfg(test)]
+#[path = "memory_swap_tests.rs"]
+mod swap_tests;
+
+#[cfg(test)]
 #[path = "memory_terms_walk_tests.rs"]
 mod terms_tests;
 

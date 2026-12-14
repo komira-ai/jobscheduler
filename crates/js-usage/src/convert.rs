@@ -45,6 +45,7 @@ impl From<LoadIn> for NodeLoad {
             cpu_usage_usec: l.cpu_usage_usec,
             memory_working_set_bytes: l.working_set_bytes,
             memory_active_file_bytes: 0,
+            host_swap_used_bytes: 0,
             covered: l.covered.into_iter().map(sched_lease).collect(),
             actions_cpu_limited: l.actions_cpu_limited,
             cpu_throttled_usec: 0,
