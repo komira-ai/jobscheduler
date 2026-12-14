@@ -103,10 +103,11 @@ make writes too, add `--allow-writes` to the arguments; each write tool is then 
 
 ## What a call runs
 
-A call whose arguments fit the input schema runs `js <the --call-args> call jobscheduler.v1.JobService/<Method> --request -
---json` (`js --server=... --token-file=... call jobscheduler.v1.JobService/GetJob --request - --json` for
-`job_service_get_job`), with the arguments on its standard input and an environment of `HOME` alone: no PATH, no token and no
-other variable of the server's reaches it. `js` reads the token file, makes the call and prints the answer, which the agent gets
+A call whose arguments fit the input schema runs `js` with the `--call-arg` values first and then
+`call jobscheduler.v1.JobService/<Method> --request - --json`; for `job_service_get_job` that is
+`js --server=... --token-file=... call jobscheduler.v1.JobService/GetJob --request - --json`,
+with the arguments on its standard input and an environment of `HOME` alone: no PATH, no token and no other variable of the
+server's reaches it. `js` reads the token file, makes the call and prints the answer, which the agent gets
 whole. A call that fails gets one fixed sentence with `js`'s exit status, never `js`'s own output: 1, the job service could not be
 reached; 2, the request was wrong; 3, the job service refused it; 4, the job service found it invalid; 9, the request was sent
 and no answer was read. `js-mcp serve` also takes `--timeout-secs` (30 seconds by default), `--max-output-bytes` and

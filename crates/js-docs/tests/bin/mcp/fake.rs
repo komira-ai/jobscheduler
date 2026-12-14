@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use js_proto::v1::job_service_server::{JobService, JobServiceServer};
 use js_proto::v1::{self, Job, JobState};
-use prost::Message as _;
 use serde_json::{Value, json};
 use tonic::transport::Server;
 use tonic::transport::server::TcpIncoming;
