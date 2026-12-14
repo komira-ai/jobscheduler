@@ -227,7 +227,7 @@ fn compiles_whose_peaks_come_late_leave_room_now_for_a_job_that_ends_before_them
 #[test]
 fn two_compiles_whose_peaks_would_meet_are_never_placed_together_past_memory() {
     let room = 30 * GIB;
-    assert!(2 * PEAK + USED > room && PEAK + USED <= room);
+    assert!((PEAK + USED..2 * PEAK + USED).contains(&room));
 
     let (mut engine, tables, open) = host_a(room, USED);
     let walked = walk(
