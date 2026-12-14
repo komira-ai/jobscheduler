@@ -18,10 +18,12 @@
 //! `inactive_file`, clamped at 0 when the inactive file is larger, with the group's active
 //! file pages ([`WireLoad::node_memory_bytes`]).
 //!
-//! The agent's count of OOM events at the actions cgroup's own limit
-//! (`actions_oom_events`) is not part of the conversion either: it is kept beside the
-//! converted load for the hosts listing, as the lists are, and so is the whole host's swap in
-//! use (`host_swap_used_bytes`) and the agent process's own resident memory
+//! The whole host's swap in use, `host_swap_used_bytes`, becomes `host_swap_used_bytes`, and 0
+//! when the agent does not send it: pages in swap have left the non-file memory, so placement
+//! adds the two to read what the host holds. It is also kept beside the converted load for the
+//! hosts listing. The agent's count of OOM events at the actions cgroup's own limit
+//! (`actions_oom_events`) is not part of the conversion: it is kept beside the converted load
+//! for the hosts listing, as the lists are, and so is the agent process's own resident memory
 //! (`agent_rss_bytes`).
 //!
 //! The wire's two per-second lists (`second_cpu_millis`, `second_cpu_pressure_some_permille`)
@@ -55,9 +57,9 @@ fn lease(text: &str) -> Result<LeaseId, BadLease> {
 }
 
 /// The wire's load as the scheduler's, field for field. The lease server's usage path
-/// converts the same load with `NodeLoad::from(LoadIn)`, which sets the active file pages to
-/// 0 on purpose; this one keeps them. A test in the lease server pins that this is the only
-/// difference.
+/// converts the same load with `NodeLoad::from(LoadIn)`, which sets the active file pages, the
+/// host's CPU pressure and the host's swap in use to 0 on purpose; this one keeps them. A test in
+/// the lease server pins that these are the only differences.
 ///
 /// # Errors
 ///
@@ -69,7 +71,7 @@ pub fn node_load(wire: &WireLoad) -> Result<NodeLoad, BadLease> {
         cpu_usage_usec: wire.node_cpu_usec(),
         memory_working_set_bytes: wire.node_memory_bytes().0,
         memory_active_file_bytes: wire.node_memory_bytes().1,
-        host_swap_used_bytes: 0,
+        host_swap_used_bytes: wire.host_swap_used_bytes.unwrap_or(0),
         covered: wire
             .covered
             .iter()

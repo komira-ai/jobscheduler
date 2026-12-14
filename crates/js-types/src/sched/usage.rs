@@ -93,8 +93,10 @@ pub struct NodeLoad {
     /// which counts none. Hot page cache; admission caps this part.
     pub memory_active_file_bytes: u64,
     /// The whole host's swap in use, in bytes (`SwapTotal - SwapFree` of `/proc/meminfo`): the
-    /// memory that left `memory_working_set_bytes` for swap and is still held. 0 when not
-    /// measured (an agent that does not send it, a Mac's agent) and on a host with none in use.
+    /// memory that left `memory_working_set_bytes` for swap and is still held. A page in zswap
+    /// counts here at its whole size while its compressed copy counts in the non-file memory. 0
+    /// when not measured (an agent that does not send it, a Mac's agent) and on a host with none
+    /// in use.
     pub host_swap_used_bytes: u64,
     /// The leases that ran for the whole window since the previous reading, by the
     /// agent's own start.

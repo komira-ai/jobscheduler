@@ -7,9 +7,9 @@ once on another host, whatever its policy and however often), the pools' default
 (komira-ai/jobscheduler#1317), step 1d, the retry with more memory of a job killed at its own
 memory limit, step 2, the memory shadow (komira-ai/jobscheduler#1254), and step 3, the remaining
 maximum with its checks and its own shadow counts (komira-ai/jobscheduler#1319; its charge is replaced, see the
-notes below). The placer does
-not read the swap in use the agents report (step 1c, komira-ai/jobscheduler#1315) yet, so `R`
-reads the non-file memory alone.
+notes below). The placer reads
+the swap in use the agents report (step 1c, komira-ai/jobscheduler#1315) beside the non-file
+memory, so `R` reads both: what the jobs pushed out to swap is still held.
 
 **Read the notes below as history.** The charge they describe was changed a fourth time, and section 2 says what is
 charged now.
@@ -356,7 +356,7 @@ charge=13772MiB held=0MiB])
 
 - `slot` and `ahead`: the first slot over, and how far ahead it starts.
 - `jobs`, `leases`, `residual`: `sum_j b_j(k)`, `L` and `R`; they sum to `counted`.
-- `reading`: the host's fresh reading. `reported`: how many of the host's jobs have a fresh report of what they hold,
+- `reading`: the host's fresh reading, its non-file memory and its swap in use together. `reported`: how many of the host's jobs have a fresh report of what they hold,
   of how many. `held`: what those jobs hold. `above_held`: what those jobs are charged at the slot beyond it.
 - `top`: the five jobs charged the most at the slot, each with its class (`-`: it named its memory), its age (`-`:
   not started, or placed by this walk), its charge there, what it reports holding (`-`: no fresh report) and what set
@@ -434,7 +434,8 @@ fresh, judged or not.
   counts against it (`js_memory_curve_placements_total` and its kin) and the count of placements the charge admitted
   and the projection refused are removed with that projection. There is one charge to count.
 - **The records.** Beside them, each host's charge and each running job's row are compared with what was later held
-  (`js_host_memory_held_*`, `js_job_memory_held_*`, step A of memory-host-charge.md). The label `charge="today"` is the
+  (`js_host_memory_held_*`, `js_job_memory_held_*`, step A of memory-host-charge.md); a host's reading there is its
+  non-file memory and its swap in use together. The label `charge="today"` is the
   charge the walk judged and `charge="mean"` the mean charge computed for every host, judged or not.
 - **The counts are taken while the farm packs by flat bookings** on every host not judged. Packing by the mean
   charge is denser by design. A miss that is harmless at flat density can cost swap at 95%.
@@ -482,8 +483,10 @@ From the first defence to the last.
    - **There is no class floor.** `R` and `L` are held at every slot: what the host holds beyond its jobs now
      is assumed to stay. A job's report is carried ahead by the share of its class's runs still running, and swap
      carries what a burst grows past it.
-   - Swap is not added to the reading the placer reads: it holds no swap in use, so `R` reads the non-file memory alone.
-     Swapped pages have left that figure, which is one more reason swap is never room.
+   - Swap in use is added to the reading the placer reads, so `R` reads the non-file memory and the swap in use
+     together. Swapped pages have left the non-file figure and are still held: read alone, that figure fell when the
+     jobs' slice sat at its cap and pushed the rest into swap, and the walk filled the host again while its swap was
+     full. Swap in use is held memory, and swap is never room.
    - A placed job that has not started yet is charged its age-0 row, so it counts before it uses anything.
    - A miss stops new jobs within one heartbeat.
    - Readings count while at most 15 s old, as for the shadow (`FRESH_MS`,

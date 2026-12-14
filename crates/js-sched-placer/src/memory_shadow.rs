@@ -60,7 +60,8 @@ pub(super) struct MemoryShadow {
     /// The hosts of the walk under way, or of the last walk, that the room holds to a memory
     /// capacity.
     hosts: BTreeSet<HostId>,
-    /// Each host's last reading: its time and the memory it showed in use.
+    /// Each host's last reading: its time and the memory it showed held, its non-file memory and
+    /// its swap in use together ([`Engine::memory_heard`]).
     readings: BTreeMap<HostId, (FarmTime, u64)>,
     /// Each queued job placed nowhere while its memory charge fitted a host the flat memory
     /// booking refused, with the walk time of the first such round.
@@ -129,7 +130,8 @@ impl Engine {
         self.begin_held_walk();
     }
 
-    /// The last reading of `host` the shadow took, with its time: the memory it showed in use.
+    /// The last reading of `host` the shadow took, with its time: the memory it showed held, its
+    /// non-file memory and its swap in use together.
     pub(super) fn memory_reading(&self, host: &HostId) -> Option<(FarmTime, u64)> {
         self.memory.readings.get(host).copied()
     }
@@ -306,16 +308,20 @@ impl Engine {
         self.end_held_walk(now);
     }
 
-    /// Takes `load`, a reading of `host` heard at `now`, into the memory shadow: it is kept for
-    /// the next walk's residual and taken by step A's predictions ([`super::memory_held`]).
-    /// Nothing under [`Curves::Off`], or without a reading.
+    /// Takes `load`, a reading of `host` heard at `now`, into the memory shadow: the memory it
+    /// shows held, its non-file memory and its swap in use together, is kept for the next walk's
+    /// residual and taken by step A's predictions ([`super::memory_held`]). What the jobs pushed
+    /// out to swap has left the non-file memory and is still held, so a reading that fell into
+    /// swap leaves the residual where it was. `/metrics` shows the non-file memory alone, as the
+    /// host's swap in use has its own line. Nothing under [`Curves::Off`], or without a reading.
     pub(super) fn memory_heard(&mut self, host: &HostId, load: Option<&NodeLoad>, now: FarmTime) {
         let Some(load) = load.filter(|_| self.shadows_memory()) else {
             return;
         };
         let used = load.memory_working_set_bytes;
-        self.memory.readings.insert(host.clone(), (now, used));
-        self.held_heard(host, used, now);
+        let held = used.saturating_add(load.host_swap_used_bytes);
+        self.memory.readings.insert(host.clone(), (now, held));
+        self.held_heard(host, held, now);
         let seen = self.memory.view.hosts.entry(host.clone()).or_default();
         seen.measured_bytes = Some(used);
     }

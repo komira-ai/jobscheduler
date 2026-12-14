@@ -6,8 +6,9 @@
 //! The rig is `memory_room_tests`'s: host `a` held to 20 GiB, one job of `compile` 30 s old on it,
 //! charged 1 GiB for its next 15 slots, and a queued job of `compile`, charged 10 GiB for its
 //! first 10 slots. On the farm, a host whose jobs' slice sat at its cap had pushed 46 to 64 GiB
-//! into swap; once some of its jobs ended, its reading of non-file memory fell, and the walk
-//! filled the host again by that reading alone.
+//! into swap (MEASURED: the host's swap in use, read from its own records); once some of its jobs
+//! ended, its reading of non-file memory fell, and the walk filled the host again by that reading
+//! alone.
 
 use js_jobs::Booked;
 use js_types::sched::usage::NodeLoad;

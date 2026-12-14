@@ -24,10 +24,14 @@
 //! - `R`, what the reading showed beyond `L` and what the jobs that had started by the time it
 //!   was taken hold in it, never below 0, carried to every slot.
 //!
-//! So `H(0)` is never below the reading. The reading the placer is given holds no swap in use
-//! (the agents report it, but the registry keeps it beside the load for the hosts listing), so `R`
-//! reads the non-file memory alone: no page cache, and no reclaimable slab from an agent that
-//! leaves it out (the kernel takes both back before it kills anything).
+//! So `H(0)` is never below the reading. The reading is the memory the host holds: its non-file
+//! memory (no page cache, and no reclaimable slab from an agent that leaves it out, as the kernel
+//! takes both back before it kills anything) and its swap in use
+//! ([`js_types::sched::usage::NodeLoad::host_swap_used_bytes`]) together. What the jobs pushed out
+//! to swap has left the non-file memory and is still held, so a host whose jobs' slice sits at its
+//! cap with the rest in swap is charged both, and a reading that falls because pages went to swap
+//! leaves `R` where it was. An agent that does not send its swap in use is read at its non-file
+//! memory alone.
 //!
 //! A queued job fits such a host when, at every slot, `H(k) + b(k)` is within the host's
 //! schedulable memory, `b` being its own mean row from age 0 ([`Engine::mean_age0`]). The test is
@@ -453,7 +457,7 @@ impl Engine {
     }
 
     /// The last reading of `host`, when it is at most [`FRESH_MS`] old at `now`: the memory it
-    /// showed in use.
+    /// showed held, its non-file memory and its swap in use together.
     pub(super) fn fresh_reading(&self, host: &HostId, now: FarmTime) -> Option<u64> {
         let (at, used) = self.memory_reading(host)?;
         let age = now.as_millis().saturating_sub(at.as_millis());
