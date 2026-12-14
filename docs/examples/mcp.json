@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "jobscheduler": {
+      "type": "stdio",
+      "command": "js-mcp",
+      "args": [
+        "serve",
+        "--call",
+        "js",
+        "--call-arg=--server=https://js.example.com:8443",
+        "--call-arg=--token-file=/path/to/client-token"
+      ]
+    }
+  }
+}

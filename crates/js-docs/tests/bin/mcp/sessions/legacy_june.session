@@ -1,0 +1,28 @@
+# A session of an MCP client of the revision {june}, served by js-mcp (the docs site's protomcp and its catalog) with no
+# --allow-writes, its calls run by the real js against the stand-in job service. The client's lines are those of buildrules'
+# tools/docs/protomcp/src/testdata/sessions/legacy_june.session, each the specification's example, with the job service's read tool
+# job_service_get_job called in place of the example's get_weather. A revision is written {june}, {november} or {modern}, which the
+# program fills in, so that no file spells a date.
+#
+# Lines starting "> " are what the client writes to the server's stdin, lines starting "< " the replies it must write to stdout, in
+# this order, each compared as JSON. In a reply, the string "{version}" is any version, the same in every reply of the session (the
+# version of buildrules protomcp was built from); "{instructions}" is the docs' instructions page whole; "{read_tools}" is the
+# catalog's read tools as tools/list serves them (name, description, inputSchema, outputSchema, annotations), in its order.
+#
+# The lifecycle page: the initialize request and notifications/initialized as given. The reply names the server of docs.toml's
+# [api.mcp] and carries the instructions page.
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"{june}","capabilities":{"roots":{"listChanged":true},"sampling":{},"elicitation":{}},"clientInfo":{"name":"ExampleClient","title":"Example Client Display Name","version":"1.0.0"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"{june}","capabilities":{"tools":{}},"serverInfo":{"name":"jobscheduler","version":"{version}"},"instructions":"{instructions}"}}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+# The tools page: tools/list without the example's cursor; only the read tools are listed.
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"tools":"{read_tools}"}}
+# The same page: tools/call of a read tool, answered with what js printed, the job service's answer.
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"job_service_get_job","arguments":{"jobId":"j-mcp-1"}}}
+< {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"job\":{\"id\":\"j-mcp-1\",\"state\":\"JOB_STATE_RUNNING\",\"hostId\":\"h-mcp-1\",\"hostSilentSinceMs\":\"1700\"}}"}],"structuredContent":{"job":{"id":"j-mcp-1","state":"JOB_STATE_RUNNING","hostId":"h-mcp-1","hostSilentSinceMs":"1700"}},"isError":false}}
+# A write tool, with no --allow-writes: a protocol error, and nothing is run.
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"job_service_cancel_job","arguments":{"jobId":"j-mcp-1"}}}
+< {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Tool job_service_cancel_job changes state, and this server was started without --allow-writes"}}
+# The same page, "Error Handling": the example protocol error, for a call of a tool the server does not have.
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"invalid_tool_name","arguments":{}}}
+< {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Unknown tool: invalid_tool_name"}}

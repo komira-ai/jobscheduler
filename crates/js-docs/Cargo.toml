@@ -8,13 +8,29 @@ repository.workspace = true
 publish.workspace = true
 
 # The build tools of the documentation site (docs/docs.toml): `js-docs-svg` checks the SVG diagrams the pages show, the example
-# files of the doc_examples target `diagrams` of the root BUCK. Not part of a release.
+# files of the doc_examples target `diagrams` of the root BUCK, and `js-docs-mcp` is the end-to-end test of the site's MCP server.
+# Not part of a release.
 [[bin]]
 name = "js-docs-svg"
 path = "src/bin/svg.rs"
 
+# The end-to-end test of the site's MCP server, `js-mcp` (tests/bin/mcp.rs), which the doc_examples target `mcp_examples` of the root
+# BUCK runs as a build action of `:docs`: the server and its catalog, the client `js` and the `.mcp.json` example of the docs, against
+# a stand-in job service of its own on the loopback. A program of the tests, not shipped, outside the measured set like every file
+# under `tests/`.
+[[bin]]
+name = "js-docs-mcp"
+path = "tests/bin/mcp.rs"
+
 [dependencies]
+# The test program's stand-in job service: the generated service of the job service's protos, served by tonic over the loopback on
+# a runtime of its own; and the JSON of MCP.
+js-proto = { path = "../js-proto" }
+prost.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tonic = { workspace = true, features = ["transport"] }
 
 [lints]
 workspace = true

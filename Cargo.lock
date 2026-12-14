@@ -1444,7 +1444,12 @@ dependencies = [
 name = "js-docs"
 version = "0.1.0"
 dependencies = [
+ "js-proto",
+ "prost 0.14.4",
+ "serde_json",
  "thiserror",
+ "tokio",
+ "tonic",
 ]
 
 [[package]]
