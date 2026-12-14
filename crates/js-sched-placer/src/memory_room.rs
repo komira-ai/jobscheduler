@@ -361,7 +361,7 @@ impl Engine {
                 continue;
             };
             // A host judged by curve has a shape: it reported a memory cap or the compressor.
-            let shape = self.hosts.get(host);
+            let shape = self.hosts.get(*host);
             let unswapped = shape
                 .map(Shape::capabilities)
                 .filter(|caps| !swap_backed(caps));
