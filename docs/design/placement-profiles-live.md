@@ -326,47 +326,28 @@ Built under `shadow` and `on` (`crates/js-sched-placer/src/memory_shadow.rs`, `c
 Beside the flat memory booking, which still places every job, the job service computes what a booking that follows
 each class's memory profile would allow. Nothing it computes reaches a placement, a refusal, a commit or an agent:
 no job is placed, moved, throttled or killed by it, and the start path is unchanged.
-- **A class's memory curve** (`MemoryCurve::of`): the rows [memory-over-time.md](memory-over-time.md) charges a job by
-  (section 2, "The per-slot charge"), so the shadow and the booking by memory charge judge one rule. Its booking at
-  each 2 s slot of the first 128 s is what a job at age 0 is charged there: the 90th percentile by run (each run its
-  decay weight, nearest rank) of the slot's largest second over the kept runs that reached it, and from 128 s on of
-  the peaks after 128 s of the runs that lasted past it; with the flat booking's margin (`1.2 x p90 + 128 MiB`),
-  held to at most the class's flat memory booking, at a slot one kept run reached as at one many did, and 0 at a
-  slot none reached. **A class with too little history books flat:** until its memory profile has scored 16 runs
-  (24 kept), and while its held-out check holds a miss, the shadow reads no curve for it (the booking by memory
-  charge reads it from its first kept run).
-- **A host's projection:** 65 slots (64 of 2 s, then from 128 s on), `P(k) = sum_j M_j(k) + R`. A running job is
-  projected at each slot ahead as the memory charge charges it (`MemoryCurve::ahead` at its age, each slot the
-  larger of the row there and at the next while the job is partway into a slot of its age); and its flat booking
-  throughout when its class has no curve here, or when it named its memory. At every slot it is at least what its
-  agent last reported it holds (a report at most 15 s old, from its own host), whatever its flat booking, and at
-  every slot at which it will be in its tail at least what the live jobs of its class in their tail and at least
-  as old report holding, as the memory charge takes it. `R` is what the host's last reading (at most 15 s old)
-  showed beyond what its live jobs hold (each job's report, else its `M_j(0)`), carried to every slot: a job above
-  its profile, or anything else on the host, counts against every slot.
-- **The fit rule, with its margin:** a queued job fits a host by curve when `P(k) + B(k)` is within the memory the
-  room holds the host to at every slot, `B` being its own curve's booking (the row of a job at age 0), at its tail
-  slot at least what the live job of its class in its tail that holds the most reports holding (whatever its flat
-  booking), as the memory charge takes it, and the room has space for it on every other axis. The scheduler's load test is not run for it.
-- **Per decision:** a job placed nowhere while its curve fitted a host the flat memory booking refused starts a
-  time; its placement then counts `sooner`, and logs `placement curves: a job's memory curve would have placed it
-  sooner` with `job`, `class`, `host`, `sooner_ms`. A placement whose curve does not fit the chosen host counts
-  `later` and logs `... would not have placed it on its host` with the first `slot` over. Every other placement on a
-  host with a memory capacity counts `same`. Lines go to the target `js_sched_placer::sizes::profile`. A `later`
-  placement on a host whose memory the walk judged by the memory charge under `on` is one the charge admitted and
-  the shadow refused; it is counted apart as well (`js_memory_curve_on_admitted_shadow_refused_total`), so the two
-  rules disagreeing shows.
-- **Per host:** each reading is compared with the projection the last walk made of its moment, and one above it
-  counts too low, by how much, and logs `placement curves: a host held more memory than its jobs' memory curves
-  projected` with `host`, `projected_mib`, `measured_mib`, `ahead_ms`. The measure is the host's non-file memory,
-  so it includes what is not a job.
-- **Operator read:** `/metrics` writes `js_memory_curve_placements_total{verdict}`,
-  `js_memory_curve_sooner_milliseconds_total`, and per host `js_host_memory_projected_bytes`,
-  `js_host_memory_measured_bytes`, `js_host_memory_projection_checks_total`, `js_host_memory_projection_low_total`
-  and `js_host_memory_projection_short_bytes_total`, all only under `shadow` and `on`.
+- **What it computes now.** Memory charge step D ([memory-host-charge.md](memory-host-charge.md), section 6) deleted
+  the shadow's own projection of each host by its jobs' 90th-percentile curves with the flat margin, with its counts
+  and log lines. The shadow now computes the mean charge `H(k)` of
+  [memory-over-time.md](memory-over-time.md), section 2, on every host the room holds to a memory capacity and whose
+  last reading is at most 15 s old, judged or not, and a queued job fits it when `H(k)` plus its own mean row from age
+  0 is within the host's memory at every slot.
+- **Per decision:** a job placed nowhere while its mean row fitted a host the flat memory booking refused starts a
+  time; its placement then counts `sooner`, and logs `placement curves: a job's remaining maximum would have placed it
+  sooner` with `job`, `class`, `host`, `sooner_ms`. A placement whose row does not fit the chosen host's charge counts
+  `later` and logs `... would not have placed it on its host`. Every other placement on a host with a memory capacity
+  counts `same`. Lines go to the target `js_sched_placer::sizes::profile`. (The words "remaining maximum" in the lines
+  are the first charge's name; they say the mean charge now.)
+- **Operator read:** `/metrics` writes `js_memory_remaining_max_placements_total{verdict}` and
+  `js_memory_remaining_max_sooner_milliseconds_total`, and per host `js_host_memory_measured_bytes` and
+  `js_host_memory_remaining_max_bytes`, all only under `shadow` and `on`. The earlier
+  `js_memory_curve_placements_total`, `js_memory_curve_sooner_milliseconds_total`,
+  `js_memory_curve_on_admitted_shadow_refused_total`, `js_host_memory_projected_bytes`,
+  `js_host_memory_projection_checks_total`, `js_host_memory_projection_low_total` and
+  `js_host_memory_projection_short_bytes_total` were removed with the projection.
 - **Not gated on overruns, unlike CPU's check 3.** The profile's overrun flag compares a run's peak with its start
-  slots' 90th percentile only, so every long run whose peak comes after 128 s counts as one. The shadow's
-  too-low counts measure calibration instead; an enforcing step chooses its gate from them.
+  slots' 90th percentile only, so every long run whose peak comes after 128 s counts as one. The held records
+  (`js_host_memory_held_*`) measure calibration instead; an enforcing step chooses its gate from them.
 - **What the recorded data says (MEASURED, one hour of usage records: 10,191 runs with a peak, no memory series).**
   The usage records carry each run's peak but not its memory series, which only the job store holds, so this
   bounds the tail and cannot measure the shape:
@@ -764,10 +745,10 @@ The live mode books today's memory figure, so its fallback is today's:
 - **`js_curve_checks_total{resource,status}` and `js_curve_overruns_total{resource}`:** the runs freed while serving
   by the status of their check, and those past their predicted peak (`placement-by-load.md`, Telemetry).
 - **Memory shadow, under `shadow` and `on` only** (section 2, "Memory over time, in shadow"):
-  `js_memory_curve_placements_total{verdict}` (`same`, `sooner`, `later`), `js_memory_curve_sooner_milliseconds_total`,
-  and per host `js_host_memory_projected_bytes`, `js_host_memory_measured_bytes`,
-  `js_host_memory_projection_checks_total`, `js_host_memory_projection_low_total`,
-  `js_host_memory_projection_short_bytes_total`. Nothing is booked from them.
+  `js_memory_remaining_max_placements_total{verdict}` (`same`, `sooner`, `later`),
+  `js_memory_remaining_max_sooner_milliseconds_total`, and per host `js_host_memory_measured_bytes` and
+  `js_host_memory_remaining_max_bytes`, of the mean memory charge. The metrics of the earlier per-slot projection
+  were removed in memory charge step D. Nothing is booked from them.
 - **Watched alongside, already present:**
   - `js_queue_wait_seconds`;
   - `js_host_cpu_booked_millicores` against the hosts' busy cores (the gap that started this);

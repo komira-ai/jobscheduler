@@ -686,3 +686,74 @@ fn a_host_with_a_provider_down_is_refused_for_it_and_says_so() {
     assert_eq!(pass_lines, [pass_line], "{logged}");
     assert_eq!(*told.0.lock().unwrap(), [(host("a"), "provider-down")]);
 }
+
+/// Behaviour: a host refused two queued jobs because its agent reported no swap behind its jobs'
+/// memory charge (`book_no_swap`, called as the walk does) is a refusal in the book (`is_empty`
+/// is false) with its count, latest job and the swap facts it stated, and the pass says it as it
+/// says a provider down: one debug line per refusal (`reason="memory-no-swap"` and the detail),
+/// one debug line for the host (`memory-no-swap x2 (latest job j2: ...)`), one info line for the
+/// pass (`refusals=a: memory-no-swap x2`), and tells the metrics the refusal by host and reason
+/// once for each of the two. Catches a host kept off every job for want of swap with nothing in
+/// the book or the logs that says so, and a count or a latest job that is not the book's.
+#[test]
+fn a_host_refused_for_want_of_swap_is_said_and_counted_as_memory_no_swap() {
+    process_sink();
+    let lines = Lines::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let mut e = engine(LoadConfig::default());
+    let facts = "swap-bytes=0 zswap=none compressor=none";
+    for id in ["j1", "j2"] {
+        let job = JobId::parse(id).unwrap();
+        e.book_no_swap(&job, &host("a"), facts.to_owned());
+    }
+    let refused = e.take_refused();
+    assert!(
+        !refused.is_empty(),
+        "a book with a host without swap is not empty"
+    );
+    let latest = (2, JobId::parse("j2").unwrap(), facts.to_owned());
+    assert_eq!(refused.no_swap(&host("a")), Some(&latest));
+    assert_eq!(refused.no_swap(&host("b")), None);
+    assert!(e.take_refused().is_empty(), "taking empties the book");
+    let told = Told::default();
+    refused.announce(&told);
+    let logged = lines.take();
+    let detail = "not schedulable for memory: its agent reported no swap to take what its jobs \
+                  hold beyond their charge (swap-bytes=0 zswap=none compressor=none)";
+    let each: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("a host refused a queued job"))
+        .collect();
+    let line = |job: &str| {
+        format!(
+            "DEBUG a host refused a queued job job={job} host=a reason=\"memory-no-swap\" \
+             detail={detail}"
+        )
+    };
+    assert_eq!(each, [line("j1"), line("j2")], "{logged}");
+    let host_lines: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("a host refused queued jobs in this pass"))
+        .collect();
+    let host_line = format!(
+        "DEBUG a host refused queued jobs in this pass host=a \
+         refusals=memory-no-swap x2 (latest job j2: {detail})"
+    );
+    assert_eq!(host_lines, [host_line], "{logged}");
+    let pass_lines: Vec<&str> = logged
+        .lines()
+        .filter(|line| line.contains("queued jobs were refused in this pass"))
+        .collect();
+    let pass_line = " INFO queued jobs were refused in this pass hosts=1 \
+                     reasons=memory-no-swap x2 refusals=a: memory-no-swap x2";
+    assert_eq!(pass_lines, [pass_line], "{logged}");
+    let expected = [(host("a"), "memory-no-swap"), (host("a"), "memory-no-swap")];
+    assert_eq!(*told.0.lock().unwrap(), expected);
+}

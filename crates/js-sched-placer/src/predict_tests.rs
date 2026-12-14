@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, NewJob};
+use js_types::sched::usage::NodeLoad;
 use js_types::{
     CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Shape, Slots,
 };
@@ -103,11 +104,36 @@ struct Decision {
     prediction: Option<Prediction>,
 }
 
+/// A reading of `a` numbered `seq` that shows `used` bytes of memory in use.
+fn memory_load(seq: u64, used: u64) -> NodeLoad {
+    NodeLoad {
+        seq,
+        mono_usec: seq * 5_000_000,
+        memory_working_set_bytes: used,
+        ..NodeLoad::default()
+    }
+}
+
 /// Walks `queued` over `a` at [`NOW_MS`], its room holding it to a memory capacity when `held`:
-/// what each placed job books and was predicted, by job.
+/// what each placed job books and was predicted, by job. The host has no reading.
 fn walk(engine: &mut Engine, queued: &[JobRecord], held: bool) -> BTreeMap<JobId, Decision> {
+    walk_read(engine, queued, held, None)
+}
+
+/// [`walk`] with `a`'s last reading, when `read` names one, heard `age_ms` before the walk and
+/// showing the bytes it names in use.
+fn walk_read(
+    engine: &mut Engine,
+    queued: &[JobRecord],
+    held: bool,
+    read: Option<(u64, u64)>,
+) -> BTreeMap<JobId, Decision> {
     let open = open(held);
     engine.set_room(Room::of(&open, &[]));
+    if let Some((age_ms, used)) = read {
+        let load = memory_load(1, used);
+        engine.heard(&host("a"), Some(&load), at(NOW_MS - age_ms));
+    }
     engine.heard(&host("a"), None, at(NOW_MS));
     let (decided, _) = engine.walk_jobs(queued, &open, at(NOW_MS));
     let decision = |(job, _, booked, placement): (JobId, HostId, Booked, js_jobs::Placement)| {
@@ -340,12 +366,16 @@ fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
 
 /// Asserts the memory of a prediction: a class with a memory curve is predicted by it in MiB
 /// rounded up slot by slot (its runs' 2 GiB with the margin for the ten slots they reached, and
-/// its flat booking at every slot after, which no run reached), one whose memory profile scored
-/// too few runs is Unscored with its flat booking in MiB rounded up, and the host's memory table
-/// is predicted in MiB rounded up when the room holds the host to a capacity (a live job of 12
-/// GiB and 1 byte reads as 12 289 MiB at every slot, with no residual and the 20 480 MiB the room
-/// holds) and absent when it does not. Catches a memory curve in bytes, a rounding down, a slot
-/// no run reached predicted at 0, and a memory table made up for a host with no capacity.
+/// its flat booking at every slot after, which no run reached), and one whose memory profile
+/// scored too few runs is Unscored with its flat booking in MiB rounded up. The host's memory is
+/// the walk's mean charge of it before the job was added, in MiB rounded up: a live job of 12 GiB
+/// and 1 byte (a flat job, charged that at every slot) read by a fresh reading of 14 GiB leaves
+/// 2 GiB less 1 byte beyond it, so the first job reads 12 289 MiB charged at each of the 65
+/// slots, a residual of 2048 MiB and the 20 480 MiB the room holds; the second job, walked after
+/// the first was placed, reads the first's 2 GiB (its class's runs held that for ten slots) added
+/// to the ten first slots, 14 337 MiB there and 12 289 MiB after. Catches a memory curve in bytes,
+/// a rounding down, a slot no run reached predicted at 0, a residual left out of the host's
+/// memory, and a placement not added to the charge the next job's prediction reads.
 #[test]
 fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_up() {
     let tables = Tables::new();
@@ -355,7 +385,8 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     live(&mut engine, "old", (3_000, 12 * GIB + 1));
     let short = queued_of(&tables, "short-next", "short");
     let few = queued_of(&tables, "few-next", "few");
-    let decided = walk(&mut engine, &[short.clone(), few], true);
+    let queued = [short.clone(), few];
+    let decided = walk_read(&mut engine, &queued, true, Some((1_000, 14 * GIB)));
     let got = predicted(&decided, "short-next");
     let flat = decided[&short.id].memory_bytes;
     assert_eq!(got.memory.flat_mib, flat.div_ceil(MIB));
@@ -374,18 +405,45 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     let host_memory = got.host_memory.clone().unwrap();
     let expected = HostProjection {
         charged: host_memory.charged.clone(),
-        residual: 0,
+        residual: 2_048,
         limit: 20_480,
     };
     assert_eq!(host_memory, expected);
     assert_eq!(host_memory.charged.as_slice(), [12_289; 65].as_slice());
     let got = predicted(&decided, "few-next");
     assert_eq!(got.memory.basis, MemoryBasis::Unscored);
+    let after = got.host_memory.unwrap();
+    let two = [vec![14_337; 10], vec![12_289; 55]].concat();
+    assert_eq!(after.charged.as_slice(), two.as_slice());
+    assert_eq!((after.residual, after.limit), (2_048, 20_480));
+}
 
-    let mut engine = engine_in(Curves::On, &[]);
-    let next = queued_of(&tables, "next", "short");
-    let decided = walk(&mut engine, &[next], false);
-    assert_eq!(predicted(&decided, "next").host_memory, None);
+/// Asserts that a host with no memory charge has no host memory in its prediction: a host the
+/// room holds to a memory capacity but that has no reading, one whose last reading is 16 s old
+/// (past the 15 s a reading is fresh for), and a host the room holds to no capacity though its
+/// reading is fresh, each place the job with its memory basis and no host memory, while the same
+/// host with a reading exactly 15 s old (1 GiB, which the job placed beside it fits) has one.
+/// Catches a host memory made up from a host with no reading,
+/// a stale reading charged, and a charge kept for a host with no memory capacity.
+#[test]
+fn a_host_with_no_fresh_reading_or_no_memory_capacity_predicts_no_host_memory() {
+    let tables = Tables::new();
+    let cases = [
+        (true, None, false),
+        (true, Some((16_000, GIB)), false),
+        (false, Some((1_000, GIB)), false),
+        (true, Some((15_000, GIB)), true),
+    ];
+    for (held, read, has) in cases {
+        let mut engine = engine_in(Curves::On, &[]);
+        teach_memory(engine.sizes(), &tables, ("short", 24), &[2048; 20]);
+        live(&mut engine, "old", (3_000, 12 * GIB + 1));
+        let next = queued_of(&tables, "next", "short");
+        let decided = walk_read(&mut engine, &[next], held, read);
+        let got = predicted(&decided, "next");
+        assert!(matches!(got.memory.basis, MemoryBasis::Curve(_)));
+        assert_eq!(got.host_memory.is_some(), has, "{held} {read:?}");
+    }
 }
 
 /// Asserts the bases of a class that has a profile only while the engine keeps profiles and

@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
-use js_caps::{FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, SWAP_BYTES, UNIX_SOCKETS, ZSWAP};
+use js_caps::{
+    COMPRESSOR, FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, SWAP_BYTES, UNIX_SOCKETS, ZSWAP,
+};
 use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
 use js_types::sched::usage::NodeLoad;
@@ -295,8 +297,8 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// places nothing (a request cannot name it), so only the listing carries it. The memory cap on
 /// the host's jobs ([`MEMORY_CAP_BYTES`]) is listed as the host is placed by it: the one its last
 /// hello reported, or none, whatever the pool's shape names, so an operator reads which hosts the
-/// placer may judge by memory curve. So are the swap size ([`SWAP_BYTES`]) and zswap ([`ZSWAP`])
-/// its hello reported. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
+/// placer may judge by memory curve. So are the swap size ([`SWAP_BYTES`]), zswap ([`ZSWAP`]) and
+/// compressor ([`COMPRESSOR`]) its hello reported. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
 /// ([`LOCAL_MOUNTS`]) its agent gives a native job, so an operator reads which Macs take a job
 /// that asks for them.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
@@ -312,6 +314,7 @@ fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
         MEMORY_CAP_BYTES,
         SWAP_BYTES,
         ZSWAP,
+        COMPRESSOR,
         UNIX_SOCKETS,
         LOCAL_MOUNTS,
     ] {
@@ -776,6 +779,43 @@ mod tests {
         assert_eq!(listed(host(&naming, Some(&swapping))), expected);
         let expected = caps(&[("arch", "x86_64"), ("swap-bytes", "68719476736")]);
         assert_eq!(listed(host(&naming, Some(&swap_only))), expected);
+    }
+
+    /// Asserts the compressor fact a registered host is listed with, each map in full: none for a
+    /// host with no claim and for one whose claim reports none, though the pool's shape names it;
+    /// the claim's `true` and its `false` in place of the pool's; and the pool's other
+    /// capabilities kept. It catches a listing that never shows which Macs report the compressor,
+    /// one that drops a reported `false` as if the Mac had reported nothing, and one that shows a
+    /// value the placer does not place the host by.
+    #[test]
+    fn a_registered_host_lists_the_compressor_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |pool: &[(&str, &str)], claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(pool));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let plain = [("arch", "arm64")];
+        let naming = [("arch", "arm64"), ("compressor", "true")];
+        assert_eq!(listed(host(&naming, None)), caps(&plain));
+        assert_eq!(
+            listed(host(&naming, Some(&[("os", "macos")]))),
+            caps(&plain)
+        );
+        for said in ["true", "false"] {
+            let claim = [("os", "macos"), ("compressor", said)];
+            let expected = caps(&[("arch", "arm64"), ("compressor", said)]);
+            assert_eq!(listed(host(&plain, Some(&claim))), expected, "{said}");
+            assert_eq!(listed(host(&naming, Some(&claim))), expected, "{said}");
+        }
     }
 
     /// Asserts the Unix sockets and mounts a registered Mac is listed with, each map in full:

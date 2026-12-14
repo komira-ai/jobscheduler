@@ -1,23 +1,23 @@
 //! What the walk does with a host's memory charge slot by slot under `--placement-curves on` on the
-//! hosts that book memory by curve (every curve host, or those `--memory-curve-hosts` names): the
-//! charge each running job is booked at each slot ahead
-//! (`docs/design/memory-over-time.md`, sections 2, 3, 5 and 7), what it lets a queued job do
-//! beside it, and which hosts it judges. Every walk is a whole walk over open hosts at a farm time
-//! the test sets, as the memory shadow's tests make it.
+//! hosts that book memory by curve (every curve host, or those `--memory-curve-hosts` names) and
+//! whose agent reports a swap behind its jobs: the mean charge each running job is booked at each
+//! slot ahead (`docs/design/memory-host-charge.md`), what it lets a queued job do beside it, and
+//! which hosts it judges. Every walk is a whole walk over open hosts at a farm time the test sets,
+//! as the memory shadow's tests make it. The helpers here (`world`, `walk`, `running`, `hear`,
+//! `charge`, ...) are the rig of the other memory tests.
 //!
 //! Four classes are taught 24 runs each (16 scored), as one second a point of memory in MiB:
 //! - `compile` holds 10 GiB for 20 s, then 1 GiB to its 60th second (its peak is early);
 //! - `link` holds 1 GiB for 40 s, then 10 GiB to its 60th second (its peak is late);
 //! - `spike` holds 1 GiB for 20 s, 10 GiB for the next 10 s, then 1 GiB to its 100th second;
-//! - `short` holds 2 GiB for 20 s, so its curve is flat: its charge is 2 GiB with the margin for
-//!   its first 20 s and its flat booking after.
+//! - `short` holds 2 GiB for 20 s, so its curve is flat: its mean row is 2 GiB for its first 10
+//!   slots.
 //!
 //! Every class is charged from its first kept run, whatever the six memory checks measure. A job of
-//! `compile`, `link` or `spike` books 12.25 GiB flat (the 10 GiB peak with the margin, rounded to a
-//! step). All 24 runs of a class are alike, so at each slot ahead a running job is charged what its
-//! class held at that slot (with the margin), and nothing once every run had ended: a running job
-//! of `compile` 30 s old is charged 1 GiB with the margin for its next 15 slots and nothing after,
-//! and a new one the peak with the margin for 10 slots, 1 GiB with the margin for 20 and nothing
+//! `compile`, `link` or `spike` books 12.25 GiB flat. All 24 runs of a class are alike, so at each
+//! slot ahead a running job is charged what its class held at that slot, with no margin, and
+//! nothing once every run had ended: a running job of `compile` 30 s old is charged 1 GiB for its
+//! next 15 slots and nothing after, and a new one 10 GiB for 10 slots, 1 GiB for 20 and nothing
 //! after. The tests give a charge as its slots by `row`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,22 +51,6 @@ const ROOM: u64 = 20 * GIB;
 
 /// The memory the scheduler's hosts have unless a test says less.
 const BIG: u64 = 256 * GIB;
-
-/// `mib` with the margin of the flat memory booking, in bytes: `mib + ceil(mib / 5) + 128 MiB`.
-fn margined(mib: u64) -> u64 {
-    let bytes = mib * MIB;
-    bytes + bytes.div_ceil(5) + 128 * MIB
-}
-
-/// What a class holding 1 GiB is charged: 1 GiB with the margin.
-pub(super) fn low() -> u64 {
-    margined(1024)
-}
-
-/// What a class holding 10 GiB is charged: 10 GiB with the margin.
-pub(super) fn peak() -> u64 {
-    margined(10_240)
-}
 
 /// A charge given as runs of slots, `(slots, bytes)` each, in order, with 0 from there to the last
 /// of the [`MEMORY_SLOTS`] slots.
@@ -313,19 +297,17 @@ impl Scene {
 }
 
 /// Asserts the rig of these tests: the three shaped classes and `short`, whose memory has no
-/// shape, are charged from their first kept run, and a class with no profile is charged nothing. A job of `short` is charged 2 GiB with the margin (below its flat
-/// booking) up to its 20th second and its flat booking past it. A job of `compile` is charged the peak with the
-/// margin up to its 20th second, 1 GiB with the margin from there to its 60th, and flat past it
-/// (it has outlived every kept run); a job of `link` is charged the peak at every age it can
-/// have, and one of `spike` its peak until its 30th second and 1 GiB after. Each class's charge
-/// at each slot ahead is what its runs held there: `compile` new is the peak for 10 slots then 1 GiB
-/// for 20 and nothing, `compile` 30 s old 1 GiB for 15 slots, `link` 50 s old the peak for 5,
-/// `spike` 20 s old the peak for 5 slots then 1 GiB for 35, `short` 10 s old 2 GiB for 5; all with
-/// the margin, and a `compile` job 60 s old (past every run) its flat booking at every slot.
-/// Catches a test class that books a flat line where a curve is read, a class held to a gate on its
-/// checks, and a class with no profile charged a curve.
+/// shape, are charged from their first kept run by their mean row, and a class with no profile
+/// has none. A job of `compile` new is charged 10 GiB for 10 slots and 1 GiB for 20; 30 s old,
+/// 1 GiB for 15 slots; 58 s old, 1 GiB at slot 0 alone; a job of `link` 50 s old, 10 GiB for 5
+/// slots; a job of `spike` 20 s old, 10 GiB for 5 slots then 1 GiB for 35; a job of `short` 10 s
+/// old, 2 GiB for 5 slots. Each row is nothing from the slot every kept run had ended, with no
+/// margin and no flat booking anywhere, and a job of `compile` 60 s old, which has outlived every
+/// kept run, has no mean row (`None`). Catches a test class that books a flat line where a curve
+/// is read, a class held to a gate on its checks, a margin left in the charge, and a class with
+/// no profile charged a curve.
 #[test]
-fn every_class_with_a_kept_run_is_charged_from_its_first_kept_run() {
+fn every_class_with_a_kept_run_is_charged_its_mean_row_from_its_first_kept_run() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     let flat = flat_of("compile", BIG);
     let now = at(NOW_MS);
@@ -334,54 +316,44 @@ fn every_class_with_a_kept_run_is_charged_from_its_first_kept_run() {
         engine.sizes().memory_charge_of(&key, flat, now)
     };
     let compile = curve_at("compile", flat).unwrap();
-    assert_eq!(compile.age0(), peak());
-    assert_eq!(compile.remaining_max(4_000), peak());
-    assert_eq!(compile.remaining_max(30_000), low());
-    assert_eq!(compile.present(30_000), low());
-    assert_eq!(compile.remaining_max(60_000), flat);
-    assert_eq!(compile.ahead(0), row(&[(10, peak()), (20, low())]));
-    assert_eq!(compile.ahead(30_000), row(&[(15, low())]));
-    assert_eq!(compile.ahead(60_000), vec![flat; MEMORY_SLOTS]);
+    let new = row(&[(10, 10 * GIB), (20, GIB)]);
+    assert_eq!(compile.mean_charge(0, None), Some(new));
+    assert_eq!(compile.mean_charge(30_000, None), Some(row(&[(15, GIB)])));
+    assert_eq!(compile.mean_charge(58_000, None), Some(row(&[(1, GIB)])));
+    assert_eq!(compile.mean_charge(60_000, None), None);
     let link = curve_at("link", flat).unwrap();
-    assert_eq!((link.age0(), link.remaining_max(50_000)), (peak(), peak()));
-    assert_eq!(link.ahead(50_000), row(&[(5, peak())]));
+    let late = link.mean_charge(50_000, None);
+    assert_eq!(late, Some(row(&[(5, 10 * GIB)])));
     let spike = curve_at("spike", flat).unwrap();
-    assert_eq!(spike.remaining_max(20_000), peak());
-    assert_eq!(spike.remaining_max(30_000), low());
-    assert_eq!(spike.remaining_max(45_000), low());
-    assert_eq!(spike.ahead(20_000), row(&[(5, peak()), (35, low())]));
+    let rising = row(&[(5, 10 * GIB), (35, GIB)]);
+    assert_eq!(spike.mean_charge(20_000, None), Some(rising));
     let short_flat = flat_of("short", BIG);
     let short = curve_at("short", short_flat).unwrap();
-    assert!(margined(2_048) < short_flat);
-    assert_eq!(short.age0(), margined(2_048));
-    assert_eq!(short.remaining_max(10_000), margined(2_048));
-    assert_eq!(short.present(10_000), margined(2_048));
-    assert_eq!(short.remaining_max(30_000), short_flat);
-    assert_eq!(short.ahead(10_000), row(&[(5, margined(2_048))]));
+    assert_eq!(short.mean_charge(10_000, None), Some(row(&[(5, 2 * GIB)])));
     assert_eq!(curve_at("untaught", flat), None);
 }
 
-/// Asserts a job past its peak: a job of `compile` 30 s old (its peak ended at 20 s) is charged
-/// 1 GiB with the margin for its next 15 slots, not its 12.25 GiB flat booking, so a queued job of
-/// `compile` fits beside it on a host held to 20 GiB and is placed on `a`, booked flat, where the
-/// flat booking (12.25 GiB and 12.25 GiB) queues it under `shadow`. The host's charge is then, slot
-/// by slot, the running job's 1 GiB for 15 slots plus the placed job's charge from age 0 (the peak
-/// with the margin for 10 slots, 1 GiB for 20); a second queued job is refused as `memory-curve` at
-/// slot 0, the first slot over, by the charge there plus its own charge there (the peak and 1 GiB,
-/// both with the margin, counted; the peak with the margin new; 20 GiB the limit), while `shadow`
-/// refuses the first by the flat bookings (12.25 GiB counted), and the job behind it, the same
-/// size, is not offered the host. Catches a running job held at its flat booking to its end, a placement booked by its
-/// curve, and a walk whose placements are counted by their charge in the room.
+/// Asserts a job past its peak: a job of `compile` 30 s old (its peak ended at 20 s), read at
+/// the 1 GiB it holds, is charged 1 GiB for its next 15 slots, not its 12.25 GiB flat booking, so
+/// a queued job of `compile` fits beside it on a host held to 20 GiB and is placed on `a`, booked
+/// flat, where the flat booking (12.25 GiB and 12.25 GiB) queues it under `shadow`. The host's
+/// charge is then, slot by slot, the running job's 1 GiB for 15 slots plus the placed job's mean
+/// row from age 0 (10 GiB for 10 slots, 1 GiB for 20): 11 GiB for 10 slots, 2 GiB for 5 and 1 GiB
+/// for 15. A second queued job is refused as `memory-curve` at slot 0, the first slot over (11 GiB
+/// counted, 10 GiB new, 20 GiB the limit), while `shadow` refuses the first by the flat bookings
+/// (12.25 GiB counted), and the job behind it, the same size, is not offered the host. Catches a
+/// running job held at its flat booking to its end, a placement booked by its row, and a walk
+/// whose placements are not counted in the room.
 #[test]
 fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it() {
-    let mut on = Scene::new(Curves::On, ("compile", 30_000), low());
+    let mut on = Scene::new(Curves::On, ("compile", 30_000), GIB);
     let flat = on.flat;
     let queued = [on.queue("c-1", "compile"), on.queue("c-2", "compile")];
     let placed = on.walk(&queued, NOW_MS);
     assert_eq!(placed_on(&placed), ["c-1@a"]);
     assert_eq!(memory_of(placed[0].2), flat);
     let held = HostCharge {
-        jobs: row(&[(10, low() + peak()), (5, 2 * low()), (15, low())]),
+        jobs: row(&[(10, 11 * GIB), (5, 2 * GIB), (15, GIB)]),
         leases: 0,
         residual: 0,
         limit: ROOM,
@@ -389,10 +361,10 @@ fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it
     assert_eq!(charge(&on.engine, "a"), Some(held));
     assert_eq!(
         memory_refusal(&mut on.engine, "a"),
-        Some(("c-2".to_owned(), low() + peak(), peak(), ROOM))
+        Some(("c-2".to_owned(), 11 * GIB, 10 * GIB, ROOM))
     );
 
-    let mut shadow = Scene::new(Curves::Shadow, ("compile", 30_000), low());
+    let mut shadow = Scene::new(Curves::Shadow, ("compile", 30_000), GIB);
     let queued = [
         shadow.queue("c-1", "compile"),
         shadow.queue("c-2", "compile"),
@@ -411,19 +383,22 @@ fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it
     );
 }
 
-/// Asserts a job before its peak: a job of `compile` 4 s old is charged its peak with the margin
-/// (10 GiB, 12.125 GiB with the margin) for its next 8 slots and 1 GiB with the margin for 20 more,
-/// so a queued job of `compile`, which is charged the same peak from its first slot, does not fit
-/// beside it on a host held to 20 GiB: it is placed nowhere and refused as `memory-curve` at slot 0
-/// with that charge counted, its own peak with the margin new and 20 GiB the limit. Catches a charge
-/// read at the job's age alone, which would charge the 1 GiB it holds later.
+/// Asserts a job before its peak: a job of `compile` 4 s old, read at the 10 GiB it holds, is
+/// charged 10 GiB for its next 8 slots and 1 GiB for 20 more, so a queued job of `compile`, whose
+/// mean row holds 10 GiB from its first slot, fits beside it exactly (20 GiB at slots 0 to 7, the
+/// limit) and is placed on `a`, and the host's charge is the two rows added slot by slot (20 GiB
+/// for 8 slots, 11 GiB for 2, 2 GiB for 18, 1 GiB for 2). A second queued job is refused as
+/// `memory-curve` at slot 0 with 20 GiB counted, its 10 GiB new and 20 GiB the limit. Catches a
+/// charge read at the job's age alone, which would charge the 1 GiB it holds later and place the
+/// second job, and a job that fills the host exactly refused.
 #[test]
-fn a_job_before_its_peak_is_charged_its_peak() {
-    let mut on = Scene::new(Curves::On, ("compile", 4_000), peak());
-    let queued = [on.queue("c-1", "compile")];
-    assert!(on.walk(&queued, NOW_MS).is_empty());
+fn a_job_before_its_peak_is_charged_its_peak_and_one_that_fills_the_host_exactly_fits() {
+    let mut on = Scene::new(Curves::On, ("compile", 4_000), 10 * GIB);
+    let queued = [on.queue("c-1", "compile"), on.queue("c-2", "compile")];
+    let placed = on.walk(&queued, NOW_MS);
+    assert_eq!(placed_on(&placed), ["c-1@a"]);
     let held = HostCharge {
-        jobs: row(&[(8, peak()), (20, low())]),
+        jobs: row(&[(8, 20 * GIB), (2, 11 * GIB), (18, 2 * GIB), (2, GIB)]),
         leases: 0,
         residual: 0,
         limit: ROOM,
@@ -431,33 +406,27 @@ fn a_job_before_its_peak_is_charged_its_peak() {
     assert_eq!(charge(&on.engine, "a"), Some(held));
     assert_eq!(
         memory_refusal(&mut on.engine, "a"),
-        Some(("c-1".to_owned(), peak(), peak(), ROOM))
+        Some(("c-2".to_owned(), 20 * GIB, 10 * GIB, ROOM))
     );
 }
 
 /// Asserts that jobs whose peaks come at different ages share a host, which one remaining-peak
-/// number could not tell: a job of `compile` 4 s old holds its peak with the margin for 8 more
-/// slots and 1 GiB with the margin for 20, and a queued job of `link` holds 1 GiB for its first 20
-/// slots and its peak for the next 10, so on a host held to 20 GiB the two never hold their peaks
-/// together (the peak and 1 GiB at slots 0 to 7, 2 GiB at 8 to 19, 1 GiB and the peak at 20 to 27,
-/// the peak at 28 and 29, all with the margin). The `link` job is placed on `a`, booked flat
-/// (12.25 GiB and 12.25 GiB, which the flat booking would refuse), and the host's charge is that sum
-/// slot by slot. Catches a running job charged its remaining peak at every slot, which would count
-/// the two peaks together.
+/// number could not tell: a job of `compile` 4 s old holds 10 GiB for 8 more slots and 1 GiB for
+/// 20, and a queued job of `link` holds 1 GiB for its first 20 slots and 10 GiB for the next 10,
+/// so on a host held to 20 GiB the two never hold their peaks together (11 GiB at slots 0 to 7,
+/// 2 GiB at 8 to 19, 11 GiB at 20 to 27, 10 GiB at 28 and 29). The `link` job is placed on `a`,
+/// booked flat (12.25 GiB and 12.25 GiB, which the flat booking would refuse), and the host's
+/// charge is that sum slot by slot. Catches a running job charged its remaining peak at every
+/// slot, which would count the two peaks together.
 #[test]
 fn jobs_whose_peaks_come_at_different_ages_share_a_host() {
-    let mut on = Scene::new(Curves::On, ("compile", 4_000), peak());
+    let mut on = Scene::new(Curves::On, ("compile", 4_000), 10 * GIB);
     let queued = [on.queue("l-1", "link")];
     let placed = on.walk(&queued, NOW_MS);
     assert_eq!(placed_on(&placed), ["l-1@a"]);
     assert_eq!(memory_of(placed[0].2), on.flat);
     let held = HostCharge {
-        jobs: row(&[
-            (8, peak() + low()),
-            (12, 2 * low()),
-            (8, low() + peak()),
-            (2, peak()),
-        ]),
+        jobs: row(&[(8, 11 * GIB), (12, 2 * GIB), (8, 11 * GIB), (2, 10 * GIB)]),
         leases: 0,
         residual: 0,
         limit: ROOM,
@@ -483,47 +452,41 @@ fn slow(used: u64) -> (Vec<String>, Option<HostCharge>, Option<Figures>) {
 }
 
 /// Asserts a slow job: a job of `spike` that runs at half its class's speed has its peak still
-/// coming at 45 s, but its age puts it past the class's peak, so it is charged 1 GiB with the
-/// margin for its next 28 slots (below the 10 GiB it will hold), and while it still holds 1 GiB a
-/// queued job of `spike` is placed. Once a reading shows its memory risen to 10 GiB the charge
-/// becomes the reading at every slot (the 1 GiB with the margin and the excess the reading shows
-/// beyond it), and the next walk refuses the queued job as `memory-curve` at slot 10, where its
-/// own class peaks (10 GiB counted, its peak with the margin new, 20 GiB the limit; at slot 0 it
-/// still fits), and places nothing. Catches a measured floor left out of the charge, which would
-/// book the job below its peak until it ends.
+/// coming at 45 s, but its age puts it past the class's peak, so it is charged 1 GiB for its next
+/// 28 slots (below the 10 GiB it will hold), and while a reading shows it at 1 GiB a queued job of
+/// `spike` is placed. Once a reading shows 11 GiB in use the 10 GiB beyond the job's 1 GiB are the
+/// residual at every slot, and the next walk refuses the queued job as `memory-curve` at slot 10,
+/// where its own class peaks (11 GiB counted, 10 GiB new, 20 GiB the limit; at slot 0 it still
+/// fits at 12 GiB), and places nothing. Catches a reading's excess left out of the charge, which
+/// would book the host below its memory until the job ends.
 #[test]
 fn a_slow_job_is_charged_below_its_coming_peak_and_the_next_walk_refuses_once_its_memory_rises() {
-    let (placed, _, refused) = slow(low());
+    let (placed, _, refused) = slow(GIB);
     assert_eq!(placed, ["s-1@a"]);
     assert_eq!(refused, None);
 
-    let risen = 10_240 * MIB;
-    let (placed, charged, refused) = slow(risen);
+    let (placed, charged, refused) = slow(11 * GIB);
     assert!(placed.is_empty());
     let held = HostCharge {
-        jobs: row(&[(28, low())]),
+        jobs: row(&[(28, GIB)]),
         leases: 0,
-        residual: risen - low(),
+        residual: 10 * GIB,
         limit: ROOM,
     };
-    assert!(held.jobs.iter().all(|slot| *slot < peak()));
     assert_eq!(charged, Some(held));
-    assert_eq!(refused, Some(("s-1".to_owned(), risen, peak(), ROOM)));
+    assert_eq!(refused, Some(("s-1".to_owned(), 11 * GIB, 10 * GIB, ROOM)));
 }
 
-/// Asserts the bound by the shadow for classes whose runs are alike (each taught one series, so a
-/// percentile of its runs is their value): with a job of `compile` 30 s old, one of `link` 10 s old and
-/// one of `spike` 45 s old on host `a`, the host's charge `H(k)` is at least the memory shadow's
-/// projection `P(k)` (the jobs' per-slot charges and the residual) at every slot, as a reading of
-/// the jobs' own figures (3 GiB with the margin) and one 2 GiB above them are heard. Here it is
-/// the projection exactly: 3 figures of 1 GiB with the margin for 15 slots, then the peak (the
-/// `link` job's) and 1 GiB (the `spike` job's) for 10, 1 GiB for 3 and nothing after, each plus the
-/// excess; so the fullest slot of `H` is the largest `P(k)`, the peak and 1 GiB with the margin
-/// (plus the excess), where the sum of the jobs' remaining maxima would be above it by 1 GiB with
-/// the margin. Catches a charge below the projection at a slot a job's peak is ahead of, a charge
-/// that counts every job's peak at every slot, and a residual measured against the wrong sum.
+/// Asserts the host's charge is `H = S + L + R` slot by slot: with a job of `compile` 30 s old, one
+/// of `link` 10 s old and one of `spike` 45 s old on host `a`, `S` is the three mean rows added
+/// (3 GiB for 15 slots, then 11 GiB for 10 (the `link` job's 10 GiB and the `spike` job's 1 GiB),
+/// 1 GiB for 3 and nothing after), `L` is 0, and `R` is the excess a reading shows beyond the
+/// jobs' own figures (3 GiB, 1 GiB each): 0 for a reading of 3 GiB and 2 GiB for one of 5 GiB. So
+/// `H(k)` is the sum plus the excess at every slot and its fullest slot is 11 GiB plus the excess,
+/// where the sum of the jobs' peaks would be 21 GiB. Catches a charge that counts every job's peak
+/// at every slot, and a residual measured against the wrong sum.
 #[test]
-fn the_charge_is_at_least_the_projection_of_the_shadow_at_every_slot() {
+fn the_charge_is_the_jobs_rows_plus_the_leases_and_the_excess_at_every_slot() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     let flat = flat_of("compile", BIG);
     let mut booked = Vec::new();
@@ -541,60 +504,55 @@ fn the_charge_is_at_least_the_projection_of_the_shadow_at_every_slot() {
         hear(
             &mut engine,
             "a",
-            (seq, 3 * low() + excess),
+            (seq, 3 * GIB + excess),
             NOW_MS - 1_000 + seq,
         );
         assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
         let held = charge(&engine, "a").unwrap();
-        let expected = row(&[(15, 3 * low()), (10, peak() + low()), (3, low())]);
-        let table = &engine.memory.tables[&host("a")];
-        assert_eq!(table.residual, excess);
-        let projected: Vec<u64> = table
-            .held
-            .iter()
-            .map(|held| held + table.residual)
-            .collect();
-        assert_eq!(projected.len(), MEMORY_SLOTS);
-        for (slot, projection) in projected.iter().enumerate() {
-            assert!(held.held_at(slot) >= *projection, "slot {slot}");
-            assert_eq!(held.held_at(slot), expected[slot] + excess, "slot {slot}");
+        let sum = row(&[(15, 3 * GIB), (10, 11 * GIB), (3, GIB)]);
+        let expected = HostCharge {
+            jobs: sum.clone(),
+            leases: 0,
+            residual: excess,
+            limit: 2 * ROOM,
+        };
+        assert_eq!(held, expected);
+        for (slot, charged) in sum.iter().enumerate() {
+            assert_eq!(held.held_at(slot), charged + excess, "slot {slot}");
         }
-        let most = projected.iter().copied().max().unwrap();
-        assert_eq!(most, peak() + low() + excess);
-        assert_eq!(held.peak(), most);
+        assert_eq!(held.peak(), 11 * GIB + excess);
     }
 }
 
-/// Asserts a running job above its charge: a job of `compile` 30 s old is charged 1 GiB with the
-/// margin; a reading that shows 9 GiB in use raises the host's charge to the reading (the charge
-/// and 9 GiB less it as the residual), and the next queued job of `compile` is refused as
-/// `memory-curve` at slot 0 (9 GiB counted, its peak with the margin new, 20 GiB the limit) and
-/// placed nowhere, while the
-/// running job stays live in the engine and the scheduler holds its lease. A later reading
-/// of 1 GiB with the margin lowers the charge and the same job is placed. Catches a job stopped
-/// or dropped for exceeding its charge, a residual that does not reach the next walk, and an
-/// excess kept after the reading falls.
+/// Asserts a running job above its charge: a job of `compile` 30 s old is charged 1 GiB; a
+/// reading that shows 11 GiB in use makes the residual 10 GiB, and the next queued job of
+/// `compile` is refused as `memory-curve` at slot 0 (11 GiB counted, its 10 GiB new, 20 GiB the
+/// limit) and placed nowhere, while the running job stays live in the engine and the scheduler
+/// holds its lease. A later reading of 1 GiB, heard with the job 33 s old, takes the residual
+/// back to 0 and the same job is placed. Catches a job stopped or dropped for exceeding its
+/// charge, a residual that does not reach the next walk, and an excess kept after the reading
+/// falls.
 #[test]
 fn a_job_above_its_profile_raises_the_charge_and_stays_live() {
-    let mut scene = Scene::new(Curves::On, ("compile", 30_000), 9 * GIB);
+    let mut scene = Scene::new(Curves::On, ("compile", 30_000), 11 * GIB);
     let queued = [scene.queue("c-1", "compile")];
     assert!(scene.walk(&queued, NOW_MS).is_empty());
     let held = HostCharge {
-        jobs: row(&[(15, low())]),
+        jobs: row(&[(15, GIB)]),
         leases: 0,
-        residual: 9 * GIB - low(),
+        residual: 10 * GIB,
         limit: ROOM,
     };
     assert_eq!(charge(&scene.engine, "a"), Some(held));
     assert_eq!(
         memory_refusal(&mut scene.engine, "a"),
-        Some(("c-1".to_owned(), 9 * GIB, peak(), ROOM))
+        Some(("c-1".to_owned(), 11 * GIB, 10 * GIB, ROOM))
     );
     let running = JobId::parse("run-1").unwrap();
     assert!(scene.engine.book.live.contains_key(&running));
     assert_eq!(scene.engine.sched().leases_held(), 1);
 
-    hear(&mut scene.engine, "a", (2, low()), NOW_MS + 2_000);
+    hear(&mut scene.engine, "a", (2, GIB), NOW_MS + 2_000);
     let placed = scene.walk(&queued, NOW_MS + 3_000);
     assert_eq!(placed_on(&placed), ["c-1@a"]);
     assert_eq!(
@@ -603,57 +561,54 @@ fn a_job_above_its_profile_raises_the_charge_and_stays_live() {
     );
 }
 
-/// Asserts that a lease that is no job counts at its flat memory: an action lease of 9 GiB on
-/// host `a`, beside a job of `compile` 30 s old, makes the host's charge `L = 9 GiB`, the job's
-/// 1 GiB with the margin and no residual when the reading shows both; the next job of `compile`
-/// is then refused as `memory-curve` at slot 0 (the sum counted, its peak with the margin new,
-/// 20 GiB the limit). When the
-/// reading does not show the lease yet (it shows the job alone) the charge is the same, `L` still
-/// counted and no residual below zero. A VM is not given to the scheduler here: the rig takes
-/// action leases only, and the VM's booked memory reaches `L` by the same sum. Catches a lease that
-/// is no job left out of the charge and one counted again in the residual.
+/// Asserts that a lease that is no job counts at its flat memory: an action lease of 10 GiB on
+/// host `a`, beside a job of `compile` 30 s old, makes the host's charge `L = 10 GiB`, the job's
+/// 1 GiB for 15 slots and no residual when the reading shows both; the next job of `compile` is
+/// then refused as `memory-curve` at slot 0 (11 GiB counted, its 10 GiB new, 20 GiB the limit).
+/// When the reading does not show the lease yet (it shows the job alone) the charge is the same,
+/// `L` still counted and no residual below zero. A VM is not given to the scheduler here: the rig
+/// takes action leases only, and the VM's booked memory reaches `L` by the same sum. Catches a
+/// lease that is no job left out of the charge and one counted again in the residual.
 #[test]
 fn an_action_lease_counts_at_its_flat_memory() {
-    for used in [low() + 9 * GIB, low()] {
+    for used in [GIB + 10 * GIB, GIB] {
         let mut scene = Scene::new(Curves::On, ("compile", 30_000), used);
-        take_action(&mut scene.engine, "a", ("tool", 9 * GIB));
+        take_action(&mut scene.engine, "a", ("tool", 10 * GIB));
         let queued = [scene.queue("c-1", "compile")];
         assert!(scene.walk(&queued, NOW_MS).is_empty());
         let held = HostCharge {
-            jobs: row(&[(15, low())]),
-            leases: 9 * GIB,
+            jobs: row(&[(15, GIB)]),
+            leases: 10 * GIB,
             residual: 0,
             limit: ROOM,
         };
         assert_eq!(charge(&scene.engine, "a"), Some(held));
-        let counted = low() + 9 * GIB;
         assert_eq!(
             memory_refusal(&mut scene.engine, "a"),
-            Some(("c-1".to_owned(), counted, peak(), ROOM))
+            Some(("c-1".to_owned(), 11 * GIB, 10 * GIB, ROOM))
         );
     }
 }
 
 /// Asserts the stop level: a reading of host `a` at its schedulable memory (20 GiB) makes its
-/// charge 20 GiB (the running job's 1 GiB with the margin and the rest as the residual), and every
-/// queued job is refused as `memory-curve` at slot 0 with that counted, what it is charged there
-/// new and 20 GiB the limit: a job of `compile` (its peak with the margin), a job of `short`
-/// (2 GiB with the margin) and a job that names its 1 GiB. A reading above the memory (24 GiB)
-/// refuses the same, counting the reading. Catches a job a full host still takes because it books
-/// little, and a limit that goes below zero.
+/// charge 20 GiB (the running job's 1 GiB and the rest as the residual), and every queued job is
+/// refused as `memory-curve` at slot 0 with that counted, what it is charged there new and 20 GiB
+/// the limit: a job of `compile` (10 GiB), a job of `short` (2 GiB) and a job that names its 1 GiB.
+/// A reading above the memory (24 GiB) refuses the same, counting the reading. Catches a job a
+/// full host still takes because it books little, and a limit that goes below zero.
 #[test]
 fn a_reading_at_the_memory_of_the_host_refuses_every_job() {
     let mut scene = Scene::new(Curves::On, ("compile", 30_000), ROOM);
     let named = scene.tables.share("n-1");
     let queued = [
-        (scene.queue("c-1", "compile"), peak()),
+        (scene.queue("c-1", "compile"), 10 * GIB),
         (named, GIB),
-        (scene.queue("s-1", "short"), margined(2_048)),
+        (scene.queue("s-1", "short"), 2 * GIB),
     ];
     let full = HostCharge {
-        jobs: row(&[(15, low())]),
+        jobs: row(&[(15, GIB)]),
         leases: 0,
-        residual: ROOM - low(),
+        residual: ROOM - GIB,
         limit: ROOM,
     };
     for (job, new) in queued {
@@ -670,12 +625,65 @@ fn a_reading_at_the_memory_of_the_host_refuses_every_job() {
     assert!(scene.walk(&queued, NOW_MS).is_empty());
     assert_eq!(
         memory_refusal(&mut scene.engine, "a"),
-        Some(("c-2".to_owned(), ROOM + 4 * GIB, peak(), ROOM))
+        Some(("c-2".to_owned(), ROOM + 4 * GIB, 10 * GIB, ROOM))
     );
 }
 
+/// Asserts what a job's fresh report does to its charge and to the residual: a job of `compile` 30 s
+/// old read at 3 GiB in use is charged 1 GiB at each of its 15 slots by its class and the other
+/// 2 GiB are the residual; once its agent's beat on `a` reports it holding 3 GiB, 1 s old, it is
+/// charged its 3 GiB for those 15 slots (the report carried only as far as its class's runs ran)
+/// and the residual is 0. A report 15 000 ms old is still fresh and one 15 001 ms old is not, and a
+/// report heard from another host is not its own: each leaves the charge as without a report.
+/// Catches a report not read, one kept past its freshness, one taken from the wrong host, and one
+/// carried beyond the job's class's runs.
+#[test]
+fn a_fresh_report_from_the_jobs_own_host_raises_its_charge_and_nothing_else_does() {
+    let mut scene = Scene::new(Curves::On, ("compile", 30_000), 3 * GIB);
+    let unreported = HostCharge {
+        jobs: row(&[(15, GIB)]),
+        leases: 0,
+        residual: 2 * GIB,
+        limit: ROOM,
+    };
+    let reported = HostCharge {
+        jobs: row(&[(15, 3 * GIB)]),
+        leases: 0,
+        residual: 0,
+        limit: ROOM,
+    };
+    let mut charged_after = |on: &str, heard_ms: u64| {
+        let memory = BTreeMap::from([("run-1".to_owned(), 3 * GIB)]);
+        scene
+            .engine
+            .jobs_memory_heard(&host(on), &memory, at(heard_ms));
+        assert!(scene.walk(&[], NOW_MS).is_empty());
+        charge(&scene.engine, "a")
+    };
+    assert_eq!(charged_after("b", NOW_MS - 1_000), Some(unreported.clone()));
+    assert_eq!(charged_after("a", NOW_MS - 1_000), Some(reported.clone()));
+    assert_eq!(charged_after("a", NOW_MS - 15_000), Some(reported));
+    assert_eq!(charged_after("a", NOW_MS - 15_001), Some(unreported));
+}
+
+/// Asserts which jobs a reading is netted of: a reading of 2 GiB heard 1 s before the walk shows
+/// no memory of a job of `compile` that started 500 ms before the walk (after the reading), so the
+/// residual is the whole 2 GiB; one that started 2 s before the walk (before the reading) is
+/// netted of its charge now (10 GiB, its class's peak, which is above the reading), so the
+/// residual is 0 and never below it. Catches a job started after the reading netted from it, which
+/// would hide the memory the reading shows, and a residual below zero.
+#[test]
+fn a_job_started_after_the_reading_is_not_netted_from_it() {
+    for (age_ms, residual) in [(500, 2 * GIB), (2_000, 0)] {
+        let mut scene = Scene::new(Curves::On, ("compile", age_ms), 2 * GIB);
+        assert!(scene.walk(&[], NOW_MS).is_empty());
+        let found = charge(&scene.engine, "a").map(|held| held.residual);
+        assert_eq!(found, Some(residual), "{age_ms}");
+    }
+}
+
 /// The walk of two queued jobs of `compile` over hosts `a` and `b`, each held to 20 GiB, each
-/// running a job of `compile` 30 s old and heard to show 1 GiB with the margin, under `curves`
+/// running a job of `compile` 30 s old and heard to show 1 GiB, under `curves`
 /// and `curve`, with the reading of `a` heard at `heard_ms` and `a` held to `capacity_a`: where
 /// each job was placed, and whether `a` and `b` have a charge.
 fn canary(
@@ -696,8 +704,8 @@ fn canary(
         );
         booked.push((name, held));
     }
-    hear(&mut engine, "a", (1, low()), heard_ms);
-    hear(&mut engine, "b", (1, low()), NOW_MS - 1_000);
+    hear(&mut engine, "a", (1, GIB), heard_ms);
+    hear(&mut engine, "b", (1, GIB), NOW_MS - 1_000);
     let open = open_of(&[("a", capacity_a), ("b", Some(ROOM))]);
     let queued = [
         queued_of(&tables, "c-1", "compile"),
@@ -787,7 +795,7 @@ fn a_named_host_with_no_capacity_has_no_charge() {
 }
 
 /// The walk of a queue of five jobs of four classes over hosts `a` and `b`, each held to 40 GiB
-/// and running a job (of `compile` and of `link`) and heard to show 1 GiB with the margin, under
+/// and running a job (of `compile` and of `link`) and heard to show 1 GiB, under
 /// `on` with `curve`:
 /// each placement as job, host and flat memory.
 fn queue_under(curve: CurveSettings) -> Vec<(String, String, u64)> {
@@ -801,7 +809,7 @@ fn queue_under(curve: CurveSettings) -> Vec<(String, String, u64)> {
         let model = queued_of(&tables, &format!("model-{name}"), class);
         let held = running(&mut engine, (name, job), (Some(&model), flat), Some(age_ms));
         booked.push((name, held));
-        hear(&mut engine, name, (1, low()), NOW_MS - 1_000);
+        hear(&mut engine, name, (1, GIB), NOW_MS - 1_000);
     }
     let open = open_of(&[("a", Some(2 * ROOM)), ("b", Some(2 * ROOM))]);
     let queued = [
@@ -838,7 +846,7 @@ fn with_no_memory_host_every_curve_host_is_judged_as_when_all_are_named() {
 
 /// The walk of two queued jobs of `compile` over hosts `a` and `b`, each of 16 GiB at the
 /// scheduler and held to 40 GiB by the room, each running a job of `compile` 30 s old (12.25 GiB
-/// booked) and heard to show 1 GiB with the margin, under `on` with `curve`: the placements, and
+/// booked) and heard to show 1 GiB, under `on` with `curve`: the placements, and
 /// what the scheduler refused of `a` and of `b` for memory (its booked-memory guard and its
 /// predicted-memory test).
 fn squeeze(curve: CurveSettings) -> (Vec<String>, (u64, u64)) {
@@ -855,7 +863,7 @@ fn squeeze(curve: CurveSettings) -> (Vec<String>, (u64, u64)) {
             Some(30_000),
         );
         booked.push((name, held));
-        hear(&mut engine, name, (1, low()), NOW_MS - 1_000);
+        hear(&mut engine, name, (1, GIB), NOW_MS - 1_000);
     }
     let open = open_of(&[("a", Some(40 * GIB)), ("b", Some(40 * GIB))]);
     let queued = [
@@ -893,16 +901,16 @@ fn the_scheduler_leaves_memory_to_the_walk_only_on_the_hosts_the_walk_judges() {
 }
 
 /// Asserts the jobs the charge counts as the pass holds them: on a host `a` named for memory, a
-/// job of `compile` 30 s old (1 GiB with the margin), a job of `short` 10 s old (charged and seen
-/// at 2 GiB with the margin, below its flat booking), a job that names its memory (1 GiB, 5 s
-/// old, charged and seen at 1 GiB) and a job of `compile` placed and not started (its peak with the
-/// margin, and nothing seen of it in the reading) make `S`, and a reading 512 MiB above what the
-/// started jobs show makes the residual 512 MiB. The charge by slot is the four jobs' charges
-/// added: the `compile` job's 1 GiB for 15 slots, the `short` job's 2 GiB for 5, the named job's
-/// 1 GiB at every slot and the unstarted job's from age 0 (the peak for 10 slots, 1 GiB for 20).
-/// Catches a job with no class or no start dropped
-/// from the charge, a flat-shaped class charged its flat booking while it holds less, and an
-/// unstarted job counted in what the reading has seen.
+/// job of `compile` 30 s old (1 GiB), a job of `short` 10 s old (charged and seen at 2 GiB, below
+/// its flat booking), a job that names its memory (1 GiB, 5 s old, charged and seen at 1 GiB) and
+/// a job of `compile` placed and not started (10 GiB, and nothing seen of it in the reading) make
+/// `S`, and a reading 512 MiB above what the started jobs show (4 GiB) makes the residual 512 MiB.
+/// The charge by slot is the four jobs' charges added: the `compile` job's 1 GiB for 15 slots, the
+/// `short` job's 2 GiB for 5, the named job's 1 GiB at every slot and the unstarted job's mean row
+/// from age 0 (10 GiB for 10 slots, 1 GiB for 20): 14 GiB for 5 slots, 12 GiB for 5, 3 GiB for 5,
+/// 2 GiB for 15 and 1 GiB after. Catches a job with no class or no start dropped from the charge,
+/// a flat-shaped class charged its flat booking while it holds less, and an unstarted job counted
+/// in what the reading has seen.
 #[test]
 fn a_job_with_no_class_or_no_start_or_a_flat_shaped_class_is_charged_as_the_pass_holds_it() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
@@ -920,18 +928,17 @@ fn a_job_with_no_class_or_no_start_or_a_flat_shaped_class_is_charged_as_the_pass
     for (name, held, age_ms) in jobs {
         booked.push(("a", running(&mut engine, ("a", name), held, age_ms)));
     }
-    let short_held = margined(2_048);
-    assert!(short_held < short_flat);
-    let seen = low() + short_held + GIB;
+    assert!(2 * GIB < short_flat);
+    let seen = GIB + 2 * GIB + GIB;
     hear(&mut engine, "a", (1, seen + 512 * MIB), NOW_MS - 1_000);
     let open = open_of(&[("a", Some(2 * ROOM))]);
     assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
     let held = HostCharge {
         jobs: row(&[
-            (5, low() + short_held + GIB + peak()),
-            (5, low() + GIB + peak()),
-            (5, 2 * low() + GIB),
-            (15, low() + GIB),
+            (5, 14 * GIB),
+            (5, 12 * GIB),
+            (5, 3 * GIB),
+            (15, 2 * GIB),
             (MEMORY_SLOTS - 30, GIB),
         ]),
         leases: 0,
@@ -944,18 +951,18 @@ fn a_job_with_no_class_or_no_start_or_a_flat_shaped_class_is_charged_as_the_pass
 /// Asserts a job that names its memory on a judged host: a queued job that names 2 GiB beside a
 /// job of `compile` 30 s old is placed on `a`, booked its 2 GiB, and adds those 2 GiB to the host's
 /// charge at every slot (it has no class to charge it by, so its charge from age 0 is its booking,
-/// flat), beside the running job's 1 GiB with the margin for 15 slots. Catches a named memory
+/// flat), beside the running job's 1 GiB for 15 slots. Catches a named memory
 /// charged by the class its job belongs to.
 #[test]
 fn a_job_that_names_its_memory_is_charged_what_it_names() {
-    let mut scene = Scene::new(Curves::On, ("compile", 30_000), low());
+    let mut scene = Scene::new(Curves::On, ("compile", 30_000), GIB);
     let needs = Needs::Shape(Resources::new(1_000, 2 * GIB, 0, None).unwrap());
     let named = scene.tables.submit_with("n-1", needs, 600);
     let placed = scene.walk(&[named], NOW_MS);
     assert_eq!(placed_on(&placed), ["n-1@a"]);
     assert_eq!(memory_of(placed[0].2), 2 * GIB);
     let held = HostCharge {
-        jobs: row(&[(15, low() + 2 * GIB), (MEMORY_SLOTS - 15, 2 * GIB)]),
+        jobs: row(&[(15, 3 * GIB), (MEMORY_SLOTS - 15, 2 * GIB)]),
         leases: 0,
         residual: 0,
         limit: ROOM,

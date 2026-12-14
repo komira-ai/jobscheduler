@@ -93,6 +93,10 @@ pub const PROFILER_CMD: &str = "/usr/sbin/system_profiler SPDisplaysDataType -js
 pub const CPU_CMD: &str = "/usr/bin/getconf _NPROCESSORS_ONLN";
 pub const MEMSIZE_CMD: &str = "/usr/sbin/sysctl -n hw.memsize";
 pub const OS_VERSION_CMD: &str = "/usr/sbin/sysctl -n kern.osproductversion";
+/// The command that reads whether a Mac's compressor and swap are active; a farm Mac prints
+/// `1\n1\n`.
+pub const COMPRESSOR_CMD: &str =
+    "/usr/sbin/sysctl -n vm.compressor.config.compressor_active vm.compressor.config.swap_active";
 pub const OPEN_FILES_CMD: &str = "/usr/sbin/sysctl -n kern.maxfiles kern.maxfilesperproc";
 /// What [`OPEN_FILES_CMD`] prints on a farm Mac: `kern.maxfiles` 491,520 and
 /// `kern.maxfilesperproc` 245,760.
@@ -473,6 +477,7 @@ pub fn mac_host() -> Host {
             .with(CPU_CMD, Ok("10\n"))
             .with(MEMSIZE_CMD, Ok("17179869184\n"))
             .with(OS_VERSION_CMD, Ok("26.1\n"))
+            .with(COMPRESSOR_CMD, Ok("1\n1\n"))
             .with(OPEN_FILES_CMD, Ok(FARM_OPEN_FILES))
             .with(PROFILER_CMD, Ok(APPLE_M2))
             .with(IOREG_CMD, Ok(&ioreg())),
@@ -675,6 +680,7 @@ pub fn hello(host: &str) -> Hello {
         agent_version: "0.1.0".to_owned(),
         swap_bytes: None,
         zswap: None,
+        compressor: None,
         agent_start_secs: None,
         instance: None,
         shape: WireShape {

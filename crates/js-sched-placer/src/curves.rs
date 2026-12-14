@@ -141,68 +141,38 @@ pub struct ClassChecks {
 }
 
 /// What `/metrics` reads of the memory shadow under `--placement-curves shadow` and `on`
-/// (`docs/design/placement-profiles-live.md`, "Memory over time, in shadow"): how each placement
-/// compared with what a booking that follows the classes' memory curves would have done, and
-/// how each host's projected memory compared with what its readings then showed. Every count is
-/// since the server started; nothing in it places a job.
+/// (`docs/design/memory-over-time.md`, section 2, "The shadow's counts"): how each placement
+/// compared with what the mean memory charge would have done, each host's last reading and
+/// charge, and what each prediction of a host's or a running job's memory later met. Every count
+/// is since the server started; nothing in it places a job.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryShadowView {
-    /// Placements the memory curve would have made at the same walk: it fitted the host the flat
-    /// booking chose, and fitted no host the flat memory booking refused at an earlier walk.
-    pub same: u64,
-    /// Placements the memory curve would have made sooner: at an earlier walk it fitted a host
-    /// the flat memory booking refused, while the job was placed nowhere.
-    pub sooner: u64,
-    /// Placements the memory curve would not have made: its projection of the host the flat
-    /// booking chose, with the job's curve added, was over the host's memory at some slot.
-    pub later: u64,
-    /// Of the placements counted in [`MemoryShadowView::later`], those on a host whose memory
-    /// the walk judged by each running job's memory charge under `--placement-curves on`: the
-    /// charge admitted the job and the shadow's projection refused it. The two charge a job by
-    /// one rule, so a count here is a class the shadow books flat (before its profile has scored
-    /// sixteen runs, or while its held-out check holds a miss) or a defect in one of the two
-    /// tables, not a second opinion.
-    pub on_admitted_shadow_refused: u64,
-    /// The sum, over the placements counted in [`MemoryShadowView::sooner`], of the time from
-    /// the first walk the memory curve fitted a host to the placement, in milliseconds.
-    pub sooner_ms: u64,
-    /// Placements a booking by each running job's remaining maximum
-    /// (`docs/design/memory-over-time.md`, section 2) would have made at the same walk, judged
-    /// as [`MemoryShadowView::same`] is, with that booking in place of the per-slot curve.
+    /// Placements the mean charge (`docs/design/memory-host-charge.md`, section 1) would have
+    /// made at the same walk: the job's mean row from age 0 fitted the charge of the host it was
+    /// placed on, and fitted no host the flat memory booking refused at an earlier walk.
     pub remaining_same: u64,
-    /// Placements the remaining maximum would have made sooner: at an earlier walk it fitted a
-    /// host the flat memory booking refused, while the job was placed nowhere.
+    /// Placements the mean charge would have made sooner: at an earlier walk the job's row fitted
+    /// a host the flat memory booking refused, while the job was placed nowhere.
     pub remaining_sooner: u64,
-    /// Placements the remaining maximum would not have made: the host the flat booking chose
-    /// was over its memory by it.
+    /// Placements the mean charge would not have made: the job's row did not fit the charge of
+    /// the host it was placed on.
     pub remaining_later: u64,
     /// The sum, over the placements counted in [`MemoryShadowView::remaining_sooner`], of the
-    /// time from the first walk the remaining maximum fitted a host to the placement, in
-    /// milliseconds.
+    /// time from the first walk the job's row fitted a host to the placement, in milliseconds.
     pub remaining_sooner_ms: u64,
-    /// Each host's projection and its comparisons with its readings.
+    /// Each host's last reading and charge.
     pub hosts: BTreeMap<HostId, HostMemoryShadow>,
     /// Each host's and each running job's predicted memory against what was later held.
     pub held: MemoryHeld,
 }
 
-/// One host's memory projection and how it compared with what the host then used.
+/// One host's last reading and memory charge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HostMemoryShadow {
-    /// What the host's live jobs are projected to hold now, by their classes' memory curves
-    /// (their flat memory booking where a class has none), in bytes, as the last walk found it.
-    pub projected_bytes: u64,
     /// The memory the host's last reading showed in use, in bytes; `None` before its first.
     pub measured_bytes: Option<u64>,
-    /// Readings compared with the projection the walk before them made of their moment.
-    pub checks: u64,
-    /// The comparisons in which the reading showed more than that projection.
-    pub too_low: u64,
-    /// The sum, over the comparisons counted in [`HostMemoryShadow::too_low`], of what the reading
-    /// showed beyond the projection, in bytes.
-    pub short_bytes: u64,
-    /// The host's memory charge by remaining maximum, `H = S + L + R`
-    /// (`docs/design/memory-over-time.md`, section 3), in bytes, as the last walk ended; `None`
+    /// The fullest slot of the host's mean memory charge, `H = L + R + sum_j b_j`
+    /// (`docs/design/memory-host-charge.md`, section 1), in bytes, as the last walk ended; `None`
     /// while the host has no fresh reading (it books flat then). What its readings later showed
     /// against it is in [`MemoryShadowView::held`].
     pub remaining_bytes: Option<u64>,
@@ -227,12 +197,14 @@ pub struct HeldCount {
     pub above_bytes: u64,
 }
 
-/// One host's pairs, at each slot of [`HELD_SLOTS`] in order, by today's charge
-/// (`docs/design/memory-over-time.md`) and by the mean charge
-/// (`docs/design/memory-host-charge.md`, section 1).
+/// One host's pairs, at each slot of [`HELD_SLOTS`] in order, by the charge the walk kept of the
+/// host (`today`: the mean charge the memory charge computed, its placements on the host included)
+/// and by step A's own reading of the mean charge (`docs/design/memory-host-charge.md`, section
+/// 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeldPairs {
-    /// By today's charge.
+    /// By the charge the walk kept of the host; a host the walk refused for want of swap keeps
+    /// none.
     pub today: [HeldCount; 6],
     /// By the mean charge.
     pub mean: [HeldCount; 6],
