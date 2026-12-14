@@ -1,5 +1,7 @@
-//! What a pass over the queued jobs saw ([`Seen`]), so that a pass after a heartbeat runs only
-//! when something it depends on changed since the last pass ([`SchedPlacer::place_jobs_if_changed`]),
+//! What a pass over the queued jobs saw ([`Seen`]), so that a pass after a submit or a heartbeat
+//! runs only when something it depends on changed since the last pass
+//! ([`SchedPlacer::place_jobs_if_changed`]), and walks only the jobs queued since when they are
+//! all that changed ([`super::jobs_resume`]),
 //! and the job tables a pass read ([`Tables`]), so that a pass reads them again only when they
 //! changed ([`SchedPlacer::tables`]), and then only the rows that changed, from the store's feed,
 //! and not for a job a submit of this server just recorded, which is added to them instead
@@ -16,9 +18,11 @@
 //!   theirs changed; the queued jobs no commit touched are not read again. Only where the feed
 //!   cannot tell (a store that tells no head, a feed trimmed or too long since) are the four
 //!   tables read in full. The placer counts each change of what the tables hold
-//!   ([`SchedPlacer::tables`]): a job submitted, cancelled or placed, its queue status written,
-//!   an allocation booked or freed, a mark or a cordon written; a commit that changes none of
-//!   them (a running job's start or end, a host's node row, a duty's row) is not counted;
+//!   ([`SchedPlacer::tables`]): a job submitted, cancelled or placed, an allocation booked or
+//!   freed, a mark or a cordon written; and apart, each change other than a job newly queued. A
+//!   commit that changes none of them (a running job's start or end, a host's node row, a duty's
+//!   row) is not counted, nor is a queued job's queue status written (what a pass writes on the
+//!   jobs it did not place), which no placement reads: the tables keep it all the same;
 //! - the engine's picture of the hosts, which the registry changes through the
 //!   [`js_registry::Placer`] calls only. The placer counts each call that changed it
 //!   ([`SchedPlacer::engine_changes`]): a hello, a heartbeat that gave up an allocation, and a
@@ -37,8 +41,11 @@
 //! - what pass 2 told of the queued jobs since the last pass ([`SchedPlacer::note_outcomes`]);
 //! - the clock.
 //!
-//! A pass after a heartbeat is skipped when the first four are as the last pass that ran
-//! found them, that pass failed no read and no write, and nothing waits from pass 2. A skipped
+//! A pass after a submit or a heartbeat is skipped when the first four are as the last pass that
+//! ran found them, that pass failed no read and no write, and nothing waits from pass 2; when
+//! the only changes of the job tables were jobs newly queued, it walks those alone from where
+//! the last pass's walk ended, if that pass placed nothing and they queue behind every job it
+//! walked ([`super::jobs_resume`]), and the whole queue otherwise. A skipped
 //! pass would have placed nothing and written nothing, except what the clock alone changes,
 //! and what a host's load alone changes: a whole-host job's mark that turns at its drain time
 //! or at the end of a bar, a stored mark whose host's hello is waited for past the wait its
@@ -63,6 +70,7 @@ use js_types::{HostId, Timestamp};
 
 use super::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
 use super::jobs_oldest::OldestQueued;
+use super::jobs_resume::Resume;
 use crate::place::SchedPlacer;
 
 /// What one pass over the queued jobs depended on besides the clock and pass 2, as it stood
@@ -72,6 +80,8 @@ pub(crate) struct Seen {
     /// How many changes of what the job tables hold the placer had counted
     /// ([`SchedPlacer::tables`]).
     tables: u64,
+    /// How many of those were other than a job newly queued ([`SchedPlacer::tables`]).
+    reshaped: u64,
     /// How many changes the engine had been told of from outside the passes.
     engine: u64,
     /// The hosts open to jobs, each with what it offers.
@@ -82,6 +92,18 @@ pub(crate) struct Seen {
     tainted: BTreeSet<HostId>,
     /// The pool's whole-node settings.
     whole: Option<WholeNodeConfig>,
+}
+
+impl Seen {
+    /// Whether `now` is what this found but for jobs newly queued since: every change of the
+    /// job tables counted since was a job queued, and the rest is the same.
+    fn but_added(&self, now: &Seen) -> bool {
+        let added = Seen {
+            tables: now.tables,
+            ..self.clone()
+        };
+        added == *now
+    }
 }
 
 /// The job tables as one pass read them.
@@ -152,6 +174,10 @@ impl PassMetrics for Watched<'_> {
         self.metrics.store_write_failed();
     }
 
+    fn jobs_examined(&self, count: usize) {
+        self.metrics.jobs_examined(count);
+    }
+
     fn refused(&self, host: &HostId, reason: &'static str) {
         self.metrics.refused(host, reason);
     }
@@ -184,22 +210,28 @@ impl Tables {
     /// Brings the tables up to date with `changes`, which the store's feed told since they
     /// were read, and with `marks` and `cordons` read again when the feed said one of theirs
     /// changed: each job and allocation told takes the place of its earlier record, in queue
-    /// order and in job id order, or goes. Whether what they hold changed.
+    /// order and in job id order, or goes. Whether what they hold changed, and whether it
+    /// changed other than by jobs newly queued ([`Applied`]). A queued job whose record changed
+    /// in its queue status alone changes nothing a pass places by: it is kept, and not counted.
     fn apply(
         &mut self,
         changes: TableChanges,
         marks: Option<Vec<MarkRecord>>,
         cordons: Option<BTreeMap<HostId, Timestamp>>,
-    ) -> bool {
+    ) -> Applied {
         let TableChanges { queued, live, .. } = changes;
         let was: BTreeMap<JobId, JobRecord> = self
             .queued
             .extract_if(.., |job| queued.contains_key(&job.id))
             .map(|job| (job.id.clone(), job))
             .collect();
-        let mut changed = false;
+        let mut applied = Applied::default();
         for (job, record) in queued {
-            changed |= was.get(&job) != record.as_ref();
+            match (was.get(&job), record.as_ref()) {
+                (None, Some(_)) => applied.added = true,
+                (Some(was), Some(now)) if noted_only(was, now) => {}
+                (was, now) => applied.reshaped |= was != now,
+            }
             if let Some(record) = record {
                 let at = self
                     .queued
@@ -213,7 +245,7 @@ impl Tables {
             .map(|allocation| (allocation.job.clone(), allocation))
             .collect();
         for (job, allocation) in live {
-            changed |= held.get(&job) != allocation.as_ref();
+            applied.reshaped |= held.get(&job) != allocation.as_ref();
             if let Some(allocation) = allocation {
                 let at = self
                     .live
@@ -222,17 +254,35 @@ impl Tables {
             }
         }
         if let Some(marks) = marks {
-            changed |= self.marks != marks;
+            applied.reshaped |= self.marks != marks;
             self.marks = marks;
         }
         // A cordon's lapse is read as the time it had left, so two reads never hold the same
         // times: one read again counts as a change.
         if let Some(cordons) = cordons {
-            changed = true;
+            applied.reshaped = true;
             self.cordons = cordons;
         }
-        changed
+        applied
     }
+}
+
+/// What bringing the job tables up to date changed ([`Tables::apply`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct Applied {
+    /// A job not queued in them before is queued now.
+    added: bool,
+    /// Something else changed: a queued job changed (other than in its queue status) or went, an
+    /// allocation, a mark or a cordon changed.
+    reshaped: bool,
+}
+
+/// Whether the queued job's record `now` is `was` but for its queue status: what a pass
+/// writes on a job it did not place ([`JobStore::note_queue`]), which no placement reads.
+fn noted_only(was: &JobRecord, now: &JobRecord) -> bool {
+    let mut unnoted = was.clone();
+    unnoted.queue = now.queue.clone();
+    unnoted == *now
 }
 
 /// `mutex` locked, when no one holds it now; `None`, without waiting, when someone does.
@@ -247,9 +297,11 @@ fn lock_if_free<T>(mutex: &std::sync::Mutex<T>) -> Option<MutexGuard<'_, T>> {
 impl SchedPlacer {
     /// [`SchedPlacer::place_jobs_with`], unless nothing the pass depends on changed since the
     /// last pass that ran (the module docs): then nothing is placed, and the answer is `None`.
-    /// The job tables are brought up to date first ([`SchedPlacer::tables`]), which reads
-    /// nothing when no commit came since and only the store's feed when one did. The server
-    /// runs it after a host's heartbeat; the tick runs every pass.
+    /// When the only changes were jobs newly queued, the pass walks those alone, from where the
+    /// last pass's walk ended, when it can ([`super::jobs_resume`]). The job tables are brought
+    /// up to date first ([`SchedPlacer::tables`]), which reads nothing when no commit came since
+    /// and only the store's feed when one did. The server runs it after a submit and after a
+    /// host's heartbeat; the tick runs every pass.
     ///
     /// # Errors
     /// As [`SchedPlacer::place_jobs_with`].
@@ -262,13 +314,18 @@ impl SchedPlacer {
         let _pass = self.pass();
         let (tables, now) = self.taken(jobs, hosts, sinks.1)?;
         let told = !lock(&self.outcomes).is_empty();
-        if !told && lock(&self.seen).as_ref() == Some(&now) {
+        let last = lock(&self.seen).clone();
+        if !told && last.as_ref() == Some(&now) {
             #[cfg(any(test, feature = "test-support"))]
             self.skipped
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Ok(None);
         }
-        self.pass_seen(jobs, hosts, sinks, (tables, now)).map(Some)
+        // Only jobs newly queued since the last pass: its walk goes on behind them.
+        let added = !told && last.is_some_and(|last| last.but_added(&now));
+        let resume = lock(&self.resume).take().filter(|_| added);
+        self.pass_seen(jobs, hosts, sinks, (tables, now), resume)
+            .map(Some)
     }
 
     /// The job tables brought up to date ([`SchedPlacer::tables`]), and what a pass on `hosts`
@@ -290,28 +347,33 @@ impl SchedPlacer {
     }
 
     /// One pass over the queued jobs, under the pass's lock, on `tables`, that began when it
-    /// found `now`: what it found is kept for the next [`SchedPlacer::place_jobs_if_changed`]
-    /// when the pass failed no write, and forgotten otherwise, so the next pass runs. The sizes
-    /// it changed are then written to the store ([`SchedPlacer::write_sizes`]). The pass tells
-    /// `metrics` first how many queued jobs `tables` hold, the jobs it examines.
+    /// found `now`, walking from `resume` when it is given and still holds
+    /// ([`super::jobs_resume`]): what it found is kept for the next
+    /// [`SchedPlacer::place_jobs_if_changed`] when the pass failed no write, and forgotten
+    /// otherwise, so the next pass runs; where its walk ended is kept with it when it placed
+    /// nothing. The sizes it changed are then written to the store
+    /// ([`SchedPlacer::write_sizes`]).
     pub(crate) fn pass_seen<S: js_state::Store, I: IdSource>(
         &self,
         jobs: &JobStore<S, I>,
         hosts: &JobHosts<'_>,
         (starts, metrics): (&dyn JobStarts, &dyn PassMetrics),
         (tables, now): (Arc<Tables>, Seen),
+        resume: Option<Resume>,
     ) -> Result<Vec<JobId>, JobStoreError> {
         *lock(&self.seen) = None;
-        metrics.jobs_examined(tables.queued.len());
+        *lock(&self.resume) = None;
         let watched = Watched {
             metrics,
             failed: Cell::new(false),
         };
-        let placed = self.place_queued(jobs, hosts, (starts, &watched), &tables);
+        let sinks = (starts, &watched as &dyn PassMetrics);
+        let (placed, next) = self.place_queued(jobs, hosts, sinks, (&tables, resume));
         // What the pass taught and placed is kept for the next server (`crate::sizes`).
         self.write_sizes(jobs);
         if !watched.failed.get() {
             *lock(&self.seen) = Some(now);
+            *lock(&self.resume) = next;
         }
         Ok(placed)
     }
@@ -323,6 +385,9 @@ impl SchedPlacer {
         drop(self.engine());
         Seen {
             tables,
+            reshaped: self
+                .tables_reshaped
+                .load(std::sync::atomic::Ordering::SeqCst),
             engine: self.engine_changes(),
             open: hosts.open.clone(),
             hello: hosts.hello.clone(),
@@ -403,7 +468,7 @@ impl SchedPlacer {
             tables: Arc::clone(&tables),
             added: false,
         });
-        Ok((tables, self.count_tables_changed()))
+        Ok((tables, self.count_reshaped()))
     }
 
     /// Brings `read`, the tables kept at the store's head `after`, up to date with the changes
@@ -426,7 +491,10 @@ impl SchedPlacer {
         let cordons = changes.cordons.then(|| jobs.cordons()).transpose()?;
         let cordons = cordons.map(|cordons| cordons_from(cordons, self.clock.now()));
         let head = changes.head;
-        if Arc::make_mut(&mut read.tables).apply(changes, marks, cordons) {
+        let applied = Arc::make_mut(&mut read.tables).apply(changes, marks, cordons);
+        if applied.reshaped {
+            self.count_reshaped();
+        } else if applied.added {
             self.count_tables_changed();
         }
         read.head = Some(head);
@@ -443,6 +511,14 @@ impl SchedPlacer {
     fn count_tables_changed(&self) -> u64 {
         let ordering = std::sync::atomic::Ordering::SeqCst;
         self.tables_changed.fetch_add(1, ordering).saturating_add(1)
+    }
+
+    /// Counts a change of what the job tables hold other than a job newly queued, answering
+    /// the count of every change with it.
+    fn count_reshaped(&self) -> u64 {
+        let ordering = std::sync::atomic::Ordering::SeqCst;
+        self.tables_reshaped.fetch_add(1, ordering);
+        self.count_tables_changed()
     }
 
     /// Adds the job a submit of this server just recorded, `inserted`, to the job tables the

@@ -215,7 +215,7 @@ the starting point of this design, not part of it. That move also retires `js-vm
 stops building and publishing it, hostkeeper's desired state and the apt suites drop it, and `packaging/js-vm-payload/`
 goes, with the docs and site pages that name it. Whatever of that is still on `main` when step I10 lands, I10 removes
 (the workflows `artifacts.yml`, `farm.yml`, `release.yml` and `hostkeeper-desired.yml`, `crates/xtask`,
-`docs/release.md`, `docs/farm.md`, `docs/design/jobscheduler-design.md`, `site/content/install.html` and its test),
+`docs/release.md`, `docs/farm.md`, `docs/design/jobscheduler-design.md`, `docs/install.md` and its test),
 so the end state has no `js-vm-payload` at all. This design assumes the files keep the paths the payload package gave them
 (`/usr/bin/js-vmm`, `/var/lib/js-vm/bin/`, `/var/lib/js-vm/base/`); if the move chose others, steps I5 and I10 start
 from those.

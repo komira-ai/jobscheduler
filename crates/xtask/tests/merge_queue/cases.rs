@@ -2,8 +2,8 @@
 //! checked, or hold the queue, is refused with exactly its own lines.
 
 use crate::check::{
-    AGGREGATE, ALWAYS, CANCEL, COMPARE_BASE, COMPARE_STEP, GROUP, GROUP_BASE, NOT_REUSED,
-    QUEUE_RUN_IF, fail_if, problems, ruleset,
+    AGGREGATE, ALWAYS, CANCEL, COMPARE_BASE, COMPARE_STEP, GROUP, NOT_REUSED, QUEUE_RUN_IF,
+    fail_if, problems, ruleset,
 };
 use crate::read;
 
@@ -390,48 +390,38 @@ fn a_lookup_that_skips_a_job_the_queue_did_not_pass_is_refused() {
 
 #[test]
 fn a_read_of_the_pull_request_event_or_of_the_wrong_base_is_refused() {
-    let site_base = "          BASE: ${{ github.base_ref }}\n          GROUP_BASE:";
-    let site_env = format!("          GROUP_BASE: {GROUP_BASE}\n");
-    let site_run = " --group-base \"$GROUP_BASE\"";
-    let no_group_base = format!(
-        "lint, step site: does not pass `{GROUP_BASE}` as --group-base, so a merge group's change is not read"
-    );
+    let lint = "  lint:\n    runs-on: ubuntu-latest\n";
+    let lint_env = |value: &str| format!("{lint}    env:\n      PR: {value}\n");
     let compare =
         format!("coverage, step {COMPARE_STEP}: does not read the baseline of `{COMPARE_BASE}`");
     refused(&[
         (
             File::Ci,
-            site_base,
-            "          BASE: ${{ github.event.pull_request.base.ref }}\n          GROUP_BASE:",
+            lint,
+            &lint_env("${{ github.event.pull_request.base.ref }}"),
             &["lint: reads github.event.pull_request, which a merge group does not have"],
         ),
         (
             File::Ci,
-            site_base,
-            "          BASE: ${{ github.head_ref }}\n          GROUP_BASE:",
+            lint,
+            &lint_env("${{ github.head_ref }}"),
             &["lint: reads github.head_ref, which is empty on a merge group"],
         ),
         (
             File::Ci,
-            &site_env,
-            "          GROUP_BASE: ${{ github.event.merge_group.head_sha }}\n",
+            lint,
+            &lint_env("${{ github.event.merge_group.head_sha }}"),
             &[
                 "lint: reads merge_group.head_sha, where its base_sha is meant (HEAD is the group's head)",
-                "lint, step site: reads github.base_ref, empty on a merge group, and not github.event.merge_group.base_sha",
-                &no_group_base,
             ],
         ),
-        // The step before this change: the base branch alone.
+        // A base branch read beside the merge group's base in the job's own keys passes.
         (
             File::Ci,
-            &site_env,
-            "",
-            &[
-                "lint, step site: reads github.base_ref, empty on a merge group, and not github.event.merge_group.base_sha",
-                &no_group_base,
-            ],
+            lint,
+            &lint_env("${{ github.base_ref }} ${{ github.event.merge_group.base_sha }}"),
+            &[],
         ),
-        (File::Ci, site_run, "", &[&no_group_base]),
         (
             File::Ci,
             COMPARE_BASE,
@@ -455,17 +445,13 @@ fn a_read_of_the_pull_request_event_or_of_the_wrong_base_is_refused() {
         ),
         (
             File::Ci,
-            "  lint:\n    runs-on: ubuntu-latest\n",
-            "  lint:\n    runs-on: ubuntu-latest\n    env:\n      PR: ${{ github.base_ref }}\n",
+            lint,
+            &lint_env("${{ github.base_ref }}"),
             &[
                 "lint: reads github.base_ref, empty on a merge group, and not github.event.merge_group.base_sha",
             ],
         ),
     ]);
-    assert_eq!(
-        edited(File::Ci, "      - id: site\n", "      - id: sites\n"),
-        ["lint: no step `site`"]
-    );
     assert_eq!(
         edited(File::Ci, &format!("name: {COMPARE_STEP}"), "name: Compare"),
         [format!("coverage: no step `{COMPARE_STEP}`")]
@@ -539,7 +525,6 @@ fn the_readers_see_each_spelling_they_are_given() {
             "concurrency: missing",
             "jobs: no job all-passed, the check main's ruleset requires",
             "jobs: no job queue-run, so a push runs every job its merge group passed",
-            "lint: no step `site`",
             "coverage: no step `Compare with the base branch`",
         ]
     );

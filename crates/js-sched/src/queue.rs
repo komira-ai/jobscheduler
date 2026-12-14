@@ -72,34 +72,74 @@ pub trait QueueBackfill<J, H> {
 /// **No mark (row 17).** Nothing is marked or kept for an entry that waits beyond this walk,
 /// and nothing that runs is stopped for it: the next walk holds again, from the hosts as they
 /// are then.
-pub fn walk_in_order<J, H: Ord + Clone, B: QueueBackfill<J, H>>(
+pub fn walk_in_order<J: Clone, H: Ord + Clone, B: QueueBackfill<J, H>>(
     queue: &[J],
     hosts: &BTreeSet<H>,
     walk: &mut B,
 ) -> Vec<Option<H>> {
-    let mut open = hosts.clone();
-    let mut held: BTreeMap<H, B::Start> = BTreeMap::new();
-    let mut waited: Vec<&J> = Vec::new();
+    walk_on(queue, &mut Walked::new(hosts), walk)
+}
+
+/// Where a walk ([`walk_in_order`]) stands after the entries it walked: the hosts no entry
+/// holds, the hosts held with the start each is held for, and the entries that waited, each
+/// once for its size. [`walk_on`] walks more entries from it, as if they had been behind the
+/// last entry walked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Walked<J, H, S> {
+    /// The hosts no entry holds.
+    pub open: BTreeSet<H>,
+    /// The hosts held, each with the start of the entry it is held for.
+    pub held: BTreeMap<H, S>,
+    /// The entries that waited and were the same size as no entry that waited before them, in
+    /// queue order.
+    pub waited: Vec<J>,
+}
+
+impl<J, H: Ord + Clone, S> Walked<J, H, S> {
+    /// A walk of no entry yet over `hosts`: every host open, none held.
+    #[must_use]
+    pub fn new(hosts: &BTreeSet<H>) -> Self {
+        Self {
+            open: hosts.clone(),
+            held: BTreeMap::new(),
+            waited: Vec::new(),
+        }
+    }
+}
+
+/// [`walk_in_order`] of `queue` from `walked`, where a walk of the entries before them left
+/// off, which it brings to where it stands after `queue`: for each entry of `queue`, the host
+/// it was placed on, or `None`. The entries of `walked` and of `queue` are judged by `walk`
+/// alike, so a walk of a queue in two parts decides as a walk of the whole does.
+pub fn walk_on<J: Clone, H: Ord + Clone, B: QueueBackfill<J, H>>(
+    queue: &[J],
+    walked: &mut Walked<J, H, B::Start>,
+    walk: &mut B,
+) -> Vec<Option<H>> {
     let mut placed = Vec::with_capacity(queue.len());
     for entry in queue {
-        let behind_same = waited.iter().any(|other| walk.same_size(entry, other));
+        let behind_same = walked
+            .waited
+            .iter()
+            .any(|other| walk.same_size(entry, other));
         let offered = if behind_same {
             BTreeSet::new()
         } else {
-            let ends = held.iter().filter(|(_, start)| walk.ends_by(entry, start));
-            let mut offered = open.clone();
+            let held = walked.held.iter();
+            let ends = held.filter(|(_, start)| walk.ends_by(entry, start));
+            let mut offered = walked.open.clone();
             offered.extend(ends.map(|(host, _)| host.clone()));
             offered
         };
         let host = walk.place(entry, &offered);
         if host.is_none() {
             if !behind_same {
-                waited.push(entry);
+                walked.waited.push(entry.clone());
             }
-            let behind = held.keys().any(|host| walk.can_use(entry, host));
-            for (host, start) in walk.reserve(entry, &open, behind) {
-                open.remove(&host);
-                held.insert(host, start);
+            let behind = walked.held.keys().any(|host| walk.can_use(entry, host));
+            for (host, start) in walk.reserve(entry, &walked.open, behind) {
+                walked.open.remove(&host);
+                walked.held.insert(host, start);
             }
         }
         placed.push(host);
@@ -111,7 +151,7 @@ pub fn walk_in_order<J, H: Ord + Clone, B: QueueBackfill<J, H>>(
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
-    use super::{QueueBackfill, walk_in_order};
+    use super::{QueueBackfill, Walked, walk_in_order, walk_on};
 
     /// An entry: what it asks for, and when its use ends (`None`: not known).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,5 +396,41 @@ mod tests {
             .map(|(a, o)| (a.size, o.len()))
             .collect();
         assert_eq!(offered, [(6, 2), (6, 0), (6, 0), (5, 1), (3, 1)]);
+    }
+
+    /// Asserts that a walk of a queue in two parts, the second going on from where the first
+    /// ended ([`walk_on`]), places every entry where a walk of the whole queue places it and
+    /// ends where that walk ends, at every split: a large entry that waits and holds the host
+    /// that frees first, entries that fit the hosts it does not hold, one that ends by the held
+    /// start, one the same size as one that waited, and one that waits behind a held host. It
+    /// catches a second part that forgets the hosts the first held, the entries that waited in
+    /// it, or the hosts it left open.
+    #[test]
+    fn a_walk_in_two_parts_decides_as_a_walk_of_the_whole_queue() {
+        let asks = [
+            ask(12),
+            ending(2, 10),
+            ask(2),
+            ask(12),
+            ending(1, 10),
+            ending(3, 40),
+            ask(1),
+            ask(2),
+        ];
+        let hosts = || Hosts::freeing(&[("a", 2, 16, 30), ("b", 2, 16, 10), ("c", 3, 4, 20)]);
+        let names = hosts().names();
+        let mut whole = Walked::new(&names);
+        let expected = walk_on(&asks, &mut whole, &mut hosts());
+        assert_eq!(walk_in_order(&asks, &names, &mut hosts()), expected);
+        assert!(expected.iter().any(Option::is_some), "{expected:?}");
+        assert!(expected.iter().any(Option::is_none), "{expected:?}");
+        for split in 0..=asks.len() {
+            let mut parts = hosts();
+            let mut walked = Walked::new(&names);
+            let mut placed = walk_on(&asks[..split], &mut walked, &mut parts);
+            placed.extend(walk_on(&asks[split..], &mut walked, &mut parts));
+            assert_eq!(placed, expected, "split at {split}");
+            assert_eq!(walked, whole, "split at {split}");
+        }
     }
 }

@@ -1,8 +1,10 @@
 //! `cargo xtask site-demo [--out <path>] [--bin-dir <dir>] [--port <n>] [--job-port <n>]`: records the
-//! demonstration on the landing page of jobscheduler.dev, `site/test/demo.transcript`. It builds the
-//! server and the client, starts the server on this machine with the job service on, asks the job
-//! service for a GPU job and lists the jobs, and writes the transcript to `--out` (default
-//! `site/test/demo.transcript` under `--root`). It needs cargo and free ports 7300 and 7301 on 127.0.0.1
+//! demonstration the home page of the documentation shows, the `text` block of [`PAGE`] that
+//! [`recording`] reads. It builds the server and the client, starts the server on this machine with the
+//! job service on, asks the job service for a GPU job and lists the jobs, and writes the transcript to
+//! `--out` (default `target/demo.transcript` under `--root`, cargo's own directory of the workspace: a
+//! build output, never a file of the source tree; the page's block is written by hand, and the tests
+//! hold it to the verb). It needs cargo and free ports 7300 and 7301 on 127.0.0.1
 //! (`--port 0` and `--job-port 0` let the server pick them; the transcript then shows the ports it
 //! picked). No agent joins the pool, so no host could ever serve the job: the server refuses it as
 //! `no-capable-host` (`js` exits 3) and records nothing, and the list is empty. Nothing the commands
@@ -12,8 +14,8 @@
 //! writes the token file, the server start (a command and no output), then `js job submit` with the
 //! refusal it printed and `js job list` with the nothing it printed. The commands are the ones
 //! [`commands`] builds and nothing else is typed in the transcript, so the test
-//! `committed_transcript_shows_the_commands_this_verb_runs` compares them with
-//! `site/test/demo.transcript`, and a command changed here and not there fails it.
+//! `committed_transcript_shows_the_commands_this_verb_runs` compares them with the recording on
+//! [`PAGE`], and a command changed here and not there fails it.
 //!
 //! The steps, each a piece with its own tests:
 //! - [`build`] runs `cargo build --release -p js-lease-server -p js-cli` in the repository root, unless
@@ -45,7 +47,9 @@ pub(crate) const DEFAULT_PORT: u16 = 7300;
 /// The port the recording gives the job service (`--job-listen`; the server has no default for it).
 pub(crate) const DEFAULT_JOB_PORT: u16 = 7301;
 /// The recording's default place, under the repository root.
-pub(crate) const DEFAULT_OUT: &str = "site/test/demo.transcript";
+pub(crate) const DEFAULT_OUT: &str = "target/demo.transcript";
+/// The page of the documentation that shows the recording, from the repository root.
+pub const PAGE: &str = "docs/index.md";
 /// What the recording says the pool file is.
 const POOL_COMMENT: &str = "# pool.toml: the pool agents would join; no agent has";
 /// The pool file: one pool of hosts with eight GPUs each.
@@ -79,6 +83,25 @@ const READY_INTERVAL: Duration = Duration::from_millis(100);
 const LISTENING: &str = "listening on ";
 /// What the server's log says before the address of the job service.
 const JOB_LISTENING: &str = "listening for the job service addr=";
+
+/// The recording a Markdown page shows: the first `text` block (the lines between a fence line that is
+/// exactly ```` ```text ```` and the next fence line that is exactly ```` ``` ````, each line followed by
+/// a line break) whose first line is the pool comment a recording opens with. `None` when the page has
+/// no such block, a block left open at the end of the page among them.
+pub fn recording(page: &str) -> Option<String> {
+    let opening = format!("{POOL_COMMENT}\n");
+    let mut open: Option<String> = None;
+    for line in page.lines() {
+        match (open.take(), line) {
+            (None, "```text") => open = Some(String::new()),
+            (None, _) => {}
+            (Some(block), "```") if block.starts_with(&opening) => return Some(block),
+            (Some(_), "```") => {}
+            (Some(block), line) => open = Some(block + line + "\n"),
+        }
+    }
+    None
+}
 
 /// Why the recording failed.
 #[derive(Debug, thiserror::Error)]

@@ -1,5 +1,5 @@
 //! The driver of the install smoke: a clean install of the released js-agent as the install page
-//! (`site/content/install.html`) has a user make one. The Buck2 target
+//! (`docs/install.md`) has a user make one. The Buck2 target
 //! `//crates/js-blackbox:install_smoke` (a buildrules `blackbox_test`, BUCK beside Cargo.toml) runs
 //! it once the blackbox runner has unpacked the released js-agent `.deb` onto the bare Ubuntu image
 //! of the build farm, with one argument, the root the package was put onto (`/` on the farm); the

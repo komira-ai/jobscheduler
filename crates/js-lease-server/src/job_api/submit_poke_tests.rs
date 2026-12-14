@@ -273,3 +273,74 @@ async fn a_submit_during_a_pass_s_read_of_the_tables_answers_before_the_read_end
     assert_eq!(answered(&job), (v1::JobState::Queued, ""));
     assert_eq!(rig.job(&id("job-g")).state, JobState::Placed);
 }
+
+/// The meter's clock, which never moves: the test times nothing.
+#[derive(Debug)]
+struct Still;
+
+impl js_types::Monotonic for Still {
+    fn reading(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// The queued jobs the placement passes of `recorder` examined, by pass: `always`, then
+/// `if-changed`.
+fn examined(recorder: &crate::metrics::Recorder) -> Vec<String> {
+    let text = crate::metrics::rendered(recorder);
+    let lines = text.lines();
+    let kept = lines.filter(|line| line.starts_with("js_placement_pass_jobs_examined_total"));
+    kept.map(str::to_owned).collect()
+}
+
+/// The job `name` as a client submits it, asking for `millis` thousandths of a core.
+fn asking(name: &str, millis: u64) -> v1::JobSpec {
+    let mut spec = wire(name);
+    spec.needs.as_mut().unwrap().cpu_millis = millis;
+    spec
+}
+
+/// Asserts the change end to end: `host-a` (8 cores) runs a job of 1.5 cores, a head of 8
+/// cores submitted behind it waits for the host, and four jobs of 7 cores are submitted one at a
+/// time behind the head, each followed by the poller's pass its submit poked. Each of those
+/// passes walks the one job its submit added (one job examined each, five in all with the
+/// head's), and every job stays queued, as a walk of the whole queue leaves them. Then the
+/// running job ends, freeing room: the heartbeat's pass walks the whole queue again (five jobs)
+/// and places the head. It catches a submit's pass that walks the whole queue whatever changed
+/// (it examines 1, 2, 3, 4 and 5 jobs), and a pass that misses the room a job's end frees.
+#[tokio::test]
+async fn passes_after_submits_behind_a_waiting_head_walk_each_new_job_alone() {
+    let rig = placing_rig("submit_walk");
+    let recorder = Arc::new(crate::metrics::Recorder::default());
+    let meter = crate::metrics::Meter::new(recorder.clone(), Arc::new(Still));
+    rig.agents.set_meter(meter);
+    let running = rig.place("running", "host-a");
+    let api = api(&rig, true);
+    submit(&api, asking("head", 8000)).await;
+    poller::pass(&rig.agents).await;
+    for k in 0..4 {
+        submit(&api, asking(&format!("late-{k}"), 7000)).await;
+        poller::pass(&rig.agents).await;
+    }
+    assert_eq!(
+        examined(&recorder),
+        [
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 0",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 5",
+        ]
+    );
+    let queued = rig.jobs.queued().unwrap();
+    assert_eq!(queued.len(), 5);
+    let end = js_jobs::EndReason::Exited;
+    rig.jobs.free(&running, end).unwrap();
+    rig.agents.poller.poke_after_beat();
+    poller::pass(&rig.agents).await;
+    assert_eq!(rig.job(&id("head")).state, JobState::Placed);
+    assert_eq!(
+        examined(&recorder),
+        [
+            "js_placement_pass_jobs_examined_total{pass=\"always\"} 0",
+            "js_placement_pass_jobs_examined_total{pass=\"if-changed\"} 10",
+        ]
+    );
+}
