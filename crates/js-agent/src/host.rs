@@ -305,6 +305,7 @@ pub fn offer(
             agent_version: agent_version.to_owned(),
             swap_bytes: detected.swap_bytes,
             zswap: detected.zswap,
+            compressor: detected.compressor,
             agent_start_secs: None,
             instance: None,
             shape: WireShape {

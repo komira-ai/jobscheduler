@@ -17,14 +17,15 @@
 //! differently from the flat placement it makes. The four checks gate nothing: each class's are
 //! logged with its check line and counted on `/metrics` ([`JobSizes::curve_counts`]). Their
 //! state, the window of whether each run carried a usable CPU series (check 4), is kept here
-//! beside the profile and rebuilt with it. Under [`Curves::Shadow`] and [`Curves::On`] the memory
-//! shadow reads a class's memory profile ([`JobSizes::memory_curve_of`]) to project each host's
-//! memory and record where a booking that followed it would have placed a job differently; it
-//! books nothing. A class's memory curve from its first kept memory run
-//! ([`JobSizes::memory_charge_of`], `docs/design/memory-over-time.md`) charges each job its curve
-//! from its age, slot by slot, on the memory curve hosts under [`Curves::On`], and the memory
-//! shadow counts what that charge would have placed. Its six memory checks ([`MemoryChecks`]) gate
-//! nothing: each class's are counted on `/metrics` ([`JobSizes::memory_curve_counts`]). Their
+//! beside the profile and rebuilt with it. Under [`Curves::Shadow`] and [`Curves::On`] a class's
+//! memory profile is read for a prediction's memory ([`JobSizes::memory_curve_of`]), and the
+//! held-out checks score each run against the curve the class held before it. A class's memory
+//! rows from its first kept memory run ([`JobSizes::memory_charge_of`],
+//! `docs/design/memory-over-time.md`) are what the mean charge reads, each job charged its class's
+//! recency-weighted mean row from its age, slot by slot, on the hosts whose memory the walk judges
+//! under [`Curves::On`]; the memory shadow counts what that charge would have placed. Its six
+//! memory checks ([`MemoryChecks`]) gate nothing: each class's are counted on `/metrics`
+//! ([`JobSizes::memory_curve_counts`]). Their
 //! state is kept here too: whether each of the last runs recorded a whole memory series (check
 //! 5), and, for each, whether its series stayed within the remaining maximum the class's curve
 //! gave before it was learned (check 3) and whether its exact peak stayed within that curve's
@@ -783,8 +784,8 @@ impl JobSizes {
     /// [`Curves::Shadow`] and [`Curves::On`]) for a class whose memory profile has scored enough
     /// runs and none of whose last scored runs held more than it was charged (check 3: a run its
     /// host's memory ended above its booking keeps its class flat for the next 16). Nothing
-    /// books it: only the memory shadow reads it (`crate::engine`'s `memory_shadow`). `key` is
-    /// the job's own class, never its kind or its client's.
+    /// charges a host by it: it is the basis of a prediction's memory ([`JobSizes::memory_basis`]).
+    /// `key` is the job's own class, never its kind or its client's.
     pub(crate) fn memory_curve_of(
         &self,
         key: &Key,
@@ -796,13 +797,11 @@ impl JobSizes {
         MemoryCurve::of(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
-    /// The memory curve `key`'s class charges its jobs by, slot by slot from their age
-    /// (`docs/design/memory-over-time.md`, section 2) for a job whose flat memory booking is
-    /// `flat_bytes`, at `now`, from the class's first kept memory run
-    /// ([`MemoryCurve::from_first_run`]); its six memory checks measure it and gate nothing.
-    /// `None` books flat: profiles not kept, no profile, or no memory run kept. The placer charges
-    /// it on the memory curve hosts under [`Curves::On`], and the memory shadow counts it under
-    /// [`Curves::Shadow`] and [`Curves::On`].
+    /// The memory curve `key`'s class holds, from the class's first kept memory run
+    /// ([`MemoryCurve::from_first_run`]), for a job whose flat memory booking is `flat_bytes`, at
+    /// `now`. The mean charge reads its rows (`memory_mean`,
+    /// `docs/design/memory-over-time.md`, section 2); its six memory checks measure it and gate
+    /// nothing. `None` books flat: profiles not kept, no profile, or no memory run kept.
     pub(crate) fn memory_charge_of(
         &self,
         key: &Key,
@@ -813,10 +812,10 @@ impl JobSizes {
         MemoryCurve::from_first_run(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
-    /// How many classes with a profile have kept a memory run (charged their remaining maximum
-    /// on the memory curve hosts under [`Curves::On`]) and how many have not (charged flat), and
-    /// how many pass each of the six memory checks ([`MemoryClassChecks`]); all 0 when profiles
-    /// are not kept. A kind's profile is counted as the class it is keyed as.
+    /// How many classes with a profile have kept a memory run (charged their mean row on the
+    /// hosts whose memory the walk judges under [`Curves::On`]) and how many have not (charged
+    /// flat), and how many pass each of the six memory checks ([`MemoryClassChecks`]); all 0 when
+    /// profiles are not kept. A kind's profile is counted as the class it is keyed as.
     pub(crate) fn memory_curve_counts(&self) -> (u64, u64, MemoryClassChecks) {
         let classes = self
             .profiles
@@ -869,9 +868,10 @@ impl JobSizes {
     /// profiles are kept or for a class with no profile; [`MemoryBasis::HeldOut`] while one of its
     /// last scored runs held more than it was charged; [`MemoryBasis::Unscored`] while its memory
     /// profile has no curve ([`JobSizes::memory_curve_of`]); else its curve in MiB per slot,
-    /// rounded up: its booking (the row a job of the class is charged at age 0) at each slot a
-    /// kept run reached, and its flat booking at each slot none did (a job that outlives every
-    /// kept run is charged flat by then).
+    /// rounded up: its booking (the 90th percentile by run of what the kept runs held at the
+    /// slot, with the flat margin, held to the flat booking) at each slot a kept run reached, and
+    /// its flat booking at each slot none did. It is the prediction's basis only: no host is
+    /// charged by it.
     pub(crate) fn memory_basis(&self, key: &Key, flat_bytes: u64, now: FarmTime) -> MemoryBasis {
         let known = self
             .profiles

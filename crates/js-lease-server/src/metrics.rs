@@ -16,7 +16,7 @@
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
 //!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`, `memory-curve`,
-//!   `booked-open-files`, `provider-down`),
+//!   `memory-no-swap`, `booked-open-files`, `provider-down`),
 //!   and each job start a host's agent refused, by host and refusal code, each change of a
 //!   host's start streak, by host (`js_host_start_streak_total`, [`streak`]), each try of a job's
 //!   completion callback whose answer was
@@ -54,10 +54,10 @@
 //!   `--placement-curves shadow` and `on` the classes booking by curve and flat and, under `on`,
 //!   each curve host's fullest booked slot, read from the placer
 //!   ([`js_sched_placer::place::SchedPlacer::curve_view`]); under `shadow` and `on` the memory
-//!   shadow: the placements by how a booking that follows the classes' memory curves would have
-//!   placed them, and each host's projected memory, its last reading and how often a reading
-//!   showed more than the projection, and each host's memory charge and each running job's row
-//!   against what was later held, by today's charge and the mean charge, per slot ahead
+//!   shadow: the placements by how the mean memory charge would have placed them beside the flat
+//!   booking, each host's last reading and the fullest slot of its charge, and each host's memory
+//!   charge and each running job's row against what was later held, by the walk's charge
+//!   (`charge="today"`) and the mean charge, per slot ahead
 //!   (`js_host_memory_held_*`, `js_job_memory_held_*`)
 //!   ([`js_sched_placer::place::SchedPlacer::memory_shadow_view`]); nothing in it is booked; and
 //!   the placement by load, read from

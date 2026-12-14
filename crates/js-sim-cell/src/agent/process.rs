@@ -270,6 +270,7 @@ impl Process {
             agent_version: AGENT_VERSION.to_owned(),
             swap_bytes: None,
             zswap: None,
+            compressor: None,
             agent_start_secs: None,
             instance: spec.instance.clone(),
             shape: WireShape::from_resources(&spec.capacity),

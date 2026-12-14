@@ -38,6 +38,11 @@ pub const SWAP_BYTES_KEY: &str = "swap-bytes";
 /// hello stated zswap on (`Hello::zswap` of `js-agent-wire` is `Some(true)`), absent otherwise.
 /// A request cannot name it.
 pub const ZSWAP_KEY: &str = "zswap";
+/// The capability key a host reports macOS's compressor-and-swap fact under: `true` when its
+/// agent's hello stated the compressor and swap active (`Hello::compressor` of `js-agent-wire` is
+/// `Some(true)`), `false` when it stated either inactive, absent when the hello stated nothing. A
+/// request cannot name it.
+pub const COMPRESSOR_KEY: &str = "compressor";
 /// The capability key a request names the mode its host runs jobs in by. A host reports
 /// the mode it runs in under it.
 pub const EXEC_KEY: &str = "exec";

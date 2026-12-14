@@ -1,26 +1,24 @@
-//! What a running job's report of the memory it holds now does to the memory charge under
-//! `--placement-curves on` (`memory_room`): a live job is charged at every slot ahead at least
-//! what it holds, a job of a class (queued, placed or running) at every slot at which it will be
-//! in its tail at least what the live job of the class in its tail and at least as old that holds
-//! the most holds, neither held to the flat booking, and the host's reading is netted of what its
-//! jobs report holding. Every walk is a whole walk over open hosts at a farm time the test sets,
-//! as the memory charge's own tests make it.
+//! What a running job's report of the memory it holds now does to the mean memory charge under
+//! `--placement-curves on` (`memory_mean`): a live job is charged, at each slot ahead, the larger
+//! of its class's mean row and its report carried by the share of the class's runs still running
+//! there, and the host's reading is netted of what its jobs report holding (at most their charge
+//! now). Every walk is a whole walk over open hosts at a farm time the test sets, as the memory
+//! charge's own tests make it.
 //!
 //! One class, `grows`, is taught 24 runs of 300 s, a point every 4 s: each holds 2 GiB for its
 //! first 128 s and 7.5 GiB from there to its end, and two of them (the oldest) also hold 39 GiB
-//! from their 8th second to their 24th. So its flat booking is 47 GiB (the 95th percentile of
-//! the runs' peaks, 39 GiB, with the margin and rounded to a step), its curve charges a new job
-//! 2 GiB with the margin before 128 s (the 90th percentile by run leaves the two large runs out)
-//! and 9.125 GiB at its tail slot (7.5 GiB with the margin), and a job 200 s old is charged
-//! 9.125 GiB at each of the 60 slots ahead that reach an age within its runs' last span (to
-//! 320 s), and nothing after. The host `a` books 226 GiB and its reading, heard 1 s before
-//! each walk, shows its seven running jobs holding 210 GiB.
+//! from their 8th second to their 24th. So its flat booking is 47 GiB, a new job is charged 2 GiB
+//! at its first slot and 7.5 GiB at each of the six tail slots from 128 s (to 320 s), and a job
+//! 200 s old is charged 7.5 GiB (the mean row, whatever the weights: every run holds 7.5 GiB
+//! there) at each of the 60 slots ahead that reach an age within its runs' last span (to 320 s),
+//! and nothing after. The host `a` books 226 GiB and its reading, heard 1 s before each walk,
+//! shows its seven running jobs holding 210 GiB.
 
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobId, JobRecord};
 use js_sched::RefusalKind;
-use js_sizing::{MEMORY_SLOTS, TAIL_SLOT};
+use js_sizing::MEMORY_SLOTS;
 use js_types::{HostId, ManualClock, Timestamp};
 
 use super::super::Engine;
@@ -53,14 +51,23 @@ const ROOM: u64 = 226 * GIB;
 /// 256 MiB.
 const FLAT: u64 = 47 * GIB;
 
-/// What `grows` charges a job at its tail: 7.5 GiB with the margin.
-const TAIL: u64 = 9_344 * MIB;
+/// What the mean row of `grows` charges a job 200 s old at each slot its runs reach: the 7.5 GiB
+/// every run holds there, with no margin.
+const MEAN: u64 = 7_680 * MIB;
+
+/// What the mean row of `grows` charges a new job at its first slot: the 2 GiB every run holds
+/// there.
+const LOW: u64 = 2 * GIB;
 
 /// What the host's reading shows in use.
 const USED: u64 = 210 * GIB;
 
 /// How many jobs of `grows` run on `a`.
 const LIVE: usize = 7;
+
+/// The slots ahead a job of `grows` 200 s old is charged at: those that reach an age within its
+/// runs (to 320 s).
+const REACHED: usize = 60;
 
 /// The series of a run of `grows`, a point every 4 s over 300 s: 2 GiB to 128 s and 7.5 GiB
 /// after, with 39 GiB from its 8th second to its 24th when `large`.
@@ -84,6 +91,11 @@ fn teach(engine: &mut Engine, tables: &Tables) {
 /// The id of the live job numbered `n`: `run-<n>`.
 fn job_id(n: usize) -> String {
     format!("run-{n}")
+}
+
+/// A charge of `held` at each of the [`REACHED`] slots ahead and nothing after.
+fn ahead(held: u64) -> Vec<u64> {
+    [vec![held; REACHED], vec![0; MEMORY_SLOTS - REACHED]].concat()
 }
 
 /// Host `a`, running [`LIVE`] jobs of `grows` `age_ms` old that book [`FLAT`], heard 1 s
@@ -150,66 +162,60 @@ impl Farm {
     fn charged(&mut self) -> u64 {
         self.charge_now().jobs[0]
     }
-
-    /// The class of `grows`.
-    fn key(&self) -> js_sizing::Key {
-        JobSizes::key_of(&self.model)
-    }
 }
 
-/// Asserts the rig: with no job reporting what it holds, a job of `grows` books 47 GiB flat,
-/// the seven live jobs 200 s old are charged 9.125 GiB each at the 60 slots ahead their runs
-/// reach and nothing after, and an eighth is placed on `a` beside them (the reading's 210 GiB and
-/// its own 2 GiB with the margin at slot 0 are within 226 GiB, and so is its 9.125 GiB at its tail
-/// beside the reading beyond the seven's charges), as the walk did before the reports were read;
-/// and that a new job of the class is charged 2 GiB with the margin before its tail. Catches a rig
-/// whose numbers are not the ones the other tests here reason from.
+/// Asserts the rig: with no job reporting what it holds, the seven live jobs 200 s old are
+/// charged 7.5 GiB each at the 60 slots ahead their runs reach and nothing after, the reading's
+/// 210 GiB is netted of those charges (157.5 GiB beyond them, so the host is charged 210 GiB at
+/// slot 0), a new job of the class is charged 2 GiB at each start slot from the 14th on, 2 GiB at
+/// its first, 7.5 GiB at each of its six tail slots and nothing after, and an eighth is placed on
+/// `a` booking its 47 GiB flat. Catches a rig whose numbers are not the ones the other tests here
+/// reason from, and a mean row that carries a margin or the largest of the ages a slot covers.
 #[test]
-fn with_no_report_the_eighth_is_placed_as_before() {
+fn with_no_report_the_eighth_is_placed_beside_seven_charged_their_mean_row() {
     let mut farm = Farm::new(Some(200_000));
     let charged = farm.charge_now();
-    let ahead = [vec![7 * TAIL; 60], vec![0; MEMORY_SLOTS - 60]].concat();
-    assert_eq!(charged.jobs, ahead);
-    assert_eq!(charged.residual, USED - 7 * TAIL);
-    let key = farm.key();
-    let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS));
-    assert_eq!(fresh[TAIL_SLOT], TAIL);
-    assert!(fresh[..TAIL_SLOT].iter().all(|slot| *slot < 3 * GIB));
+    assert_eq!(charged.jobs, ahead(7 * MEAN));
+    assert_eq!(charged.residual, USED - 7 * MEAN);
+    assert_eq!(charged.held_at(0), USED);
+    let keys = JobSizes::mean_keys_of(&farm.model);
+    let fresh = farm.engine.mean_row_of(&keys, (0, None), FLAT, at(NOW_MS));
+    assert_eq!(fresh[0], LOW);
+    assert!(fresh[14..64].iter().all(|slot| *slot == LOW));
+    assert_eq!(fresh[64..70], [MEAN; 6]);
+    assert!(fresh[70..].iter().all(|slot| *slot == 0));
     let (placed, refused, booked) = farm.walk_booking();
     assert_eq!((placed, refused), (vec!["eighth@a".to_owned()], None));
     assert_eq!(booked, [FLAT]);
 }
 
-/// Asserts the case this change is for: seven live jobs of `grows` 200 s old each report 30 GiB,
-/// far past the 9.125 GiB their class's curve charges them. Each is then charged 30 GiB at every
-/// slot ahead (210 GiB, and the reading leaves nothing beyond them), and the eighth at least
-/// 30 GiB at its tail slot: 240 GiB there is over the 226 the host books, and the eighth is
-/// refused as `memory-curve` with 210 GiB counted, 30 GiB its own and the limit 226. Before, it
-/// was placed (the rig's test). Catches a live job charged its curve while it holds more, the
-/// excess carried once in the residual and not to the slots its class's next job reaches, and a
-/// class's next job charged the curve its running jobs have outgrown.
+/// Asserts a report above the mean row is carried only as far as the class's runs run: seven live
+/// jobs of `grows` 200 s old each report 30 GiB, far past the 7.5 GiB their class's runs held.
+/// Each is then charged 30 GiB at each of the 60 slots ahead its class's runs reach and nothing
+/// after (no run of the class is still running at the 61st slot, 320 s on), the reading's 210 GiB
+/// leaves nothing beyond them, and the eighth, charged 2 GiB at its first slot beside the 210 GiB
+/// and 7.5 GiB at its tail slots, which come after the seven's charges end, is placed. Catches a
+/// report carried at every slot ahead once the runs it is judged by have ended, and a charge that
+/// leaves the reading's residual beyond what the jobs report.
 #[test]
-fn seven_jobs_holding_30_gib_refuse_an_eighth_at_its_tail() {
+fn a_report_above_the_mean_row_is_carried_only_while_the_class_s_runs_run() {
     let mut farm = Farm::new(Some(200_000));
     farm.report("a", &[1, 2, 3, 4, 5, 6, 7], (30 * GIB, NOW_MS - 1_000));
-    let (placed, refused) = farm.walk();
-    assert!(placed.is_empty(), "{placed:?}");
-    let figures = ("eighth".to_owned(), 210 * GIB, 30 * GIB, ROOM);
-    assert_eq!(refused, Some(figures));
     let charged = farm.charge_now();
-    assert_eq!(charged.jobs, vec![210 * GIB; charged.jobs.len()]);
+    assert_eq!(charged.jobs, ahead(210 * GIB));
     assert_eq!(charged.residual, 0);
+    let (placed, refused) = farm.walk();
+    assert_eq!((placed, refused), (vec!["eighth@a".to_owned()], None));
 }
 
 /// Asserts the placement a host's reading without its reclaimable slab gives, the reading the
 /// agent sends since it stopped counting that slab as held: the seven jobs hold 202 GiB beside
-/// 22 GiB of reclaimable slab. Read with the slab, 224 GiB, the host is charged 224 GiB at slot 0
-/// and the eighth, whose 2 GiB with the margin there does not fit beside it, is refused as
-/// `memory-curve`, with 224 GiB counted, its charge at slot 0 and the limit 226; read without it,
-/// 202 GiB, the host is charged 202 GiB and the eighth, which fits in the 22 GiB between them, is
-/// placed there. Catches a residual that
-/// keeps a reading's old figure once a lower one is heard, so room the kernel takes back from
-/// the slab is never given out.
+/// 23 GiB of reclaimable slab. Read with the slab, 225 GiB, the host is charged 225 GiB at slot 0
+/// and the eighth, whose 2 GiB at its first slot does not fit beside it, is refused as
+/// `memory-curve`, with 225 GiB counted, 2 GiB its own and the limit 226; read without it,
+/// 202 GiB, the host is charged 202 GiB and the eighth, which fits in the 24 GiB between them, is
+/// placed there. Catches a residual that keeps a reading's old figure once a lower one is heard,
+/// so room the kernel takes back from the slab is never given out.
 #[test]
 fn a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it() {
     let walked = |used: u64| {
@@ -219,59 +225,77 @@ fn a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it() {
         let (placed, refused) = farm.walk();
         (charged.held_at(0), placed, refused)
     };
-    let mut farm = Farm::new(Some(200_000));
-    let key = farm.key();
-    let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS))[0];
-    let figures = ("eighth".to_owned(), 224 * GIB, fresh, ROOM);
-    assert_eq!(walked(224 * GIB), (224 * GIB, Vec::new(), Some(figures)));
+    let figures = ("eighth".to_owned(), 225 * GIB, LOW, ROOM);
+    assert_eq!(walked(225 * GIB), (225 * GIB, Vec::new(), Some(figures)));
     let placed = vec!["eighth@a".to_owned()];
     assert_eq!(walked(202 * GIB), (202 * GIB, placed, None));
 }
 
-/// Asserts reports below what the curve charges lower no charge but net the reading of what the
-/// jobs hold: seven jobs that report 5 GiB each are charged the curve's 9.125 GiB where their runs
-/// reach and the 5 GiB they hold after it, the class's
-/// next job its own curve, and the host's reading of 210 GiB is netted of the 35 GiB they hold,
-/// not of their 63.875 GiB of charges: 175 GiB beyond them, carried to every slot. The host is
-/// charged 238.875 GiB from slot 0, over the 226 it books, and the eighth is refused at slot 0.
-/// Before, the reading was netted of the charges, the 28.875 GiB the jobs did not hold yet was
-/// taken off the residual at every slot ahead, and the eighth was placed. Catches a report that
-/// lowers a job's charge below its curve, and a reading netted of charges its jobs do not hold.
+/// Asserts reports below the mean row lower no charge but net the reading of what the jobs hold:
+/// seven jobs that report 5 GiB each are charged the mean row's 7.5 GiB at the 60 slots ahead
+/// their runs reach, and the host's reading of 210 GiB is netted of the 35 GiB they hold, not of
+/// their 52.5 GiB of charges: 175 GiB beyond them, carried to every slot. The host is charged
+/// 227.5 GiB at slot 0, over the 226 it books once the eighth's 2 GiB is added, and the eighth is
+/// refused at slot 0 with 227.5 GiB counted. Without reports the reading is netted of the
+/// charges and the eighth is placed (the rig's test). Catches a report that lowers a job's charge
+/// below its mean row, and a reading netted of charges its jobs do not hold.
 #[test]
-fn reports_below_the_curve_lower_no_charge_and_net_the_reading_of_what_is_held() {
+fn reports_below_the_mean_row_lower_no_charge_and_net_the_reading_of_what_is_held() {
     let mut farm = Farm::new(Some(200_000));
     farm.report("a", &[1, 2, 3, 4, 5, 6, 7], (5 * GIB, NOW_MS - 1_000));
-    let key = farm.key();
-    let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS));
-    assert_eq!(fresh[TAIL_SLOT], TAIL);
     let (placed, refused) = farm.walk();
     assert!(placed.is_empty(), "{placed:?}");
-    let counted = USED - 35 * GIB + 7 * TAIL;
-    let figures = ("eighth".to_owned(), counted, fresh[0], ROOM);
+    let counted = USED - 35 * GIB + 7 * MEAN;
+    assert_eq!(counted, 227 * GIB + GIB / 2);
+    let figures = ("eighth".to_owned(), counted, LOW, ROOM);
     assert_eq!(refused, Some(figures));
     let charged = farm.charge_now();
-    let ahead = [vec![7 * TAIL; 60], vec![35 * GIB; MEMORY_SLOTS - 60]].concat();
-    assert_eq!(charged.jobs, ahead);
+    assert_eq!(charged.jobs, ahead(7 * MEAN));
     assert_eq!(charged.residual, USED - 35 * GIB);
 }
 
-/// Asserts what a `memory-curve` refusal says filled the charge when the jobs' reports and their
-/// class's floor set it: of the seven jobs of `grows` 200 s old, five report 5 GiB, `run-6`
-/// reports 30 GiB and `run-7` nothing. `run-6` holds 30 GiB, so its class's live floor charges
-/// every one of the seven 30 GiB at every slot: 210 GiB of jobs, and the reading's 210 GiB less
-/// what the jobs it saw hold (5 x 5 + 30, and `run-7`'s charge now, 30) is a residual of
-/// 125 GiB. The eighth is refused at slot 0 with 335 GiB counted, and the terms name it: the jobs
-/// 210 GiB, the residual 125 GiB, the reading 210 GiB, six of seven reporting 55 GiB held and
-/// charged 125 GiB beyond it, the five charged the most (a tie of 30 GiB, by id) `by=floor` with
-/// the 5 GiB each holds, and one class of seven jobs. Catches terms that hide a charge the floor
-/// set behind the curve, a reading's residual not named, and a report counted for a job with
-/// none.
+/// Asserts a job's report nets the reading of no more than the job is charged now: a job that
+/// named 3 GiB, 200 s old beside the seven, reports 5 GiB and is charged its 3 GiB at every slot
+/// (a named memory has no class to carry a report), and the reading's 210 GiB is netted of 3 GiB
+/// for it and 7.5 GiB each for the seven (no report): 154.5 GiB beyond them. Catches a report
+/// netted at its full figure when the job's charge is lower, which hides 2 GiB of what the host
+/// holds beyond its jobs' charges.
 #[test]
-fn a_memory_curve_refusal_names_the_floor_and_the_reports_behind_the_charge() {
+fn a_report_nets_the_reading_of_no_more_than_the_job_s_charge_now() {
     let mut farm = Farm::new(Some(200_000));
+    let named = running(
+        &mut farm.engine,
+        ("a", "run-8"),
+        (None, 3 * GIB),
+        Some(200_000),
+    );
+    farm.booked.push(("a", named));
+    farm.report("a", &[8], (5 * GIB, NOW_MS - 1_000));
+    let charged = farm.charge_now();
+    assert_eq!(charged.jobs[0], 7 * MEAN + 3 * GIB);
+    assert_eq!(charged.jobs[MEMORY_SLOTS - 1], 3 * GIB);
+    assert_eq!(charged.residual, USED - 7 * MEAN - 3 * GIB);
+}
+
+/// Asserts what a `memory-curve` refusal says filled the charge when the jobs' reports and their
+/// mean rows set it: of the seven jobs of `grows` 200 s old, five report 5 GiB, `run-6` reports
+/// 30 GiB and `run-7` nothing, and the reading is 215 GiB. Each of the seven is charged by what
+/// set it at slot 0: the five and `run-7` their mean row's 7.5 GiB (`by=curve`), `run-6` its
+/// report (`by=held`, 30 GiB): 75 GiB of jobs. The reading's 215 GiB less what the jobs it saw
+/// hold (5 x 5, 30, and `run-7`'s charge now, 7.5: 62.5 GiB) is a residual of 152.5 GiB, so the
+/// eighth is refused at slot 0 with 227.5 GiB counted, and the terms name it: the jobs 75 GiB,
+/// the residual 152.5 GiB, six of seven reporting 55 GiB held and charged 12.5 GiB beyond it, the
+/// five charged the most (`run-6`, then a tie of 7.5 GiB, by id) and one class of seven jobs.
+/// Catches terms that hide a charge a report set behind the mean row, a reading's residual not
+/// named, and a report counted for a job with none.
+#[test]
+fn a_memory_curve_refusal_names_the_reports_and_mean_rows_behind_the_charge() {
+    let mut farm = Farm::new(Some(200_000));
+    hear(&mut farm.engine, "a", (2, 215 * GIB), NOW_MS - 500);
     let mut memory: BTreeMap<String, u64> = (1..=5).map(|n| (job_id(n), 5 * GIB)).collect();
     memory.insert(job_id(6), 30 * GIB);
-    (farm.engine).jobs_memory_heard(&host("a"), &memory, at(NOW_MS - 1_000));
+    farm.engine
+        .jobs_memory_heard(&host("a"), &memory, at(NOW_MS - 1_000));
     let eighth = queued_of(&farm.tables, "eighth", "grows");
     let open = open_of(&[("a", Some(ROOM))]);
     let decided = walk(&mut farm.engine, &[eighth], &open, &farm.booked, NOW_MS);
@@ -280,138 +304,61 @@ fn a_memory_curve_refusal_names_the_floor_and_the_reports_behind_the_charge() {
     let (_, latest) = refused
         .latest(&host("a"), RefusalKind::MemoryCurve)
         .unwrap();
-    assert_eq!(latest.counted, 335 * GIB);
+    assert_eq!(latest.counted, 227 * GIB + GIB / 2);
+    assert_eq!(latest.new, LOW);
     let terms = refused.memory_terms(&host("a")).unwrap().to_string();
-    let job = |n: usize| format!("run-{n} grows age=200s charge=30720MiB held=5120MiB by=floor");
-    let top: Vec<String> = (1..=5).map(job).collect();
+    let curve = |n: usize| format!("run-{n} grows age=200s charge=7680MiB held=5120MiB by=curve");
+    let top = [
+        "run-6 grows age=200s charge=30720MiB held=30720MiB by=held".to_owned(),
+        curve(1),
+        curve(2),
+        curve(3),
+        curve(4),
+    ];
     let expected = format!(
-        " slot=0 ahead=0s jobs=215040MiB leases=0MiB residual=128000MiB reading=215040MiB \
-         reported=6/7 held=56320MiB above_held=128000MiB top=[{}] classes=[grows n=7 \
-         charge=215040MiB held=56320MiB]",
+        " slot=0 ahead=0s jobs=76800MiB leases=0MiB residual=156160MiB reading=220160MiB \
+         reported=6/7 held=56320MiB above_held=12800MiB top=[{}] classes=[grows n=7 \
+         charge=76800MiB held=56320MiB]",
         top.join("; ")
     );
     assert_eq!(terms, expected);
 }
 
-/// Asserts a job with no report (an agent from before the report, a runtime that records no
-/// memory) is charged its curve, and at least its class's floor: beside six jobs of its age that
-/// report 5 GiB the seventh is charged its curve's 9.125 GiB like them (not 0, not its flat
-/// booking), and beside six that report 30 GiB it is charged 30 GiB at every slot like them, as a
-/// job of its class at least as old holds that. Catches a job without a report charged 0, or its
-/// flat booking, and one charged below what the live jobs of its class that reached its age hold.
-#[test]
-fn a_job_with_no_report_is_charged_its_curve_and_its_class_s_floor() {
-    let mut farm = Farm::new(Some(200_000));
-    farm.report("a", &[1, 2, 3, 4, 5, 6], (5 * GIB, NOW_MS - 1_000));
-    assert_eq!(farm.charged(), 7 * TAIL);
-    farm.report("a", &[1, 2, 3, 4, 5, 6], (30 * GIB, NOW_MS - 1_000));
-    let charged = farm.charge_now();
-    assert_eq!(charged.jobs, vec![210 * GIB; charged.jobs.len()]);
-}
-
 /// Asserts a report counts only while it is at most 15 s old at the walk and came from the
-/// host the job runs on: reports 15 s old refuse the eighth, reports 16 s old and reports a beat
-/// of host `b` made for the jobs of `a` do not. Catches a job charged for a figure it may no
-/// longer hold, and a report of a job that moved charged where it no longer runs.
+/// host the job runs on: seven jobs reporting 5 GiB each in a beat 15 s old net the reading of
+/// 35 GiB and refuse the eighth (the host is charged 227.5 GiB at slot 0), while the same reports
+/// 16 s old, and reports a beat of host `b` made for the jobs of `a`, net it of the jobs'
+/// 52.5 GiB of charges: the host is charged 210 GiB and the eighth is placed. Catches a job
+/// counted at a figure it may no longer hold, and a report of a job that moved counted where it
+/// no longer runs.
 #[test]
 fn only_a_fresh_report_from_the_jobs_host_counts() {
     let all = [1, 2, 3, 4, 5, 6, 7];
     let walked = |on: &str, heard_ms: u64| {
         let mut farm = Farm::new(Some(200_000));
-        farm.report(on, &all, (30 * GIB, heard_ms));
+        farm.report(on, &all, (5 * GIB, heard_ms));
         let (placed, _) = farm.walk();
-        (placed, farm.charged())
+        (placed, farm.charge_now().held_at(0))
     };
-    assert_eq!(walked("a", NOW_MS - 15_000), (Vec::new(), 210 * GIB));
+    let counted = 227 * GIB + GIB / 2;
+    assert_eq!(walked("a", NOW_MS - 15_000), (Vec::new(), counted));
     let placed = vec!["eighth@a".to_owned()];
-    assert_eq!(walked("a", NOW_MS - 16_000), (placed.clone(), 7 * TAIL));
-    assert_eq!(walked("b", NOW_MS - 1_000), (placed, 7 * TAIL));
-}
-
-/// Asserts a report past the job's flat booking is charged as it is, not held to the booking:
-/// the flat booking is learned from the runs of the class that ended, as the curve is, and a job
-/// that holds more holds it all the same. A job 200 s old reporting 60 GiB beside six of its age
-/// that report nothing is charged 60 GiB at every slot, and so are the six (a job of their class
-/// as old holds that), and the class's next job is charged 60 GiB at its tail, over its 47 GiB
-/// flat booking: 480 GiB at the tail. Before, each was held to 47 GiB. Catches a report, or its
-/// class's floor, held to a flat booking the class's live jobs have outgrown.
-#[test]
-fn a_report_past_the_flat_booking_is_charged_as_it_is() {
-    let mut farm = Farm::new(Some(200_000));
-    farm.report("a", &[1], (60 * GIB, NOW_MS - 1_000));
-    let charged = farm.charge_now();
-    assert_eq!(charged.jobs, vec![7 * 60 * GIB; charged.jobs.len()]);
-    let key = farm.key();
-    let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS));
-    assert_eq!(fresh[TAIL_SLOT], 60 * GIB);
-    assert!(fresh[TAIL_SLOT] > FLAT);
-}
-
-/// Asserts the class's next job is charged at its tail only what live jobs at least 128 s old
-/// hold: jobs 126 s old that report 30 GiB are charged it themselves but leave the eighth its
-/// curve's tail, and it is placed (210 + 9.125 GiB); jobs exactly 128 s old refuse it. A job of
-/// the class not yet started, which reports 30 GiB, leaves the tail as it is too. Catches a
-/// young job's figure taken for what the class holds at its tail, and an age off by a slot.
-#[test]
-fn only_jobs_in_their_tail_raise_their_class_s_next_job() {
-    let all = [1, 2, 3, 4, 5, 6, 7];
-    let mut young = Farm::new(Some(126_000));
-    young.report("a", &all, (30 * GIB, NOW_MS - 1_000));
-    let (placed, _) = young.walk();
-    assert_eq!(placed, ["eighth@a"]);
-    assert_eq!(young.charged(), 210 * GIB);
-    let mut tail = Farm::new(Some(128_000));
-    tail.report("a", &all, (30 * GIB, NOW_MS - 1_000));
-    let (placed, refused) = tail.walk();
-    assert!(placed.is_empty(), "{placed:?}");
-    let figures = ("eighth".to_owned(), 210 * GIB, 30 * GIB, ROOM);
-    assert_eq!(refused, Some(figures));
-    let mut unstarted = Farm::new(None);
-    unstarted.report("a", &all, (30 * GIB, NOW_MS - 1_000));
-    let key = unstarted.key();
-    let fresh = unstarted.engine.age0_charge(Some(&key), FLAT, at(NOW_MS));
-    assert_eq!(fresh[TAIL_SLOT], TAIL);
-}
-
-/// Asserts the class's next job is raised by its own class alone: seven jobs of `compile`
-/// (another class) 200 s old that report 30 GiB leave `grows` its curve's tail, and a job that
-/// named its memory (no class) is charged its own booking at every slot. Catches a figure of
-/// one class charged to another's jobs.
-#[test]
-fn reports_of_another_class_leave_the_class_as_it_is() {
-    let mut farm = Farm::new(Some(200_000));
-    let other = queued_of(&farm.tables, "other", "compile");
-    for n in 11..=17 {
-        running(
-            &mut farm.engine,
-            ("a", &job_id(n)),
-            (Some(&other), FLAT),
-            Some(200_000),
-        );
-    }
-    farm.report(
-        "a",
-        &[11, 12, 13, 14, 15, 16, 17],
-        (30 * GIB, NOW_MS - 1_000),
-    );
-    let key = farm.key();
-    let fresh = farm.engine.age0_charge(Some(&key), FLAT, at(NOW_MS));
-    assert_eq!(fresh[TAIL_SLOT], TAIL);
-    let named = farm.engine.age0_charge(None, 3 * GIB, at(NOW_MS));
-    assert_eq!(named, vec![3 * GIB; named.len()]);
+    assert_eq!(walked("a", NOW_MS - 16_000), (placed.clone(), USED));
+    assert_eq!(walked("b", NOW_MS - 1_000), (placed, USED));
 }
 
 /// Asserts each beat of a host replaces what the earlier ones reported of its jobs: after the
-/// seven report 30 GiB, a beat of `a` that names none of them leaves them charged their curve
-/// and the eighth is placed, while a beat of another host leaves `a`'s reports as they were. A
-/// job id that does not parse is left out of a beat and the rest of it is kept: job 1's 30 GiB
-/// charges it and, as their class's floor, the six of its age, 210 GiB in all. Catches a report
-/// kept for a job its host no longer reports, and one host's beat wiping another's reports.
+/// seven report 5 GiB (the eighth is refused), a beat of `a` that names none of them leaves them
+/// netted by their charges and the eighth is placed, while a beat of another host leaves `a`'s
+/// reports as they were. A job id that does not parse is left out of a beat and the rest of it is
+/// kept: job 1's 30 GiB charges it 30 GiB at slot 0, beside the other six's 7.5 GiB, 75 GiB in
+/// all. Catches a report kept for a job its host no longer reports, and one host's beat wiping
+/// another's reports.
 #[test]
 fn each_beat_of_a_host_replaces_its_reports() {
     let all = [1, 2, 3, 4, 5, 6, 7];
     let mut farm = Farm::new(Some(200_000));
-    farm.report("a", &all, (30 * GIB, NOW_MS - 2_000));
+    farm.report("a", &all, (5 * GIB, NOW_MS - 2_000));
     farm.report("b", &[], (0, NOW_MS - 1_500));
     let bad = BTreeMap::from([("not a job id".to_owned(), GIB)]);
     farm.engine
@@ -425,22 +372,24 @@ fn each_beat_of_a_host_replaces_its_reports() {
     mixed.insert(job_id(1), 30 * GIB);
     farm.engine
         .jobs_memory_heard(&host("a"), &mixed, at(NOW_MS - 1_000));
-    assert_eq!(farm.charged(), 7 * 30 * GIB);
+    assert_eq!(farm.charged(), 30 * GIB + 6 * MEAN);
 }
 
 /// Asserts a report is kept only while its job is live: once the job's allocation leaves the
 /// engine's books, the next walk forgets its report, and a job placed under the same id later is
-/// charged its curve until it reports. Catches reports kept for every job that ever ran.
+/// charged its mean row (7.5 GiB, not the 30 GiB it reported) until it reports. Catches reports
+/// kept for every job that ever ran.
 #[test]
 fn a_report_leaves_with_its_job() {
     let mut farm = Farm::new(Some(200_000));
     farm.report("a", &[1], (30 * GIB, NOW_MS - 1_000));
+    assert_eq!(farm.charged(), 30 * GIB + 6 * MEAN);
     let job = JobId::parse(&job_id(1)).unwrap();
     let held = farm.engine.book.live.remove(&job).unwrap();
     farm.charge_now();
     assert!(!farm.engine.remaining.held_now.contains_key(&job));
     farm.engine.book.live.insert(job, held);
-    assert_eq!(farm.charged(), 7 * TAIL);
+    assert_eq!(farm.charged(), 7 * MEAN);
 }
 
 /// Asserts the placer hands the engine what the registry tells it of a beat's jobs, whether its
