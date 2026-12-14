@@ -483,9 +483,10 @@ fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
 /// flat test (with 6000 MiB bookable the flat sum, 7616 MiB, refuses the job as `booked-memory`
 /// and the capacity handed is the store's 6000 MiB); once its agent says hello again with a cap of
 /// its 256 GiB and a swap with zswap on (an agent update), the next pass judges it by curve and
-/// places the job (`H` of 2000 MiB plus its 2000 MiB fit 6000 MiB) with the memory of the
-/// capacity lifted; and once a hello reports no cap again, the pass after keeps the flat test,
-/// and the second queued job stays queued.
+/// places the first job (`H` of 2000 MiB plus its 2000 MiB fit 5999 MiB) with the memory of the
+/// capacity lifted, and not the second (4000 + 2000 = 6000 MiB > 5999 MiB under the mean charge,
+/// which takes both at 6000 MiB); and once a hello reports no cap again, the pass after keeps
+/// the flat test, and the second queued job stays queued.
 /// Catches a cap read once when the placer starts, and one kept after the agent stopped
 /// reporting it.
 #[test]
@@ -501,7 +502,7 @@ fn a_host_whose_agent_reports_a_cap_after_an_update_is_judged_at_the_next_pass()
     placer.host_up(&host("a"), &capped_shape(88_000, 256 * GIB));
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
-    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    let done = pass((&placer, &tables), (offering(5_999), Some(2_000)), sinks);
     assert_eq!(done, jobs(&["next-1"]));
     assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
     placer.host_up(&host("a"), &uncapped_a());

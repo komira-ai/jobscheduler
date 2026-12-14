@@ -12,7 +12,7 @@ use js_sizing::{CURVE_SLOTS, TAIL_SLOT};
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
-use super::{LiveJob, leaves_cpu, reading as folded};
+use super::{LiveJob, leaves_cpu, leaves_memory, reading as folded};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
@@ -802,6 +802,22 @@ fn a_job_leaves_its_cpu_at_0_unless_it_names_it_or_books_the_whole_host() {
     assert!(leaves_cpu(&shape(0, MIB)));
     assert!(!leaves_cpu(&shape(1, 0)));
     assert!(!leaves_cpu(&tables.whole("whole")));
+}
+
+/// Asserts which jobs leave their memory at 0, to be charged by their class's memory history:
+/// one that names no memory, also when it names its CPU; not one that names its memory, nor one
+/// that books the whole host. Catches a named memory charged by its class.
+#[test]
+fn a_job_leaves_its_memory_at_0_unless_it_names_it_or_books_the_whole_host() {
+    let tables = Tables::new();
+    let shape = |cpu: u64, memory: u64| {
+        let needs = js_jobs::Needs::Shape(Resources::new(cpu, memory, 0, None).unwrap());
+        tables.submit_with(&format!("job-{cpu}-{memory}"), needs, 600)
+    };
+    assert!(leaves_memory(&shape(0, 0)));
+    assert!(leaves_memory(&shape(1_000, 0)));
+    assert!(!leaves_memory(&shape(0, MIB)));
+    assert!(!leaves_memory(&tables.whole("whole")));
 }
 
 /// Asserts the view: the classes that book their curve (`early`, `late` and a class of 3 runs,

@@ -74,10 +74,15 @@ fn shape(memory: u64, cap: Option<&str>) -> Shape {
     Shape::new(Resources::new(88_000, memory, 0, None).unwrap(), caps)
 }
 
-/// A Mac of 88 cores and [`HOST`] whose agent reports no memory cap and, as `compressor`, whether
-/// macOS's compressor and swap are active (`None`: it reports nothing of them).
+/// A Mac of 88 cores and [`HOST`] (an `arm64` host, as a shape must name its `arch`) whose agent
+/// reports no memory cap and, as `compressor`, whether macOS's compressor and swap are active
+/// (`None`: it reports nothing of them).
 fn mac_shape(compressor: Option<&str>) -> Shape {
-    let mut caps: BTreeMap<String, String> = [("os".to_owned(), "macos".to_owned())].into();
+    let mut caps: BTreeMap<String, String> = [
+        ("os".to_owned(), "macos".to_owned()),
+        ("arch".to_owned(), "arm64".to_owned()),
+    ]
+    .into();
     caps.extend(compressor.map(|value| (js_caps::COMPRESSOR.to_owned(), value.to_owned())));
     Shape::new(Resources::new(88_000, HOST, 0, None).unwrap(), caps)
 }

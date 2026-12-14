@@ -453,7 +453,9 @@ fn slow(used: u64) -> (Vec<String>, Option<HostCharge>, Option<Figures>) {
 
 /// Asserts a slow job: a job of `spike` that runs at half its class's speed has its peak still
 /// coming at 45 s, but its age puts it past the class's peak, so it is charged 1 GiB for its next
-/// 28 slots (below the 10 GiB it will hold), and while a reading shows it at 1 GiB a queued job of
+/// 27 slots and 0.5 GiB at the 28th (below the 10 GiB it will hold; the class's runs last 100 s,
+/// so the 28th slot covers ages 99 s and 100 s, where the run held 1 GiB and then had ended,
+/// counting 0, and its mean is 0.5 GiB), and while a reading shows it at 1 GiB a queued job of
 /// `spike` is placed. Once a reading shows 11 GiB in use the 10 GiB beyond the job's 1 GiB are the
 /// residual at every slot, and the next walk refuses the queued job as `memory-curve` at slot 10,
 /// where its own class peaks (11 GiB counted, 10 GiB new, 20 GiB the limit; at slot 0 it still
@@ -468,7 +470,7 @@ fn a_slow_job_is_charged_below_its_coming_peak_and_the_next_walk_refuses_once_it
     let (placed, charged, refused) = slow(11 * GIB);
     assert!(placed.is_empty());
     let held = HostCharge {
-        jobs: row(&[(28, GIB)]),
+        jobs: row(&[(27, GIB), (1, GIB / 2)]),
         leases: 0,
         residual: 10 * GIB,
         limit: ROOM,
@@ -480,8 +482,10 @@ fn a_slow_job_is_charged_below_its_coming_peak_and_the_next_walk_refuses_once_it
 /// Asserts the host's charge is `H = S + L + R` slot by slot: with a job of `compile` 30 s old, one
 /// of `link` 10 s old and one of `spike` 45 s old on host `a`, `S` is the three mean rows added
 /// (3 GiB for 15 slots, then 11 GiB for 10 (the `link` job's 10 GiB and the `spike` job's 1 GiB),
-/// 1 GiB for 3 and nothing after), `L` is 0, and `R` is the excess a reading shows beyond the
-/// jobs' own figures (3 GiB, 1 GiB each): 0 for a reading of 3 GiB and 2 GiB for one of 5 GiB. So
+/// 1 GiB for 2, 0.5 GiB for 1 (the `spike` job's last slot covers an age it held 1 GiB at and
+/// one past its end, where it counts 0) and nothing after), `L` is 0, and `R` is the excess a
+/// reading shows beyond the jobs' own figures (3 GiB, 1 GiB each): 0 for a reading of 3 GiB and
+/// 2 GiB for one of 5 GiB. So
 /// `H(k)` is the sum plus the excess at every slot and its fullest slot is 11 GiB plus the excess,
 /// where the sum of the jobs' peaks would be 21 GiB. Catches a charge that counts every job's peak
 /// at every slot, and a residual measured against the wrong sum.
@@ -509,7 +513,7 @@ fn the_charge_is_the_jobs_rows_plus_the_leases_and_the_excess_at_every_slot() {
         );
         assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
         let held = charge(&engine, "a").unwrap();
-        let sum = row(&[(15, 3 * GIB), (10, 11 * GIB), (3, GIB)]);
+        let sum = row(&[(15, 3 * GIB), (10, 11 * GIB), (2, GIB), (1, GIB / 2)]);
         let expected = HostCharge {
             jobs: sum.clone(),
             leases: 0,

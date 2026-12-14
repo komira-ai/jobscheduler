@@ -46,6 +46,9 @@ const NO_FACTS: &str = "swap-bytes=none zswap=none compressor=none";
 /// A refusal for want of swap as the pass counts it: how many, the latest job and the facts.
 type NoSwap = (u64, String, String);
 
+/// The swap facts a Linux host's hello states, as capability keys and values.
+type Facts<'a> = &'a [(&'a str, &'a str)];
+
 /// A host of [`BIG`] whose agent reports its memory cap ([`unswapped_shape`]) and `facts` beside
 /// it: with no facts, a host that reports no swap.
 fn shape_with(facts: &[(&str, &str)]) -> Shape {
@@ -118,7 +121,7 @@ fn charges_of(curves: Curves, shapes: [Shape; 2]) -> (Option<HostCharge>, Option
 /// [`charges_of`] for Linux hosts reporting `facts_a` and `facts_b`.
 fn charges(
     curves: Curves,
-    (facts_a, facts_b): (&[(&str, &str)], &[(&str, &str)]),
+    (facts_a, facts_b): (Facts<'_>, Facts<'_>),
 ) -> (Option<HostCharge>, Option<HostCharge>) {
     charges_of(curves, [shape_with(facts_a), shape_with(facts_b)])
 }

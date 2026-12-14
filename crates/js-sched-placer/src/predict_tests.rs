@@ -427,7 +427,6 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
 /// a stale reading charged, and a charge kept for a host with no memory capacity.
 #[test]
 fn a_host_with_no_fresh_reading_or_no_memory_capacity_predicts_no_host_memory() {
-    let tables = Tables::new();
     let cases = [
         (true, None, false),
         (true, Some((16_000, GIB)), false),
@@ -435,6 +434,8 @@ fn a_host_with_no_fresh_reading_or_no_memory_capacity_predicts_no_host_memory() 
         (true, Some((15_000, GIB)), true),
     ];
     for (held, read, has) in cases {
+        // Each case records its own runs: a job id is recorded once per table.
+        let tables = Tables::new();
         let mut engine = engine_in(Curves::On, &[]);
         teach_memory(engine.sizes(), &tables, ("short", 24), &[2048; 20]);
         live(&mut engine, "old", (3_000, 12 * GIB + 1));
