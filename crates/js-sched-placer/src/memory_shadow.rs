@@ -10,11 +10,11 @@
 //! most [`FRESH_MS`] old has the mean charge `H(k)` at each slot ahead, judged or not. A queued job
 //! would fit such a host by it when `H(k)` plus its own mean row from age 0 is within the host's
 //! memory capacity at every slot and the room has space for it on every other axis; a placement
-//! on the host adds its row from age 0 to `H`. Each placement is then one of three: `sooner`,
-//! when at an earlier walk the job was placed nowhere while its row fitted a host the flat memory
-//! booking refused; `later`, when its row does not fit the host's charge; else `same`. A `sooner`
-//! or `later` placement logs one line. A host with no fresh reading has no `H`: it books flat by
-//! that rule and is never `later`.
+//! on the host adds its remaining row from age 0 to `H` ([`super::memory_mean`]). Each placement
+//! is then one of three: `sooner`, when at an earlier walk the job was placed nowhere while its
+//! row fitted a host the flat memory booking refused; `later`, when its row does not fit the
+//! host's charge; else `same`. A `sooner` or `later` placement logs one line. A host with no
+//! fresh reading has no `H`: it books flat by that rule and is never `later`.
 //!
 //! The counts are kept since the server started, for `/metrics`
 //! ([`crate::curves::MemoryShadowView`]), with each host's last reading and the fullest slot of
@@ -35,6 +35,7 @@ use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
 use super::memory_held::HeldBook;
+use super::memory_mean::Read;
 use super::memory_terms::Part;
 use crate::curves::MemoryShadowView;
 use crate::sizes::{Curves, JobSizes, MeanKeys, class_name};
@@ -75,9 +76,12 @@ pub(super) struct MemoryShadow {
 
 /// How a round's job would fare by the mean charge, judged before the round places it.
 pub(super) struct Judged {
-    /// What it would add to its host's charge at each slot ahead once placed: its mean row from
-    /// age 0 ([`Engine::mean_age0`]), which the host's charge is tested against.
+    /// What it is tested by at each slot ahead: its mean row from age 0 ([`Engine::mean_age0`]),
+    /// which the host's charge is tested against.
     row: Vec<u64>,
+    /// What it adds to its host's charge at each slot ahead once placed: its remaining row from
+    /// age 0 ([`Read::Remaining`]), as the walks after charge it on its host.
+    adds: Vec<u64>,
     /// Whether its row fits, at every slot, a host the flat memory booking refuses.
     remaining_fits: bool,
 }
@@ -165,6 +169,8 @@ impl Engine {
         now: FarmTime,
     ) -> Judged {
         let row = self.mean_age0(&walker.job, walker.charge.memory_bytes, now);
+        let remaining = (Read::Remaining, walker.charge.memory_bytes);
+        let adds = self.row_age0(&walker.job, remaining, now);
         let hosts = room.iter().filter(|host| capable.contains(host));
         let hosts = hosts.filter(|host| !self.port_held_on(host, &walker.host_ports));
         let mut refused = hosts
@@ -181,6 +187,7 @@ impl Engine {
         });
         Judged {
             row,
+            adds,
             remaining_fits,
         }
     }
@@ -215,9 +222,9 @@ impl Engine {
     /// Records the verdict of the mean charge on the placement of `walker` (that `judged`
     /// judged) on `host`, a host the room holds to a memory capacity, at `now`, the job's row
     /// having fitted a host the flat booking refused since `since`: `later` when the host's charge
-    /// does not fit the job's row from age 0 at every slot, else `sooner` when `since` is set,
-    /// else `same`; a `sooner` or `later` logs one line. The job's row is then added to the host's
-    /// charge.
+    /// does not fit the job's mean row from age 0 at every slot, else `sooner` when `since` is
+    /// set, else `same`; a `sooner` or `later` logs one line. The job's remaining row from age 0
+    /// is then added to the host's charge.
     fn remaining_decided(
         &mut self,
         walker: &Walker,
@@ -228,7 +235,7 @@ impl Engine {
         let over = match self.remaining.charges.get_mut(host) {
             Some(charge) => {
                 let over = !charge.fits(&judged.row);
-                charge.add(&judged.row);
+                charge.add(&judged.adds);
                 over
             }
             None => false,
@@ -265,7 +272,7 @@ impl Engine {
         }
     }
 
-    /// Keeps `walker`, which the walk at `now` placed on `host` and whose mean row from age 0
+    /// Keeps `walker`, which the walk at `now` placed on `host` and whose remaining row from age 0
     /// `judged` holds, beside the host's jobs, for what a later `memory-curve` refusal of the
     /// host says filled its charge ([`super::memory_terms`]), and for step A's records
     /// ([`super::memory_held`]).
@@ -282,8 +289,8 @@ impl Engine {
             job: walker.job.clone(),
             class,
             age_ms: None,
-            ahead: judged.row.clone(),
-            base: judged.row.clone(),
+            ahead: judged.adds.clone(),
+            base: judged.adds.clone(),
             curved: curve.is_some(),
             held: None,
         };

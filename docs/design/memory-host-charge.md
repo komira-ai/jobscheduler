@@ -27,11 +27,13 @@ spans of 32 s):
 ```text
 H(k) = L + R + Σ_j b_j(k)
 
-b_j(k) = max( m_j(k),  h_j · s_j(k) )
+b_j(k) = max( r_j(k),  h_j · s_j(k) )
 ```
 
-A queued job `x` fits when `H(k) + b_x(k) ≤ M` at every slot `k`. The walk, the slots and the test
-are today's.
+A queued job `x` fits when `H(k) + m_x(k) ≤ M` at every slot `k`, `m_x` being its own mean row from
+age 0. Once placed, it joins `H` by its remaining row from age 0. The walk, the slots and the test
+are today's. So a job is admitted only when the jobs already on the host, each over the rest of its
+life, and the new job's own row fit the limit together (step E, section 6).
 
 The terms:
 - **`j`** runs over the host's live jobs: running, placed and not started, and placed by this walk.
@@ -45,6 +47,12 @@ The terms:
   - **Slots that cover several ages.** Such a slot takes the mean of the ages it covers, not the
     largest.
   - **Unit.** What is stored for each age is the largest second in it (section 3.2).
+- **`r_j(k)`** is the job's **remaining row**: the same population and weights, but each run counts
+  the most it held from the job's age plus `k` to the run's end (0 once it had ended). So a slot
+  charges all the growth a running run still makes after it, not only what it held at that age.
+  A run's figure is never above its own peak, and the row never rises from one slot to the next.
+  The jobs on a host (running, placed and not started, and placed by this walk) are charged by it;
+  a queued job is tested by its mean row `m_j`, and the reading is netted by the mean row now.
 - **`h_j`** is what job `j` reports it holds now, in a report from its own host at most 15 s old
   (`FRESH_MS`). It is 0 for a job with no fresh report.
 - **`s_j(k)`** is the share, by the same weights, of the population still running at age plus `k`.
@@ -511,11 +519,24 @@ Built (the change after komira-ai/jobscheduler#1474).
 - **Unchanged:** `--memory-curve-hosts` and `--placement-curves` choose which hosts are judged. The class checks gate
   nothing.
 
+### Step E. Charge the jobs on a host over the rest of their lives
+Built (komira-ai/jobscheduler#1486).
+- **Why.** On the farm a host's Mojo compiles, placed minutes apart, grew 46 GB past what they were
+  charged. Each was charged what its class's runs held at each age ahead, the runs that ended
+  counting 0. A slot did not see the growth still to come after it, so the walk booked again room
+  the compiles were still to grow into. The 120 slots already reach every age (the last is
+  open-ended), so the fault was the figure, not the horizon.
+- **What changed.** A job on a host is charged `r_j(k)` (section 1) in place of `m_j(k)`. A queued job is
+  still tested by `m_j`. No margin, cap or kill is added.
+- **The cost.** In a model of a class of compiles of 20 to 50 minutes growing to 12 to 20 GiB, placed
+  as the walks place them on a 219,119 MiB host (INFERRED, not measured), a host held at most 10
+  to 13 such compiles at once in every case modelled, where the mean row let it reach 21.
+
 ## 7. Decisions
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | What a job is charged | Its class's recency-weighted mean row, from its age on; an ended run counts 0. Its own report is carried ahead only by the share of runs still running. No margin of any kind |
+| 1 | What a job is charged | A job on a host: its class's recency-weighted remaining row, the most each run that reached its age still held from each age on; an ended run counts 0 (step E). A queued job is tested by its mean row. Its own report is carried ahead only by the share of runs still running. No margin of any kind |
 | 2 | Weighted mean or last `n` | The weighted mean, over the store that exists: 64 runs, 6 h half-life. For the flat figure, the mean of the last 32 peaks |
 | 3 | The unit | Accept the mean of span maxima. Step A measures the difference |
 | 4 | Runs that were not clean | Keep today's rule: learned only when they raise the level |

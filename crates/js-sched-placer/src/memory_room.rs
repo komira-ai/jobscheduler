@@ -13,11 +13,12 @@
 //! memory capacity and whose last reading is at most [`FRESH_MS`] old has a charge
 //! `H(k) = L + R + sum_j b_j(k)` at each of the [`js_sizing::MEMORY_SLOTS`] slots `k` ahead (64 of
 //! 2 s, then 55 of 32 s, then one from 1888 s on: [`js_sizing::memory_slot_ms`], [`HostCharge`]):
-//! - `b_j(k)`, what its live job `j` is charged: its class's recency-weighted mean row by run from
-//!   the job's age, with its own fresh report carried ahead only by the share of its class's runs
-//!   still running ([`super::memory_mean`] says how each term is read). There is no 90th
-//!   percentile, margin, cap at the flat booking, class floor, report at every slot or largest of
-//!   the ages a slot covers.
+//! - `b_j(k)`, what its live job `j` is charged over the rest of its life: the recency-weighted
+//!   mean, by run over its class's kept runs that reached the job's age, of the most each still
+//!   held from the job's age at slot `k` to its end, with its own fresh report carried ahead only
+//!   by the share of those runs still running ([`super::memory_mean`] says how each term is read).
+//!   There is no 90th percentile, margin, cap at the flat booking, class floor or report at every
+//!   slot.
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;
@@ -34,14 +35,17 @@
 //! memory alone.
 //!
 //! A queued job fits such a host when, at every slot, `H(k) + b(k)` is within the host's
-//! schedulable memory, `b` being its own mean row from age 0 ([`Engine::mean_age0`]). The test is
-//! the same kind as the CPU curve's, slot by slot, so jobs whose peaks come at different ages
-//! share a host, and jobs whose peaks would meet do not ([`Engine::within_memory`]). A host it
-//! does not fit is refused as `memory-curve` with the first slot over, and the refusal says what
-//! filled the host's charge there ([`super::memory_terms`]). A job placed on it is added to the
-//! charge from age 0. Where the jobs then hold more than they were charged, the jobs' slice (on a
-//! Mac, the whole host) gives their memory to zswap and swap (on a Mac, to its compressor and swap
-//! files) and the jobs slow down; nothing of the scheduler's ends a job for it.
+//! schedulable memory, `b` being its own mean row from age 0 ([`Engine::mean_age0`]): the jobs on
+//! the host, each over the rest of its life, and the new job's own row fit the limit together. The
+//! test is the same kind as the CPU curve's, slot by slot, so a job whose peak comes after the
+//! jobs on the host have passed theirs shares the host with them, and one that would meet the
+//! growth they still have to make does not ([`Engine::within_memory`]). A host it does not fit is
+//! refused as `memory-curve` with the first slot over, and the refusal says what filled the
+//! host's charge there ([`super::memory_terms`]). A job placed on it is added to the charge by its
+//! remaining row from age 0, as the walks after charge it. Where the jobs then hold more than they
+//! were charged, the jobs' slice (on a Mac, the whole host) gives their memory to zswap and swap
+//! (on a Mac, to its compressor and swap files) and the jobs slow down; nothing of the
+//! scheduler's ends a job for it.
 //!
 //! A judged host whose last hello said no such swap (no swap, zswap off or not reported, the
 //! compressor or its swap inactive, or an agent of a release that reports neither) is not charged
