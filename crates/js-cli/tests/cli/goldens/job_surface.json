@@ -329,7 +329,7 @@
         "required": false
       },
       {
-        "doc": "Give the job the FUSE device alone: /dev/fuse in its container and its device rule, with no capability and the seccomp filter of any contained job. The job mounts a FUSE file system as its own user, from a user and mount namespace it makes itself, over a descriptor it opened on /dev/fuse inside that namespace. A job that sets it is placed only on a host whose agent reports fuse-device, and runs in a container: it is refused with isolation host, and with exec sandbox-exec. False: no device.",
+        "doc": "Give the job the FUSE device alone: the device node fuse in its container and its device rule, with no capability and the seccomp filter of any contained job. The job mounts a FUSE file system as its own user, from a user and mount namespace it makes itself, over a descriptor it opened on that device node inside that namespace. A job that sets it is placed only on a host whose agent reports fuse-device, and runs in a container: it is refused with isolation host, and with exec sandbox-exec. False: no device.",
         "field": [
           "spec",
           "constraints",

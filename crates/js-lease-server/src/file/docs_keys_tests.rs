@@ -2,7 +2,7 @@
 //! `--config` and the pool file of `--agent-pool-config`.
 //!
 //! **Which pages.** `README.md` and every `.md` file under `docs/` at any depth, but
-//! `docs/agents/` (the shared core of `AGENTS.md`, not a page): the page set of `docs/docs.toml`.
+//! `docs/agents/` (the shared core of `AGENTS.md`, not a page).
 //!
 //! **Which blocks.** A fenced block whose info string is exactly `toml`. A block with attributes
 //! (`toml ignore (a reason)`) is the page's own statement that it is a sketch, and is not read.

@@ -1,4 +1,10 @@
-//! The build tools of the documentation site (docs/docs.toml).
+//! The build tools of the documentation site (docs/docs.toml), each run by a doc_examples target of the root BUCK whose marker
+//! the site's render waits for:
+//!
+//! - `js-docs-svg FILE...`, below, checks the SVG diagrams the pages show;
+//! - `js-docs-api` ([`api`]) holds the API pages to the job service's descriptor set and the allow file of undocumented
+//!   elements to what still has no comment;
+//! - `js-docs-skill` ([`skill`]) runs the examples of the skill with `js` against a fake job service in memory ([`fake`]).
 //!
 //! `js-docs-svg FILE...` checks each SVG diagram a page of the site shows (docs/design/diagrams/, the example files of the
 //! doc_examples target `diagrams` of the root BUCK). The site copies such a file beside the pages, and a reader's browser shows it
@@ -15,6 +21,10 @@
 
 use std::io::Write;
 use std::process::ExitCode;
+
+pub mod api;
+pub mod fake;
+pub mod skill;
 
 /// What is wrong with an SVG file.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
