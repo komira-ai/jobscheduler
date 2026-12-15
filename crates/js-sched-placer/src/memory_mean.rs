@@ -34,11 +34,13 @@
 //! host's schedulable memory at every slot. A placement then adds the job's remaining row from
 //! age 0 to its host's `H`, at once, as the walks after charge it there.
 //!
-//! So a job is admitted only when the jobs already on the host, each over the rest of its life,
-//! and the new job's own row fit the limit together. A slot charges every growth each running
-//! run still makes after it, not what the runs held at that age alone, so room the class's
-//! growth will take later is not booked again at the slots before it. The remaining row of a run
-//! is never above its own peak and never rises from one slot to the next.
+//! So a job is admitted only when the jobs already on the host, each over the rest of its life, and
+//! the new job's own mean row fit the limit together at every slot. A slot charges every growth
+//! each running run still makes after it, not what the runs held at that age alone, so room the
+//! class's growth will take later is not booked again at the slots before it. A job placed joins
+//! `H` by its remaining row, which can put `H` above the limit at the first slots by the growth it
+//! still has to make; no job is placed there until that growth has passed. The remaining row of a
+//! run is never above its own peak and never rises from one slot to the next.
 
 use js_jobs::JobId;
 use js_sizing::MEMORY_SLOTS;
@@ -180,25 +182,26 @@ impl Engine {
     }
 
     /// What the queued `job` of the walk under way, booking `booked` flat, is charged at each slot
-    /// from age 0 at `now` by `read`: its class's row from age 0 when it left its memory at 0
-    /// ([`Engine::row_of`]), else `booked` at every slot. A queued job is tested by its mean row
-    /// ([`Read::Instant`]) and, once placed, charged by its remaining row ([`Read::Remaining`]).
-    pub(super) fn row_age0(
-        &mut self,
-        job: &JobId,
-        (read, booked): (Read, u64),
-        now: FarmTime,
-    ) -> Vec<u64> {
+    /// from age 0 at `now` once placed: its remaining row from age 0 ([`Read::Remaining`]) when it
+    /// left its memory at 0 ([`Engine::row_of`]), else `booked` at every slot.
+    pub(super) fn remaining_age0(&mut self, job: &JobId, booked: u64, now: FarmTime) -> Vec<u64> {
         match self.mean_keys_of(job) {
-            Some(keys) => self.row_of((&keys, read, booked), (0, None), now).0,
+            Some(keys) => {
+                let by = (&keys, Read::Remaining, booked);
+                self.row_of(by, (0, None), now).0
+            }
             None => vec![booked; MEMORY_SLOTS],
         }
     }
 
     /// What the queued `job` of the walk under way, booking `booked` flat, is tested by at each
-    /// slot from age 0 at `now`: its mean row ([`Engine::row_age0`], [`Read::Instant`]).
+    /// slot from age 0 at `now`: its mean row ([`Engine::mean_row_of`], [`Read::Instant`]), else
+    /// `booked` at every slot.
     pub(super) fn mean_age0(&mut self, job: &JobId, booked: u64, now: FarmTime) -> Vec<u64> {
-        self.row_age0(job, (Read::Instant, booked), now)
+        match self.mean_keys_of(job) {
+            Some(keys) => self.mean_row_of(&keys, (0, None), booked, now),
+            None => vec![booked; MEMORY_SLOTS],
+        }
     }
 }
 

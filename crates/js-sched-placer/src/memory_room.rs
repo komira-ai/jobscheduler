@@ -36,7 +36,7 @@
 //!
 //! A queued job fits such a host when, at every slot, `H(k) + b(k)` is within the host's
 //! schedulable memory, `b` being its own mean row from age 0 ([`Engine::mean_age0`]): the jobs on
-//! the host, each over the rest of its life, and the new job's own row fit the limit together. The
+//! the host, each over the rest of its life, and the new job's own mean row fit the limit. The
 //! test is the same kind as the CPU curve's, slot by slot, so a job whose peak comes after the
 //! jobs on the host have passed theirs shares the host with them, and one that would meet the
 //! growth they still have to make does not ([`Engine::within_memory`]). A host it does not fit is

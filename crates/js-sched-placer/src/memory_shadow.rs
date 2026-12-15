@@ -35,7 +35,6 @@ use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
 use super::memory_held::HeldBook;
-use super::memory_mean::Read;
 use super::memory_terms::Part;
 use crate::curves::MemoryShadowView;
 use crate::sizes::{Curves, JobSizes, MeanKeys, class_name};
@@ -80,7 +79,8 @@ pub(super) struct Judged {
     /// which the host's charge is tested against.
     row: Vec<u64>,
     /// What it adds to its host's charge at each slot ahead once placed: its remaining row from
-    /// age 0 ([`Read::Remaining`]), as the walks after charge it on its host.
+    /// age 0 ([`super::memory_mean::Read::Remaining`]), as the walks after charge it on
+    /// its host.
     adds: Vec<u64>,
     /// Whether its row fits, at every slot, a host the flat memory booking refuses.
     remaining_fits: bool,
@@ -169,8 +169,7 @@ impl Engine {
         now: FarmTime,
     ) -> Judged {
         let row = self.mean_age0(&walker.job, walker.charge.memory_bytes, now);
-        let remaining = (Read::Remaining, walker.charge.memory_bytes);
-        let adds = self.row_age0(&walker.job, remaining, now);
+        let adds = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
         let hosts = room.iter().filter(|host| capable.contains(host));
         let hosts = hosts.filter(|host| !self.port_held_on(host, &walker.host_ports));
         let mut refused = hosts

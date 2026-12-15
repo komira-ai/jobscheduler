@@ -4,11 +4,11 @@
 //! `H(k) = S(k) + L + R` ([`super::memory_room`]) its `counted` is made of.
 //!
 //! The walk keeps, for each host whose memory it charges, each live job's part of `S`
-//! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its mean row
-//! (or its flat figure) gave before its own report raised it, and what it reports holding. A job
-//! the walk places on the host is kept the same way from age 0. The mean charge
-//! ([`super::memory_mean`]) has no class floor: a charge above its mean row's is its own report,
-//! carried ahead.
+//! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its remaining
+//! row (or its flat figure) gave before its own report raised it, and what it reports holding. A
+//! job the walk places on the host is kept the same way from age 0. The mean charge
+//! ([`super::memory_mean`]) has no class floor: a charge above its remaining row's is its own
+//! report, carried ahead.
 //! At a refusal [`MemoryTerms::at`] reads them at the slot over the limit: `jobs + leases +
 //! residual` is exactly the refusal's `counted`. Measurement only: nothing booked, admitted or
 //! refused changes.
@@ -39,10 +39,10 @@ pub(super) struct Part {
     pub(super) age_ms: Option<u64>,
     /// What it is charged at each slot ahead: its row of `S`.
     pub(super) ahead: Vec<u64>,
-    /// What its mean row charged at each slot ahead (its flat figure when it has none), before
-    /// its own report raised it.
+    /// What its remaining row charged at each slot ahead (its flat figure when it has none),
+    /// before its own report raised it.
     pub(super) base: Vec<u64>,
-    /// Whether `base` is its class's mean row (else its flat figure).
+    /// Whether `base` is its class's remaining row (else its flat figure).
     pub(super) curved: bool,
     /// What it holds now, by a fresh report of its agent.
     pub(super) held: Option<u64>,
@@ -54,8 +54,8 @@ impl Part {
         row_at(&self.ahead, slot)
     }
 
-    /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its mean row
-    /// (or flat figure) gave, else `held`: its own report, carried ahead, raised it.
+    /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its remaining
+    /// row (or flat figure) gave, else `held`: its own report, carried ahead, raised it.
     fn by(&self, slot: usize) -> By {
         let charge = self.at(slot);
         match (charge == row_at(&self.base, slot), self.curved) {
@@ -75,12 +75,12 @@ fn row_at(row: &[u64], slot: usize) -> u64 {
 /// What set a job's charge at a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum By {
-    /// Its class's mean row.
+    /// Its class's remaining row.
     Curve,
     /// Its flat figure: its class has no kept run, no kept run reached its age, or it named its
     /// memory.
     Flat,
-    /// What its agent reports it holds now, carried ahead above its mean row.
+    /// What its agent reports it holds now, carried ahead above its remaining row.
     Held,
 }
 

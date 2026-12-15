@@ -257,7 +257,7 @@ large runs hold, because under a mean each large run counts only at its weight.
     (`vm.compressor.swapper.swapfile_limit` 100, `swapfile_size_max` 1 GiB), so a total of 0 is not a host without swap.
   - No Mac with the compressor or its swap off was found. macOS's own controls of them are boot arguments, not seen
     on the farm.
-- **Its charge.** The same mean row as a Linux host, in place of the flat figure with margins (section 4).
+- **Its charge.** The same rows as a Linux host, in place of the flat figure with margins (section 4).
 - **When the prediction is wrong** (INFERRED, from Apple's documentation of the memory compressor
   and dynamic swap):
   - macOS compresses inactive memory in its compressor first.
@@ -276,7 +276,7 @@ Each is a measured or booked figure, with nothing added.
   reading (MEASURED: median 13 to 21 GiB per node).
 - **`L`, the other leases.** It is the figure the scheduler booked for them (MEASURED: 0 in every
   12-11 line).
-- **The walk's own placements.** A job placed in this walk is counted at once, at its mean row, so
+- **The walk's own placements.** A job placed in this walk is counted at once, at its remaining row (step E), so
   the walk does not place twice into the same room.
 - **`FRESH_MS`** (15 s, `crates/js-sched-placer/src/memory_shadow.rs:78`). It is an age bound on
   measured figures, and adds no memory.
@@ -402,8 +402,10 @@ and the percentile in `remaining_max`.
 - **The figures.**
   - The test's class charges a new job a mean of 7,194 MiB at its tail.
   - The host reads 145,781 MiB of a 219,119 MiB limit, so the room is 73,338 MiB.
-- **The mean places the whole burst.** With no class floor, each compile is charged its mean row.
-  So the walk can place all ten of the burst in one pass: 10 x 7,194 = 71,940 MiB.
+- **The mean placed the whole burst** before step E. With no class floor, each compile was charged
+  its mean row, so the walk could place all ten of the burst in one pass: 10 x 7,194 = 71,940 MiB.
+  Since step E each placement joins the host by its remaining row (7,706 MiB from slot 0), so the
+  walk places nine.
 - **The overshoot is larger than swap.** On the farm those compiles grew to 19 to 22 GiB. Ten at
   20 GiB is about 128 GiB above the charge, more than a 64 GiB swap file.
 - **On a node with swap:**
@@ -462,9 +464,9 @@ of the comparison is deleted. The shadow's counts remain, now of the mean charge
 (`js_memory_remaining_max_*`, [memory-over-time.md](memory-over-time.md), section 2).
 
 **Tests first.** Each fails on today's code.
-- A job is charged exactly its mean row: no x1.2 and no +128 MiB.
+- A job is charged exactly its mean row: no x1.2 and no +128 MiB (its remaining row since step E).
 - A class-mate's higher live report does not raise another job's charge.
-- A job above its mean row is charged its report at slot 0.
+- A job above its mean row is charged its report at slot 0 (its remaining row since step E).
 - A job's report is not carried past its class's last run: `h_j · s_j(k)` falls to 0 when every
   run has ended.
 - A class with two kept runs is charged their weighted mean, not the larger.
