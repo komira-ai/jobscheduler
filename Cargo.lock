@@ -1449,6 +1449,7 @@ dependencies = [
  "js-proto",
  "prost 0.14.4",
  "prost-types 0.14.4",
+ "serde_json",
  "thiserror",
  "tokio",
  "toml",

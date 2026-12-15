@@ -2,6 +2,7 @@
 load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
 load("//:buildrules.bzl", "cargo_workspace")
 load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
+load("//crates/js-docs:mcp.bzl", "js_mcp", "mcp_test", "mcp_test_unit")
 
 cargo_workspace(path = ".")
 
@@ -95,18 +96,30 @@ filegroup(
 # The skill (docs/docs.toml `[skill]`): its text, skills/jobscheduler/skill.md, is a page of the call like the others (its blocks
 # run, its links resolve), and `:docs_skill` assembles it with the example transcripts it links and the command reference into the
 # bundle the site serves under skills/.
+#
+# docs.toml's `[api.mcp]` makes `:docs_mcp`, the site's MCP server: `docs-mcp`, a copy of buildrules' protomcp, and
+# `docs-mcp.catalog.json` beside it, the tools `protodoc catalog` makes from the descriptor set of `[api] protos` (`descriptors`; the
+# protos themselves, `protos`, are read by `:docs_manifest`). `:js_mcp` is that program as `js-mcp`, with the catalog in the form of
+# `js call` beside it (crates/js-docs/mcp.bzl says why), the tool `js-mcp` of docs/mcp.md's blocks; `:mcp_examples` runs the
+# end-to-end test of it, a build action `:docs` waits for.
 docs_site(
     name = "docs",
     manifest = "docs/docs.toml",
-    tools = {"js": ":js_bin"},
+    tools = {
+        "js": ":js_bin",
+        "js-mcp": ":js_mcp",
+        "js-mcp.catalog.json": ":js_mcp_catalog",
+    },
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
     examples = [
         ":api_pages",
         ":diagrams",
+        ":mcp_examples",
         ":skill_examples",
     ],
     example_roots = [
         "docs/design/diagrams",
+        "docs/examples",
         "skills/jobscheduler/examples",
     ],
     pages = ["README.md", "skills/jobscheduler/skill.md"] + glob(["docs/**/*.md"]),
@@ -116,6 +129,62 @@ docs_site(
     api_cli_style = "call",
     skill = True,
     cli = "js",
+)
+
+# The MCP server of the site as the program `js-mcp` (docs/mcp.md): `:docs_mcp`'s protomcp, and beside it the catalog it reads, in
+# the call form of `js` (crates/js-docs/mcp.bzl). `buck2 build //:js_mcp --show-output` names the two files.
+js_mcp(
+    name = "js_mcp",
+    server = ":docs_mcp",
+    descriptors = "//crates/js-proto:proto_descriptors",
+    docs = "docs/docs.toml",
+    pages = ["docs/mcp-instructions.md"],
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The catalog of `:js_mcp` as a program of its own: the tool `js-mcp.catalog.json` of docs/mcp.md's blocks, which the block gives the
+# server with `--catalog`. An action that runs `js-mcp` on the farm does not have the catalog beside the server's path, so each one that
+# reads it names it by its own path, a declared input: the block, and `:mcp_examples` (`--catalog`).
+program(
+    name = "js_mcp_catalog",
+    exe = ":js_mcp[catalog]",
+)
+
+# The end-to-end test of the MCP server (crates/js-docs/tests/bin/mcp.rs): it starts the server the way the `.mcp.json` example names
+# it (`js-mcp serve --call js`, its address and token file a stand-in job service's of the test's own on the loopback), with `js-mcp`
+# this server and `js` the client of this commit, and runs its cases and the protocol sessions; `--catalog` is the server's catalog,
+# which the test puts beside it, the instructions page is what the catalog must carry, and `:docs_mcp`'s catalog what it must equal
+# but for each tool's command line. A build action on the farm's
+# linux x86_64 workers, which `:docs` waits for.
+doc_examples(
+    name = "mcp_examples",
+    srcs = [
+        "docs/examples/mcp.json",
+        "docs/mcp-instructions.md",
+    ],
+    run = ":mcp_check",
+    args = [
+        "check",
+        "--mcp-json",
+        "docs/examples/mcp.json",
+        "--instructions",
+        "docs/mcp-instructions.md",
+        "--catalog",
+        "$(location :js_mcp[catalog])",
+        "--docs-mcp-catalog",
+        "$(location :docs_mcp[catalog])",
+        "--program",
+        "js-mcp=$(exe :js_mcp)",
+        "--program",
+        "js=$(exe :js_bin)",
+    ],
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The program of that test, the binary `js-docs-mcp` of crates/js-docs.
+mcp_test(
+    name = "mcp_check",
+    exe = mcp_test_unit(),
 )
 
 # The SVG diagrams a design page shows (docs/design/jobscheduler-design.md), the example files of the site: each is held to what a

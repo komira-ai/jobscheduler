@@ -36,11 +36,12 @@
   komira = git
 
 # buildrules main at the commit below, which has the whole of docs_site (rules/docs/defs.bzl): the checks
-# of the pages and the site built behind them, with check-dist and the publish bundle on it, and the API
+# of the pages and the site built behind them, with check-dist and the publish bundle on it, the API
 # reference of the protos, the CLI reference of `js` and the skill bundle that docs/docs.toml's [api] and
-# [skill] ask for, which the root BUCK calls; no release tag holds it yet. A bump is one change: this line, then the generated tables if `buildrules check`
-# finds them stale (docs/farm.md, "A stale table: the fix is a patch of the run", takes them from the
-# farm), and the farm lane's run of the new pin.
+# [skill] ask for, and `:docs_mcp`, the site's MCP server (protomcp and the catalog `protodoc catalog`
+# writes, docs/mcp.md), which the root BUCK calls; no release tag holds it yet. A bump is one change: this
+# line, then the generated tables if `buildrules check` finds them stale (docs/farm.md, "A stale table: the
+# fix is a patch of the run", takes them from the farm), and the farm lane's run of the new pin.
 [external_cell_buildrules]
   git_origin = https://github.com/komira-ai/buildrules
   commit_hash = e4921f02fb38a4bdd8b00b6bcc0c9329afb2575d

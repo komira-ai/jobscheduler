@@ -69,7 +69,8 @@ each of its tests and its README's examples passed, each run as a build action, 
 `docs/docs.toml` lists, through buildrules' `docs_site` (buildrules is the git external cell
 `buildrules`, pinned by commit in `.buckconfig`). Each page's blocks run in an action of their own
 (`//:docs_blocks_<page>`), the manifest and every link are checked, the SVG diagrams of
-`docs/design/diagrams/` are checked as example files (`//:diagrams`, `crates/js-docs`), and the
+`docs/design/diagrams/` are checked as example files (`//:diagrams`, `crates/js-docs`), the MCP
+server of the site, `//:js_mcp`, passes its end-to-end test (`//:mcp_examples`, [mcp.md](mcp.md)), and the
 site is written into `buck-out` only once all of them passed; `//:docs_check_dist` holds the
 written site to the rules a browser would enforce. A pull request whose page holds a block that
 fails, or a link that names nothing, turns this lane red. Nothing here publishes the site.

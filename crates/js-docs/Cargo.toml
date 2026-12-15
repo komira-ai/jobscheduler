@@ -22,6 +22,13 @@ path = "src/bin/svg.rs"
 name = "js-docs-api"
 path = "src/bin/api.rs"
 
+# `js-docs-mcp` is the end-to-end test of the site's MCP server, `js-mcp` (tests/bin/mcp.rs), run by the target `mcp_examples`: the
+# server and its catalog, the client `js` and the `.mcp.json` example of the docs, against a stand-in job service of its own on the
+# loopback. A program of the tests, not shipped, outside the measured set like every file under `tests/`.
+[[bin]]
+name = "js-docs-mcp"
+path = "tests/bin/mcp.rs"
+
 # `js-docs-skill` runs the examples of the skill (skills/jobscheduler/examples) with `js` against a fake job service in memory and
 # holds each command's output to the transcript written by hand (target `skill_examples`).
 [[bin]]
@@ -32,10 +39,13 @@ path = "src/bin/skill.rs"
 # `js-docs-skill` runs the client's own code (`js_cli::run_with`) over a dialer into the fake.
 js-cli = { path = "../js-cli" }
 js-client = { path = "../js-client", features = ["jobs"] }
-# The fake's messages and service trait, and the descriptor set's types for `js-docs-api`.
+# The fake's messages and service trait, and the descriptor set's types for `js-docs-api`; `js-docs-mcp`'s stand-in job service is
+# the generated service of the same protos, served by tonic over the loopback on a runtime of its own.
 js-proto = { path = "../js-proto" }
 prost.workspace = true
 prost-types.workspace = true
+# The JSON of MCP, for `js-docs-mcp`.
+serde_json.workspace = true
 thiserror.workspace = true
 # `io-util`: the in-memory stream each connection of the fake is served over.
 tokio = { workspace = true, features = ["io-util", "rt"] }

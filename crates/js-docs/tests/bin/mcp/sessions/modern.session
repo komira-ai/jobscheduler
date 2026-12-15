@@ -1,0 +1,23 @@
+# A session of an MCP client of the revision {modern}, served by js-mcp with no --allow-writes. The format is
+# legacy_june.session's; the client's lines are those of buildrules' modern.session, with job_service_get_job in place of
+# get_weather. No initialize: each request carries its protocol version in _meta, and no reply carries the instructions.
+#
+# The discover page: the request as given.
+> {"jsonrpc":"2.0","id":"discover-1","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"{modern}","io.modelcontextprotocol/clientInfo":{"name":"ExampleClient","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":"discover-1","result":{"resultType":"complete","supportedVersions":["{modern}","{november}","{june}"],"capabilities":{"tools":{}},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"jobscheduler","version":"{version}"}}}}
+# The tools page, with its _meta as the schema's example ListToolsRequest gives it; only the read tools are listed.
+> {"jsonrpc":"2.0","id":"list-tools-example","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"{modern}","io.modelcontextprotocol/clientInfo":{"name":"ExampleClient","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":"list-tools-example","result":{"resultType":"complete","tools":"{read_tools}"}}
+# The same page's tools/call, with its _meta as the schema's example CallToolRequest gives it, of a read tool.
+> {"jsonrpc":"2.0","id":"call-tool-example","method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"{modern}","io.modelcontextprotocol/clientInfo":{"name":"ExampleClient","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}},"name":"job_service_get_job","arguments":{"jobId":"j-mcp-1"}}}
+< {"jsonrpc":"2.0","id":"call-tool-example","result":{"resultType":"complete","content":[{"type":"text","text":"{\"job\":{\"id\":\"j-mcp-1\",\"state\":\"JOB_STATE_RUNNING\",\"hostId\":\"h-mcp-1\",\"hostSilentSinceMs\":\"1700\"}}"}],"structuredContent":{"job":{"id":"j-mcp-1","state":"JOB_STATE_RUNNING","hostId":"h-mcp-1","hostSilentSinceMs":"1700"}},"isError":false}}
+# A write tool, with no --allow-writes: a protocol error, and nothing is run.
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"{modern}","io.modelcontextprotocol/clientInfo":{"name":"ExampleClient","version":"1.0.0"},"io.modelcontextprotocol/clientCapabilities":{}},"name":"job_service_cancel_job","arguments":{"jobId":"j-mcp-1"}}}
+< {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Tool job_service_cancel_job changes state, and this server was started without --allow-writes"}}
+# The versioning page, "Protocol Version Negotiation": a revision this server does not serve is -32022, listing the revisions it
+# serves and the one asked for.
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-12-31","io.modelcontextprotocol/clientCapabilities":{}}}}
+< {"jsonrpc":"2.0","id":1,"error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["{modern}","{november}","{june}"],"requested":"2099-12-31"}}}
+# The tools page, "Error Handling": the example protocol error, for a call of a tool the server does not have.
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"{modern}","io.modelcontextprotocol/clientCapabilities":{}},"name":"invalid_tool_name","arguments":{}}}
+< {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Unknown tool: invalid_tool_name"}}
