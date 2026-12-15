@@ -3,8 +3,11 @@
 //! offers (`docs/design/memory-over-time.md`, section 1, "Only a capped host is judged by curve"),
 //! and a Mac whose agent reports macOS's compressor (`compressor`, `true` or `false`). Every other
 //! host keeps the flat memory test of the room and the scheduler's flat memory guard, whatever the
-//! curve mode. A judged host is charged the mean charge when a swap backs it (swap and zswap on a
-//! Linux host, the compressor on a Mac) and refuses every queued job as `memory-no-swap` when not.
+//! curve mode. A judged host is charged by curve when a swap backs it (swap and zswap on a Linux
+//! host, the compressor on a Mac) and refuses every queued job as `memory-no-swap` when not.
+//! Such a host tests a queued job by the job's mean charge and charges each job it holds, a
+//! placement of the walk included, its remaining charge (the most it still holds from each slot to
+//! its end).
 //! Every walk is a whole walk over open hosts at a farm time the test sets, as in the tests of the
 //! memory charge.
 //!
@@ -15,8 +18,11 @@
 //! the mean of what its 64 kept runs held there, by weight: a new job is charged 8400 MiB at each
 //! of its first 15 slots (every run held it), then 8400 MiB and the 4 large runs' share of the
 //! 31 600 MiB more they held (about 6.3% of it by their weights: a little under 10 400 MiB), at
-//! each of the next 15, and nothing after. Every host has 88 cores and 243 GiB, the room holds it
-//! to all of it, and it is heard 1 s before the walk to hold 1 GiB.
+//! each of the next 15, and nothing after. Its remaining charge, once the walk has placed it, is
+//! that same figure (8400 MiB and the 4 large runs' share of the 31 600 MiB more) at each of its
+//! first 30 slots, as every run that holds more later holds it from the first, and nothing after.
+//! Every host has 88 cores and 243 GiB, the room holds it to all of it, and it is heard 1 s before
+//! the walk to hold 1 GiB.
 
 use std::collections::BTreeMap;
 
@@ -353,16 +359,25 @@ fn mac(compressor: Option<&str>) -> (Engine, Tables) {
 }
 
 /// Asserts that a Mac whose agent reports an active compressor (`compressor` = `true`) and no
-/// memory cap is judged by curve and charged the mean charge: of ten queued jobs that each book
-/// 47 GiB flat on a host of 243 GiB it takes all ten (the flat test would take 5), each booking 47
-/// GiB; the walk judges its memory and does not refuse it for want of swap; its charge exists and
-/// at slot 0 holds the ten jobs' 8400 MiB and the 1 GiB the host read, and from the 30th slot on
-/// the reading alone. Catches a host with no `memory-cap-bytes` kept on the flat test whatever its
-/// agent reports, which left every Mac to book 47 GiB per job against 243 GiB.
+/// memory cap is judged by curve and charges the jobs it took their remaining charge: of ten
+/// queued jobs that each book 47 GiB flat on a host of 243 GiB it takes all ten (the flat test
+/// would take 5), each booking 47 GiB; the walk judges its memory and does not refuse it for want
+/// of swap; its charge exists and at each of its first 30 slots (slots 0, 14 and 29 asserted)
+/// holds the ten jobs' remaining charge, the figure of the class's slot 15 mean charge (the 8400
+/// MiB and the large runs' share of the growth they still make), and the 1 GiB the host read, and
+/// from the 30th slot on the reading alone, so the first 15 slots are charged the growth to come
+/// and not the 8400 MiB the runs held there. Catches a host with no `memory-cap-bytes` kept on the
+/// flat test whatever its agent reports, which left every Mac to book 47 GiB per job against 243
+/// GiB.
 #[test]
-fn a_mac_reporting_an_active_compressor_is_judged_and_charged_the_mean_charge() {
+fn a_mac_reporting_an_active_compressor_is_judged_and_charges_its_jobs_their_remaining_charge() {
     let (mut engine, tables) = mac(Some("true"));
     let a = host("a");
+    let probe = queued_of(&tables, "probe", "compile");
+    let keys = JobSizes::mean_keys_of(&probe);
+    let row = engine.mean_row_of(&keys, (0, None), FLAT, at(NOW_MS));
+    let peak = row[15];
+    assert!(peak > FIRST && peak <= CURVE, "{peak}");
     assert!(engine.reports_compressor(&a));
     assert!(engine.books_memory_by_curve(&a));
     let queued = queue(&tables, 1, 10);
@@ -372,8 +387,9 @@ fn a_mac_reporting_an_active_compressor_is_judged_and_charged_the_mean_charge() 
     assert!(engine.judges_memory(&a));
     assert!(!engine.refuses_unswapped(&a));
     let charge = &engine.remaining.charges[&a];
-    assert_eq!(charge.held_at(0), 10 * FIRST + GIB);
-    assert_eq!(charge.held_at(14), 10 * FIRST + GIB);
+    assert_eq!(charge.held_at(0), 10 * peak + GIB);
+    assert_eq!(charge.held_at(14), 10 * peak + GIB);
+    assert_eq!(charge.held_at(29), 10 * peak + GIB);
     assert_eq!(charge.held_at(MEMORY_SLOTS - 1), GIB);
     assert_eq!(engine.take_refused().no_swap(&a), None);
 }

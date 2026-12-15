@@ -1,15 +1,16 @@
 //! What each memory prediction later met (`docs/design/memory-host-charge.md`, section 6, step
 //! A): a host's charge `H(k)` against its first reading at or after the moment slot `k` is for,
 //! and a running job's row against its own first report, by what the walk charged (`today`: the
-//! mean charge the walk kept) and by the mean charge step A computes itself (`mean`), at the slots
-//! of [`HELD_SLOTS`].
+//! charge the walk kept, each job over the rest of its life) and by the mean charge step A
+//! computes itself (`mean`), at the slots of [`HELD_SLOTS`].
 //!
 //! Walked at farm times the tests set over a host `a` whose room holds it to 20 GiB. A class
 //! `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is taught 24 runs; a
 //! class `plain` is taught nothing. A running job books 12 GiB flat. The walk's charge of a `rise`
 //! job 50 s old is 2 GiB for the five slots until its runs ended at 60 s and nothing after, as is
-//! its mean charge; a job of `plain` is charged by the walk its client's mean peak, 2 GiB (the
-//! client's history holds the runs of `rise`), and by step A its 12 GiB flat booking.
+//! its mean charge (no run grows after 50 s, so the rest of its life holds what its age does); a
+//! job of `plain` is charged by the walk its client's mean peak, 2 GiB (the client's history
+//! holds the runs of `rise`), and by step A its 12 GiB flat booking.
 
 use std::collections::BTreeMap;
 

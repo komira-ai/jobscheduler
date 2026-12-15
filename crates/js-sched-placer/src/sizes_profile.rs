@@ -21,10 +21,11 @@
 //! memory profile is read for a prediction's memory ([`JobSizes::memory_curve_of`]), and the
 //! held-out checks score each run against the curve the class held before it. A class's memory
 //! rows from its first kept memory run ([`JobSizes::memory_charge_of`],
-//! `docs/design/memory-over-time.md`) are what the mean charge reads, each job charged its class's
-//! recency-weighted mean row from its age, slot by slot, on the hosts whose memory the walk judges
-//! under [`Curves::On`]; the memory shadow counts what that charge would have placed. Its six
-//! memory checks ([`MemoryChecks`]) gate nothing: each class's are counted on `/metrics`
+//! `docs/design/memory-over-time.md`) are what the mean charge reads, each job on a host charged
+//! its class's recency-weighted remaining row from its age and a queued job tested by its mean
+//! row, slot by slot, on the hosts whose memory the walk judges under [`Curves::On`]; the memory
+//! shadow counts what that charge would have placed. Its six memory checks ([`MemoryChecks`])
+//! gate nothing: each class's are counted on `/metrics`
 //! ([`JobSizes::memory_curve_counts`]). Their
 //! state is kept here too: whether each of the last runs recorded a whole memory series (check
 //! 5), and, for each, whether its series stayed within the remaining maximum the class's curve
@@ -812,7 +813,7 @@ impl JobSizes {
         MemoryCurve::from_first_run(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
-    /// How many classes with a profile have kept a memory run (charged their mean row on the
+    /// How many classes with a profile have kept a memory run (charged by their rows on the
     /// hosts whose memory the walk judges under [`Curves::On`]) and how many have not (charged
     /// flat), and how many pass each of the six memory checks ([`MemoryClassChecks`]); all 0 when
     /// profiles are not kept. A kind's profile is counted as the class it is keyed as.

@@ -1,14 +1,16 @@
 //! A host's swap in use in its memory charge, under `--placement-curves on` on a host charged by
-//! the mean memory charge (`memory_room`, `docs/design/memory-host-charge.md`): what its jobs
+//! the memory charge (`memory_room`, `docs/design/memory-host-charge.md`): what its jobs
 //! pushed out to swap is still held, so the residual `R` reads the reading's non-file memory and
 //! the host's swap in use together, and a queued job fits only beside both.
 //!
 //! The rig is `memory_room_tests`'s: host `a` held to 20 GiB, one job of `compile` 30 s old on it,
-//! charged 1 GiB for its next 15 slots, and a queued job of `compile`, charged 10 GiB for its
-//! first 10 slots. On the farm, a host whose jobs' slice sat at its cap had pushed 46 to 64 GiB
-//! into swap (MEASURED: the host's swap in use, read from its own records); once some of its jobs
-//! ended, its reading of non-file memory fell, and the walk filled the host again by that reading
-//! alone.
+//! charged over the rest of its life 1 GiB for its next 15 slots (`compile` never holds more after
+//! 20 s than 1 GiB, so its remaining row there is its mean row), and a queued job of `compile`,
+//! tested by its mean row, 10 GiB for its first 10 slots (a job placed is charged 10 GiB for those
+//! slots too, the most `compile` holds from each of them to its end). On the farm, a host whose
+//! jobs' slice sat at its cap had pushed 46 to 64 GiB into swap (MEASURED: the host's swap in use,
+//! read from its own records); once some of its jobs ended, its reading of non-file memory fell,
+//! and the walk filled the host again by that reading alone.
 
 use js_jobs::Booked;
 use js_types::sched::usage::NodeLoad;

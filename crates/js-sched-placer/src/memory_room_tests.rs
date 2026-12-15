@@ -1,7 +1,7 @@
 //! What the walk does with a host's memory charge slot by slot under `--placement-curves on` on the
 //! hosts that book memory by curve (every curve host, or those `--memory-curve-hosts` names) and
-//! whose agent reports a swap behind its jobs: the mean charge each running job is booked at each
-//! slot ahead (`docs/design/memory-host-charge.md`), what it lets a queued job do beside it, and
+//! whose agent reports a swap behind its jobs: the charge each running job is booked at each
+//! slot ahead over the rest of its life (`docs/design/memory-host-charge.md`), what it lets a queued job do beside it, and
 //! which hosts it judges. Every walk is a whole walk over open hosts at a farm time the test sets,
 //! as the memory shadow's tests make it. The helpers here (`world`, `walk`, `running`, `hear`,
 //! `charge`, ...) are the rig of the other memory tests.
@@ -15,10 +15,12 @@
 //!
 //! Every class is charged from its first kept run, whatever the six memory checks measure. A job of
 //! `compile`, `link` or `spike` books 12.25 GiB flat. All 24 runs of a class are alike, so at each
-//! slot ahead a running job is charged what its class held at that slot, with no margin, and
-//! nothing once every run had ended: a running job of `compile` 30 s old is charged 1 GiB for its
-//! next 15 slots and nothing after, and a new one 10 GiB for 10 slots, 1 GiB for 20 and nothing
-//! after. The tests give a charge as its slots by `row`.
+//! slot ahead a running job is charged the most its class held from that slot's start to its end,
+//! with no margin, and nothing once every run had ended: a running job of `compile` 30 s old is
+//! charged 1 GiB for its next 15 slots and nothing after, a new one 10 GiB for 10 slots, 1 GiB for
+//! 20 and nothing after, and a running job of `link` 10 s old 10 GiB for its next 25 slots. A
+//! queued job is tested by what its class held at each age (its mean row), and a reading is
+//! netted by the same. The tests give a charge as its slots by `row`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -337,8 +339,8 @@ fn every_class_with_a_kept_run_is_charged_its_mean_row_from_its_first_kept_run()
 /// the 1 GiB it holds, is charged 1 GiB for its next 15 slots, not its 12.25 GiB flat booking, so
 /// a queued job of `compile` fits beside it on a host held to 20 GiB and is placed on `a`, booked
 /// flat, where the flat booking (12.25 GiB and 12.25 GiB) queues it under `shadow`. The host's
-/// charge is then, slot by slot, the running job's 1 GiB for 15 slots plus the placed job's mean
-/// row from age 0 (10 GiB for 10 slots, 1 GiB for 20): 11 GiB for 10 slots, 2 GiB for 5 and 1 GiB
+/// charge is then, slot by slot, the running job's 1 GiB for 15 slots plus the placed job's
+/// remaining row from age 0 (10 GiB for 10 slots, 1 GiB for 20, as its peak is first): 11 GiB for 10 slots, 2 GiB for 5 and 1 GiB
 /// for 15. A second queued job is refused as `memory-curve` at slot 0, the first slot over (11 GiB
 /// counted, 10 GiB new, 20 GiB the limit), while `shadow` refuses the first by the flat bookings
 /// (12.25 GiB counted), and the job behind it, the same size, is not offered the host. Catches a
@@ -384,13 +386,14 @@ fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it
 }
 
 /// Asserts a job before its peak: a job of `compile` 4 s old, read at the 10 GiB it holds, is
-/// charged 10 GiB for its next 8 slots and 1 GiB for 20 more, so a queued job of `compile`, whose
-/// mean row holds 10 GiB from its first slot, fits beside it exactly (20 GiB at slots 0 to 7, the
-/// limit) and is placed on `a`, and the host's charge is the two rows added slot by slot (20 GiB
-/// for 8 slots, 11 GiB for 2, 2 GiB for 18, 1 GiB for 2). A second queued job is refused as
-/// `memory-curve` at slot 0 with 20 GiB counted, its 10 GiB new and 20 GiB the limit. Catches a
-/// charge read at the job's age alone, which would charge the 1 GiB it holds later and place the
-/// second job, and a job that fills the host exactly refused.
+/// charged 10 GiB for its next 8 slots and 1 GiB for 20 more (the most it holds from each slot to
+/// its end), so a queued job of `compile`, whose mean row holds 10 GiB from its first slot, fits
+/// beside it exactly (20 GiB at slots 0 to 7, the limit) and is placed on `a`, and the host's
+/// charge is the two rows added slot by slot (20 GiB for 8 slots, 11 GiB for 2, 2 GiB for 18, 1 GiB
+/// for 2). A second queued job is refused as `memory-curve` at slot 0 with 20 GiB counted, its
+/// 10 GiB new and 20 GiB the limit. Catches a charge read at the job's age alone, which would
+/// charge the 1 GiB it holds later and place the second job, and a job that fills the host exactly
+/// refused.
 #[test]
 fn a_job_before_its_peak_is_charged_its_peak_and_one_that_fills_the_host_exactly_fits() {
     let mut on = Scene::new(Curves::On, ("compile", 4_000), 10 * GIB);
@@ -414,10 +417,13 @@ fn a_job_before_its_peak_is_charged_its_peak_and_one_that_fills_the_host_exactly
 /// number could not tell: a job of `compile` 4 s old holds 10 GiB for 8 more slots and 1 GiB for
 /// 20, and a queued job of `link` holds 1 GiB for its first 20 slots and 10 GiB for the next 10,
 /// so on a host held to 20 GiB the two never hold their peaks together (11 GiB at slots 0 to 7,
-/// 2 GiB at 8 to 19, 11 GiB at 20 to 27, 10 GiB at 28 and 29). The `link` job is placed on `a`,
-/// booked flat (12.25 GiB and 12.25 GiB, which the flat booking would refuse), and the host's
-/// charge is that sum slot by slot. Catches a running job charged its remaining peak at every
-/// slot, which would count the two peaks together.
+/// 2 GiB at 8 to 19, 11 GiB at 20 to 27, 10 GiB at 28 and 29), which is what the `link` job's
+/// mean row is tested against. The `link` job is placed on `a`, booked flat (12.25 GiB and
+/// 12.25 GiB, which the flat booking would refuse), and the host's charge then counts it by its
+/// remaining row from age 0, which is 10 GiB at every one of its 30 slots (its peak is last, so
+/// the most it still holds is the peak from every slot): 20 GiB at slots 0 to 7, 11 GiB at 8 to 27
+/// and 10 GiB at 28 and 29. Catches a running job charged one remaining peak at every slot, which
+/// would count the two peaks together and refuse the `link` job.
 #[test]
 fn jobs_whose_peaks_come_at_different_ages_share_a_host() {
     let mut on = Scene::new(Curves::On, ("compile", 4_000), 10 * GIB);
@@ -426,7 +432,7 @@ fn jobs_whose_peaks_come_at_different_ages_share_a_host() {
     assert_eq!(placed_on(&placed), ["l-1@a"]);
     assert_eq!(memory_of(placed[0].2), on.flat);
     let held = HostCharge {
-        jobs: row(&[(8, 11 * GIB), (12, 2 * GIB), (8, 11 * GIB), (2, 10 * GIB)]),
+        jobs: row(&[(8, 20 * GIB), (20, 11 * GIB), (2, 10 * GIB)]),
         leases: 0,
         residual: 0,
         limit: ROOM,
@@ -453,9 +459,9 @@ fn slow(used: u64) -> (Vec<String>, Option<HostCharge>, Option<Figures>) {
 
 /// Asserts a slow job: a job of `spike` that runs at half its class's speed has its peak still
 /// coming at 45 s, but its age puts it past the class's peak, so it is charged 1 GiB for its next
-/// 27 slots and 0.5 GiB at the 28th (below the 10 GiB it will hold; the class's runs last 100 s,
-/// so the 28th slot covers ages 99 s and 100 s, where the run held 1 GiB and then had ended,
-/// counting 0, and its mean is 0.5 GiB), and while a reading shows it at 1 GiB a queued job of
+/// 28 slots (below the 10 GiB it will hold; the class's runs last 100 s, so the most they hold
+/// from each of those slots' start to their end is 1 GiB, and the 29th slot starts at 101 s, when
+/// every run had ended), and while a reading shows it at 1 GiB a queued job of
 /// `spike` is placed. Once a reading shows 11 GiB in use the 10 GiB beyond the job's 1 GiB are the
 /// residual at every slot, and the next walk refuses the queued job as `memory-curve` at slot 10,
 /// where its own class peaks (11 GiB counted, 10 GiB new, 20 GiB the limit; at slot 0 it still
@@ -470,7 +476,7 @@ fn a_slow_job_is_charged_below_its_coming_peak_and_the_next_walk_refuses_once_it
     let (placed, charged, refused) = slow(11 * GIB);
     assert!(placed.is_empty());
     let held = HostCharge {
-        jobs: row(&[(27, GIB), (1, GIB / 2)]),
+        jobs: row(&[(28, GIB)]),
         leases: 0,
         residual: 10 * GIB,
         limit: ROOM,
@@ -480,14 +486,14 @@ fn a_slow_job_is_charged_below_its_coming_peak_and_the_next_walk_refuses_once_it
 }
 
 /// Asserts the host's charge is `H = S + L + R` slot by slot: with a job of `compile` 30 s old, one
-/// of `link` 10 s old and one of `spike` 45 s old on host `a`, `S` is the three mean rows added
-/// (3 GiB for 15 slots, then 11 GiB for 10 (the `link` job's 10 GiB and the `spike` job's 1 GiB),
-/// 1 GiB for 2, 0.5 GiB for 1 (the `spike` job's last slot covers an age it held 1 GiB at and
-/// one past its end, where it counts 0) and nothing after), `L` is 0, and `R` is the excess a
-/// reading shows beyond the jobs' own figures (3 GiB, 1 GiB each): 0 for a reading of 3 GiB and
-/// 2 GiB for one of 5 GiB. So
-/// `H(k)` is the sum plus the excess at every slot and its fullest slot is 11 GiB plus the excess,
-/// where the sum of the jobs' peaks would be 21 GiB. Catches a charge that counts every job's peak
+/// of `link` 10 s old and one of `spike` 45 s old on host `a`, `S` is the three remaining rows
+/// added (the `compile` job's 1 GiB for 15 slots, the `link` job's 10 GiB for 25 (its peak is
+/// still to come, so it is charged from every slot) and the `spike` job's 1 GiB for 28: 12 GiB
+/// for 15 slots, then 11 GiB for 10, 1 GiB for 3 and nothing after), `L` is 0, and `R` is the
+/// excess a reading shows beyond the jobs' own figures at their ages now (3 GiB, 1 GiB each):
+/// 0 for a reading of 3 GiB and 2 GiB for one of 5 GiB. So `H(k)` is the sum plus the excess at
+/// every slot and its fullest slot is 12 GiB plus the excess, where the sum of the jobs' peaks
+/// would be 30 GiB. Catches a charge that counts every job's peak
 /// at every slot, and a residual measured against the wrong sum.
 #[test]
 fn the_charge_is_the_jobs_rows_plus_the_leases_and_the_excess_at_every_slot() {
@@ -513,7 +519,7 @@ fn the_charge_is_the_jobs_rows_plus_the_leases_and_the_excess_at_every_slot() {
         );
         assert!(walk(&mut engine, &[], &open, &booked, NOW_MS).is_empty());
         let held = charge(&engine, "a").unwrap();
-        let sum = row(&[(15, 3 * GIB), (10, 11 * GIB), (2, GIB), (1, GIB / 2)]);
+        let sum = row(&[(15, 12 * GIB), (10, 11 * GIB), (3, GIB)]);
         let expected = HostCharge {
             jobs: sum.clone(),
             leases: 0,
@@ -524,7 +530,7 @@ fn the_charge_is_the_jobs_rows_plus_the_leases_and_the_excess_at_every_slot() {
         for (slot, charged) in sum.iter().enumerate() {
             assert_eq!(held.held_at(slot), charged + excess, "slot {slot}");
         }
-        assert_eq!(held.peak(), 11 * GIB + excess);
+        assert_eq!(held.peak(), 12 * GIB + excess);
     }
 }
 
@@ -673,7 +679,7 @@ fn a_fresh_report_from_the_jobs_own_host_raises_its_charge_and_nothing_else_does
 /// Asserts which jobs a reading is netted of: a reading of 2 GiB heard 1 s before the walk shows
 /// no memory of a job of `compile` that started 500 ms before the walk (after the reading), so the
 /// residual is the whole 2 GiB; one that started 2 s before the walk (before the reading) is
-/// netted of its charge now (10 GiB, its class's peak, which is above the reading), so the
+/// netted of its mean row now (10 GiB, its class's peak, which is above the reading), so the
 /// residual is 0 and never below it. Catches a job started after the reading netted from it, which
 /// would hide the memory the reading shows, and a residual below zero.
 #[test]
@@ -910,7 +916,7 @@ fn the_scheduler_leaves_memory_to_the_walk_only_on_the_hosts_the_walk_judges() {
 /// a job of `compile` placed and not started (10 GiB, and nothing seen of it in the reading) make
 /// `S`, and a reading 512 MiB above what the started jobs show (4 GiB) makes the residual 512 MiB.
 /// The charge by slot is the four jobs' charges added: the `compile` job's 1 GiB for 15 slots, the
-/// `short` job's 2 GiB for 5, the named job's 1 GiB at every slot and the unstarted job's mean row
+/// `short` job's 2 GiB for 5, the named job's 1 GiB at every slot and the unstarted job's remaining row
 /// from age 0 (10 GiB for 10 slots, 1 GiB for 20): 14 GiB for 5 slots, 12 GiB for 5, 3 GiB for 5,
 /// 2 GiB for 15 and 1 GiB after. Catches a job with no class or no start dropped from the charge,
 /// a flat-shaped class charged its flat booking while it holds less, and an unstarted job counted

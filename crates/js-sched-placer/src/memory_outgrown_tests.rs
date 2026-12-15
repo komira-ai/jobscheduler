@@ -1,9 +1,10 @@
 //! A class whose live jobs outgrow everything its ended runs taught it, under
 //! `--placement-curves on` (`memory_room`), on hosts charged by the mean memory charge
-//! (`docs/design/memory-host-charge.md`, sections 1 and 6): a job's charge is its class's mean row
-//! by run, and a job that reports holding more than that row is charged its report, carried
-//! ahead by the share of the class's runs still running. No class-mate raises another job, and no
-//! margin or flat booking caps or lifts anything.
+//! (`docs/design/memory-host-charge.md`, sections 1 and 6): a job on a host is charged its class's
+//! remaining row by run, the most each run still held from then to its end, and a job that reports
+//! holding more than that row is charged its report, carried ahead by the share of the class's runs
+//! still running; a queued job is tested by its class's mean row from age 0. No class-mate raises
+//! another job, and no margin or flat booking caps or lifts anything.
 //!
 //! The rig is a farm's: one class of Mojo compiles, `sdk_exec`, whose 538 ended runs held at most
 //! 10.8 GiB (a quarter of them about 50 s at 2 GiB, the rest about 700 s peaking at 8.3 to
@@ -15,22 +16,27 @@
 //! - 48 long runs of 704 s, 8 s a point: 512 MiB for 8 s, 4,864 MiB to their 128th second, then
 //!   9,504 MiB to their end, or 10,560 MiB for four of them.
 //!
-//! So a new job of the class is charged its mean row from age 0, the mean by run with the runs
-//! that had ended counting 0: 512 MiB at slot 0, 4,160 MiB over its 10th to 48th second,
-//! 3,648 MiB (48 runs of 64 at 4,864 MiB) from its 50th to its 128th, and 7,194 MiB
-//! ((44 x 9,504 + 4 x 10,560) / 64) from its 128th second to its 704th, and it books 12,800 MiB
-//! flat. A job of 200 s that reports 16 GiB is charged that 16 GiB for as long as the 48 long
-//! runs ran, and its class's 9,592 MiB mean beside a smaller report. Three jobs of the large
-//! group run on host `b`, 364 to 390 s old, and report holding 16 GiB each. Host `a` books
-//! 219,119 MiB and its reading shows 145,781 MiB in use, and its agent reports a 64 GiB swap
+//! So a new job of the class is tested by its mean row from age 0, the mean by run with the runs
+//! that had ended counting 0: 512 MiB at slot 0, 4,160 MiB over its 10th to 48th second, 3,648 MiB
+//! (48 runs of 64 at 4,864 MiB) from its 50th to its 128th, and 7,194 MiB ((44 x 9,504 + 4 x
+//! 10,560) / 64) from its 128th second to its 704th, and it books 12,800 MiB flat. Once placed it
+//! is charged its remaining row from age 0: 7,706 MiB over its first 50 s (slots 0 to 24: (44 x
+//! 9,504 + 4 x 10,560 + 16 x 2,048) / 64, each run's peak from there on) and 7,194 MiB from its
+//! 50th second to its 704th (the 48 long runs' peaks over 64), and nothing after. A job of 200 s
+//! that reports 16 GiB is charged that 16 GiB for as long as the 48 long runs ran, and its class's
+//! 9,592 MiB remaining row ((44 x 9,504 + 4 x 10,560) / 48) beside a smaller report. Three jobs of
+//! the large group run on host `b`, 364 to 390 s old, and report holding 16 GiB each. Host `a`
+//! books 219,119 MiB and its reading shows 145,781 MiB in use, and its agent reports a 64 GiB swap
 //! file and zswap on, as the rig's capped hosts do.
 //!
-//! The figures here are the mean charge's, not those of the charge this file first modelled. That
-//! charge raised every job of the class to what its live class-mates reported (16 GiB for the
+//! The figures here are the remaining charge's, not those of the charge this file first modelled.
+//! That charge raised every job of the class to what its live class-mates reported (16 GiB for the
 //! burst, so four were placed and the fifth refused) and charged the rest the class's 90th
 //! percentile with a margin; the class floor and the margins are deleted, and swap and zswap take
-//! what the jobs then hold beyond the mean. So the burst of this file is placed by its class's
-//! mean row, ten jobs where four were, and the report of a job raises that job alone.
+//! what the jobs then hold beyond the charge. So the burst of this file is tested by its class's
+//! mean row against the jobs placed before it, each charged its remaining row: nine jobs where
+//! four were (charged by the mean row alone, ten fitted, the growth after each slot not being
+//! charged at it), and the report of a job raises that job alone.
 
 use std::collections::BTreeMap;
 
@@ -68,11 +74,19 @@ const LARGE: u64 = 16 * GIB;
 /// The ages of the large jobs on `b` at [`NOW_MS`], in milliseconds.
 const LARGE_AGES: [u64; 3] = [390_000, 372_000, 364_000];
 
-/// How many jobs of the class the burst queues: one more than `a` takes.
+/// How many jobs of the class the burst queues: two more than `a` takes.
 const BURST: usize = 11;
 
-/// What a new job of the class is charged from its 128th second to its 704th: 7,194 MiB.
+/// What a new job of the class is tested by from its 128th second to its 704th, and what it is
+/// charged once placed from its 50th second on: 7,194 MiB.
 const TAIL_MIB: u64 = 7_194;
+
+/// What a placed job of the class is charged over its first 50 s (slots 0 to 24): 7,706 MiB.
+const EARLY_MIB: u64 = 7_706;
+
+/// What a queued job of the class is tested by over its 10th to 48th second (slots 5 to 24), the
+/// slots at which the tenth job of the burst is refused: 4,160 MiB.
+const GROWN_MIB: u64 = 4_160;
 
 /// A row of charges in bytes from `parts`, each a run of slots and the MiB charged at them.
 fn row(parts: &[(usize, u64)]) -> Vec<u64> {
@@ -187,7 +201,7 @@ fn flat() -> u64 {
     memory_of(decided[0].2)
 }
 
-/// Asserts the rig: the class books 12,800 MiB flat, as the farm's did, and a new job is charged
+/// Asserts the rig: the class books 12,800 MiB flat, as the farm's did, and a new job is tested by
 /// its mean row from age 0, with no margin and the flat booking capping none of it: 512 MiB at
 /// slot 0, 3,776 MiB at slot 4 (its 8th second, where the long runs have grown and the short ones
 /// not yet), 4,160 MiB at slot 5, 3,648 MiB at slot 32 (64 s, past the short runs' end), 7,194
@@ -250,60 +264,74 @@ fn burst(reported: bool) -> Burst {
     (first, second)
 }
 
-/// Asserts the burst is placed by its class's mean row: the first walk places ten jobs (145,781
-/// MiB and ten times 7,194 MiB is 217,721 MiB, within the 219,119 MiB `a` books) and refuses the
-/// eleventh at its tail slot (counted 217,721 MiB, new 7,194 MiB); the second walk, with the ten
-/// started 9 s before and reporting 512 MiB each, places none: the reading is netted of the 512 MiB
-/// each holds, the ten are charged their mean row from their age, 7,194 MiB from the 60th slot
-/// ahead (the 120th second from now, the 129th of their age), and the eleventh, charged 3,648 MiB
-/// there, is refused at that slot (counted 217,721 MiB, new 3,648 MiB). The large jobs of the
-/// class on `b`, reporting 16 GiB, change none of it: no class-mate raises another job. Before,
-/// a class floor raised each job to the 16 GiB its class-mates held and the first walk placed four.
-/// Catches a class floor or a margin kept in the charge, a job charged what a class-mate on
-/// another host reports, and a reading netted of charges its jobs do not hold.
+/// Asserts the burst is tested by its class's mean row against jobs charged their remaining rows:
+/// the first walk places nine jobs and refuses the tenth, `new-9`, at slot 5 (its 10th second:
+/// counted 215,135 MiB, which is 145,781 MiB and nine times 7,706 MiB, and new 4,160 MiB, so
+/// 219,295 MiB is above the 219,119 MiB `a` books; it then holds `a`, so `new-10` behind it is not
+/// tried there); the second walk, with the nine started 9 s before and reporting 512 MiB each,
+/// places none: the reading is netted of the 512 MiB each holds (its mean row now) and the nine are
+/// charged their remaining rows from their age, 7,706 MiB over the next 21 slots, so the job tried
+/// is refused at the same slot, with the same figures. The large jobs of the class on `b`,
+/// reporting 16 GiB, change none of it: no class-mate raises another job. Before, a class floor
+/// raised each job to the 16 GiB its class-mates held and the first walk placed four; charged by
+/// the mean row alone, ten. Catches a class floor or a margin kept in the charge, a placement added
+/// by its mean row where the growth it has still to make is not charged, a job charged what a
+/// class-mate on another host reports, and a reading netted of charges its jobs do not hold.
 #[test]
-fn a_burst_beside_jobs_that_outgrew_their_class_is_charged_the_class_s_mean_row() {
+fn a_burst_beside_jobs_that_outgrew_their_class_is_charged_the_class_s_remaining_row() {
     let ((first, first_refused), (second, second_refused)) = burst(true);
-    let placed: Vec<String> = (0..10).map(|n| format!("{}@a", job_id("new", n))).collect();
+    let placed: Vec<String> = (0..9).map(|n| format!("{}@a", job_id("new", n))).collect();
     assert_eq!(first, placed);
-    let counted = USED + 10 * TAIL_MIB * MIB;
-    assert_eq!(counted, 217_721 * MIB);
-    let figures = (job_id("new", 10), counted, TAIL_MIB * MIB, ROOM);
+    let counted = USED + 9 * EARLY_MIB * MIB;
+    assert_eq!(counted, 215_135 * MIB);
+    let figures = (job_id("new", 9), counted, GROWN_MIB * MIB, ROOM);
     assert_eq!(first_refused, Some(figures));
+    assert!(counted + GROWN_MIB * MIB > ROOM);
     assert!(second.is_empty(), "{second:?}");
-    let figures = (job_id("new", 10), counted, 3_648 * MIB, ROOM);
+    let figures = (job_id("new", 9), counted, GROWN_MIB * MIB, ROOM);
     assert_eq!(second_refused, Some(figures));
 }
 
 /// Asserts the burst with no report from `b` is charged the same figures as the burst with the
-/// large jobs reporting: the class's mean row decides it, whatever a class-mate on another host
+/// large jobs reporting: the class's rows decide it, whatever a class-mate on another host
 /// holds. Catches a charge that reads reports from jobs of other hosts.
 #[test]
 fn a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report() {
     assert_eq!(burst(false), burst(true));
 }
 
-/// Asserts a burst that fits is placed whole and leaves `a` charged the mean row ten times: 512
-/// MiB each at slot 0, 3,648 MiB at slot 32 and 7,194 MiB at its tail slot, beside the reading. The
+/// Asserts a burst of ten jobs is placed nine and the tenth refused, and leaves `a` charged the
+/// remaining row nine times: 7,706 MiB each over slots 0 to 24 (though the mean row of a new job is
+/// 512 MiB at slot 0), and 7,194 MiB from slot 25 to its tail slot, beside the reading; the tenth,
+/// tested by its mean row (4,160 MiB at slot 5), is refused there with 215,135 MiB counted. The
 /// charge keeps no class floor: the 16 GiB the large jobs hold does not raise it. Catches a
-/// placement counted by any row but the class's mean, and a host charge that drops a placement's
-/// row.
+/// placement counted by any row but the class's remaining row, a placement admitted where the
+/// growth the placed jobs have still to make is not charged, and a host charge that drops a
+/// placement's row.
 #[test]
-fn ten_jobs_of_the_class_are_charged_ten_times_its_mean_row() {
+fn nine_of_ten_jobs_of_the_class_are_placed_each_charged_its_remaining_row() {
     let mut farm = Farm::new(true);
     hear(&mut farm.engine, "a", (1, USED), NOW_MS - 1_000);
     let (placed, refused) = farm.walk(&farm.queue(0, BURST - 1), &[]);
-    let all: Vec<String> = (0..BURST - 1)
+    let all: Vec<String> = (0..BURST - 2)
         .map(|n| format!("{}@a", job_id("new", n)))
         .collect();
     assert_eq!(placed, all);
-    assert_eq!(refused, None);
+    let figures = (
+        job_id("new", 9),
+        USED + 9 * EARLY_MIB * MIB,
+        GROWN_MIB * MIB,
+        ROOM,
+    );
+    assert_eq!(refused, Some(figures));
     let held = charge(&farm.engine, "a").unwrap();
-    let ten = |mib: u64| USED + 10 * mib * MIB;
-    assert_eq!(held.held_at(0), ten(512));
-    assert_eq!(held.held_at(32), ten(3_648));
-    assert_eq!(held.held_at(TAIL_SLOT), ten(TAIL_MIB));
-    assert!(ten(TAIL_MIB) <= ROOM);
+    let nine = |mib: u64| USED + 9 * mib * MIB;
+    assert_eq!(held.held_at(0), nine(EARLY_MIB));
+    assert_eq!(held.held_at(24), nine(EARLY_MIB));
+    assert_eq!(held.held_at(25), nine(TAIL_MIB));
+    assert_eq!(held.held_at(32), nine(TAIL_MIB));
+    assert_eq!(held.held_at(TAIL_SLOT), nine(TAIL_MIB));
+    assert!(nine(EARLY_MIB) <= ROOM);
 }
 
 /// `a`'s charge of its jobs with one job of the class `age_ms` old (`None`: placed and not
@@ -320,12 +348,12 @@ fn charged_at(age_ms: Option<u64>, report: Option<u64>) -> Vec<u64> {
     farm.charge_now(&[("a", booked)]).jobs
 }
 
-/// Asserts a young job that reports more than its class's mean row is charged its report carried
-/// by the share of runs still running: a job 10 s old reporting 16 GiB is charged 16 GiB for the
-/// 20 slots ahead over which all 64 runs run (to the short runs' 50th second), 12,288 MiB
+/// Asserts a young job that reports more than its class's remaining row is charged its report
+/// carried by the share of runs still running: a job 10 s old reporting 16 GiB is charged 16 GiB
+/// for the 20 slots ahead over which all 64 runs run (to the short runs' 50th second), 12,288 MiB
 /// (16 GiB by 48 runs of 64) while the 48 long runs run, to the slot of their 704th second, and
-/// nothing after. Catches a report carried at every slot, as if the job outlived its class's
-/// runs, and one dropped for the class's mean row.
+/// nothing after. Catches a report carried at every slot, as if the job outlived its class's runs,
+/// and one dropped for the class's remaining row.
 #[test]
 fn a_young_job_that_outgrew_its_class_is_charged_its_report_by_the_share_still_running() {
     let young = charged_at(Some(10_000), Some(LARGE));
@@ -333,19 +361,20 @@ fn a_young_job_that_outgrew_its_class_is_charged_its_report_by_the_share_still_r
     assert_eq!(young, row(&[(20, 16_384), (62, 12_288), (38, 0)]));
 }
 
-/// Asserts a job in its tail that reports more than its class's mean row is charged its report
+/// Asserts a job in its tail that reports more than its class's remaining row is charged its report
 /// while the long runs ran: a job 200 s old reporting 16 GiB is charged 16 GiB at each of the 76
 /// slots ahead before the slot of its 704th second of age passes, and nothing at the 44 after;
-/// the 1 GiB it reports beside a mean of 9,592 MiB (44 x 9,504 + 4 x 10,560, over 48
-/// runs) changes nothing: it is charged the mean at 75 slots, 4,796 MiB at the 76th (half of its
-/// span past the longest run's end) and nothing after. Catches a report that lifts a job only at
-/// age 0, a mean row held to the flat booking, and a share that ends too early or too late.
+/// the 1 GiB it reports beside a remaining row of 9,592 MiB (44 x 9,504 + 4 x 10,560, over 48
+/// runs: the most each held from there to its end, its peak) changes nothing: it is charged 9,592
+/// MiB at each of the 76 slots, the slot starting 480 s on (the age 680 s, in the runs' last span)
+/// included, and nothing after. Catches a report that lifts a job only at age 0, a remaining row
+/// held to the flat booking, and a share that ends too early or too late.
 #[test]
 fn a_job_in_its_tail_is_charged_its_report_while_the_runs_that_reached_its_age_ran() {
     let old = charged_at(Some(200_000), Some(LARGE));
     assert_eq!(old, row(&[(76, 16_384), (44, 0)]));
     let small = charged_at(Some(200_000), Some(GIB));
-    assert_eq!(small, row(&[(75, 9_592), (1, 4_796), (44, 0)]));
+    assert_eq!(small, row(&[(76, 9_592), (44, 0)]));
 }
 
 /// Asserts a job that has outlived every kept run of its class is charged what it reports at every
@@ -366,9 +395,9 @@ fn a_job_that_outlived_every_run_is_charged_its_report_or_its_flat_figure_at_eve
 }
 
 /// Asserts a class-mate's report raises no other job: two jobs 200 s old on `a`, one reporting
-/// 16 GiB and one reporting nothing, are charged 16,384 MiB and 9,592 MiB (its class's mean row)
-/// at the slots ahead: 25,976 MiB between them at each of the first 75 slots, 21,180 MiB (4,796
-/// plus 16,384) at the 76th and nothing after. Catches a class floor that raises every job of a
+/// 16 GiB and one reporting nothing, are charged 16,384 MiB and 9,592 MiB (its class's remaining
+/// row) at the slots ahead: 25,976 MiB between them at each of the first 76 slots and nothing
+/// after. Catches a class floor that raises every job of a
 /// class to its largest live report.
 #[test]
 fn a_class_mate_that_reports_more_raises_no_other_job() {
@@ -387,6 +416,6 @@ fn a_class_mate_that_reports_more_raises_no_other_job() {
     hear(&mut farm.engine, "a", (1, USED), NOW_MS - 1_000);
     farm.report("a", &["two".to_owned()], LARGE, NOW_MS - 1_000);
     let held = farm.charge_now(&booked).jobs;
-    let both = row(&[(75, 25_976), (1, 21_180), (44, 0)]);
+    let both = row(&[(76, 25_976), (44, 0)]);
     assert_eq!(held, both);
 }

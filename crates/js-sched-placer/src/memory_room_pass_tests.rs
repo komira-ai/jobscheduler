@@ -5,7 +5,10 @@
 //! placer's are the test's, both at [`NOW_MS`] when a pass runs.
 //!
 //! The class `fall` holds 2000 MiB for its first 20 s and 500 MiB until its 60th second, and is
-//! taught 24 runs, so it is charged by its mean row (as it would be from its first run). A running
+//! taught 24 runs, so it is charged by its curve (as it would be from its first run): a queued job
+//! is tested by its mean row from age 0, a job on a host (running, or placed) is charged its
+//! remaining row (the most its runs still held from its age on). Its runs never hold more later
+//! than at a slot's start, so the two rows are the same figures here. A running
 //! job of it is booked `FLAT` (2000 MiB with the margin of the flat memory booking: 2528 MiB), a
 //! queued one `QUEUED` (that rounded up to 256 MiB: 2560 MiB); neither figure is what the memory
 //! charge counts. A job is charged slot by slot what its runs held from its age on, with no
@@ -281,7 +284,8 @@ fn memory_of(booked: Booked) -> u64 {
 /// mean charge is [`TOP`] for 10 slots, [`TAIL`] for 20 and 0 after for a new job, and [`TAIL`]
 /// for 15 slots and 0 after for one 30 s old; a job 30 s old that reports holding 1000 MiB is
 /// charged that for the 15 slots its runs still ran, above their [`TAIL`], and nothing after; a
-/// job 70 s old, older than every run, has no mean row.
+/// job 70 s old, older than every run, has no mean row. Its remaining charge (what a job on a
+/// host is charged) is the same row in each case, its runs holding least last, and `None` at 70 s.
 /// Catches a class built here that books flat, or figures these tests derive their capacities
 /// from that the mean charge does not give.
 #[test]
@@ -307,6 +311,19 @@ fn the_class_of_these_tests_is_charged_by_its_runs_slot_by_slot() {
         Some(row(&[(15, 1_000 * MIB)]))
     );
     assert_eq!(curve.mean_charge(70_000, None), None);
+    assert_eq!(
+        curve.remaining_charge(0, None),
+        Some(row(&[(10, TOP), (20, TAIL)]))
+    );
+    assert_eq!(
+        curve.remaining_charge(30_000, None),
+        Some(row(&[(15, TAIL)]))
+    );
+    assert_eq!(
+        curve.remaining_charge(30_000, held),
+        Some(row(&[(15, 1_000 * MIB)]))
+    );
+    assert_eq!(curve.remaining_charge(70_000, None), None);
     let view = placer.curve_view().unwrap();
     assert_eq!(view.memory_curve_classes, 1);
     assert_eq!(view.memory_flat_classes, 0);
@@ -338,9 +355,11 @@ fn a_judged_host_commits_with_its_memory_left_to_the_walk() {
 }
 
 /// Asserts that a second placement of one pass on a judged host is tested at the first's charge
-/// at every slot: with `H` of 2000 MiB for 15 slots, and two jobs queued, each charged 2000 MiB
-/// for 10 slots, 500 MiB for 20 and nothing after, the host's charge at the first slot is, with
-/// the first placement, 2000 + 2000 = 4000 MiB and the second needs 4000 + 2000 = 6000 MiB there
+/// at every slot: with `H` of 2000 MiB for 15 slots, and two jobs queued, each tested at 2000 MiB
+/// for 10 slots, 500 MiB for 20 and nothing after (its mean row; the first placement, once placed,
+/// is added to `H` by its remaining row from age 0, the same figures), the host's charge at the
+/// first slot is, with the first placement, 2000 + 2000 = 4000 MiB and the second needs
+/// 4000 + 2000 = 6000 MiB there
 /// (the fullest slot: 2500 + 500 = 3000 MiB at the 11th, 2000 MiB at the 16th). A host of 6000
 /// MiB takes both and one of 5999 MiB takes the first only. The second stays queued with no
 /// allocation, the host is refused as `memory-curve` with the figures `counted 4000MiB + new
@@ -350,7 +369,7 @@ fn a_judged_host_commits_with_its_memory_left_to_the_walk() {
 /// Catches a second placement tested without the first's charge, tested by the flat sum alone
 /// (its 7616 MiB would refuse both), or chosen and then refused by the store.
 #[test]
-fn a_second_placement_in_a_pass_is_tested_at_the_first_ones_mean_charge() {
+fn a_second_placement_in_a_pass_is_tested_at_the_first_ones_remaining_charge() {
     for (memory_mib, placed) in [(6_000, 2), (5_999, 1)] {
         let (placer, _, tables) = crowded(named(&["a"]), 2);
         let (lines, _guard) = capture_debug_targets();
@@ -484,8 +503,8 @@ fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
 /// and the capacity handed is the store's 6000 MiB); once its agent says hello again with a cap of
 /// its 256 GiB and a swap with zswap on (an agent update), the next pass judges it by curve and
 /// places the first job (`H` of 2000 MiB plus its 2000 MiB fit 5999 MiB) with the memory of the
-/// capacity lifted, and not the second (4000 + 2000 = 6000 MiB > 5999 MiB under the mean charge,
-/// which takes both at 6000 MiB); and once a hello reports no cap again, the pass after keeps
+/// capacity lifted, and not the second (4000 + 2000 = 6000 MiB > 5999 MiB under the charge of the
+/// first placement, which takes both at 6000 MiB); and once a hello reports no cap again, the pass after keeps
 /// the flat test, and the second queued job stays queued.
 /// Catches a cap read once when the placer starts, and one kept after the agent stopped
 /// reporting it.

@@ -219,6 +219,56 @@ impl MemoryCurve {
         Some(row.collect())
     }
 
+    /// What a job of the class `age_ms` old (0: placed and not started) is charged at each of the
+    /// [`MEMORY_SLOTS`] slots ahead over the rest of its life
+    /// (`docs/design/memory-host-charge.md`, section 1), in bytes, with no margin: at slot `k`,
+    /// `max(r(k), held x s(k))`.
+    /// - `r(k)`, the job's remaining row: the mean, by run, of the most each kept run that reached
+    ///   the job's own memory slot held from the age the job will be at the start of slot `k`
+    ///   ([`crate::memory_slot_ms`]) to the run's end (after 128 s, the most it held in each span
+    ///   from there; 0 for a run that had ended by then). Each run counts at its decay weight.
+    /// - `s(k)` and `held` are those of [`MemoryCurve::mean_charge`]: the share by weight of those
+    ///   runs still running at that age, and what the job reports holding now (0 without a
+    ///   report).
+    ///
+    /// So a slot charges every growth still to come in each run that is running then, not only
+    /// what the runs held at that age: a run that grows until it ends is charged its peak at every
+    /// slot before its end. No run's figure is above its own peak, and the row never rises from
+    /// one slot to the next. `None` when no kept run reached the job's own memory slot, as for
+    /// [`MemoryCurve::mean_charge`]. Each figure is rounded to the nearest byte.
+    #[must_use]
+    pub fn remaining_charge(&self, age_ms: u64, held: Option<u64>) -> Option<Vec<u64>> {
+        let own = memory_slot(age_ms);
+        let reached: Vec<(u128, Vec<u32>)> = self
+            .runs
+            .iter()
+            .filter(|(_, slots)| slots.len() > own)
+            .map(|(w, slots)| (*w, still_to_hold(slots)))
+            .collect();
+        if reached.is_empty() {
+            return None;
+        }
+        let weighed: u128 = reached.iter().map(|(w, _)| *w).sum();
+        // Runs too old to weigh anything still say what the class held: they count alike.
+        let weight = |w: u128| if weighed == 0 { 1 } else { w };
+        let total: u128 = reached.iter().map(|(w, _)| weight(*w)).sum();
+        let held = u128::from(held.unwrap_or(0));
+        let row = (0..MEMORY_SLOTS).map(|k| {
+            let (start, _) = memory_slot_ms(k);
+            let then = memory_slot(age_ms.saturating_add(start));
+            let (sum, running) = reached.iter().fold((0u128, 0u128), |(sum, running), run| {
+                let (w, rest) = run;
+                match rest.get(then) {
+                    Some(mib) => (sum + weight(*w) * u128::from(*mib), running + weight(*w)),
+                    None => (sum, running),
+                }
+            });
+            let most = rounded(sum * u128::from(MIB), total);
+            most.max(rounded(held * running, total))
+        });
+        Some(row.collect())
+    }
+
     /// Kept runs that reached `slot` (for [`TAIL_SLOT`], that lasted past 128 s); a slot past
     /// it reads [`TAIL_SLOT`].
     #[must_use]
@@ -399,6 +449,22 @@ impl MemoryCurve {
         }
         false
     }
+}
+
+/// The most `slots`, what a run held at each memory slot it reached, held from each of them to
+/// the run's end.
+fn still_to_hold(slots: &[u32]) -> Vec<u32> {
+    let mut most = 0;
+    let mut rest: Vec<u32> = slots
+        .iter()
+        .rev()
+        .map(|held| {
+            most = most.max(*held);
+            most
+        })
+        .collect();
+    rest.reverse();
+    rest
 }
 
 /// `num / den` rounded to the nearest whole number, a half up, held to a `u64`; `den` is never

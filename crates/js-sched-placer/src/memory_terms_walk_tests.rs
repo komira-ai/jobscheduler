@@ -37,16 +37,17 @@ impl PassMetrics for Quiet {
 }
 
 /// Asserts the line a pass logs for a host refused as `memory-curve` beside a job the same walk
-/// placed there. Host `a` runs `run-1` of `compile` 30 s old (charged 1 GiB by its mean row, no
-/// margin; it reports nothing) and its reading shows that much in use; of two queued jobs of
-/// `compile`, `c-1` is placed (charged 10 GiB at slot 0, its mean row from age 0) and `c-2`
-/// refused at slot 0 (11 GiB counted + 10 GiB new > 20 GiB). The pass's line reads, after the
-/// figures it always had, `slot=0 ahead=0s`, the jobs' charge there (both jobs), no leases, no
-/// residual, the reading, no job reporting, and `c-1` first (`age=-`: placed by this walk, not
-/// started) then `run-1` (`age=30s`), both `by=curve`, and one class `compile` of two jobs. `jobs + leases + residual` is the `counted` of the
-/// figures. Catches a refusal that does not say what filled the charge, a placement of the same
-/// walk left out of the terms (so they no longer sum to `counted`), and figures whose old text
-/// changed.
+/// placed there. Host `a` runs `run-1` of `compile` 30 s old (charged 1 GiB by its remaining row,
+/// the most the runs still held from its age, no margin; it reports nothing) and its reading
+/// shows that much in use; of two queued jobs of `compile`, `c-1` is placed (charged 10 GiB at
+/// slot 0, its remaining row from age 0) and `c-2` refused at slot 0 (11 GiB counted + 10 GiB
+/// new, its mean row from age 0, > 20 GiB). The pass's line reads, after the figures it always
+/// had, `slot=0 ahead=0s`, the jobs' charge there (both jobs), no leases, no residual, the
+/// reading, no job reporting, and `c-1` first (`age=-`: placed by this walk, not started) then
+/// `run-1` (`age=30s`), both `by=curve`, and one class `compile` of two jobs. `jobs + leases +
+/// residual` is the `counted` of the figures. Catches a refusal that does not say what filled
+/// the charge, a placement of the same walk left out of the terms (so they no longer sum to
+/// `counted`), and figures whose old text changed.
 #[test]
 fn a_memory_curve_refusal_names_the_jobs_and_classes_that_fill_the_charge() {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
