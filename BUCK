@@ -108,6 +108,7 @@ docs_site(
     tools = {
         "js": ":js_bin",
         "js-mcp": ":js_mcp",
+        "js-mcp.catalog.json": ":js_mcp_catalog",
     },
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
     examples = [
@@ -139,6 +140,14 @@ js_mcp(
     docs = "docs/docs.toml",
     pages = ["docs/mcp-instructions.md"],
     exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The catalog of `:js_mcp` as a program of its own: the tool `js-mcp.catalog.json` of docs/mcp.md's blocks, which the block gives the
+# server with `--catalog`. A block runs `js-mcp` through a link in its `bin/`, and the server looks for its catalog beside the file the
+# link resolves to, which on the farm is not where the action has the catalog; naming it by its own path makes it a declared input.
+program(
+    name = "js_mcp_catalog",
+    exe = ":js_mcp[catalog]",
 )
 
 # The end-to-end test of the MCP server (crates/js-docs/tests/bin/mcp.rs): it starts the server the way the `.mcp.json` example names

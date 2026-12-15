@@ -19,12 +19,16 @@ against the request's JSON Schema before anything runs, and its result is the jo
   test `crates/js-proto/tests/mcp_access.rs` holds the class of every method.
 
 The server's first line on stderr says how many tools it lists, and whether the writes are among them. Started with no request on
-its standard input, it says that line and ends; here is the part of it after the counts, without and with `--allow-writes`:
+its standard input, it says that line and ends; here is the part of it after the counts, without and with `--allow-writes` (a server
+that refuses to start says why on that line instead, and the block prints it whole). Installed, `js-mcp` reads its catalog from
+`js-mcp.catalog.json` beside it; this block names the catalog the build made with `--catalog`:
 
 ```sh
-started=$(js-mcp serve --call js < /dev/null 2>&1)
+bin=$(command -v js-mcp)
+catalog="${bin%/*}/js-mcp.catalog.json"
+started=$(js-mcp serve --catalog "$catalog" --call js < /dev/null 2>&1) || true
 echo "${started##*tools listed, }"
-started=$(js-mcp serve --call js --allow-writes < /dev/null 2>&1)
+started=$(js-mcp serve --catalog "$catalog" --call js --allow-writes < /dev/null 2>&1) || true
 echo "${started##*tools listed, }"
 ```
 

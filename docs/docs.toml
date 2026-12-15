@@ -206,6 +206,12 @@ kind = "command"
 name = "js-mcp"
 kind = "command"
 
+# The catalog of the MCP server (the root BUCK's `:js_mcp_catalog`), on the PATH of every block as a file of its own, which
+# docs/mcp.md's block gives the server with `--catalog`.
+[[binding]]
+name = "js-mcp.catalog.json"
+kind = "command"
+
 # The reference the build writes, no page of the tree: the API pages of the job service at /reference/api/ (`protodoc pages` on
 # the descriptor set js-proto is built with, //crates/js-proto:proto_descriptors), each method's comment its text and its
 # command line `js call jobscheduler.v1.JobService/<Method>`; and the command reference of `js` at /reference/cli/, the `--help`
