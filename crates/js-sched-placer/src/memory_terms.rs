@@ -4,11 +4,11 @@
 //! `H(k) = S(k) + L + R` ([`super::memory_room`]) its `counted` is made of.
 //!
 //! The walk keeps, for each host whose memory it charges, each live job's part of `S`
-//! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its curve
-//! (or its flat booking) gave before the class's live floor and its own report raised it, and
-//! what it reports holding. A job the walk places on the host is kept the same way from age 0.
-//! On a host charged by the mean charge ([`super::memory_mean`]) no class floor raises a charge:
-//! there a charge above its curve's is its own report, carried ahead.
+//! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its mean row
+//! (or its flat figure) gave before its own report raised it, and what it reports holding. A job
+//! the walk places on the host is kept the same way from age 0. The mean charge
+//! ([`super::memory_mean`]) has no class floor: a charge above its mean row's is its own report,
+//! carried ahead.
 //! At a refusal [`MemoryTerms::at`] reads them at the slot over the limit: `jobs + leases +
 //! residual` is exactly the refusal's `counted`. Measurement only: nothing booked, admitted or
 //! refused changes.
@@ -39,16 +39,13 @@ pub(super) struct Part {
     pub(super) age_ms: Option<u64>,
     /// What it is charged at each slot ahead: its row of `S`.
     pub(super) ahead: Vec<u64>,
-    /// What its curve charged at each slot ahead (its flat booking when it has none), before
-    /// its class's live floor and its own report raised it.
+    /// What its mean row charged at each slot ahead (its flat figure when it has none), before
+    /// its own report raised it.
     pub(super) base: Vec<u64>,
-    /// Whether `base` is its class's curve (else its flat booking).
+    /// Whether `base` is its class's mean row (else its flat figure).
     pub(super) curved: bool,
     /// What it holds now, by a fresh report of its agent.
     pub(super) held: Option<u64>,
-    /// Whether its class's live floor may raise it: today's charge. The mean charge has no
-    /// floor, so there a charge above `base` is its report carried ahead.
-    pub(super) floors: bool,
 }
 
 impl Part {
@@ -57,16 +54,15 @@ impl Part {
         row_at(&self.ahead, slot)
     }
 
-    /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its curve (or
-    /// flat booking) gave, `held` when its own report raised it (on a host with no class floor,
-    /// any charge above its curve's), else `floor` (its class's live floor).
+    /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its mean row
+    /// (or flat figure) gave, else `held`: its own report, carried ahead, raised it.
     fn by(&self, slot: usize) -> By {
         let charge = self.at(slot);
-        if charge == row_at(&self.base, slot) {
-            return if self.curved { By::Curve } else { By::Flat };
+        match (charge == row_at(&self.base, slot), self.curved) {
+            (true, true) => By::Curve,
+            (true, false) => By::Flat,
+            (false, _) => By::Held,
         }
-        let floored = self.floors && self.held != Some(charge);
-        if floored { By::Floor } else { By::Held }
     }
 }
 
@@ -79,15 +75,13 @@ fn row_at(row: &[u64], slot: usize) -> u64 {
 /// What set a job's charge at a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum By {
-    /// Its class's memory curve.
+    /// Its class's mean row.
     Curve,
-    /// Its flat memory booking: its class has no curve, no kept run reached its age, or it
-    /// named its memory.
+    /// Its flat figure: its class has no kept run, no kept run reached its age, or it named its
+    /// memory.
     Flat,
-    /// What its agent reports it holds now, above its curve.
+    /// What its agent reports it holds now, carried ahead above its mean row.
     Held,
-    /// Its class's live floor: what an older live job of its class holds now.
-    Floor,
 }
 
 impl By {
@@ -96,7 +90,6 @@ impl By {
             Self::Curve => "curve",
             Self::Flat => "flat",
             Self::Held => "held",
-            Self::Floor => "floor",
         }
     }
 }
@@ -138,7 +131,8 @@ pub(super) struct MemoryTerms {
     pub(super) leases: u64,
     /// `R`: what the reading showed beyond `L` and what the jobs it saw hold.
     pub(super) residual: u64,
-    /// The host's fresh reading: the memory it showed in use.
+    /// The host's fresh reading: the memory it showed held, its non-file memory and its swap in use
+    /// together.
     pub(super) reading: u64,
     /// How many jobs the host's charge holds, and how many of them have a fresh report.
     pub(super) counts: (u64, u64),
@@ -232,7 +226,7 @@ const fn mib(bytes: u64) -> u64 {
 impl fmt::Display for MemoryTerms {
     /// ` slot=70 ahead=320s jobs=…MiB leases=…MiB residual=…MiB reading=…MiB reported=…/…
     /// held=…MiB above_held=…MiB top=[…] classes=[…]`, each job of `top` as `<job> <class>
-    /// age=<s>s charge=…MiB held=…MiB by=<curve|flat|held|floor>` and each class of `classes` as
+    /// age=<s>s charge=…MiB held=…MiB by=<curve|flat|held>` and each class of `classes` as
     /// `<class> n=<jobs> charge=…MiB held=…MiB`, separated by `; `; `-` for a class, an age or a
     /// report the job has none of.
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

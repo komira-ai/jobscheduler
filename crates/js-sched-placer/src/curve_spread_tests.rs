@@ -140,7 +140,8 @@ fn reading(seq: u64, (cpu_usec, held): (u64, u64), covered: Vec<LeaseId>) -> Nod
 }
 
 /// Holds `job` of `record`, placed on `on` with `booked` at `start_ms`, as the pass after its
-/// placement reads it from the job table: of its class for both curves, started at once.
+/// placement reads it from the job table: of its class for both curves and for the mean memory
+/// charge (as `read_live_curve` records a job that left its memory at 0), started at once.
 fn started(
     engine: &mut Engine,
     (job, record): (&JobId, &JobRecord),
@@ -167,7 +168,7 @@ fn started(
         kind: None,
         memory_key: Some(JobSizes::key_of(record)),
         memory_class: Some(class_name(record)),
-        mean_keys: None,
+        mean_keys: Some(JobSizes::mean_keys_of(record)),
         started_ms: Some(start_ms),
     };
     engine.book.live.insert(job.clone(), held);

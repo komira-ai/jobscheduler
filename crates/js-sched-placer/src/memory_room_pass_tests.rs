@@ -5,16 +5,16 @@
 //! placer's are the test's, both at [`NOW_MS`] when a pass runs.
 //!
 //! The class `fall` holds 2000 MiB for its first 20 s and 500 MiB until its 60th second, and is
-//! taught 24 runs, so it is charged by its curve (as it would be from its first run). A running
+//! taught 24 runs, so it is charged by its mean row (as it would be from its first run). A running
 //! job of it is booked `FLAT` (2000 MiB with the margin of the flat memory booking: 2528 MiB), a
-//! queued one `QUEUED` (that rounded up to 256 MiB: 2560 MiB). A job is charged slot by slot
-//! what its runs held from its age on, with the same margin: a new one `FLAT` for its first ten
-//! slots, `LOW` (500 MiB with the margin: 728 MiB) for the twenty after and nothing from 60 s
-//! on, when every run had ended; one 30 s old `LOW` for the 15 slots its runs still ran and
-//! nothing after. Host `a` runs two jobs of it, each 30 s old (`F` = 2 x `FLAT` = 5056 MiB of
-//! flat bookings, `S(k)` = 2 x `LOW` = 1456 MiB for the first 15 slots and 0 after), and its
-//! reading shows 2000 MiB in use, so `R` = 544 MiB, carried to every slot, and `H(k)` = 2000 MiB
-//! for the first 15 slots and 544 MiB after.
+//! queued one `QUEUED` (that rounded up to 256 MiB: 2560 MiB); neither figure is what the memory
+//! charge counts. A job is charged slot by slot what its runs held from its age on, with no
+//! margin: a new one `TOP` (2000 MiB) for its first ten slots, `TAIL` (500 MiB) for the twenty
+//! after and nothing from 60 s on, when every run had ended; one 30 s old `TAIL` for the 15 slots
+//! its runs still ran and nothing after. Host `a`, whose agent reports a cap on its jobs and a swap
+//! with zswap on, runs two jobs of it, each 30 s old (`S(k)` = 2 x `TAIL` = 1000 MiB for the first
+//! 15 slots and 0 after), and its reading shows 2000 MiB in use, so `R` = 1000 MiB, carried to
+//! every slot, and `H(k)` = 2000 MiB for the first 15 slots and 1000 MiB after.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -31,10 +31,10 @@ use js_types::{HostId, ManualClock, Resources, Shape, Timestamp};
 
 use crate::curves::{CurveSettings, MemoryCurveHosts};
 use crate::engine::jobs::{JobHosts, JobStarts, NoStarts, OpenHost, PassMetrics};
-use crate::engine::rig::{Tables, at, host};
+use crate::engine::rig::{Tables, at, capped_shape, host, unswapped_shape};
 use crate::place::SchedPlacer;
 use crate::sizes::curve_rig::{
-    booking, capture_debug_targets, memory_run, queued_of, run_booking, spec_of_class, teach_memory,
+    booking, capture_debug_targets, queued_of, spec_of_class, teach_memory,
 };
 use crate::sizes::{Curves, JobSizes};
 
@@ -44,15 +44,19 @@ const NOW_MS: u64 = 5_000_000;
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// What a job of `fall` books: its 2000 MiB with the margin of the flat memory booking.
+/// What a running job of `fall` books flat: its 2000 MiB with the margin of the flat memory
+/// booking.
 const FLAT: u64 = 2_528 * MIB;
 
 /// What a queued job of `fall` books: its sized booking of 2528 MiB, rounded up to 256 MiB.
 const QUEUED: u64 = 2_560 * MIB;
 
-/// What a job of `fall` 20 s old or more is charged while its runs still ran: 500 MiB with the
-/// margin.
-const LOW: u64 = 728 * MIB;
+/// What a new job of `fall` is charged for its first ten slots: what its runs held, 2000 MiB.
+const TOP: u64 = 2_000 * MIB;
+
+/// What a job of `fall` 20 s old or more is charged while its runs still ran: what they held,
+/// 500 MiB.
+const TAIL: u64 = 500 * MIB;
 
 /// A charge of `parts` in order, each `(slots, bytes)`, to the [`MEMORY_SLOTS`] slots ahead (the
 /// rest 0).
@@ -115,7 +119,8 @@ fn named(named: &[&str]) -> CurveSettings {
 }
 
 /// A placer under `--placement-curves on` with `curve`, over the host `a` of 88 cores whose agent
-/// reports its 256 GiB as the cap of its jobs, and its clock, at [`NOW_MS`].
+/// reports its 256 GiB as the cap of its jobs and a swap with zswap on, and its clock, at
+/// [`NOW_MS`].
 fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
     let clock = ManualClock::new(Timestamp::from_millis(NOW_MS));
     let settings = crate::engine::Settings {
@@ -125,15 +130,14 @@ fn placer_in(curve: CurveSettings) -> (SchedPlacer, ManualClock) {
     let placer = SchedPlacer::new(settings, clock.clone()).with_curve_settings(curve);
     placer
         .engine()
-        .host_up(&host("a"), &shape_of_a(Some(256 * GIB)), at(NOW_MS));
+        .host_up(&host("a"), &capped_shape(88_000, 256 * GIB), at(NOW_MS));
     (placer, clock)
 }
 
-/// Host `a`, of 88 cores and 256 GiB, as its agent's hello reports it with `cap` as the memory
-/// cap of its jobs (`None`: no cap).
-fn shape_of_a(cap: Option<u64>) -> Shape {
-    let mut caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
-    caps.extend(cap.map(|cap| ("memory-cap-bytes".to_owned(), cap.to_string())));
+/// Host `a`, of 88 cores and 256 GiB, as its agent's hello reports it with no cap on its jobs and
+/// no swap: a host that keeps the flat test.
+fn uncapped_a() -> Shape {
+    let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
     Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
 }
 
@@ -273,13 +277,13 @@ fn memory_of(booked: Booked) -> u64 {
 }
 
 /// Asserts the figures the other tests of this module rest on: after 24 runs `fall` has kept
-/// memory runs, so its memory curve is charged (counted among the memory curve classes),
-/// and the curve for a booking of [`FLAT`] reads [`FLAT`] at age 0 and for a job 19.9 s old, and
-/// [`LOW`] for a job 20 s or more old, both as its remaining maximum and as its present figure;
-/// its charge ahead is [`FLAT`] for 10 slots, [`LOW`] for 20 and 0 after for a new job, and
-/// [`LOW`] for 15 slots and 0 after for one 30 s old.
+/// memory runs, so its memory curve is charged (counted among the memory curve classes), and its
+/// mean charge is [`TOP`] for 10 slots, [`TAIL`] for 20 and 0 after for a new job, and [`TAIL`]
+/// for 15 slots and 0 after for one 30 s old; a job 30 s old that reports holding 1000 MiB is
+/// charged that for the 15 slots its runs still ran, above their [`TAIL`], and nothing after; a
+/// job 70 s old, older than every run, has no mean row.
 /// Catches a class built here that books flat, or figures these tests derive their capacities
-/// from that the curve does not give.
+/// from that the mean charge does not give.
 #[test]
 fn the_class_of_these_tests_is_charged_by_its_runs_slot_by_slot() {
     let tables = Tables::new();
@@ -292,14 +296,17 @@ fn the_class_of_these_tests_is_charged_by_its_runs_slot_by_slot() {
         .sizes()
         .memory_charge_of(&key, FLAT, at(NOW_MS))
         .unwrap();
-    assert_eq!(curve.age0(), FLAT);
-    assert_eq!(curve.remaining_max(19_900), FLAT);
-    assert_eq!(curve.remaining_max(20_000), LOW);
-    assert_eq!(curve.remaining_max(45_000), LOW);
-    assert_eq!(curve.present(0), FLAT);
-    assert_eq!(curve.present(30_000), LOW);
-    assert_eq!(curve.ahead(0), row(&[(10, FLAT), (20, LOW)]));
-    assert_eq!(curve.ahead(30_000), row(&[(15, LOW)]));
+    assert_eq!(
+        curve.mean_charge(0, None),
+        Some(row(&[(10, TOP), (20, TAIL)]))
+    );
+    assert_eq!(curve.mean_charge(30_000, None), Some(row(&[(15, TAIL)])));
+    let held = Some(1_000 * MIB);
+    assert_eq!(
+        curve.mean_charge(30_000, held),
+        Some(row(&[(15, 1_000 * MIB)]))
+    );
+    assert_eq!(curve.mean_charge(70_000, None), None);
     let view = placer.curve_view().unwrap();
     assert_eq!(view.memory_curve_classes, 1);
     assert_eq!(view.memory_flat_classes, 0);
@@ -308,7 +315,7 @@ fn the_class_of_these_tests_is_charged_by_its_runs_slot_by_slot() {
 /// Asserts the commit capacity of a named host that has a fresh reading: with 6000 MiB bookable,
 /// two running jobs that book 5056 MiB flat and a charge `H` of 2000 MiB for their first 15
 /// slots, a queued job booking 2560 MiB is placed although the flat bookings (7616 MiB) are above
-/// 6000 MiB (it fits at every slot: 2000 + 2528 = 4528 MiB at the first, the fullest); its
+/// 6000 MiB (it fits at every slot: 2000 + 2000 = 4000 MiB at the first, the fullest); its
 /// allocation books [`QUEUED`], and it is committed under a capacity with its memory and its CPU
 /// both lifted (the walk judged the memory), and no write failed and no host refused.
 /// Catches a commit held to the store's own memory (which would refuse the job), and a host
@@ -331,20 +338,20 @@ fn a_judged_host_commits_with_its_memory_left_to_the_walk() {
 }
 
 /// Asserts that a second placement of one pass on a judged host is tested at the first's charge
-/// at every slot: with `H` of 2000 MiB for 15 slots, and two jobs of 2560 MiB queued, the first
-/// is charged 2528 MiB for 10 slots, 728 MiB for 20 and nothing after, so the host's charge at
-/// the first slot is then 2000 + 2528 = 4528 MiB and the second needs 4528 + 2528 = 7056 MiB
-/// there (the fullest slot: 3456 MiB at the 11th, 2000 MiB at the 16th). A host of 7056 MiB takes
-/// both and one of 7055 MiB takes the first only. The second stays queued with no allocation,
-/// the host is refused as `memory-curve` with the figures `counted 4528MiB + new 2528MiB > limit
-/// 7055MiB` (the host's charge with the first placement, the second's charge at that slot and
-/// the host's own memory), and no write failed: the engine never chose it, so the store never
-/// refused it.
+/// at every slot: with `H` of 2000 MiB for 15 slots, and two jobs queued, each charged 2000 MiB
+/// for 10 slots, 500 MiB for 20 and nothing after, the host's charge at the first slot is, with
+/// the first placement, 2000 + 2000 = 4000 MiB and the second needs 4000 + 2000 = 6000 MiB there
+/// (the fullest slot: 2500 + 500 = 3000 MiB at the 11th, 2000 MiB at the 16th). A host of 6000
+/// MiB takes both and one of 5999 MiB takes the first only. The second stays queued with no
+/// allocation, the host is refused as `memory-curve` with the figures `counted 4000MiB + new
+/// 2000MiB > limit 5999MiB` (the host's charge with the first placement, the second's charge at
+/// that slot and the host's own memory), and no write failed: the engine never chose it, so the
+/// store never refused it.
 /// Catches a second placement tested without the first's charge, tested by the flat sum alone
 /// (its 7616 MiB would refuse both), or chosen and then refused by the store.
 #[test]
-fn a_second_placement_in_a_pass_is_tested_at_the_first_flat_booking() {
-    for (memory_mib, placed) in [(7_056, 2), (7_055, 1)] {
+fn a_second_placement_in_a_pass_is_tested_at_the_first_ones_mean_charge() {
+    for (memory_mib, placed) in [(6_000, 2), (5_999, 1)] {
         let (placer, _, tables) = crowded(named(&["a"]), 2);
         let (lines, _guard) = capture_debug_targets();
         let told = Told::default();
@@ -364,13 +371,13 @@ fn a_second_placement_in_a_pass_is_tested_at_the_first_flat_booking() {
         assert!(allocation(&tables, "next-2").is_none());
         assert_eq!(told.refusals(), vec![(host("a"), "memory-curve")]);
         let said = lines.taken().join("\n");
-        let figures = "counted 4528MiB + new 2528MiB > limit 7055MiB";
+        let figures = "counted 4000MiB + new 2000MiB > limit 5999MiB";
         assert!(said.contains(figures), "{said}");
     }
 }
 
 /// Asserts that a job another instance committed after the pass read the store makes the
-/// store refuse what the engine chose: on a host of 7056 MiB the engine places both queued
+/// store refuse what the engine chose: on a host of 6000 MiB the engine places both queued
 /// jobs, but a third job booking 2528 MiB lands on the host between the two commits, so the
 /// second is refused by the store (its host holds an allocation the pass did not see, which every
 /// placement of a judged host carries as it does on a CPU curve host, the store's memory test
@@ -389,7 +396,7 @@ fn a_job_committed_by_another_instance_after_the_read_makes_the_store_refuse_the
     };
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&between, &told);
-    let done = pass((&placer, &tables), (offering(7_056), Some(2_000)), sinks);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
     assert_eq!(done, jobs(&["next-1"]));
     assert_eq!(state(&tables, "next-1"), JobState::Placed);
     assert_eq!(state(&tables, "next-2"), JobState::Queued);
@@ -403,7 +410,7 @@ fn a_job_committed_by_another_instance_after_the_read_makes_the_store_refuse_the
 }
 
 /// Asserts that a job that ended after the pass read the store does not make the store refuse
-/// what the engine chose: on a host of 7056 MiB, with `run-1` ended and freed between the two
+/// what the engine chose: on a host of 6000 MiB, with `run-1` ended and freed between the two
 /// commits, both queued jobs are committed (a gone allocation is not another one the pass did not
 /// see) and no write failed.
 /// Catches a placement refused for the booking of a job that is gone.
@@ -427,7 +434,7 @@ fn a_job_that_ended_after_the_read_leaves_the_store_looser() {
     };
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&between, &told);
-    let done = pass((&placer, &tables), (offering(7_056), Some(2_000)), sinks);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
     assert_eq!(done, jobs(&["next-1", "next-2"]));
     assert_eq!(state(&tables, "next-1"), JobState::Placed);
     assert_eq!(state(&tables, "next-2"), JobState::Placed);
@@ -436,17 +443,17 @@ fn a_job_that_ended_after_the_read_leaves_the_store_looser() {
 }
 
 /// Asserts a reading that fills the host at its first slot: with 6000 MiB bookable, a reading of
-/// 3472 MiB makes `H` 3472 MiB at the first slot (`R` = 3472 - 1456 = 2016 MiB), where the queued
-/// job's 2528 MiB just fit (6000 MiB, exactly) and it is placed; at 3473 MiB, or 20 000 MiB (far
+/// 4000 MiB makes `H` 4000 MiB at the first slot (`R` = 4000 - 1000 = 3000 MiB), where the queued
+/// job's 2000 MiB just fit (6000 MiB, exactly) and it is placed; at 4001 MiB, or 20 000 MiB (far
 /// above what the host can book), it does not fit: it stays queued with no allocation, the host
-/// is refused as `memory-curve` with `H` at that slot as the counted figure, 2528 MiB as the new
+/// is refused as `memory-curve` with `H` at that slot as the counted figure, 2000 MiB as the new
 /// charge and 6000 MiB as the limit, and no write failed. The memory capacity handed to the store
 /// is lifted in all three, the walk having judged it.
 /// Catches a host that takes a job though its charge fills it, a boundary read off by one, and a
 /// refusal that does not name the slot it found full.
 #[test]
 fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
-    for (used, placed) in [(3_472, true), (3_473, false), (20_000, false)] {
+    for (used, placed) in [(4_000, true), (4_001, false), (20_000, false)] {
         let (placer, _, tables) = crowded(named(&["a"]), 1);
         let (lines, _guard) = capture_debug_targets();
         let told = Told::default();
@@ -466,43 +473,128 @@ fn a_host_whose_reading_fills_its_first_slot_takes_nothing() {
         assert!(allocation(&tables, "next-1").is_none());
         assert_eq!(told.refusals(), vec![(host("a"), "memory-curve")]);
         let said = lines.taken().join("\n");
-        let figures = format!("counted {used}MiB + new 2528MiB > limit 6000MiB");
+        let figures = format!("counted {used}MiB + new 2000MiB > limit 6000MiB");
         assert!(said.contains(&figures), "{said}");
     }
 }
 
-/// Asserts that the memory cap is read at each pass from what the host's last hello reported,
-/// with no restart of the placer: host `a`, its agent reporting no cap, keeps the flat test (with
-/// 6000 MiB bookable the flat sum, 7616 MiB, refuses the job as `booked-memory` and the capacity
-/// handed is the store's 6000 MiB); once its agent says hello again with a cap of its 256 GiB
-/// (an agent update), the next pass judges it by curve and places the job (`H` of 2000 MiB plus
-/// its 2528 MiB fit 6000 MiB) with the memory of the capacity lifted; and once a hello reports no
-/// cap again, the pass after keeps the flat test, and the second queued job stays queued.
+/// Asserts that the memory cap and the swap are read at each pass from what the host's last
+/// hello reported, with no restart of the placer: host `a`, its agent reporting no cap, keeps the
+/// flat test (with 6000 MiB bookable the flat sum, 7616 MiB, refuses the job as `booked-memory`
+/// and the capacity handed is the store's 6000 MiB); once its agent says hello again with a cap of
+/// its 256 GiB and a swap with zswap on (an agent update), the next pass judges it by curve and
+/// places the first job (`H` of 2000 MiB plus its 2000 MiB fit 5999 MiB) with the memory of the
+/// capacity lifted, and not the second (4000 + 2000 = 6000 MiB > 5999 MiB under the mean charge,
+/// which takes both at 6000 MiB); and once a hello reports no cap again, the pass after keeps
+/// the flat test, and the second queued job stays queued.
 /// Catches a cap read once when the placer starts, and one kept after the agent stopped
 /// reporting it.
 #[test]
 fn a_host_whose_agent_reports_a_cap_after_an_update_is_judged_at_the_next_pass() {
     let (placer, _, tables) = crowded(named(&["a"]), 2);
-    placer.host_up(&host("a"), &shape_of_a(None));
+    placer.host_up(&host("a"), &uncapped_a());
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
     let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
     assert_eq!(done, Vec::new());
     assert_eq!(told.refusals(), vec![(host("a"), "booked-memory")]);
     assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
-    placer.host_up(&host("a"), &shape_of_a(Some(256 * GIB)));
+    placer.host_up(&host("a"), &capped_shape(88_000, 256 * GIB));
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
-    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    let done = pass((&placer, &tables), (offering(5_999), Some(2_000)), sinks);
     assert_eq!(done, jobs(&["next-1"]));
     assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
-    placer.host_up(&host("a"), &shape_of_a(None));
+    placer.host_up(&host("a"), &uncapped_a());
     let told = Told::default();
     let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
     let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
     assert_eq!(done, Vec::new());
     assert_eq!(state(&tables, "next-2"), JobState::Queued);
     assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
+}
+
+/// Asserts that a judged host whose agent reports a cap on its jobs and no swap takes no job: with
+/// 6000 MiB bookable and two jobs queued, whether the host has a fresh reading or none, both stay
+/// queued with no allocation, and the host is refused as `memory-no-swap` (the second job, of the
+/// same size as the first, waits behind it and is not offered the host, so the refusal is
+/// booked once and told to the metrics once). The pass line says `memory-no-swap x1`, the
+/// job and the facts its hello stated (`none` for each: no swap, no zswap, no compressor), and
+/// the memory of the capacity handed is lifted (the walk judged it, refusing it) with no write
+/// failed.
+/// Catches a host with no swap charged and filled as a swap-backed one, a refusal that waits for
+/// a reading, and a refusal told to the metrics under another name.
+#[test]
+fn a_judged_host_that_reports_no_swap_refuses_every_queued_job_with_or_without_a_reading() {
+    for used in [Some(2_000), None] {
+        let (placer, _, tables) = crowded(named(&["a"]), 2);
+        placer.host_up(&host("a"), &unswapped_shape(88_000, 256 * GIB));
+        let (lines, _guard) = capture_debug_targets();
+        let told = Told::default();
+        let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+        let done = pass((&placer, &tables), (offering(6_000), used), sinks);
+        assert_eq!(done, Vec::new(), "{used:?}");
+        for id in ["next-1", "next-2"] {
+            assert_eq!(state(&tables, id), JobState::Queued);
+            assert!(allocation(&tables, id).is_none());
+        }
+        let refused = vec![(host("a"), "memory-no-swap")];
+        assert_eq!(told.refusals(), refused, "{used:?}");
+        let said = lines.taken().join("\n");
+        let line = "memory-no-swap x1 (latest job next-1: not schedulable for memory: its agent \
+            reported no swap to take what its jobs hold beyond their charge \
+            (swap-bytes=none zswap=none compressor=none))";
+        assert!(said.contains(line), "{said}");
+        assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
+        assert_eq!(told.failed.get(), 0);
+    }
+}
+
+/// Asserts a Mac is judged by its compressor, not by a memory cap: host `a` reporting no cap and
+/// the compressor `true` is charged by the mean charge and takes the queued job with 6000 MiB
+/// bookable (`H` of 2000 MiB plus 2000 MiB), its memory lifted from the capacity handed; reporting
+/// the compressor `false`, it is refused the job as `memory-no-swap` with `compressor=false` in the
+/// facts; reporting no compressor and no cap, it keeps the flat test and refuses it as
+/// `booked-memory`.
+/// Catches a Mac left on the flat test for want of a cap, a Mac whose compressor is off charged,
+/// and a host that reports no compressor taken for one.
+#[test]
+fn a_mac_is_judged_by_its_compressor_and_charged_only_while_it_is_on() {
+    let mac = |compressor: Option<&str>| {
+        let mut caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
+        caps.extend(compressor.map(|on| (js_caps::COMPRESSOR.to_owned(), on.to_owned())));
+        Shape::new(Resources::new(88_000, 256 * GIB, 0, None).unwrap(), caps)
+    };
+    let cases = [
+        (Some("true"), "placed"),
+        (Some("false"), "memory-no-swap"),
+        (None, "booked-memory"),
+    ];
+    for (compressor, outcome) in cases {
+        let (placer, _, tables) = crowded(named(&["a"]), 1);
+        placer.host_up(&host("a"), &mac(compressor));
+        let (lines, _guard) = capture_debug_targets();
+        let told = Told::default();
+        let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+        let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+        let said = lines.taken().join("\n");
+        if outcome == "placed" {
+            assert_eq!(done, jobs(&["next-1"]));
+            assert_eq!(told.refusals(), Vec::new());
+            assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
+            continue;
+        }
+        assert_eq!(done, Vec::new(), "{outcome}");
+        assert_eq!(state(&tables, "next-1"), JobState::Queued);
+        assert_eq!(told.refusals(), vec![(host("a"), outcome)], "{outcome}");
+        if outcome == "memory-no-swap" {
+            let facts = "(swap-bytes=none zswap=none compressor=false)";
+            assert!(said.contains(facts), "{said}");
+            assert_eq!(handed(&placer, 6_000).memory_bytes, u64::MAX);
+        } else {
+            assert_eq!(handed(&placer, 6_000).memory_bytes, 6_000 * MIB);
+        }
+    }
 }
 
 /// Asserts that a host is judged when the settings name no memory host: with the list empty (every
@@ -592,119 +684,5 @@ fn a_named_host_with_a_reading_past_the_fresh_limit_keeps_the_flat_test() {
             capacity.memory_bytes,
             if fresh { u64::MAX } else { 6_000 * MIB }
         );
-    }
-}
-
-/// What a queued job of `mix` books: the 40 GiB of its large compiles with the margin of the flat
-/// memory booking (49 280 MiB), rounded up to 256 MiB.
-const MIX_FLAT: u64 = 49_408 * MIB;
-
-/// What host `a` can book in the tests of `mix`: 100 000 MiB.
-const MIX_LIMIT_MIB: u64 = 100_000;
-
-/// Teaches `placer` the class `mix`, one build target's compiles: nine small ones (3000 MiB for
-/// 30 s) then a large one (3000 MiB for 30 s, then 40 GiB until its 120th second), five times,
-/// then fourteen small ones: 59 small and 5 large, the last 32 holding two large. Each run ends
-/// when the one before it ended plus its own wall time, so the large runs, which end earlier
-/// than the last small ones, weigh a little less: about 8% of the weight.
-fn teach_mix(placer: &SchedPlacer, tables: &Tables) {
-    let small = vec![3_000; 30];
-    let mut large = vec![3_000; 120];
-    large[30..].fill(40_960);
-    for at in 0..64 {
-        let points = if at % 10 == 9 && at < 50 {
-            &large
-        } else {
-            &small
-        };
-        let job = memory_run(tables, (&format!("mix-{at:02}"), "mix"), points);
-        let observed = placer.engine().sizes().observe(&job, run_booking());
-        assert!(observed, "{}", job.id);
-    }
-}
-
-/// Places a job of `mix` on `a` booked [`MIX_FLAT`] and starts it 60 s before [`NOW_MS`]: past
-/// every small compile, so only the large ones reached its age.
-fn running_mix(tables: &Tables) {
-    tables.set_ms(NOW_MS - 60_000);
-    let id = JobId::parse("mix-running").unwrap();
-    let new = NewJob {
-        id: Some(id.clone()),
-        spec: spec_of_class("mix", 0, 0),
-        priority: 0,
-        client: None,
-    };
-    tables.jobs.insert_queued(new).unwrap();
-    tables
-        .jobs
-        .place(&id, host("a"), booking(1_000, MIX_FLAT))
-        .unwrap();
-    for (from, to) in [
-        (JobState::Placed, JobState::Starting),
-        (JobState::Starting, JobState::Running),
-    ] {
-        tables.jobs.transition(&id, from, to).unwrap();
-    }
-    tables.set_ms(NOW_MS);
-}
-
-/// Runs passes over `a`, held to [`MIX_LIMIT_MIB`] and read at `used_mib`, until one places
-/// nothing: the jobs placed in all, and the refusals of the last pass.
-fn fill(
-    placer: &SchedPlacer,
-    tables: &Tables,
-    used_mib: u64,
-) -> (usize, Vec<(HostId, &'static str)>) {
-    let mut placed = 0;
-    for _ in 0..100 {
-        let told = Told::default();
-        let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
-        let offer = (offering(MIX_LIMIT_MIB), Some(used_mib));
-        let done = pass((placer, tables), offer, sinks);
-        if done.is_empty() {
-            return (placed, told.refusals());
-        }
-        placed += done.len();
-    }
-    panic!("a hundred passes each placed a job");
-}
-
-/// Asserts what a judged host of 100 000 MiB takes, pass after pass, from 80 queued jobs of a
-/// target whose 59 small compiles held 3000 MiB for 30 s and whose 5 large ones held 40 GiB from
-/// 30 s to 120 s. A new job is charged the small compiles' 3000 MiB with the margin (3728 MiB)
-/// for its first 15 slots, which every run reached, and nothing after: 59 of the 64 runs, more
-/// than nine in ten, had ended by then. So the host takes 26 jobs (96 928 MiB; a 27th would need
-/// 100 656 MiB), and the last pass refuses the host as `memory-curve`. A job of the class running
-/// 60 s is past the small compiles, so it is charged what the runs that reached its age held, the
-/// large compiles' 40 GiB with the margin (49 280 MiB) for the 30 slots it still runs, and the
-/// reading of 40 960 MiB, below it, adds nothing: beside it the host takes 13. Catches every new
-/// job charged the large compiles' 49 280 MiB from slot 15, as if each were one of the five in
-/// sixty-four that run long (the host took 2), and a running job past the small compiles charged
-/// only what it reads.
-#[test]
-fn a_judged_host_takes_a_mixed_class_by_what_nine_in_ten_of_its_runs_held() {
-    for (with_running, used_mib, taken) in [(false, 0, 26), (true, 40_960, 13)] {
-        let tables = Tables::new();
-        let (placer, _) = placer_in(named(&["a"]));
-        teach_mix(&placer, &tables);
-        if with_running {
-            running_mix(&tables);
-        }
-        let queued: Vec<_> = (1..=80)
-            .map(|at| queued_of(&tables, &format!("next-{at:02}"), "mix"))
-            .collect();
-        let key = JobSizes::key_of(&queued[0]);
-        let curve = placer
-            .engine()
-            .sizes()
-            .memory_charge_of(&key, MIX_FLAT, at(NOW_MS))
-            .unwrap();
-        assert_eq!(curve.age0(), 3_728 * MIB);
-        assert_eq!(curve.remaining_max(60_000), 49_280 * MIB);
-        assert_eq!(curve.ahead(0), row(&[(15, 3_728 * MIB)]));
-        assert_eq!(curve.ahead(60_000), row(&[(30, 49_280 * MIB)]));
-        let (placed, refusals) = fill(&placer, &tables, used_mib);
-        assert_eq!(placed, taken, "running: {with_running}");
-        assert_eq!(refusals, vec![(host("a"), "memory-curve")]);
     }
 }

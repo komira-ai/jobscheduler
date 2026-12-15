@@ -10,8 +10,8 @@ use super::{MemoryTerms, Part, TOP};
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// The part of the job `id` of `class`, `age_s` old: charged `ahead` at every slot, its curve
-/// (`curved`) or flat booking giving `base`, holding `held` by a fresh report.
+/// The part of the job `id` of `class`, `age_s` old: charged `ahead` at every slot, its mean row
+/// (`curved`) or flat figure giving `base`, holding `held` by a fresh report.
 fn part(
     (id, class, age_s): (&str, Option<&str>, Option<u64>),
     (base, ahead, curved): (u64, u64, bool),
@@ -25,7 +25,6 @@ fn part(
         base: vec![base; MEMORY_SLOTS],
         curved,
         held,
-        floors: true,
     }
 }
 
@@ -33,7 +32,7 @@ fn part(
 /// 2 s, then 6 of 32 s), with 2 GiB of leases, 10 GiB of residual and a reading of 40 GiB:
 /// - `cur`, of `c`, 900 s old, charged 8 GiB by its curve and holding 3 GiB: `by=curve`;
 /// - `hld`, of `c`, 600 s old, curve 2 GiB, holding 7 GiB and charged it: `by=held`;
-/// - `flr`, of `d`, 300 s old, curve 2 GiB, holding 1 GiB, charged 6 GiB: `by=floor`;
+/// - `big`, of `d`, 300 s old, charged 6 GiB by its curve and holding 1 GiB: `by=curve`;
 /// - `flt`, named its memory, placed and not started, charged its flat 5 GiB: `-`, `age=-`,
 ///   `held=-`, `by=flat`;
 /// - `tie`, of `e`, charged 5 GiB like `flt` and named after it, so listed after it;
@@ -41,7 +40,8 @@ fn part(
 ///   of `top`, and `g` (named after `f`, the same charge) left out of `classes`.
 ///
 /// Jobs 33 GiB (8 + 7 + 6 + 5 + 5 + 1 + 1), held 11 GiB by the three that report, and those
-/// three charged 10 GiB beyond what they hold (5 + 0 + 5); `jobs + leases + residual` is 45 GiB. The text is compared whole. Catches a job's charge read at a slot other
+/// three charged 10 GiB beyond what they hold (5 + 0 + 5); `jobs + leases + residual` is 45 GiB.
+/// The text is compared whole. Catches a job's charge read at a slot other
 /// than the refusal's, a cause named wrongly, a job or class beyond the five listed, an order
 /// other than the most charged first, a report counted for a job that has none, and a total
 /// that is not the sum of the parts.
@@ -62,8 +62,8 @@ fn terms_name_the_jobs_and_classes_charged_the_most_and_what_set_each_charge() {
             Some(7 * GIB),
         ),
         part(
-            ("flr", Some("d"), Some(300)),
-            (2 * GIB, 6 * GIB, true),
+            ("big", Some("d"), Some(300)),
+            (6 * GIB, 6 * GIB, true),
             Some(GIB),
         ),
         part(("out", Some("g"), Some(10)), (GIB, GIB, true), None),
@@ -80,7 +80,7 @@ fn terms_name_the_jobs_and_classes_charged_the_most_and_what_set_each_charge() {
                     reading=40960MiB reported=3/7 held=11264MiB above_held=10240MiB \
                     top=[cur c age=900s charge=8192MiB held=3072MiB by=curve; \
                     hld c age=600s charge=7168MiB held=7168MiB by=held; \
-                    flr d age=300s charge=6144MiB held=1024MiB by=floor; \
+                    big d age=300s charge=6144MiB held=1024MiB by=curve; \
                     flt - age=- charge=5120MiB held=- by=flat; \
                     tie e age=20s charge=5120MiB held=- by=curve] \
                     classes=[c n=2 charge=15360MiB held=10240MiB; d n=1 charge=6144MiB \
@@ -113,33 +113,25 @@ fn terms_of_a_host_with_no_job_and_of_a_slot_past_a_short_row() {
 }
 
 /// Asserts what set the charges of jobs on a host charged by the mean charge, which has no class
-/// floor: `car`, curve 1 GiB, holding 4 GiB and charged 2 GiB (its report carried ahead by half
+/// floor: `car`, mean row 1 GiB, holding 4 GiB and charged 2 GiB (its report carried ahead by half
 /// of its class's runs still running) is `by=held`; `own`, holding 3 GiB and charged it, is
-/// `by=held`; `mid`, charged its curve's 2 GiB, is `by=curve`. Catches a carried report named
-/// `floor` on a host where no floor is charged, which would send a reader after a class floor
-/// that does not exist.
+/// `by=held`; `mid`, charged its mean row's 2 GiB, is `by=curve`. Catches a carried report
+/// named after a class floor the charge does not have, which would send a reader after a floor
+/// that does not exist, and a charge above its mean row not named as the job's report.
 #[test]
-fn on_a_host_with_no_class_floor_a_charge_above_the_curve_is_the_job_s_report() {
-    let mean = |mut part: Part| {
-        part.floors = false;
-        part
-    };
+fn on_a_host_with_no_class_floor_a_charge_above_the_mean_row_is_the_job_s_report() {
     let parts = [
-        mean(part(
+        part(
             ("car", Some("c"), Some(30)),
             (GIB, 2 * GIB, true),
             Some(4 * GIB),
-        )),
-        mean(part(
+        ),
+        part(
             ("own", Some("c"), Some(20)),
             (GIB, 3 * GIB, true),
             Some(3 * GIB),
-        )),
-        mean(part(
-            ("mid", Some("d"), Some(10)),
-            (2 * GIB, 2 * GIB, true),
-            None,
-        )),
+        ),
+        part(("mid", Some("d"), Some(10)), (2 * GIB, 2 * GIB, true), None),
     ];
     let terms = MemoryTerms::at(5, &parts, (0, 0, 7 * GIB));
     let top = terms.to_string();

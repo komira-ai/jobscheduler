@@ -31,9 +31,24 @@ pub(crate) fn store(ms: u64) -> StoreTime {
     StoreTime::from_duration(Duration::from_millis(ms))
 }
 
+/// The swap the rig's swap-backed hosts report, as the farm's nodes have: a 64 GiB file.
+pub(crate) const RIG_SWAP_BYTES: u64 = 64 << 30;
+
 /// A host of `cpu_millis` and `memory_bytes`, `arch` x86_64, whose agent reports its whole memory
-/// as the memory cap of its jobs (`memory-cap-bytes`): a host the walk may judge by memory curve.
+/// as the memory cap of its jobs (`memory-cap-bytes`), a swap of [`RIG_SWAP_BYTES`]
+/// (`swap-bytes`) and zswap on (`zswap`), as the farm's nodes do: a host the walk may judge by
+/// memory curve, and charges by the mean charge when it does.
 pub(crate) fn capped_shape(cpu_millis: u64, memory_bytes: u64) -> Shape {
+    let shape = unswapped_shape(cpu_millis, memory_bytes);
+    let mut caps = shape.capabilities().clone();
+    caps.insert(js_caps::SWAP_BYTES.to_owned(), RIG_SWAP_BYTES.to_string());
+    caps.insert(js_caps::ZSWAP.to_owned(), js_caps::FLAG_SET.to_owned());
+    Shape::new(shape.resources().clone(), caps)
+}
+
+/// [`capped_shape`] without the swap facts: a host whose agent reports its memory cap and no
+/// swap, which the walk refuses every queued job as `memory-no-swap` where it judges its memory.
+pub(crate) fn unswapped_shape(cpu_millis: u64, memory_bytes: u64) -> Shape {
     let caps = BTreeMap::from([
         ("arch".to_owned(), "x86_64".to_owned()),
         (

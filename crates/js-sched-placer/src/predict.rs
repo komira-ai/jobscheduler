@@ -1,8 +1,9 @@
 //! What each placement of a walk predicts, kept for its commit (`js_types::Prediction`): under
 //! `--placement-curves shadow` and `on`, when the walk places a job on a host, the job's own CPU
 //! and memory (its class's curve, or its flat number and why), its kind's curve when its class
-//! has no curve and its kind has one (`--placement-kind-curves`), and the host's CPU and
-//! memory tables as the walk held them before the job was added. Nothing is predicted under
+//! has no curve and its kind has one (`--placement-kind-curves`), and the host's CPU table and
+//! memory charge ([`super::memory_room::HostCharge`]) as the walk held them before the job was
+//! added. Nothing is predicted under
 //! `off`. The prediction places, books and refuses nothing: it rides in the placement's commit.
 //! A placement with a kind curve also logs one line, under the target
 //! `js_sched_placer::sizes::profile`, with the kind mode and whether its host booked it by curve
@@ -76,14 +77,11 @@ impl Engine {
         };
         let host_cpu = self.book.tables.get(host);
         let host_cpu = host_cpu.and_then(|t| projection(&t.projected(), t.booked, t.limit));
-        let host_memory = self.memory.tables.get(host).and_then(|table| {
-            let held = in_curve_slots(&table.held);
+        let host_memory = self.remaining.charges.get(host).and_then(|charge| {
+            let held = in_curve_slots(&charge.jobs);
             let held: Vec<u64> = held.iter().map(|bytes| bytes.div_ceil(MIB)).collect();
-            projection(
-                &held,
-                table.residual.div_ceil(MIB),
-                table.limit.div_ceil(MIB),
-            )
+            let beside = charge.leases.saturating_add(charge.residual);
+            projection(&held, beside.div_ceil(MIB), charge.limit.div_ceil(MIB))
         });
         let prediction = Predicted {
             at_ms: now.as_millis(),

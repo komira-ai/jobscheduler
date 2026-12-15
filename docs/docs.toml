@@ -193,6 +193,7 @@ yaml = "A Kubernetes or workflow sketch: no cluster or runner reads it here."
 roots = [
     "docs/design/diagrams",
     "docs/examples",
+    "skills/jobscheduler/examples",
 ]
 
 [[binding]]
@@ -205,10 +206,15 @@ kind = "command"
 name = "js-mcp"
 kind = "command"
 
-# The API of the site: the protos of the job service, whose descriptor set crates/js-proto dumps (`:proto_descriptors`), and `js`,
-# the command line that calls it. The MCP server is made from them (docs/mcp.md): a tool for each method the protos class as a read
-# or a write (`(buildrules.mcp.access)`, crates/js-proto/tests/mcp_access.rs), each run as `js call <package>.<Service>/<Method>`.
-# The set holds one service, `jobscheduler.v1.JobService`, and every method of it is classed, so no method is excluded by name.
+# The reference the build writes, no page of the tree: the API pages of the job service at /reference/api/ (`protodoc pages` on
+# the descriptor set js-proto is built with, //crates/js-proto:proto_descriptors), each method's comment its text and its
+# command line `js call jobscheduler.v1.JobService/<Method>`; and the command reference of `js` at /reference/cli/, the `--help`
+# of each command clap lists. Every element a page shows has its comment in the proto, or is a line of docs/api-undocumented.txt,
+# a list that only shrinks. The MCP server is made from the same protos (docs/mcp.md): a tool for each method the protos class as a
+# read or a write (`(buildrules.mcp.access)`, crates/js-proto/tests/mcp_access.rs), each run as `js call <package>.<Service>/<Method>`;
+# the methods no agent should call as a tool are ACCESS_HIDDEN in service.proto. A key of `[api.excluded]` (`"<Service>/<Method>" =
+# reason`) takes a method out of the MCP catalog, and is the one reason js-docs-api takes for a method to have no API page (the target
+# `api_pages` of the root BUCK). No method is excluded: every method has its page.
 [api]
 protos = [
     "crates/js-proto/proto/jobscheduler/v1/fleet.proto",
@@ -223,3 +229,11 @@ cli = "js"
 [api.mcp]
 server_name = "jobscheduler"
 instructions = "docs/mcp-instructions.md"
+
+# The skill an agent installs from the site (/skills/jobscheduler/): its text, written by hand, and the command reference. Its
+# examples are transcripts of `js` against a fake job service in memory, each run by the target `skill_examples` of the root BUCK.
+[skill]
+name = "jobscheduler"
+use_when = "Use when you submit, read, list or cancel jobs on a jobscheduler job service with its client js, or read its answers and exit statuses in a script."
+text = "skills/jobscheduler/skill.md"
+include = ["cli"]

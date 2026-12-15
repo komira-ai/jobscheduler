@@ -36,8 +36,8 @@ impl From<ClockIn> for LeaseClock {
 
 impl From<LoadIn> for NodeLoad {
     /// The scheduler's form of a usage input. What a [`LoadIn`] does not carry is 0: the
-    /// active file pages of the working set (so none is taken off it), and the throttled
-    /// time and the CPU pressure, which read as not measured.
+    /// active file pages of the working set (so none is taken off it), and the host's swap in
+    /// use, the throttled time and the CPU pressure, which read as not measured.
     fn from(l: LoadIn) -> Self {
         Self {
             seq: l.seq,
@@ -45,6 +45,7 @@ impl From<LoadIn> for NodeLoad {
             cpu_usage_usec: l.cpu_usage_usec,
             memory_working_set_bytes: l.working_set_bytes,
             memory_active_file_bytes: 0,
+            host_swap_used_bytes: 0,
             covered: l.covered.into_iter().map(sched_lease).collect(),
             actions_cpu_limited: l.actions_cpu_limited,
             cpu_throttled_usec: 0,

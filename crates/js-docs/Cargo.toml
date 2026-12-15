@@ -7,30 +7,53 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-# The build tools of the documentation site (docs/docs.toml): `js-docs-svg` checks the SVG diagrams the pages show, the example
-# files of the doc_examples target `diagrams` of the root BUCK, and `js-docs-mcp` is the end-to-end test of the site's MCP server.
-# Not part of a release.
+# The build tools of the documentation site (docs/docs.toml), each run by a doc_examples target of the root BUCK whose marker the
+# site's render waits for. Not part of a release.
+#
+# `js-docs-svg` checks the SVG diagrams the pages show, the example files of the target `diagrams`.
 [[bin]]
 name = "js-docs-svg"
 path = "src/bin/svg.rs"
 
-# The end-to-end test of the site's MCP server, `js-mcp` (tests/bin/mcp.rs), which the doc_examples target `mcp_examples` of the root
-# BUCK runs as a build action of `:docs`: the server and its catalog, the client `js` and the `.mcp.json` example of the docs, against
-# a stand-in job service of its own on the loopback. A program of the tests, not shipped, outside the measured set like every file
-# under `tests/`.
+# `js-docs-api` holds the API pages (`:docs_api`) to the job service's descriptor set: every method has its page or a reason in
+# `[api.excluded]`, and the allow file of undocumented elements lists only elements that still have no comment, sorted (target
+# `api_pages`).
+[[bin]]
+name = "js-docs-api"
+path = "src/bin/api.rs"
+
+# `js-docs-mcp` is the end-to-end test of the site's MCP server, `js-mcp` (tests/bin/mcp.rs), run by the target `mcp_examples`: the
+# server and its catalog, the client `js` and the `.mcp.json` example of the docs, against a stand-in job service of its own on the
+# loopback. A program of the tests, not shipped, outside the measured set like every file under `tests/`.
 [[bin]]
 name = "js-docs-mcp"
 path = "tests/bin/mcp.rs"
 
+# `js-docs-skill` runs the examples of the skill (skills/jobscheduler/examples) with `js` against a fake job service in memory and
+# holds each command's output to the transcript written by hand (target `skill_examples`).
+[[bin]]
+name = "js-docs-skill"
+path = "src/bin/skill.rs"
+
 [dependencies]
-# The test program's stand-in job service: the generated service of the job service's protos, served by tonic over the loopback on
-# a runtime of its own; and the JSON of MCP.
+# `js-docs-skill` runs the client's own code (`js_cli::run_with`) over a dialer into the fake.
+js-cli = { path = "../js-cli" }
+js-client = { path = "../js-client", features = ["jobs"] }
+# The fake's messages and service trait, and the descriptor set's types for `js-docs-api`; `js-docs-mcp`'s stand-in job service is
+# the generated service of the same protos, served by tonic over the loopback on a runtime of its own.
 js-proto = { path = "../js-proto" }
 prost.workspace = true
+prost-types.workspace = true
+# The JSON of MCP, for `js-docs-mcp`.
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+# `io-util`: the in-memory stream each connection of the fake is served over.
+tokio = { workspace = true, features = ["io-util", "rt"] }
+toml.workspace = true
 tonic = { workspace = true, features = ["transport"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
 
 [lints]
 workspace = true

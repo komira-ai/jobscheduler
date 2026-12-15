@@ -20,12 +20,14 @@
 //! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
 //! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
 //! (`unread`). Under `shadow` and `on` the
-//! engine also projects each host's memory by its jobs' memory curves and records where a
-//! booking that followed them would have placed a job differently (`memory_shadow`); that
-//! projection places nothing. Under `on`, on the hosts `--memory-curve-hosts` names whose agents
-//! report a memory cap on their jobs (`memory-cap-bytes`) at or below the host's memory, the
-//! engine tests a job's memory against the host's memory charge by its jobs' remaining maximum
-//! (`memory_room`) and the scheduler makes no memory test of that host.
+//! engine also charges each host with a memory capacity and a fresh reading by the mean memory
+//! charge of its jobs and records where that charge would have placed a job differently from the
+//! flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the hosts
+//! `--memory-curve-hosts` names whose agents report a memory cap on their jobs
+//! (`memory-cap-bytes`) at or below the host's memory, or macOS's compressor (`compressor`), the
+//! engine tests a job's memory against that charge, refuses every job on such a host whose agent
+//! reports no swap behind it (`memory-no-swap`), and the scheduler makes no memory test of that
+//! host (`memory_room`).
 //!
 //! The leases a reading covers are the engine's own: the job allocations it held on the host at
 //! the previous reading the scheduler accepted and holds still, which ran through the whole
@@ -191,11 +193,12 @@ pub struct Engine {
     /// What the curve mode keeps beside the scheduler: the live jobs it charges and the tables of
     /// the curve hosts ([`curve_room`]).
     book: curve_room::CurveBook,
-    /// What the memory shadow keeps under `shadow` and `on`: each host's projected memory, the
-    /// queued jobs its curve fitted sooner and its counts (`memory_shadow`).
+    /// What the memory shadow keeps under `shadow` and `on`: each host's last reading, the queued
+    /// jobs the mean charge fitted sooner and its counts (`memory_shadow`).
     memory: memory_shadow::MemoryShadow,
-    /// What the remaining maximum keeps for the walk under way under `shadow` and `on`: each
-    /// host's memory charge and the hosts whose memory the walk judges by it (`memory_room`).
+    /// What the mean memory charge keeps for the walk under way under `shadow` and `on`: each
+    /// host's memory charge, the hosts whose memory the walk judges by it and the judged hosts it
+    /// refuses for want of swap (`memory_room`).
     remaining: memory_room::RemainingBook,
     /// How many placement rounds the walks over the queued jobs ran, for the tests that
     /// count them ([`jobs`]).

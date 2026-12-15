@@ -1,0 +1,5 @@
+# The elements of the job service's API that its reference may show with no comment, one full name a line, in byte order:
+# protodoc's allow file (the docs_site `docs` of the root BUCK, `allow_undocumented`). The list only shrinks. An element given its
+# comment in the proto leaves this file in the same change (protodoc refuses it here as `allowlist-stale`, and js-docs's
+# `js-docs-api` as having a comment now), and a new element comes with its comment (protodoc refuses one with none that is not
+# here as `undocumented-new`). Every element the pages show has its comment today, so no name is listed.
