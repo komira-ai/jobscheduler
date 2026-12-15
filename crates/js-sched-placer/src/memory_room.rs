@@ -500,6 +500,10 @@ mod live_tests;
 mod outgrown_tests;
 
 #[cfg(test)]
+#[path = "memory_per_second_tests.rs"]
+mod per_second_tests;
+
+#[cfg(test)]
 #[path = "memory_rest_of_life_tests.rs"]
 mod rest_of_life_tests;
 
