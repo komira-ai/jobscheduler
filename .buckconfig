@@ -89,7 +89,8 @@
 [komira]
   # The timeout of buck2's test runner, as in komira's .buckconfig, which says why: a Mojo test stops
   # itself 60 s before it. komira's rules read it from the root cell, so komira's own setting does not
-  # reach a build run from here.
+  # reach a build run from here. farm.yml's `blackbox` call gives the runner `--timeout 1800` and
+  # does not pass this key with it: the suite it tests, `//:blackbox`, has no Mojo test.
   test_timeout_s = 600
 
 [http]

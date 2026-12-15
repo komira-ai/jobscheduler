@@ -32,6 +32,9 @@
 # release) and the js-agent package they run on (`js_agent_url`, `js_agent_sha256` and
 # `js_agent_size`, the release's own .deb), and the last step runs `buck2 test` of that target
 # with `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`
+# and `-- --timeout 1800` (each test's time limit in buck2's test runner, whose default of 600 s
+# the server's `restart` test, 5 to 8.5 minutes on a green run, came within reach of: docs/farm.md,
+# "Time limits")
 # instead of `buck2 build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files`,
 # with the same setup, the same farm and
 # the same `local: 0`. A `blackbox_test` runs only under `buck2 test` (a build of it runs nothing:
@@ -255,14 +258,14 @@ jobs:
       # documentation site behind its checks, the guest image's test, which builds the image, and
       # the VM files of js-agent's amd64 package);
       # or, when release.yml calls this file as `blackbox`, `buck2 test` of the caller's
-      # target on the caller's js-agent package;
+      # target on the caller's js-agent package, each test given 1800 s by the test runner;
       # or, when artifacts.yml calls it as `vm-files`, `buck2 build` of the VM files alone, the
       # directory copied to the runner by `--out`.
       - name: buck2 build //:ci, or test the caller's target, or build the VM files, on the build farm, local 0
         uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 120
         with:
-          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3}', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
+          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
           assert-remote: ${{ runner.temp }}/bin/assert_remote
           buck2: ${{ runner.temp }}/bin/buck2
       # The VM files of the release, for artifacts.yml's `deb-amd64`, which puts them into js-agent's
