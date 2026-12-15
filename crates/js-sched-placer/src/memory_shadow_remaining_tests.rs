@@ -5,9 +5,10 @@
 //! a host whose room holds it to 20 GiB of memory, under `shadow`, so the walk books it flat and
 //! only counts. A class `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is
 //! taught 24 runs; a class `short` holds 2 GiB throughout its 20 s, so its mean row is 2 GiB for
-//! ten slots and then 0. Each is charged its mean row from its age, with no margin. A queued job
-//! here names its memory (10 GiB), so its flat booking and its charge at every slot from age 0
-//! are the same figure.
+//! ten slots and then 0. A job on the host is charged its remaining row from its age (the most its
+//! runs still held from each slot's start to their end, with no margin); a queued job is tested by
+//! its mean row from age 0. A queued job here names its memory (10 GiB), so its flat booking and
+//! its row at every slot from age 0, mean or remaining, are the same figure.
 
 use std::collections::BTreeMap;
 
@@ -172,18 +173,20 @@ fn verdicts(engine: &Engine) -> ((u64, u64, u64), u64) {
 
 /// Asserts the sooner placement: a running job of `rise`, 50 s old, books 12 GiB flat on a host of
 /// 20 GiB, so a queued job naming 10 GiB waits by the flat booking; the job is charged its class's
-/// mean row at each slot ahead (the 2 GiB its runs held, with no margin, for the five slots until
-/// they ended at 60 s, and nothing after), the host's charge `H` is the 3 GiB its fresh reading
-/// shows at those slots (the 1 GiB beyond the job's charge now stays at every slot) and 3 + 10 GiB
-/// fits at every slot: the first walk places nothing and counts nothing, but starts the job's
-/// time. Ten seconds on, the running job has ended and the placement is counted sooner by 10 000 ms
-/// and logged with the job, its class and its host, and the host's charge then includes the new
-/// job's charge from age 0 (its 10 GiB at every slot). `rise` is charged 512 MiB for its first
-/// 20 slots, 2 GiB for the next 10 and nothing after at age 0; `short`, charged 2 GiB for ten
-/// slots at age 0, is charged what a job that outlived its runs reports (7 GiB) at every slot
-/// once it is 50 s old. Catches a running job charged at its flat booking to its end, a charge
-/// that does not follow the runs slot by slot, a margin kept in the charge, a placement that is
-/// not counted, and a time that is not kept from the first walk.
+/// remaining row at each slot ahead (the 2 GiB its runs still held from then to their end, with no
+/// margin, for the five slots until they ended at 60 s, and nothing after), the host's charge `H`
+/// is the 3 GiB its fresh reading shows at those slots (the 1 GiB beyond what the job holds now,
+/// by its mean row, stays at every slot) and 3 + 10 GiB fits at every slot: the first walk places
+/// nothing and counts nothing, but starts the job's time. Ten seconds on, the running job has
+/// ended and the placement is counted sooner by 10 000 ms and logged with the job, its class and
+/// its host, and the host's charge then includes the new job's remaining row from age 0 (its
+/// 10 GiB at every slot). A queued job's mean row from age 0 is what it is tested by: `rise` is
+/// 512 MiB for its first 20 slots, 2 GiB for the next 10 and nothing after (its remaining row
+/// from age 0 is 2 GiB for 30 slots and nothing after); `short`, 2 GiB for ten slots at age 0 (its
+/// remaining row is the same), is charged what a job that outlived its runs reports (7 GiB) at
+/// every slot once it is 50 s old. Catches a running job charged at its flat booking to its end,
+/// a charge that does not follow the runs slot by slot, a margin kept in the charge, a placement
+/// that is not counted, and a time that is not kept from the first walk.
 #[test]
 fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_sooner() {
     let tables = Tables::new();

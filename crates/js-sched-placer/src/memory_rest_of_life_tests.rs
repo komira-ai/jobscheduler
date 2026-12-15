@@ -157,9 +157,10 @@ fn thirteen_full_compiles_go_on_to_hold_more_than_the_host_books() {
     let thirteen = ages(13);
     let now: u64 = thirteen.iter().map(|age| full_at(*age)).sum();
     assert_eq!(now, 93_211);
-    assert_eq!(fullest(&thirteen), 225_599);
+    let fullest_now = fullest(&thirteen);
+    assert_eq!(fullest_now, 225_599);
+    assert!(fullest_now * MIB > ROOM);
     assert_eq!(fullest(&[thirteen, vec![0]].concat()), 236_565);
-    assert!(225_599 * MIB > ROOM);
 }
 
 /// Asserts a compile is refused on a host whose compiles, each over the rest of its life, already

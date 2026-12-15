@@ -130,13 +130,15 @@ fn shape_of(booked: Booked) -> (u64, u64) {
 /// offered the host.
 ///
 /// A burst of 20 jobs of `mem-heavy` (a quarter core, and 20 GiB held for the first 30 slots, 60 s,
-/// then nothing) is limited by memory: each job's mean charge from age 0 is its 20 GiB (20 480 MiB,
-/// no margin) at memory slots 0 to 29 and 0 from slot 30, so the host takes as many as its
-/// 100 GiB less the 1 GiB it reads in use hold at slot 0 (4: 81 GiB held, and a fifth would make
-/// 101 GiB), and refuses the next as `memory-curve`; the host's charge then reads the 1 GiB plus
-/// the 4 charges at slot 0 and the 1 GiB alone from slot 30 on. Its CPU is not what stops it: no
-/// job is refused as `cpu-curve`, and the CPU table with the 4 placed has room for another job of
-/// the class at every slot. Catches a placement that judges a curve host by one of the two
+/// then nothing) is limited by memory: a queued job is tested by its mean charge from age 0, its
+/// 20 GiB (20 480 MiB, no margin) at memory slots 0 to 29 and 0 from slot 30, and once placed it is
+/// charged its remaining charge from age 0, the most it still holds from each slot on (the same
+/// 20 GiB at slots 0 to 29 and 0 from slot 30, the runs being flat), so the host takes as many as
+/// its 100 GiB less the 1 GiB it reads in use hold at slot 0 (4: 81 GiB held, and a fifth would
+/// make 101 GiB), and refuses the next as `memory-curve`; the host's charge then reads the 1 GiB
+/// plus the 4 charges at slot 0 and the 1 GiB alone from slot 30 on. Its CPU is not what stops
+/// it: no job is refused as `cpu-curve`, and the CPU table with the 4 placed has room for another
+/// job of the class at every slot. Catches a placement that judges a curve host by one of the two
 /// curves alone: the CPU burst would pass the cores were the CPU table skipped, and the memory
 /// burst the schedulable memory were the memory charge.
 #[test]

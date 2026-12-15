@@ -6,7 +6,8 @@
 //! as `memory-no-swap` with the facts the hello stated. The rig is the memory charge's own
 //! ([`super::tests`]): `compile` holds 10 GiB for 20 s and then 1 GiB to its 60th second in each
 //! of its 24 runs, which all weigh alike, so its mean row from age 0 is 10 GiB for ten slots and
-//! 1 GiB for twenty.
+//! 1 GiB for twenty. Its runs never hold more later than at a slot's start, so its remaining row
+//! from age 0, which a job on a host is charged by, is the same row.
 
 use std::collections::BTreeMap;
 
@@ -92,7 +93,8 @@ fn row(parts: &[(usize, u64)]) -> Vec<u64> {
 }
 
 /// What `compile` charges a job from age 0 by the mean charge: 10 GiB for ten slots, 1 GiB for
-/// twenty, nothing after.
+/// twenty, nothing after. A job on a host is charged its remaining row, which for `compile` from
+/// age 0 is this mean row: no run holds more later than at a slot's start.
 fn compile_mean() -> Vec<u64> {
     row(&[(10, 10 * GIB), (20, GIB)])
 }
@@ -147,9 +149,9 @@ fn mean_charged() -> HostCharge {
 }
 
 /// Asserts a judged host whose agent reports a 64 GiB swap file and zswap on is charged by the
-/// mean charge: on `a` and on `b` alike, a `compile` job that just started adds its mean row, 10
-/// GiB for ten slots and 1 GiB for twenty with no margin, and a job that named 3 GiB adds 3 GiB at
-/// every slot, each charge compared whole. Catches a host that reports both facts charged by
+/// mean charge: on `a` and on `b` alike, a `compile` job that just started adds its remaining row,
+/// 10 GiB for ten slots and 1 GiB for twenty with no margin, and a job that named 3 GiB adds 3
+/// GiB at every slot, each charge compared whole. Catches a host that reports both facts charged by
 /// anything but the mean row, or kept out of the walk's charges.
 #[test]
 fn a_judged_host_reporting_swap_and_zswap_takes_the_mean_charge() {
@@ -288,13 +290,14 @@ fn a_host_that_stops_reporting_swap_is_refused_from_the_next_walk_and_charged_th
 }
 
 /// Asserts a queued job is tested by its mean row on a host that takes the mean charge, and the
-/// walk counts what it placed there by that row: `a`, held to 20 GiB and read at 9 GiB, takes
+/// walk counts what it placed there by its remaining row from age 0 (for `compile` the same
+/// figures as its mean row): `a`, held to 20 GiB and read at 9 GiB, takes
 /// `c-1` (9 GiB and its 10 GiB peak is 19 GiB) and refuses `c-2` at slot 0 as `memory-curve`,
 /// counting 19 GiB and adding 10 GiB, with no refusal for want of swap. Catches a queued job
 /// tested by a row with a margin or a cap, and a placement added to the host's charge by any row
-/// but the mean's.
+/// but its remaining row.
 #[test]
-fn a_queued_job_is_tested_and_counted_by_its_mean_row() {
+fn a_queued_job_is_tested_by_its_mean_row_and_counted_by_its_remaining_row() {
     let (on_mean, refused, no_swap) = placed(&swapped(), &["c-1", "c-2"]);
     assert_eq!(on_mean, ["c-1@a"]);
     let figures = ("c-2".to_owned(), 19 * GIB, 10 * GIB, ROOM);
