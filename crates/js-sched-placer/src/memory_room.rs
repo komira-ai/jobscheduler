@@ -496,6 +496,10 @@ mod live_tests;
 mod outgrown_tests;
 
 #[cfg(test)]
+#[path = "memory_rest_of_life_tests.rs"]
+mod rest_of_life_tests;
+
+#[cfg(test)]
 #[path = "memory_room_tests.rs"]
 mod tests;
 
