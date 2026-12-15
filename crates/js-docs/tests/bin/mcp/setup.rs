@@ -31,6 +31,8 @@ pub struct Flags {
     pub mcp_json: PathBuf,
     /// `--instructions`: the instructions page `[api.mcp]` of docs.toml names.
     pub instructions: PathBuf,
+    /// `--catalog`: the server's catalog, which the test puts beside the server.
+    pub catalog: PathBuf,
     /// `--docs-mcp-catalog`: the catalog buildrules' `:docs_mcp` wrote.
     pub docs_mcp_catalog: PathBuf,
     /// `--program NAME=PATH`, each: the file a name of the example stands for.
@@ -42,6 +44,7 @@ impl Flags {
     pub fn parse(args: &[OsString]) -> Result<Flags, String> {
         let mut mcp_json = None;
         let mut instructions = None;
+        let mut catalog = None;
         let mut docs_mcp_catalog = None;
         let mut programs = BTreeMap::new();
         let mut words = args.iter();
@@ -55,6 +58,7 @@ impl Flags {
                 "--instructions" if instructions.is_none() => {
                     instructions = Some(PathBuf::from(value));
                 }
+                "--catalog" if catalog.is_none() => catalog = Some(PathBuf::from(value)),
                 "--docs-mcp-catalog" if docs_mcp_catalog.is_none() => {
                     docs_mcp_catalog = Some(PathBuf::from(value));
                 }
@@ -77,6 +81,7 @@ impl Flags {
         Ok(Flags {
             mcp_json: mcp_json.ok_or("--mcp-json is missing")?,
             instructions: instructions.ok_or("--instructions is missing")?,
+            catalog: catalog.ok_or("--catalog is missing")?,
             docs_mcp_catalog: docs_mcp_catalog.ok_or("--docs-mcp-catalog is missing")?,
             programs,
         })
@@ -98,7 +103,7 @@ pub struct Setup {
     pub args: Vec<String>,
     /// This program, the command a case runs in place of `js` to see what protomcp gives it.
     pub this: PathBuf,
-    /// The catalog beside the server, parsed.
+    /// The server's catalog (`--catalog`), as the test put it beside the server, parsed.
     pub catalog: Value,
     /// The catalog's bytes, as text.
     pub catalog_text: String,
@@ -144,8 +149,9 @@ impl Setup {
         let bin = root.join("bin");
         make_dir(&bin, 0o755)?;
         // The server and its catalog side by side under the example's name: protomcp started
-        // with no --catalog reads `<its own path>.catalog.json`.
-        let catalog_from = PathBuf::from(format!("{}.catalog.json", server.display()));
+        // with no --catalog reads `<its own path>.catalog.json`. The catalog is a flag of its own,
+        // not the file beside the server's given path, which a build action does not have.
+        let catalog_from = flags.catalog.clone();
         let catalog_text = read_text(&catalog_from)?;
         let catalog = parse(&catalog_from, &catalog_text)?;
         copy(&server, &bin.join(&command), 0o755)?;

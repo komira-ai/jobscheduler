@@ -143,8 +143,8 @@ js_mcp(
 )
 
 # The catalog of `:js_mcp` as a program of its own: the tool `js-mcp.catalog.json` of docs/mcp.md's blocks, which the block gives the
-# server with `--catalog`. A block runs `js-mcp` through a link in its `bin/`, and the server looks for its catalog beside the file the
-# link resolves to, which on the farm is not where the action has the catalog; naming it by its own path makes it a declared input.
+# server with `--catalog`. An action that runs `js-mcp` on the farm does not have the catalog beside the server's path, so each one that
+# reads it names it by its own path, a declared input: the block, and `:mcp_examples` (`--catalog`).
 program(
     name = "js_mcp_catalog",
     exe = ":js_mcp[catalog]",
@@ -152,8 +152,9 @@ program(
 
 # The end-to-end test of the MCP server (crates/js-docs/tests/bin/mcp.rs): it starts the server the way the `.mcp.json` example names
 # it (`js-mcp serve --call js`, its address and token file a stand-in job service's of the test's own on the loopback), with `js-mcp`
-# this server and `js` the client of this commit, and runs its cases and the protocol sessions; the instructions page is what the
-# catalog must carry, and `:docs_mcp`'s catalog what it must equal but for each tool's command line. A build action on the farm's
+# this server and `js` the client of this commit, and runs its cases and the protocol sessions; `--catalog` is the server's catalog,
+# which the test puts beside it, the instructions page is what the catalog must carry, and `:docs_mcp`'s catalog what it must equal
+# but for each tool's command line. A build action on the farm's
 # linux x86_64 workers, which `:docs` waits for.
 doc_examples(
     name = "mcp_examples",
@@ -168,6 +169,8 @@ doc_examples(
         "docs/examples/mcp.json",
         "--instructions",
         "docs/mcp-instructions.md",
+        "--catalog",
+        "$(location :js_mcp[catalog])",
         "--docs-mcp-catalog",
         "$(location :docs_mcp[catalog])",
         "--program",

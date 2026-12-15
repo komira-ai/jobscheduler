@@ -4,22 +4,23 @@
 //! program's own.
 //!
 //! ```text
-//! js-docs-mcp check --mcp-json FILE --instructions FILE --docs-mcp-catalog FILE --program NAME=PATH...
+//! js-docs-mcp check --mcp-json FILE --instructions FILE --catalog FILE --docs-mcp-catalog FILE
+//!     --program NAME=PATH...
 //! js-docs-mcp environment
 //! ```
 //!
 //! `check` reads the `.mcp.json` example of the docs (`docs/examples/mcp.json`): its one server's
 //! `command` and `args` are how every case starts the server, with the address and the token file
 //! the arguments give `js` replaced by the stand-in's, and each `--program NAME=PATH` gives the file
-//! a name of it stands for (`js-mcp`, the server, a copy of protomcp with its catalog beside it at
-//! `PATH.catalog.json`; `js`, the command line `--call` names). It copies the server and its catalog
-//! into a directory of its own under the names the example gives them, puts `js` beside them,
-//! starts the stand-in job service on the loopback and writes the client token file, and then runs
-//! each case and each protocol session, every one against a server process of its own whose
-//! environment is a `HOME` of its own and a `PATH` of that directory alone. `--docs-mcp-catalog` is
-//! the catalog buildrules' `:docs_mcp` wrote, which the server's must equal but for each tool's
-//! `argv`. It prints `ok <name>` or `FAILED <name>: <why>` for each and exits 0 when every one
-//! passed, 1 when one failed, and 2 on a usage error.
+//! a name of it stands for (`js-mcp`, the server, a copy of protomcp; `js`, the command line `--call`
+//! names). `--catalog` is the server's catalog. It copies the server, and its catalog beside it as
+//! `<name>.catalog.json`, into a directory of its own under the names the example gives them, puts
+//! `js` beside them, starts the stand-in job service on the loopback and writes the client token
+//! file, and then runs each case and each protocol session, every one against a server process of
+//! its own whose environment is a `HOME` of its own and a `PATH` of that directory alone.
+//! `--docs-mcp-catalog` is the catalog buildrules' `:docs_mcp` wrote, which the server's must equal
+//! but for each tool's `argv`. It prints `ok <name>` or `FAILED <name>: <why>` for each and exits 0
+//! when every one passed, 1 when one failed, and 2 on a usage error.
 //!
 //! `environment` is the command a case starts the server with in place of `js`: it reads its
 //! standard input whole and prints one JSON object, its arguments (`argv`), its environment
@@ -49,7 +50,8 @@ use serde_json::{Map, Value, json};
 
 /// The usage line a refused command line prints.
 const USAGE: &str = "usage: js-docs-mcp check --mcp-json FILE --instructions FILE \
-                     --docs-mcp-catalog FILE --program NAME=PATH... | js-docs-mcp environment";
+                     --catalog FILE --docs-mcp-catalog FILE --program NAME=PATH... | \
+                     js-docs-mcp environment";
 
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
