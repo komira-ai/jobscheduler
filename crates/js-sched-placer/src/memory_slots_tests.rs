@@ -179,9 +179,9 @@ fn queued(tables: &Tables, names: &[(&str, &str)]) -> Vec<JobRecord> {
 /// 60 GiB and the 1 GiB the host reads, 61 GiB, and its 15 GiB at their peak, 76 GiB, within 80.
 /// The short job behind them (8 GiB for 5 slots) is refused as `memory-curve` at slot 0: the five
 /// compiles' 75 GiB and the 1 GiB beside them are counted (76 GiB), its 8 GiB new, the 80 GiB
-/// limit.
-/// The long job behind it is refused the same way, so two jobs are refused. The host's charge is
-/// 76 GiB at every one of the compiles' 30 slots, and the reading's 1 GiB after. Catches a placed
+/// limit. It waits for room and holds the host, so the long job behind it is not tried there and
+/// it is the walk's one `memory-curve` refusal. The host's charge is 76 GiB at every one of the
+/// compiles' 30 slots, and the reading's 1 GiB after. Catches a placed
 /// compile charged by the row it was tested by (1 GiB at its first slots), which books again the
 /// room its growth will take, and a short job charged beyond the end of its runs.
 #[test]
@@ -200,11 +200,11 @@ fn compiles_with_late_peaks_are_charged_their_peak_from_the_first_slot_so_no_job
     let walked = walk(&mut engine, &open, &queued(&tables, &names));
     assert_eq!(walked.placed, ["c0", "c1", "c2", "c3", "c4"]);
     let at_peak = 5 * PEAK + USED;
-    // The latest refusal is the long job's, as the short job's before it: the compiles' peak is
-    // counted at slot 0, where the short job's 8 GiB does not fit.
-    let refused = ("long-0".to_owned(), at_peak, EIGHT, room);
+    // The short job is refused at slot 0, where the compiles' peak is counted and its 8 GiB does
+    // not fit; it then holds the host, so the long job behind it is not tried there.
+    let refused = ("short-0".to_owned(), at_peak, EIGHT, room);
     assert_eq!(walked.refused, Some(refused));
-    assert_eq!(walked.refusals, 2);
+    assert_eq!(walked.refusals, 1);
     // Charged their peak from the first slot, the five compiles hold `at_peak` at every slot of
     // their 30, and the short job's 8 GiB does not fit beside them.
     assert!(at_peak + EIGHT > room);

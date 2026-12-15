@@ -265,18 +265,18 @@ fn burst(reported: bool) -> Burst {
 }
 
 /// Asserts the burst is tested by its class's mean row against jobs charged their remaining rows:
-/// the first walk places nine jobs and refuses the tenth and eleventh at slot 5 (its 10th second:
+/// the first walk places nine jobs and refuses the tenth, `new-9`, at slot 5 (its 10th second:
 /// counted 215,135 MiB, which is 145,781 MiB and nine times 7,706 MiB, and new 4,160 MiB, so
-/// 219,295 MiB is above the 219,119 MiB `a` books); the second walk, with the nine started 9 s
-/// before and reporting 512 MiB each, places none: the reading is netted of the 512 MiB each holds
-/// (its mean row now) and the nine are charged their remaining rows from their age, 7,706 MiB over
-/// the next 21 slots, so the job tried is refused at the same slot, with the same figures. The
-/// large jobs of the class on `b`, reporting 16 GiB, change none of it: no class-mate raises
-/// another job. Before, a class floor raised each job to the 16 GiB its class-mates held and the
-/// first walk placed four; charged by the mean row alone, ten. Catches a class floor or a margin
-/// kept in the charge, a placement added by its mean row where the growth it has still to make is
-/// not charged, a job charged what a class-mate on another host reports, and a reading netted of
-/// charges its jobs do not hold.
+/// 219,295 MiB is above the 219,119 MiB `a` books; it then holds `a`, so `new-10` behind it is not
+/// tried there); the second walk, with the nine started 9 s before and reporting 512 MiB each,
+/// places none: the reading is netted of the 512 MiB each holds (its mean row now) and the nine are
+/// charged their remaining rows from their age, 7,706 MiB over the next 21 slots, so the job tried
+/// is refused at the same slot, with the same figures. The large jobs of the class on `b`,
+/// reporting 16 GiB, change none of it: no class-mate raises another job. Before, a class floor
+/// raised each job to the 16 GiB its class-mates held and the first walk placed four; charged by
+/// the mean row alone, ten. Catches a class floor or a margin kept in the charge, a placement added
+/// by its mean row where the growth it has still to make is not charged, a job charged what a
+/// class-mate on another host reports, and a reading netted of charges its jobs do not hold.
 #[test]
 fn a_burst_beside_jobs_that_outgrew_their_class_is_charged_the_class_s_remaining_row() {
     let ((first, first_refused), (second, second_refused)) = burst(true);
@@ -284,11 +284,11 @@ fn a_burst_beside_jobs_that_outgrew_their_class_is_charged_the_class_s_remaining
     assert_eq!(first, placed);
     let counted = USED + 9 * EARLY_MIB * MIB;
     assert_eq!(counted, 215_135 * MIB);
-    let figures = (job_id("new", 10), counted, GROWN_MIB * MIB, ROOM);
+    let figures = (job_id("new", 9), counted, GROWN_MIB * MIB, ROOM);
     assert_eq!(first_refused, Some(figures));
     assert!(counted + GROWN_MIB * MIB > ROOM);
     assert!(second.is_empty(), "{second:?}");
-    let figures = (job_id("new", 10), counted, GROWN_MIB * MIB, ROOM);
+    let figures = (job_id("new", 9), counted, GROWN_MIB * MIB, ROOM);
     assert_eq!(second_refused, Some(figures));
 }
 
