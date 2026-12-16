@@ -419,17 +419,18 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
 }
 
 /// Asserts that a host with no memory charge has no host memory in its prediction: a host the
-/// room holds to a memory capacity but that has no reading, one whose last reading is 16 s old
-/// (past the 15 s a reading is fresh for), and a host the room holds to no capacity though its
-/// reading is fresh, each place the job with its memory basis and no host memory, while the same
-/// host with a reading exactly 15 s old (1 GiB, which the job placed beside it fits) has one.
-/// Catches a host memory made up from a host with no reading,
-/// a stale reading charged, and a charge kept for a host with no memory capacity.
+/// room holds to a memory capacity but that has no reading, and a host the room holds to no
+/// capacity though its reading is fresh, each place the job with its memory basis and no host
+/// memory, while the same host with a reading exactly 15 s old, or 16 s old (past the 15 s a
+/// reading is fresh for: the walk judges the host's memory, so its last reading stands), of
+/// 1 GiB, which the job placed beside it fits, has one. Catches a host memory made up from a host
+/// with no reading, a judged host's late reading left out, and a charge kept for a host with no
+/// memory capacity.
 #[test]
-fn a_host_with_no_fresh_reading_or_no_memory_capacity_predicts_no_host_memory() {
+fn a_host_with_no_reading_or_no_memory_capacity_predicts_no_host_memory() {
     let cases = [
         (true, None, false),
-        (true, Some((16_000, GIB)), false),
+        (true, Some((16_000, GIB)), true),
         (false, Some((1_000, GIB)), false),
         (true, Some((15_000, GIB)), true),
     ];

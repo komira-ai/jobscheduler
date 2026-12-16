@@ -131,8 +131,8 @@ pub(super) struct MemoryTerms {
     pub(super) leases: u64,
     /// `R`: what the reading showed beyond `L` and what the jobs it saw hold.
     pub(super) residual: u64,
-    /// The host's fresh reading: the memory it showed held, its non-file memory and its swap in use
-    /// together.
+    /// The host's reading the charge is made from: the memory it showed held, its non-file memory
+    /// and its swap in use together.
     pub(super) reading: u64,
     /// How many jobs the host's charge holds, and how many of them have a fresh report.
     pub(super) counts: (u64, u64),
@@ -148,7 +148,7 @@ pub(super) struct MemoryTerms {
 
 impl MemoryTerms {
     /// The terms at `slot` of a host whose jobs' parts are `parts`, with `leases` and `residual`
-    /// the charge's other terms and `reading` its fresh reading.
+    /// the charge's other terms and `reading` the reading the charge is made from.
     pub(super) fn at(
         slot: usize,
         parts: &[Part],

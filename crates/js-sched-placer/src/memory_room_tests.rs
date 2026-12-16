@@ -760,14 +760,17 @@ fn only_the_named_host_is_judged_by_its_charge() {
 
 /// Asserts what leaves a host on its flat booking: a host not named (another host named, or a
 /// name that no host answers to), a named host that books no CPU by curve
-/// (the curve hosts name `b` alone), a named host under `shadow` and under `off`, and a named host
-/// whose last reading is older than 15 s (15 001 ms) each place nothing, as the flat bookings
-/// (12.25 GiB and 12.25 GiB on 20 GiB) leave no room; a reading exactly 15 s old is fresh. The
-/// host has a charge wherever it has a fresh reading and a capacity, under `shadow` as under `on`
-/// and under no mode `off`. Catches the judgement of a host the settings leave out, of a mode that
-/// only watches, and of a stale reading.
+/// (the curve hosts name `b` alone), and a named host under `shadow` and under `off` each place
+/// nothing, as the flat bookings (12.25 GiB and 12.25 GiB on 20 GiB) leave no room. A named host
+/// under `on` is judged by its last reading whether it is 15 s old (15 000 ms) or older (15 001
+/// ms): the reading stands until a newer one comes, and the job is placed on it by its charge.
+/// The host has a charge wherever it has a fresh reading and a capacity, under `shadow` as under
+/// `on`, and under no mode `off`; under `shadow`, which judges no host, a reading 15 001 ms old
+/// gives it none. Catches the judgement of a host the settings leave out, of a mode that only
+/// watches, a judged host put back on the flat booking by a late reading, and a late reading taken
+/// into the shadow's charge of a host the walk does not judge.
 #[test]
-fn a_host_not_named_or_not_fresh_or_not_booking_by_curve_is_booked_flat() {
+fn a_host_not_named_or_not_booking_by_curve_is_booked_flat_and_a_late_reading_stands() {
     let fresh = (NOW_MS - 1_000, Some(ROOM));
     let flat_hosts = CurveSettings {
         hosts: CurveHosts::new(BTreeSet::from([host("b")])),
@@ -783,12 +786,17 @@ fn a_host_not_named_or_not_fresh_or_not_booking_by_curve_is_booked_flat() {
     }
     let off = canary((Curves::Off, naming(&["a"])), fresh);
     assert_eq!(off, (Vec::new(), (false, false)));
+    let shadow = || (Curves::Shadow, naming(&["a"]));
+    let edge = canary(shadow(), (NOW_MS - 15_000, Some(ROOM)));
+    assert_eq!(edge, none);
+    let late = canary(shadow(), (NOW_MS - 15_001, Some(ROOM)));
+    assert_eq!(late, (Vec::new(), (false, true)));
 
     let on = || (Curves::On, naming(&["a"]));
-    let edge = canary(on(), (NOW_MS - 15_000, Some(ROOM)));
-    assert_eq!(edge, (vec!["c-1@a".to_owned()], (true, true)));
-    let stale = canary(on(), (NOW_MS - 15_001, Some(ROOM)));
-    assert_eq!(stale, (Vec::new(), (false, true)));
+    for heard_ms in [NOW_MS - 15_000, NOW_MS - 15_001] {
+        let judged = canary(on(), (heard_ms, Some(ROOM)));
+        assert_eq!(judged, (vec!["c-1@a".to_owned()], (true, true)), "{heard_ms}");
+    }
 }
 
 /// Asserts a host the room does not hold to a memory capacity: with no capacity offered for `a`,

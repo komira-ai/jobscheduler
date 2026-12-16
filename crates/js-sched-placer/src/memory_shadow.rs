@@ -7,14 +7,17 @@
 //! named hosts under `on`.
 //!
 //! At each walk, each open host the room holds to a memory capacity and whose last reading is at
-//! most [`FRESH_MS`] old has the mean charge `H(k)` at each slot ahead, judged or not. A queued job
+//! most [`FRESH_MS`] old has the mean charge `H(k)` at each slot ahead, judged or not; a host
+//! whose memory the walk judges has it from its last reading however old
+//! ([`super::memory_room`]). A queued job
 //! would fit such a host by it when `H(k)` plus its own mean row from age 0 is within the host's
 //! memory capacity at every slot and the room has space for it on every other axis; a placement
 //! on the host adds its remaining row from age 0 to `H` ([`super::memory_mean`]). Each placement
 //! is then one of three: `sooner`, when at an earlier walk the job was placed nowhere while its
 //! row fitted a host the flat memory booking refused; `later`, when its row does not fit the
-//! host's charge; else `same`. A `sooner` or `later` placement logs one line. A host with no
-//! fresh reading has no `H`: it books flat by that rule and is never `later`.
+//! host's charge; else `same`. A `sooner` or `later` placement logs one line. A host with no `H`
+//! (no reading, or a reading past [`FRESH_MS`] on a host the walk does not judge) books flat by
+//! that rule and is never `later`.
 //!
 //! The counts are kept since the server started, for `/metrics`
 //! ([`crate::curves::MemoryShadowView`]), with each host's last reading and the fullest slot of
@@ -297,15 +300,16 @@ impl Engine {
     }
 
     /// Ends the memory shadow's walk at `now`: keeps, for `/metrics`, the fullest slot of each
-    /// host's charge. A host the room no longer holds to a memory capacity leaves the view and its
-    /// readings.
+    /// host's charge. A host the room no longer holds to a memory capacity leaves the view; its
+    /// last reading is kept until the engine forgets the host
+    /// ([`Engine::forget_memory_reading`]), so a walk that did not hold the host does not put it
+    /// back on the flat test until its next reading.
     pub(super) fn end_memory_walk(&mut self, now: FarmTime) {
         let hosts = &self.memory.hosts;
         self.memory
             .view
             .hosts
             .retain(|host, _| hosts.contains(host));
-        self.memory.readings.retain(|host, _| hosts.contains(host));
         for host in &self.memory.hosts {
             let peak = self.remaining.charges.get(host).map(|charge| charge.peak());
             let seen = self.memory.view.hosts.entry(host.clone()).or_default();
@@ -330,6 +334,12 @@ impl Engine {
         self.held_heard(host, held, now);
         let seen = self.memory.view.hosts.entry(host.clone()).or_default();
         seen.measured_bytes = Some(used);
+    }
+
+    /// Forgets the last reading of `host`, which the engine forgets: a host that comes back under
+    /// its name is unread until its first reading.
+    pub(super) fn forget_memory_reading(&mut self, host: &HostId) {
+        self.memory.readings.remove(host);
     }
 
     /// What `/metrics` reads of the memory shadow; `None` under [`Curves::Off`].
