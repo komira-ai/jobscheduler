@@ -816,7 +816,7 @@ impl JobSizes {
     /// How many classes with a profile have kept a memory run (charged by their rows on the
     /// hosts whose memory the walk judges under [`Curves::On`]) and how many have not (charged
     /// flat), and how many pass each of the six memory checks ([`MemoryClassChecks`]); all 0 when
-    /// profiles are not kept. A kind's profile is counted as the class it is keyed as.
+    /// profiles are not kept. A kind's or target class's profile counts as its own class.
     pub(crate) fn memory_curve_counts(&self) -> (u64, u64, MemoryClassChecks) {
         let classes = self
             .profiles
@@ -902,8 +902,8 @@ impl JobSizes {
 
     /// How many classes with a profile have kept a CPU run (book their curve under
     /// [`Curves::On`]) and how many have not (book flat), and how many pass each of the four
-    /// checks ([`ClassChecks`]); all 0 when profiles are not kept. A kind's profile is counted
-    /// as the class it is keyed as.
+    /// checks ([`ClassChecks`]); all 0 when profiles are not kept. A kind's or a target class's
+    /// profile is counted as the class it is keyed as.
     pub(crate) fn curve_counts(&self) -> (u64, u64, ClassChecks) {
         let classes = self
             .profiles
@@ -936,8 +936,8 @@ impl JobSizes {
 
     /// Checks the run of `job`, `run` as the estimator takes it, against its class's profiles
     /// (its target class's, its kind's while kinds are taught) and learns it, when profiles are
-    /// kept; logs the check when `log` is set. A job with no result has no run. Its CPU is learned as it would
-    /// have run with room for it, by the squeeze of the host it ran on ([`demand`]).
+    /// kept; logs the check when `log` is set. A job with no result has no run. Its CPU is learned
+    /// as it would have run with room for it, by the squeeze of the host it ran on ([`demand`]).
     pub(super) fn profile_run(&mut self, job: &JobRecord, run: &Run, log: bool) {
         let kinds = self.teaches_kinds();
         let Some(profiles) = self.profiles.as_mut() else {

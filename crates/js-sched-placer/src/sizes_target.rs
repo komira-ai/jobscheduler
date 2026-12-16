@@ -15,12 +15,14 @@ use super::{JobSizes, key_under, label_hash};
 impl JobSizes {
     /// The estimator's key of `job`'s target class: the class its `size-class` label names, under
     /// its client and platform, when it also sends a history key; `None` when it sends no history
-    /// key (the label is then its class), names no label, or names its own class.
+    /// key (the label is then its class), names no label, or names its own class or its fallback
+    /// class (a class is taught each run once).
     pub(crate) fn target_key_of(job: &JobRecord) -> Option<Key> {
         job.spec.history_key.as_ref()?;
         let class = job.spec.labels.get(SIZE_CLASS_LABEL)?;
-        let key = key_under(job, label_hash(class));
-        (key != Self::key_of(job)).then_some(key)
+        let key = Some(key_under(job, label_hash(class)));
+        let taken = [Some(Self::key_of(job)), Self::fallback_key_of(job)];
+        key.filter(|key| !taken.contains(&Some(key.clone())))
     }
 }
 

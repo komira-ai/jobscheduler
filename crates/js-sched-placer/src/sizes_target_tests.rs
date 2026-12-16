@@ -45,9 +45,10 @@ fn target_of(spec: JobSpec) -> Option<js_sizing::Key> {
 
 /// Asserts that a job sending a history key and a `size-class` label has the label's class as its
 /// target class, the class a job naming only that label is of; and that it has none when it sends
-/// no history key (the label is its class), when it names no label, or when its history key is
-/// the label's text (one class). Catches the target read from the history key, the kind, or a
-/// label that is already the job's class, which would teach one run to one class twice.
+/// no history key (the label is its class), when it names no label, when its history key is the
+/// label's text (one class), or when its label names its kind's class. Catches the target read
+/// from the history key or the kind, or a label that is already the job's class or its kind,
+/// which would teach one run to one class twice.
 #[test]
 fn a_job_s_target_class_is_its_size_class_label_beside_its_history_key() {
     let by_label = key_of(of_class(TARGET, needs(0, 0)));
@@ -60,6 +61,8 @@ fn a_job_s_target_class_is_its_size_class_label_beside_its_history_key() {
     let mut same = of_class(TARGET, needs(0, 0));
     same.history_key = Some(HistoryKey::parse(TARGET).unwrap());
     assert_eq!(target_of(same), None);
+    let kind_named = spec_of_action(&action("test_run_sql_q6"), (KIND, KIND));
+    assert_eq!(target_of(kind_named), None);
 }
 
 /// Asserts that every run of an action teaches its target class its peak, and that a job of a
