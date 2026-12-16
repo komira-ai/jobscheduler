@@ -496,6 +496,10 @@ mod cap_tests;
 mod live_tests;
 
 #[cfg(test)]
+#[path = "memory_new_key_tests.rs"]
+mod new_key_tests;
+
+#[cfg(test)]
 #[path = "memory_outgrown_tests.rs"]
 mod outgrown_tests;
 

@@ -18,8 +18,11 @@
 //!   running; what it reports
 //!   at every slot when no kept run reached its age, its flat figure when it has no fresh report;
 //!   its flat figure at every slot when its class has kept no memory run; what it named at every
-//!   slot when it named its memory. No class floor raises it. The flat figure is the mean of its
-//!   class's last 32 peaks, else of its fallback class's, else of its client's, else the server's
+//!   slot when it named its memory. No class floor raises it. A job whose class has kept no memory
+//!   run is charged its target class's runs in their place, when that class has kept one (the
+//!   class its `size-class` label names beside its history key: its target and kind, whose runs
+//!   are its sibling actions'). The flat figure is the mean of its class's last 32 peaks, else of
+//!   its target class's, else of its fallback class's, else of its client's, else the server's
 //!   cold memory ([`crate::sizes::JobSizes::mean_memory_of`]); its flat booking while no host's
 //!   bounds are known.
 //! - `L`, the host's leases that are not jobs, at the flat memory the scheduler charges them, as
@@ -162,6 +165,7 @@ impl Engine {
     /// row is its class's (else its report or its flat figure at every slot): the class's row
     /// when a kept run reached its age; its report, else its flat figure, at every slot when it
     /// has outlived every kept run; its flat figure at every slot when its class has kept none.
+    /// A class that has kept no memory run reads its target class's runs in their place.
     pub(super) fn row_of(
         &mut self,
         (keys, read, booked): (&MeanKeys, Read, u64),
@@ -170,7 +174,10 @@ impl Engine {
     ) -> (Vec<u64>, bool) {
         let flat = self.sizes.mean_memory_of(keys, day_of(now));
         let flat = flat.unwrap_or(booked);
-        let curve = self.memory_charge(&keys.own, booked, now);
+        let curve = match (self.memory_charge(&keys.own, booked, now), &keys.target) {
+            (None, Some(target)) => self.memory_charge(target, booked, now),
+            (own, _) => own,
+        };
         let row = curve.map(|curve| match read {
             Read::Instant => curve.mean_charge(age_ms, now_held),
             Read::Remaining => curve.remaining_charge(age_ms, now_held),

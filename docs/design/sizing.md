@@ -298,6 +298,11 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
   run (none, idle over 60 days, or one whose runs reach the host) is no fallback: the client's whole history on the job's platform
   stands in its place, and the cold size only when the client has no fresh run either. Its CPU is its own class's learned CPU when
   it has a CPU sample, else the fallback class's, else the client's.
+- **The target class.** A job that sends a history key and a `size-class` label has a third class, its target class: the class
+  the label names, under the same client and platform, when that is not its own class. Every run is taught to it too. A build
+  farm sends the action's target, kind and output path as the history key and the target and kind as the label, so the target
+  class holds a new action's sibling actions' runs. The mean memory charge reads it before the fallback class
+  (`memory-host-charge.md`, section 3.4 and step G); the booking above does not.
 - The CPU curves follow the same rule. While profiles are kept, each run also teaches its fallback class's profiles. A job whose
   own class has no curve (no CPU run kept) has its fallback class's curve when that has one: recorded under `--placement-kind-curves shadow`,
   booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve").

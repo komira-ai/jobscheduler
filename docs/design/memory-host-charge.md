@@ -3,7 +3,7 @@
 Status: Built in steps. Step A (the records of predicted against held) and step C (the mean charge on a host
 whose agent reports swap and zswap) are on main (komira-ai/jobscheduler#1474 for C). Step D (the Macs, and the
 deletion of the charge with margins) is built by the change after it. Step B's shadow of the mean charge beside
-today's charge is removed, as there is no other charge to compare. Section 6 says what each step did. The page sets
+today's charge is removed, as there is no other charge to compare. Steps E, F and G are built. Section 6 says what each step did. The page sets
 how a host judged by memory curves is charged:
 - what its jobs' classes recently used, as a recency-weighted mean;
 - with no safety margin of any kind.
@@ -85,10 +85,11 @@ The terms:
     (`packaging/js-agent/deb/jobscheduler-slice.conf:32`).
   - The farm's percent is 100.
 
-Jobs charged without a curve:
+Jobs charged without a curve of their own class:
 - **A job that names its memory** is charged what it named, at every slot.
-- **A job whose class has no kept run** is charged its class's flat figure (section 3.4) at every
-  slot.
+- **A job whose class has no kept run** is charged its target class's rows, as if they were its
+  class's, when its target class has a kept run (section 3.4, step G). Else it is charged its
+  class's flat figure (section 3.4) at every slot.
 - **A job that has outlived every kept run of its class** is charged `h_j` at every slot. With no
   report, it is charged its flat figure.
 
@@ -203,11 +204,18 @@ large runs hold, because under a mean each large run counts only at its weight.
   changes the tail unit to the mean.
 
 ### 3.3 Which runs are learned
-- **Runs that were not clean are learned as today.** A run that was killed, failed, slowed or held
-  at a ceiling is learned only when its mean is above the class's level (`out.learned = clean |
-  raises`, `profile.rs:299`).
-- **Why.** Such a run was cut short. Counted as 0 after its end, it would lower the mean for the
-  very runs that were the largest.
+- **Every success with a whole memory series is learned** into its class's memory runs, whatever
+  slowed it: a run whose host's CPU was contended, whose CPU was held, or whose memory went to swap
+  is kept as it held (READ: `check_class` in `crates/js-sched-placer/src/sizes_profile.rs` passes
+  the memory profile `clean` for every success). The rule `out.learned = clean | raises`
+  (`profile.rs:299`), which keeps a slowed run only when its mean is above the class's level,
+  is the CPU profile's: a run slowed by contention used less CPU a second than it needed.
+- **A run that failed or was ended is not learned:** an exit other than 0, a wall limit, a failed
+  input, a cancel (a build that timed out cancels its actions), a kill at its own memory limit and a
+  stop for its host's memory (READ: `run_of` in `crates/js-sched-placer/src/sizes.rs`). Such a run
+  was cut short. Counted as 0 after its end, it would lower the mean for the very runs that were
+  the largest. A kill and a stop for host memory still give the flat ring a sample of what they
+  held.
 - **Measured.** Step A counts the runs not learned, per class.
 
 ### 3.4 The flat figure: the mean of the last 32 peaks
@@ -219,9 +227,20 @@ large runs hold, because under a mean each large run counts only at its weight.
 - **The figure.** It is the plain mean of the class's ring of its last 32 peaks (`RING`,
   `crates/js-sizing/src/summary.rs:66`). This is the owner's "keep the `n` most recent", with
   `n` = 32.
-- **A class with no peaks of its own** takes the mean of its fallback class's ring, else its client
-  class's ring. That is today's path (`size_of`, `crates/js-sched-placer/src/sizes.rs:507-538`),
-  with the mean in place of `median_memory`.
+- **A job's target class.** A job whose client sends a history key (`JobSpec.history_key`) and a
+  `size-class` label has a target class: the class the label names, under the same client and
+  platform, when that is not its own class (`target_key_of`,
+  `crates/js-sched-placer/src/sizes_target.rs`). A build farm sends each action's history key as
+  its target, its kind and its output path, and its label as its target and kind, so the target
+  class holds the runs of the action's sibling actions: every action of its target and kind. Every
+  run is taught to it as to the job's own class, its peak to the ring and its series to the kept
+  runs.
+- **A class with no kept run of its own** is charged its target class's rows when the target class
+  has a kept run (step G), and its flat figure only when neither has.
+- **A class with no peaks of its own** takes the mean of its target class's ring, else its fallback
+  class's (its kind's), else its client class's ring, each only below the most memory a host has.
+  That is today's path (`size_of`, `crates/js-sched-placer/src/sizes.rs:507-538`), with the mean
+  in place of `median_memory` and the target class ahead of the fallback.
 - **A key never seen,** with no fallback or client class, is charged the server's
   `cold_memory_bytes`.
   - This is the only figure in the charge that is not measured use. It is a guess for a class with
@@ -596,6 +615,50 @@ Built (komira-ai/jobscheduler#1490).
   with the residual and its 8,934 MiB mean row) where step E refused it at slot 0 (241,725 MiB),
   and six still take one (`crates/js-sched-placer/src/memory_rest_of_life_tests.rs`).
 
+### Step G. Charge a job of a new action by its target's runs
+Built (the change after komira-ai/jobscheduler#1490).
+- **Why.** The build farm's client names each action's history by its target, its kind and its
+  output path (komira-ai/jobscheduler#1487 had shown one key of a target and kind mixing a target's
+  library compiles with its test compiles). So the first runs of every action are of a key that has
+  kept no run, and such a job was charged its flat figure at every slot: its kind's mean, which
+  mixes every target's compiles of the kind, most of them small (section 3.4).
+  - MEASURED (the job service's log, 2026-12-16, ten minutes from 15:15Z, read by the operator): the
+    jobs charged `by=flat` were charged 3,112 to 6,119 MiB and held 9,321 to 15,974 MiB. Two keys of
+    one target at one moment were charged the same figure, the kind's. A job charged by its class's
+    curve was charged 11,699 MiB and held 10,505 MiB.
+  - MEASURED (read on the nodes, 15:19Z to 15:24Z): four Linux nodes had filled or nearly filled
+    their 64 GiB swap, one at memory pressure `full` 95%, and placements on them stopped.
+- **What changed.** A job whose client sends a history key and a `size-class` label has a target
+  class (section 3.4). Every run is taught to it: its peak to its ring, its memory series to its kept
+  runs. A job whose own class has kept no memory run is charged its target class's rows as if they
+  were its class's: tested by its mean row when queued, charged its remaining row on a host, its own
+  report carried ahead by their share. Its flat figure takes its target class's mean before its
+  kind's. No margin, cap, floor or setting is added, and no new figure: the target's runs are what
+  the job's sibling actions held at each age.
+- **Why the target, not the kind.** The target and kind is the history key the client sent before
+  it added the output path. It is the nearest history of a new action that has runs: the target's
+  own compiles. The kind is every target's.
+- **What it does to the farm's case** (`crates/js-sched-placer/src/memory_new_key_tests.rs`, a model
+  with the farm's figures, not a measurement): a host that books 219,119 MiB, shows 16,445 MiB
+  beyond its jobs, and is offered twenty coverage test compiles of one target, each a key that has
+  never run, whose sibling actions held 15,360 MiB to their end. Charged the kind's mean of
+  3,264 MiB, all twenty were placed, and they grow to 323,645 MiB with the residual, past the host
+  and its swap. Charged their target's rows, thirteen are placed, which hold 216,125 MiB at their
+  fullest. A running compile of a new key 310 s old holding 15,888 MiB is charged 15,888 MiB, not
+  3,264 MiB.
+- **The cost.** A target class is one class of the target's actions of a kind. A new library
+  compile of a target whose test compiles are large is charged what the target's compiles held at
+  its age, more than it will hold, until its own first run ends. That charges memory a job does
+  not use, but it is measured use of the nearest history, not a margin.
+- **Not changed.** A key whose own class has kept a run is charged by its own runs, whatever its
+  target held. The flat booking (`size_of`), which a host that is not judged books, still reads the
+  fallback class after the job's own; the prediction's memory (`memory_curve_of`) and step A's
+  records read the job's own class.
+- **Why the keys stayed flat for a day** (READ, see section 3.3): a run is learned only when it
+  succeeds. A compile slowed by swap is learned as it held, but a compile cancelled when its build
+  timed out teaches nothing. While the hosts were full, a large test compile could finish rarely,
+  and its key kept no run. Its target class learns from every action of the target that finishes.
+
 ## 7. Decisions
 
 | # | Question | Decision |
@@ -603,8 +666,8 @@ Built (komira-ai/jobscheduler#1490).
 | 1 | What a job is charged | A job on a host: its class's recency-weighted remaining row, at each age ahead what the runs that reached its age and still ran at that age held there; an ended run is not counted (steps E and F). A queued job is tested by its mean row. Its own report is carried ahead only by the share of runs still running. No margin of any kind |
 | 2 | Weighted mean or last `n` | The weighted mean, over the store that exists: 64 runs, 6 h half-life. For the flat figure, the mean of the last 32 peaks |
 | 3 | The unit | Accept the mean of span maxima. Step A measures the difference |
-| 4 | Runs that were not clean | Keep today's rule: learned only when they raise the level |
-| 5 | A class with no history | The fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured |
+| 4 | Runs that were not clean | Memory learns every success, slowed or not; a run that failed or was ended is not learned. The CPU profile keeps a slowed run only when it raises the level |
+| 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the target class's mean, else the fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured |
 | 6 | `M` | The jobs' slice cap as the agent reports it, at 100%. A limit, not a margin |
 | 7 | A wrong prediction | zswap, then swap. The kernel ends a job only when RAM and swap are full. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
 | 8 | Which hosts switch | Those whose agent reports swap and zswap on (Linux) or the compressor on (Mac), one node at a time, after steps A and B. A judged host that reports no swap is refused as `memory-no-swap`, not charged with margins |

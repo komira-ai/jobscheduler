@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use js_jobs::{Booked, JobEnd, JobId, JobRecord, JobSpec, NewJob};
-use js_types::{CpuSeries, Labels, MemorySeries, SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
+use js_types::{
+    CpuSeries, HistoryKey, Labels, MemorySeries, SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL,
+};
 
 use super::JobSizes;
 use super::tests::{GIB, MIB, booked, exited, needs, of_class, output, ran_for};
@@ -62,7 +64,20 @@ pub(crate) fn queued_falling_back(
     id: &str,
     (class, fallback): (&str, &str),
 ) -> JobRecord {
-    let spec = spec_falling_back(class, fallback);
+    queued_spec(tables, id, spec_falling_back(class, fallback))
+}
+
+/// The spec of a build action's job as a build farm sends it: `key` its history key (the
+/// action's target, kind and output path), `class` its `size-class` label (the target and kind)
+/// and `kind` its `size-fallback` label; it books nothing.
+pub(crate) fn spec_of_action(key: &str, (class, kind): (&str, &str)) -> JobSpec {
+    let mut spec = spec_falling_back(class, kind);
+    spec.history_key = Some(HistoryKey::parse(key).unwrap());
+    spec
+}
+
+/// The queued job `id` of `spec`, recorded in `tables`.
+pub(crate) fn queued_spec(tables: &Tables, id: &str, spec: JobSpec) -> JobRecord {
     let new = NewJob {
         id: Some(JobId::parse(id).unwrap()),
         spec,
@@ -203,6 +218,16 @@ pub(crate) fn memory_run_at(
     (id, class): (&str, &str),
     (granularity, points): (u32, &[u32]),
 ) -> JobRecord {
+    let spec = of_class(class, needs(0, 0));
+    memory_run_of(tables, (id, spec), (granularity, points))
+}
+
+/// A run as [`memory_run_at`] makes one, of the spec `spec`.
+pub(crate) fn memory_run_of(
+    tables: &Tables,
+    (id, spec): (&str, JobSpec),
+    (granularity, points): (u32, &[u32]),
+) -> JobRecord {
     let secs = u64::try_from(points.len()).unwrap() * u64::from(granularity);
     let peak = u64::from(points.iter().copied().max().unwrap()) * MIB;
     let mut output = output(peak, Duration::from_secs(secs));
@@ -212,7 +237,6 @@ pub(crate) fn memory_run_at(
         exit_code: 0,
         output,
     };
-    let spec = of_class(class, needs(0, 0));
     let wall = Duration::from_secs(secs);
     ran_for(tables, (id, None), spec, booked(2000, 4 * GIB), end, wall)
 }
