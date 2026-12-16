@@ -795,7 +795,11 @@ fn a_host_not_named_or_not_booking_by_curve_is_booked_flat_and_a_late_reading_st
     let on = || (Curves::On, naming(&["a"]));
     for heard_ms in [NOW_MS - 15_000, NOW_MS - 15_001] {
         let judged = canary(on(), (heard_ms, Some(ROOM)));
-        assert_eq!(judged, (vec!["c-1@a".to_owned()], (true, true)), "{heard_ms}");
+        assert_eq!(
+            judged,
+            (vec!["c-1@a".to_owned()], (true, true)),
+            "{heard_ms}"
+        );
     }
 }
 
