@@ -35,14 +35,15 @@
 //! memory alone.
 //!
 //! A queued job fits such a host when, at every slot, `H(k) + b(k)` is within the host's
-//! schedulable memory, `b` being its own mean row from age 0 ([`Engine::mean_age0`]): the jobs on
-//! the host, each second by second over the rest of its life, and the new job's own mean row fit
-//! the limit. The test is the same kind as the CPU curve's, slot by slot, so jobs whose peaks come
+//! schedulable memory, `b` being its own remaining row from age 0 ([`Engine::remaining_age0`]), the
+//! row it is charged by once placed: the jobs on the host, each second by second over the rest of
+//! its life, and the new job's own row fit the limit, and a job admitted never puts the host's
+//! charge over the limit at a slot by the row it is then charged. The test is the same kind as the CPU curve's, slot by slot, so jobs whose peaks come
 //! at different times share the host, and one that would meet the growth they still have to make,
 //! at the slot they make it, does not ([`Engine::within_memory`]). A host it does not fit is
 //! refused as `memory-curve` with the first slot over, and the refusal says what filled the
-//! host's charge there ([`super::memory_terms`]). A job placed on it is added to the charge by its
-//! remaining row from age 0, as the walks after charge it. Where the jobs then hold more than they
+//! host's charge there ([`super::memory_terms`]). A job placed on it is added to the charge by the
+//! same row, as the walks after charge it. Where the jobs then hold more than they
 //! were charged, the jobs' slice (on a Mac, the whole host) gives their memory to zswap and swap
 //! (on a Mac, to its compressor and swap files) and the jobs slow down; nothing of the
 //! scheduler's ends a job for it.
@@ -398,8 +399,8 @@ impl Engine {
     }
 
     /// The hosts of `free` whose memory `walker` fits: each host whose memory the walk judges
-    /// slot by slot ([`Engine::judges_memory`]) where its mean row from age 0
-    /// ([`Engine::mean_age0`]) fits the host's charge at every slot, and every other host of
+    /// slot by slot ([`Engine::judges_memory`]) where its remaining row from age 0
+    /// ([`Engine::remaining_age0`]) fits the host's charge at every slot, and every other host of
     /// `free` that the walk does not refuse for want of swap (the room tested its memory). A judged
     /// host it does not fit is refused as `memory-curve`, with the first slot over; a host refused
     /// for want of swap ([`Engine::refuses_unswapped`]) as `memory-no-swap`.
@@ -415,7 +416,7 @@ impl Engine {
         if !free.iter().any(|host| judged(self, host)) {
             return free;
         }
-        let booking = self.mean_age0(&walker.job, walker.charge.memory_bytes, now);
+        let (booking, _) = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
         let mut kept = Vec::with_capacity(free.len());
         for host in free {
             if let Some(facts) = self.remaining.no_swap.get(host) {
@@ -498,6 +499,10 @@ mod live_tests;
 #[cfg(test)]
 #[path = "memory_new_key_tests.rs"]
 mod new_key_tests;
+
+#[cfg(test)]
+#[path = "memory_no_run_tests.rs"]
+mod no_run_tests;
 
 #[cfg(test)]
 #[path = "memory_outgrown_tests.rs"]

@@ -111,9 +111,9 @@ impl HostCharge {
 }
 
 impl Engine {
-    /// What `walker` is charged of memory at each slot from age 0 at `now`, its mean row
-    /// ([`Engine::mean_age0`]), when the walk judges the memory of some host of `hosts`; empty when
-    /// it judges none of theirs.
+    /// What `walker` is charged of memory at each slot from age 0 at `now`, its remaining row
+    /// ([`Engine::remaining_age0`]), when the walk judges the memory of some host of `hosts`; empty
+    /// when it judges none of theirs.
     pub(in crate::engine) fn memory_booking(
         &mut self,
         walker: &Walker,
@@ -123,7 +123,8 @@ impl Engine {
         if !hosts.iter().any(|host| self.judges_memory(host)) {
             return Vec::new();
         }
-        self.mean_age0(&walker.job, walker.charge.memory_bytes, now)
+        let (row, _) = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
+        row
     }
 
     /// The first slot from now, in slots of 2 s, from which `memory`, what a job is charged at each

@@ -41,7 +41,7 @@ impl PassMetrics for Quiet {
 /// what the runs held at each age ahead, no margin; it reports nothing) and its reading
 /// shows that much in use; of two queued jobs of `compile`, `c-1` is placed (charged 10 GiB at
 /// slot 0, its remaining row from age 0) and `c-2` refused at slot 0 (11 GiB counted + 10 GiB
-/// new, its mean row from age 0, > 20 GiB). The pass's line reads, after the figures it always
+/// new, its remaining row from age 0, > 20 GiB). The pass's line reads, after the figures it always
 /// had, `slot=0 ahead=0s`, the jobs' charge there (both jobs), no leases, no residual, the
 /// reading, no job reporting, and `c-1` first (`age=-`: placed by this walk, not started) then
 /// `run-1` (`age=30s`), both `by=curve`, and one class `compile` of two jobs. `jobs + leases +
@@ -93,7 +93,7 @@ fn a_memory_curve_refusal_names_the_jobs_and_classes_that_fill_the_charge() {
          slot=0 ahead=0s jobs={counted}MiB leases=0MiB residual=0MiB reading={low}MiB \
          reported=0/2 held=0MiB above_held=0MiB top=[c-1 compile age=- charge={peak}MiB \
          held=- by=curve; run-1 compile age=30s charge={low}MiB held=- by=curve] \
-         classes=[compile n=2 charge={counted}MiB held=0MiB])"
+         classes=[compile n=2 charge={counted}MiB held=0MiB] undercharged=[])"
     );
     assert!(said[0].contains(&expected), "{}\n{expected}", said[0]);
 }

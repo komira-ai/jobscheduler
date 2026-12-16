@@ -34,7 +34,6 @@ use crate::room::Room;
 use crate::sizes::curve_rig::{memory_run, queued_of, run_booking, teach_memory};
 use crate::sizes::{Curves, JobSizes};
 
-const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The farm time of the walks, in milliseconds.
@@ -334,15 +333,12 @@ fn builds(tables: &Tables, count: usize) -> Vec<JobRecord> {
 /// charged, once past the short runs' end, what the long runs held, so a walk does not place more
 /// of them on a host than fit if they all run long. The class `build` keeps eight runs that hold
 /// 2 GiB for 20 s and two, the newest, that then hold 46 GiB until their 120th second. A queued
-/// job is tested by its mean row: 2 GiB at its first 10 slots (every run held it) and, at each of
-/// the 50 slots after, the mean of the ten runs there, two in ten by weight of 46 GiB and the rest
-/// 0: between 9 420 and 9 600 MiB (the newer runs weigh a little more than the older, so a little
-/// over a fifth of 47 104 MiB). A job placed is charged by its remaining row: 2 GiB at its first
-/// 10 slots and, at the 50 after, what the runs still running there held, the two long runs'
+/// job is tested by the row it is charged once placed, its remaining row: 2 GiB at its first 10
+/// slots and, at the 50 after, what the runs still running there held, the two long runs'
 /// 46 GiB. Host `a` is held to 191 GiB and reads 1 GiB; of thirty queued jobs exactly four are
-/// placed (the 4th is tested at slot 10 against 3 x 46 GiB, the 1 GiB and its own share, which
+/// placed (the 4th is tested at slot 10 against 3 x 46 GiB, the 1 GiB and its own 46 GiB, which
 /// fit; the 5th against 4 x 46 GiB, which do not), the 5th is refused as `memory-curve` at slot
-/// 10 and holds the host, and the host's charge is 9 GiB at slots 0 to 9, 185 GiB from slot 10 to
+/// 10 with its own 46 GiB there and holds the host, and the host's charge is 9 GiB at slots 0 to 9, 185 GiB from slot 10 to
 /// slot 59 and the reading from slot 60. A job that ends at 20 s, as eight in ten do, leaves the
 /// host at the next walk with its charge, so the jobs behind wait the 20 s it takes to tell a
 /// short job from a long one. Catches the short runs that ended counted as 0 beside the long ones
@@ -364,24 +360,20 @@ fn jobs_of_a_class_with_two_long_runs_in_ten_are_charged_the_long_runs_past_the_
     let (job, counted, new, limit) = walked
         .refused
         .expect("the next job is refused as memory-curve");
-    assert_eq!((job.as_str(), counted, limit), ("b04", long, room));
-    assert!(
-        (9_420 * MIB..=9_600 * MIB).contains(&new),
-        "{} MiB",
-        new / MIB
+    assert_eq!(
+        (job.as_str(), counted, new, limit),
+        ("b04", long, 46 * GIB, room)
     );
     assert!(counted + new > room);
     assert!(held.iter().all(|&at| at <= room));
 }
 
 /// Asserts the other side of the line: with nine short runs and one long one taught first, so that
-/// it weighs least, a queued job of the class is tested by the long run's share of its 46 GiB (a
-/// little under a tenth: between 4 608 and 4 710 MiB) at the 50 slots after the short runs' 20 s,
-/// and 2 GiB before; once placed it is charged 2 GiB at its first 10 slots and the long run's
-/// 46 GiB at the 50 after, as the long run is the one still running there, however little it
-/// weighs. Host `a` is held to 49 GiB and reads 1 GiB; of fifteen queued jobs one is placed (the
-/// 2nd is tested at slot 10 against 46 GiB, the 1 GiB and its own share, which do not fit) and the
-/// 2nd is refused as `memory-curve` at slot 10; the host's charge is 3 GiB at slots 0 to 9,
+/// it weighs least, a queued job of the class is tested, as it is charged once placed, by 2 GiB at
+/// its first 10 slots and the long run's 46 GiB at the 50 after, as the long run is the one still
+/// running there, however little it weighs. Host `a` is held to 49 GiB and reads 1 GiB; of fifteen
+/// queued jobs one is placed (the 2nd is tested at slot 10 against 46 GiB, the 1 GiB and its own
+/// 46 GiB, which do not fit) and the 2nd is refused as `memory-curve` at slot 10; the host's charge is 3 GiB at slots 0 to 9,
 /// 47 GiB from slot 10 and the reading alone from the 60th slot. The 2nd waits the 20 s the 1st
 /// takes to end as nine in ten do, or to show it is long. Catches the short runs that ended counted
 /// as 0 beside the long one (each job charged under a tenth of 46 GiB from slot 10, so eight were
@@ -402,10 +394,8 @@ fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_it_past_the_short_ones_e
     let (job, counted, new, limit) = walked
         .refused
         .expect("the next job is refused as memory-curve");
-    assert_eq!((job.as_str(), counted, limit), ("b01", long, room));
-    assert!(
-        (4_608 * MIB..=4_710 * MIB).contains(&new),
-        "{} MiB",
-        new / MIB
+    assert_eq!(
+        (job.as_str(), counted, new, limit),
+        ("b01", long, 46 * GIB, room)
     );
 }

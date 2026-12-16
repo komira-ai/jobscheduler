@@ -1,8 +1,8 @@
 //! The mean memory charge (`docs/design/memory-host-charge.md`, section 1): what each live job
 //! adds to its host's charge `H` over the rest of its life (its remaining row) and what a queued
-//! job is tested by from age 0 (its mean row), read from the charge
+//! job is tested by from age 0 (the same row), read from the charge
 //! a walk keeps of a swap-backed host with a fresh reading (the rig's capped hosts) and from
-//! [`Engine::mean_age0`]. Every walk is a whole walk over open hosts at a farm time the test
+//! [`Engine::remaining_age0`]. Every walk is a whole walk over open hosts at a farm time the test
 //! sets, two half-lives after the store's clock starts; a run that ends within a few minutes
 //! before the walk weighs 1, and one that ended a half-life before weighs a half. The tests give
 //! a row of charges as runs of slots by `row`.
@@ -446,14 +446,15 @@ fn the_charge_holds_the_residual_and_jobs_without_a_mean_row() {
 
 /// Asserts what a queued job is tested by from age 0: four runs of `rise` hold 1000 MiB for 10 s and
 /// then 3000 MiB for 10 s, and a walk over a queued job of `rise`, one that names 6 GiB and one of
-/// the class `fresh` (no run of its own) charges them, at the walk, its mean row from age 0 (1000
-/// MiB for five slots, 3000 MiB for five, nothing after), the 6 GiB it named at every slot, and,
+/// the class `fresh` (no run of its own) charges them, at the walk, its remaining row from age 0
+/// (1000 MiB for five slots, 3000 MiB for five, nothing after: every run lasts 20 s, so its mean
+/// row is the same), the 6 GiB it named at every slot, and,
 /// as no run of its class gives `fresh` a row, its client's mean peak, 3000 MiB (the client's
 /// history holds the runs of `rise`), at every slot rather than the 4 GiB it books. Catches a
 /// queued job charged a margin, a named memory replaced by its class's row, and a class with no
 /// run charged nothing or its booking.
 #[test]
-fn a_queued_job_is_charged_its_mean_row_from_age_0() {
+fn a_queued_job_is_charged_its_remaining_row_from_age_0() {
     let (mut engine, tables) = world(Curves::Shadow);
     let rise = [held(10, 1000), held(10, 3000)].concat();
     teach_all(&mut engine, &tables, "rise", &vec![rise; 4]);
@@ -464,10 +465,10 @@ fn a_queued_job_is_charged_its_mean_row_from_age_0() {
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
     walk(&mut engine, &[waiting.clone(), big.clone(), fresh.clone()]);
     let now = at(NOW_MS);
-    let by_class = engine.mean_age0(&waiting.id, 8 * GIB, now);
+    let (by_class, _) = engine.remaining_age0(&waiting.id, 8 * GIB, now);
     assert_eq!(by_class, row(&[(5, 1000 * MIB), (5, 3000 * MIB)]));
-    let by_name = engine.mean_age0(&big.id, 6 * GIB, now);
+    let (by_name, _) = engine.remaining_age0(&big.id, 6 * GIB, now);
     assert_eq!(by_name, vec![6 * GIB; MEMORY_SLOTS]);
-    let unseen = engine.mean_age0(&fresh.id, 4 * GIB, now);
+    let (unseen, _) = engine.remaining_age0(&fresh.id, 4 * GIB, now);
     assert_eq!(unseen, vec![3000 * MIB; MEMORY_SLOTS]);
 }

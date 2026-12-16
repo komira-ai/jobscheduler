@@ -19,8 +19,9 @@
 //! larger of the two a slot covers), with no margin, and nothing once every run had ended: a
 //! running job of `compile` 30 s old is charged 1 GiB for its next 15 slots and nothing after, a
 //! new one 10 GiB for 10 slots, 1 GiB for 20 and nothing after, and a running job of `link` 10 s
-//! old 1 GiB for its next 15 slots and 10 GiB for the 10 after. A queued job is tested by what its
-//! class held at each age (its mean row), and a reading is netted by the same. The tests give a
+//! old 1 GiB for its next 15 slots and 10 GiB for the 10 after. A queued job is tested by the row it
+//! is charged once placed (its remaining row from age 0), and a reading is netted by what its
+//! class held at its age (its mean row). The tests give a
 //! charge as its slots by `row`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -388,7 +389,7 @@ fn a_job_past_its_peak_is_charged_less_than_flat_and_a_queued_job_fits_beside_it
 
 /// Asserts a job before its peak: a job of `compile` 4 s old, read at the 10 GiB it holds, is
 /// charged 10 GiB for its next 8 slots and 1 GiB for 20 more (the most it holds from each slot to
-/// its end), so a queued job of `compile`, whose mean row holds 10 GiB from its first slot, fits
+/// its end), so a queued job of `compile`, whose row holds 10 GiB from its first slot, fits
 /// beside it exactly (20 GiB at slots 0 to 7, the limit) and is placed on `a`, and the host's
 /// charge is the two rows added slot by slot (20 GiB for 8 slots, 11 GiB for 2, 2 GiB for 18, 1 GiB
 /// for 2). A second queued job is refused as `memory-curve` at slot 0 with 20 GiB counted, its
@@ -419,7 +420,7 @@ fn a_job_before_its_peak_is_charged_its_peak_and_one_that_fills_the_host_exactly
 /// 20, and a queued job of `link` holds 1 GiB for its first 20 slots and 10 GiB for the next 10,
 /// so on a host held to 20 GiB the two never hold their peaks together (11 GiB at slots 0 to 7,
 /// 2 GiB at 8 to 19, 11 GiB at 20 to 27, 10 GiB at 28 and 29), which is what the `link` job's
-/// mean row is tested against. The `link` job is placed on `a`, booked flat (12.25 GiB and
+/// row is tested against. The `link` job is placed on `a`, booked flat (12.25 GiB and
 /// 12.25 GiB, which the flat booking would refuse), and the host's charge then counts it by its
 /// remaining row from age 0, which is its mean row (1 GiB at its first 20 slots and its 10 GiB
 /// peak at the 10 after, where it reaches it): the same 11, 2, 11 and 10 GiB the `link` job was
