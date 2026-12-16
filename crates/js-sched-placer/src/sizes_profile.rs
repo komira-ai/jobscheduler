@@ -22,8 +22,8 @@
 //! held-out checks score each run against the curve the class held before it. A class's memory
 //! rows from its first kept memory run ([`JobSizes::memory_charge_of`],
 //! `docs/design/memory-over-time.md`) are what the mean charge reads, each job on a host charged
-//! its class's recency-weighted remaining row from its age and a queued job tested by its mean
-//! row, slot by slot, on the hosts whose memory the walk judges under [`Curves::On`]; the memory
+//! its class's recency-weighted remaining row from its age and a queued job tested by the same
+//! row from age 0, slot by slot, on the hosts whose memory the walk judges under [`Curves::On`]; the memory
 //! shadow counts what that charge would have placed. Its six memory checks ([`MemoryChecks`])
 //! gate nothing: each class's are counted on `/metrics`
 //! ([`JobSizes::memory_curve_counts`]). Their

@@ -8,9 +8,9 @@
 //!
 //! At each walk, each open host the room holds to a memory capacity and whose last reading is at
 //! most [`FRESH_MS`] old has the mean charge `H(k)` at each slot ahead, judged or not. A queued job
-//! would fit such a host by it when `H(k)` plus its own mean row from age 0 is within the host's
-//! memory capacity at every slot and the room has space for it on every other axis; a placement
-//! on the host adds its remaining row from age 0 to `H` ([`super::memory_mean`]). Each placement
+//! would fit such a host by it when `H(k)` plus its own remaining row from age 0 is within the
+//! host's memory capacity at every slot and the room has space for it on every other axis; a
+//! placement on the host adds the same row to `H` ([`super::memory_mean`]). Each placement
 //! is then one of three: `sooner`, when at an earlier walk the job was placed nowhere while its
 //! row fitted a host the flat memory booking refused; `later`, when its row does not fit the
 //! host's charge; else `same`. A `sooner` or `later` placement logs one line. A host with no
@@ -75,13 +75,13 @@ pub(super) struct MemoryShadow {
 
 /// How a round's job would fare by the mean charge, judged before the round places it.
 pub(super) struct Judged {
-    /// What it is tested by at each slot ahead: its mean row from age 0 ([`Engine::mean_age0`]),
-    /// which the host's charge is tested against.
-    row: Vec<u64>,
-    /// What it adds to its host's charge at each slot ahead once placed: its remaining row from
-    /// age 0 ([`super::memory_mean::Read::Remaining`]), as the walks after charge it on
-    /// its host.
+    /// What it is tested by at each slot ahead and adds to its host's charge once placed: its
+    /// remaining row from age 0 ([`Engine::remaining_age0`]), as the walks after charge it on its
+    /// host.
     adds: Vec<u64>,
+    /// Whether `adds` is a class's row, its own class's or its target class's (else its flat
+    /// figure, or the memory it named, at every slot).
+    curved: bool,
     /// Whether its row fits, at every slot, a host the flat memory booking refuses.
     remaining_fits: bool,
 }
@@ -168,8 +168,7 @@ impl Engine {
         (room, capable): (&BTreeSet<HostId>, &BTreeSet<&HostId>),
         now: FarmTime,
     ) -> Judged {
-        let row = self.mean_age0(&walker.job, walker.charge.memory_bytes, now);
-        let adds = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
+        let (adds, curved) = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
         let hosts = room.iter().filter(|host| capable.contains(host));
         let hosts = hosts.filter(|host| !self.port_held_on(host, &walker.host_ports));
         let mut refused = hosts
@@ -182,17 +181,17 @@ impl Engine {
         let charges = &self.remaining.charges;
         let remaining_fits = refused.any(|host| {
             let charge = charges.get(host);
-            charge.is_some_and(|charge| charge.fits(&row))
+            charge.is_some_and(|charge| charge.fits(&adds))
         });
         Judged {
-            row,
             adds,
+            curved,
             remaining_fits,
         }
     }
 
     /// Records the round of `walker` that `judged` judged and that placed it on `host` (`None`:
-    /// nowhere) at `now`: a job placed nowhere while its mean row fitted a host the flat memory
+    /// nowhere) at `now`: a job placed nowhere while its row fitted a host the flat memory
     /// booking refused starts its time; a placement on a host the room holds to a memory capacity
     /// is counted and logged when it differs ([`Engine::remaining_decided`]).
     fn memory_decided(
@@ -221,9 +220,9 @@ impl Engine {
     /// Records the verdict of the mean charge on the placement of `walker` (that `judged`
     /// judged) on `host`, a host the room holds to a memory capacity, at `now`, the job's row
     /// having fitted a host the flat booking refused since `since`: `later` when the host's charge
-    /// does not fit the job's mean row from age 0 at every slot, else `sooner` when `since` is
-    /// set, else `same`; a `sooner` or `later` logs one line. The job's remaining row from age 0
-    /// is then added to the host's charge.
+    /// does not fit the job's remaining row from age 0 at every slot, else `sooner` when `since`
+    /// is set, else `same`; a `sooner` or `later` logs one line. The same row is then added to
+    /// the host's charge.
     fn remaining_decided(
         &mut self,
         walker: &Walker,
@@ -233,13 +232,13 @@ impl Engine {
     ) {
         let over = match self.remaining.charges.get_mut(host) {
             Some(charge) => {
-                let over = !charge.fits(&judged.row);
+                let over = !charge.fits(&judged.adds);
                 charge.add(&judged.adds);
                 over
             }
             None => false,
         };
-        self.placed_part(walker, judged, host, now);
+        self.placed_part(walker, judged, host);
         let class = self.memory.queued.get(&walker.job);
         let class = class.map_or("", |queued| queued.class.as_str());
         let view = &mut self.memory.view;
@@ -271,16 +270,13 @@ impl Engine {
         }
     }
 
-    /// Keeps `walker`, which the walk at `now` placed on `host` and whose remaining row from age 0
+    /// Keeps `walker`, which the walk placed on `host` and whose remaining row from age 0
     /// `judged` holds, beside the host's jobs, for what a later `memory-curve` refusal of the
-    /// host says filled its charge ([`super::memory_terms`]), and for step A's records
-    /// ([`super::memory_held`]).
-    fn placed_part(&mut self, walker: &Walker, judged: &Judged, host: &HostId, now: FarmTime) {
+    /// host says filled its charge ([`super::memory_terms`]), labelled `curve` when that row is
+    /// its class's or its target class's, and for step A's records ([`super::memory_held`]).
+    fn placed_part(&mut self, walker: &Walker, judged: &Judged, host: &HostId) {
         let key = self.memory_key_of(&walker.job);
         let flat = walker.charge.memory_bytes;
-        let curve = key
-            .as_ref()
-            .and_then(|key| self.memory_charge(key, flat, now));
         self.held_placed(host, &walker.job, key.clone(), flat);
         let queued = self.memory.queued.get(&walker.job);
         let class = queued.filter(|_| key.is_some()).map(|q| q.class.clone());
@@ -290,7 +286,7 @@ impl Engine {
             age_ms: None,
             ahead: judged.adds.clone(),
             base: judged.adds.clone(),
-            curved: curve.is_some(),
+            curved: judged.curved,
             held: None,
         };
         self.remaining.placed(host, part);

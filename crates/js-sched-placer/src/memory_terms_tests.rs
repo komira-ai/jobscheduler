@@ -85,7 +85,7 @@ fn terms_name_the_jobs_and_classes_charged_the_most_and_what_set_each_charge() {
                     tie e age=20s charge=5120MiB held=- by=curve] \
                     classes=[c n=2 charge=15360MiB held=10240MiB; d n=1 charge=6144MiB \
                     held=1024MiB; - n=1 charge=5120MiB held=0MiB; e n=1 charge=5120MiB \
-                    held=0MiB; f n=1 charge=1024MiB held=0MiB]";
+                    held=0MiB; f n=1 charge=1024MiB held=0MiB] undercharged=[]";
     assert_eq!(terms.to_string(), expected);
 }
 
@@ -97,7 +97,7 @@ fn terms_name_the_jobs_and_classes_charged_the_most_and_what_set_each_charge() {
 fn terms_of_a_host_with_no_job_and_of_a_slot_past_a_short_row() {
     let empty = MemoryTerms::at(0, &[], (MIB, 0, 3 * MIB));
     let expected = " slot=0 ahead=0s jobs=0MiB leases=1MiB residual=0MiB reading=3MiB \
-                    reported=0/0 held=0MiB above_held=0MiB top=[] classes=[]";
+                    reported=0/0 held=0MiB above_held=0MiB top=[] classes=[] undercharged=[]";
     assert_eq!(empty.to_string(), expected);
 
     let mut short = part(("short", Some("s"), Some(1)), (0, 0, true), Some(64 * MIB));

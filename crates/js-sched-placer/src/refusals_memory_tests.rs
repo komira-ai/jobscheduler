@@ -78,7 +78,8 @@ fn line(on: &str, count: u64, job: &str) -> String {
     format!(
         "{SAID} host={on} refused={count} job={job} detail=counted 30720MiB + new 4096MiB > \
          limit 32768MiB slot=0 ahead=0s jobs=0MiB leases=2048MiB residual=28672MiB \
-         reading=30720MiB reported=0/0 held=0MiB above_held=0MiB top=[] classes=[]"
+         reading=30720MiB reported=0/0 held=0MiB above_held=0MiB top=[] classes=[] \
+         undercharged=[]"
     )
 }
 

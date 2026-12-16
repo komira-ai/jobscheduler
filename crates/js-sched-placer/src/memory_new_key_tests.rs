@@ -169,6 +169,42 @@ fn compiles_of_new_keys_do_not_fill_the_host_past_its_room() {
     assert_eq!(placed, first);
 }
 
+/// Asserts a job the walk places and charges by its target class's rows is labelled `by=curve` in
+/// a later `memory-curve` refusal of the walk, as a running job charged by them is: of fourteen
+/// coverage test compiles of new keys queued for an empty host, thirteen are placed and the
+/// fourteenth refused, and the refusal's five jobs charged the most, `cov-00` to `cov-04`, each
+/// placed by the walk (`age=-`), are `by=curve`. Catches a placed job labelled by its own class
+/// alone, which named the target's rows `by=flat`.
+#[test]
+fn a_job_placed_by_its_target_s_rows_is_labelled_by_curve() {
+    let (mut engine, tables) = farm();
+    hear(&mut engine, "a", (1, RESIDUAL_MIB * MIB), NOW_MS - 1_000);
+    let queued: Vec<JobRecord> = (0..14)
+        .map(|n| {
+            queued(
+                &tables,
+                &format!("cov-{n:02}"),
+                &format!("test_run_sql_t{n:02}"),
+            )
+        })
+        .collect();
+    let open = open_of(&[("a", Some(ROOM))]);
+    let no_jobs: [(&str, Booked); 0] = [];
+    let decided = walk(&mut engine, &queued, &open, &no_jobs, NOW_MS);
+    assert_eq!(placed_on(&decided).len(), 13);
+    let refused = engine.take_refused();
+    let text = refused.memory_terms(&host("a")).unwrap().to_string();
+    let top = text.split("top=[").nth(1).unwrap();
+    let top = top.split("] classes=").next().unwrap();
+    let jobs: Vec<&str> = top.split("; ").collect();
+    assert_eq!(jobs.len(), 5, "{text}");
+    for (n, job) in jobs.iter().enumerate() {
+        assert!(job.starts_with(&format!("cov-{n:02} ")), "{text}");
+        assert!(job.contains(" age=- "), "{text}");
+        assert!(job.ends_with(" held=- by=curve"), "{text}");
+    }
+}
+
 /// What a compile of `spec`'s key, 310 s old and reporting nothing, alone on `a`, is charged at
 /// each slot ahead by the walk at [`NOW_MS`].
 fn charged_alone(engine: &mut Engine, tables: &Tables, spec: js_jobs::JobSpec) -> Vec<u64> {
