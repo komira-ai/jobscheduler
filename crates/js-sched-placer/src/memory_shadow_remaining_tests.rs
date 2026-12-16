@@ -5,8 +5,8 @@
 //! a host whose room holds it to 20 GiB of memory, under `shadow`, so the walk books it flat and
 //! only counts. A class `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is
 //! taught 24 runs; a class `short` holds 2 GiB throughout its 20 s, so its mean row is 2 GiB for
-//! ten slots and then 0. A job on the host is charged its remaining row from its age (the most its
-//! runs still held from each slot's start to their end, with no margin); a queued job is tested by
+//! ten slots and then 0. A job on the host is charged its remaining row from its age (what its runs
+//! still running at each age ahead held there, with no margin); a queued job is tested by
 //! its mean row from age 0. A queued job here names its memory (10 GiB), so its flat booking and
 //! its row at every slot from age 0, mean or remaining, are the same figure.
 
@@ -173,7 +173,7 @@ fn verdicts(engine: &Engine) -> ((u64, u64, u64), u64) {
 
 /// Asserts the sooner placement: a running job of `rise`, 50 s old, books 12 GiB flat on a host of
 /// 20 GiB, so a queued job naming 10 GiB waits by the flat booking; the job is charged its class's
-/// remaining row at each slot ahead (the 2 GiB its runs still held from then to their end, with no
+/// remaining row at each slot ahead (the 2 GiB its runs held at each of those ages, with no
 /// margin, for the five slots until they ended at 60 s, and nothing after), the host's charge `H`
 /// is the 3 GiB its fresh reading shows at those slots (the 1 GiB beyond what the job holds now,
 /// by its mean row, stays at every slot) and 3 + 10 GiB fits at every slot: the first walk places

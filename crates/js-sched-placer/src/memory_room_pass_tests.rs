@@ -7,8 +7,9 @@
 //! The class `fall` holds 2000 MiB for its first 20 s and 500 MiB until its 60th second, and is
 //! taught 24 runs, so it is charged by its curve (as it would be from its first run): a queued job
 //! is tested by its mean row from age 0, a job on a host (running, or placed) is charged its
-//! remaining row (the most its runs still held from its age on). Its runs never hold more later
-//! than at a slot's start, so the two rows are the same figures here. A running
+//! remaining row (what its runs still running at each age ahead held there). Its runs all last
+//! 60 s and hold no more at a slot's second age than at its first, so the two rows are the same
+//! figures here. A running
 //! job of it is booked `FLAT` (2000 MiB with the margin of the flat memory booking: 2528 MiB), a
 //! queued one `QUEUED` (that rounded up to 256 MiB: 2560 MiB); neither figure is what the memory
 //! charge counts. A job is charged slot by slot what its runs held from its age on, with no

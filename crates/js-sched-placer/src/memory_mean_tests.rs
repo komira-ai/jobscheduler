@@ -195,10 +195,10 @@ fn named(tables: &Tables, id: &str, memory: u64) -> JobRecord {
 
 /// Asserts a job is charged exactly its remaining row, with no margin: four runs of `rise` hold
 /// 1000 MiB for 10 s and then 3000 MiB for 10 s, and a job of the class that started at the walk
-/// is charged the most the runs still hold from each slot to their end, 3000 MiB for ten slots (the
-/// growth to 3000 MiB is charged from the first slot) and nothing after. Catches a margin on
-/// the row (`x1.2 + 128 MiB`: 3728 MiB), a charge of what the runs held at each age (1000 MiB for
-/// five slots) and a charge kept after its runs ended.
+/// is charged what the runs held at each age ahead, 1000 MiB for five slots and 3000 MiB for five
+/// (the growth to 3000 MiB is charged at the slots it is made in), and nothing after. Catches a
+/// margin on the row (`x1.2 + 128 MiB`: 3728 MiB), the runs' later peak charged from the first
+/// slot (3000 MiB for ten slots) and a charge kept after its runs ended.
 #[test]
 fn a_job_is_charged_exactly_its_remaining_row() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -208,7 +208,7 @@ fn a_job_is_charged_exactly_its_remaining_row() {
     live(&mut engine, ("a", "rise-new"), (Some(&model), 8 * GIB), 0);
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
-    let expected = row(&[(10, 3000 * MIB)]);
+    let expected = row(&[(5, 1000 * MIB), (5, 3000 * MIB)]);
     assert_eq!(jobs_of(&mut engine, "a"), expected);
 }
 
@@ -300,13 +300,14 @@ fn a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger() {
 }
 
 /// Asserts the population of a job's remaining row: two runs of `ends` hold 1200 MiB for 10 s and two
-/// for 40 s. A job that started at the walk (on `a`) is charged 1200 MiB for five slots, then
-/// 600 MiB until 40 s, as the two runs that had ended count 0, and nothing after; a job 20 s old
-/// (on `b`), which the short runs did not reach, is charged the long runs' 1200 MiB until they end
-/// and nothing after. Catches a percentile of the runs (1200 MiB from 10 s), an
-/// ended run left out of the mean, and a run short of the job's age counted in it (600 MiB on `b`).
+/// for 40 s. A job that started at the walk (on `a`) is charged 1200 MiB until 40 s, what the runs
+/// still running at each age held there (the two short runs, ended at 10 s, are not counted after
+/// it), and nothing after; a job 20 s old (on `b`), which the short runs did not reach, is charged
+/// the long runs' 1200 MiB until they end and nothing after. Catches an ended run counted as 0
+/// beside the runs still running (600 MiB from 10 s on `a`), a charge kept after the runs ended,
+/// and a run short of the job's age counted in it.
 #[test]
-fn an_ended_run_counts_0_and_a_run_short_of_the_job_s_age_is_left_out() {
+fn an_ended_run_is_left_out_and_so_is_a_run_short_of_the_job_s_age() {
     let (mut engine, tables) = world(Curves::Shadow);
     let (short, long) = (held(10, 1200), held(40, 1200));
     let series = [short.clone(), long.clone(), short, long];
@@ -321,20 +322,21 @@ fn an_ended_run_counts_0_and_a_run_short_of_the_job_s_age_is_left_out() {
     );
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
-    let young = row(&[(5, 1200 * MIB), (15, 600 * MIB)]);
+    let young = row(&[(20, 1200 * MIB)]);
     assert_eq!(jobs_of(&mut engine, "a"), young);
     let older = mean_of(&engine, "b").unwrap().jobs;
     assert_eq!(older, row(&[(10, 1200 * MIB)]));
 }
 
-/// Asserts a slot is charged from the age it starts at, not by the mean of the ages it covers: four
-/// runs of `step` hold 1000 MiB for 10 s and then 3000 MiB for 10 s, and a job of it 1 s old is
-/// at the second of a slot at every slot ahead. It is charged what the runs still hold from each
-/// slot's start age to their end, 3000 MiB for ten slots (the tenth starts at 19 s, in the high
-/// part) and nothing after. Catches the mean of the ages a slot covers (1000 MiB for four slots,
-/// 2000 MiB at the fifth, 1500 MiB at the tenth) and a slot charged past the runs' end.
+/// Asserts a slot is charged the largest of the ages it covers, not their mean: four runs of `step`
+/// hold 1000 MiB for 10 s and then 3000 MiB for 10 s, and a job of it 1 s old is at the second of a
+/// slot at every slot ahead, so each slot covers two of its ages. It is charged 1000 MiB for four
+/// slots and 3000 MiB for six (the fifth covers its 9th and 10th seconds, the 10th in the high
+/// part; the tenth its 19th and 20th, the runs holding 3000 MiB at the first) and nothing after.
+/// Catches the mean of the ages a slot covers (2000 MiB at the fifth, 1500 MiB at the tenth), the
+/// age it starts at alone (1000 MiB at the fifth) and a slot charged past the runs' end.
 #[test]
-fn a_slot_is_charged_from_its_start_age_not_the_mean_of_the_ages_it_covers() {
+fn a_slot_is_charged_the_largest_of_the_ages_it_covers() {
     let (mut engine, tables) = world(Curves::Shadow);
     let step = [held(10, 1000), held(10, 3000)].concat();
     teach_all(&mut engine, &tables, "step", &vec![step; 4]);
@@ -347,7 +349,7 @@ fn a_slot_is_charged_from_its_start_age_not_the_mean_of_the_ages_it_covers() {
     );
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
-    let expected = row(&[(10, 3000 * MIB)]);
+    let expected = row(&[(4, 1000 * MIB), (6, 3000 * MIB)]);
     assert_eq!(jobs_of(&mut engine, "a"), expected);
 }
 

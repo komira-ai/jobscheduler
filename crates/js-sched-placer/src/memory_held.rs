@@ -11,9 +11,9 @@
 //!   the mean charge as the memory charge computed it, the walk's placements on the host
 //!   included (a host refused for want of swap has none);
 //! - the instant mean charge, `L + R + sum_j b_j(k)`, `b_j(k)` being the mean row of job `j` (what
-//!   its class's runs held at each age ahead, where `today` charges the most they still held from
-//!   then on: the design's section 1) with its report carried by the share of its class's runs
-//!   still running
+//!   its class's runs held at each age ahead, an ended run counting 0, where `today` counts only
+//!   the runs still running at that age and a slot over several ages takes the largest: the
+//!   design's section 1) with its report carried by the share of its class's runs still running
 //!   ([`js_sizing::MemoryCurve::mean_charge_at`]); the job's flat booking at every slot when it
 //!   named its memory; its report, else its class's flat figure (the plain mean of its last 32
 //!   memory samples, [`js_sizing::Summaries::mean_memory`], else its flat booking), when its

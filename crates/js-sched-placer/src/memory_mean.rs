@@ -11,10 +11,11 @@
 //! ([`HostCharge`]):
 //! - `b_j(k)`, what its live job `j` (running, or placed and not started) is charged over the
 //!   rest of its life ([`Read::Remaining`]): for a job of a class with a kept memory run,
-//!   `max(r_j(k), h_j x s_j(k))` ([`js_sizing::MemoryCurve::remaining_charge`]): `r_j` the mean by
-//!   run, over the kept runs that reached its age, of the most each still held from the age the
-//!   job will be at slot `k` to its end, `h_j` what it reports holding by a fresh report from the
-//!   host (0 without one), `s_j` the share by weight of those runs still running; what it reports
+//!   `max(r_j(k), h_j x s_j(k))` ([`js_sizing::MemoryCurve::remaining_charge`]): `r_j` the largest,
+//!   over the ages of the job that slot `k` covers, of the mean by run of what the kept runs that
+//!   reached its age and were still running at that age held there, `h_j` what it reports holding
+//!   by a fresh report from the host (0 without one), `s_j` the share by weight of those runs still
+//!   running; what it reports
 //!   at every slot when no kept run reached its age, its flat figure when it has no fresh report;
 //!   its flat figure at every slot when its class has kept no memory run; what it named at every
 //!   slot when it named its memory. No class floor raises it. The flat figure is the mean of its
@@ -34,13 +35,14 @@
 //! host's schedulable memory at every slot. A placement then adds the job's remaining row from
 //! age 0 to its host's `H`, at once, as the walks after charge it there.
 //!
-//! So a job is admitted only when the jobs already on the host, each over the rest of its life, and
-//! the new job's own mean row fit the limit together at every slot. A slot charges every growth
-//! each running run still makes after it, not what the runs held at that age alone, so room the
-//! class's growth will take later is not booked again at the slots before it. A job placed joins
-//! `H` by its remaining row, which can put `H` above the limit at the first slots by the growth it
-//! still has to make; no job is placed there until that growth has passed. The remaining row of a
-//! run is never above its own peak and never rises from one slot to the next.
+//! So a job is admitted only when the jobs already on the host, each second by second over the rest
+//! of its life, and the new job's own mean row fit the limit together at every slot. A slot
+//! charges each running job what the runs of its class that lived to the age it will be there held
+//! at that age, so the growth a job makes later is charged at the slots it is made in, a run that
+//! ended does not lower what the runs still running hold, and the late peaks of jobs that reach
+//! them at different times are not summed at one slot. A job placed joins `H` by its remaining
+//! row, which is never below its mean row and can put `H` above the limit at some slots; no job is
+//! placed where it is over until those slots have passed.
 
 use js_jobs::JobId;
 use js_sizing::MEMORY_SLOTS;
@@ -61,7 +63,7 @@ pub(super) enum Read {
     /// ([`js_sizing::MemoryCurve::mean_charge`]). A queued job is tested by it, and the reading
     /// is netted by it.
     Instant,
-    /// Its remaining row: the most the runs still held from each age ahead to their end
+    /// Its remaining row: what the runs still running at each age ahead held there
     /// ([`js_sizing::MemoryCurve::remaining_charge`]). A job on a host, the walk's placements
     /// included, is charged by it.
     Remaining,

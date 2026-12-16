@@ -14,10 +14,9 @@
 //!
 //! Compiles of `so` run on the host, placed 50 s apart (50 s to 17.5 minutes old), each holding
 //! what the run it follows held at its age, the runs taken in turn. A compile of `bench` waits.
-//! Charged at each slot the most each of their runs still held from then to its end, they were
-//! charged their late peaks all at once, as the farm's refusal lines read (`counted 214704MiB ...
-//! reading=104829MiB`), though no two of them reach their peaks together: the waiting compile was
-//! refused for half an hour while the host held about half of what it counted.
+//! No two of the compiles reach their late peaks together, so the host's charge at each slot is
+//! the sum of what each holds at its own age there, and the waiting compile is placed while that
+//! sum and its own row fit, and refused only at the slot where they do not.
 
 use std::collections::BTreeMap;
 
@@ -142,7 +141,10 @@ impl Host {
         for (n, age_s) in ages.iter().enumerate() {
             let name = format!("so-on-a-{n:02}");
             let age_ms = Some(age_s * 1_000);
-            booked.push(("a", running(&mut engine, ("a", &name), (Some(&model), FLAT), age_ms)));
+            booked.push((
+                "a",
+                running(&mut engine, ("a", &name), (Some(&model), FLAT), age_ms),
+            ));
             reports.insert(name, held(SO[n % 3], *age_s) * MIB);
         }
         let used = reports.values().sum::<u64>() + RESIDUAL_MIB * MIB;
@@ -186,7 +188,11 @@ fn fullest(ages: &[u64], bench: &[u32]) -> u64 {
 #[test]
 fn twenty_one_compiles_never_hold_their_late_peaks_together() {
     let ages = ages(21, 50);
-    let now: u64 = ages.iter().enumerate().map(|(n, age)| held(SO[n % 3], *age)).sum();
+    let now: u64 = ages
+        .iter()
+        .enumerate()
+        .map(|(n, age)| held(SO[n % 3], *age))
+        .sum();
     assert_eq!((now, now + RESIDUAL_MIB), (116_735, 130_221));
     let still = |(n, age): (usize, &u64)| {
         let from = usize::try_from(age / u64::from(EVERY)).unwrap();
