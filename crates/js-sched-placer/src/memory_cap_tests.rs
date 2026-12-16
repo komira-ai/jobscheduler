@@ -19,8 +19,7 @@
 //! of its first 15 slots (every run held it), then 8400 MiB and the 4 large runs' share of the
 //! 31 600 MiB more they held (about 6.3% of it by their weights: a little under 10 400 MiB), at
 //! each of the next 15, and nothing after. Its remaining charge, once the walk has placed it, is
-//! that same figure (8400 MiB and the 4 large runs' share of the 31 600 MiB more) at each of its
-//! first 30 slots, as every run that holds more later holds it from the first, and nothing after.
+//! the same row: every run lasts 60 s, so the runs still running at each age are all of them.
 //! Every host has 88 cores and 243 GiB, the room holds it to all of it, and it is heard 1 s before
 //! the walk to hold 1 GiB.
 
@@ -362,13 +361,12 @@ fn mac(compressor: Option<&str>) -> (Engine, Tables) {
 /// memory cap is judged by curve and charges the jobs it took their remaining charge: of ten
 /// queued jobs that each book 47 GiB flat on a host of 243 GiB it takes all ten (the flat test
 /// would take 5), each booking 47 GiB; the walk judges its memory and does not refuse it for want
-/// of swap; its charge exists and at each of its first 30 slots (slots 0, 14 and 29 asserted)
-/// holds the ten jobs' remaining charge, the figure of the class's slot 15 mean charge (the 8400
-/// MiB and the large runs' share of the growth they still make), and the 1 GiB the host read, and
-/// from the 30th slot on the reading alone, so the first 15 slots are charged the growth to come
-/// and not the 8400 MiB the runs held there. Catches a host with no `memory-cap-bytes` kept on the
-/// flat test whatever its agent reports, which left every Mac to book 47 GiB per job against 243
-/// GiB.
+/// of swap; its charge exists and holds the ten jobs' remaining charge and the 1 GiB the host read:
+/// 8400 MiB each at its first 15 slots (slots 0 and 14 asserted), the figure of the class's slot 15
+/// mean charge (the 8400 MiB and the large runs' share of the 31 600 MiB more) at the 15 after
+/// (slots 15 and 29 asserted), and from the 30th slot on the reading alone, so the growth is
+/// charged where the runs made it. Catches a host with no `memory-cap-bytes` kept on the flat test
+/// whatever its agent reports, which left every Mac to book 47 GiB per job against 243 GiB.
 #[test]
 fn a_mac_reporting_an_active_compressor_is_judged_and_charges_its_jobs_their_remaining_charge() {
     let (mut engine, tables) = mac(Some("true"));
@@ -387,9 +385,9 @@ fn a_mac_reporting_an_active_compressor_is_judged_and_charges_its_jobs_their_rem
     assert!(engine.judges_memory(&a));
     assert!(!engine.refuses_unswapped(&a));
     let charge = &engine.remaining.charges[&a];
-    assert_eq!(charge.held_at(0), 10 * peak + GIB);
-    assert_eq!(charge.held_at(14), 10 * peak + GIB);
-    assert_eq!(charge.held_at(29), 10 * peak + GIB);
+    let held = [0, 14, 15, 29].map(|slot| charge.held_at(slot));
+    let (first, late) = (10 * FIRST + GIB, 10 * peak + GIB);
+    assert_eq!(held, [first, first, late, late]);
     assert_eq!(charge.held_at(MEMORY_SLOTS - 1), GIB);
     assert_eq!(engine.take_refused().no_swap(&a), None);
 }

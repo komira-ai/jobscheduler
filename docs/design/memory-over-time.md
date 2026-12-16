@@ -185,7 +185,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 ### Decisions needed
 | # | Question | Recommend |
 |---|---|---|
-| 1 | What a running job is charged | Its class's recency-weighted remaining row (the most each run still held from each slot on; `memory-host-charge.md` step E) at each of 120 slots (64 of 2 s, then 56 spans of 32 s), from its age on: an ended run holds 0, its own report is carried ahead by the share of runs still running, and a candidate is tested by its own mean row from age 0. A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
+| 1 | What a running job is charged | Its class's recency-weighted remaining row (at each age ahead, what the runs still running at that age held there; `memory-host-charge.md` steps E and F) at each of 120 slots (64 of 2 s, then 56 spans of 32 s), from its age on: an ended run is not counted, its own report is carried ahead by the share of runs still running, and a candidate is tested by its own mean row from age 0. A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
 | 2 | The margin, and how it is learned | None. Swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). A class's checks are measured and gate nothing (sections 2, 4) |
 | 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading, which `H(0)` is never below. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
@@ -311,9 +311,10 @@ Which hosts take it:
 - **Every other host** (not named, no fresh reading, no cap or compressor fact, or `shadow`) books memory flat.
 
 The terms, in short:
-- each job is charged its class's recency-weighted remaining row by run (`memory-host-charge.md` step E), from its age on, at each of the 120 slots ahead
-  (64 of 2 s, then 56 spans of 32 s). A run that had ended by a slot holds 0 there. A slot that covers several ages
-  takes their mean;
+- each job is charged its class's recency-weighted remaining row by run (`memory-host-charge.md` steps E and F), from its age on, at each of the 120 slots ahead
+  (64 of 2 s, then 56 spans of 32 s). A run that had ended by an age is not counted there, and 0 is charged where
+  every run had ended. A slot that covers several ages takes the largest (a queued job's mean row takes their mean,
+  an ended run holding 0);
 - its own report is carried ahead only by the share of its class's runs still running;
 - a job that names its memory is charged what it named at every slot; a job whose class has kept no memory run is
   charged its class's flat figure, the mean of its last 32 peaks; a job that has outlived every kept run is charged
@@ -453,7 +454,7 @@ From the first defence to the last.
 
 1. **The class's own checks** (section 4). They are measured and counted, and gate nothing.
 2. **The measured floor.** A host's charge is `H = L + R + sum_j b_j` (section 2).
-   - `b_j(k)` is each job's remaining row at slot `k` ahead, so a job past its peak adds less at the slots after it and one before its peak adds it from now.
+   - `b_j(k)` is each job's remaining row at slot `k` ahead, so a job past its peak adds less at the slots after it and one before its peak adds it at the slots it reaches it.
      - A running job is charged at slot 0 at least what it holds now, whatever its flat booking. The
        heartbeat lists each running job with what it holds (`memory_bytes`, the last point of the memory series
        its runtime records), and a report counts while at most 15 s old and from the job's own host. A class
@@ -742,7 +743,7 @@ The minimum, in the repository's simulator and unit tests:
   `memory-curve` at that slot, naming the memory held, the candidate's figure and the limit.
 - **The row:** a queued job's mean row is the recency-weighted mean, by run, of what the runs that reached its age held at
   each slot, an ended run holding 0, with no margin and no cap at flat; a slot that covers several ages takes their
-  mean; its report is carried ahead only by the share of runs still running (`MemoryCurve::mean_charge`). A job on a host is charged its remaining row instead: the same mean of the most each run still held from the slot on (`MemoryCurve::remaining_charge`).
+  mean; its report is carried ahead only by the share of runs still running (`MemoryCurve::mean_charge`). A job on a host is charged its remaining row instead: at each age, the mean of what the runs still running at that age held there, a slot over several ages taking the largest (`MemoryCurve::remaining_charge`).
 - **No removed term:** a job is never charged above its mean row except by its own report; no class floor raises
   it, and a class-mate's higher report does not raise another job's charge.
 - **No swap:** a judged host whose hello reports no swap (Linux: no swap or zswap off; Mac: compressor false) is

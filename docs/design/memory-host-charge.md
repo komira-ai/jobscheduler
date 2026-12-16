@@ -32,8 +32,9 @@ b_j(k) = max( r_j(k),  h_j · s_j(k) )
 
 A queued job `x` fits when `H(k) + m_x(k) ≤ M` at every slot `k`, `m_x` being its own mean row from
 age 0. Once placed, it joins `H` by its remaining row from age 0. The walk, the slots and the test
-are today's. So a job is admitted only when the jobs already on the host, each over the rest of its
-life, and the new job's own row fit the limit together (step E, section 6).
+are today's. So a job is admitted only when the jobs already on the host, each second by second over
+the rest of its life, and the new job's own row fit the limit together at every slot (steps E and F,
+section 6).
 
 The terms:
 - **`j`** runs over the host's live jobs: running, placed and not started, and placed by this walk.
@@ -47,12 +48,15 @@ The terms:
   - **Slots that cover several ages.** Such a slot takes the mean of the ages it covers, not the
     largest.
   - **Unit.** What is stored for each age is the largest second in it (section 3.2).
-- **`r_j(k)`** is the job's **remaining row**: the same population and weights, but each run counts
-  the most it held from the job's age plus `k` to the run's end (0 once it had ended). So a slot
-  charges all the growth a running run still makes after it, not only what it held at that age.
-  A run's figure is never above its own peak, and the row never rises from one slot to the next.
-  The jobs on a host (running, placed and not started, and placed by this walk) are charged by it;
-  a queued job is tested by its mean row `m_j`, and the reading is netted by the mean row now.
+- **`r_j(k)`** is the job's **remaining row**: the same population and weights, but at each age the
+  slot covers only the runs still running at that age count, by their weighted mean of what they
+  held there, and the slot takes the largest of the ages it covers (0 once every run had ended). So
+  a slot charges what a job still running then holds at that age, as the runs that lived to it held
+  it: a run that ended does not lower what the runs still running hold, and the growth a run makes
+  later is charged at the slots it is made in, not at every slot before (step F). The host's slot
+  sums what each of its jobs holds at the same time. The jobs on a host (running, placed and not
+  started, and placed by this walk) are charged by it; a queued job is tested by its mean row
+  `m_j`, and the reading is netted by the mean row now.
 - **`h_j`** is what job `j` reports it holds now, in a report from its own host at most 15 s old
   (`FRESH_MS`). It is 0 for a job with no fresh report.
 - **`s_j(k)`** is the share, by the same weights, of the population still running at age plus `k`.
@@ -276,7 +280,7 @@ Each is a measured or booked figure, with nothing added.
   reading (MEASURED: median 13 to 21 GiB per node).
 - **`L`, the other leases.** It is the figure the scheduler booked for them (MEASURED: 0 in every
   12-11 line).
-- **The walk's own placements.** A job placed in this walk is counted at once, at its remaining row (step E), so
+- **The walk's own placements.** A job placed in this walk is counted at once, at its remaining row (steps E and F), so
   the walk does not place twice into the same room.
 - **`FRESH_MS`** (15 s, `crates/js-sched-placer/src/memory_shadow.rs:78`). It is an age bound on
   measured figures, and adds no memory.
@@ -404,8 +408,9 @@ and the percentile in `remaining_max`.
   - The host reads 145,781 MiB of a 219,119 MiB limit, so the room is 73,338 MiB.
 - **The mean placed the whole burst** before step E. With no class floor, each compile was charged
   its mean row, so the walk could place all ten of the burst in one pass: 10 x 7,194 = 71,940 MiB.
-  Since step E each placement joins the host by its remaining row (7,706 MiB from slot 0), so the
-  walk places nine.
+  Under step E each placement joined the host by its remaining row (7,706 MiB from slot 0), so
+  the walk placed nine. Since step F the row is 9,592 MiB from the job's 128th second, what the
+  long runs held there once the short ones had ended, so the walk places seven.
 - **The overshoot is larger than swap.** On the farm those compiles grew to 19 to 22 GiB. Ten at
   20 GiB is about 128 GiB above the charge, more than a 64 GiB swap file.
 - **On a node with swap:**
@@ -533,12 +538,63 @@ Built (komira-ai/jobscheduler#1486).
 - **The cost.** In a model of a class of compiles of 20 to 50 minutes growing to 12 to 20 GiB, placed
   as the walks place them on a 219,119 MiB host (INFERRED, not measured), a host held at most 10
   to 13 such compiles at once in every case modelled, where the mean row let it reach 21.
+- **Replaced by step F:** each run's most from an age to its end, charged at every slot before.
+
+### Step F. Charge each job what it holds at each age ahead, not its later peak at every slot
+Built (komira-ai/jobscheduler#1490).
+- **Why.** Step E charged each job on a host, at each slot, the most its class's runs still held from
+  then to their ends. A compile holds about 5.8 GiB for most of its life and 10 GiB in its last
+  three minutes, so each was charged its 10 GiB from its start, and a host's slot summed the late
+  peaks of compiles that reach them at different times. The farm's Linux nodes refused jobs while
+  they held far less than they counted: one refusal line read `counted 214704MiB ...
+  reading=104829MiB`, and at the replayed samples below the count was 1.3 to 1.6 times the reading.
+- **What was measured** (MEASURED: the job service's ended runs from 16:40Z to 21:40Z on 2026-12-15,
+  each with its memory series, class and start; the walk's charge replayed every 30 s on each of the
+  five Linux nodes, 3,000 samples, against the placer's own recorded charge at each placement: means
+  within 1% on every node, single placements within about 10 GiB). At the 160 to 215 samples per
+  node when a node's charge was within 3% of its limit, it counted 214 to 216 GiB and its reading
+  showed 134 to 162 GiB. The gap of 53 to 81 GiB was:
+  - 12 to 16 GiB of growth the node's jobs together went on to make: charged rightly;
+  - 68 to 72 GiB of each job's later peak charged at once, though the jobs reached their peaks at
+    different times and the node never held them together;
+  - 1 to 6 GiB of curves above what the runs went on to hold, on the jobs charged by their class's
+    runs, and −6 to −32 GiB on jobs whose class had kept no run yet: they were charged their flat
+    figure, below what they held, and the reading carried the rest;
+  - under 1 GiB of jobs placed and not started; the residual is on both sides and makes no gap.
+- **What changed.** At each age a slot covers, `r_j(k)` counts only the runs still running at that
+  age, by their mean of what they held there, and the slot takes the largest of its ages (section
+  1). A run that ended counts nothing there, as in step E, but no longer lowers what the runs still
+  running hold. No margin, cap or kill is added, and a queued job is still tested by `m_j`.
+- **What it does to the measured nodes** (MEASURED, the same replay). On the jobs charged by their
+  class's runs, the most the charge held a node's jobs to at once was above what they went on to
+  hold at their fullest in 92% of the samples, by 7 GiB on the mean (step E: 98%, by 42 GiB; the
+  mean row: 63%, by 1 GiB). At the samples near the limit it would have counted 159 to 183 GiB
+  where step E counted 214 to 216.
+- **The two compiles that waited** 31 and 35 minutes for a node (`komira_bench_runner_main`,
+  `komira_bench_q6_phases_main`; INFERRED: the placer's recorded charge at the placement nearest
+  their queue time on each node, less the replayed difference of the two rows). Step E's charge
+  there was 186 to 214 GiB of the 214 GiB the nodes book; this one's was 127 to 156 GiB, and left 49 to
+  78 GiB beside each compile's own mean row on every node. In 7 of the 10 cases the node then held at
+  most what it projected; in the other three it held 3, 7 and 30 GiB more, the 30 GiB of a job
+  whose class had kept no run, charged its flat figure under either rule.
+- **A class of short and long runs.** Where most of a class's runs end early and a few run long,
+  a job past the short runs' end is charged what the long runs hold, not their share of the class:
+  in the placer's model of eight 20 s runs of 2 GiB and two that then hold 46 GiB to 120 s, a host
+  of 191 GiB takes four jobs, where step E took eighteen. Step E's own case (the next point) is
+  the reason: jobs of one class on one host tend to run alike, and there thirteen full compiles
+  were charged as if half of them would end short. A job that does end short leaves the host at
+  the next walk with its charge, so the jobs behind it wait only as long as the short runs last;
+  one that runs long was charged what it then holds.
+- **Step E's case still holds.** In its model of a class of short and full compiles, the thirteen
+  compiles still refuse a fourteenth, now at slot 89 (928 to 960 s ahead, 218,045.5 MiB counted
+  with the residual and its 8,934 MiB mean row) where step E refused it at slot 0 (241,725 MiB),
+  and six still take one (`crates/js-sched-placer/src/memory_rest_of_life_tests.rs`).
 
 ## 7. Decisions
 
 | # | Question | Decision |
 |---|---|---|
-| 1 | What a job is charged | A job on a host: its class's recency-weighted remaining row, the most each run that reached its age still held from each age on; an ended run counts 0 (step E). A queued job is tested by its mean row. Its own report is carried ahead only by the share of runs still running. No margin of any kind |
+| 1 | What a job is charged | A job on a host: its class's recency-weighted remaining row, at each age ahead what the runs that reached its age and still ran at that age held there; an ended run is not counted (steps E and F). A queued job is tested by its mean row. Its own report is carried ahead only by the share of runs still running. No margin of any kind |
 | 2 | Weighted mean or last `n` | The weighted mean, over the store that exists: 64 runs, 6 h half-life. For the flat figure, the mean of the last 32 peaks |
 | 3 | The unit | Accept the mean of span maxima. Step A measures the difference |
 | 4 | Runs that were not clean | Keep today's rule: learned only when they raise the level |

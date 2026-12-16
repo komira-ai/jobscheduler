@@ -1,9 +1,9 @@
 //! A host's jobs charged over the rest of their lives, under `--placement-curves on`
 //! (`memory_room`, `docs/design/memory-host-charge.md`, section 1): each job on a host is charged
-//! at each slot ahead the mean, over its class's kept runs that reached its age, of the most each
-//! still held from then to its end, so the growth a compile has still to make is charged at the
-//! slots before it, and a queued job is placed only when that charge and its own mean row fit
-//! the host together.
+//! at each slot ahead the mean, over its class's kept runs that reached its age and were still
+//! running at the age it will be there, of what each held at that age, so the growth a compile has
+//! still to make is charged at the slots it makes it in, and a queued job is placed only when that
+//! charge and its own mean row fit the host together at every slot.
 //!
 //! The rig is the farm's: Mojo compiles of one class, `so`, on a host that books 219,119 MiB
 //! and whose reading shows 16,445 MiB beyond what its jobs hold, as the job service's refusal
@@ -163,26 +163,25 @@ fn thirteen_full_compiles_go_on_to_hold_more_than_the_host_books() {
     assert_eq!(fullest(&[thirteen, vec![0]].concat()), 236_565);
 }
 
-/// Asserts a compile is refused on a host whose compiles, each over the rest of its life, already
-/// fill it: the thirteen are charged at slot 0 the most their class's runs that reached their age
-/// still held, 16,384 MiB each for the ten not yet 20 minutes old (the mean of the full runs'
-/// 20,480 MiB and the short runs' 12,288 MiB) and 20,480 MiB each for the three the short runs did
-/// not reach, so `a` counts 241,725 MiB with the residual there, and the fourteenth, charged its
-/// mean row's 2,048 MiB at slot 0, is refused there. Before, each was charged what the runs held
-/// at each age ahead, and the fourteenth was placed.
-/// Catches a running job charged what its class held at each age ahead alone, not the growth it
-/// has still to make after it.
+/// Asserts a compile is refused on a host whose compiles, each over the rest of its life, will fill
+/// it: at each slot ahead the thirteen are charged what their class's runs still running at the
+/// age each will be there held at that age (the mean of the full and the short runs while both
+/// ran, the full runs' alone once the short ones had ended), so at slot 89 (928 to 960 s ahead)
+/// `a` counts 228,637,278,208 bytes (218,045.5 MiB) with the residual, and the fourteenth, charged
+/// its mean row's 8,934 MiB there, is refused at that slot. The mean row, which counts the short
+/// runs as 0 once they ended, placed it; each run's most from an age to its end charged at every
+/// slot before refused it at slot 0, counting 241,725 MiB. Catches a running job charged what its
+/// class held at each age with the runs that ended counted as 0 beside the runs still running.
 #[test]
 fn a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room() {
     let mut a = Host::new(&ages(13));
     let (placed, refused) = a.walk();
     assert!(placed.is_empty(), "{placed:?}");
-    let counted = (RESIDUAL_MIB + 10 * 16_384 + 3 * 20_480) * MIB;
-    assert_eq!(counted, 241_725 * MIB);
-    let figures = ("so-next".to_owned(), counted, 2_048 * MIB, ROOM);
+    let counted = 228_637_278_208;
+    let figures = ("so-next".to_owned(), counted, 8_934 * MIB, ROOM);
     assert_eq!(refused, Some(figures));
     let held = charge(&a.engine, "a").unwrap();
-    assert_eq!(held.held_at(0), counted);
+    assert_eq!(held.held_at(89), counted);
 }
 
 /// Asserts the boundary: a host with six of the compiles (2 to 12 minutes old), whose growth to

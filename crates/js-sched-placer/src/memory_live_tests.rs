@@ -1,6 +1,6 @@
 //! What a running job's report of the memory it holds now does to the mean memory charge under
 //! `--placement-curves on` (`memory_mean`): a live job is charged, at each slot ahead, the larger
-//! of its class's remaining row (the most its runs still held from then to their end) and its
+//! of its class's remaining row (what its runs still running at each age held there) and its
 //! report carried by the share of the class's runs still running there, and the host's reading is
 //! netted of what its jobs report holding (at most their mean row now). Every walk is a whole
 //! walk over open hosts at a farm time the test sets, as the memory charge's own tests make it.

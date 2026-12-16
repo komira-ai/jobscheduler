@@ -38,7 +38,7 @@ impl PassMetrics for Quiet {
 
 /// Asserts the line a pass logs for a host refused as `memory-curve` beside a job the same walk
 /// placed there. Host `a` runs `run-1` of `compile` 30 s old (charged 1 GiB by its remaining row,
-/// the most the runs still held from its age, no margin; it reports nothing) and its reading
+/// what the runs held at each age ahead, no margin; it reports nothing) and its reading
 /// shows that much in use; of two queued jobs of `compile`, `c-1` is placed (charged 10 GiB at
 /// slot 0, its remaining row from age 0) and `c-2` refused at slot 0 (11 GiB counted + 10 GiB
 /// new, its mean row from age 0, > 20 GiB). The pass's line reads, after the figures it always
