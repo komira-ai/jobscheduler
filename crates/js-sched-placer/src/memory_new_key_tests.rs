@@ -8,9 +8,9 @@
 //!
 //! The rig is the farm's case: a host that books 219,119 MiB and whose reading shows 16,445 MiB
 //! beyond its jobs; Mojo compiles of one target, `sdk_exec`, whose coverage test compiles hold
-//! 2,048 MiB for their first minute and 15,360 MiB from then to their end at 600 s; and the kind's
+//! 2,048 MiB for their first 64 s and 15,360 MiB from then to their end at 600 s; and the kind's
 //! last 32 runs, four of those and 28 library compiles of another target, `json`, of 1,536 MiB for
-//! 60 s, so the kind's mean is 3,264 MiB. Every key of the tests' queued and running jobs is a
+//! 64 s, so the kind's mean is 3,264 MiB. Every key of the tests' queued and running jobs is a
 //! coverage test compile of `sdk_exec` that has never run.
 
 use std::collections::BTreeMap;
@@ -40,9 +40,9 @@ const ROOM: u64 = 219_119 * MIB;
 const RESIDUAL_MIB: u64 = 16_445;
 
 /// The seconds of a point of the runs' memory series.
-const EVERY: u32 = 10;
+const EVERY: u32 = 8;
 
-/// What a coverage test compile of `sdk_exec` holds from its first minute to its end, in MiB.
+/// What a coverage test compile of `sdk_exec` holds from its 64th second to its end, in MiB.
 const FULL_MIB: u64 = 15_360;
 
 /// The `size-class` label of `sdk_exec`'s compiles: its target and kind.
@@ -59,14 +59,14 @@ fn test_compile(test: &str) -> String {
     format!("komira//src/sdk_exec:sdk_exec mojo_compile cov/tests/{test}/{test}")
 }
 
-/// A coverage test compile of `sdk_exec`: 2,048 MiB for 60 s, then [`FULL_MIB`] to 600 s.
+/// A coverage test compile of `sdk_exec`: 2,048 MiB for 64 s, then [`FULL_MIB`] to 600 s.
 fn full() -> Vec<u32> {
-    [vec![2_048; 6], vec![15_360; 54]].concat()
+    [vec![2_048; 8], vec![15_360; 67]].concat()
 }
 
-/// A library compile of `json`: 1,536 MiB for 60 s.
+/// A library compile of `json`: 1,536 MiB for 64 s.
 fn small() -> Vec<u32> {
-    vec![1_536; 6]
+    vec![1_536; 8]
 }
 
 /// Teaches the engine's history four coverage test compiles of `sdk_exec`, each of its own
@@ -193,7 +193,7 @@ fn charged_alone(engine: &mut Engine, tables: &Tables, spec: js_jobs::JobSpec) -
 fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let (mut engine, tables) = farm();
     let spec = spec_of_action(&test_compile("test_run_sql_q6"), (SDK_EXEC, KIND));
-    let own = memory_run_of(&tables, ("q6-once", spec.clone()), (EVERY, &[4_096; 40]));
+    let own = memory_run_of(&tables, ("q6-once", spec.clone()), (EVERY, &[4_096; 50]));
     assert!(engine.sizes().observe(&own, run_booking()));
     let jobs = charged_alone(&mut engine, &tables, spec);
     assert_eq!(jobs[0], 4_096 * MIB);

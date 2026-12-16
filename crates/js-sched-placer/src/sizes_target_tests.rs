@@ -131,8 +131,8 @@ fn a_restarted_server_keeps_the_target_class_s_memory_runs() {
     assert!(first.load_sizes(&tables.jobs).unwrap().is_none());
     let teaching = first.begin_teaching(&tables.jobs, super::super::BRIDGE_PAGES);
     first.teach(teaching.unwrap());
-    let points = [vec![2_048; 6], vec![15_360; 54]].concat();
-    let run = memory_run_of(&tables, ("cte", spec("test_run_sql_cte")), (10, &points));
+    let points = [vec![2_048; 8], vec![15_360; 67]].concat();
+    let run = memory_run_of(&tables, ("cte", spec("test_run_sql_cte")), (8, &points));
     assert!(first.engine().sizes().observe(&run, run_booking()));
     pass(&first, &tables);
     let second = placer();
