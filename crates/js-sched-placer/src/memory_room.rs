@@ -492,6 +492,10 @@ impl Engine {
 mod cap_tests;
 
 #[cfg(test)]
+#[path = "memory_late_tests.rs"]
+mod late_tests;
+
+#[cfg(test)]
 #[path = "memory_live_tests.rs"]
 mod live_tests;
 
