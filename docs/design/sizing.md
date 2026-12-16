@@ -178,7 +178,9 @@ them as the `usage` of the job's result (`docs/design/agent-wire.md`), with the 
 the group's non-file memory about once a second while the job runs, `memory.current` less `file - shmem` and less
 `slab_reclaimable` of its `memory.stat` (anonymous memory, the kernel memory the kernel cannot free, shared memory and tmpfs; no
 page cache of the files the job read, through a mount of the tree store or anywhere else, and no reclaimable slab, which the kernel
-can drop), and sends the most of each span as the result's `memory_series`. The peak a run teaches
+can drop), plus the group's pages in swap (`memory.swap.current`, which `memory.current` leaves out: a page in zswap counts once,
+at its whole size, its compressed copy and the swap cache taken off the memory side), and sends the most of each span as the
+result's `memory_series`, marked `counts_swap` (`docs/design/agent-wire.md`). The peak a run teaches
 its class is that series' largest point when the result has a whole one (not a `partial` series of a run adopted after an agent
 restart); otherwise it is `memory.peak`, which counts page cache as well. On the farm, page cache was about a tenth of running jobs'
 `memory.peak` (a read of every running job's group on six hosts: 31.7 of 325.8 GiB of peaks, 8% for the median build job). A Mac's native runtime sends the same fields from samples of the run's processes and its supervisor's wait of
@@ -209,11 +211,15 @@ the estimator takes a run whose swap peak is above 0 as a held sample of its pea
 the same moment, so the most it can have held at once, which errs toward booking more; with its booking as a floor
 when it also reached its booking), kept below the host like any held sample (`js_sizing::Run::swap_peak_bytes`). A run with no
 swap peak reported (an agent from before the field, a kernel that does not count a group's swap, every run recorded before it)
-counts as having swapped nothing.
+counts as having swapped nothing. A run whose peak is the largest point of a series that counts swap holds its pages in swap in
+that peak already, at each sample: the placer gives the estimator no swap peak for it, so it is a measured sample of that peak.
+The job store keeps the series' mark beside it (tag 86 of a job row, tag 16 of a retried attempt), so a run read back from the
+store at a server's start is taught the same. A series without the mark (an agent from before it, a Mac's, every run recorded
+before it) still has its run's swap peak added.
 A run the kernel ended because its host ran short of memory, not for its own limit, is a held sample of its peak plus its swap peak
 in the same way, whatever its wall time, and sets no floor: what it held until the kill is a lower bound of its need
 (`js_sizing::Outcome::NodePressureKill`, [memory-over-time.md](memory-over-time.md) build step 1b). The job service retries such an
-attempt and keeps what it used up to the kill on the attempt (its peak, its swap peak and its memory series); the placer teaches it
+attempt and keeps what it used up to the kill on the attempt (its peak, its swap peak and its memory series, with whether that counts swap); the placer teaches it
 once, when a pass frees the attempt or when a start reads the job's history, and teaches a job's last such end from its result.
 A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
 group's `memory.peak`, exact whatever the run's length) and no CPU sample: the placer hands the estimator a one-second wall and no CPU time for it. A run's CPU sample is its mean: its CPU time over its wall time, which every run

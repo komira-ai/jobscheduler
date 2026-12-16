@@ -772,9 +772,10 @@ pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
 /// `memory.stat`: its anonymous memory, the kernel memory the kernel cannot free and its shared
 /// memory and tmpfs pages, which the kernel cannot drop, and none of the page cache of the files
 /// it read or of its reclaimable slab, which it can (an agent of an earlier release counts the
-/// reclaimable slab as held). On a Mac, which runs a job as the processes of an account, it is
-/// their physical footprint together, which counts no file page either. The agent samples it
-/// about once a second while the job runs.
+/// reclaimable slab as held). A series that `counts_swap` adds the group's pages in swap to
+/// it, which `memory.current` leaves out and the job still holds. On a Mac, which runs a job as
+/// the processes of an account, it is their physical footprint together, which counts no file
+/// page either. The agent samples it about once a second while the job runs.
 ///
 /// The series starts at one second a point. Each time a run outlasts its points, neighbouring
 /// points are combined in pairs by their maximum and the granularity doubles, as a
@@ -801,6 +802,16 @@ pub struct MemorySeries {
     /// out when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// Whether each point counts the job's pages in swap as well: on Linux the group's
+    /// `memory.swap.current`, with a page in zswap counted at its whole size and once. Set by
+    /// the crun runtime of an agent from this field on, whose points are the most the job
+    /// held in memory and in swap together; the server then takes their largest as what the
+    /// run held, and adds no swap peak to it. Left out when false: a series of an agent from
+    /// before the field, and a Mac's, counts no swap. A server from before the field ignores
+    /// it and adds the run's swap peak to the largest point, so a run that swapped is taken
+    /// as holding more than it did, by at most that peak.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_swap: bool,
 }
 
 /// A [`MemorySeries`] as text, before it is checked.
@@ -811,6 +822,8 @@ struct MemorySeriesText {
     run_usec: u64,
     #[serde(default)]
     partial: bool,
+    #[serde(default)]
+    counts_swap: bool,
 }
 
 impl TryFrom<MemorySeriesText> for MemorySeries {
@@ -834,6 +847,7 @@ impl TryFrom<MemorySeriesText> for MemorySeries {
             points: text.points,
             run_usec: text.run_usec,
             partial: text.partial,
+            counts_swap: text.counts_swap,
         })
     }
 }
@@ -908,7 +922,8 @@ pub struct HeldJob {
     /// The memory the running job holds now, in bytes: the last point of the memory series
     /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
     /// runtime's polls of its container: on Linux the non-file memory of its control group,
-    /// `memory.current - (file - shmem) - slab_reclaimable`; on a Mac the physical footprint
+    /// `memory.current - (file - shmem) - slab_reclaimable`, plus its pages in swap for a
+    /// series that [counts swap](MemorySeries::counts_swap); on a Mac the physical footprint
     /// of its processes),
     /// the most it held in the series' last span, a MiB a point. Sent only while the job is
     /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new

@@ -33,13 +33,19 @@
 //! know and writes it back unchanged.
 //!
 //! Tag 85 is the usage's open-file peak (a `u64` of open files), written and read as tag 74 is.
+//!
+//! Tag 86 says the memory series of tag 65 counts the job's pages in swap
+//! ([`MemorySeries::counts_swap`]): a byte 1, written only beside a tag 65 whose series counts
+//! swap, and read only beside tag 65. A series without it, as every one written before it, reads
+//! as one that counts no swap; a build from before it keeps it as a field it does not know and
+//! writes it back unchanged, and a byte other than 0 or 1 is refused with the tag named.
 
 use js_state::StoreTime;
 use js_types::{CpuSeries, MemorySeries};
 
 use self::job_result_tag::{
     RESULT_CPU_PEAK, RESULT_CPU_PRESSURE_SOME, RESULT_CPU_SERIES, RESULT_CPU_THROTTLE,
-    RESULT_MEMORY_SERIES, RESULT_OPEN_FILES_PEAK, RESULT_SWAP_PEAK,
+    RESULT_MEMORY_SERIES, RESULT_MEMORY_SERIES_SWAP, RESULT_OPEN_FILES_PEAK, RESULT_SWAP_PEAK,
 };
 use super::rootfs_fields::job_rootfs_tag::RESULT_INPUT_FAILURE as INPUT_FAILURE;
 use super::{
@@ -89,6 +95,9 @@ pub(crate) mod job_result_tag {
     /// [`RESULT_USAGE`](crate::codec::job_tag::RESULT_USAGE) when the agent reported it (u64),
     /// after the open files the job asks for, 84. Read only beside [`RESULT_USAGE`](crate::codec::job_tag::RESULT_USAGE).
     pub const RESULT_OPEN_FILES_PEAK: u16 = 85;
+    /// Whether the memory series of [`RESULT_MEMORY_SERIES`] counts the job's pages in swap (a
+    /// byte 1), written beside it when it does. Read only beside it.
+    pub const RESULT_MEMORY_SERIES_SWAP: u16 = 86;
 }
 
 /// Puts the fields of `result`, when there is one, in `row`.
@@ -142,6 +151,10 @@ pub(super) fn put_result(row: &mut Writer, result: Option<&JobResult>) {
         RESULT_MEMORY_SERIES,
         memory_series_value(result.memory_series.as_ref()),
     );
+    row.put_opt(
+        RESULT_MEMORY_SERIES_SWAP,
+        memory_series_swap_value(result.memory_series.as_ref()),
+    );
     row.put_opt(INPUT_FAILURE, result.input_failure.as_deref().map(text));
 }
 
@@ -180,7 +193,10 @@ pub(super) fn take_result(fields: &mut Fields) -> Result<Option<JobResult>, Deco
         }),
         logs: fields.opt(t::RESULT_LOGS, lengths_of)?,
         cpu_series: fields.opt(RESULT_CPU_SERIES, series_of)?,
-        memory_series: fields.opt(RESULT_MEMORY_SERIES, memory_series_of)?,
+        memory_series: counting_swap(
+            fields.opt(RESULT_MEMORY_SERIES, memory_series_of)?,
+            fields.opt(RESULT_MEMORY_SERIES_SWAP, bool_of)?,
+        ),
         input_failure: fields.opt(INPUT_FAILURE, text_of)?,
     }))
 }
@@ -253,6 +269,27 @@ pub(super) fn memory_series_value(series: Option<&MemorySeries>) -> Option<Vec<u
     series
         .filter(|series| series.is_well_formed())
         .map(memory_series)
+}
+
+/// The value of the swap flag of `series`: a byte 1 when the series is written
+/// ([`memory_series_value`]) and counts swap, else nothing.
+pub(super) fn memory_series_swap_value(series: Option<&MemorySeries>) -> Option<Vec<u8>> {
+    series
+        .filter(|series| series.is_well_formed() && series.counts_swap)
+        .map(|_| vec![1])
+}
+
+/// `series` as read with its swap flag `counts_swap`: a flag that is absent counts no swap, and
+/// a flag without a series is nothing.
+pub(super) fn counting_swap(
+    series: Option<MemorySeries>,
+    counts_swap: Option<bool>,
+) -> Option<MemorySeries> {
+    let counts_swap = counts_swap.unwrap_or(false);
+    series.map(|series| MemorySeries {
+        counts_swap,
+        ..series
+    })
 }
 
 /// A memory series value: the head of a [`series`] value, then each point (`u32`), all

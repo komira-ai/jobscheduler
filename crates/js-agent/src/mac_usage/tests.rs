@@ -159,6 +159,7 @@ fn the_series_follow_the_samples_and_end_where_the_run_was_seen_to_end() {
             points: vec![0, 100, 300],
             run_usec: 3 * S,
             partial: false,
+            counts_swap: false,
         })
     );
 }

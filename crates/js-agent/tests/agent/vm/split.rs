@@ -409,6 +409,7 @@ fn a_memory_series_is_the_answer_of_the_runtime_that_holds_the_run() {
         points: vec![64, 128],
         run_usec: 2_000_000,
         partial: false,
+        counts_swap: false,
     };
     fake.report_memory_series("run-plain", series.clone());
     assert_eq!(with.memory_series(&on_host), Some(series));

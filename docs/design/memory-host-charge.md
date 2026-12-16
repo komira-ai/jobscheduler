@@ -48,6 +48,11 @@ The terms:
   - **Slots that cover several ages.** Such a slot takes the mean of the ages it covers, not the
     largest.
   - **Unit.** What is stored for each age is the largest second in it (section 3.2).
+  - **What a second holds.** What the run's group held in memory and in swap together: a Linux run's
+    memory series counts its pages in swap (`memory.swap.current`, a page in zswap once, at its whole
+    size; [agent-wire.md](agent-wire.md), `JobResult.memory_series`). A run of an agent from before
+    that counts its memory alone, so a run its host pushed into swap was learned below what it held,
+    and the next walk charged its class too little.
 - **`r_j(k)`** is the job's **remaining row**: the same population and weights, but at each age the
   slot covers only the runs still running at that age count, by their weighted mean of what they
   held there, and the slot takes the largest of the ages it covers (0 once every run had ended). So
@@ -58,7 +63,8 @@ The terms:
   started, and placed by this walk) are charged by it; a queued job is tested by its mean row
   `m_j`, and the reading is netted by the mean row now.
 - **`h_j`** is what job `j` reports it holds now, in a report from its own host at most 15 s old
-  (`FRESH_MS`). It is 0 for a job with no fresh report.
+  (`FRESH_MS`). It is 0 for a job with no fresh report. The report is its memory series' last point, so
+  it counts the job's pages in swap as the series does, as the reading behind `R` counts the host's.
 - **`s_j(k)`** is the share, by the same weights, of the population still running at age plus `k`.
   So `s_j(0) = 1`, and `s_j(k)` falls to 0 when every such run has ended.
   - **`h_j · s_j(k)`** is the job's own report, carried ahead only as far as its class says the job

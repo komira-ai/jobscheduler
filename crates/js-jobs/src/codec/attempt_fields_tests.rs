@@ -476,6 +476,74 @@ fn an_attempts_usage_has_these_bytes() {
     }
 }
 
+/// An attempt whose memory series counts its pages in swap writes tag 16, a byte 1, after tag
+/// 15, whose bytes are a plain series', and reads back as counting swap; an entry without tag
+/// 16, as every one written before it, reads its series as counting no swap, and a 0 the same;
+/// a tag 16 beside no tag 15 reads with no usage; and a byte other than 0 or 1 is refused with
+/// the tag named.
+///
+/// Catches the flag of a retried attempt's series lost across a write and a read, which would
+/// have the placer add the kill's swap peak to a series that holds it already, and a flag read
+/// without a series.
+#[test]
+fn an_attempts_series_that_counts_swap_is_marked_by_tag_16() {
+    let name = "an_attempts_series_that_counts_swap_is_marked_by_tag_16";
+    assert_eq!(attempt_tag::MEMORY_SERIES_SWAP, 16, "{name}: the tag");
+    let plain = MemorySeries::new(1, vec![256, 6144], 1_500_000, false).expect("a series");
+    let counting = MemorySeries {
+        counts_swap: true,
+        ..plain.clone()
+    };
+    let mut attempt = second_attempt();
+    attempt.end.usage = Some(AttemptUsage {
+        memory_series: Some(counting),
+        ..AttemptUsage::default()
+    });
+    let mut job = bare_job();
+    job.attempt = AttemptTrail::from_parts(2, vec![attempt], 0, None, BTreeSet::new());
+    let row = encode_job(&job).expect("encodes");
+    assert_eq!(decode_job(&row), Ok(job), "{name}: read back");
+
+    let mut series_bytes = vec![0, 1];
+    series_bytes.extend_from_slice(&1_500_000u64.to_be_bytes());
+    series_bytes.push(0);
+    series_bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0, 0x18, 0]);
+    let fields = [entry_fields(1), vec![fld(15, &series_bytes)]].concat();
+    let usage_of = |fields: &[Vec<u8>]| {
+        let read = decode_job(&job_row_with_entry(&row_of(fields))).expect("reads");
+        read.attempt.history()[0].end.usage.clone()
+    };
+    let with_series = |series: MemorySeries| {
+        Some(AttemptUsage {
+            memory_series: Some(series),
+            ..AttemptUsage::default()
+        })
+    };
+    let marked = with(&fields, 16, &[1]);
+    assert_eq!(
+        usage_of(&marked),
+        with_series(MemorySeries {
+            counts_swap: true,
+            ..plain.clone()
+        }),
+        "{name}: marked"
+    );
+    assert_eq!(
+        usage_of(&fields),
+        with_series(plain.clone()),
+        "{name}: older"
+    );
+    let zero = with(&fields, 16, &[0]);
+    assert_eq!(usage_of(&zero), with_series(plain), "{name}: zero");
+    let lone = with(&entry_fields(1), 16, &[1]);
+    assert_eq!(usage_of(&lone), None, "{name}: no series");
+    assert_eq!(
+        entry_error(&with(&fields, 16, &[2])),
+        DecodeError::BadValue { tag: 16 },
+        "{name}: refused"
+    );
+}
+
 /// An attempt whose series is not well formed (a granularity that is no power of two) keeps
 /// its peak and writes no series, so its row still reads.
 ///
@@ -490,6 +558,7 @@ fn an_attempts_series_that_is_not_well_formed_is_not_written() {
         points: vec![1, 2],
         run_usec: 2_000_000,
         partial: false,
+        counts_swap: false,
     };
     attempt.end.usage = Some(AttemptUsage {
         peak_memory_bytes: Some(7),
