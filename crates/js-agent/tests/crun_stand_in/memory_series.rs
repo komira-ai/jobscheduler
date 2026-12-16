@@ -1,6 +1,7 @@
 //! A run's non-file memory second by second (`--memory-series`) over the stand-in `crun`: the
-//! runtime reads `memory.current`, `memory.stat` and `memory.swap.current` of the lease's group at each poll of the
-//! running job, on the agent's monotonic clock, and gives the series once the job has ended.
+//! runtime reads `memory.current`, `memory.stat` and `memory.swap.current` of the lease's group
+//! at each poll of the running job, on the agent's monotonic clock, and gives the series once
+//! the job has ended.
 //! Each test moves its own monotonic clock by hand and writes the memory files itself; nothing
 //! waits for time. A job that is stopped is started with [`crate::adopt::started`].
 

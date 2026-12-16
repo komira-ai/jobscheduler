@@ -90,8 +90,9 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   the physical footprint of the run's processes together, which counts no file page either. The crun runtime adds the group's pages
   in swap to each sample and sends `"counts_swap":true` (left out when false): `memory.current` does not count a page in swap, which
   the job still holds. A page in zswap holds a swap slot, so `memory.swap.current` counts it at its whole size, and its compressed
-  copy is charged to `memory.current` (`zswap` of `memory.stat`); a page in the swap cache is in memory and keeps its slot, so both
-  count it (`swapcached`). A sample is `memory.current - (file - shmem) - slab_reclaimable - zswap - swapcached + memory.swap.current`,
+  copy is charged to `memory.current` (`zswap` of `memory.stat`). A page in the swap cache is in memory and keeps its slot, so both
+  count it, and the kernel counts the swap cache among the group's file pages (`file` holds `swapcached`), so `file - shmem` takes it
+  off the memory side already. A sample is `memory.current - (file - shmem) - slab_reclaimable - zswap + memory.swap.current`,
   each subtraction stopping at 0, so each page counts once at its whole size; a group without `memory.swap.current` (a kernel that
   does not account a group's swap) samples as before, its compressed copies kept. A server takes the largest point of a whole series
   that counts swap as what the run held, and adds no swap peak to it. A series without the key (an agent from before it, a Mac's)

@@ -10,10 +10,12 @@
 //! kernel moved to swap, which the job still holds and needs back.
 //!
 //! A page in zswap holds a swap slot, so `memory.swap.current` counts it at its whole size, and
-//! its compressed copy is charged to the group's memory (`zswap` of `memory.stat`); a page in
-//! the swap cache is in memory and keeps its slot, so both files count it (`swapcached`). Each
-//! counts once: the compressed copies and the swap cache come off the memory side when the swap
-//! side is read. A group without `memory.swap.current` (a kernel that does not account a
+//! its compressed copy is charged to the group's memory (`zswap` of `memory.stat`): the
+//! compressed copies come off the memory side when the swap side is read, so each such page
+//! counts once. A page in the swap cache is in memory and keeps its slot, so both files count
+//! it; the kernel counts the swap cache among the group's file pages (`file` of `memory.stat`,
+//! which `swapcached` is part of), so the non-file memory has it off already and it counts
+//! once, through swap. A group without `memory.swap.current` (a kernel that does not account a
 //! group's swap) counts its non-file memory alone, its compressed copies included.
 
 use std::path::Path;
@@ -47,15 +49,13 @@ fn nonfile(current: u64, stat: &str) -> Option<u64> {
 
 /// The non-file memory `held` plus `swap`, the group's `memory.swap.current`, less what both
 /// count: the compressed copies of its pages in zswap (`zswap` of the `memory.stat` text
-/// `stat`), whose pages `swap` counts at their whole size, and its swap cache (`swapcached`),
-/// pages in memory that keep their swap slot. A key the text lacks, or that is not a number,
-/// counts 0 (a kernel without zswap, or from before the key). The subtraction stops at 0.
+/// `stat`), whose pages `swap` counts at their whole size. A `zswap` the text lacks, or that is
+/// not a number, counts 0 (a kernel without zswap, or from before the key). The subtraction
+/// stops at 0. The swap cache needs nothing taken off: `held` has it off already, with the
+/// group's file pages.
 fn with_swap(held: u64, swap: u64, stat: &str) -> u64 {
     let zswap = parse_stat_key(stat, "zswap").unwrap_or(0);
-    let cached = parse_stat_key(stat, "swapcached").unwrap_or(0);
-    held.saturating_sub(zswap)
-        .saturating_sub(cached)
-        .saturating_add(swap)
+    held.saturating_sub(zswap).saturating_add(swap)
 }
 
 #[cfg(test)]

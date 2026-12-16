@@ -66,7 +66,7 @@ fn the_largest_result_without_a_tail_fits_the_reserve() {
             points: vec![u32::MAX; js_agent_wire::MEMORY_SERIES_MAX_POINTS],
             run_usec: u64::MAX,
             partial: true,
-            counts_swap: false,
+            counts_swap: true,
         }),
         host_memory: true,
     };

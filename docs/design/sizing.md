@@ -179,7 +179,7 @@ the group's non-file memory about once a second while the job runs, `memory.curr
 `slab_reclaimable` of its `memory.stat` (anonymous memory, the kernel memory the kernel cannot free, shared memory and tmpfs; no
 page cache of the files the job read, through a mount of the tree store or anywhere else, and no reclaimable slab, which the kernel
 can drop), plus the group's pages in swap (`memory.swap.current`, which `memory.current` leaves out: a page in zswap counts once,
-at its whole size, its compressed copy and the swap cache taken off the memory side), and sends the most of each span as the
+at its whole size, its compressed copy taken off the memory side; the swap cache, among the file pages, is off it already), and sends the most of each span as the
 result's `memory_series`, marked `counts_swap` (`docs/design/agent-wire.md`). The peak a run teaches
 its class is that series' largest point when the result has a whole one (not a `partial` series of a run adopted after an agent
 restart); otherwise it is `memory.peak`, which counts page cache as well. On the farm, page cache was about a tenth of running jobs'

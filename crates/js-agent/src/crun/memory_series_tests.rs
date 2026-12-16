@@ -63,7 +63,8 @@ fn non_file_memory_is_read_from_the_groups_files() {
 /// and nothing in swap reports 6 GiB, and once the kernel moves 4 GiB of it to swap
 /// (`memory.current` falls to 2 GiB while `memory.swap.current` rises to 4 GiB) it still
 /// reports 6 GiB, the sum, not 2 GiB; a page that is in RAM and keeps its swap slot (the
-/// swap cache, `swapcached`, which both files count) counts once; a group without
+/// swap cache, which both files count, and which the kernel counts among the group's file
+/// pages, `file` holding `swapcached`) counts once; a group without
 /// `memory.swap.current` (a kernel that does not account a group's swap) reports its
 /// non-file memory as before. Catches a job's series that loses what its host pushed to swap.
 #[test]
@@ -79,10 +80,12 @@ fn a_groups_pages_in_swap_are_held() {
     write("memory.current", 2 * gib).unwrap();
     write("memory.swap.current", 4 * gib).unwrap();
     assert_eq!(nonfile_of(at), Some(6 * gib));
-    let cached = format!("anon {}\nfile 0\nshmem 0\nswapcached {gib}\n", 3 * gib);
+    // 3 GiB in RAM alone, 1 GiB in RAM and in swap (the swap cache, inside `file`), 3 GiB in
+    // swap alone: 7 GiB in all.
+    let cached = format!("anon {}\nfile {gib}\nshmem 0\nswapcached {gib}\n", 4 * gib);
     std::fs::write(at.join("memory.stat"), cached).unwrap();
-    write("memory.current", 3 * gib).unwrap();
-    assert_eq!(nonfile_of(at), Some(6 * gib));
+    write("memory.current", 4 * gib).unwrap();
+    assert_eq!(nonfile_of(at), Some(7 * gib));
     std::fs::remove_file(at.join("memory.swap.current")).unwrap();
     assert_eq!(nonfile_of(at), Some(3 * gib));
 }
@@ -114,12 +117,12 @@ fn a_groups_pages_in_zswap_count_at_their_whole_size_once() {
 }
 
 /// Asserts the bounds of counting swap: a `memory.swap.current` that is not a number counts the
-/// non-file memory alone, as a missing one does; more compressed copies and swap cache than the
-/// non-file memory holds take it to 0, never below, before the swap is added; a key of
-/// `memory.stat` that is not a number counts 0; and a group that holds nothing in swap reports
-/// its non-file memory, its swap cache taken off (none can be in it with nothing in swap).
-/// Catches a garbled swap file that drops the sample, a subtraction that wraps, and a garbled
-/// key that drops the swap.
+/// non-file memory alone, as a missing one does; more compressed copies than the non-file
+/// memory holds take it to 0, never below, before the swap is added; a `zswap` that is not a
+/// number counts 0; a `swapcached` changes nothing (the non-file memory has the swap cache off
+/// already); and a group that holds nothing in swap reports its non-file memory. Catches a
+/// garbled swap file that drops the sample, a subtraction that wraps, a garbled key that drops
+/// the swap, and the swap cache taken off twice.
 #[test]
 fn counting_swap_stops_at_its_bounds() {
     let dir = TestDir::under(std::env::temp_dir(), "memory-series-swap-bounds");
@@ -128,11 +131,9 @@ fn counting_swap_stops_at_its_bounds() {
     std::fs::write(at.join("memory.stat"), "file 0\nshmem 0\nzswap 700\n").unwrap();
     std::fs::write(at.join("memory.swap.current"), "x\n").unwrap();
     assert_eq!(nonfile_of(at), Some(1_000));
-    assert_eq!(
-        with_swap(1_000, 5_000, "zswap 700\nswapcached 600\n"),
-        5_000
-    );
-    assert_eq!(with_swap(1_000, 5_000, "zswap x\nswapcached y\n"), 6_000);
-    assert_eq!(with_swap(1_000, 0, "zswap 0\nswapcached 0\n"), 1_000);
+    assert_eq!(with_swap(1_000, 5_000, "zswap 1700\n"), 5_000);
+    assert_eq!(with_swap(1_000, 5_000, "zswap x\n"), 6_000);
+    assert_eq!(with_swap(1_000, 5_000, "zswap 0\nswapcached 600\n"), 6_000);
+    assert_eq!(with_swap(1_000, 0, "zswap 0\n"), 1_000);
     assert_eq!(with_swap(u64::MAX, u64::MAX, ""), u64::MAX);
 }
