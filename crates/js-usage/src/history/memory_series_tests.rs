@@ -134,6 +134,7 @@ fn a_memory_series_that_is_not_well_formed_is_not_written() {
             points: vec![1; points],
             run_usec: 1,
             partial: false,
+            counts_swap: false,
         };
         assert_eq!(
             encode(&with(Some(ill.clone()))),

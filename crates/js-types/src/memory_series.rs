@@ -16,7 +16,9 @@ pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
 /// slab_reclaimable` of its `memory.stat`): its anonymous memory, the kernel memory the kernel
 /// cannot free and its shared memory and tmpfs pages, which the kernel cannot drop, and none of
 /// the page cache of the files it read or of the slab it can free, which it can (an agent of an
-/// earlier release counts the reclaimable slab as held).
+/// earlier release counts the reclaimable slab as held). A series that
+/// [counts swap](MemorySeries::counts_swap) adds the group's pages in swap to it, which its
+/// `memory.current` leaves out and the job still holds.
 ///
 /// The series starts at one second a point; each time a run outlasts its points, neighbouring
 /// points are combined in pairs by their maximum and the granularity doubles, so the largest
@@ -36,6 +38,12 @@ pub struct MemorySeries {
     /// Whether the series misses the start of the run (a run its host adopted after a restart
     /// of its own).
     pub partial: bool,
+    /// Whether each point counts the job's pages in swap as well (on Linux the group's
+    /// `memory.swap.current`, a page in zswap at its whole size and once), so its largest
+    /// point is the most the job held in memory and in swap together, and the run's swap
+    /// peak is not added to it. False for a series of an agent from before the field and a
+    /// Mac's, which count no swap, and for every series [`MemorySeries::new`] makes.
+    pub counts_swap: bool,
 }
 
 impl MemorySeries {
@@ -54,6 +62,7 @@ impl MemorySeries {
             points,
             run_usec,
             partial,
+            counts_swap: false,
         };
         series.is_well_formed().then_some(series)
     }
@@ -66,7 +75,7 @@ impl MemorySeries {
             && self.points.len() <= MEMORY_SERIES_MAX_POINTS
     }
 
-    /// The most non-file memory the series saw, in bytes: its largest point times
+    /// The most memory the series saw, in bytes: its largest point times
     /// [`MEMORY_SERIES_BYTES_PER_POINT`]. `None` for a series with no point.
     #[must_use]
     pub fn peak_bytes(&self) -> Option<u64> {

@@ -457,7 +457,7 @@ From the first defence to the last.
    - `b_j(k)` is each job's remaining row at slot `k` ahead, so a job past its peak adds less at the slots after it and one before its peak adds it at the slots it reaches it.
      - A running job is charged at slot 0 at least what it holds now, whatever its flat booking. The
        heartbeat lists each running job with what it holds (`memory_bytes`, the last point of the memory series
-       its runtime records), and a report counts while at most 15 s old and from the job's own host. A class
+       its runtime records, its pages in swap included on Linux), and a report counts while at most 15 s old and from the job's own host. A class
        learns a larger population only when its runs end, which takes a quarter of an hour for the longest, so
        until then its running jobs are what shows it. The report is carried ahead only by the share of the class's
        runs still running. A job with no fresh report (an agent from before the field, a runtime that records no

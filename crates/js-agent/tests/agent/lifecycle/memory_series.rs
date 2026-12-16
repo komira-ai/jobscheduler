@@ -16,6 +16,7 @@ fn series() -> MemorySeries {
         points: vec![512; 128],
         run_usec: 256_000_000,
         partial: false,
+        counts_swap: false,
     }
 }
 
@@ -90,6 +91,7 @@ fn a_running_job_lists_the_last_point_of_its_series_as_what_it_holds() {
         run_usec: u64::try_from(points.len()).unwrap() * 1_000_000,
         points,
         partial: false,
+        counts_swap: false,
     };
     h.fake.report_memory_series("j1", recorded(Vec::new()));
     h.life.step();

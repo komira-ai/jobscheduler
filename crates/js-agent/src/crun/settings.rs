@@ -58,8 +58,9 @@ pub struct CrunSettings {
     /// (`--cpu-series`); off by default.
     pub cpu_series: bool,
     /// Whether each run's non-file memory (`memory.current - (file - shmem) -
-    /// slab_reclaimable` of its group) is recorded second by second and reported with its
-    /// result (`--memory-series`); off by default.
+    /// slab_reclaimable` of its group) plus its pages in swap (`memory.swap.current`) is
+    /// recorded second by second and reported with its result (`--memory-series`); off by
+    /// default.
     pub memory_series: bool,
     /// Whether a host job (`isolation = host`) is launched (`--allow-host-jobs`); without it
     /// one is refused before anything is made.

@@ -697,7 +697,11 @@ them: any other client is answered `PERMISSION_DENIED` `operator-only` (403). Th
   Non-file memory is what the job's control group held that the kernel cannot drop: its
   anonymous memory, the kernel memory the kernel cannot free, its shared memory and tmpfs pages,
   and none of the page cache of the files it read or of its reclaimable slab (on a Mac, the
-  physical footprint of its processes). On Linux `used.peak_memory_bytes` is the group's `memory.peak`, which counts that page cache too, so
+  physical footprint of its processes). On Linux an agent from this release adds the group's
+  pages in swap, which the job still holds, each counted once at its whole size; the listing
+  does not say which agent a series came from (the job store's mark of it, which sizing reads,
+  is not part of the record), so a series of a job that swapped may or may not include its
+  `used.peak_swap_bytes`. On Linux `used.peak_memory_bytes` is the group's `memory.peak`, which counts that page cache too, so
   it can be the larger. A job's record also carries `prediction` (what the placer predicted
   when it placed the job under `--placement-curves shadow` or `on`: the job's CPU and memory
   with the basis of each, the job's kind's CPU curve (`kindCurveMillis` in the CPU part) when

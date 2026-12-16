@@ -131,3 +131,23 @@ fn an_adopted_run_starts_at_its_first_sample_and_is_partial() {
     assert_eq!(got.points, vec![7, 2]);
     assert_eq!((got.run_usec, got.partial), (2 * S, true));
 }
+
+/// Asserts that a series counts swap only when its recorder was made counting it: the crun
+/// runtime's series of a run it made, or adopted, says so, and the series of a recorder made
+/// without it (a Mac's) does not, so the server adds no swap peak to the first and adds it to
+/// the second. Catches a series that counts swap reported as one that does not, which would
+/// have its swap counted twice.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_series_counts_swap_only_when_its_recorder_was_made_counting_it() {
+    let finished = |mut recorder: MemoryRecorder| {
+        recorder.observe(S, 3 * MIB);
+        recorder.finish(2 * S).expect("a series")
+    };
+    assert!(!finished(MemoryRecorder::starting(0)).counts_swap);
+    assert!(!finished(MemoryRecorder::adopted()).counts_swap);
+    let made = finished(MemoryRecorder::starting(0).counting_swap());
+    assert_eq!((made.points.clone(), made.counts_swap), (vec![0, 3], true));
+    let adopted = finished(MemoryRecorder::adopted().counting_swap());
+    assert_eq!((adopted.partial, adopted.counts_swap), (true, true));
+}

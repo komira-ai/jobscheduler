@@ -697,7 +697,7 @@ fn advance(
 /// report is `None`. The
 /// result's `cpu_series` is kept as reported, beside the usage and whether or not the result has
 /// one, when it is well formed ([`CpuSeries::new`]); a series that is not is dropped. Its
-/// `memory_series` is kept the same way ([`MemorySeries::new`]).
+/// `memory_series` is kept the same way ([`MemorySeries::new`]), with whether it counts swap.
 ///
 /// A start the agent refused keeps the agent's detail (its code, or its code, `: ` and text
 /// after it, such as a provider's reason) whole as the job's start failure detail: [`StartFailure::InputUnavailable`] for `input-unavailable` (read before the first `:`), and
@@ -753,6 +753,10 @@ pub(crate) fn end_of(job: &JobRecord, result: &JobResult) -> Option<JobEnd> {
             series.run_usec,
             series.partial,
         )
+        .map(|kept| MemorySeries {
+            counts_swap: series.counts_swap,
+            ..kept
+        })
     });
     let output = Output {
         stdout: tail.stdout,

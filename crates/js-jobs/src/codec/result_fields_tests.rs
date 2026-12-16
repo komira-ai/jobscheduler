@@ -584,6 +584,7 @@ fn a_memory_series_that_is_not_well_formed_is_not_stored() {
             points: vec![1; points],
             run_usec: 1,
             partial: false,
+            counts_swap: false,
         };
         let row = job_row(&with_memory(Some(series)));
         assert_eq!(field_of(&row, 65), None, "{granularity_secs} {points}");
@@ -631,4 +632,40 @@ fn a_bad_memory_series_value_is_refused() {
         .memory_series
         .expect("a series");
     assert_eq!((series.granularity_secs, series.points.len()), (32768, 128));
+}
+
+/// Asserts a memory series that counts the job's pages in swap is marked by tag 86, a byte 1,
+/// beside a tag 65 whose bytes are a plain series', and reads back as counting swap; that a
+/// series that counts no swap writes no tag 86; that a row from before tag 86 reads its series
+/// as counting no swap; that a tag 86 beside no tag 65 reads with no series, and a 0 as counting
+/// no swap; and that a byte other than 0 or 1 is refused with the tag named. Catches the flag
+/// lost across a write and a read, which would have the placer add the run's swap peak to a
+/// series that holds it already, a flag written on every series, and one read without a series.
+#[test]
+fn a_memory_series_that_counts_swap_is_marked_by_tag_86() {
+    let tag = job_result_tag::RESULT_MEMORY_SERIES_SWAP;
+    assert_eq!(tag, 86);
+    let plain = memory_of_points(vec![600, 800], false);
+    let counting = MemorySeries {
+        counts_swap: true,
+        ..plain.clone()
+    };
+    let job = with_memory(Some(counting));
+    let row = job_row(&job);
+    let plain_row = job_row(&with_memory(Some(plain.clone())));
+    assert_eq!(field_of(&row, tag), Some(vec![1]));
+    assert_eq!(field_of(&row, 65), field_of(&plain_row, 65));
+    assert_eq!(decode_job(&row).expect("reads").result, job.result);
+    assert_eq!(field_of(&plain_row, tag), None);
+
+    let older = decode_job(&without(&row, tag)).expect("reads");
+    assert_eq!(older.result, with_memory(Some(plain.clone())).result);
+    let lone = decode_job(&without(&row, 65)).expect("reads");
+    assert_eq!(lone.result, with_memory(None).result);
+    let zero = set_field(&row, tag, &[0]).expect("the row parses");
+    let zero = decode_job(&zero).expect("reads");
+    assert_eq!(zero.result, with_memory(Some(plain)).result);
+    let bad = set_field(&row, tag, &[2]).expect("the row parses");
+    let refused = decode_job(&bad).expect_err("refused");
+    assert_eq!(refused, DecodeError::BadValue { tag });
 }

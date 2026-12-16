@@ -28,7 +28,10 @@
 //! 15 of its item ([`attempt_tag::PEAK_MEMORY`], [`attempt_tag::SWAP_PEAK`] and
 //! [`attempt_tag::MEMORY_SERIES`], each written when the attempt has it). An attempt without
 //! them, as every one written before them, reads with no usage, and a build from before them
-//! keeps them as fields it does not know and writes them back unchanged.
+//! keeps them as fields it does not know and writes them back unchanged. Tag 16
+//! ([`attempt_tag::MEMORY_SERIES_SWAP`]) says the series counts the job's pages in swap, as a
+//! result's tag 86 does: written only beside tag 15 and read only beside it, a series without
+//! it, as every one written before it, counts no swap, and a build from before it keeps it.
 //!
 //! The row of one attempt, `attempt/<job id>/<n>`, is a format byte and the fields of
 //! [`attempt_row_tag`]: the job and the attempt's number, which its key repeats and a read
@@ -102,6 +105,9 @@ pub(crate) mod attempt_tag {
     /// Its non-file memory series up to its end (a memory series value, as a result's), when
     /// its host reported a well-formed one.
     pub const MEMORY_SERIES: u16 = 15;
+    /// Whether its memory series counts its pages in swap (a byte 1), written beside
+    /// [`MEMORY_SERIES`] when it does. Read only beside it.
+    pub const MEMORY_SERIES_SWAP: u16 = 16;
 }
 
 /// The tags of the row of one attempt, `attempt/<job id>/<n>`.
@@ -292,9 +298,11 @@ fn attempt_value(attempt: &Attempt) -> Result<Vec<u8>, JobStoreError> {
         t::SWAP_PEAK,
         bytes(usage.and_then(|usage| usage.peak_swap_bytes)),
     );
+    let series = usage.and_then(|usage| usage.memory_series.as_ref());
+    row.put_opt(t::MEMORY_SERIES, result_fields::memory_series_value(series));
     row.put_opt(
-        t::MEMORY_SERIES,
-        result_fields::memory_series_value(usage.and_then(|usage| usage.memory_series.as_ref())),
+        t::MEMORY_SERIES_SWAP,
+        result_fields::memory_series_swap_value(series),
     );
     row.finish(&attempt.carried)
 }
@@ -329,13 +337,17 @@ fn attempt_of(item: &[u8]) -> Result<Attempt, DecodeError> {
     })
 }
 
-/// What an attempt's item holds of what it used: `None` when it holds none of tags 13 to 15.
+/// What an attempt's item holds of what it used: `None` when it holds none of tags 13 to 15
+/// (tag 16 beside no tag 15 is nothing).
 fn usage_of(fields: &mut Fields) -> Result<Option<AttemptUsage>, DecodeError> {
     use attempt_tag as t;
     let usage = AttemptUsage {
         peak_memory_bytes: fields.opt(t::PEAK_MEMORY, u64_of)?,
         peak_swap_bytes: fields.opt(t::SWAP_PEAK, u64_of)?,
-        memory_series: fields.opt(t::MEMORY_SERIES, result_fields::memory_series_of)?,
+        memory_series: result_fields::counting_swap(
+            fields.opt(t::MEMORY_SERIES, result_fields::memory_series_of)?,
+            fields.opt(t::MEMORY_SERIES_SWAP, bool_of)?,
+        ),
     };
     Ok((usage != AttemptUsage::default()).then_some(usage))
 }

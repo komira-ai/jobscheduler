@@ -445,7 +445,7 @@ impl Maker {
             .then(|| crate::series::cpu::SeriesRecorder::starting(mono, 0));
         run.memory_series = self
             .memory_series
-            .then(|| crate::series::memory::MemoryRecorder::starting(mono));
+            .then(|| crate::series::memory::MemoryRecorder::starting(mono).counting_swap());
         let started = self
             .oci
             .start_supervised(&run.spec, run.logs.file_cap(self.logs.as_ref()))

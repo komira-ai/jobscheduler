@@ -50,10 +50,22 @@ struct ReleasedJobUsage {
     peak_swap_bytes: Option<u64>,
 }
 
+/// The `MemorySeries` of the release before `counts_swap`, kept as it was: it stands for the
+/// servers of the release now deployed. Keys it does not know are skipped, as they were.
+#[derive(Debug, Deserialize, PartialEq)]
+struct ReleasedMemorySeries {
+    granularity_secs: u32,
+    points: Vec<u32>,
+    run_usec: u64,
+    #[serde(default)]
+    partial: bool,
+}
+
 /// The bytes a series adds to a result at its widest: `,"memory_series":` 17, then
 /// `{"granularity_secs":N` 1 + 19 + 10, `,"points":[` 11, 128 points of 10 digits and the 127
-/// commas between them 1407, `]` 1, `,"run_usec":N` 1 + 11 + 20, `,"partial":true` 15 and `}` 1.
-const WIDEST_SERIES: usize = 17 + 30 + 11 + 1407 + 1 + 32 + 15 + 1;
+/// commas between them 1407, `]` 1, `,"run_usec":N` 1 + 11 + 20, `,"partial":true` 15,
+/// `,"counts_swap":true` 19 and `}` 1.
+const WIDEST_SERIES: usize = 17 + 30 + 11 + 1407 + 1 + 32 + 15 + 19 + 1;
 
 fn usage() -> JobUsage {
     JobUsage {
@@ -77,6 +89,7 @@ fn series() -> MemorySeries {
         points: vec![512, 1024, 768],
         run_usec: 2_500_000,
         partial: false,
+        counts_swap: false,
     }
 }
 
@@ -142,6 +155,49 @@ fn a_series_has_the_exact_wire_form() {
     assert!(none.get("memory_series").is_none(), "{none}");
 }
 
+/// Asserts the exact text of a series that counts swap: `"counts_swap":true` beside the rest,
+/// left out when false, and that it reads back, and that the release now deployed reads it as
+/// the same series without the key; that a series without the key (an agent from
+/// before it) reads as one that counts no swap, and one with `false` as the same; and that a
+/// value that is not a boolean fails the series, which reads as absent and keeps the result.
+/// Catches a renamed key, a `false` sent on every result, and a series from an older agent read
+/// as one that counts swap.
+#[test]
+fn a_series_that_counts_swap_says_so_and_an_older_one_does_not() {
+    let counting = MemorySeries {
+        counts_swap: true,
+        ..series()
+    };
+    let wire = serde_json::to_value(result(Some(counting.clone()))).unwrap();
+    assert_eq!(
+        wire["memory_series"],
+        json!({ "granularity_secs": 1, "points": [512, 1024, 768], "run_usec": 2_500_000, "counts_swap": true })
+    );
+    let released: ReleasedMemorySeries =
+        serde_json::from_value(wire["memory_series"].clone()).unwrap();
+    let points = vec![512, 1024, 768];
+    assert_eq!(
+        released,
+        ReleasedMemorySeries {
+            granularity_secs: 1,
+            points,
+            run_usec: 2_500_000,
+            partial: false,
+        }
+    );
+    let read: JobResult = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.memory_series, Some(counting));
+    let older = json!({ "granularity_secs": 1, "points": [512, 1024, 768], "run_usec": 2_500_000 });
+    let read: JobResult = serde_json::from_value(text_with(older)).unwrap();
+    assert_eq!(read.memory_series, Some(series()));
+    let unset = json!({ "granularity_secs": 1, "points": [512, 1024, 768], "run_usec": 2_500_000, "counts_swap": false });
+    let read: JobResult = serde_json::from_value(text_with(unset)).unwrap();
+    assert_eq!(read.memory_series, Some(series()));
+    let garbled = json!({ "granularity_secs": 1, "points": [1], "run_usec": 1, "counts_swap": 1 });
+    let read: JobResult = serde_json::from_value(text_with(garbled)).unwrap();
+    assert_eq!(read, result(None));
+}
+
 /// Asserts the bytes a series of 128 points adds to a result at its widest, and that a point
 /// is a MiB. Catches a series that outgrows the heartbeat budget.
 #[test]
@@ -151,12 +207,13 @@ fn a_series_at_its_widest_adds_its_bytes_to_a_result() {
         points: vec![u32::MAX; MEMORY_SERIES_MAX_POINTS],
         run_usec: u64::MAX,
         partial: true,
+        counts_swap: true,
     };
     let without = serde_json::to_string(&result(None)).unwrap().len();
     let with = serde_json::to_string(&result(Some(widest))).unwrap().len();
     // 2^31 has 10 digits, as u32::MAX does.
     assert_eq!(with - without, WIDEST_SERIES);
-    assert_eq!(WIDEST_SERIES, 1514);
+    assert_eq!(WIDEST_SERIES, 1533);
     assert_eq!(
         (MEMORY_SERIES_MAX_POINTS, MEMORY_SERIES_BYTES_PER_POINT),
         (128, 1 << 20)
@@ -169,7 +226,11 @@ fn a_series_at_its_widest_adds_its_bytes_to_a_result() {
 /// cannot skip, and one this release demands of an older agent.
 #[test]
 fn the_released_server_and_this_one_read_each_others_results() {
-    let new = serde_json::to_value(result(Some(series()))).unwrap();
+    let counting = MemorySeries {
+        counts_swap: true,
+        ..series()
+    };
+    let new = serde_json::to_value(result(Some(counting))).unwrap();
     let old: ReleasedJobResult = serde_json::from_value(new).unwrap();
     let plain: ReleasedJobResult =
         serde_json::from_value(serde_json::to_value(result(None)).unwrap()).unwrap();
