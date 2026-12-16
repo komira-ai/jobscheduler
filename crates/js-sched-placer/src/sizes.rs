@@ -91,7 +91,8 @@
 //! the runs of the newest freed allocations the start read, and the runs the passes freed since
 //! (the cold size only for a class, a fallback and a client with no run among them), which the
 //! teaching then drops, or keeps as the history when its read did not end. A run is taught to the job's class and, when the job names one, to its fallback class
-//! (once, when the two are one class), and, unless it is a memory kill, to its client's whole
+//! (once, when the two are one class), and to its target class when it has one (the module
+//! `target`), and, unless it is a memory kill, to its client's whole
 //! history on its platform ([`JobSizes::client_key_of`]).
 //!
 //! A run is one sample of [`js_sizing::Run`]:
@@ -185,6 +186,7 @@ use tracing::{info, warn};
 use crate::place::SchedPlacer;
 use crate::telemetry::{CurveChecks, RunFit};
 use kill::Kills;
+use target::keys_of_run;
 use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
@@ -210,6 +212,8 @@ mod profile;
 mod retried;
 #[path = "sizes_stored.rs"]
 mod stored;
+#[path = "sizes_target.rs"]
+mod target;
 #[path = "sizes_teach.rs"]
 mod teach;
 
@@ -685,22 +689,6 @@ impl JobSizes {
             .as_ref()
             .map_or(&self.summaries, |held| &held.interim)
     }
-}
-
-/// The keys a run of `job` is taught to, in order: its client's whole history on its platform
-/// unless the run is a memory kill (a kill raises the floor of its class and of its fallback,
-/// never of every class of the client), its fallback class when it names one, and its class.
-fn keys_of_run(job: &JobRecord, run: &Run) -> Vec<Key> {
-    let killed = run.outcome == Outcome::OwnLimitKill;
-    let client = (!killed).then(|| JobSizes::client_key_of(job));
-    [
-        client,
-        JobSizes::fallback_key_of(job),
-        Some(JobSizes::key_of(job)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
 }
 
 /// The memory a run of `result` teaches its class: the peak of its non-file memory series (the

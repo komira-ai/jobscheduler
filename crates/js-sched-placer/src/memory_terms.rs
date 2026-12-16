@@ -42,7 +42,8 @@ pub(super) struct Part {
     /// What its remaining row charged at each slot ahead (its flat figure when it has none),
     /// before its own report raised it.
     pub(super) base: Vec<u64>,
-    /// Whether `base` is its class's remaining row (else its flat figure).
+    /// Whether `base` is its class's remaining row, or its target class's when its class has kept
+    /// no memory run (else its flat figure).
     pub(super) curved: bool,
     /// What it holds now, by a fresh report of its agent.
     pub(super) held: Option<u64>,
@@ -75,10 +76,10 @@ fn row_at(row: &[u64], slot: usize) -> u64 {
 /// What set a job's charge at a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum By {
-    /// Its class's remaining row.
+    /// Its class's remaining row, or its target class's when its class has kept no memory run.
     Curve,
-    /// Its flat figure: its class has no kept run, no kept run reached its age, or it named its
-    /// memory.
+    /// Its flat figure: neither its class nor its target class has a kept run, no kept run reached
+    /// its age, or it named its memory.
     Flat,
     /// What its agent reports it holds now, carried ahead above its remaining row.
     Held,

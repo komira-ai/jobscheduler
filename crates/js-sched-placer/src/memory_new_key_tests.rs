@@ -168,3 +168,45 @@ fn compiles_of_new_keys_do_not_fill_the_host_past_its_room() {
     let first: Vec<String> = (0..13).map(|n| format!("cov-{n:02}@a")).collect();
     assert_eq!(placed, first);
 }
+
+/// What a compile of `spec`'s key, 310 s old and reporting nothing, alone on `a`, is charged at
+/// each slot ahead by the walk at [`NOW_MS`].
+fn charged_alone(engine: &mut Engine, tables: &Tables, spec: js_jobs::JobSpec) -> Vec<u64> {
+    let model = queued_spec(tables, "alone-model", spec);
+    let booked = running(
+        engine,
+        ("a", "alone-on-a"),
+        (Some(&model), 4 * GIB),
+        Some(310_000),
+    );
+    hear(engine, "a", (1, RESIDUAL_MIB * MIB), NOW_MS - 1_000);
+    let open = open_of(&[("a", Some(ROOM))]);
+    walk(engine, &[], &open, &[("a", booked)], NOW_MS);
+    charge(engine, "a").unwrap().jobs
+}
+
+/// Asserts a key with a kept run of its own is charged its own row, not its target class's: a
+/// coverage test compile of `sdk_exec` whose own run held 4,096 MiB for 400 s is charged 4,096 MiB
+/// at 310 s, where its sibling actions held 15,360 MiB. Catches the target class read ahead of the
+/// job's own class.
+#[test]
+fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
+    let (mut engine, tables) = farm();
+    let spec = spec_of_action(&test_compile("test_run_sql_q6"), (SDK_EXEC, KIND));
+    let own = memory_run_of(&tables, ("q6-once", spec.clone()), (EVERY, &[4_096; 40]));
+    assert!(engine.sizes().observe(&own, run_booking()));
+    let jobs = charged_alone(&mut engine, &tables, spec);
+    assert_eq!(jobs[0], 4_096 * MIB);
+}
+
+/// Asserts a key whose target class has kept no run either is charged its flat figure at every
+/// slot, its kind's mean of 3,264 MiB: a compile of a target that has never run. Catches a target
+/// class with no run taken as a curve of nothing, and the kind's figure lost on the way.
+#[test]
+fn a_key_of_a_target_that_never_ran_is_charged_its_kind_s_mean() {
+    let (mut engine, tables) = farm();
+    let key = "komira//src/fresh:fresh mojo_compile cov/tests/t/t";
+    let spec = spec_of_action(key, ("fresh.mojo-compile.build", KIND));
+    let jobs = charged_alone(&mut engine, &tables, spec);
+    assert_eq!(jobs, vec![3_264 * MIB; MEMORY_SLOTS]);
+}
