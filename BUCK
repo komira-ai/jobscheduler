@@ -95,7 +95,8 @@ filegroup(
 # `--help` of each command its clap `Commands:` blocks list. The site serves them at /reference/api/ and /reference/cli/.
 # The flag reference of the server (`:js_lease_server_flags`, below) is written by the same tool from the program's own `--help`; the
 # site serves the reference of one program, so it is no page of it, but it is a file on the PATH of every block (docs.toml's
-# `[[binding]]`), so every build of `:docs` writes it again and fails when the help cannot be rendered.
+# `[[binding]]`), so every build of `:docs` writes it again and fails when the help cannot be rendered. The server is bound too
+# (`js-lease-server`), and a block of docs/install.md holds the page to the server's own help.
 #
 # The skill (docs/docs.toml `[skill]`): its text, skills/jobscheduler/skill.md, is a page of the call like the others (its blocks
 # run, its links resolve), and `:docs_skill` assembles it with the example transcripts it links and the command reference into the
@@ -111,6 +112,7 @@ docs_site(
     manifest = "docs/docs.toml",
     tools = {
         "js": ":js_bin",
+        "js-lease-server": ":js_lease_server_bin",
         "js-lease-server-flags.md": ":js_lease_server_flags",
         "js-mcp": ":js_mcp",
         "js-mcp.catalog.json": ":js_mcp_catalog",

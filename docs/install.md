@@ -234,6 +234,32 @@ on this site): `buck2 build //:js_lease_server_flags --show-output` names the pa
 again, so a flag's help that cannot be rendered fails the build. The site does not serve it yet: it serves the command reference of
 one program. The agent's is not rendered: the build farm cannot build the agent.
 
+The page is the server's help as the program prints it, under a title. Built, the page sits beside the server the documentation's
+build runs, and this block reads it there: its title, then its help against the server's own:
+
+```sh
+fence=$(printf '\140\140\140')
+help_of() {
+    inside=
+    while IFS= read -r line; do
+        if [ "$line" = "${fence}text" ]; then inside=yes
+        elif [ "$line" = "$fence" ]; then inside=
+        elif [ -n "$inside" ]; then printf '%s\n' "$line"
+        fi
+    done
+}
+server=$(command -v js-lease-server)
+page="${server%/*}/js-lease-server-flags.md"
+IFS= read -r title < "$page"
+echo "$title"
+[ "$(help_of < "$page")" = "$(js-lease-server --help)" ] && echo "the page holds the server's help"
+```
+
+```output
+# js-lease-server command reference
+the page holds the server's help
+```
+
 ## What is not shipped
 
 - None: a container image of the agent or the client, and a package of the lease server or the client.
