@@ -204,18 +204,21 @@ fn only_a_file_system_that_has_gone_makes_its_root_not_ready() {
 }
 
 /// Catches a probe that blocks the step, a hung file system that takes a thread at every
-/// [`PROBE_MS`] (every thread of the probes' pool, in time), and a root whose probes' answers
-/// are lost: with every check held, the first probe held past [`CHECK_MS`] keeps the root not
-/// ready, named so; a probe is asked [`PROBE_MS`] after the last while fewer than
-/// [`PROBES_HELD`] are held, and none more however long they are held; once one answers, its
-/// answer (here the root's path and `EIO`) is the root's, and the next is asked at once, the
-/// last having been asked long before; one that finds the root answering makes it ready though
-/// the others are held; a held one that answers `EIO` after that does not make it not ready
-/// again, and once no probe is held the root has none followed.
+/// [`PROBE_MS`] (a thread for each probe, in time), a root whose probes' answers are lost, a
+/// lost probe kept counted, and a later probe's answer taken for the root's once it is ready:
+/// with every check held, each until the test lets it go by its number, the first probe held
+/// past [`CHECK_MS`] keeps the root not ready, named so; a probe is asked [`PROBE_MS`] after
+/// the last while fewer than [`PROBES_HELD`] are held, and none more however long they are
+/// held; once the second answers (here the root's path and `EIO`), its answer is the root's,
+/// the first, asked before it, is followed no more (its file system answered a later request),
+/// and the next is asked at once, the last having been asked long before; once the oldest of
+/// the three then held finds the root answering it makes it ready, and the two asked after it
+/// are still followed; when they answer, one that the root answers and one `EIO`, the root
+/// stays ready and nothing is followed any more.
 #[test]
-fn the_probes_held_of_a_root_are_bounded_and_answer_in_any_order() {
+fn the_probes_held_of_a_root_are_bounded_and_one_that_answers_drops_those_asked_before_it() {
     let dir = scratch("fs-gone-held");
-    let (paths, began, go) = Paths::holding_checks();
+    let (paths, began, holds) = Paths::holding_each_check();
     let dead = Arc::clone(&paths.gone);
     *dead.lock().expect("gone") = Some(libc::ENOTCONN);
     let (mut fs_, _) = open(&dir, paths);
@@ -223,8 +226,9 @@ fn the_probes_held_of_a_root_are_bounded_and_answer_in_any_order() {
     let refused = looked_up(&mut fs_, "dead", &tree);
     assert!(matches!(refused, FsPrepared::Refused(_)), "{refused:?}");
     *dead.lock().expect("gone") = Some(libc::EIO);
+    let let_go = |number: usize| drop(holds.lock().expect("holds").remove(&number));
     assert_eq!(fs_.gone_roots(10), gone(&[("ro", ENOTCONN.to_owned())]));
-    began.recv().expect("the first probe began");
+    let mut asked = vec![began.recv().expect("the first probe began")];
     assert_eq!(
         fs_.gone_roots(10 + CHECK_MS - 1),
         gone(&[("ro", ENOTCONN.to_owned())])
@@ -235,12 +239,12 @@ fn the_probes_held_of_a_root_are_bounded_and_answer_in_any_order() {
     for _ in 0..PROBES_HELD + 3 {
         now += PROBE_MS;
         assert_eq!(fs_.gone_roots(now), gone(&[("ro", late.clone())]));
-    }
-    for _ in 1..PROBES_HELD {
-        began.recv().expect("a later probe began");
+        if asked.len() < PROBES_HELD {
+            asked.push(began.recv().expect("a later probe began"));
+        }
     }
     assert_eq!(fs_held(&fs_), PROBES_HELD, "no more are asked");
-    go.send(()).expect("one probe let go");
+    let_go(asked[1]);
     let root = dir.path().join("ro");
     let eio = format!("{}: Input/output error (os error 5)", root.display());
     let eio = gone(&[("ro", eio)]);
@@ -248,19 +252,29 @@ fn the_probes_held_of_a_root_are_bounded_and_answer_in_any_order() {
         until(|| Some(fs_.gone_roots(now)).filter(|said| *said == eio)),
         eio
     );
-    assert_eq!(fs_held(&fs_), PROBES_HELD, "the last was asked long before");
-    began.recv().expect("the probe asked then began");
+    asked.push(began.recv().expect("the probe asked then began"));
+    assert_eq!(fs_held(&fs_), 2, "the first is dropped, and one more asked");
+    now += PROBE_MS;
+    assert_eq!(fs_.gone_roots(now), gone(&[("ro", late)]));
+    asked.push(began.recv().expect("one more probe began"));
+    assert_eq!(fs_held(&fs_), PROBES_HELD);
     *dead.lock().expect("gone") = None;
-    go.send(()).expect("one probe let go");
+    let_go(asked[2]);
     let back = until(|| Some(fs_.gone_roots(now)).filter(BTreeMap::is_empty));
     assert_eq!(back, BTreeMap::new());
+    assert_eq!(fs_held(&fs_), 2, "the probes asked after it are followed");
+    let_go(asked[3]);
+    let answered = || Some(fs_.gone_roots(now)).filter(|_| fs_held(&fs_) == 1);
+    assert_eq!(until(answered), BTreeMap::new(), "ready still");
     *dead.lock().expect("gone") = Some(libc::EIO);
-    for left in (0..PROBES_HELD - 1).rev() {
-        go.send(()).expect("one probe let go");
-        let answered = || Some(fs_.gone_roots(now)).filter(|_| fs_held(&fs_) == left);
-        assert_eq!(until(answered), BTreeMap::new(), "ready still");
-    }
-    assert!(fs_.probes.is_empty(), "nothing followed");
+    let_go(asked[4]);
+    let answered = || Some(fs_.gone_roots(now)).filter(|_| fs_.probes.is_empty());
+    assert_eq!(
+        until(answered),
+        BTreeMap::new(),
+        "ready still, nothing followed"
+    );
+    let_go(asked[0]);
 }
 
 /// The probes of the root `ro` that `fs_` holds.

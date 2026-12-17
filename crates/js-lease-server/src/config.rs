@@ -108,13 +108,13 @@ pub struct Cli {
     /// Off the loopback it needs --tls-cert and --tls-key. Needs --agent-pool-config.
     #[arg(long)]
     pub job_listen: Option<SocketAddr>,
-    /// Serves the operator's metrics (`GET /metrics`, the Prometheus text format, no token)
-    /// here, to private peers only. Off unless given; an address that is not a private one is
-    /// refused.
+    /// Serves the operator's metrics (a `GET` of the route `metrics`, the Prometheus text
+    /// format, no token) here, to private peers only. Off unless given; an address that is not
+    /// a private one is refused.
     #[arg(long)]
     pub metrics_listen: Option<SocketAddr>,
-    /// Serves the readiness route (`GET /readyz`, plain HTTP, no token) here, on a loopback
-    /// address only, and waits for the store's writer lock when another process holds it
+    /// Serves the readiness route (a `GET` of `readyz`, plain HTTP, no token) here, on a
+    /// loopback address only, and waits for the store's writer lock when another process holds it
     /// instead of refusing to start. The route answers 503 while the server waits for the
     /// lock and while it starts, 200 while it runs, and 503 again from a stop until the
     /// process exits. The address is bound before the lock is tried. Off unless given; an
@@ -364,7 +364,7 @@ pub struct Cli {
     #[arg(long)]
     pub allow_sqlite_store: bool,
     /// How long the store paths of the tick (the job pass over the job tables) may fail
-    /// tick after tick before `/healthz` answers 503 `store unreachable` and the alert
+    /// tick after tick before the route `healthz` answers 503 `store unreachable` and the alert
     /// `store:unreachable` holds. The first tick that succeeds clears both.
     #[arg(long, default_value = DEFAULT_UNREACHABLE_AFTER, value_parser = parse_duration)]
     pub store_unreachable_after: Duration,

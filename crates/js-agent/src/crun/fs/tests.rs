@@ -7,6 +7,7 @@
 //! can hold a lookup or a check until the test lets it go).
 //! Every bound is passed on the caller's clock (`now`), never waited for.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd as _, BorrowedFd, OwnedFd};
@@ -153,6 +154,9 @@ impl MountCalls for Mounts {
 /// Where a held read says it began, and the word it waits for.
 pub(super) type Gate = (Mutex<Sender<()>>, Mutex<Receiver<()>>);
 
+/// The checks a [`Paths`] holds one by one, by number, each with the sender whose drop lets it go.
+pub(super) type Holds = Arc<Mutex<BTreeMap<usize, Sender<()>>>>;
+
 /// The gives a recording [`Paths`] was asked for: each name and the ids it was to get.
 pub(super) type Gives = Vec<(std::ffi::OsString, (u32, u32))>;
 
@@ -187,6 +191,14 @@ pub(super) struct Paths {
     pub(super) hold_check: Option<(usize, Gate)>,
     /// How many checks were made, shared with the test that counts them.
     pub(super) checks: Arc<AtomicUsize>,
+    /// The next checks, as many as the count says (shared with the test, which sets it), each
+    /// say they began, then wait for a word, when set: a request its file system reads and
+    /// never answers, while it answers every request after it.
+    pub(super) hang_next: Option<(Arc<AtomicUsize>, Gate)>,
+    /// Each check says its number (counted from 0) on the sender, then waits until the test
+    /// drops the sender of its own that it put in the map under that number, when set: so the
+    /// test lets go the probe it names, in any order it chooses.
+    pub(super) hold_each: Option<(Mutex<Sender<usize>>, Holds)>,
     /// The check of this number (counted from 0) panics, as a thread lost to a fault does.
     pub(super) panic_check: Option<usize>,
     /// A directory that answers but may not be listed, as the root of tierstore's file system
@@ -245,8 +257,36 @@ impl Paths {
 }
 
 impl Paths {
+    /// Reads where the next checks, as many as the count returned says (none until the test
+    /// sets it), wait for a word on the second channel, having said so on the first.
+    pub(super) fn hanging_next() -> (Self, Arc<AtomicUsize>, Receiver<()>, Sender<()>) {
+        let (began, beginning) = channel();
+        let (go, going) = channel();
+        let count = Arc::new(AtomicUsize::new(0));
+        let paths = Self {
+            hang_next: Some((Arc::clone(&count), (Mutex::new(began), Mutex::new(going)))),
+            ..Self::default()
+        };
+        (paths, count, beginning, go)
+    }
+
+    /// Reads where each check waits until the test lets it go by its number: the number is said
+    /// on the receiver returned, and dropping the sender under it in the [`Holds`] lets it go.
+    pub(super) fn holding_each_check() -> (Self, Receiver<usize>, Holds) {
+        let (began, beginning) = channel();
+        let holds = Holds::default();
+        let paths = Self {
+            hold_each: Some((Mutex::new(began), Arc::clone(&holds))),
+            ..Self::default()
+        };
+        (paths, beginning, holds)
+    }
+}
+
+impl Paths {
     /// What every check (a listing or a probe) does first: it is counted, panics when
-    /// `panic_check` names it, waits at its gates, and is answered the error of a file system
+    /// `panic_check` names it, waits at its gates (`hang_next`'s while its count is not 0, which
+    /// it takes one from), and is answered the error of a file system
     /// that has gone while `gone` holds one.
     fn checked(&self) -> io::Result<()> {
         let number = self.checks.fetch_add(1, Ordering::SeqCst);
@@ -255,6 +295,18 @@ impl Paths {
         wait_at(self.check_gate.as_ref());
         let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
         wait_at(held.map(|(_, gate)| gate));
+        let hangs = self.hang_next.as_ref().filter(|(count, _)| {
+            let taken =
+                count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            taken.is_ok()
+        });
+        wait_at(hangs.map(|(_, gate)| gate));
+        if let Some((began, holds)) = &self.hold_each {
+            let (go, going) = channel::<()>();
+            holds.lock().expect("holds").insert(number, go);
+            let _ = began.lock().expect("began").send(number);
+            let _ = going.recv();
+        }
         match *self.gone.lock().expect("gone") {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Ok(()),

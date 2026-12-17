@@ -16,7 +16,8 @@ gh release download vX.Y.Z -R komira-ai/jobscheduler -p 'js-lease-server-*-x86_6
 ```
 
 Every push to `main` that changes code that ships is released, with a checksum file and a build attestation. The [install
-page](install.md) has the steps, including how to verify the download.
+page](install.md) has the steps, from verifying the download and making the certificates to a first job's result, which a test
+runs as the page has them, and where [the flag references](install.md#the-flag-references) of the server and the agent are.
 
 Pages: [Install](install.md), [Concepts](concepts.md), [kbf on jobscheduler](kbf.md).
 

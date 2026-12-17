@@ -695,6 +695,11 @@ fn answer(s: &State, request: &Request) -> Answer {
             return Answer::Bytes(challenge(b, request, s.plain));
         }
     }
+    // The version check a registry client of the distribution API (Podman's) makes before a
+    // pull: 200 says this is a registry. js-oci's client never asks it.
+    if request.method == "GET" && path == "/v2/" {
+        return Answer::Bytes(response(200, &[], b"{}"));
+    }
     if request.method == "POST" || request.method == "PUT" {
         return Answer::Store;
     }

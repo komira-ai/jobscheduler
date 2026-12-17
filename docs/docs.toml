@@ -200,6 +200,18 @@ roots = [
 name = "js"
 kind = "command"
 
+# The server (the root BUCK's `:js_lease_server_bin`), whose help install.md's block holds its flag reference to.
+[[binding]]
+name = "js-lease-server"
+kind = "command"
+
+# The flag reference of the server (the root BUCK's `:js_lease_server_flags`), written from the program's own `--help`, on the
+# PATH of every block as a file of its own: binding it makes every build of the site write it again, so a help the reference tool
+# refuses fails the build, and install.md's block reads it beside the server and holds it to the server's help.
+[[binding]]
+name = "js-lease-server-flags.md"
+kind = "command"
+
 # The MCP server of the site, the root BUCK's `:js_mcp` (the program and its catalog side by side), on the PATH of every block by the
 # name docs/mcp.md gives it.
 [[binding]]

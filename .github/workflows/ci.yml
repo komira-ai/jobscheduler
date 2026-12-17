@@ -461,17 +461,22 @@ jobs:
   # and the state directory. The quota tests need a prjquota XFS volume: a loop image made
   # and mounted here and only read by the tests. It also runs the VM start check's
   # KVM_GET_API_VERSION on the runner's real /dev/kvm (crates/js-agent/tests/kvm_device.rs,
-  # ignored in every other job) as the runner user. The job stands alone, so a failure here
-  # blocks no other job.
+  # ignored in every other job) as the runner user. As root it also follows the install page
+  # (docs/install.md) to its end (crates/js-blackbox/tests/install_page.rs, ignored in every
+  # other job): the page's OpenSSL recipe, its server, its agent on the runner's Podman with the
+  # job user's range, the page's `podman pull` of a busybox image the test serves on the
+  # loopback (no network), and a job submitted with `js`, waited for and its result read. The
+  # job stands alone, so a failure here blocks no other job.
   agent-privilege:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     needs: queue-run
     if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
       contents: read
     env:
       JS_PRIV_XFS_ROOT: /mnt/js-priv-xfs
+      JS_INSTALL_SUBUID_USER: js-job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -488,8 +493,8 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       # The runner image (ubuntu-24.04) carries these packages: no apt, so no step needs the
       # Ubuntu archive. dpkg-query fails, naming the package, if an image lacks one.
-      - name: The runner image's XFS tools, nftables, crun, uidmap, busybox and AppArmor
-        run: dpkg-query --show xfsprogs nftables crun uidmap busybox-static apparmor
+      - name: The runner image's XFS tools, nftables, crun, uidmap, busybox, AppArmor, Podman and OpenSSL
+        run: dpkg-query --show xfsprogs nftables crun uidmap busybox-static apparmor podman openssl
       - name: Make and mount a project-quota XFS volume on a loop device
         run: |
           set -euo pipefail
@@ -530,6 +535,11 @@ jobs:
           cargo test -p js-contain --test root_daemon --locked --no-run
           cargo test -p js-agent --test pull_root --locked --no-run
           cargo test -p js-agent --test kvm_device --locked --no-run
+      # The install page's test runs the agent this checkout builds, from beside its own binary.
+      - name: Build the install page's test as the runner user
+        run: cargo test -p js-blackbox --test install_page --locked --no-run
+      - name: Build the agent as the runner user
+        run: cargo build -p js-agent --bin js-agent --locked
       # The runner image gives /dev/kvm to root and the kvm group alone (crw-rw----); opened
       # to every user, the KVM test runs as the runner user, as an unprivileged caller would.
       # A runner without the device fails here or in the test, never skips it.
@@ -548,6 +558,8 @@ jobs:
       # and the registry fetch in a process of its own, run as the job user.
       - name: Run js-agent image-pull as root against the real crun
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-agent --test pull_root --locked -- --ignored --nocapture --test-threads=1
+      - name: Follow the install page to a job's result, as root
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-blackbox --test install_page --locked -- --ignored --nocapture
       # The counter-run of the copy control: with the restriction off the same copy of crun
       # starts the container, so the sysctl is the only difference from the refusal above.
       # The sysctl is put back to 1 whatever the result.
