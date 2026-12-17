@@ -42,8 +42,8 @@ pub const PROVIDER_WAIT_SECS: u32 = 30;
 pub const GAP_FAILURES: u32 = 3;
 
 /// The ceiling of the agent's first wait after a failed provider call, in milliseconds; each
-/// failure in a row doubles it, up to [`CEILING_MS`] (`provider.proto`'s header and the agent's
-/// `--mount-provider-wait` documentation).
+/// failure in a row doubles it, up to [`CEILING_MS`] (the agent's pacing of a provider's
+/// failures, `crates/js-agent/src/lifecycle/machine/pace.rs`).
 pub const FIRST_WAIT_MS: u64 = 1_000;
 
 /// The highest ceiling of a wait after a failed provider call, in milliseconds.
@@ -84,7 +84,7 @@ pub fn tree_line(job_id: &str) -> String {
 }
 
 /// The wire's `job_start` of the job `job_id` under `allocation_id`: the image `image` (by
-/// digest), the program `program` with `args`, booked as every job of the test, its input the
+/// digest), the program and arguments `command`, booked as every job of the test, its input the
 /// provider's tree `tree_ref` at [`TREE_TARGET`] (read-only) and its put directory the
 /// provider's `put_ref` at [`PUT_TARGET`] (read-write).
 #[must_use]
