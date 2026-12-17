@@ -261,19 +261,19 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let image = format!("{registry_at}/{repository}@{}", served.digest);
 
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-install-page");
-    let certs = scratch.join("certs");
-    host::directory(&certs, 0o700);
+    let etc = scratch.join("etc");
+    host::directory(&etc, 0o700);
     let (agent_port, job_port) = (host::free_port(), host::free_port());
     let text = |p: &Path| format!("{}/", p.display());
-    let (certs_dir, server_dir, agent_dir) = (
-        text(&certs),
+    let (etc_dir, server_dir, agent_dir) = (
+        text(&etc),
         text(&scratch.join("server")),
         text(&scratch.join("agent")),
     );
     let (agent_port, job_port) = (format!(":{agent_port}"), format!(":{job_port}"));
     let moves = [
-        ("/etc/jobscheduler/", certs_dir.as_str()),
-        ("/etc/js-agent/", certs_dir.as_str()),
+        ("/etc/jobscheduler/", etc_dir.as_str()),
+        ("/etc/js-agent/", etc_dir.as_str()),
         ("/var/lib/jobscheduler/", server_dir.as_str()),
         ("/var/lib/js-agent/", agent_dir.as_str()),
         (":7300", agent_port.as_str()),
@@ -286,7 +286,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let recipe = page_block(&page, INSTALL_CERTIFICATES).join("\n") + "\n";
     let mut sh = Command::new("sh")
         .arg("-eu")
-        .current_dir(&certs)
+        .current_dir(&etc)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -308,17 +308,12 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
 
     // 2. The server, with the page's pool file where its command line names it.
     let pool = page_block(&page, INSTALL_POOL_BLOCK).join("\n") + "\n";
-    host::put(&certs.join("agent-pool.toml"), pool, 0o600);
+    host::put(&etc.join("agent-pool.toml"), pool, 0o600);
     host::directory(&scratch.join("server"), 0o700);
     let [server]: [Vec<String>; 1] = page_commands(&page, INSTALL_SERVER, &moves)
         .try_into()
         .expect("one server command line");
-    let files = server::Files::new(
-        server,
-        (0, 0),
-        certs.join("client-token"),
-        certs.join("ca.pem"),
-    );
+    let files = server::Files::new(server, (0, 0), etc.join("client-token"), etc.join("ca.pem"));
     let _server = server::Server::start(&files);
 
     // 3. The agent, on a scratch root of its own file system.
