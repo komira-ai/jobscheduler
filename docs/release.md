@@ -938,6 +938,37 @@ cutover and rollback), since a black-box job on the farm's Macs runs as an accou
 root and the hook's launchd job is root's; and a job of the agent running through the update.
 It is one of the gate's tests (the suite `//:blackbox`, step 8a).
 
+## The VM suite of the released agent
+
+`//crates/js-blackbox:vm_jobs` is a `blackbox_test` of the same package that books a VM of its own
+(2 CPUs, 4 GiB) from the guest image the host's contract tests book (`:farm_guest`, see "The host's
+contract tests" below), with the same Debian 12 `uidmap` and `libsubid4` beside the package. Its
+driver, the binary `js-blackbox-vm-jobs` (`crates/js-blackbox/tests/bin/vm_jobs.rs`), runs as the
+guest's root user and installs the package as those tests do
+(`crates/js-blackbox/tests/bin/guest/system.rs`). Where they put a stand-in of the agent's wire in
+the job service's place, this suite runs the job service itself: this repository's
+js-lease-server, in the driver's process, with a pool of its own
+(`crates/js-blackbox/vm/pool.toml`), and gives the agent jobs through its HTTP gateway as a client
+does. The driver writes hostkeeper's facts and identity and the flags file: the farm's connection
+part and a job part (`crates/js-blackbox/vm/js-agent-jobs.flags`) whose image comes from a
+registry of the driver's on the guest's loopback and whose tierstore is a stand-in mount provider
+of the driver's. It starts the agent with the package's own `js-agent-crun.service`. Each job runs
+`/bin/sh` from an image of the guest's own shell and C library, in one layer.
+
+| Scenario | Passes when |
+|---|---|
+| the agent's start by its unit | the agent its unit started is listed live with the package's version within 120 s |
+| a job's exit and output | a job that prints a line and exits 0 ends `JOB_STATE_SUCCEEDED`, exit code 0, the line its standard output, within 180 s of its submit |
+| a job's failure | a job that exits 3 ends `JOB_STATE_FAILED`, `RESULT_REASON_EXIT`, exit code 3, within 180 s |
+| a job's cancel | a job that loops is running within 180 s, and after its cancel ends `JOB_STATE_CANCELLED`, `RESULT_REASON_CANCELLED`, within 150 s |
+| a provider's tree | a job that mounts a tree of the stand-in provider and reads a file of it prints its line and exits 0, within 180 s |
+
+The driver prints the guest's uptime when it starts (the boot and the unpack) and how long each
+wait took; when a scenario fails it prints the unit's status and journal. It is one of the
+gate's tests where the farm books VMs: `//:blackbox` names it when `[buildrules_re]
+vm_properties` is set, which release.yml's `blackbox` passes from the organisation variable
+`FARM_VM_PROPERTIES` (docs/farm.md, "How the job reaches the build farm").
+
 ## The install smoke
 
 `//crates/js-blackbox:install_smoke` is a second `blackbox_test` of the same package: a clean

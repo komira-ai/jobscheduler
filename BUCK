@@ -78,6 +78,10 @@ BLACKBOX_VM_TESTS = [
     # The host's contract: jobs of one class over their booking stay inside the package's slice,
     # and a unit outside it is neither reclaimed nor killed.
     "//crates/js-blackbox:slice_containment",
+    # The released agent in jobs mode, from its packaged unit: jobs given through the job service
+    # end as they ran with crun (their exit, output, failure and cancel), and a job's provider
+    # tree is mounted before it starts.
+    "//crates/js-blackbox:vm_jobs",
 ]
 
 BLACKBOX_BOOKED = BLACKBOX_TESTS + (BLACKBOX_VM_TESTS if vm_booking_configured() else [])
