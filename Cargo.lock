@@ -1258,8 +1258,10 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "hex",
+ "js-cli",
  "js-client",
  "js-lease-server",
+ "js-oci",
  "js-system-clock",
  "js-testkit",
  "js-types",

@@ -3,6 +3,7 @@ load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
 load("//:buildrules.bzl", "cargo_workspace")
 load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
+load("//crates/js-docs:flags.bzl", "flags_reference")
 load("//crates/js-docs:mcp.bzl", "js_mcp", "mcp_test", "mcp_test_unit")
 
 cargo_workspace(path = ".")
@@ -108,6 +109,10 @@ filegroup(
 # page naming its call `js call jobscheduler.v1.JobService/<Method>`, every element with its comment from the proto or a line of
 # docs/api-undocumented.txt (written by hand, a list that only shrinks); `:docs_cli` writes the command reference of `js` from the
 # `--help` of each command its clap `Commands:` blocks list. The site serves them at /reference/api/ and /reference/cli/.
+# The flag reference of the server (`:js_lease_server_flags`, below) is written by the same tool from the program's own `--help`; the
+# site serves the reference of one program, so it is no page of it, but it is a file on the PATH of every block (docs.toml's
+# `[[binding]]`), so every build of `:docs` writes it again and fails when the help cannot be rendered. The server is bound too
+# (`js-lease-server`), and a block of docs/install.md holds the page to the server's own help.
 #
 # The skill (docs/docs.toml `[skill]`): its text, skills/jobscheduler/skill.md, is a page of the call like the others (its blocks
 # run, its links resolve), and `:docs_skill` assembles it with the example transcripts it links and the command reference into the
@@ -123,6 +128,8 @@ docs_site(
     manifest = "docs/docs.toml",
     tools = {
         "js": ":js_bin",
+        "js-lease-server": ":js_lease_server_bin",
+        "js-lease-server-flags.md": ":js_lease_server_flags",
         "js-mcp": ":js_mcp",
         "js-mcp.catalog.json": ":js_mcp_catalog",
     },
@@ -252,6 +259,20 @@ doc_examples(
 program(
     name = "js_bin",
     exe = "//crates/js-cli" + bin_unit("js-cli", "js"),
+)
+
+# The flag reference of the server, a page written from the program's own `--help` (crates/js-docs/flags.bzl), which
+# docs/install.md names: `buck2 build //:js_lease_server_flags --show-output`. The agent's is not built here: js-agent depends on
+# js-contain, whose build script links its init statically, which the farm's toolchain cannot (no static C library).
+program(
+    name = "js_lease_server_bin",
+    exe = "//crates/js-lease-server" + bin_unit("js-lease-server", "js-lease-server"),
+)
+
+flags_reference(
+    name = "js_lease_server_flags",
+    program = ":js_lease_server_bin",
+    program_name = "js-lease-server",
 )
 
 program(

@@ -21,6 +21,9 @@ publish.workspace = true
 # tests/bin/slice_containment.rs, sharing tests/bin/guest/), run in a VM's guest of their own and
 # hold the agent the package installs to the host's contract: the host memory it reports, and the
 # slice its jobs stay inside; their fixtures and judges are src/meminfo.rs and src/slice.rs.
+# The install page's last steps, which the farm's job cannot run (a job needs root), are
+# tests/install_page.rs, ignored everywhere but the `agent-privilege` job of ci.yml, which follows
+# the page to a job's result with this checkout's server, agent and client.
 
 # The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
 [[bin]]
@@ -84,6 +87,14 @@ sha2.workspace = true
 tar.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
+# The client `js`, run in the test's process: tests/install_page.rs runs the install page's
+# commands with it, and tests/judge.rs parses them with its command line. js-oci names the digests
+# of the image tests/install_page.rs serves the page's pull from js-testkit's registry (a layer tar
+# of the runner's busybox).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+js-cli = { path = "../js-cli" }
+js-oci = { path = "../js-oci" }
+
 [lints]
 workspace = true
 
@@ -91,7 +102,7 @@ workspace = true
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the drivers are run by the blackbox_test targets, and
 # ci.yml runs tests/judge.rs and tests/host_contract.rs with the workspace, its coverage job
-# measuring the library.
+# measuring the library, and tests/install_page.rs in its `agent-privilege` job.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]
