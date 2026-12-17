@@ -8,8 +8,9 @@
 //!   moving a process into a cgroup that enables controllers (no internal processes);
 //! - a process is in one cgroup: moving it removes it from the one it was in, and
 //!   moving a process that has ended is ESRCH;
-//! - `memory.max` and `memory.min` exist only where the parent enables `memory`, and
-//!   not at the root;
+//! - `memory.max`, `memory.min` and `memory.zswap.writeback` exist only where the parent
+//!   enables `memory`, and not at the root (`memory.zswap.writeback` nowhere on a kernel
+//!   that lacks it);
 //!   `cpu.max` and `cpu.weight` only where the parent enables `cpu`, and not at the
 //!   root;
 //!   `cpuset.cpus.effective` only where the parent enables `cpuset`, and at the root;
@@ -56,6 +57,8 @@ struct Fake {
     exiting: RefCell<Option<(String, u32)>>,
     /// Every pause asked for; none is waited.
     pauses: RefCell<Vec<Duration>>,
+    /// The kernel has no `memory.zswap.writeback` (before Linux 6.8, or without zswap).
+    no_zswap_writeback: bool,
 }
 
 fn parent(cgroup: &str) -> &str {
@@ -118,6 +121,11 @@ impl Fake {
         match file {
             "memory.max" | "memory.min" => {
                 cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "memory")
+            }
+            ZSWAP_WRITEBACK => {
+                !self.no_zswap_writeback
+                    && cgroup != "/"
+                    && self.controllers(cgroup).iter().any(|c| c == "memory")
             }
             "cpu.max" | "cpu.weight" => {
                 cgroup != "/" && self.controllers(cgroup).iter().any(|c| c == "cpu")
@@ -184,6 +192,7 @@ impl CgroupFs for Fake {
                     "memory.min" => "0\n".into(),
                     "cpu.max" => "max 100000\n".into(),
                     "cpu.weight" => "100\n".into(),
+                    ZSWAP_WRITEBACK => "1\n".into(),
                     _ => String::new(),
                 }))
             }
@@ -309,8 +318,9 @@ const MIN: u64 = 256 << 20;
 /// delegated cgroup, `actions/` without `memory` (no lease cgroup could set
 /// `memory.max`), the supervisor memory floor not reaching `supervisor/memory.min`
 /// (builds could then reclaim the daemon's memory), and the actions memory limit
-/// not reaching `actions/memory.max`. The unit's own `memory.min` is the kernel's 0, so
-/// it caps the leaf's protection and is named.
+/// not reaching `actions/memory.max`, and the leases' zswap writeback left on. The
+/// unit's own `memory.min` is the kernel's 0, so it caps the leaf's protection and is
+/// named.
 #[test]
 fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
     let fake = Fake::host(UNIT, "cpuset cpu io memory pids", &[41, 42]);
@@ -321,6 +331,7 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             root: UNIT.into(),
             actions: ACTIONS_CG.into(),
             memory_min_capped: Some((UNIT.into(), 0)),
+            zswap_writeback: ZswapWriteback::Off,
         }
     );
     assert_eq!(
@@ -335,6 +346,7 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             format!("mkdir {ACTIONS_CG}"),
             format!("{ACTIONS_CG}/cgroup.subtree_control <- +cpu +memory +pids"),
             format!("{ACTIONS_CG}/memory.max <- 3221225472"),
+            format!("{ACTIONS_CG}/memory.zswap.writeback <- 0"),
         ]
     );
     assert_eq!(fake.procs(UNIT), Vec::<u32>::new());
@@ -484,6 +496,59 @@ fn a_second_start_from_the_leaf_finds_its_work_done() {
         fake.log()
     );
     assert_eq!(fake.read(ACTIONS_CG, "memory.max").expect("shown"), "max\n");
+}
+
+/// Catches the leases' pages in zswap left free to be written back to the swap disk, where
+/// reclaim charges them past the slice's `memory.max`: `actions/` reads 0 after the start
+/// and the agent's own leaf keeps the kernel's 1; a second start sets a 1 that someone wrote
+/// back to 0; a kernel without the file (before Linux 6.8) still starts, says
+/// [`ZswapWriteback::NotOffered`] and writes nothing for it; and a write the daemon may not
+/// make stops the start, naming the file, as `memory.max`'s does.
+#[test]
+fn the_leases_pages_in_zswap_are_never_written_to_the_swap_disk() {
+    let fake = Fake::host(UNIT, "cpu memory pids", &[41]);
+    let got = delegate_in(&fake, SELF, 0, None).expect("delegated");
+    assert_eq!(got.zswap_writeback, ZswapWriteback::Off);
+    assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "0");
+    assert_eq!(
+        fake.read(SUPERVISOR_CG, ZSWAP_WRITEBACK).expect("shown"),
+        "1\n"
+    );
+
+    fake.set(ACTIONS_CG, ZSWAP_WRITEBACK, "1\n");
+    let again = format!("0::{SUPERVISOR_CG}\n");
+    let got = delegate_in(&fake, &again, 0, None).expect("second");
+    assert_eq!(got.zswap_writeback, ZswapWriteback::Off);
+    assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "0");
+
+    let mut old = Fake::host(UNIT, "cpu memory pids", &[41]);
+    old.no_zswap_writeback = true;
+    let got = delegate_in(&old, SELF, 0, Some(1 << 30)).expect("an older kernel starts");
+    assert_eq!(got.zswap_writeback, ZswapWriteback::NotOffered);
+    assert_eq!(got.actions, ACTIONS_CG);
+    assert!(
+        !old.log().iter().any(|l| l.contains(ZSWAP_WRITEBACK)),
+        "{:?}",
+        old.log()
+    );
+    assert_eq!(
+        old.log().last().map(String::as_str),
+        Some(format!("{ACTIONS_CG}/memory.max <- 1073741824").as_str())
+    );
+
+    let mut denied = Fake::host(UNIT, "cpu memory pids", &[41]);
+    denied.denied = vec![format!("{ACTIONS_CG}/{ZSWAP_WRITEBACK}")];
+    let err = delegate_in(&denied, SELF, 0, None)
+        .expect_err("denied")
+        .to_string();
+    assert_eq!(
+        err,
+        format!(
+            "write /sys/fs/cgroup{ACTIONS_CG}/memory.zswap.writeback: permission denied (the \
+             daemon's user may not write its cgroup: run it in a systemd unit with Delegate=yes \
+             and User= set to that user)"
+        )
+    );
 }
 
 /// Catches a process forked between the listing and the enable left behind (the

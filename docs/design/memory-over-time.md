@@ -396,8 +396,8 @@ mean charge counts an ended run as 0 and weighs it as any other.
 - **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report raises its
   charge to what it holds at slot 0 and carries it ahead by the share of its class's runs still running. `R` takes in
   the rest of what the host holds beyond its jobs. Where the jobs together hold more than they were charged, the jobs'
-  slice (on a Mac, the whole host) gives their memory to zswap and swap (on a Mac, the compressor and its swap files)
-  and the jobs slow down. Nothing of the scheduler's ends a job for it.
+  slice (on a Mac, the whole host) gives their memory to zswap (on a Mac, the compressor and its swap files) and the
+  jobs slow down. Nothing of the scheduler's ends a job for it.
 - **It does not cover a slow job.**
   - A job running behind its class has its peak ahead of it in its own work, but behind its age on the clock.
   - Say its class peaks at 20 s and it runs at half speed. At 30 s its peak is still coming at 40 s, but its
@@ -518,8 +518,21 @@ From the first defence to the last.
 4. **Swap with zswap in front: the only margin.**
    - **The farm's Linux nodes run a 64 GiB swap file with zswap (lz4) in front.** The agent reports both in its
      hello (`swap-bytes`, `zswap`), and a judged host that reports both is charged by the mean charge (section 2):
-     where its jobs then hold more than they were charged, the jobs' slice reclaims their memory into zswap and then
-     swap, and the jobs slow down. Nothing of ours ends a job for it.
+     where its jobs then hold more than they were charged, the jobs' slice reclaims their memory into zswap, and the
+     jobs slow down. Nothing of ours ends a job for it.
+   - **The jobs' pages in zswap stay in memory: the agent turns zswap writeback off for them**
+     (`memory.zswap.writeback` 0 on `actions/`, `crates/js-contain/src/delegate.rs`, step 8). Their compressed pages
+     are charged to the slice and never written to the swap file; the swap file's slots hold their place, and its
+     disk is the rest of the host's. With writeback off the kernel writes none of the jobs' pages to a swap device:
+     a page zswap refuses (incompressible, or its pool full) stays in memory, and on a host with zswap off the jobs
+     swap nothing, which is what `memory-no-swap` already assumes of such a host.
+   - Why: on 2026-12-16 (two nodes) and 2026-12-17 (one node) the jobs filled a node's 64 GiB swap through zswap's
+     writeback. Writeback runs inside reclaim, and the kernel charges the page it decompresses into past the slice's
+     `memory.max` (reclaim's own allocations may exceed the limit rather than fail). The kernel's OOM report for the
+     slice read a usage of 233.5 GiB against its 214 GiB limit (another node: 239 GiB), with `zswap_writeback_entry`
+     in the stacks of failing allocations. The host's free memory fell below its minimum, new TCP connections
+     failed, and the SeaweedFS filer beside the jobs stopped answering for about 25 minutes, until the kernel ended
+     a job. Its own `memory.min` did not help: it keeps pages from reclaim, it does not make room for new ones.
    - **A Mac does the same through macOS's compressor and its swap files,** which its agent reports as `compressor`
      (`memory-host-charge.md`, section 3.6).
    - **A judged host that reports no swap is not charged: it is refused every queued job as `memory-no-swap`.** No
@@ -535,7 +548,7 @@ From the first defence to the last.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
 5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today;
-   on a host with swap, only once the slice's memory and the swap are both full. The job is retried on another host
+   on a host with swap, only once the slice's memory, zswap's pages included, is full and zswap takes no more of it. The job is retried on another host
    and its class is taught (build step 1). One such end on a named host means the lead turns memory curves off
    (section 6), and on a host charged by the mean charge it stops the switch of the next node
    ([memory-host-charge.md](memory-host-charge.md), step C).
@@ -560,8 +573,8 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 - It is skipped only on a host whose agent reports a memory cap at or below the host's memory
   (`memory-cap-bytes`, "Only a capped host is judged by curve" above). Without the cap, runs that hold more than
   their curve charges have nothing to bound them: the host runs out of memory as a whole. With it, the jobs together
-  stay within the slice and the host stays up: what they hold beyond their charge goes to zswap and swap where the
-  host has them, and the kernel ends a job inside the slice only when its memory and the swap are both full.
+  stay within the slice and the host stays up: what they hold beyond their charge goes to zswap where the host has
+  it, and the kernel ends a job inside the slice only when its memory, zswap's pages included, is full.
 - It exists to bound a memory misfit shared by many keys, which the curves cannot see (`horizon.rs:34-41`), such as
   a toolchain change that raises every class at once.
 - It must be skipped on a named host. Left on, it holds the flat sum to the host's memory, and curves give nothing

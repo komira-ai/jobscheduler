@@ -1,7 +1,9 @@
 //! `--supervisor-memory-min` where it lands: the `memory.min` of the agent's leaf cgroup
 //! (`<unit>/supervisor`), written when the crun runtime sets the agent's cgroups up, on a tree
 //! of files that stands for a cgroup version 2 mount; and the lines the agent says of it at
-//! start. Its parsing and its refusals are `supervisor_memory_min`'s.
+//! start. Its parsing and its refusals are `supervisor_memory_min`'s. Also the jobs' zswap
+//! writeback, which the same set-up turns off in `<unit>/actions`, and the warning of a kernel
+//! that has no such setting.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -137,4 +139,53 @@ fn the_flag_reaches_the_leafs_memory_min() {
     let line = format!("js-agent: {}", kept(1 << 20));
     let said = ran.err.lines().filter(|said| *said == line).count();
     assert_eq!(said, 1, "{}", ran.err);
+}
+
+/// The start's lines that speak of the jobs' zswap writeback.
+fn of_zswap(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.contains("memory.zswap.writeback"))
+        .cloned()
+        .collect()
+}
+
+/// Asserts that opening the crun runtime turns the jobs' zswap writeback off: the tree's
+/// `unit/actions/memory.zswap.writeback` reads 0 and nothing is said of it, and a restart of
+/// the agent over the same tree writes it again after a 1 was put there. Then, on a tree
+/// where that file cannot be opened (`ENOENT`, as on a kernel before Linux 6.8), the runtime
+/// still opens and says one warning, word for word, naming the file and what is lost. Catches
+/// the setting not reaching the jobs' cgroup or lost at a restart, a start refused on an older
+/// kernel, and an older kernel passed over in silence.
+#[test]
+fn the_runtime_turns_the_jobs_zswap_writeback_off_and_warns_where_the_kernel_has_none() {
+    let _own = NODE_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
+
+    let (mount, own) = tree("zwb-on", None);
+    let lines = open(&mount, &own, &crun_settings());
+    let file = mount.join("unit/actions/memory.zswap.writeback");
+    assert_eq!(fs::read_to_string(&file).expect("written"), "0");
+    assert_eq!(of_zswap(&lines), Vec::<String>::new());
+
+    // A restart of the agent in the same unit (its cgroups and the jobs' left where they
+    // are) writes it again, whatever was written there in between.
+    fs::write(&file, "1\n").expect("set back on");
+    let lines = open(&mount, &own, &crun_settings());
+    assert_eq!(fs::read_to_string(&file).expect("written again"), "0");
+    assert_eq!(of_zswap(&lines), Vec::<String>::new());
+
+    let (mount, own) = tree("zwb-none", None);
+    let actions = mount.join("unit/actions");
+    fs::create_dir_all(&actions).expect("actions");
+    // A link to a directory that does not exist: opening it is ENOENT, as the kernel's
+    // answer for a file it does not have.
+    let file = actions.join("memory.zswap.writeback");
+    std::os::unix::fs::symlink(mount.join("absent/file"), &file).expect("link");
+    let lines = open(&mount, &own, &crun_settings());
+    let warning = "warning: /unit/actions has no memory.zswap.writeback (the kernel needs Linux \
+                   6.8 or later, with zswap): the jobs' pages in zswap can be written back to the \
+                   swap disk in reclaim, which charges them past the jobs' memory limit and takes \
+                   memory the rest of the host was left";
+    assert_eq!(of_zswap(&lines), vec![warning.to_owned()]);
+    assert!(!mount.join("absent").exists());
 }

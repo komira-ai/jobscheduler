@@ -106,13 +106,16 @@ slot 0: `b_j(0) ≥ h_j` (a job that names its memory is charged what it named).
 - `M` is a limit, not a margin on the charge (section 3.5).
 
 **When the prediction is wrong.** The jobs then hold more than they were charged.
-1. The jobs' slice reclaims memory into zswap (lz4, compressed in memory), then into a 64 GiB swap
-   file. The slice's `memory.swap.max` and `memory.zswap.max` are `max` (MEASURED: read on the
-   nodes).
+1. The jobs' slice reclaims memory into zswap (lz4, compressed in memory, charged to the jobs). The
+   slice's `memory.swap.max` and `memory.zswap.max` are `max` (MEASURED: read on the nodes), and the
+   agent turns zswap writeback off for the jobs (`memory.zswap.writeback` 0 on `actions/`), so none
+   of their pages is written to the 64 GiB swap file: writeback runs inside reclaim and is charged
+   past the slice's `memory.max` (`memory-over-time.md`, section 4).
 2. The cost is a slowdown of the jobs whose pages are swapped. No job is ended by the scheduler,
    the agent or any guard of ours.
-3. When RAM and swap are both full, the kernel ends a job inside the slice. `memory.oom.group` makes
-   that the whole job. The size of swap is the bound.
+3. When the slice's memory is full and zswap takes no more of it (its pool is at most
+   `max_pool_percent` of the host's memory), the kernel ends a job inside the slice.
+   `memory.oom.group` makes that the whole job. zswap's pool is the bound.
 4. The next walk sees the larger reading (the non-file memory and the swap in use) and the jobs'
    larger reports, and places less. It places again only as the host's memory and swap in use fall.
 
@@ -458,8 +461,8 @@ and the percentile in `remaining_max`.
 - **The overshoot is larger than swap.** On the farm those compiles grew to 19 to 22 GiB. Ten at
   20 GiB is about 128 GiB above the charge, more than a 64 GiB swap file.
 - **On a node with swap:**
-  - the slice reclaims into zswap and swap, and the jobs slow down;
-  - if RAM and swap fill, the kernel ends jobs inside the slice, as on 2026-12-05;
+  - the slice reclaims into zswap, and the jobs slow down;
+  - if the slice's memory fills with zswap taking no more, the kernel ends jobs inside the slice, as on 2026-12-05;
   - the host stays up.
 - **The charge with margins placed four** (the test before step D). What held it there was the class floor, which is
   a margin this page removed.
@@ -470,8 +473,8 @@ and the percentile in `remaining_max`.
 
 **This is the cost of the decision, stated so the owner sees it:**
 - a class that suddenly grows past all its runs is placed by its old mean;
-- swap, not the charge, carries the difference;
-- the bound is RAM plus swap.
+- zswap, not the charge, carries the difference;
+- the bound is the slice's memory, with zswap's compressed pages inside it.
 
 ## 6. Order of work
 
@@ -729,7 +732,7 @@ Built (the change after komira-ai/jobscheduler#1491).
 | 4 | Runs that were not clean | Memory learns every success, slowed or not; a run that failed or was ended is not learned. The CPU profile keeps a slowed run only when it raises the level |
 | 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the target class's mean, else the fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured; raised at every slot to the job's own fresh report (step H) |
 | 6 | `M` | The jobs' slice cap as the agent reports it, at 100%. A limit, not a margin |
-| 7 | A wrong prediction | zswap, then swap. The kernel ends a job only when RAM and swap are full. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
+| 7 | A wrong prediction | zswap, with no writeback to the swap file. The kernel ends a job only when the slice's memory is full and zswap takes no more. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
 | 8 | Which hosts switch | Those whose agent reports swap and zswap on (Linux) or the compressor on (Mac), one node at a time, after steps A and B. A judged host that reports no swap is refused as `memory-no-swap`, not charged with margins |
 | 9 | The 2026-12-05 burst | The mean admits it, and swap carries it (section 5). The owner accepts this cost with the decision |
 | 10 | A judged host's late or missing reading | Its last reading stands until a newer one comes: a heartbeat later than `FRESH_MS`, one with no reading, or a walk that did not offer the host leaves the host charged by what it last showed, never put back on the flat sum of its bookings. Only a host the job service forgets loses its reading. A host whose non-file memory and swap in use are at or past `M` then takes no job until a reading shows less. A job started since the reading is charged on top of it, and a job ended since stays in it (komira-ai/jobscheduler#1487: two nodes with full swap took about 260 jobs, `crates/js-sched-placer/src/memory_late_tests.rs`) |
