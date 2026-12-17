@@ -4,8 +4,9 @@
 //!
 //! - `js-lookups`: the lookups of a job's host paths (`crun`'s file systems);
 //! - `js-paths`: the mounts of an assembly and the check of a job's sources after it ended;
-//! - `js-probes`: the probes of the mount roots that are not ready (`crun`'s file systems,
-//!   `crun::fs::PROBES_HELD` threads for each root);
+//! - `js-probe`: not a pool: each probe of a mount root that is not ready runs on a thread of
+//!   its own ([`run_alone`]), which ends with it (`crun`'s file systems, which ask at most
+//!   `crun::fs::PROBES_HELD` probes of a root that answers none);
 //! - `js-create`: the make and start of a lease (`crun`'s creates);
 //! - `js-remove`: the removal of a lease once its job ended (`crun`'s removals, and the
 //!   native runtime's on a Mac, `native/removing.rs`);
@@ -14,11 +15,12 @@
 //!
 //! A call on a FUSE file system blocks in the kernel until the file system answers, and one
 //! that has hung never returns. A pool has a fixed number of threads ([`THREADS`]; more for
-//! `js-lookups`, and `js-probes` has its own number for each mount root) and makes none on
-//! demand, so a hung provider holds at most those threads of each; every call waits for a
-//! thread in the order it was asked, and the caller gives up on its answer at a deadline of
-//! its own clock ([`Pending::poll`]) whether or not a thread ever took it. A thread stuck in
-//! the kernel stays stuck until the file system answers or is unmounted.
+//! `js-lookups`) and makes none on demand, so a hung provider holds at most those threads of
+//! each; every call waits for a thread in the order it was asked, and the caller gives up on
+//! its answer at a deadline of its own clock ([`Pending::poll`]) whether or not a thread ever
+//! took it. A thread stuck in the kernel stays stuck until the file system answers or is
+//! unmounted: a probe has a thread of its own for that, so the probes a file system read and
+//! never answered hold only their own threads, never one a later probe needs.
 //!
 //! A task that answered rings the pool's [`Wake`] ([`Pool::set_wake`]), so the lifecycle's
 //! worker asks for the answer at once instead of at its next step; so does a task that lost
@@ -37,8 +39,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::lifecycle::Wake;
 
 /// The threads of each pool of a node but the lookups' (`js-lookups`, which has one for each
-/// host path a start may name: `crun::fs::LOOKUP_THREADS`) and the probes' (`js-probes`, which
-/// has `crun::fs::PROBES_HELD` for each mount root).
+/// host path a start may name: `crun::fs::LOOKUP_THREADS`).
 pub(crate) const THREADS: usize = 4;
 
 /// What a thread of the pool runs.
@@ -83,25 +84,56 @@ impl Pool {
         deadline_ms: u64,
         task: impl FnOnce() -> T + Send + 'static,
     ) -> Pending<T> {
-        let (answer, answered) = mpsc::channel();
-        let wake = self.wake.clone();
-        // The task logs where its caller does: to the caller's own subscriber when it has one
-        // (a test's capture), and not to the default of a pool thread, which has none.
-        let dispatch = tracing::dispatcher::get_default(Clone::clone);
+        let (task, pending) = answered(self.wake.clone(), deadline_ms, task);
         // A queue no thread takes from any more drops the task, and its answer with it:
         // the caller hears that it is lost.
-        let _ = self.work.send(Box::new(move || {
-            // Made before the answer's sender is taken, so it is dropped after it, whether the
-            // task answers or panics: the caller its ring wakes finds the answer or its loss.
-            let _ring = Ring(wake);
-            let answer = answer;
-            let _ = answer.send(tracing::dispatcher::with_default(&dispatch, task));
-        }));
-        Pending {
-            answered,
-            deadline_ms,
-        }
+        let _ = self.work.send(task);
+        pending
     }
+}
+
+/// Runs `task` on a thread of its own named `name`, which ends with it, as a pool's thread
+/// would ([`Pool::run`]), and rings `wake` once it has answered: for a call that may never
+/// return, so that one that hangs holds its own thread and none that a later call needs. A
+/// thread that cannot be made drops the task, and its answer with it: the caller hears that it
+/// is lost. Only the `crun` runtime's probes, on Linux, ask for one.
+#[cfg(target_os = "linux")]
+pub(crate) fn run_alone<T: Send + 'static>(
+    name: &str,
+    wake: &Wake,
+    deadline_ms: u64,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Pending<T> {
+    let (task, pending) = answered(wake.clone(), deadline_ms, task);
+    let _ = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(task);
+    pending
+}
+
+/// `task` made into what a thread runs, which answers the [`Pending`] it is paired with and
+/// then rings `wake`, the answer waited for until `deadline_ms` of the caller's clock.
+fn answered<T: Send + 'static>(
+    wake: Wake,
+    deadline_ms: u64,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> (Task, Pending<T>) {
+    let (answer, answered) = mpsc::channel();
+    // The task logs where its caller does: to the caller's own subscriber when it has one
+    // (a test's capture), and not to the default of a pool thread, which has none.
+    let dispatch = tracing::dispatcher::get_default(Clone::clone);
+    let task: Task = Box::new(move || {
+        // Made before the answer's sender is taken, so it is dropped after it, whether the
+        // task answers or panics: the caller its ring wakes finds the answer or its loss.
+        let _ring = Ring(wake);
+        let answer = answer;
+        let _ = answer.send(tracing::dispatcher::with_default(&dispatch, task));
+    });
+    let pending = Pending {
+        answered,
+        deadline_ms,
+    };
+    (task, pending)
 }
 
 /// Rings its wake when it is dropped: at the end of a task, or in its unwinding.

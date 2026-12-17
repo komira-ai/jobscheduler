@@ -15,7 +15,7 @@ use js_agent_wire::MountMode;
 use super::fs_tests::{assembly_asked, job, open};
 use super::gone_tests::{gone, looked_up};
 use super::tests::{Mounts, Paths, mount, scratch, until};
-use super::{CHECK_MS, PROBE_MS};
+use super::{CHECK_MS, PROBE_MS, PROBES_HELD};
 use crate::lifecycle::FsPrepared;
 use crate::pool::THREADS;
 
@@ -113,8 +113,8 @@ fn a_probe_answered_a_refusal_makes_the_root_ready() {
 /// check numbered 1) never answers, and the root serves again; the root is said not ready, its
 /// probe late, up to [`PROBE_MS`] after that probe was asked, with no other probe asked; the
 /// probe asked then finds the root answering and makes it ready, and a lookup beneath it
-/// succeeds. When the first probe answers at last, the root stays ready and no probe is followed
-/// any more.
+/// succeeds, and the first probe, asked before it, is followed no more; when it answers at last,
+/// the root stays ready.
 #[test]
 fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() {
     let dir = scratch("fs-probe-lost");
@@ -134,11 +134,64 @@ fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() 
     assert_eq!(checks.load(Ordering::SeqCst), 2, "no second probe yet");
     let back = until(|| Some(fs_.gone_roots(10 + PROBE_MS)).filter(BTreeMap::is_empty));
     assert_eq!(back, BTreeMap::new());
+    assert!(fs_.probes.is_empty(), "the lost probe is followed no more");
     assert_eq!(checks.load(Ordering::SeqCst), 3, "one more probe");
     assert_eq!(looked_up(&mut fs_, "back", &tree), FsPrepared::Ready);
     drop(go);
     let followed = || Some(fs_.gone_roots(10 + PROBE_MS)).filter(|_| fs_.probes.is_empty());
     assert_eq!(until(followed), BTreeMap::new());
+}
+
+/// Catches a root kept not ready for good by the probes its file system lost over the times it
+/// went and came back (a FUSE server that reads one request and never answers it each time it
+/// is handed over, then serves every request after it: each such probe holds its thread in the
+/// kernel for ever). Each cycle makes the root `ro` not ready by an `EIO` beneath it and its own
+/// path, has its probe answer `EIO`, has the next probe, asked [`PROBE_MS`] later, never answer,
+/// and serves again. The probe asked [`PROBE_MS`] after the lost one finds the root answering
+/// and makes it ready, a lookup beneath it succeeds, and the lost probe is followed no more, on
+/// every cycle: more cycles than [`PROBES_HELD`] probes for each root, the threads the probes
+/// had before, so neither the lost probes counted against the root's bound nor the threads they
+/// hold keep a later probe from being asked or from running.
+#[test]
+fn a_root_is_ready_again_after_more_lost_probes_than_its_bound() {
+    let dir = scratch("fs-probe-lost-cycles");
+    let (paths, hang, began, go) = Paths::hanging_next();
+    let dead = Arc::clone(&paths.gone);
+    let (mut fs_, _) = open(&dir, paths);
+    let tree = dir.path().join("ro/tree");
+    let root = dir.path().join("ro");
+    let probed = gone(&[("ro", format!("{}: {EIO}", root.display()))]);
+    let late = format!("the probe of the root did not answer in time (bound {CHECK_MS} ms)");
+    let cycles = PROBES_HELD * fs_.roots.named().count() + 1;
+    let mut now = 10;
+    for cycle in 0..cycles {
+        *dead.lock().expect("gone") = Some(libc::EIO);
+        let refused = looked_up(&mut fs_, &format!("dead-{cycle}"), &tree);
+        assert!(
+            matches!(refused, FsPrepared::Refused(_)),
+            "{cycle}: {refused:?}"
+        );
+        let answered = until(|| Some(fs_.gone_roots(now)).filter(|said| *said == probed));
+        assert_eq!(answered, probed, "{cycle}: its first probe answered");
+        hang.store(1, Ordering::SeqCst);
+        assert_eq!(fs_.gone_roots(now + PROBE_MS), probed, "{cycle}");
+        began
+            .recv()
+            .expect("the probe that is never answered began");
+        *dead.lock().expect("gone") = None;
+        let lost = gone(&[("ro", late.clone())]);
+        assert_eq!(fs_.gone_roots(now + PROBE_MS + CHECK_MS), lost, "{cycle}");
+        let back = until(|| Some(fs_.gone_roots(now + 2 * PROBE_MS)).filter(BTreeMap::is_empty));
+        assert_eq!(back, BTreeMap::new(), "{cycle}: ready again");
+        assert!(
+            fs_.probes.is_empty(),
+            "{cycle}: the lost probe is not followed"
+        );
+        let back = looked_up(&mut fs_, &format!("back-{cycle}"), &tree);
+        assert_eq!(back, FsPrepared::Ready, "{cycle}");
+        now += 3 * PROBE_MS;
+    }
+    drop(go);
 }
 
 /// Catches a root kept not ready once a probe has answered it gone: with the root `ro` made not
