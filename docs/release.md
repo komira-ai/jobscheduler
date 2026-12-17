@@ -220,7 +220,9 @@ agent) and `js-vm-image` (the tool that builds the image and the overlay's init)
 workspace crates it depends on, by the same rules as the crates above (source ships; `tests/`,
 benches, examples and markdown do not). A `release_bin(` whose crate is not a plain string literal,
 or names a crate that is not a workspace member, fails the plan (the run goes red) rather than ship
-less (`crates/xtask/src/release/vm_build.rs`).
+less (`crates/xtask/src/release/vm_build.rs`). The Buck2 setup the build runs in (`.buckconfig`, the
+root `BUCK`, `buildrules.bzl`, `buildrules.lock.bzl`, which `buildrules sync` writes from the shipped
+`Cargo.toml` and `Cargo.lock`, and the toolchains) does not ship: a change to it alone releases nothing.
 
 A file in one of the excluded places still ships when a shipped source compiles it in. `plan` reads
 the `include_str!`, `include_bytes!` and `include!` calls of every shipped `.rs` file (not those
