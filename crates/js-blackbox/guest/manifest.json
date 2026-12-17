@@ -1,0 +1,13 @@
+{
+  "files": {
+    "rootfs.ext4": {
+      "sha256": "abb600695c7ca580d171c49bb27dd4cd6ed3d49f33a3e4457ea526f64f979f2c",
+      "size": 448217088
+    },
+    "vmlinux": {
+      "sha256": "98cf39073dd8a09084bf8bd042c204e77492bed1344b2451a6ce3bbd34a64aea",
+      "size": 27724344
+    }
+  },
+  "name": "blackbox"
+}

@@ -1256,6 +1256,7 @@ dependencies = [
 name = "js-blackbox"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hex",
  "js-client",
  "js-lease-server",
@@ -1266,6 +1267,8 @@ dependencies = [
  "rcgen",
  "rustls",
  "serde_json",
+ "sha2",
+ "tar",
  "tokio",
 ]
 

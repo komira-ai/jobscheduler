@@ -47,16 +47,40 @@
 //! |---|---|
 //! | the package's tmpfiles.d file | it lets a job's ids walk down to the run directory ([`walk_problems`] finds nothing in the file the package put at [`TMPFILES`]) |
 //! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`]) and pool file ([`INSTALL_POOL`]), with the three flags the page names for agents (`--tls-cert`, `--tls-key`, `--agent-client-ca`), and the released agent, given the page's `--pool` and the host's certificate and key (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
+//!
+//! # The host's contract, in a VM
+//!
+//! Two tests run the same package as a host runs it, as the root of a VM's guest of their own
+//! (a `blackbox_test` with `vm_image`): the package's files put onto the guest's root, its job
+//! user and subordinate ids made as its postinst makes them, and its own `js-agent-crun.service`
+//! started by the guest's systemd in the package's `jobscheduler.slice`. A stand-in in the job
+//! service's place (the driver's, on the guest's loopback) welcomes the agent and reads its
+//! heartbeats; nothing else of this repository runs beside it.
+//!
+//! | test | passes when |
+//! |---|---|
+//! | `memory_reading` (driver tests/bin/memory_reading.rs) | with each of [`FIXTURES`] bound over `/proc/meminfo` in turn while the agent runs, every heartbeat's `host_nonfile_bytes` is exactly that file's [`Meminfo::held_bytes`] (or, before it, the previous file's), and at least [`READINGS_EACH`] carry it ([`reading_problems`]) |
+//! | `slice_containment` (driver tests/bin/slice_containment.rs) | [`JOBS`] jobs of one class, each touching [`TOUCHED_BYTES`], three times what it books, run while a unit outside the slice holds [`NEIGHBOUR_BYTES`]: the slice's limit holds, every OOM kill is at it, the agent reports each and keeps beating, and the neighbour comes through ([`containment_problems`]) |
 
+mod meminfo;
 mod read;
 mod render;
+mod slice;
 mod walk;
 mod watch;
 
 use std::time::Duration;
 
+pub use meminfo::{
+    FIXTURES, Fixture, GIB_KIB, Meminfo, READINGS_EACH, Reading, SLAB_KIB, reading_problems,
+};
 pub use read::{AGENT_ROUTES, Heard, HostSeen, REQUESTS, agent_answers, host};
 pub use render::{arguments, render};
+pub use slice::{
+    BOOKED_BYTES, Containment, INTACT, JOBS, JobEnd, NEIGHBOUR_BYTES, Neighbour, OomKill, SLICE,
+    TOUCHED_BYTES, VM_CPUS, VM_MEMORY_GIB, VMM_ALLOWANCE_MIB, containment_problems, lease_of,
+    memory_events, oom_kill,
+};
 pub use walk::{TMPFILES, WALK, directories, walk_problems};
 pub use watch::{Held, Seen, Waited, Watch};
 
