@@ -404,22 +404,23 @@ guest agent is the first process of the guest, from the packaged initrd, and nee
    `inputs-<index>` per read-only mount, in the order the mount table in `mounts.json` lists the read-only mounts,
    which the helper writes from the same mounts: the disk of a read-only mount is at
    `MountTable::position(index)`, the five plus the read-only mounts the table lists before it. `kbf-guest init`
-   mounts the inputs disk at `/inputs` read-only and the outputs disk at `/outputs` read-write.
+   mounts the inputs disk at `/inputs` read-only and the outputs disk at `/outputs` read-write. The host formatted
+   the outputs disk (2.5), so the guest runs no `mkfs`. It reads `/inputs/mounts.json` (section 9.4).
 
    A drive added out of this order moves every drive after it one place on, and the guest then reads the wrong disk:
-   a seed disk that does not hold the 64 hex characters of the token leaves the guest no token, so it never dials
-   and the run fails at the ready timeout, and a read-only mount's disk is mounted at another mount's target. A
-   sixth entry in `DRIVES` does not compile until `vm_config` lists it (it takes the five by destructuring the
-   list), and the read-only mounts' places follow it, since `position` counts from `DRIVES.len()`. A new entry anywhere but at the end also moves the places that are written
-   out as literals: `root=/dev/vda` and `--overlay /dev/vdb` on the kernel command line (`BOOT_ARGS`), and
-   `/dev/vdc`, `/dev/vdd` and `/dev/vde` in `images/vm-guest/files/kbf-guest.service`. Tests tie these together:
-   `js-guest` `mounts_tests::the_fixed_drives_are_the_first_five_devices` holds the list's order,
+   a seed disk that does not hold the 64 hex characters of the token leaves the guest no token, so it never dials and
+   the run fails at the ready timeout, and a read-only mount's disk is mounted at another mount's target. A sixth
+   entry in `DRIVES` does not compile until `vm_config` lists it (it takes the five by destructuring the list), and
+   the read-only mounts' places follow it, since `position` counts from `DRIVES.len()`. A new entry anywhere but at
+   the end also moves the places that are written out as literals: `root=/dev/vda` and `--overlay /dev/vdb` on the
+   kernel command line (`BOOT_ARGS`), and `/dev/vdc`, `/dev/vdd` and `/dev/vde` in
+   `images/vm-guest/files/kbf-guest.service`. Tests tie these together: `js-guest`
+   `mounts_tests::the_fixed_drives_are_the_first_five_devices` holds the list's order,
    `main_tests::the_units_command_line_parses_and_one_transport_is_required` and
    `main_tests::the_unit_waits_for_the_devices_of_the_disks_it_reads` hold the unit's devices to their places in
-   `DRIVES`, and `js-vmm` `lease_linux_mount_tests::every_drive_is_at_the_place_the_guest_finds_it` places every drive
-   of a written `vm.json` by the guest's rules and checks `root=` and `--overlay` against `device(0)` and
-   `device(1)`. The host formatted the outputs disk (2.5), so the guest
-   runs no `mkfs`. It reads `/inputs/mounts.json` (section 9.4).
+   `DRIVES`, and `js-vmm` `lease_linux_mount_tests::every_drive_is_at_the_place_the_guest_finds_it` places every
+   drive of a written `vm.json` by the guest's rules and checks `root=` and `--overlay` against `device(0)` and
+   `device(1)`.
 4. **The run's root.** It mounts the root disk (`/dev/vda`, read-only, `ext4`) at `/run/lower`, the per-run writable
    disk (`/dev/vdb`, `ext4`) at `/run/upper-disk`, and an overlay of the two at `/run/root`:
    `lowerdir=/run/lower,upperdir=/run/upper-disk/upper,workdir=/run/upper-disk/work`. This is what
@@ -1153,10 +1154,10 @@ beneath the run's root, section 2.4):
 
 - At start it mounts the inputs disk at `/inputs`, as today, and reads `/inputs/mounts.json`.
 - When it gets `Run`, before it starts the command, it makes the binds in order of target, parents first
-  ([job-rootfs.md](job-rootfs.md) section 2.3). For a `READ_ONLY` mount it mounts the device at the mount's
-  place among the drives, `device(table.position(index))` (2.4, step 3), read-only at the target. For the
-  `READ_WRITE` mount it binds a new directory `/outputs/m/<index>` at the target. It makes each target's parent directories on its writable root. A mount that fails refuses the run (`BadRequest`),
-  which the runtime reports as `vm-guest-protocol`.
+  ([job-rootfs.md](job-rootfs.md) section 2.3). For a `READ_ONLY` mount it mounts the device at the mount's place
+  among the drives, `device(table.position(index))` (2.4, step 3), read-only at the target. For the `READ_WRITE`
+  mount it binds a new directory `/outputs/m/<index>` at the target. It makes each target's parent directories on its
+  writable root. A mount that fails refuses the run (`BadRequest`), which the runtime reports as `vm-guest-protocol`.
 - The command runs in `/work`. Today `run::check` resolves `cwd` against the inputs share, so an empty `cwd` is
   `/inputs`. Step 3b gives `ServerConfig` a working directory apart from the inputs share, set by a flag that the
   Linux guest's unit passes (`/work`). An empty `cwd` is then that directory. The guest makes `/work` when no mount
