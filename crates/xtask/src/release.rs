@@ -29,6 +29,10 @@
 //! files of the js-agent .deb ([`DEB_DIRS`], [`DEB_FILES`]), which `release deb` compiles in,
 //! and the smoke bundle's tree and recipe ([`SMOKE_BUNDLE_DIR`]), which the release publishes
 //! (a change to the bundle is a release, as the bundle's digest is in its recipe).
+//! The VM files of js-agent's amd64 package ship too ([`vm_build`]): every file of their build
+//! ([`vm_build::DIRS`], markdown aside), and the crates that build names by `release_bin(`
+//! (js-vmm, the guest agent's `js-guest`, the image's `js-vm-image`) with their workspace
+//! dependencies, by the rules of every shipped crate.
 //! Everything else does not: docs,
 //! markdown, `.github/`, and the crates no shipped binary depends on (`xtask`,
 //! `js-coverage`, `js-conformance`). A file in one of the excluded places that a shipped
@@ -65,6 +69,7 @@ pub mod smoke_bundle;
 pub mod stage;
 pub mod stamp;
 pub mod turn;
+pub mod vm_build;
 
 #[cfg(test)]
 mod tests;
@@ -190,6 +195,16 @@ pub enum Error {
         path: String,
         /// What the check found.
         why: String,
+    },
+    /// A build file of the VM files ([`vm_build::DIRS`]) names a workspace binary by
+    /// `release_bin(` with something other than a plain string literal as the crate, so the
+    /// crate the package's VM files are built from cannot be told.
+    #[error("{file}:{line}: a release_bin( whose crate is not a plain string literal")]
+    VmBuildCrate {
+        /// The build file.
+        file: String,
+        /// The line of the call.
+        line: usize,
     },
     /// The binary does not hold the version as text, so it is not a build of the version the
     /// image would name.
@@ -396,8 +411,9 @@ impl Metadata {
 const ROOT_FILES: [&str; 3] = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"];
 
 /// Whether `path` is a file outside the crates that an archive carries as it is
-/// ([`stage::members`]), the binary and `LICENSE` aside, or that the smoke bundle is made of:
-/// a change to one is a change of a release asset.
+/// ([`stage::members`]), the binary and `LICENSE` aside, that the smoke bundle is made of, or
+/// that the VM files of js-agent's amd64 package are built from ([`vm_build::DIRS`], markdown
+/// aside): a change to one is a change of a release asset.
 fn is_archived(path: &str) -> bool {
     stage::DECLARATIONS
         .iter()
@@ -405,6 +421,7 @@ fn is_archived(path: &str) -> bool {
         || (DEB_DIRS.iter().any(|dir| path.starts_with(dir)) && !path.ends_with(".md"))
         || DEB_FILES.contains(&path)
         || (path.starts_with(SMOKE_BUNDLE_DIR) && path != SMOKE_BUNDLE_README)
+        || (vm_build::DIRS.iter().any(|dir| path.starts_with(dir)) && !path.ends_with(".md"))
 }
 
 /// The directory of the smoke bundle's tree and recipe ([`smoke_bundle`]): the release

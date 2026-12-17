@@ -14,7 +14,9 @@
 //!    Released, as that tag's version; the tag is kept as it is.
 //! 4. Some path changed between the latest merged tag and `--head` ships
 //!    ([`super::is_shipped`], or a file a shipped source includes, [`super::include`]):
-//!    released. Otherwise not released.
+//!    released. Otherwise not released. The shipped crates are those `--ship` names and those
+//!    the build of js-agent's VM files names at `--head` ([`super::vm_build`]), each with its
+//!    workspace dependencies.
 //!
 //! The version, when the tag does not name `--head`, is [`super::next`]: the latest merged
 //! tag with its patch raised by `git rev-list --count --first-parent <tag>..<head>`, so
@@ -34,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{
-    Error, Metadata, Version, first_shipped, include, is_shipped, latest, next, read,
+    Error, Metadata, Version, first_shipped, include, is_shipped, latest, next, read, vm_build,
     workspace_version,
 };
 
@@ -48,7 +50,8 @@ pub struct PlanArgs {
     /// A checkout at `--head` holding the whole history and every tag.
     #[arg(long, default_value = ".")]
     pub repo_dir: PathBuf,
-    /// A crate whose binaries are shipped; its workspace dependencies ship with it.
+    /// A crate whose binaries are shipped; its workspace dependencies ship with it. The crates
+    /// the build of js-agent's VM files names ship as well, without being listed here.
     #[arg(
         long = "ship",
         default_values_t = [
@@ -182,7 +185,19 @@ fn decide(a: &PlanArgs, tagged: Option<Version>, later: Option<Version>) -> Resu
         &a.repo_dir,
         &["metadata", "--no-deps", "--format-version", "1"],
     )?;
-    let dirs = Metadata::parse(&json)?.shipped_dirs(&a.ship)?;
+    // The crates the VM files of js-agent's amd64 package are built from ship with the
+    // `--ship` crates: the build of those files names them (`vm_build`).
+    let mut roots = a.ship.clone();
+    let mut listed = vec!["ls-files", "-z", "--"];
+    listed.extend(vm_build::DIRS);
+    let build = capture(&a.git, &a.repo_dir, &listed)?;
+    for file in build
+        .split('\0')
+        .filter(|path| vm_build::is_build_file(path))
+    {
+        roots.extend(vm_build::crates(file, &read(&a.repo_dir.join(file))?)?);
+    }
+    let dirs = Metadata::parse(&json)?.shipped_dirs(&roots)?;
     let sources = capture(&a.git, &a.repo_dir, &["ls-files", "-z", "--", "*.rs"])?;
     let mut included = BTreeSet::new();
     for source in sources.split('\0').filter(|path| is_shipped(path, &dirs)) {

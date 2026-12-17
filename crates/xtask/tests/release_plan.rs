@@ -291,6 +291,55 @@ fn a_file_a_vm_crates_source_includes_releases() {
     );
 }
 
+/// Catches a deleted file of the VM files' build not releasing: the package changes without
+/// it, as it does when a shipped crate loses a file.
+#[test]
+fn deleting_a_file_of_the_vm_build_releases() {
+    let repo = released_with_vm_build("vm-delete");
+    std::fs::remove_file(repo.dir.join("images/vm-guest/files/kbf-guest.service")).expect("rm");
+    repo.commit("delete an input of the image");
+    let said = plan::run(&repo.plan()).expect("plan");
+    assert_eq!(field(&said, "release"), "true");
+    assert_eq!(
+        field(&said, "reason"),
+        "images/vm-guest/files/kbf-guest.service changed since v0.1.0"
+    );
+}
+
+/// Catches the plan shipping less than the VM files are built from when it cannot read their
+/// build: a crate named by something other than a plain string literal fails the plan naming
+/// the file and line, a crate that is not a workspace member fails it naming the crate, and a
+/// build file it cannot read fails it.
+#[test]
+fn a_vm_build_crate_the_plan_cannot_resolve_fails_the_plan() {
+    let repo = released_with_vm_build("vm-bad");
+    repo.write(
+        "packaging/js-agent-vm/BUCK",
+        "DRIVER = \"vmm\"\nvm_files(driver = release_bin(DRIVER, \"vmm\"))\n",
+    );
+    repo.commit("a computed crate");
+    assert_eq!(
+        plan::run(&repo.plan()),
+        Err(Error::VmBuildCrate {
+            file: "packaging/js-agent-vm/BUCK".to_owned(),
+            line: 2,
+        })
+    );
+    repo.write(
+        "packaging/js-agent-vm/BUCK",
+        "vm_files(driver = release_bin(\"nope\", \"vmm\"))\n",
+    );
+    repo.commit("a crate that is not a member");
+    assert_eq!(
+        plan::run(&repo.plan()),
+        Err(Error::UnknownCrate("nope".to_owned()))
+    );
+    // A build file the checkout lost cannot be read: the plan fails rather than skip it.
+    std::fs::remove_file(repo.dir.join("packaging/js-agent-vm/BUCK")).expect("remove");
+    let result = plan::run(&repo.plan());
+    assert!(matches!(result, Err(Error::Io { .. })), "{result:?}");
+}
+
 /// Catches a minor or major bump that is ignored (the release would be a patch above the
 /// tag), and one that is repeated (after the bump is released, the next push must be a
 /// patch above it, not the bumped number again).

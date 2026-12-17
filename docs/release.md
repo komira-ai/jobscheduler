@@ -211,6 +211,17 @@ and `packaging/js-agent/js-agent.service`, `packaging/js-agent/tmpfiles.conf` an
 and the smoke bundle's tree and recipe under `packaging/js-smoke-bundle/` (its README aside), which
 the release publishes ([The smoke bundle](#the-smoke-bundle)).
 
+The VM files of js-agent's amd64 package ship too ([packaging/js-agent-vm/README.md](../packaging/js-agent-vm/README.md)):
+js-vmm, the guest image with the guest agent `kbf-guest` in it, and the build that makes them. Every
+file under `images/vm-guest/` and `packaging/js-agent-vm/` ships (their READMEs aside), and so do the
+workspace crates the build files there name by `release_bin("<crate>", "<binary>")`, read by `plan`
+from the build itself rather than from a list of its own: today `js-vmm`, `js-guest` (the guest
+agent) and `js-vm-image` (the tool that builds the image and the overlay's init), each with the
+workspace crates it depends on, by the same rules as the crates above (source ships; `tests/`,
+benches, examples and markdown do not). A `release_bin(` whose crate is not a plain string literal,
+or names a crate that is not a workspace member, fails the plan (the run goes red) rather than ship
+less (`crates/xtask/src/release/vm_build.rs`).
+
 A file in one of the excluded places still ships when a shipped source compiles it in. `plan` reads
 the `include_str!`, `include_bytes!` and `include!` calls of every shipped `.rs` file (not those
 under `tests/`, `benches/` or `examples/`), resolves each path from the source file, and counts that
@@ -222,8 +233,8 @@ A change that moves a shipped file out of a shipped directory, or deletes one, r
 is a change of the crate.
 
 These do not release: `docs/**` and every `*.md`, `.github/**`, a crate's `tests/`, benches and
-examples, and the crates that no shipped binary depends on (`xtask`, `js-coverage`,
-`js-conformance`). A push that changes only those releases nothing: its run has `plan`, the unit
+examples, and the crates that neither a shipped binary nor the VM files' build depends on (`xtask`,
+`js-coverage`, `js-conformance`). A push that changes only those releases nothing: its run has `plan`, the unit
 tests and the wait for `ci`, and no build. A later push that does
 ship releases everything since the latest tag, including code an earlier push left unreleased.
 
