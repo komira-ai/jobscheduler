@@ -39,7 +39,10 @@
 //!    node would otherwise push their slice past its `memory.max` and take the memory the
 //!    rest of the node was left. With it off, leases that outgrow their slice slow down
 //!    while zswap takes their pages, then the kernel ends one inside the slice. The kernel
-//!    applies a 0 to every cgroup below, so every lease has it.
+//!    honours an ancestor's 0 for every cgroup below it, so it holds for every lease (a
+//!    lease's own file still reads 1). It stops every write of the leases' pages to a swap
+//!    device: a page zswap refuses stays in memory, and with zswap off the leases swap
+//!    nothing.
 //!
 //! [`limit_cpus`] then writes `actions/cpu.max`: the leases' CPUs, which is the CPUs the
 //! daemon may use minus the reserved CPUs. It is a bandwidth limit on all leases together,

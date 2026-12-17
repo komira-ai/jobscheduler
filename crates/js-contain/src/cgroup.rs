@@ -9,9 +9,10 @@
 //! Memory (the build-host policy): a hard cap per lease, `memory.max` = booking x 1.5 +
 //! 512 MiB, with `memory.oom.group=1` on the lease, so an
 //! OOM kill takes every process in the lease and none outside it. No `memory.high` and
-//! no `memory.swap.max`: swap stays allowed, so reclaim under host pressure moves a
-//! lease's pages to swap rather than killing it. At its own cap a lease is reclaimed
-//! into swap too, and the kernel kills it only once swap is full; so the driver
+//! no `memory.swap.max`: zswap stays allowed (`actions/` keeps its pages off the swap
+//! disk, `crate::delegate`), so reclaim under host pressure moves a lease's pages to
+//! zswap rather than killing it. At its own cap a lease is reclaimed into zswap too, and
+//! the kernel kills it only once zswap takes no more; so the driver
 //! watches each lease ([`SwapKill`]) and kills one that is pressing its own cap into
 //! swap and has itself pushed more than a threshold there at its cap (swap that host
 //! pressure put there does not count). The node's backstop is `memory.max` on
@@ -24,9 +25,9 @@
 //! than it booked keeps running on what the host has (zswap absorbs a little of it, compressed
 //! in memory: `actions/` keeps the leases' pages in zswap off the swap disk, see
 //! `crate::delegate`), and its use is measured (`memory.peak`, `memory.swap.peak`) and
-//! reported, for the placement to pack hosts by. The bound on all jobs together is the share of
-//! the host that the placement books (`memory_schedulable_percent`); nothing in the lease
-//! enforces it. A job the
+//! reported, for the placement to pack hosts by. The bound on all jobs together is the share
+//! of the host that the placement books (`memory_schedulable_percent`); nothing in the
+//! lease enforces it. A job the
 //! kernel's OOM killer picks dies whole (`memory.oom.group`), and since the lease has no limit of
 //! its own, the kill is the node's ([`OomOutcome::BusyNode`]), not the lease's, unless the job
 //! put a `memory.max` on a cgroup of its own inside the lease. Its CPU booking is what

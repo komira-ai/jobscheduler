@@ -62,9 +62,9 @@ fn the_mount_reads_writes_and_makes_under_its_directory() {
     );
 }
 
-/// Catches `delegate` not passing the memory limits and the leases' zswap writeback
-/// through to the files the kernel reads, the processes of the unit not moved into `supervisor/`, and the controllers
-/// not enabled in both the unit and `actions/`.
+/// Catches `delegate` not passing the memory limits and the leases' zswap writeback through
+/// to the files the kernel reads, the processes of the unit not moved into `supervisor/`,
+/// and the controllers not enabled in both the unit and `actions/`.
 #[test]
 fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
     let dir = host("delegate");

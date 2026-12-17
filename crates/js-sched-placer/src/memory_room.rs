@@ -47,8 +47,8 @@
 //! refused as `memory-curve` with the first slot over, and the refusal says what filled the
 //! host's charge there ([`super::memory_terms`]). A job placed on it is added to the charge by the
 //! same row, as the walks after charge it. Where the jobs then hold more than they
-//! were charged, the jobs' slice (on a Mac, the whole host) gives their memory to zswap and swap
-//! (on a Mac, to its compressor and swap files) and the jobs slow down; nothing of the
+//! were charged, the jobs' slice (on a Mac, the whole host) gives their memory to zswap (on a
+//! Mac, to its compressor and swap files) and the jobs slow down; nothing of the
 //! scheduler's ends a job for it.
 //!
 //! A judged host whose last hello said no such swap (no swap, zswap off or not reported, the

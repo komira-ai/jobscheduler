@@ -396,8 +396,8 @@ mean charge counts an ended run as 0 and weighs it as any other.
 - **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report raises its
   charge to what it holds at slot 0 and carries it ahead by the share of its class's runs still running. `R` takes in
   the rest of what the host holds beyond its jobs. Where the jobs together hold more than they were charged, the jobs'
-  slice (on a Mac, the whole host) gives their memory to zswap and swap (on a Mac, the compressor and its swap files)
-  and the jobs slow down. Nothing of the scheduler's ends a job for it.
+  slice (on a Mac, the whole host) gives their memory to zswap (on a Mac, the compressor and its swap files) and the
+  jobs slow down. Nothing of the scheduler's ends a job for it.
 - **It does not cover a slow job.**
   - A job running behind its class has its peak ahead of it in its own work, but behind its age on the clock.
   - Say its class peaks at 20 s and it runs at half speed. At 30 s its peak is still coming at 40 s, but its
@@ -523,7 +523,9 @@ From the first defence to the last.
    - **The jobs' pages in zswap stay in memory: the agent turns zswap writeback off for them**
      (`memory.zswap.writeback` 0 on `actions/`, `crates/js-contain/src/delegate.rs`, step 8). Their compressed pages
      are charged to the slice and never written to the swap file; the swap file's slots hold their place, and its
-     disk is the rest of the host's.
+     disk is the rest of the host's. With writeback off the kernel writes none of the jobs' pages to a swap device:
+     a page zswap refuses (incompressible, or its pool full) stays in memory, and on a host with zswap off the jobs
+     swap nothing, which is what `memory-no-swap` already assumes of such a host.
    - Why: on 2026-12-16 (two nodes) and 2026-12-17 (one node) the jobs filled a node's 64 GiB swap through zswap's
      writeback. Writeback runs inside reclaim, and the kernel charges the page it decompresses into past the slice's
      `memory.max` (reclaim's own allocations may exceed the limit rather than fail). The kernel's OOM report for the
