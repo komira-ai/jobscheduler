@@ -10,6 +10,14 @@
 //! whatever the number of hosts: the count of each reason, over all hosts and per host. The
 //! book holds a few entries per host, whatever the number of jobs.
 //!
+//! A host refused as `memory-curve` also gets an info line of its own, so the default log level
+//! shows what filled its memory charge: the latest such refusal's figures (`counted + new >
+//! limit`) and the terms of the charge at the slot it names ([`super::memory_terms`]): the
+//! jobs' charge, the leases, the residual, the host's reading and the jobs and classes charged
+//! the most. A pass says it for a host at most once in [`MEMORY_TERMS_EVERY_MS`] of farm time,
+//! the first pass that refuses the host after that long saying it again, so a stretch of
+//! refusals shows its terms about once a minute per host rather than at every pass.
+//!
 //! A host the walk's own ledger ([`crate::room::Room`]) finds full by the memory its
 //! allocations book is refused before the scheduler sees it, and is booked the same way as a
 //! `booked-memory` refusal with the ledger's figures ([`crate::room::Room::memory_refusal`]).
@@ -24,6 +32,12 @@
 //! ([`PROVIDER_DOWN`]) with the providers down there that the job names, said on the host's line
 //! of the pass and counted in the metrics as the scheduler's kinds are.
 //!
+//! A host whose memory the walk judges but whose agent's last hello said no swap takes what its
+//! jobs hold beyond their memory charge ([`super::memory_room`]) is refused every queued job by
+//! the walk before the scheduler sees it, and is booked as `memory-no-swap` ([`MEMORY_NO_SWAP`])
+//! with the swap facts the hello stated, said on the host's line of the pass and counted in the
+//! metrics as the scheduler's kinds are.
+//!
 //! A host that fails the scheduler's other checks (a lease cap, a request larger than the
 //! host, a host that must be empty) is refused with no kind: the scheduler does not say which
 //! of those held, so it is not counted here.
@@ -34,7 +48,7 @@ use std::fmt::Write as _;
 use js_jobs::JobId;
 use js_sched::{CurveTerms, HostRefusal, MeasuredSplit, Refusal, RefusalKind};
 use js_types::HostId;
-use js_types::sched::WorkerId;
+use js_types::sched::{FarmTime, WorkerId};
 use tracing::{debug, info, warn};
 
 use super::Engine;
@@ -46,9 +60,22 @@ use crate::map;
 /// as the pass's line and the metrics spell it.
 const PROVIDER_DOWN: &str = "provider-down";
 
+/// The reason a host whose memory the walk judges refused a queued job because its agent reported
+/// no swap behind its jobs' memory charge, as the pass's line and the metrics spell it.
+const MEMORY_NO_SWAP: &str = "memory-no-swap";
+
+/// The least farm time, in milliseconds, between two info lines of one host's `memory-curve`
+/// terms: a pass says them for a host refused as `memory-curve` when no pass has said them for
+/// it in this long.
+pub(super) const MEMORY_TERMS_EVERY_MS: u64 = 60_000;
+
 /// How often a host refused jobs for a provider down, the latest job and the providers down
 /// there that it named.
 type DownTally = (u64, JobId, BTreeSet<String>);
+
+/// How often a host refused jobs for want of swap ([`MEMORY_NO_SWAP`]), the latest job and the
+/// swap facts its hello stated.
+type NoSwapTally = (u64, JobId, String);
 
 /// How often a host refused for one kind in a walk, and the latest of them, with what filled
 /// the host's memory charge when the latest is a `memory-curve` refusal.
@@ -70,7 +97,12 @@ pub(crate) struct Book {
     hosts: BTreeMap<WorkerId, BTreeMap<RefusalKind, Tally>>,
     /// The hosts refused jobs for a provider down ([`PROVIDER_DOWN`]).
     down: BTreeMap<HostId, DownTally>,
+    /// The hosts refused jobs for want of swap ([`MEMORY_NO_SWAP`]).
+    no_swap: BTreeMap<HostId, NoSwapTally>,
     dropped: u64,
+    /// When a pass last said each host's `memory-curve` terms at info: kept across passes, so
+    /// they are said at most once in [`MEMORY_TERMS_EVERY_MS`].
+    memory_said: BTreeMap<WorkerId, FarmTime>,
 }
 
 /// What the book held when the pass took it.
@@ -81,8 +113,13 @@ pub struct Refused {
     /// Per host: the refusals for a provider down ([`PROVIDER_DOWN`]), the latest one's job and
     /// the providers down there that it named.
     down: BTreeMap<HostId, DownTally>,
+    /// Per host: the refusals for want of swap ([`MEMORY_NO_SWAP`]), the latest one's job and the
+    /// swap facts the host's hello stated.
+    no_swap: BTreeMap<HostId, NoSwapTally>,
     /// Refusals the scheduler's buffer could not keep.
     dropped: u64,
+    /// The hosts whose latest `memory-curve` refusal, with its terms, this pass says at info.
+    memory_due: BTreeSet<HostId>,
 }
 
 impl Engine {
@@ -155,9 +192,51 @@ impl Engine {
         *tally = (tally.0.saturating_add(1), job.clone(), named);
     }
 
-    /// The refusals the walks since the last call booked, emptying the book.
+    /// Logs that `host` was refused `job` because its agent's last hello said no swap takes what
+    /// its jobs hold beyond their memory charge, `facts` being the swap facts it stated, and adds
+    /// it to the book.
+    pub(super) fn book_no_swap(&mut self, job: &JobId, host: &HostId, facts: String) {
+        debug!(
+            job = %job,
+            host = %host,
+            reason = MEMORY_NO_SWAP,
+            detail = %no_swap_detail(&facts),
+            "a host refused a queued job"
+        );
+        let tally = (self.refused.no_swap.entry(host.clone()))
+            .or_insert_with(|| (0, job.clone(), String::new()));
+        *tally = (tally.0.saturating_add(1), job.clone(), facts);
+    }
+
+    /// Forgets when `worker`'s `memory-curve` terms were last said: its host is gone, and a host
+    /// that comes back under its name has its terms said at its first refusal.
+    pub(super) fn forget_memory_said(&mut self, worker: &WorkerId) {
+        self.refused.memory_said.remove(worker);
+    }
+
+    /// The refusals the walks since the last call booked, emptying the book, with the hosts
+    /// refused as `memory-curve` whose terms are due at info at the engine's time
+    /// ([`MEMORY_TERMS_EVERY_MS`]).
     pub fn take_refused(&mut self) -> Refused {
-        let book = std::mem::take(&mut self.refused);
+        let now = self.now;
+        let mut book = std::mem::take(&mut self.refused);
+        let mut said = std::mem::take(&mut book.memory_said);
+        let curve = book.hosts.iter();
+        let curve = curve.filter(|(_, kinds)| kinds.contains_key(&RefusalKind::MemoryCurve));
+        let due: Vec<WorkerId> = curve
+            .map(|(worker, _)| worker.clone())
+            .filter(|worker| {
+                let last = said.get(worker).map(|at| at.as_millis());
+                let since = last.map(|last| now.as_millis().saturating_sub(last));
+                since.is_none_or(|since| since >= MEMORY_TERMS_EVERY_MS)
+            })
+            .collect();
+        for worker in &due {
+            said.insert(worker.clone(), now);
+        }
+        self.refused.memory_said = said;
+        let memory_due = due.iter().filter_map(|worker| map::host_id(worker).ok());
+        let memory_due = memory_due.collect();
         // Every worker of the engine is a host's (`map::worker`), so each name is a host id.
         let hosts = book.hosts.into_iter().filter_map(|(worker, kinds)| {
             let kinds = kinds
@@ -169,7 +248,9 @@ impl Engine {
         Refused {
             hosts: hosts.collect(),
             down: book.down,
+            no_swap: book.no_swap,
             dropped: book.dropped,
+            memory_due,
         }
     }
 }
@@ -178,7 +259,14 @@ impl Refused {
     /// Whether no host refused a job.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.hosts.is_empty() & self.down.is_empty() & (self.dropped == 0)
+        self.hosts.is_empty() & self.down.is_empty() & self.no_swap.is_empty() & (self.dropped == 0)
+    }
+
+    /// The refusals counted for `host` for want of swap ([`MEMORY_NO_SWAP`]), with the latest
+    /// one's job and the swap facts the host's hello stated.
+    #[cfg(test)]
+    pub(super) fn no_swap(&self, host: &HostId) -> Option<&NoSwapTally> {
+        self.no_swap.get(host)
     }
 
     /// The refusals counted for `host` and `kind`.
@@ -207,11 +295,14 @@ impl Refused {
     /// Tells `metrics` each refusal by host and kind, logs one debug line per host (its count
     /// for each kind, with the job and the figures of the latest refusal of that kind, and last
     /// its count for a provider down ([`PROVIDER_DOWN`]), with the latest job and the providers
-    /// down there that it named), and then, when any host refused, one info line for the whole
-    /// pass ([`summary`]): how many hosts refused, the count of each reason over them, and each
-    /// host's count of each reason.
+    /// down there that it named, then its count for want of swap ([`MEMORY_NO_SWAP`]), with the
+    /// latest job and the swap facts its hello stated), then one info line for each host whose
+    /// `memory-curve` terms are due ([`MEMORY_TERMS_EVERY_MS`], [`Refused::announce_memory_terms`]),
+    /// and then, when any host refused, one info line for the whole pass ([`summary`]): how many
+    /// hosts refused, the count of each reason over them, and each host's count of each reason.
     pub fn announce(&self, metrics: &dyn PassMetrics) {
-        let hosts: BTreeSet<&HostId> = self.hosts.keys().chain(self.down.keys()).collect();
+        let hosts = self.hosts.keys().chain(self.down.keys());
+        let hosts: BTreeSet<&HostId> = hosts.chain(self.no_swap.keys()).collect();
         let mut tallies = Vec::with_capacity(hosts.len());
         for host in hosts {
             let mut said = Vec::new();
@@ -236,10 +327,21 @@ impl Refused {
                 ));
                 counts.push((PROVIDER_DOWN, *count));
             }
+            if let Some((count, job, facts)) = self.no_swap.get(host) {
+                for _ in 0..*count {
+                    metrics.refused(host, MEMORY_NO_SWAP);
+                }
+                let detail = no_swap_detail(facts);
+                said.push(format!(
+                    "{MEMORY_NO_SWAP} x{count} (latest job {job}: {detail})"
+                ));
+                counts.push((MEMORY_NO_SWAP, *count));
+            }
             let said = said.join("; ");
             debug!(host = %host, refusals = %said, "a host refused queued jobs in this pass");
             tallies.push((host, counts));
         }
+        self.announce_memory_terms();
         if let Some((hosts, reasons, refusals)) = summary(&tallies) {
             info!(hosts, reasons = %reasons, refusals = %refusals, "queued jobs were refused in this pass");
         }
@@ -247,6 +349,31 @@ impl Refused {
             warn!(
                 dropped = self.dropped,
                 "refusals the scheduler could not keep were counted and not logged"
+            );
+        }
+    }
+}
+
+impl Refused {
+    /// Logs at info, for each host whose `memory-curve` terms are due ([`MEMORY_TERMS_EVERY_MS`]),
+    /// how many jobs it refused as `memory-curve` in the pass and the latest one's figures
+    /// (`counted + new > limit`), then what filled its charge at the slot it names
+    /// ([`MemoryTerms`]).
+    fn announce_memory_terms(&self) {
+        let due = self.hosts.iter();
+        let due = due.filter(|(host, _)| self.memory_due.contains(*host));
+        let due = due.flat_map(|(host, kinds)| {
+            let tally = kinds.get(&RefusalKind::MemoryCurve);
+            tally.map(|tally| (host, tally))
+        });
+        for (host, (count, (job, latest, memory))) in due {
+            let detail = detail(latest, memory.as_ref());
+            info!(
+                host = %host,
+                refused = count,
+                job = %job,
+                detail = %detail,
+                "a host refused queued jobs as memory-curve; what filled its memory charge"
             );
         }
     }
@@ -276,6 +403,13 @@ fn summary(tallies: &[(&HostId, Vec<(&'static str, u64)>)]) -> Option<(usize, St
         .map(|(reason, count)| format!("{reason} x{count}"))
         .collect();
     Some((tallies.len(), reasons.join(", "), hosts.join("; ")))
+}
+
+/// What a `memory-no-swap` refusal says of a host whose hello stated the swap facts `facts`.
+fn no_swap_detail(facts: &str) -> String {
+    format!(
+        "not schedulable for memory: its agent reported no swap to take what its jobs hold beyond their charge ({facts})"
+    )
 }
 
 /// The names `named`, in order, joined by `, `.
@@ -354,3 +488,7 @@ fn figures(refusal: &Refusal) -> String {
 #[cfg(test)]
 #[path = "refusals_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "refusals_memory_tests.rs"]
+mod memory_tests;

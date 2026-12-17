@@ -1,0 +1,23 @@
+# A session of an MCP client of the revision {november}, served by js-mcp with no --allow-writes. The format is
+# legacy_june.session's; the client's lines are those of buildrules' legacy_november.session, with job_service_get_job in place of
+# get_weather.
+#
+# The lifecycle page: the initialize request and notifications/initialized as given.
+> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"{november}","capabilities":{"roots":{"listChanged":true},"sampling":{},"elicitation":{"form":{},"url":{}},"tasks":{"requests":{"elicitation":{"create":{}},"sampling":{"createMessage":{}}}}},"clientInfo":{"name":"ExampleClient","title":"Example Client Display Name","version":"1.0.0","description":"An example MCP client application","icons":[{"src":"https://example.com/icon.png","mimeType":"image/png","sizes":["48x48"]}],"websiteUrl":"https://example.com"}}}
+< {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"{november}","capabilities":{"tools":{}},"serverInfo":{"name":"jobscheduler","version":"{version}"},"instructions":"{instructions}"}}
+> {"jsonrpc":"2.0","method":"notifications/initialized"}
+# The ping page: the ping request and its reply as given.
+> {"jsonrpc":"2.0","id":"123","method":"ping"}
+< {"jsonrpc":"2.0","id":"123","result":{}}
+# The tools page: tools/list without the example's cursor; only the read tools are listed.
+> {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
+< {"jsonrpc":"2.0","id":1,"result":{"tools":"{read_tools}"}}
+# The same page: tools/call of a read tool, answered with what js printed.
+> {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"job_service_get_job","arguments":{"jobId":"j-mcp-1"}}}
+< {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"job\":{\"id\":\"j-mcp-1\",\"state\":\"JOB_STATE_RUNNING\",\"hostId\":\"h-mcp-1\",\"hostSilentSinceMs\":\"1700\"}}"}],"structuredContent":{"job":{"id":"j-mcp-1","state":"JOB_STATE_RUNNING","hostId":"h-mcp-1","hostSilentSinceMs":"1700"}},"isError":false}}
+# A write tool, with no --allow-writes: a protocol error, and nothing is run.
+> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"job_service_cancel_job","arguments":{"jobId":"j-mcp-1"}}}
+< {"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"Tool job_service_cancel_job changes state, and this server was started without --allow-writes"}}
+# The same page, "Error Handling": the example protocol error, for a call of a tool the server does not have.
+> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"invalid_tool_name","arguments":{}}}
+< {"jsonrpc":"2.0","id":4,"error":{"code":-32602,"message":"Unknown tool: invalid_tool_name"}}

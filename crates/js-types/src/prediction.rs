@@ -243,8 +243,9 @@ pub struct Prediction {
     /// The host's CPU as the placer projected it, when it kept a CPU table of the host (a host
     /// the settings name, or every host when they name none). `None` otherwise.
     pub host_cpu: Option<HostProjection>,
-    /// The host's memory as the memory shadow projected it, when the host has a memory
-    /// capacity. `None` otherwise.
+    /// The host's memory as the placer's memory charge held it (the mean charge: its jobs' rows,
+    /// and its other leases with what its reading showed beyond its jobs as the residual), when
+    /// the host has a memory capacity and a fresh reading. `None` otherwise.
     pub host_memory: Option<HostProjection>,
 }
 

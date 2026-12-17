@@ -24,9 +24,10 @@ pub(crate) fn lease_of(text: &str) -> Option<LeaseId> {
 }
 
 /// `load` as plain values. [`js_registry::node_load`] is the other converter of the wire
-/// load (for the hosts view and admission): the two agree except that the active file pages
-/// and the host's CPU pressure are 0 here, as `NodeLoad::from(LoadIn)` sets them on purpose
-/// (the usage seam keeps neither), and `node_load` keeps them; a test pins that.
+/// load (for the hosts view and admission): the two agree except that the active file pages,
+/// the host's CPU pressure and the host's swap in use are 0 here, as `NodeLoad::from(LoadIn)`
+/// sets them on purpose (the usage seam keeps none of them), and `node_load` keeps them; a test
+/// pins that.
 ///
 /// Records with an id that does not parse are dropped and
 /// counted in [`Mapped::unparsable`].
@@ -97,9 +98,9 @@ mod tests {
     use super::*;
 
     /// Asserts the two converters of a wire load agree: for a vetted load,
-    /// `js_registry::node_load` with the active file pages and the CPU pressure zeroed equals
-    /// `NodeLoad::from(load_in(..).load)`, and those two are the only difference. It catches
-    /// one converter gaining or changing a field the other does not.
+    /// `js_registry::node_load` with the active file pages, the CPU pressure and the host's swap
+    /// in use zeroed equals `NodeLoad::from(load_in(..).load)`, and those three are the only
+    /// difference. It catches one converter gaining or changing a field the other does not.
     #[test]
     fn the_registry_converter_and_the_usage_converter_agree() {
         let mut load = wire();
@@ -107,6 +108,7 @@ mod tests {
         load.host_cpu_usec = Some(88_000_000);
         load.active_file_bytes = 12_345;
         load.host_cpu_pressure_some_usec = Some(67_890);
+        load.host_swap_used_bytes = Some(54_321);
         load.actions_cpu_limited = false;
         load.covered.push("5-6".into());
         load.clocks.push(LeaseClock {
@@ -125,12 +127,14 @@ mod tests {
         assert_eq!(
             (
                 ours.memory_active_file_bytes,
-                ours.cpu_pressure_some_total_usec
+                ours.cpu_pressure_some_total_usec,
+                ours.host_swap_used_bytes
             ),
-            (12_345, 67_890)
+            (12_345, 67_890, 54_321)
         );
         ours.memory_active_file_bytes = 0;
         ours.cpu_pressure_some_total_usec = 0;
+        ours.host_swap_used_bytes = 0;
         let theirs = js_types::sched::usage::NodeLoad::from(load_in(&load).load);
         assert_eq!(ours, theirs);
     }

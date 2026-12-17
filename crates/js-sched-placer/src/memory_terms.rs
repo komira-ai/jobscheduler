@@ -4,14 +4,15 @@
 //! `H(k) = S(k) + L + R` ([`super::memory_room`]) its `counted` is made of.
 //!
 //! The walk keeps, for each host whose memory it charges, each live job's part of `S`
-//! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its curve
-//! (or its flat booking) gave before the class's live floor and its own report raised it, and
-//! what it reports holding. A job the walk places on the host is kept the same way from age 0.
-//! On a host charged by the mean charge ([`super::memory_mean`]) no class floor raises a charge:
-//! there a charge above its curve's is its own report, carried ahead.
+//! ([`Part`]): its id, its class, its age, its charge at each slot ahead, the charge its remaining
+//! row (or its flat figure) gave before its own report raised it, and what it reports holding. A
+//! job the walk places on the host is kept the same way from age 0. The mean charge
+//! ([`super::memory_mean`]) has no class floor: a charge above its remaining row's is its own
+//! report, carried ahead.
 //! At a refusal [`MemoryTerms::at`] reads them at the slot over the limit: `jobs + leases +
-//! residual` is exactly the refusal's `counted`. Measurement only: nothing booked, admitted or
-//! refused changes.
+//! residual` is exactly the refusal's `counted`. Beside the jobs charged the most it names the
+//! jobs charged the furthest below what they report holding, which the list by charge leaves out
+//! however much they hold. Measurement only: nothing booked, admitted or refused changes.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
@@ -20,7 +21,7 @@ use js_jobs::JobId;
 use js_sizing::memory_slot_ms;
 
 /// How many jobs, and how many classes, a refusal's terms name: those charged the most at the
-/// slot.
+/// slot; and how many jobs it names among those charged below what they report holding.
 pub(super) const TOP: usize = 5;
 
 /// The unit the terms are written in: MiB, as the refusal's figures.
@@ -39,16 +40,14 @@ pub(super) struct Part {
     pub(super) age_ms: Option<u64>,
     /// What it is charged at each slot ahead: its row of `S`.
     pub(super) ahead: Vec<u64>,
-    /// What its curve charged at each slot ahead (its flat booking when it has none), before
-    /// its class's live floor and its own report raised it.
+    /// What its remaining row charged at each slot ahead (its flat figure when it has none),
+    /// before its own report raised it.
     pub(super) base: Vec<u64>,
-    /// Whether `base` is its class's curve (else its flat booking).
+    /// Whether `base` is its class's remaining row, or its target class's when its class has kept
+    /// no memory run (else its flat figure).
     pub(super) curved: bool,
     /// What it holds now, by a fresh report of its agent.
     pub(super) held: Option<u64>,
-    /// Whether its class's live floor may raise it: today's charge. The mean charge has no
-    /// floor, so there a charge above `base` is its report carried ahead.
-    pub(super) floors: bool,
 }
 
 impl Part {
@@ -57,16 +56,15 @@ impl Part {
         row_at(&self.ahead, slot)
     }
 
-    /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its curve (or
-    /// flat booking) gave, `held` when its own report raised it (on a host with no class floor,
-    /// any charge above its curve's), else `floor` (its class's live floor).
+    /// What set its charge at `slot`: `curve` (or `flat`) when the charge is what its remaining
+    /// row (or flat figure) gave, else `held`: its own report, carried ahead, raised it.
     fn by(&self, slot: usize) -> By {
         let charge = self.at(slot);
-        if charge == row_at(&self.base, slot) {
-            return if self.curved { By::Curve } else { By::Flat };
+        match (charge == row_at(&self.base, slot), self.curved) {
+            (true, true) => By::Curve,
+            (true, false) => By::Flat,
+            (false, _) => By::Held,
         }
-        let floored = self.floors && self.held != Some(charge);
-        if floored { By::Floor } else { By::Held }
     }
 }
 
@@ -79,15 +77,13 @@ fn row_at(row: &[u64], slot: usize) -> u64 {
 /// What set a job's charge at a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum By {
-    /// Its class's memory curve.
+    /// Its class's remaining row, or its target class's when its class has kept no memory run.
     Curve,
-    /// Its flat memory booking: its class has no curve, no kept run reached its age, or it
-    /// named its memory.
+    /// Its flat figure: neither its class nor its target class has a kept run, no kept run reached
+    /// its age, or it named its memory.
     Flat,
-    /// What its agent reports it holds now, above its curve.
+    /// What its agent reports it holds now, carried ahead above its remaining row.
     Held,
-    /// Its class's live floor: what an older live job of its class holds now.
-    Floor,
 }
 
 impl By {
@@ -96,12 +92,12 @@ impl By {
             Self::Curve => "curve",
             Self::Flat => "flat",
             Self::Held => "held",
-            Self::Floor => "floor",
         }
     }
 }
 
-/// One job a refusal's terms name: among the [`TOP`] charged the most at the slot.
+/// One job a refusal's terms name: among the [`TOP`] charged the most at the slot, or among the
+/// [`TOP`] charged the furthest below what they report holding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct JobTerm {
     job: JobId,
@@ -138,7 +134,8 @@ pub(super) struct MemoryTerms {
     pub(super) leases: u64,
     /// `R`: what the reading showed beyond `L` and what the jobs it saw hold.
     pub(super) residual: u64,
-    /// The host's fresh reading: the memory it showed in use.
+    /// The host's reading the charge is made from: the memory it showed held, its non-file memory
+    /// and its swap in use together.
     pub(super) reading: u64,
     /// How many jobs the host's charge holds, and how many of them have a fresh report.
     pub(super) counts: (u64, u64),
@@ -150,11 +147,13 @@ pub(super) struct MemoryTerms {
     pub(super) top: Vec<JobTerm>,
     /// The classes whose jobs are charged the most at the slot, the most first.
     pub(super) classes: Vec<ClassTerm>,
+    /// The jobs charged below what they report holding at the slot, the furthest below first.
+    pub(super) undercharged: Vec<JobTerm>,
 }
 
 impl MemoryTerms {
     /// The terms at `slot` of a host whose jobs' parts are `parts`, with `leases` and `residual`
-    /// the charge's other terms and `reading` its fresh reading.
+    /// the charge's other terms and `reading` the reading the charge is made from.
     pub(super) fn at(
         slot: usize,
         parts: &[Part],
@@ -168,17 +167,16 @@ impl MemoryTerms {
                 .map_or(0, |held| part.at(slot).saturating_sub(held))
         });
         let reported = parts.iter().filter(|part| part.held.is_some()).count();
-        let mut order: Vec<(u64, &Part)> = parts.iter().map(|part| (part.at(slot), part)).collect();
-        order.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.job.cmp(&y.job)));
-        let top = order.into_iter().take(TOP).map(|(charge, part)| JobTerm {
-            job: part.job.clone(),
-            class: part.class.clone(),
-            age_ms: part.age_ms,
-            charge,
-            held: part.held,
-            by: part.by(slot),
-        });
-        let top = top.collect();
+        let by_charge = |part: &Part| part.at(slot);
+        let top = most(parts, by_charge).take(TOP);
+        let top = top.map(|part| JobTerm::of(part, slot)).collect();
+        // What a job holds beyond its charge at the slot; 0 for one that reports nothing.
+        let below = |part: &Part| {
+            part.held
+                .map_or(0, |held| held.saturating_sub(part.at(slot)))
+        };
+        let under = most(parts, below).filter(|part| below(part) > 0).take(TOP);
+        let undercharged = under.map(|part| JobTerm::of(part, slot)).collect();
         Self {
             slot,
             jobs,
@@ -190,8 +188,30 @@ impl MemoryTerms {
             above_held,
             top,
             classes: classes_of(parts, slot),
+            undercharged,
         }
     }
+}
+
+impl JobTerm {
+    /// The term of `part` at `slot`.
+    fn of(part: &Part, slot: usize) -> Self {
+        Self {
+            job: part.job.clone(),
+            class: part.class.clone(),
+            age_ms: part.age_ms,
+            charge: part.at(slot),
+            held: part.held,
+            by: part.by(slot),
+        }
+    }
+}
+
+/// `parts` by `figure`, the largest first (by job id on a tie).
+fn most(parts: &[Part], figure: impl Fn(&Part) -> u64) -> impl Iterator<Item = &Part> {
+    let mut order: Vec<(u64, &Part)> = parts.iter().map(|part| (figure(part), part)).collect();
+    order.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.job.cmp(&y.job)));
+    order.into_iter().map(|(_, part)| part)
 }
 
 /// `n` as a `u64`: a count of the host's jobs, far below `u64::MAX`.
@@ -231,10 +251,10 @@ const fn mib(bytes: u64) -> u64 {
 
 impl fmt::Display for MemoryTerms {
     /// ` slot=70 ahead=320s jobs=…MiB leases=…MiB residual=…MiB reading=…MiB reported=…/…
-    /// held=…MiB above_held=…MiB top=[…] classes=[…]`, each job of `top` as `<job> <class>
-    /// age=<s>s charge=…MiB held=…MiB by=<curve|flat|held|floor>` and each class of `classes` as
-    /// `<class> n=<jobs> charge=…MiB held=…MiB`, separated by `; `; `-` for a class, an age or a
-    /// report the job has none of.
+    /// held=…MiB above_held=…MiB top=[…] classes=[…] undercharged=[…]`, each job of `top` and of
+    /// `undercharged` as `<job> <class> age=<s>s charge=…MiB held=…MiB by=<curve|flat|held>` and
+    /// each class of `classes` as `<class> n=<jobs> charge=…MiB held=…MiB`, separated by `; `;
+    /// `-` for a class, an age or a report the job has none of.
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ahead_s = memory_slot_ms(self.slot).0 / 1_000;
         let (all, reported) = self.counts;
@@ -250,23 +270,7 @@ impl fmt::Display for MemoryTerms {
             mib(self.held),
             mib(self.above_held),
         );
-        for (n, job) in self.top.iter().enumerate() {
-            let sep = if n == 0 { "" } else { "; " };
-            let class = job.class.as_deref().unwrap_or("-");
-            let age = job
-                .age_ms
-                .map_or_else(|| "-".to_owned(), |age| format!("{}s", age / 1_000));
-            let held = job
-                .held
-                .map_or_else(|| "-".to_owned(), |held| format!("{}MiB", mib(held)));
-            let _ = write!(
-                text,
-                "{sep}{} {class} age={age} charge={}MiB held={held} by={}",
-                job.job,
-                mib(job.charge),
-                job.by.as_str()
-            );
-        }
+        write_jobs(&mut text, &self.top);
         text.push_str("] classes=[");
         for (n, class) in self.classes.iter().enumerate() {
             let sep = if n == 0 { "" } else { "; " };
@@ -279,8 +283,32 @@ impl fmt::Display for MemoryTerms {
                 mib(class.held)
             );
         }
+        text.push_str("] undercharged=[");
+        write_jobs(&mut text, &self.undercharged);
         text.push(']');
         out.write_str(&text)
+    }
+}
+
+/// Writes `jobs` to `text`, each as `<job> <class> age=<s>s charge=…MiB held=…MiB
+/// by=<curve|flat|held>`, separated by `; `.
+fn write_jobs(text: &mut String, jobs: &[JobTerm]) {
+    for (n, job) in jobs.iter().enumerate() {
+        let sep = if n == 0 { "" } else { "; " };
+        let class = job.class.as_deref().unwrap_or("-");
+        let age = job
+            .age_ms
+            .map_or_else(|| "-".to_owned(), |age| format!("{}s", age / 1_000));
+        let held = job
+            .held
+            .map_or_else(|| "-".to_owned(), |held| format!("{}MiB", mib(held)));
+        let _ = write!(
+            text,
+            "{sep}{} {class} age={age} charge={}MiB held={held} by={}",
+            job.job,
+            mib(job.charge),
+            job.by.as_str()
+        );
     }
 }
 

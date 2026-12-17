@@ -228,6 +228,10 @@ fn beside() -> Vec<(Vec<&'static str>, String)> {
             "add a [[pool]] with an elastic provider",
         ),
         ("--client-token", "add a [[client]] table"),
+        (
+            "--client-class",
+            "set the class key of its [[client]] table",
+        ),
     ];
     for (flag, instead) in moved {
         let said = format!("{flag}: not allowed with --config; {instead}");

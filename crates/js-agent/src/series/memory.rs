@@ -3,11 +3,12 @@
 //! reports as [`JobResult::memory_series`](js_agent_wire::JobResult::memory_series).
 //!
 //! What a sample measures is the runtime's: on Linux the non-file memory of the lease's group
-//! (`crate::crun`'s `memory_series::nonfile_of`: `memory.current - (file - shmem) -
-//! slab_reclaimable`, which the kernel cannot drop, and none of the page cache of the files the
-//! job read or of the slab the kernel can free); on a Mac the
-//! physical footprint of the run's processes together ([`crate::mac_usage`]), which counts no
-//! file page either.
+//! plus its pages in swap (`crate::crun`'s `memory_series::nonfile_of`: `memory.current - (file
+//! - shmem) - slab_reclaimable`, which the kernel cannot drop, and none of the page cache of the
+//! files the job read or of the slab the kernel can free, plus `memory.swap.current`, a page in
+//! zswap counted at its whole size and once), a series that says so
+//! ([`MemoryRecorder::counting_swap`]); on a Mac the physical footprint of the run's processes
+//! together ([`crate::mac_usage`]), which counts no file page either.
 //!
 //! The series holds at most [`MAX_POINTS`] points and one granularity, the seconds each point
 //! covers. It starts at one second a point. When a run outlasts its points, neighbouring
@@ -43,6 +44,9 @@ pub(crate) struct MemoryRecorder {
     points: Vec<u64>,
     /// Whether the series misses the start of the run (an adopted run).
     partial: bool,
+    /// Whether its samples count the run's pages in swap
+    /// ([`MemoryRecorder::counting_swap`]).
+    counts_swap: bool,
 }
 
 impl MemoryRecorder {
@@ -56,6 +60,7 @@ impl MemoryRecorder {
             granularity: 1,
             points: Vec::new(),
             partial: false,
+            counts_swap: false,
         }
     }
 
@@ -72,6 +77,18 @@ impl MemoryRecorder {
             granularity: 1,
             points: Vec::new(),
             partial: true,
+            counts_swap: false,
+        }
+    }
+
+    /// The series, its samples counting the run's pages in swap as well (the crun runtime's,
+    /// `crate::crun`'s `memory_series::nonfile_of`): the series it reports says so
+    /// ([`MemorySeries::counts_swap`]).
+    #[cfg(target_os = "linux")]
+    pub(crate) fn counting_swap(self) -> Self {
+        Self {
+            counts_swap: true,
+            ..self
         }
     }
 
@@ -127,6 +144,7 @@ impl MemoryRecorder {
             points: self.points.iter().map(|&bytes| to_point(bytes)).collect(),
             run_usec,
             partial: self.partial,
+            counts_swap: self.counts_swap,
         })
     }
 

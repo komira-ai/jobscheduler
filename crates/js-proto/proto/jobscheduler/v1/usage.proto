@@ -140,7 +140,10 @@ message CpuSeries {
 // kernel memory the kernel cannot free, its shared memory and its tmpfs pages (memory.current
 // less the file pages that are not shared memory and less slab_reclaimable, from memory.stat),
 // and none of the page cache of the files it read or of its reclaimable slab, which the kernel
-// can drop (an agent of an earlier release counts the reclaimable slab as held). On a Mac it is the physical footprint of the job's processes together.
+// can drop (an agent of an earlier release counts the reclaimable slab as held). On Linux an
+// agent that counts swap also adds the group's pages in swap (memory.swap.current),
+// which memory.current leaves out and the job still holds, each page once at its whole size.
+// On a Mac it is the physical footprint of the job's processes together.
 // The agent samples it about once a second. A run starts at one second a point; each time it
 // outlasts its points, neighbouring points are combined in pairs by their maximum and the
 // granularity doubles, so the largest point is the most any sample saw. The last point covers

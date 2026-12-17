@@ -2240,7 +2240,8 @@ jobs:
   # of farm.yml, whose last step, called with a target, runs `buck2 test` of it in place of `buck2
   # build //:ci`, with `local: 0`. It passes the release's own js-agent package (the three outputs
   # of `blackbox-package`), which the suite's tests run on in place of the package each pins:
-  # `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`;
+  # `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`
+  # (and gives each test 1800 s in buck2's test runner: docs/farm.md, "Time limits");
   # buildrules refuses a run that names only some of the three, so a value that went missing
   # cannot test the pinned package instead. A test of the suite that fails fails the step, and so
   # `blackbox`. The target is named here alone. The other black-box tests are the two jobs it

@@ -69,7 +69,8 @@ each of its tests and its README's examples passed, each run as a build action, 
 `docs/docs.toml` lists, through buildrules' `docs_site` (buildrules is the git external cell
 `buildrules`, pinned by commit in `.buckconfig`). Each page's blocks run in an action of their own
 (`//:docs_blocks_<page>`), the manifest and every link are checked, the SVG diagrams of
-`docs/design/diagrams/` are checked as example files (`//:diagrams`, `crates/js-docs`), and the
+`docs/design/diagrams/` are checked as example files (`//:diagrams`, `crates/js-docs`), the MCP
+server of the site, `//:js_mcp`, passes its end-to-end test (`//:mcp_examples`, [mcp.md](mcp.md)), and the
 site is written into `buck-out` only once all of them passed; `//:docs_check_dist` holds the
 written site to the rules a browser would enforce. A pull request whose page holds a block that
 fails, or a link that names nothing, turns this lane red. Nothing here publishes the site.
@@ -323,6 +324,17 @@ runs, the same query on `ci.yml`), or inferred.
 again. 120 for `//:ci` is three runs of the longest green one (95 minutes) and two hangs ended (10
 minutes), with 15 minutes of the waits for the farm; a step that needs more than that has met a farm
 that is down, and fails.
+
+When release.yml calls the file as `blackbox`, the same step runs `buck2 test` with `-- --timeout
+1800`: each black-box test may run 30 minutes in buck2's test runner, not its default of 10. A test
+the runner stops there is reported as a bare `Fail`: what its driver printed so far, and no verdict
+or server log of its own. The server's `restart` test ran from 5:03 to 8:26 in the 15 green runs of
+`blackbox` from 2026-12-11 to 2026-12-15, and was stopped at 10:11 in one more, its 10,500 filler runs
+taking 464 s where they took 191 to 379 s in the others (query: `gh run list -R
+komira-ai/jobscheduler -w release.yml -b main -L 30`, then the `Pass:`, `Fail:` and `filler jobs`
+lines of each run's `blackbox / build` log; measured). Most of its time is the server working
+through those runs, at the farm's pace, so it is not a time the test can shorten. 30 minutes is
+about 3.5 times its longest green run (8:26; computed), and well inside the step's 120.
 
 The same step builds `//images/vm-guest:test`. Its inputs are pinned, so it comes from the cache
 unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either builds the kernel,

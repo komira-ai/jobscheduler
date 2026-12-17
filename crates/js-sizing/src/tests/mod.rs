@@ -15,6 +15,7 @@ mod memory_mean;
 mod memory_mean_at;
 mod memory_mixed;
 mod memory_remaining;
+mod memory_rest_of_life;
 mod memory_spans;
 mod memory_windows;
 mod profile;

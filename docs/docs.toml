@@ -7,10 +7,12 @@
 # blocks run and its links are checked, but it is the repository's front page on GitHub, and its address on the site would be the
 # home's (`/`). docs/agents/ holds the shared core of AGENTS.md, byte for byte, which starts with an H2; it is not a page of the site.
 #
-# The tool `js` on the PATH of every block is the client built from this commit (crates/js-cli); sh blocks run in buildrules'
-# busybox, with no network and no server. A block that needs a host, a server, root, the network or a tool the build does not bind
-# says so on its fence line (`ignore (reason)`). The SVG diagrams of docs/design/diagrams/, which a design page shows, are example
-# files, checked by the doc_examples target `diagrams` of the root BUCK.
+# The tool `js` on the PATH of every block is the client built from this commit (crates/js-cli), and `js-mcp` the MCP server of
+# the site (`[api.mcp]` below, the root BUCK's `:js_mcp`); sh blocks run in buildrules' busybox, with no network and no server. A
+# block that needs a host, a server, root, the network or a tool the build does not bind says so on its fence line
+# (`ignore (reason)`). The SVG diagrams of docs/design/diagrams/, which a design page shows, are example files, checked by the
+# doc_examples target `diagrams` of the root BUCK; the `.mcp.json` example of docs/examples/ is the file the end-to-end test of
+# the MCP server starts it from (the doc_examples target `mcp_examples`).
 schema = 1
 name = "jobscheduler"
 summary = "jobscheduler places jobs on hosts by their CPU and memory: a job service, an agent on each host, and a pure placement core."
@@ -58,6 +60,7 @@ pages = [
 name = "Guide"
 pages = [
     "docs/http-gateway.md",
+    "docs/mcp.md",
     "docs/usage-store.md",
     "docs/simulation.md",
     "docs/layering.md",
@@ -187,8 +190,56 @@ sql = "A query against the state database, which needs a Postgres the build does
 yaml = "A Kubernetes or workflow sketch: no cluster or runner reads it here."
 
 [examples]
-roots = ["docs/design/diagrams"]
+roots = [
+    "docs/design/diagrams",
+    "docs/examples",
+    "skills/jobscheduler/examples",
+]
 
 [[binding]]
 name = "js"
 kind = "command"
+
+# The MCP server of the site, the root BUCK's `:js_mcp` (the program and its catalog side by side), on the PATH of every block by the
+# name docs/mcp.md gives it.
+[[binding]]
+name = "js-mcp"
+kind = "command"
+
+# The catalog of the MCP server (the root BUCK's `:js_mcp_catalog`), on the PATH of every block as a file of its own, which
+# docs/mcp.md's block gives the server with `--catalog`.
+[[binding]]
+name = "js-mcp.catalog.json"
+kind = "command"
+
+# The reference the build writes, no page of the tree: the API pages of the job service at /reference/api/ (`protodoc pages` on
+# the descriptor set js-proto is built with, //crates/js-proto:proto_descriptors), each method's comment its text and its
+# command line `js call jobscheduler.v1.JobService/<Method>`; and the command reference of `js` at /reference/cli/, the `--help`
+# of each command clap lists. Every element a page shows has its comment in the proto, or is a line of docs/api-undocumented.txt,
+# a list that only shrinks. The MCP server is made from the same protos (docs/mcp.md): a tool for each method the protos class as a
+# read or a write (`(buildrules.mcp.access)`, crates/js-proto/tests/mcp_access.rs), each run as `js call <package>.<Service>/<Method>`;
+# the methods no agent should call as a tool are ACCESS_HIDDEN in service.proto. A key of `[api.excluded]` (`"<Service>/<Method>" =
+# reason`) takes a method out of the MCP catalog, and is the one reason js-docs-api takes for a method to have no API page (the target
+# `api_pages` of the root BUCK). No method is excluded: every method has its page.
+[api]
+protos = [
+    "crates/js-proto/proto/jobscheduler/v1/fleet.proto",
+    "crates/js-proto/proto/jobscheduler/v1/job.proto",
+    "crates/js-proto/proto/jobscheduler/v1/service.proto",
+    "crates/js-proto/proto/jobscheduler/v1/usage.proto",
+]
+cli = "js"
+
+# The server's name, which a client puts before each tool's (`mcp__jobscheduler__job_service_get_job` in Claude Code), and the page
+# it hands a client when a session opens (at most 4096 bytes).
+[api.mcp]
+server_name = "jobscheduler"
+instructions = "docs/mcp-instructions.md"
+
+# The skill an agent installs from the site (/skills/jobscheduler/): its text, written by hand, and the command reference. Its
+# examples are transcripts of `js` against a fake job service in memory, each run by the target `skill_examples` of the root BUCK.
+[skill]
+name = "jobscheduler"
+use_when = "Use when you submit, read, list or cancel jobs on a jobscheduler job service with its client js, or read its answers and exit statuses in a script."
+text = "skills/jobscheduler/skill.md"
+include = ["cli"]

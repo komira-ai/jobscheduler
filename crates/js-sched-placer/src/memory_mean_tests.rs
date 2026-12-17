@@ -1,9 +1,11 @@
-//! The mean memory charge in shadow (`docs/design/memory-host-charge.md`, section 6, step B):
-//! what each live job adds to its host's charge `H` by the mean charge, and what the walk counts
-//! and logs of the placements it would have made. Every walk is a whole walk over open hosts at a
-//! farm time the test sets, two half-lives after the store's clock starts; a run that ends within
-//! a few minutes before the walk weighs 1, and one that ended a half-life before weighs a half.
-//! The tests give a row of charges as runs of slots by `row`.
+//! The mean memory charge (`docs/design/memory-host-charge.md`, section 1): what each live job
+//! adds to its host's charge `H` over the rest of its life (its remaining row) and what a queued
+//! job is tested by from age 0 (the same row), read from the charge
+//! a walk keeps of a swap-backed host with a fresh reading (the rig's capped hosts) and from
+//! [`Engine::remaining_age0`]. Every walk is a whole walk over open hosts at a farm time the test
+//! sets, two half-lives after the store's clock starts; a run that ends within a few minutes
+//! before the walk weighs 1, and one that ended a half-life before weighs a half. The tests give
+//! a row of charges as runs of slots by `row`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,15 +17,12 @@ use js_types::{HostId, Resources};
 use super::super::Engine;
 use super::super::curve_room::LiveJob;
 use super::super::memory_room::HostCharge;
-use super::MeanPass;
 use crate::curves::{CurveSettings, MemoryCurveHosts};
 use crate::engine::Settings;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::room::Room;
-use crate::sizes::curve_rig::{
-    booking, capture_targets, memory_run_at, peak_run, queued_of, run_booking,
-};
+use crate::sizes::curve_rig::{booking, memory_run_at, peak_run, queued_of, run_booking};
 use crate::sizes::{Curves, JobSizes, class_name};
 
 /// The farm time of the walks, in milliseconds: two half-lives.
@@ -157,36 +156,24 @@ fn open(names: &[&str]) -> BTreeMap<HostId, OpenHost> {
     names.iter().map(|name| (host(name), offer())).collect()
 }
 
-/// Walks `queued` over `open` at `now_ms`, its room holding `booked` (host and booking of each):
-/// each placement as `job@host`, in the order the walk made them.
-fn walk(
-    engine: &mut Engine,
-    queued: &[JobRecord],
-    (open, booked): (&BTreeMap<HostId, OpenHost>, &[(&str, Booked)]),
-    now_ms: u64,
-) -> Vec<String> {
-    let mut room = Room::of(open, &[]);
-    booked
-        .iter()
-        .for_each(|(on, booked)| room.add(&host(on), *booked));
-    engine.set_room(room);
-    let (decided, _) = engine.walk_jobs(queued, open, at(now_ms));
-    let placed = decided.into_iter();
-    placed
-        .map(|(job, on, _, _)| format!("{job}@{on}"))
-        .collect()
+/// Walks `queued` over `a` and `b` at [`NOW_MS`], each held to [`ROOM`].
+fn walk(engine: &mut Engine, queued: &[JobRecord]) {
+    let open = open(&["a", "b"]);
+    engine.set_room(Room::of(&open, &[]));
+    engine.walk_jobs(queued, &open, at(NOW_MS));
 }
 
 /// Walks no job over `a` and `b` at [`NOW_MS`], to build their charges: what `on`'s live jobs add
 /// to its mean charge at each slot ahead (`S(k)` of `H`).
 fn jobs_of(engine: &mut Engine, on: &str) -> Vec<u64> {
-    walk(engine, &[], (&open(&["a", "b"]), &[]), NOW_MS);
+    walk(engine, &[]);
     mean_of(engine, on).unwrap().jobs
 }
 
-/// The mean charge of host `on` as the last walk left it.
+/// The charge of host `on` as the last walk kept it: the mean charge, of a swap-backed host with
+/// a fresh reading.
 fn mean_of(engine: &Engine, on: &str) -> Option<HostCharge> {
-    engine.memory.mean.charges.get(&host(on)).cloned()
+    engine.remaining.charges.get(&host(on)).cloned()
 }
 
 /// A row given as runs of slots, `(slots, bytes)` each, in order, with 0 from there to the last
@@ -206,32 +193,14 @@ fn named(tables: &Tables, id: &str, memory: u64) -> JobRecord {
     tables.submit_with(id, needs, 600)
 }
 
-/// The lines of the mean charge among `lines`.
-fn mean_lines(lines: Vec<String>) -> Vec<String> {
-    let ours = |line: &String| line.contains("mean memory charge");
-    lines.into_iter().filter(ours).collect()
-}
-
-/// The line a walk logs of what it counted of the mean charge.
-fn pass_line(pass: MeanPass) -> String {
-    format!(
-        " INFO js_sched_placer::sizes::profile: placement curves: what the mean memory charge would have placed in this pass sooner={} sooner_ms={} later={} same={} would_place={} would_place_mib={}",
-        pass.sooner,
-        pass.sooner_ms,
-        pass.later,
-        pass.same,
-        pass.would_place,
-        pass.would_place_bytes / MIB
-    )
-}
-
-/// Asserts a job is charged exactly its mean row, with no margin: four runs of `rise` hold
+/// Asserts a job is charged exactly its remaining row, with no margin: four runs of `rise` hold
 /// 1000 MiB for 10 s and then 3000 MiB for 10 s, and a job of the class that started at the walk
-/// is charged 1000 MiB for five slots, 3000 MiB for five and nothing after. Catches the margin of
-/// today's charge (`x1.2 + 128 MiB`: 1328 MiB and then 3728 MiB) and a charge kept after its runs
-/// ended.
+/// is charged what the runs held at each age ahead, 1000 MiB for five slots and 3000 MiB for five
+/// (the growth to 3000 MiB is charged at the slots it is made in), and nothing after. Catches a
+/// margin on the row (`x1.2 + 128 MiB`: 3728 MiB), the runs' later peak charged from the first
+/// slot (3000 MiB for ten slots) and a charge kept after its runs ended.
 #[test]
-fn a_job_is_charged_exactly_its_mean_row() {
+fn a_job_is_charged_exactly_its_remaining_row() {
     let (mut engine, tables) = world(Curves::Shadow);
     let rise = [held(10, 1000), held(10, 3000)].concat();
     teach_all(&mut engine, &tables, "rise", &vec![rise; 4]);
@@ -245,9 +214,9 @@ fn a_job_is_charged_exactly_its_mean_row() {
 
 /// Asserts a class-mate's higher report does not raise another job's charge: the class `steady`
 /// holds 1 GiB for 20 s in each of its four runs; a job of it 10 s old runs on `a`, and one 200 s
-/// old runs on `b` and reports holding 50 GiB. The job on `a` is charged its mean row, 1 GiB for
-/// five slots and nothing after. Catches the class live floor of today's charge, which charges the
-/// job on `a` the 50 GiB from the slot it turns 128 s old.
+/// old runs on `b` and reports holding 50 GiB. The job on `a` is charged its remaining row, 1 GiB for
+/// five slots and nothing after. Catches a class live floor, which would charge the job on `a` the
+/// 50 GiB from the slot it turns 128 s old.
 #[test]
 fn a_class_mate_s_higher_report_does_not_raise_another_job_s_charge() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -261,10 +230,10 @@ fn a_class_mate_s_higher_report_does_not_raise_another_job_s_charge() {
     assert_eq!(jobs_of(&mut engine, "a"), row(&[(5, GIB)]));
 }
 
-/// Asserts a job above its mean row is charged its report at slot 0: four runs of `flat` hold
+/// Asserts a job above its remaining row is charged its report at slot 0: four runs of `flat` hold
 /// 1000 MiB for 60 s, and a job of it 10 s old reports holding 1100 MiB. It is charged 1100 MiB
 /// while every run still ran, to its 60th second, and nothing after. Catches a report not taken
-/// (1000 MiB) and today's margin, which charges it 1328 MiB at slot 0 whatever it reports.
+/// (1000 MiB) and a margin, which would charge it 1328 MiB at slot 0 whatever it reports.
 #[test]
 fn a_job_above_its_mean_row_is_charged_its_report_at_slot_0() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -282,8 +251,8 @@ fn a_job_above_its_mean_row_is_charged_its_report_at_slot_0() {
 /// Asserts a job's report is not carried past its class's last run: two runs of `mixed` hold
 /// 1 GiB for 20 s and two for 60 s, and a job of it 10 s old reports holding 3 GiB. It is charged
 /// the 3 GiB while every run ran, 1.5 GiB (its report by the half of the runs still running,
-/// above their mean row of 512 MiB) until the last run's end, and nothing from there. Catches
-/// today's report at every slot (3 GiB for half an hour) and a report not lowered as runs end.
+/// above their remaining row of 512 MiB) until the last run's end, and nothing from there. Catches
+/// a report charged at every slot (3 GiB for half an hour) and a report not lowered as runs end.
 #[test]
 fn a_report_is_not_carried_past_the_class_s_last_run() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -308,9 +277,9 @@ fn a_report_is_not_carried_past_the_class_s_last_run() {
 /// `pair` held 4000 MiB for 20 s and ended a half-life and a few seconds before the walk, so it
 /// weighs a half (a weight steps by a 64th of a half-life, so ending exactly a half-life before
 /// could weigh a little more); the other held 1000 MiB for 20 s and ended at the walk. A job of
-/// the class that started at the walk is charged (4000 / 2 + 1000) / 1.5 = 2000 MiB for ten slots and nothing after. Catches today's
-/// 90th percentile (the larger run, with the margin) and runs counted alike whatever their age
-/// (2500 MiB).
+/// the class that started at the walk is charged (4000 / 2 + 1000) / 1.5 = 2000 MiB for ten
+/// slots and nothing after. Catches a percentile of the runs (the larger one) and runs counted
+/// alike whatever their age (2500 MiB).
 #[test]
 fn a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -330,14 +299,15 @@ fn a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger() {
     assert_eq!(jobs_of(&mut engine, "a"), row(&[(10, 2000 * MIB)]));
 }
 
-/// Asserts the population of a job's mean row: two runs of `ends` hold 1200 MiB for 10 s and two
-/// for 40 s. A job that started at the walk (on `a`) is charged 1200 MiB for five slots, then
-/// 600 MiB until 40 s, as the two runs that had ended count 0, and nothing after; a job 20 s old
-/// (on `b`), which the short runs did not reach, is charged the long runs' 1200 MiB until they end
-/// and nothing after. Catches today's 90th percentile (1200 MiB with the margin from 10 s), an
-/// ended run left out of the mean, and a run short of the job's age counted in it (600 MiB on `b`).
+/// Asserts the population of a job's remaining row: two runs of `ends` hold 1200 MiB for 10 s and two
+/// for 40 s. A job that started at the walk (on `a`) is charged 1200 MiB until 40 s, what the runs
+/// still running at each age held there (the two short runs, ended at 10 s, are not counted after
+/// it), and nothing after; a job 20 s old (on `b`), which the short runs did not reach, is charged
+/// the long runs' 1200 MiB until they end and nothing after. Catches an ended run counted as 0
+/// beside the runs still running (600 MiB from 10 s on `a`), a charge kept after the runs ended,
+/// and a run short of the job's age counted in it.
 #[test]
-fn an_ended_run_counts_0_and_a_run_short_of_the_job_s_age_is_left_out() {
+fn an_ended_run_is_left_out_and_so_is_a_run_short_of_the_job_s_age() {
     let (mut engine, tables) = world(Curves::Shadow);
     let (short, long) = (held(10, 1200), held(40, 1200));
     let series = [short.clone(), long.clone(), short, long];
@@ -352,20 +322,21 @@ fn an_ended_run_counts_0_and_a_run_short_of_the_job_s_age_is_left_out() {
     );
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
-    let young = row(&[(5, 1200 * MIB), (15, 600 * MIB)]);
+    let young = row(&[(20, 1200 * MIB)]);
     assert_eq!(jobs_of(&mut engine, "a"), young);
     let older = mean_of(&engine, "b").unwrap().jobs;
     assert_eq!(older, row(&[(10, 1200 * MIB)]));
 }
 
-/// Asserts a slot that covers several ages takes their mean: four runs of `step` hold 1000 MiB for
-/// 10 s and then 3000 MiB for 10 s, and a job of it 1 s old spans two slots of its age at every
-/// slot ahead. It is charged 1000 MiB for four slots, 2000 MiB where it crosses into the high part,
-/// 3000 MiB for four slots, 1500 MiB where it crosses past the runs' end, and nothing after.
-/// Catches today's largest of the ages a slot covers (3000 MiB with the margin at the fifth slot
-/// and the tenth).
+/// Asserts a slot is charged the largest of the ages it covers, not their mean: four runs of `step`
+/// hold 1000 MiB for 10 s and then 3000 MiB for 10 s, and a job of it 1 s old is at the second of a
+/// slot at every slot ahead, so each slot covers two of its ages. It is charged 1000 MiB for four
+/// slots and 3000 MiB for six (the fifth covers its 9th and 10th seconds, the 10th in the high
+/// part; the tenth its 19th and 20th, the runs holding 3000 MiB at the first) and nothing after.
+/// Catches the mean of the ages a slot covers (2000 MiB at the fifth, 1500 MiB at the tenth), the
+/// age it starts at alone (1000 MiB at the fifth) and a slot charged past the runs' end.
 #[test]
-fn a_slot_that_covers_several_ages_takes_their_mean() {
+fn a_slot_is_charged_the_largest_of_the_ages_it_covers() {
     let (mut engine, tables) = world(Curves::Shadow);
     let step = [held(10, 1000), held(10, 3000)].concat();
     teach_all(&mut engine, &tables, "step", &vec![step; 4]);
@@ -378,19 +349,14 @@ fn a_slot_that_covers_several_ages_takes_their_mean() {
     );
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
-    let expected = row(&[
-        (4, 1000 * MIB),
-        (1, 2000 * MIB),
-        (4, 3000 * MIB),
-        (1, 1500 * MIB),
-    ]);
+    let expected = row(&[(4, 1000 * MIB), (6, 3000 * MIB)]);
     assert_eq!(jobs_of(&mut engine, "a"), expected);
 }
 
 /// Asserts a flat figure is the mean of the ring: the class `plain` records no memory series, so
 /// it keeps no memory run, and its three runs peaked at 1, 2 and 6 GiB. A job of it is charged
-/// their mean, 3 GiB, at every slot. Catches today's flat booking, 7.5 GiB (the 95th percentile of
-/// the peaks with the margin, rounded up), which the job booked.
+/// their mean, 3 GiB, at every slot. Catches the job's flat booking, 7.5 GiB, which it booked, and a
+/// percentile of the peaks.
 #[test]
 fn a_flat_figure_is_the_mean_of_the_ring() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -417,7 +383,7 @@ fn a_flat_figure_is_the_mean_of_the_ring() {
 /// Asserts a key never seen takes the server's cold memory: nothing was taught, so the class
 /// `fresh`, its client and any fallback have no sample, and a job of it 10 s old on `a`, booked at
 /// the cold memory (4 GiB), is charged 4 GiB at every slot, while a class-mate 200 s old on `b`
-/// reports holding 10 GiB. Catches today's class live floor (10 GiB from the slot the job turns
+/// reports holding 10 GiB. Catches a class live floor (10 GiB from the slot the job turns
 /// 128 s old) and a figure other than the cold memory.
 #[test]
 fn a_key_never_seen_takes_cold_memory_bytes() {
@@ -478,128 +444,31 @@ fn the_charge_holds_the_residual_and_jobs_without_a_mean_row() {
     assert_eq!(mean_of(&engine, "b").unwrap().jobs, vec![GIB; MEMORY_SLOTS]);
 }
 
-/// Asserts the placements the mean charge would have made: on `a` (held to 20 GiB), a job of
-/// `short` 50 s old books 12 GiB flat and reports holding 1 GiB, and the reading shows 3 GiB, so
-/// the mean charge `H` is 3 GiB at every slot. A queued job naming 10 GiB is refused by the flat
-/// booking (12 + 10 GiB) and fits `H` (3 + 10 GiB): the walk places nothing, counts it as one the
-/// mean charge would have placed, with its 10 GiB, and logs it; a queued job naming 30 GiB fits
-/// neither and is not counted. Ten seconds on, the running job has ended, the flat booking places
-/// the first job, and it is counted sooner by 10 000 ms and logged. A walk that judges no job logs
-/// nothing. Catches a job the mean charge fits left uncounted, a job it does not fit counted, a
-/// sooner placement counted the same, and a time not kept from the first walk.
+/// Asserts what a queued job is tested by from age 0: four runs of `rise` hold 1000 MiB for 10 s and
+/// then 3000 MiB for 10 s, and a walk over a queued job of `rise`, one that names 6 GiB and one of
+/// the class `fresh` (no run of its own) charges them, at the walk, its remaining row from age 0
+/// (1000 MiB for five slots, 3000 MiB for five, nothing after: every run lasts 20 s, so its mean
+/// row is the same), the 6 GiB it named at every slot, and,
+/// as no run of its class gives `fresh` a row, its client's mean peak, 3000 MiB (the client's
+/// history holds the runs of `rise`), at every slot rather than the 4 GiB it books. Catches a
+/// queued job charged a margin, a named memory replaced by its class's row, and a class with no
+/// run charged nothing or its booking.
 #[test]
-fn a_job_only_the_mean_charge_fits_is_counted_and_then_placed_sooner() {
+fn a_queued_job_is_charged_its_remaining_row_from_age_0() {
     let (mut engine, tables) = world(Curves::Shadow);
-    teach_all(&mut engine, &tables, "short", &vec![held(20, 1024); 4]);
-    let model = queued_of(&tables, "short-model", "short");
-    let booked = live(&mut engine, ("a", "big"), (Some(&model), 12 * GIB), 50_000);
-    report(&mut engine, "a", &[("big", GIB)]);
-    hear(&mut engine, "a", 3 * GIB, NOW_MS - 1_000);
-    let waiting = named(&tables, "waiting", 10 * GIB);
-    let huge = named(&tables, "huge", 30 * GIB);
-    let only_a = open(&["a"]);
-    let (lines, _guard) = capture_targets();
-    let queue = [waiting.clone(), huge.clone()];
-    let first = walk(&mut engine, &queue, (&only_a, &[("a", booked)]), NOW_MS);
-    assert_eq!(first, Vec::<String>::new());
-    let counted = MeanPass {
-        would_place: 1,
-        would_place_bytes: 10 * GIB,
-        ..MeanPass::default()
-    };
-    assert_eq!(engine.memory.mean.pass, counted);
-    assert_eq!(mean_of(&engine, "a").unwrap().jobs, vec![GIB; MEMORY_SLOTS]);
-    engine.job_failed(&JobId::parse("big").unwrap());
-    engine.book.live.clear();
-    hear(&mut engine, "a", 3 * GIB, NOW_MS + 9_000);
-    let second = walk(&mut engine, &[waiting], (&only_a, &[]), NOW_MS + 10_000);
-    assert_eq!(second, ["waiting@a"]);
-    let sooner = MeanPass {
-        sooner: 1,
-        sooner_ms: 10_000,
-        ..MeanPass::default()
-    };
-    assert_eq!(engine.memory.mean.pass, sooner);
-    assert_eq!(
-        mean_of(&engine, "a").unwrap().jobs,
-        vec![10 * GIB; MEMORY_SLOTS]
-    );
-    walk(&mut engine, &[], (&only_a, &[]), NOW_MS + 20_000);
-    let said = mean_lines(lines.taken());
-    assert_eq!(said, [pass_line(counted), pass_line(sooner)]);
-}
-
-/// Asserts the placements the mean charge would not have made, and those it would have made the
-/// same: on `a`, a job that named 4 GiB started a minute before the walk and the reading shows
-/// 15 GiB, so `H` is 15 GiB at every slot (4 GiB of the job, 11 GiB beyond it); a queued job
-/// naming 10 GiB fits the flat booking (4 + 10 GiB of 20 GiB) and is placed there, over `H`
-/// (15 + 10 GiB): counted later, and added to `H`. A job placed on `b`, which has no fresh
-/// reading and so no mean charge, is counted the same. Catches a reading left out of the mean
-/// charge, a placement over it counted the same, and a host with no charge judged.
-#[test]
-fn a_placement_over_the_mean_charge_is_later_and_one_on_a_host_with_no_charge_the_same() {
-    let (mut engine, tables) = world(Curves::Shadow);
-    let booked = live(&mut engine, ("a", "named"), (None, 4 * GIB), 60_000);
-    hear(&mut engine, "a", 15 * GIB, NOW_MS - 1_000);
-    let (lines, _guard) = capture_targets();
-    let waiting = named(&tables, "waiting", 10 * GIB);
-    let placed = walk(
-        &mut engine,
-        &[waiting],
-        (&open(&["a"]), &[("a", booked)]),
-        NOW_MS,
-    );
-    assert_eq!(placed, ["waiting@a"]);
-    let later = MeanPass {
-        later: 1,
-        ..MeanPass::default()
-    };
-    assert_eq!(engine.memory.mean.pass, later);
-    let charge = mean_of(&engine, "a").unwrap();
-    assert_eq!(charge.jobs, vec![14 * GIB; MEMORY_SLOTS]);
-    assert_eq!(charge.residual, 11 * GIB);
-    let other = named(&tables, "other", 10 * GIB);
-    let placed = walk(&mut engine, &[other], (&open(&["b"]), &[]), NOW_MS + 30_000);
-    assert_eq!(placed, ["other@b"]);
-    let same = MeanPass {
-        same: 1,
-        ..MeanPass::default()
-    };
-    assert_eq!(engine.memory.mean.pass, same);
-    assert_eq!(mean_of(&engine, "b"), None);
-    assert_eq!(
-        mean_lines(lines.taken()),
-        [pass_line(later), pass_line(same)]
-    );
-}
-
-/// Asserts that on a host whose memory the walk judges by the memory charge (`a`, named, under
-/// `on`), today's refusal is that charge's: nothing was taught, a job of the class `burst` 200 s
-/// old on `b` reports holding 18 GiB, and `a`'s reading shows 3 GiB. A queued job of `burst` is
-/// charged by the memory charge the class's live floor, 18 GiB, from 128 s ahead, so `a` refuses
-/// it (3 + 18 GiB of 20 GiB); the mean charge charges it the cold memory, 4 GiB, and fits it
-/// (3 + 4 GiB): the walk places nothing and counts it as one the mean charge would have placed.
-/// Catches a judged host's refusal by the memory charge not read as today's refusal.
-#[test]
-fn a_job_the_memory_charge_refuses_on_a_judged_host_and_the_mean_fits_is_counted() {
-    let (mut engine, tables) = world(Curves::On);
-    let model = queued_of(&tables, "burst-model", "burst");
-    live(
-        &mut engine,
-        ("b", "burst-old"),
-        (Some(&model), 4 * GIB),
-        200_000,
-    );
-    report(&mut engine, "b", &[("burst-old", 18 * GIB)]);
-    hear(&mut engine, "a", 3 * GIB, NOW_MS - 1_000);
-    let queued = queued_of(&tables, "burst-next", "burst");
-    let placed = walk(&mut engine, &[queued], (&open(&["a"]), &[]), NOW_MS);
-    assert_eq!(placed, Vec::<String>::new());
-    assert!(engine.judges_memory(&host("a")));
-    let counted = MeanPass {
-        would_place: 1,
-        would_place_bytes: 4 * GIB,
-        ..MeanPass::default()
-    };
-    assert_eq!(engine.memory.mean.pass, counted);
+    let rise = [held(10, 1000), held(10, 3000)].concat();
+    teach_all(&mut engine, &tables, "rise", &vec![rise; 4]);
+    let waiting = queued_of(&tables, "rise-waiting", "rise");
+    let big = named(&tables, "big", 6 * GIB);
+    let fresh = queued_of(&tables, "fresh-waiting", "fresh");
+    hear(&mut engine, "a", GIB, NOW_MS - 1_000);
+    hear(&mut engine, "b", GIB, NOW_MS - 1_000);
+    walk(&mut engine, &[waiting.clone(), big.clone(), fresh.clone()]);
+    let now = at(NOW_MS);
+    let (by_class, _) = engine.remaining_age0(&waiting.id, 8 * GIB, now);
+    assert_eq!(by_class, row(&[(5, 1000 * MIB), (5, 3000 * MIB)]));
+    let (by_name, _) = engine.remaining_age0(&big.id, 6 * GIB, now);
+    assert_eq!(by_name, vec![6 * GIB; MEMORY_SLOTS]);
+    let (unseen, _) = engine.remaining_age0(&fresh.id, 4 * GIB, now);
+    assert_eq!(unseen, vec![3000 * MIB; MEMORY_SLOTS]);
 }

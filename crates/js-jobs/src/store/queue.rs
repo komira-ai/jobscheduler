@@ -16,8 +16,8 @@ use crate::keys;
 use crate::record::{AllocationRecord, AllocationStep, JobRecord, JobState};
 
 /// The queue order of two jobs: the higher priority first; then, of one priority, the one whose
-/// class and age rank it first ([`JobRecord::queue_key`]: its submit by the store's clock, less
-/// [`crate::CLASS_STEP`] for each class it is above the other's), so a job of a higher class goes
+/// class and age rank it first ([`JobRecord::queue_key`]: its submit by the store's clock, plus
+/// [`crate::CLASS_STEP`] for each rank its class is below the highest), so a job of a higher class goes
 /// ahead of a lower one submitted less than the steps between them before it; then the earlier
 /// submit; then the lower job id, so no two jobs tie. Two jobs of one class are in submit order.
 /// It is the order of [`crate::queue_order_at`] at any time when no job is older than

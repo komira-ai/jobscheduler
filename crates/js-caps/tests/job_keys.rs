@@ -135,6 +135,7 @@ fn a_request_names_only_some_detected_keys() {
         "memory-cap-bytes",
         "swap-bytes",
         "zswap",
+        "compressor",
         "run-files",
         "scratch-quota",
         "scratch-default-gib",

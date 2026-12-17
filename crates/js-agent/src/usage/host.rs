@@ -6,7 +6,7 @@
 //! `/proc/self/status`.
 
 use crate::Platform;
-use crate::facts::FileReader;
+use crate::facts::{CommandRunner, FileReader, SYSCTL};
 
 use super::cgroup::parse_pressure_some_total;
 
@@ -132,6 +132,45 @@ pub fn host_zswap(platform: &Platform, files: &dyn FileReader) -> Option<bool> {
                 "N" | "n" => Some(false),
                 _ => None,
             }),
+    }
+}
+
+/// Whether a Mac's memory compressor and its swap are active, from the text `sysctl -n` prints
+/// for `vm.compressor.config.compressor_active` and `vm.compressor.config.swap_active`: exactly
+/// two lines (the text trimmed), each `0` or `1`. Both `1` is `Some(true)`; both read with either
+/// `0` is `Some(false)`; `None` for anything else, such as fewer or more lines or another number.
+pub fn parse_compressor_config(text: &str) -> Option<bool> {
+    let mut lines = text.trim().lines().map(str::trim);
+    let (compressor, swap) = (lines.next()?, lines.next()?);
+    if lines.next().is_some() {
+        return None;
+    }
+    match (compressor, swap) {
+        ("1", "1") => Some(true),
+        ("0" | "1", "0" | "1") => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether a Mac's memory compressor and its swap are active: `sysctl -n` of
+/// `vm.compressor.config.compressor_active` and `vm.compressor.config.swap_active`, read by
+/// [`parse_compressor_config`]. `None` on Linux, which runs nothing, when the command fails (an
+/// unknown oid), and when its output is not two readings. Never an error: a host without the
+/// figure still joins.
+pub fn host_compressor(platform: &Platform, runner: &dyn CommandRunner) -> Option<bool> {
+    match platform.is_macos() {
+        false => None,
+        true => runner
+            .run(
+                SYSCTL,
+                &[
+                    "-n",
+                    "vm.compressor.config.compressor_active",
+                    "vm.compressor.config.swap_active",
+                ],
+            )
+            .ok()
+            .and_then(|text| parse_compressor_config(&text)),
     }
 }
 

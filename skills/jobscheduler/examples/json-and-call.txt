@@ -1,0 +1,10 @@
+# Machine output: `--json` prints each answer as one line of proto3 JSON, and `js call` makes any call of the job service
+# with its whole request in proto3 JSON, read here from standard input (`--request -`). With `--json` a failure is a JSON
+# object on stderr.
+$ js job submit --id demo-3 --spec.image registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 --spec.wall-limit-seconds 90 --json
+{"job":{"id":"demo-3","spec":{"jobId":"demo-3","image":"registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","wallLimitSeconds":"90"},"state":"JOB_STATE_QUEUED","times":{"queuedAtMs":"1798761600000"},"client":"default","attempt":1}}
+$ js call jobscheduler.v1.JobService/GetJob --request - <<< '{"jobId": "demo-3"}'
+{"job":{"id":"demo-3","spec":{"jobId":"demo-3","image":"registry.example/tools/hello@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","wallLimitSeconds":"90"},"state":"JOB_STATE_QUEUED","times":{"queuedAtMs":"1798761600000"},"client":"default","attempt":1}}
+$ js call jobscheduler.v1.JobService/GetJob --request - --json <<< '{"jobId": "demo-4"}'
+2> {"error":"refused","message":"refused: unknown-job"}
+[exit 3]

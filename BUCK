@@ -2,6 +2,7 @@
 load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
 load("//:buildrules.bzl", "cargo_workspace")
 load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
+load("//crates/js-docs:mcp.bzl", "js_mcp", "mcp_test", "mcp_test_unit")
 
 cargo_workspace(path = ".")
 
@@ -11,6 +12,22 @@ export_file(
     src = "coverage-baseline",
     mode = "reference",
     visibility = ["PUBLIC"],
+)
+
+# Read by js-docs's tests (crates/js-docs/BUCK, extra_srcs): the skill's example transcripts, each run against the fake, and the
+# allow file of undocumented elements, held to the job service's descriptor set. Exported by reference, so each stays at its path.
+export_file(
+    name = "docs/api-undocumented.txt",
+    src = "docs/api-undocumented.txt",
+    mode = "reference",
+    visibility = ["//crates/js-docs:"],
+)
+
+export_file(
+    name = "skills/jobscheduler/examples",
+    src = "skills/jobscheduler/examples",
+    mode = "reference",
+    visibility = ["//crates/js-docs:"],
 )
 
 # The black-box tests of a release: the published bytes (the .debs, the macOS package, the server
@@ -70,14 +87,104 @@ filegroup(
 # the site built behind them, `:docs` (buildrules' rules/docs/README.md, "docs_site"). Every block of a page runs in its own action,
 # `:docs_blocks_<page>`: an sh block in buildrules' busybox, with the client `js` of this commit as the one tool on its PATH; a
 # TOML or JSON block is parsed whole. The farm lane builds `:docs` and `:docs_check_dist` (.github/workflows/farm.yml).
+#
+# The reference: `:docs_api` writes the API pages of the job service from the descriptor set js-proto is built with, each method
+# page naming its call `js call jobscheduler.v1.JobService/<Method>`, every element with its comment from the proto or a line of
+# docs/api-undocumented.txt (written by hand, a list that only shrinks); `:docs_cli` writes the command reference of `js` from the
+# `--help` of each command its clap `Commands:` blocks list. The site serves them at /reference/api/ and /reference/cli/.
+#
+# The skill (docs/docs.toml `[skill]`): its text, skills/jobscheduler/skill.md, is a page of the call like the others (its blocks
+# run, its links resolve), and `:docs_skill` assembles it with the example transcripts it links and the command reference into the
+# bundle the site serves under skills/.
+#
+# docs.toml's `[api.mcp]` makes `:docs_mcp`, the site's MCP server: `docs-mcp`, a copy of buildrules' protomcp, and
+# `docs-mcp.catalog.json` beside it, the tools `protodoc catalog` makes from the descriptor set of `[api] protos` (`descriptors`; the
+# protos themselves, `protos`, are read by `:docs_manifest`). `:js_mcp` is that program as `js-mcp`, with the catalog in the form of
+# `js call` beside it (crates/js-docs/mcp.bzl says why), the tool `js-mcp` of docs/mcp.md's blocks; `:mcp_examples` runs the
+# end-to-end test of it, a build action `:docs` waits for.
 docs_site(
     name = "docs",
     manifest = "docs/docs.toml",
-    tools = {"js": ":js_bin"},
+    tools = {
+        "js": ":js_bin",
+        "js-mcp": ":js_mcp",
+        "js-mcp.catalog.json": ":js_mcp_catalog",
+    },
     interpreters = {"sh": "buildrules//rules/pins:busybox"},
-    examples = [":diagrams"],
-    example_roots = ["docs/design/diagrams"],
-    pages = ["README.md"] + glob(["docs/**/*.md"]),
+    examples = [
+        ":api_pages",
+        ":diagrams",
+        ":mcp_examples",
+        ":skill_examples",
+    ],
+    example_roots = [
+        "docs/design/diagrams",
+        "docs/examples",
+        "skills/jobscheduler/examples",
+    ],
+    pages = ["README.md", "skills/jobscheduler/skill.md"] + glob(["docs/**/*.md"]),
+    protos = ["//crates/js-proto:proto"],
+    descriptors = "//crates/js-proto:proto_descriptors",
+    allow_undocumented = "docs/api-undocumented.txt",
+    api_cli_style = "call",
+    skill = True,
+    cli = "js",
+)
+
+# The MCP server of the site as the program `js-mcp` (docs/mcp.md): `:docs_mcp`'s protomcp, and beside it the catalog it reads, in
+# the call form of `js` (crates/js-docs/mcp.bzl). `buck2 build //:js_mcp --show-output` names the two files.
+js_mcp(
+    name = "js_mcp",
+    server = ":docs_mcp",
+    descriptors = "//crates/js-proto:proto_descriptors",
+    docs = "docs/docs.toml",
+    pages = ["docs/mcp-instructions.md"],
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The catalog of `:js_mcp` as a program of its own: the tool `js-mcp.catalog.json` of docs/mcp.md's blocks, which the block gives the
+# server with `--catalog`. An action that runs `js-mcp` on the farm does not have the catalog beside the server's path, so each one that
+# reads it names it by its own path, a declared input: the block, and `:mcp_examples` (`--catalog`).
+program(
+    name = "js_mcp_catalog",
+    exe = ":js_mcp[catalog]",
+)
+
+# The end-to-end test of the MCP server (crates/js-docs/tests/bin/mcp.rs): it starts the server the way the `.mcp.json` example names
+# it (`js-mcp serve --call js`, its address and token file a stand-in job service's of the test's own on the loopback), with `js-mcp`
+# this server and `js` the client of this commit, and runs its cases and the protocol sessions; `--catalog` is the server's catalog,
+# which the test puts beside it, the instructions page is what the catalog must carry, and `:docs_mcp`'s catalog what it must equal
+# but for each tool's command line. A build action on the farm's
+# linux x86_64 workers, which `:docs` waits for.
+doc_examples(
+    name = "mcp_examples",
+    srcs = [
+        "docs/examples/mcp.json",
+        "docs/mcp-instructions.md",
+    ],
+    run = ":mcp_check",
+    args = [
+        "check",
+        "--mcp-json",
+        "docs/examples/mcp.json",
+        "--instructions",
+        "docs/mcp-instructions.md",
+        "--catalog",
+        "$(location :js_mcp[catalog])",
+        "--docs-mcp-catalog",
+        "$(location :docs_mcp[catalog])",
+        "--program",
+        "js-mcp=$(exe :js_mcp)",
+        "--program",
+        "js=$(exe :js_bin)",
+    ],
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The program of that test, the binary `js-docs-mcp` of crates/js-docs.
+mcp_test(
+    name = "mcp_check",
+    exe = mcp_test_unit(),
 )
 
 # The SVG diagrams a design page shows (docs/design/jobscheduler-design.md), the example files of the site: each is held to what a
@@ -90,11 +197,55 @@ doc_examples(
     exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
 )
 
-# The programs the site binds, each one binary with RunInfo (crates/js-blackbox/driver.bzl): the client `js` (crates/js-cli) and the
-# check of the diagrams (crates/js-docs).
+# The examples of the skill (skills/jobscheduler/examples), transcripts written by hand: each command runs with the `js` of this
+# commit against a fake job service in memory (crates/js-docs, `js-docs-skill`), and its stdout, stderr and exit status must be the
+# transcript's. The token file the commands are given is written under buck-out/ of the action's directory, never into the tree.
+doc_examples(
+    name = "skill_examples",
+    srcs = glob(["skills/jobscheduler/examples/*.txt"]),
+    run = ":skill_check",
+    args = ["--scratch", "buck-out/js-docs-skill"] + glob(["skills/jobscheduler/examples/*.txt"]),
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The API pages held to the descriptor set they were written from (crates/js-docs, `js-docs-api`): every method of the job service
+# has its page or a reason in `[api.excluded]`, and the allow file lists only elements that still have no comment, in byte order.
+# Its marker is an input of the render, so there is no site whose reference leaves a method out.
+doc_examples(
+    name = "api_pages",
+    srcs = [
+        "docs/api-undocumented.txt",
+        "docs/docs.toml",
+    ],
+    run = ":api_check",
+    args = [
+        "--descriptors",
+        "$(location //crates/js-proto:proto_descriptors)",
+        "--pages",
+        "$(location :docs_api)",
+        "--docs",
+        "docs/docs.toml",
+        "--allow",
+        "docs/api-undocumented.txt",
+    ],
+    exec_compatible_with = ["buildrules//platforms:linux", "buildrules//platforms:x86_64"],
+)
+
+# The programs the site binds and its checks run, each one binary with RunInfo (crates/js-blackbox/driver.bzl): the client `js`
+# (crates/js-cli), and the checks of the diagrams, the API pages and the skill's examples (crates/js-docs).
 program(
     name = "js_bin",
     exe = "//crates/js-cli" + bin_unit("js-cli", "js"),
+)
+
+program(
+    name = "api_check",
+    exe = "//crates/js-docs" + bin_unit("js-docs", "js-docs-api"),
+)
+
+program(
+    name = "skill_check",
+    exe = "//crates/js-docs" + bin_unit("js-docs", "js-docs-skill"),
 )
 
 program(

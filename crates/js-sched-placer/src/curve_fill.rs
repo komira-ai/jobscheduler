@@ -25,7 +25,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::super::jobs_walker::Walker;
-use super::super::memory_room::{AgeZero, HostCharge};
+use super::super::memory_room::HostCharge;
 use super::{Engine, HostTable, booking_of};
 
 /// `used / limit`, compared exactly; a limit of 0 is taken as 1.
@@ -111,27 +111,31 @@ impl HostCharge {
 }
 
 impl Engine {
-    /// What `walker` is charged of memory at each slot from age 0 at `now`, by today's charge and
-    /// by the mean charge ([`AgeZero`]), when the walk judges the memory of some host of `hosts`;
-    /// empty when it judges none of theirs.
+    /// What `walker` is charged of memory at each slot from age 0 at `now`, its remaining row
+    /// ([`Engine::remaining_age0`]), when the walk judges the memory of some host of `hosts`; empty
+    /// when it judges none of theirs.
     pub(in crate::engine) fn memory_booking(
         &mut self,
         walker: &Walker,
         hosts: &[&HostId],
         now: FarmTime,
-    ) -> AgeZero {
+    ) -> Vec<u64> {
         if !hosts.iter().any(|host| self.judges_memory(host)) {
-            return AgeZero::default();
+            return Vec::new();
         }
-        self.age0_both(walker, now)
+        let (row, _) = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
+        row
     }
 
     /// The first slot from now, in slots of 2 s, from which `memory`, what a job is charged at each
     /// slot of its age ([`Engine::memory_booking`]), fits `host`, on a host whose memory the walk
-    /// judges ([`HostCharge`]); `None` when it fits from no slot of the first 128 s. 0 on any other
-    /// host, whose memory the room judges.
-    pub(in crate::engine) fn memory_start(&self, host: &HostId, memory: &AgeZero) -> Option<usize> {
-        let memory = memory.on(self.charged_by_mean(host));
+    /// judges ([`HostCharge`]); `None` when it fits from no slot of the first 128 s, and on a host
+    /// the walk refuses for want of swap ([`Engine::refuses_unswapped`]). 0 on any other host,
+    /// whose memory the room judges.
+    pub(in crate::engine) fn memory_start(&self, host: &HostId, memory: &[u64]) -> Option<usize> {
+        if self.refuses_unswapped(host) {
+            return None;
+        }
         let charge = self.remaining.charges.get(host);
         let charge = charge.filter(|_| self.judges_memory(host));
         charge.map_or(Some(0), |charge| charge.earliest(memory))
@@ -145,9 +149,8 @@ impl Engine {
         &self,
         walker: &Walker,
         host: &HostId,
-        memory: &AgeZero,
+        memory: &[u64],
     ) -> Fill {
-        let memory = memory.on(self.charged_by_mean(host));
         let flat = walker.request.resources.cpu_millis;
         let own = walker.curve.as_ref().map(|own| &own.curve);
         let table = self.book.tables.get(host);

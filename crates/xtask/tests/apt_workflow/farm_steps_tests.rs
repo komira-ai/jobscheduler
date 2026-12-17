@@ -255,6 +255,29 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
+    // The caller's tests under the test runner's default time limit (600 s), or under 600 named:
+    // the server's `restart` black-box test, 5 to 8.5 minutes on the farm, is then killed with no
+    // output of its own whenever the farm is slow, and the release's gate is red.
+    for limit in [" -- --timeout 1800", " --timeout 1800"] {
+        assert_eq!(CI_ARGS.matches(limit).count(), 1, "{limit}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(limit, "")),
+            ),
+            [ci_with(number(CI_STEP))]
+        );
+    }
+    assert_eq!(
+        problems_with(
+            &format!("          args: {CI_ARGS}\n"),
+            &format!(
+                "          args: {}\n",
+                CI_ARGS.replace("--timeout 1800", "--timeout 600")
+            ),
+        ),
+        [ci_with(number(CI_STEP))]
+    );
     // The lane's build that builds the guest image's test in place of the VM files target: the VM
     // files would then be built by no pull request.
     assert_eq!(

@@ -23,6 +23,7 @@ fn the_memory_series_of_a_result_is_stored_as_reported_and_none_when_not() {
         points: vec![0, 300, 70_000],
         run_usec: 9_000_000,
         partial: true,
+        counts_swap: false,
     };
     let stored = MemorySeries::new(4, vec![0, 300, 70_000], 9_000_000, true);
     let output_of = |result: &JobResult| match end_of(&job, result) {
@@ -62,4 +63,36 @@ fn the_memory_series_of_a_result_is_stored_as_reported_and_none_when_not() {
             (None, "done\n".to_owned())
         );
     }
+}
+
+/// A result whose memory series counts the job's pages in swap ends the job with a stored
+/// series that says so, and one whose series does not (an agent from before the field) with
+/// one that does not, the points the same either way. It catches the flag dropped on the way to
+/// the stored result, which would have the placer add the run's swap peak to a series that
+/// holds it already.
+#[test]
+fn a_series_that_counts_swap_is_stored_as_counting_it() {
+    let (_store, jobs) = tables();
+    let (job, _) = placed(&jobs, "job-a", "host-a", spec(), BOOKED);
+    let stored_of = |counts_swap: bool| {
+        let mut reported = ended(Outcome::Succeeded, Some(0));
+        reported.memory_series = Some(WireMemorySeries {
+            granularity_secs: 1,
+            points: vec![600, 800],
+            run_usec: 2_000_000,
+            partial: false,
+            counts_swap,
+        });
+        match end_of(&job, &reported) {
+            Some(JobEnd::Exited { output, .. }) => output.memory_series,
+            other => panic!("an exit, not {other:?}"),
+        }
+    };
+    let plain = MemorySeries::new(1, vec![600, 800], 2_000_000, false).expect("well formed");
+    let counting = MemorySeries {
+        counts_swap: true,
+        ..plain.clone()
+    };
+    assert_eq!(stored_of(true), Some(counting));
+    assert_eq!(stored_of(false), Some(plain));
 }

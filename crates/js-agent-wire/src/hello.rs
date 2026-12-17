@@ -6,8 +6,8 @@ use std::fmt;
 
 use js_elastic::SignedIdentity;
 use js_types::{
-    ACCEL_KEYS, Accelerator, HostId, Model, ProviderId, Resources, SWAP_BYTES_KEY, Shape,
-    TypeError, ZSWAP_KEY, accelerator_of,
+    ACCEL_KEYS, Accelerator, COMPRESSOR_KEY, HostId, Model, ProviderId, Resources, SWAP_BYTES_KEY,
+    Shape, TypeError, ZSWAP_KEY, accelerator_of,
 };
 use serde::{Deserialize, Serialize};
 
@@ -358,6 +358,13 @@ pub struct Hello {
     /// server from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zswap: Option<bool>,
+    /// Whether macOS's memory compressor and its swap are active, as the agent read them when it
+    /// started: `vm.compressor.config.compressor_active` and `vm.compressor.config.swap_active`
+    /// both read 1 (true); both read and either is 0 (false). Absent from a Linux agent, from an
+    /// agent that predates the field, and from one that could not read them; a server from before
+    /// the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressor: Option<bool>,
     /// When the agent program that sends the hello started, in whole seconds since the Unix
     /// epoch: the wall clock as the program read it once at its start. A handover in place runs
     /// the new program in the same process, and that program reads its own start, so the time
@@ -413,17 +420,19 @@ mod signed_identity {
 
 /// Whether `key` is a capability [`Hello::to_shape`] derives from a field of the hello.
 fn swap_fact(key: &str) -> bool {
-    key == SWAP_BYTES_KEY || key == ZSWAP_KEY
+    key == SWAP_BYTES_KEY || key == ZSWAP_KEY || key == COMPRESSOR_KEY
 }
 
 impl Hello {
     /// The shape the host offers: its resource vector and its capabilities. The
     /// `accelerator.*` capabilities the host sent are dropped and replaced by the facts of
     /// [`Hello::accelerator`], so a host cannot report an accelerator its class, count and
-    /// devices do not state. The `swap-bytes` and `zswap` capabilities the host sent are dropped
-    /// the same way and replaced by [`Hello::swap_bytes`] (its value in bytes, when sent) and
-    /// [`Hello::zswap`] (`true`, only when sent as true), so a host cannot claim swap facts its
-    /// fields do not state.
+    /// devices do not state. The `swap-bytes`, `zswap` and `compressor` capabilities the host
+    /// sent are dropped the same way and replaced by [`Hello::swap_bytes`] (its value in bytes,
+    /// when sent), [`Hello::zswap`] (`true`, only when sent as true) and [`Hello::compressor`]
+    /// (`true` or `false`, whichever was sent: a Mac that reported its compressor off is told
+    /// from one that reported nothing), so a host cannot claim swap facts its fields do not
+    /// state.
     pub fn to_shape(&self) -> Result<Shape, TypeError> {
         let resources = self.shape.to_resources()?;
         let mut capabilities = self.capabilities.clone();
@@ -442,6 +451,9 @@ impl Hello {
         }
         if self.zswap == Some(true) {
             capabilities.insert(ZSWAP_KEY.to_owned(), "true".to_owned());
+        }
+        if let Some(active) = self.compressor {
+            capabilities.insert(COMPRESSOR_KEY.to_owned(), active.to_string());
         }
         Ok(Shape::new(resources, capabilities))
     }

@@ -74,7 +74,8 @@ pub(crate) use retention::{
 };
 pub(crate) use store::{StoreClock, StoreNames, StoreSetting, hook_store_target};
 pub use tokens::Token;
-pub(crate) use tokens::{Clients, Entry, LiveClients, Role, Taken, parse_token, token_at};
+pub(crate) use tokens::{CLASS_MUST, Clients, Entry, LiveClients, Role, Taken};
+pub(crate) use tokens::{parse_token, read_token, token_at};
 pub use tunings::Tunings;
 pub(crate) use tunings::{BALANCE, KEY_SHARE_PERCENT, SLACK_TOLERANCE_PPM};
 
@@ -146,6 +147,10 @@ pub struct Cli {
     /// checked as `--token-file` is. Repeatable. Needs `--job-listen`.
     #[arg(long, value_name = "NAME=PATH")]
     pub client_token: Vec<String>,
+    /// The priority class of the jobs of a client of `--client-token`, as `NAME=CLASS`
+    /// (`docs/design/queue-place.md`). Repeatable, each client once.
+    #[arg(long, value_name = "NAME=CLASS")]
+    pub client_class: Vec<String>,
     /// Accepted and ignored, with a warning at start: agents are admitted by host
     /// certificate only. The file is not read.
     #[arg(long, hide = true)]
@@ -985,13 +990,6 @@ fn required<T>(value: Option<T>, flag: &'static str) -> Result<T, StartupError> 
 /// A token that anyone on the network can try to guess is only as strong as it is long;
 /// 32 bytes of a random source is out of reach.
 pub const MIN_TOKEN_BYTES: usize = 32;
-
-/// Reads the token from the file `--token-file` names, see [`read_private`].
-fn read_token(path: &Path) -> Result<Token, StartupError> {
-    let bytes = read_private(path, "--token-file")?;
-    parse_token(&bytes)
-        .map_err(|reason| StartupError::new("--token-file", format!("{} {reason}", path.display())))
-}
 
 #[cfg(test)]
 pub(crate) mod clients_rig;

@@ -902,7 +902,10 @@ program of this repository runs.
 | `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
 
 `crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
-targets are gate tests (the suite `//:blackbox`, step 8a), on the server release they pin.
+targets are gate tests (the suite `//:blackbox`, step 8a), on the server release they pin. `restart`
+runs for 5 to 8.5 minutes on the farm, most of it the 10,500 filler runs, so `blackbox` gives each test
+of the suite 30 minutes in buck2's test runner (`-- --timeout 1800`; [farm.md](farm.md), "Time
+limits").
 
 ## The black-box test of the update hook
 

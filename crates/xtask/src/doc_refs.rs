@@ -2,10 +2,11 @@
 //! pages show, and every `/v1/` route the runbooks and the gateway's page name, exists. It is used
 //! by the `doc_refs` test rather than a verb: `cargo test -p xtask --test doc_refs`.
 //!
-//! **Which documents.** `README.md` and every `.md` file under `docs/`, at any depth, but
-//! `docs/agents/` (the shared core of `AGENTS.md`, not a page): the page set of `docs/docs.toml`,
-//! in name order ([`documents`]). The routes are read from the runbooks and the gateway's page
-//! only ([`names_routes`]): the other pages, the design pages above all, name routes that are
+//! **Which documents.** `README.md`, every `.md` file under `docs/`, at any depth, but
+//! `docs/agents/` (the shared core of `AGENTS.md`, not a page), and the skill's text,
+//! `skills/jobscheduler/skill.md`: the page set of `docs/docs.toml`, in name order
+//! ([`documents`]). The routes are read from the runbooks and the gateway's page only
+//! ([`names_routes`]): the other pages, the design pages above all, name routes that are
 //! proposals.
 //!
 //! **What is a command.** A line of a fenced block (between two lines that start with three
@@ -77,6 +78,10 @@ pub const DOCS: &str = "docs";
 
 /// The directory under [`DOCS`] that is no page: the shared core of `AGENTS.md`.
 pub const AGENTS_DOCS: &str = "docs/agents";
+
+/// The text of the skill (`[skill] text` of `docs/docs.toml`), from the repository root: the one
+/// page outside [`DOCS`] but the front page.
+pub const SKILL: &str = "skills/jobscheduler/skill.md";
 
 /// The pages that describe proposals, as a path prefix from the repository root.
 pub const DESIGN: &str = "docs/design/";
@@ -239,14 +244,18 @@ pub fn check(root: &Path, programs: &[Program], gateway: &[&str]) -> Result<Vec<
     Ok(stale)
 }
 
-/// The documents the check reads, from the repository root, in name order: [`README`] and
-/// every `.md` file under [`DOCS`] at any depth, but those under [`AGENTS_DOCS`].
+/// The documents the check reads, from the repository root, in name order: [`README`], every
+/// `.md` file under [`DOCS`] at any depth but those under [`AGENTS_DOCS`], and [`SKILL`] when it
+/// is there.
 ///
 /// # Errors
 ///
 /// [`DocError::Read`] when [`DOCS`] or a directory under it cannot be listed.
 pub fn documents(root: &Path) -> Result<Vec<String>, DocError> {
     let mut names = vec![README.to_owned()];
+    if root.join(SKILL).is_file() {
+        names.push(SKILL.to_owned());
+    }
     let mut dirs = vec![DOCS.to_owned()];
     while let Some(dir) = dirs.pop() {
         let path = root.join(&dir);

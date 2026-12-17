@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use js_jobs::{Booked, Capacity, JobId, JobRecord};
 use js_sched::RefusalKind;
-use js_sizing::CURVE_SLOTS;
+use js_sizing::{CURVE_SLOTS, MEMORY_SLOTS};
 use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
 
@@ -130,12 +130,15 @@ fn shape_of(booked: Booked) -> (u64, u64) {
 /// offered the host.
 ///
 /// A burst of 20 jobs of `mem-heavy` (a quarter core, and 20 GiB held for the first 30 slots, 60 s,
-/// then nothing) is limited by memory: each job's charge from age 0 is its 20 GiB with the margin
-/// (24 704 MiB, within its flat booking) at slots 0 to 29 and 0 from slot 30, so the host takes as
-/// many as its 100 GiB less the 1 GiB it reads in use hold at slot 0 (4), and refuses the next as
-/// `memory-curve`; the host's charge then reads the 1 GiB plus the 4 charges at slot 0 and the
-/// 1 GiB alone from slot 30 on. Its CPU is not what stops it: no job is refused as `cpu-curve`,
-/// and the CPU table with the 4 placed has room for another job of the class at every slot. Catches a placement that judges a curve host by one of the two
+/// then nothing) is limited by memory: a queued job is tested by its mean charge from age 0, its
+/// 20 GiB (20 480 MiB, no margin) at memory slots 0 to 29 and 0 from slot 30, and once placed it is
+/// charged its remaining charge from age 0, the most it still holds from each slot on (the same
+/// 20 GiB at slots 0 to 29 and 0 from slot 30, the runs being flat), so the host takes as many as
+/// its 100 GiB less the 1 GiB it reads in use hold at slot 0 (4: 81 GiB held, and a fifth would
+/// make 101 GiB), and refuses the next as `memory-curve`; the host's charge then reads the 1 GiB
+/// plus the 4 charges at slot 0 and the 1 GiB alone from slot 30 on. Its CPU is not what stops
+/// it: no job is refused as `cpu-curve`, and the CPU table with the 4 placed has room for another
+/// job of the class at every slot. Catches a placement that judges a curve host by one of the two
 /// curves alone: the CPU burst would pass the cores were the CPU table skipped, and the memory
 /// burst the schedulable memory were the memory charge.
 #[test]
@@ -154,26 +157,23 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     assert_eq!(table.load(0), HEAVY_CPU * 12);
     let (_, heavy_memory) = shape_of(cpu.placed[0].1);
     let charge = &engine.remaining.charges[&host("a")];
-    let another = vec![heavy_memory; CURVE_SLOTS];
+    let another = vec![heavy_memory; MEMORY_SLOTS];
     assert!(charge.fits(&another), "memory has room: {charge:?}");
 
     let (mut engine, tables, open) = host_a();
     let memory = burst(&mut engine, &tables, &open, ("mem-heavy", 20));
-    let (light, flat) = shape_of(memory.placed[0].1);
+    let (light, _) = shape_of(memory.placed[0].1);
     assert_eq!(light, LIGHT_CPU);
-    let fits = usize::try_from((ROOM - USED) / flat).unwrap();
-    assert_eq!(
-        fits, 4,
-        "100 GiB less 1 GiB in use holds four of {flat} bytes"
-    );
+    let charged = 20_480 * MIB;
+    let fits = usize::try_from((ROOM - USED) / charged).unwrap();
+    assert_eq!(fits, 4, "100 GiB less 1 GiB in use holds four of 20 GiB");
     assert_eq!(memory.placed.len(), fits);
     assert_eq!((memory.cpu_refused, memory.memory_refused), (0, 1));
-    let charged = ((20_480 + 4_096 + 128) * MIB).min(flat);
     let charge = &engine.remaining.charges[&host("a")];
     assert_eq!(charge.held_at(0), USED + 4 * charged);
     assert_eq!(charge.held_at(29), USED + 4 * charged);
     assert_eq!(charge.held_at(30), USED);
-    assert_eq!(charge.held_at(CURVE_SLOTS - 1), USED);
+    assert_eq!(charge.held_at(MEMORY_SLOTS - 1), USED);
     let table = engine.book.tables[&host("a")].clone();
     let room = (0..CURVE_SLOTS).all(|slot| table.load(slot) + LIGHT_CPU <= LIMIT);
     assert!(room, "CPU has room at every slot: {}", table.load(0));

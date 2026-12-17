@@ -160,6 +160,30 @@ fn the_hosts_cpu_pressure_converts_and_reads_0_when_absent() {
     }
 }
 
+/// Asserts the host's swap in use reaches the scheduler's load as it was sent, beside the non-file
+/// memory it left, up to the largest memory the wire allows, every other field as without it; and
+/// that a load without it (an agent of an earlier release, a Mac's agent) reads 0, not measured.
+/// Catches the figure dropped on the way, as it was when only the hosts listing kept it, scaled,
+/// or put in the working set.
+#[test]
+fn the_hosts_swap_in_use_converts_and_reads_0_when_absent() {
+    let plain = node_load(&full()).unwrap();
+    assert_eq!(plain.host_swap_used_bytes, 0);
+    for sent in [1, 64 << 30, MAX_MEMORY_BYTES] {
+        let wire = Wire {
+            host_swap_used_bytes: Some(sent),
+            ..full()
+        };
+        let load = node_load(&wire).unwrap();
+        let expected = NodeLoad {
+            host_swap_used_bytes: sent,
+            ..plain.clone()
+        };
+        assert_eq!(load, expected);
+        assert_eq!(load.memory_working_set_bytes, 7_000_000_789);
+    }
+}
+
 /// Asserts the round trip at the extremes: every counter at `u64::MAX`, the largest
 /// memory the wire allows, the largest lease ids and millicore figures; and a load with
 /// no lists at all. It catches a narrowing cast and a saturating conversion that would

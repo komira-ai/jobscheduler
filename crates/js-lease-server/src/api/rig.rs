@@ -107,6 +107,7 @@ impl Rig {
             agent_version: "0.1.0".into(),
             swap_bytes: swap,
             zswap: swap.map(|_| true),
+            compressor: None,
             agent_start_secs: None,
             instance: None,
             shape: WireShape {

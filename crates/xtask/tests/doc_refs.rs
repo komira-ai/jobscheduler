@@ -91,7 +91,7 @@ fn the_pages_name_only_commands_flags_and_routes_that_exist() {
 }
 
 /// Asserts that the check reads the pages of the repository (the front page first, a runbook,
-/// a design page and the gateway's page, no page of `docs/agents/`, and more than a hundred
+/// a design page, the gateway's page and the skill's text, no page of `docs/agents/`, and more than a hundred
 /// pages: `find docs -name '*.md' -not -path 'docs/agents/*'` gave 110 when this was written,
 /// and README.md is one more), in name order, and that the server's own routes it reads hold
 /// the agent, host, pool and usage routes.
@@ -105,6 +105,7 @@ fn the_check_reads_the_repositorys_documents_and_routes() {
         "docs/runbooks/first-live-launch.md",
         "docs/design/configuration.md",
         "docs/http-gateway.md",
+        "skills/jobscheduler/skill.md",
     ] {
         assert!(read.iter().any(|name| name == file), "{file}: {read:?}");
     }
@@ -694,7 +695,8 @@ fn the_check_names_each_stale_place_by_file_and_line() {
 
 /// Asserts that `documents` lists the front page and every `.md` file under `docs/` at any
 /// depth in name order, leaving out `docs/agents/` and what is under it, and files that are not
-/// `.md` (also one in a directory named like a page's file).
+/// `.md` (also one in a directory named like a page's file); and no skill text in a tree that
+/// has none.
 #[test]
 fn the_documents_are_the_front_page_and_the_pages_but_those_of_agents() {
     let dir = scratch("documents");

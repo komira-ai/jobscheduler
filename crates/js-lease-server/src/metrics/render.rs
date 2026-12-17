@@ -238,6 +238,14 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
     let help = "How long each placed job of the class pr-check waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
     let pr_check = &recorder.class_waits.pr_check;
     histogram(&mut out, "js_queue_wait_pr_check_seconds", help, pr_check);
+    let help = "How long each placed job of the class merge-queue waited in the queue, from its submit to its placement: a part of js_queue_wait_seconds.";
+    let merge_queue = &recorder.class_waits.merge_queue;
+    histogram(
+        &mut out,
+        "js_queue_wait_merge_queue_seconds",
+        help,
+        merge_queue,
+    );
     super::start::write(&mut out, recorder);
     let name = "js_job_start_failures_total";
     let help = "Jobs that failed to start, by failure code.";
@@ -311,7 +319,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' remaining-maximum check), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' slot-by-slot check of the mean memory charge), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);
@@ -455,40 +463,13 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 }
 
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
-/// and `on`): how each placement compared with a booking that follows the classes' memory
-/// curves and with one that charges each job its remaining maximum, and each host's projected
-/// memory and remaining-maximum charge, the projection against its readings, the placements the
-/// memory charge admitted under `on` that the shadow refused, and what each prediction of a host's
-/// or a running job's memory later met ([`memory_held`]). They count; the booking by remaining
-/// maximum on the named hosts under `on` is the placer's.
+/// and `on`): how each placement compared with what the mean memory charge would have placed,
+/// each host's last reading and charge, and what each prediction of a host's or a running job's
+/// memory later met ([`memory_held`]). They count; the mean charge on the hosts whose memory the
+/// walk judges under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
-    let name = "js_memory_curve_placements_total";
-    let help = "Placements of queued jobs by how a booking that follows the classes' memory curves would have placed them (shadow only, nothing is booked by it): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the curve would not have fitted the host the flat booking chose).";
-    family(out, name, "counter", help);
-    let verdicts = [
-        ("same", view.same),
-        ("sooner", view.sooner),
-        ("later", view.later),
-    ];
-    for (verdict, count) in verdicts {
-        let _ = writeln!(out, "{name}{{verdict=\"{verdict}\"}} {count}");
-    }
-    let help = "The time, summed over the placements counted sooner, from the first walk at which the memory curve fitted a host the flat memory booking refused to the placement, in milliseconds.";
-    counter(
-        out,
-        "js_memory_curve_sooner_milliseconds_total",
-        help,
-        view.sooner_ms,
-    );
-    let help = "Placements of queued jobs under --placement-curves on that the memory charge admitted on a host whose memory it judges and the memory shadow's per-slot projection refused (counted later too): the two charge a job by one rule, so a count here is a class the shadow books flat (too few scored runs, or a held-out miss) or a defect in one of the two.";
-    counter(
-        out,
-        "js_memory_curve_on_admitted_shadow_refused_total",
-        help,
-        view.on_admitted_shadow_refused,
-    );
     let name = "js_memory_remaining_max_placements_total";
-    let help = "Placements of queued jobs by how a booking of each running job's remaining maximum memory would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the remaining maximum would not have fitted the host the flat booking chose).";
+    let help = "Placements of queued jobs by how the mean memory charge (each job its class's recency-weighted remaining row, no margin) would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the job's row did not fit the charge of the host it was placed on).";
     family(out, name, "counter", help);
     let verdicts = [
         ("same", view.remaining_same),
@@ -498,7 +479,7 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     for (verdict, count) in verdicts {
         let _ = writeln!(out, "{name}{{verdict=\"{verdict}\"}} {count}");
     }
-    let help = "The time, summed over the placements counted sooner by the remaining maximum, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
+    let help = "The time, summed over the placements counted sooner by the mean memory charge, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
     counter(
         out,
         "js_memory_remaining_max_sooner_milliseconds_total",
@@ -508,39 +489,15 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     type Of = fn(&HostMemoryShadow) -> Option<u64>;
     let per_host: &[(&str, &str, &str, Of)] = &[
         (
-            "js_host_memory_projected_bytes",
-            "gauge",
-            "What each host's live jobs are projected to hold now by their classes' memory curves (their flat memory booking where a class has none), as the last placement walk found it, in bytes.",
-            |seen| Some(seen.projected_bytes),
-        ),
-        (
             "js_host_memory_measured_bytes",
             "gauge",
             "The memory each host's last reading showed in use (the whole host's non-file memory when its agent reports it), in bytes.",
             |seen| seen.measured_bytes,
         ),
         (
-            "js_host_memory_projection_checks_total",
-            "counter",
-            "Readings of each host compared with the memory projection the walk before them made of their moment.",
-            |seen| Some(seen.checks),
-        ),
-        (
-            "js_host_memory_projection_low_total",
-            "counter",
-            "Readings of each host that showed more memory in use than the projection the walk before them made of their moment.",
-            |seen| Some(seen.too_low),
-        ),
-        (
-            "js_host_memory_projection_short_bytes_total",
-            "counter",
-            "What each host's readings showed beyond the projection, summed over the readings counted in js_host_memory_projection_low_total, in bytes.",
-            |seen| Some(seen.short_bytes),
-        ),
-        (
             "js_host_memory_remaining_max_bytes",
             "gauge",
-            "What each host's live jobs are charged now by their remaining maximum memory (the host's remaining maximum charge), as the last placement walk ended, in bytes; a host with no fresh reading has no line, as it books flat then.",
+            "The fullest slot of each host's mean memory charge (its jobs' mean rows, its other leases and what its reading showed beyond them), as the last placement walk ended, in bytes; a host with no fresh reading, or one refused for want of swap, has no line.",
             |seen| seen.remaining_bytes,
         ),
     ];

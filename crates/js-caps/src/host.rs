@@ -14,6 +14,7 @@
 //! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (`jobscheduler.slice`, which the js-agent package caps at 85% of the host) has a `memory.max` other than `max`: the lowest such value |
 //! | [`SWAP_BYTES`] | whole bytes | the agent runs on Linux and read `SwapTotal` of `/proc/meminfo` |
 //! | [`ZSWAP`] | [`FLAG_SET`] | the agent runs on Linux and zswap's `enabled` parameter (`/sys/module/zswap/parameters/enabled`) reads `Y` |
+//! | [`COMPRESSOR`] | `true` or `false` | the agent runs on macOS and read `vm.compressor.config.compressor_active` and `vm.compressor.config.swap_active`: `true` when both are 1 |
 //! | [`RUN_FILES`] | [`FLAG_SET`] | the agent runs containers and writes a start's run files |
 //! | [`SCRATCH_QUOTA`] | [`SCRATCH_QUOTA_PROJECT`] | the agent enforces a quota on each run's scratch disk |
 //! | [`SCRATCH_DEFAULT_GIB`] | whole GiB | the quota it enforces on a run that names none |
@@ -118,6 +119,12 @@ pub const SWAP_BYTES: &str = js_types::SWAP_BYTES_KEY;
 /// absent otherwise. Derived from the hello's `zswap` when the server builds the host's shape; an
 /// agent cannot claim it any other way and a request cannot name it.
 pub const ZSWAP: &str = js_types::ZSWAP_KEY;
+
+/// The capability key of macOS's compressor and swap: `true` when the agent's hello stated both
+/// active, `false` when it stated either inactive, absent when it stated nothing. Derived from the
+/// hello's `compressor` when the server builds the host's shape; an agent cannot claim it any
+/// other way and a request cannot name it.
+pub const COMPRESSOR: &str = js_types::COMPRESSOR_KEY;
 
 /// The capability key of an agent that writes a start's run files (`JobSpec::files`) and
 /// mounts them at `/run/js-files`. An agent without it ignores the field, so the server
@@ -229,6 +236,7 @@ pub const DETECTED_KEYS: &[&str] = &[
     MEMORY_CAP_BYTES,
     SWAP_BYTES,
     ZSWAP,
+    COMPRESSOR,
     RUN_FILES,
     SCRATCH_QUOTA,
     SCRATCH_DEFAULT_GIB,
