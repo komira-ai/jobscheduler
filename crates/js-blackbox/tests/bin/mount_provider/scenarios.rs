@@ -86,6 +86,25 @@ fn system_journal() -> String {
     Rig::journal()
 }
 
+/// How long a finding the agent made before a job's result may take to reach the journal.
+const LOGGED_WITHIN: Duration = Duration::from_secs(30);
+
+/// The agent's journal once `logged` holds of it, or as it is after [`LOGGED_WITHIN`]: journald
+/// may write a finding after the result the agent sent with it has arrived. The caller's check of
+/// the journal is the pass condition, so a finding that never comes still fails it.
+fn journal_once(what: &str, logged: &dyn Fn(&str) -> bool) -> String {
+    let mut journal = String::new();
+    let _late = agent::wait(what, LOGGED_WITHIN, &mut || {
+        journal = Rig::journal();
+        if logged(&journal) {
+            Seen::Yes
+        } else {
+            Seen::No("not yet in the journal".to_owned())
+        }
+    });
+    journal
+}
+
 /// `Err` naming `job` and every problem, unless there is none.
 fn verdict(job: &str, problems: Vec<String>) -> Result<(), String> {
     if problems.is_empty() {
@@ -211,7 +230,10 @@ fn path_shapes(rig: &Rig) -> Result<(), String> {
                 reason: None,
             },
         );
-        let said = start_failures(&Rig::journal(), job);
+        let journal = journal_once(&format!("the start-failed finding of {job}"), &|text| {
+            !start_failures(text, job).is_empty()
+        });
+        let said = start_failures(&journal, job);
         if !said.iter().any(|message| message.contains(why)) {
             mine.push(format!(
                 "the agent did not say its path {why}: it said {said:?}"
@@ -333,7 +355,15 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
             "the agent asked {prepares} Prepares and {mounts} Mounts of the tree, not 3 and 3"
         ));
     }
-    mine.extend(backoff_problems(&backoffs(&Rig::journal()), (job, 0), 2));
+    let journal = journal_once(
+        &format!("two provider-backoff findings of {job}"),
+        &|text| {
+            backoffs(text)
+                .iter()
+                .any(|b| b.run == job && b.source == 0 && b.in_a_row >= 2)
+        },
+    );
+    mine.extend(backoff_problems(&backoffs(&journal), (job, 0), 2));
     problems.extend(mine.into_iter().map(|p| format!("{job}: {p}")));
 
     // NOT_FOUND to Mount, for as long as the agent waits: any other code is asked again until
