@@ -1273,6 +1273,7 @@ dependencies = [
  "sha2",
  "tar",
  "tokio",
+ "tonic",
 ]
 
 [[package]]
@@ -2114,6 +2115,7 @@ name = "js-testkit"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "hyper-util",
  "js-oci",
  "js-proto",
  "js-testkit",
@@ -2125,6 +2127,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tonic",
+ "tower",
 ]
 
 [[package]]

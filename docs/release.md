@@ -1020,6 +1020,56 @@ names them only where the farm books VMs (buildrules' `vm_booking_configured()`)
 the gate's tests too (step 8a). The guest image is pinned: a host boots only an image it holds, so
 the pin moves to a newer guest after the release that ships it is on the farm's hosts.
 
+## The agent's jobs-mode suite
+
+`//crates/js-blackbox:agent_jobs_mode` is the agent's jobs-mode black-box suite in a VM, the first
+suite of the VM leases' order of work ([`design/vm-leases-linux.md`](design/vm-leases-linux.md),
+section 5, step 4). It is a `blackbox_test` of the same package that books a VM of its own (2
+CPUs, 4 GiB) from `:farm_guest`, with Debian 12's `uidmap` and `libsubid4` and Debian 13's
+`xfsprogs`, `liburcu8t64` and `libinih1` beside the package. It is one of `//:blackbox`'s tests
+where the farm books VMs, so the release's `blackbox` stage runs it, as it runs the host's
+contract tests; no pull request runs it. Until the black-box environment image (the design's step
+I9) and the rule's `vm = True` (step 3d) are in a release, it boots the fixed guest image as the
+other VM tests do.
+
+Its driver, the binary `js-blackbox-agent-jobs-mode`
+(`crates/js-blackbox/tests/bin/agent_jobs_mode.rs`), has two parts. The harness,
+`crates/js-blackbox/tests/bin/guest/`, decides nothing of a case:
+- it installs the package as the host's contract tests do;
+- it gives the scratch mount point an XFS file system with project quota (a crun agent starts no
+  job without one; the disk is an image on a tmpfs of the guest);
+- it starts the package's `js-agent-crun.service` in jobs mode, with every program the agent talks
+  to a stand-in in the driver's process:
+  - a FUSE root at `/trees` in tierstore's place, which refuses to be listed (`OPENDIR` answers
+    `EACCES`) and answers `EIO` while a case says it is dead (`crates/js-blackbox/src/fuse.rs`);
+  - a put root, `/put`, on a tmpfs of its own;
+  - a mount provider on the agent's socket (js-testkit's `FakeProvider`, whose answers a case
+    scripts);
+  - a registry on the loopback serving the jobs' image, built from the driver's own program;
+  - the job service's wire stand-in of the host's contract tests.
+
+The cases, `crates/js-blackbox/tests/bin/agent_jobs_mode/cases.rs`, drive it. Each job names a tree
+and a put directory, both owned by the job's one id (the subordinate id of the container's uid
+1000) with mode 0700, as tierstore presents them. Its program waits on a FIFO in its put directory
+until the driver lets it go, then reads its tree and writes what it read into the put directory.
+
+| Case | Passes when |
+|---|---|
+| J1, a job's exit and output | a job let go ends `succeeded`, exit 0, its tree's line its standard output and written into its put directory |
+| J2, a job's failure | a job whose program exits 1 (the file it reads is not in its tree) ends `failed`, exit 1, with no input failure |
+| J3, a job's stop | a running job the stand-in stops ends `killed`, with no exit status of its own |
+| A1, one job a slot | four jobs placed together are all running at once, then each ends exit 0, printing its tree's line and having written it into its put directory |
+| A2, the provider restarts | while a job runs and another's `Mount` is out, the provider's socket goes away; the agent's `provider-backoff` findings count at least three failures in a row of the waiting tree, the count never going down and no wait above its ceiling (1 s doubled with each failure, at most 16 s); the provider comes back with nothing prepared, answering a `Mount` of what it does not hold `UNAVAILABLE` as tierstore does, is asked to `Prepare` the waiting tree again, and both jobs end exit 0 |
+| A3, the provider's answers | `INVALID_ARGUMENT` to `Prepare` ends the start `provider-refused: <reason>`, a job's fault, with one `Prepare` asked; `FAILED_PRECONDITION` to `Prepare` ends it `provider-failed: <reason>`, the host's, and the job placed again runs; a first `FAILED_PRECONDITION` to `Mount` is asked again from its `Prepare` (two of each) and the job runs; two `UNAVAILABLE`s to `Mount` are asked again (three of each), backed off, and the job runs; a `NOT_FOUND` to every `Mount` ends the start `input-unavailable: provider-wait: <reason>` at the agent's wait (`--mount-provider-wait 60`), the host's |
+| A4, the shapes of a tree's path | a tree at `/trees/<agent>/<run>/<index>` and one at `/trees/<agent>/<run>/a<attempt>/<index>` are given to their jobs, which end exit 0; a path beneath no root of the agent's and one not in normal form end the start `input-not-allowed`, the agent's `start-failed` finding saying why |
+| A5, the root dies | while the FUSE root answers `EIO`, a running job let go fails its read and ends `input-unreadable`; a new start ends `input-unavailable`, the host's; the heartbeats list the provider in `providers_down`; once the root serves they no longer do, and a new job ends exit 0 |
+| A6, refused, then placed again | a start refused `input-unavailable: provider-wait`, acknowledged in one reply and stopped `replaced` in a later one, once the agent has taken the acknowledgement (as the job service answers a heartbeat that still listed it), runs to exit 0 when the same job is placed on the host again under a new allocation |
+
+A job's fault is the job service's own classing of the refusal code (`js_types::decide`). The pass
+conditions are the header of `crates/js-blackbox/src/jobs_mode.rs`. Its tests, and those of the
+FUSE root's protocol, are `crates/js-blackbox/tests/jobs_mode.rs` and `tests/fuse.rs`, which ci.yml
+runs with the workspace.
+
 ## The black-box test of the released lease server
 
 `//crates/js-queue-blackbox:released_blackbox` is a `blackbox_test` of the released
