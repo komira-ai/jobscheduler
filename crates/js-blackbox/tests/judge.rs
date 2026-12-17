@@ -567,6 +567,9 @@ fn a_block_is_found_by_its_first_line_and_read_to_its_closing_fence() {
         Ok(vec!["# pool", "x = 1", "```sh", "y"])
     );
     assert_eq!(block(page, "b one"), Ok(vec!["b one \\", "    two"]));
+    // A line of an indented block shorter than the indent (an empty one) is kept as it is.
+    let gap = "1. A step:\n\n   ```sh\n   c one\n\n   c two\n   ```\n";
+    assert_eq!(block(gap, "c one"), Ok(vec!["c one", "", "c two"]));
     assert_eq!(
         block(page, "x = 1"),
         Err("no block starts with \"x = 1\"".to_owned())
@@ -770,9 +773,30 @@ fn the_install_pages_steps_take_the_files_names_and_ports_the_steps_before_them_
         named(flag(&agent, f));
     }
     let host_id = flag(&agent, "--host-id");
-    assert!(
-        recipe.contains(&format!("subjectAltName=DNS:{host_id} ")),
-        "{recipe}"
+    // The agent takes a host certificate that is no CA, is for client authentication alone and
+    // names one DNS name, the host id: the extensions the recipe writes for it say exactly that.
+    let joined = recipe.replace("\\\n", " ");
+    let host_ext = joined
+        .lines()
+        .find(|l| l.trim_end().ends_with(&format!("> {host_id}.ext")))
+        .unwrap_or_else(|| panic!("no line writes {host_id}.ext: {recipe}"));
+    let mut extensions: Vec<&str> = host_ext
+        .split_whitespace()
+        .skip_while(|w| *w != "'%s\\n'")
+        .skip(1)
+        .take_while(|w| *w != ">")
+        .collect();
+    extensions.sort_unstable();
+    let san = format!("subjectAltName=DNS:{host_id}");
+    assert_eq!(
+        extensions,
+        [
+            "basicConstraints=CA:FALSE",
+            "extendedKeyUsage=clientAuth",
+            "keyUsage=critical,digitalSignature",
+            san.as_str(),
+        ],
+        "{host_ext}"
     );
     assert_eq!(flag(&agent, "--pool"), INSTALL_POOL_NAME);
     assert_eq!(
