@@ -4,7 +4,9 @@
 //! onto, start the Postgres, start the server as a child process with the control host's command
 //! line (js-blackbox's `farm/js-server.args`) over it, play three stand-in agents on the agent wire
 //! (stand_in.rs), submit jobs on the job service's gateway (jobs.rs), read the server's metrics,
-//! and run the scenario. What passes is decided by the library (`js_server_blackbox`).
+//! and run the scenario. What passes is decided by the library (`js_server_blackbox`). A failure
+//! says, besides why, the server's and the store's last log lines and how long the driver's
+//! cgroup, which holds both, waited for memory while the scenario ran (`js_server_blackbox::stall`).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -26,6 +28,7 @@ pub fn main(scenario: &str) -> ExitCode {
         return ExitCode::from(2);
     }
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-server-blackbox");
+    let memory_at_start = crate::host::own_memory();
     let mut rig = Rig::start(Path::new(root), scratch.path());
     let verdict = match scenario {
         "placer" => crate::placer::run(&mut rig),
@@ -37,7 +40,15 @@ pub fn main(scenario: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(why) => {
-            println!("FAIL {scenario}: {why}\n{}", rig.server.log());
+            let memory = match (memory_at_start, crate::host::own_memory()) {
+                (Ok(start), Ok(now)) => now.since(&start),
+                (Err(e), _) | (_, Err(e)) => format!("the driver's cgroup's memory: not read: {e}"),
+            };
+            println!(
+                "FAIL {scenario}: {why}\n{memory}\n{}\n{}",
+                rig.server.log(),
+                rig.postgres.log()
+            );
             ExitCode::FAILURE
         }
     }
