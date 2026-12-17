@@ -187,6 +187,10 @@ pub(super) struct Paths {
     pub(super) hold_check: Option<(usize, Gate)>,
     /// How many checks were made, shared with the test that counts them.
     pub(super) checks: Arc<AtomicUsize>,
+    /// The next checks, as many as the count says (shared with the test, which sets it), each
+    /// say they began, then wait for a word, when set: a request its file system reads and
+    /// never answers, while it answers every request after it.
+    pub(super) hang_next: Option<(Arc<AtomicUsize>, Gate)>,
     /// The check of this number (counted from 0) panics, as a thread lost to a fault does.
     pub(super) panic_check: Option<usize>,
     /// A directory that answers but may not be listed, as the root of tierstore's file system
@@ -245,8 +249,24 @@ impl Paths {
 }
 
 impl Paths {
+    /// Reads where the next checks, as many as the count returned says (none until the test
+    /// sets it), wait for a word on the second channel, having said so on the first.
+    pub(super) fn hanging_next() -> (Self, Arc<AtomicUsize>, Receiver<()>, Sender<()>) {
+        let (began, beginning) = channel();
+        let (go, going) = channel();
+        let count = Arc::new(AtomicUsize::new(0));
+        let paths = Self {
+            hang_next: Some((Arc::clone(&count), (Mutex::new(began), Mutex::new(going)))),
+            ..Self::default()
+        };
+        (paths, count, beginning, go)
+    }
+}
+
+impl Paths {
     /// What every check (a listing or a probe) does first: it is counted, panics when
-    /// `panic_check` names it, waits at its gates, and is answered the error of a file system
+    /// `panic_check` names it, waits at its gates (`hang_next`'s while its count is not 0, which
+    /// it takes one from), and is answered the error of a file system
     /// that has gone while `gone` holds one.
     fn checked(&self) -> io::Result<()> {
         let number = self.checks.fetch_add(1, Ordering::SeqCst);
@@ -255,6 +275,12 @@ impl Paths {
         wait_at(self.check_gate.as_ref());
         let held = self.hold_check.as_ref().filter(|(at, _)| *at == number);
         wait_at(held.map(|(_, gate)| gate));
+        let hangs = self.hang_next.as_ref().filter(|(count, _)| {
+            let taken =
+                count.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            taken.is_ok()
+        });
+        wait_at(hangs.map(|(_, gate)| gate));
         match *self.gone.lock().expect("gone") {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Ok(()),
