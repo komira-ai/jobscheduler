@@ -407,10 +407,10 @@ guest agent is the first process of the guest, from the packaged initrd, and nee
    mounts the inputs disk at `/inputs` read-only and the outputs disk at `/outputs` read-write.
 
    A drive added out of this order moves every drive after it one place on, and the guest then reads the wrong disk:
-   a seed that is not 64 hex characters fails the run `vm-guest-protocol` or at the ready timeout, and a read-only
-   mount's disk is mounted at another mount's target. A sixth entry in `DRIVES` does not compile until `vm_config`
-   lists it (it takes the five by destructuring the list), and the read-only mounts' places follow it, since
-   `position` counts from `DRIVES.len()`. A new entry anywhere but at the end also moves the places that are written
+   a seed disk that does not hold the 64 hex characters of the token leaves the guest no token, so it never dials
+   and the run fails at the ready timeout, and a read-only mount's disk is mounted at another mount's target. A
+   sixth entry in `DRIVES` does not compile until `vm_config` lists it (it takes the five by destructuring the
+   list), and the read-only mounts' places follow it, since `position` counts from `DRIVES.len()`. A new entry anywhere but at the end also moves the places that are written
    out as literals: `root=/dev/vda` and `--overlay /dev/vdb` on the kernel command line (`BOOT_ARGS`), and
    `/dev/vdc`, `/dev/vdd` and `/dev/vde` in `images/vm-guest/files/kbf-guest.service`. Tests tie these together:
    `js-guest` `mounts_tests::the_fixed_drives_are_the_first_five_devices` holds the list's order,
@@ -1134,7 +1134,8 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   image has a fixed size of 256 MiB (`INPUTS_BYTES`). The existing inputs disk stays, and holds `mounts.json`: the
   mount table (index, target, mode, `no_exec`). Each image is attached read-only, with the drive id
   `inputs-<index>`, after the five fixed drives and in the order the mount table lists the `READ_ONLY` mounts, so
-  that the guest finds it by its place (2.4, step 3). An image that cannot be made fails the start as `vm-clone-failed`, naming the mount.
+  that the guest finds it by its place (2.4, step 3). An image that cannot be made fails the start as
+  `vm-clone-failed`, naming the mount.
 - **The outputs.** On `Collect`, after Firecracker has exited (2.5), the helper reads each output from the outputs
   disk with the userspace ext4 reader, as the `jsvm` user. Today `ext4::tail_of` reads only the tail of a file in the
   disk's root directory. Step 3b extends it to read a whole regular file at a path, with the same bounds on every
@@ -1153,8 +1154,8 @@ beneath the run's root, section 2.4):
 - At start it mounts the inputs disk at `/inputs`, as today, and reads `/inputs/mounts.json`.
 - When it gets `Run`, before it starts the command, it makes the binds in order of target, parents first
   ([job-rootfs.md](job-rootfs.md) section 2.3). For a `READ_ONLY` mount it mounts the device at the mount's
-  place among the drives, `device(table.position(index))` (2.4, step 3), read-only at the target. For the `READ_WRITE` mount it binds a new directory `/outputs/m/<index>` at the target. It
-  makes each target's parent directories on its writable root. A mount that fails refuses the run (`BadRequest`),
+  place among the drives, `device(table.position(index))` (2.4, step 3), read-only at the target. For the
+  `READ_WRITE` mount it binds a new directory `/outputs/m/<index>` at the target. It makes each target's parent directories on its writable root. A mount that fails refuses the run (`BadRequest`),
   which the runtime reports as `vm-guest-protocol`.
 - The command runs in `/work`. Today `run::check` resolves `cwd` against the inputs share, so an empty `cwd` is
   `/inputs`. Step 3b gives `ServerConfig` a working directory apart from the inputs share, set by a flag that the
