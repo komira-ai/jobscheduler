@@ -10,6 +10,7 @@
 --backfill-bounds-enforced default=none required=false values=true|false
 --backfill-margin default=none required=false
 --boot default=none required=false values=initialise|resume
+--client-class default=none required=false
 --client-token default=none required=false
 --cold-cpu-millis default=22000 required=false
 --cold-cpu-millis-on default=none required=false
