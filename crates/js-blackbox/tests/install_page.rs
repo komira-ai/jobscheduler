@@ -39,6 +39,8 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use js_blackbox::{
     INSTALL_AGENT, INSTALL_CERTIFICATES, INSTALL_CLIENT, INSTALL_POOL_BLOCK, INSTALL_PULL,
@@ -66,6 +68,22 @@ const PAGE_SUBUID_USER: &str = "jsjob";
 
 /// The program of the job the page submits, which the image must hold beside its busybox.
 const JOB_PROGRAM: &str = "echo";
+
+/// How long the page's pull may run before the test gives up on it. The registry is in this
+/// process and the image one small layer: a pull still running then has hung, and the test
+/// fails naming what the registry was asked, rather than running until the job's own limit.
+const PULL_WITHIN: Duration = Duration::from_secs(300);
+
+/// How long the page's `job wait` may run before the test gives up on it: past the page's
+/// wall limit of the job (five minutes), so a job still not ended then has hung, and the test
+/// fails with the job's state and the agent's log.
+const JOB_WITHIN: Duration = Duration::from_secs(600);
+
+/// Says which step of the page the test is at, on standard error (the job runs the test with
+/// `--nocapture`), so a run cut short shows the step it was cut in.
+fn at_step(step: &str) {
+    eprintln!("install page: {step}");
+}
 
 fn need(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set: see the module docs"))
@@ -216,6 +234,52 @@ fn image_of(layer: Vec<u8>) -> Artifact {
     )
 }
 
+/// The page's `job wait`, given up on at [`JOB_WITHIN`] with what `job get` says of the job and
+/// the agent's log.
+fn wait_bounded(wait: &[String], agent: &mut Agent) -> Said {
+    let (sent, said) = mpsc::channel();
+    let words = wait.to_vec();
+    std::thread::spawn(move || {
+        let _ = sent.send(js(&words));
+    });
+    let mut answer = None;
+    let ended = host::watch(|w| {
+        w.until(JOB_WITHIN, &mut || match said.try_recv() {
+            Ok(given) => {
+                answer = Some(given);
+                Seen::Yes
+            }
+            // The wait's thread ended without an answer (it panicked): nothing more will come.
+            Err(mpsc::TryRecvError::Disconnected) => Seen::Yes,
+            Err(mpsc::TryRecvError::Empty) => Seen::No("the job has not ended".to_owned()),
+        })
+    })
+    .within("the page's job wait", JOB_WITHIN);
+    match (ended, answer) {
+        (Ok(_), Some(given)) => given,
+        (outcome, _) => {
+            let get: Vec<String> = wait
+                .iter()
+                .map(|w| {
+                    if w == "wait" {
+                        "get".to_owned()
+                    } else {
+                        w.clone()
+                    }
+                })
+                .collect();
+            let job = js(&get);
+            panic!(
+                "{outcome:?}: {wait:?}\nthe job: exit {}\n{}{}\n{}",
+                job.status,
+                job.stdout,
+                job.stderr,
+                agent.log()
+            );
+        }
+    }
+}
+
 /// The agent this checkout built: `js-agent` in the directory above this test's binary's.
 fn built_agent() -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
@@ -283,6 +347,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     ];
 
     // 1. The certificates, and the client token.
+    at_step("1. the certificates' recipe");
     let recipe = page_block(&page, INSTALL_CERTIFICATES).join("\n") + "\n";
     let mut sh = Command::new("sh")
         .arg("-eu")
@@ -307,6 +372,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     );
 
     // 2. The server, with the page's pool file where its command line names it.
+    at_step("2. the server");
     let pool = page_block(&page, INSTALL_POOL_BLOCK).join("\n") + "\n";
     host::put(&etc.join("agent-pool.toml"), pool, 0o600);
     host::directory(&scratch.join("server"), 0o700);
@@ -317,6 +383,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let _server = server::Server::start(&files);
 
     // 3. The agent, on a scratch root of its own file system.
+    at_step("3. the agent");
     let [mut agent]: [Vec<String>; 1] = page_commands(&page, INSTALL_AGENT, &moves)
         .try_into()
         .expect("one agent command line");
@@ -347,19 +414,45 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
         format!("[[registry]]\nlocation = \"{registry_at}\"\ninsecure = true\n"),
         0o600,
     );
-    let pulled = Command::new(&pull[0])
+    at_step("4. the page's pull");
+    let pull_log = scratch.join("pull.log");
+    let mut pulling = Command::new(&pull[0])
         .args(&pull[1..])
         .env("CONTAINERS_REGISTRIES_CONF", &registries)
         .stdin(Stdio::null())
-        .output()
+        .stdout(std::fs::File::create(&pull_log).expect("the pull's log"))
+        .stderr(std::fs::File::create(scratch.join("pull.err")).expect("the pull's errors"))
+        .spawn()
         .expect("start the page's pull");
+    let said_pull = || {
+        format!(
+            "{}{}\nthe registry was asked: {:?}",
+            std::fs::read_to_string(&pull_log).unwrap_or_default(),
+            std::fs::read_to_string(scratch.join("pull.err")).unwrap_or_default(),
+            registry.requests()
+        )
+    };
+    let mut status = None;
+    let pulled = host::watch(|w| {
+        w.until(PULL_WITHIN, &mut || match pulling.try_wait() {
+            Ok(Some(ended)) => {
+                status = Some(ended);
+                Seen::Yes
+            }
+            Ok(None) => Seen::No("still pulling".to_owned()),
+            Err(e) => Seen::No(format!("the pull's state: {e}")),
+        })
+    })
+    .within("the page's pull", PULL_WITHIN);
+    if let Err(why) = pulled {
+        let _ = pulling.kill();
+        let _ = pulling.wait();
+        panic!("{why}: {pull:?}\n{}", said_pull());
+    }
     assert!(
-        pulled.status.success(),
-        "the page's pull {pull:?}: {}\n{}{}\nthe registry saw: {:?}",
-        pulled.status,
-        String::from_utf8_lossy(&pulled.stdout),
-        String::from_utf8_lossy(&pulled.stderr),
-        registry.requests()
+        status.is_some_and(|s| s.success()),
+        "the page's pull {pull:?}: {status:?}\n{}",
+        said_pull()
     );
 
     let client = page_commands(&page, INSTALL_CLIENT, &moves);
@@ -399,9 +492,15 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     .within(&format!("{host_id} listed live"), SESSION_WITHIN)
     .unwrap_or_else(|why| panic!("{why}\n{}", agent.log()));
 
-    // 5. The job.
+    // 5. The job. The wait runs on a thread of its own, so a job that never ends fails the test
+    // at JOB_WITHIN with the job's state, rather than holding it until the workflow's limit.
     for (step, command) in [("submit", submit), ("wait", wait), ("result", result)] {
-        let said = js(command);
+        at_step(&format!("5. the job's {step}"));
+        let said = if step == "wait" {
+            wait_bounded(command, &mut agent)
+        } else {
+            js(command)
+        };
         assert_eq!(
             said.status,
             0,
