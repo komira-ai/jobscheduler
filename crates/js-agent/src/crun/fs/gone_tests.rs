@@ -204,15 +204,17 @@ fn only_a_file_system_that_has_gone_makes_its_root_not_ready() {
 }
 
 /// Catches a probe that blocks the step, a hung file system that takes a thread at every
-/// [`PROBE_MS`] (a thread for each probe, in time), a root whose probes' answers are lost, and
-/// a lost probe kept counted: with every check held, each until the test lets it go by its
-/// number, the first probe held past [`CHECK_MS`] keeps the root not ready, named so; a probe
-/// is asked [`PROBE_MS`] after the last while fewer than [`PROBES_HELD`] are held, and none
-/// more however long they are held; once the oldest answers, its answer (here the root's path
-/// and `EIO`) is the root's, the others still count, and the next is asked at once, the last
-/// having been asked long before; once the newest finds the root answering it makes it ready,
-/// and the probes asked before it, still held, are followed no more (their file system answered
-/// a later request); when they answer `EIO` after that, the root stays ready.
+/// [`PROBE_MS`] (a thread for each probe, in time), a root whose probes' answers are lost, a
+/// lost probe kept counted, and a later probe's answer taken for the root's once it is ready:
+/// with every check held, each until the test lets it go by its number, the first probe held
+/// past [`CHECK_MS`] keeps the root not ready, named so; a probe is asked [`PROBE_MS`] after
+/// the last while fewer than [`PROBES_HELD`] are held, and none more however long they are
+/// held; once the second answers (here the root's path and `EIO`), its answer is the root's,
+/// the first, asked before it, is followed no more (its file system answered a later request),
+/// and the next is asked at once, the last having been asked long before; once the oldest of
+/// the three then held finds the root answering it makes it ready, and the two asked after it
+/// are still followed; when they answer, one that the root answers and one `EIO`, the root
+/// stays ready and nothing is followed any more.
 #[test]
 fn the_probes_held_of_a_root_are_bounded_and_one_that_answers_drops_those_asked_before_it() {
     let dir = scratch("fs-gone-held");
@@ -242,7 +244,7 @@ fn the_probes_held_of_a_root_are_bounded_and_one_that_answers_drops_those_asked_
         }
     }
     assert_eq!(fs_held(&fs_), PROBES_HELD, "no more are asked");
-    let_go(asked[0]);
+    let_go(asked[1]);
     let root = dir.path().join("ro");
     let eio = format!("{}: Input/output error (os error 5)", root.display());
     let eio = gone(&[("ro", eio)]);
@@ -250,22 +252,29 @@ fn the_probes_held_of_a_root_are_bounded_and_one_that_answers_drops_those_asked_
         until(|| Some(fs_.gone_roots(now)).filter(|said| *said == eio)),
         eio
     );
-    assert_eq!(fs_held(&fs_), PROBES_HELD, "the last was asked long before");
     asked.push(began.recv().expect("the probe asked then began"));
+    assert_eq!(fs_held(&fs_), 2, "the first is dropped, and one more asked");
+    now += PROBE_MS;
+    assert_eq!(fs_.gone_roots(now), gone(&[("ro", late)]));
+    asked.push(began.recv().expect("one more probe began"));
+    assert_eq!(fs_held(&fs_), PROBES_HELD);
     *dead.lock().expect("gone") = None;
-    let_go(asked[PROBES_HELD]);
+    let_go(asked[2]);
     let back = until(|| Some(fs_.gone_roots(now)).filter(BTreeMap::is_empty));
     assert_eq!(back, BTreeMap::new());
-    assert!(
-        fs_.probes.is_empty(),
-        "the probes asked before it are followed no more"
-    );
+    assert_eq!(fs_held(&fs_), 2, "the probes asked after it are followed");
+    let_go(asked[3]);
+    let answered = || Some(fs_.gone_roots(now)).filter(|_| fs_held(&fs_) == 1);
+    assert_eq!(until(answered), BTreeMap::new(), "ready still");
     *dead.lock().expect("gone") = Some(libc::EIO);
-    for number in &asked[1..PROBES_HELD] {
-        let_go(*number);
-    }
-    assert_eq!(fs_.gone_roots(now), BTreeMap::new(), "ready still");
-    assert!(fs_.probes.is_empty(), "nothing followed");
+    let_go(asked[4]);
+    let answered = || Some(fs_.gone_roots(now)).filter(|_| fs_.probes.is_empty());
+    assert_eq!(
+        until(answered),
+        BTreeMap::new(),
+        "ready still, nothing followed"
+    );
+    let_go(asked[0]);
 }
 
 /// The probes of the root `ro` that `fs_` holds.

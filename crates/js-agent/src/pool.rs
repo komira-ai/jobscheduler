@@ -96,7 +96,8 @@ impl Pool {
 /// would ([`Pool::run`]), and rings `wake` once it has answered: for a call that may never
 /// return, so that one that hangs holds its own thread and none that a later call needs. A
 /// thread that cannot be made drops the task, and its answer with it: the caller hears that it
-/// is lost.
+/// is lost. Only the `crun` runtime's probes, on Linux, ask for one.
+#[cfg(target_os = "linux")]
 pub(crate) fn run_alone<T: Send + 'static>(
     name: &str,
     wake: &Wake,
