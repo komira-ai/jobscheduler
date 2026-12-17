@@ -37,6 +37,14 @@
 //! statuses, its report lines, its record and the cordon the server lists; the driver's header
 //! says each.
 //!
+//! # The VM suite
+//!
+//! Another test of the same package, `//crates/js-blackbox:vm_jobs` (driver
+//! tests/bin/vm_jobs.rs), gives it jobs where the farm's containers cannot: in a VM a farm host
+//! boots, as the guest's root user, so the agent runs in jobs mode, with crun, from its packaged
+//! unit, and takes its jobs from this repository's job service. What it
+//! judges by and builds from is the module [`vm`], whose header gives its pass conditions.
+//!
 //! # The install smoke
 //!
 //! A second test of the same package, `//crates/js-blackbox:install_smoke` (driver
@@ -78,6 +86,7 @@ mod page;
 mod read;
 mod render;
 mod slice;
+pub mod vm;
 mod walk;
 mod watch;
 

@@ -21,7 +21,7 @@ use tokio::runtime::Runtime;
 use crate::host::{directory, put};
 
 /// The farm's Linux pool's name.
-const FARM_POOL_NAME: &str = "blackbox";
+pub const FARM_POOL_NAME: &str = "blackbox";
 
 /// The pool the agent joins, which its flags name: the test's own, since an agent that runs no
 /// job (`--no-jobs`) reports no runtime and none of the job capabilities the farm's pools ask for.
@@ -68,7 +68,19 @@ impl Files {
     /// configuration (the pool files and `agent_ca`, the CA the hosts' certificates chain to),
     /// its state directory, and its command line; `pem` and `key_pem` are its own certificate and
     /// key. The ports are picked here and kept across restarts.
-    pub fn write(dir: &Path, agent_ca: &str, (pem, key_pem): (&str, &str)) -> Files {
+    pub fn write(dir: &Path, agent_ca: &str, identity: (&str, &str)) -> Files {
+        Files::write_with_pool(dir, agent_ca, identity, FARM_POOL)
+    }
+
+    /// [`Files::write`], with `linux_pool` (a pool file whose name is the placeholder `{pool}`)
+    /// as the control host's first pool file in place of the farm's Linux pool, under the same
+    /// name, [`FARM_POOL_NAME`].
+    pub fn write_with_pool(
+        dir: &Path,
+        agent_ca: &str,
+        (pem, key_pem): (&str, &str),
+        linux_pool: &str,
+    ) -> Files {
         let (agent_port, job_port, ready_port, metrics_port) = (
             crate::host::free_port(),
             crate::host::free_port(),
@@ -98,7 +110,7 @@ impl Files {
         };
         for (name, contents) in [
             ("tls.pem", pem.to_owned()),
-            ("pool.toml", pool(FARM_POOL, FARM_POOL_NAME)),
+            ("pool.toml", pool(linux_pool, FARM_POOL_NAME)),
             ("pool-no-jobs.toml", NO_JOBS_POOL.to_owned()),
             ("pool-mac-build.toml", pool(MAC_POOL, "blackbox-mac")),
             ("agent-client-ca.pem", agent_ca.to_owned()),

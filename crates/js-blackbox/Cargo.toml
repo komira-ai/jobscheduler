@@ -21,6 +21,10 @@ publish.workspace = true
 # tests/bin/slice_containment.rs, sharing tests/bin/guest/), run in a VM's guest of their own and
 # hold the agent the package installs to the host's contract: the host memory it reports, and the
 # slice its jobs stay inside; their fixtures and judges are src/meminfo.rs and src/slice.rs.
+# Another, `vm_jobs` (driver tests/bin/vm_jobs.rs, sharing tests/bin/guest/system.rs), starts the
+# same package's crun unit in a VM's guest, as a farm host runs it, and gives it jobs through this
+# repository's job service; what it judges by is src/vm.rs, its shapes are in vm/, and its own
+# tests are tests/vm.rs.
 # The install page's last steps, which the farm's job cannot run (a job needs root), are
 # tests/install_page.rs, ignored everywhere but the `agent-privilege` job of ci.yml, which follows
 # the page to a job's result with this checkout's server, agent and client.
@@ -55,10 +59,23 @@ path = "tests/bin/memory_reading.rs"
 name = "js-blackbox-slice-containment"
 path = "tests/bin/slice_containment.rs"
 
+# The driver of the VM suite (tests/bin/vm_jobs.rs), which the blackbox_test `vm_jobs` runs in a
+# VM as the guest's root user. Not shipped.
+[[bin]]
+name = "js-blackbox-vm-jobs"
+path = "tests/bin/vm_jobs.rs"
+
 [dependencies]
+# The VM suite's image layer (src/vm.rs): its tar, its gzip and its diff id; and the base64 of a
+# job's output tails.
+base64.workspace = true
+flate2.workspace = true
+hex.workspace = true
 # The monotonic clock the wait reads.
 js-types = { path = "../js-types" }
 serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
 
 # Everything the driver uses besides the library is for Linux alone; none of it is built for macOS,
 # where the driver does nothing but fail.
@@ -69,12 +86,10 @@ js-system-clock = { path = "../js-system-clock" }
 js-client = { path = "../js-client" }
 # The agent's neighbour: this repository's lease server, run in the driver's process.
 js-lease-server = { path = "../js-lease-server" }
-# The scratch directory, the switch in front of the server that makes it unreachable, and the
-# registry the slice-containment test serves its jobs' image from.
-js-testkit = { path = "../js-testkit", features = ["oci-registry"] }
-# The slice-containment test's image layer: a gzip-compressed tar, and its diff id.
-flate2.workspace = true
-hex.workspace = true
+# The scratch directory, the switch in front of the server that makes it unreachable, the
+# registry the slice-containment test and the VM suite serve their jobs' images from, and the VM
+# suite's stand-in mount provider.
+js-testkit = { path = "../js-testkit", features = ["mount-provider", "oci-registry"] }
 # The driver's own user and mount namespaces (the hosts file it binds, the update hook's root),
 # the SIGTERM of the agent's stop, the host contract drivers' check that they are root, the fixtures bound over /proc/meminfo, and the FIFO that lets
 # the slice test's neighbour go.
@@ -83,8 +98,6 @@ nix = { workspace = true, features = ["fs", "mount", "sched", "signal", "user"] 
 rcgen.workspace = true
 # The stand-in that answers the agent with errors in the server's place, over the server's TLS.
 rustls.workspace = true
-sha2.workspace = true
-tar.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
 # The client `js`, run in the test's process: tests/install_page.rs runs the install page's
@@ -101,8 +114,8 @@ workspace = true
 [package.metadata.buildrules]
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the drivers are run by the blackbox_test targets, and
-# ci.yml runs tests/judge.rs and tests/host_contract.rs with the workspace, its coverage job
-# measuring the library, and tests/install_page.rs in its `agent-privilege` job.
+# ci.yml runs tests/judge.rs, tests/host_contract.rs and tests/vm.rs with the workspace, its
+# coverage job measuring the library, and tests/install_page.rs in its `agent-privilege` job.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]
