@@ -330,9 +330,9 @@ no job is placed, moved, throttled or killed by it, and the start path is unchan
   the shadow's own projection of each host by its jobs' 90th-percentile curves with the flat margin, with its counts
   and log lines. The shadow now computes the mean charge `H(k)` of
   [memory-over-time.md](memory-over-time.md), section 2, on every host the room holds to a memory capacity and whose
-  last reading is at most 15 s old, judged or not, and a queued job fits it when `H(k)` plus its own mean row from age
-  0 is within the host's memory at every slot.
-- **Per decision:** a job placed nowhere while its mean row fitted a host the flat memory booking refused starts a
+  last reading is at most 15 s old, judged or not, and a queued job fits it when `H(k)` plus its own remaining row from
+  age 0 is within the host's memory at every slot.
+- **Per decision:** a job placed nowhere while its row fitted a host the flat memory booking refused starts a
   time; its placement then counts `sooner`, and logs `placement curves: a job's remaining maximum would have placed it
   sooner` with `job`, `class`, `host`, `sooner_ms`. A placement whose row does not fit the chosen host's charge counts
   `later` and logs `... would not have placed it on its host`. Every other placement on a host with a memory capacity

@@ -91,7 +91,8 @@
 //! the runs of the newest freed allocations the start read, and the runs the passes freed since
 //! (the cold size only for a class, a fallback and a client with no run among them), which the
 //! teaching then drops, or keeps as the history when its read did not end. A run is taught to the job's class and, when the job names one, to its fallback class
-//! (once, when the two are one class), and, unless it is a memory kill, to its client's whole
+//! (once, when the two are one class), and to its target class when it has one (the module
+//! `target`), and, unless it is a memory kill, to its client's whole
 //! history on its platform ([`JobSizes::client_key_of`]).
 //!
 //! A run is one sample of [`js_sizing::Run`]:
@@ -103,8 +104,9 @@
 //!   its host's memory a held sample of its peak plus its swap peak (`sizes_kill`, which also
 //!   teaches the attempts the job service retried for it);
 //! - its peak memory is the peak of the non-file memory series its host reported in the job's
-//!   result (`memory_series`: what the job held that the kernel cannot drop, sampled about once
-//!   a second, so no page cache of the files it read), and, for a run with no whole series, the
+//!   result (`memory_series`: what the job held that the kernel cannot drop, with its pages in
+//!   swap when the series counts them, sampled about once a second, so no page cache of the
+//!   files it read), and, for a run with no whole series, the
 //!   group's `memory.peak` of its `usage`; its CPU time is its `usage`'s; a job with neither has
 //!   no peak, and a success with no peak teaches the memory nothing; its wall time is from its
 //!   start to its end;
@@ -124,7 +126,8 @@
 //!   so the most it can have held at once), and its class books that sum with the margin next ([`js_sizing::Run::swap_peak_bytes`]). A run whose host
 //!   reported no swap peak (an agent from before it, a kernel that does not count a group's
 //!   swap, and every run recorded before it) counts as having swapped nothing, as every run did
-//!   before;
+//!   before. A peak from a series that counts the job's pages in swap holds them already, and
+//!   no swap peak is added to it;
 //! - a run under a second gives its peak (its series' when a poll sampled it, else the group's
 //!   `memory.peak`, which is exact) and no CPU sample;
 //! - its CPU contention is its own: how long some task of its group waited for a CPU per unit
@@ -184,7 +187,8 @@ use tracing::{info, warn};
 
 use crate::place::SchedPlacer;
 use crate::telemetry::{CurveChecks, RunFit};
-use kill::Kills;
+use kill::{Kills, peak_of};
+use target::keys_of_run;
 use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
@@ -210,6 +214,8 @@ mod profile;
 mod retried;
 #[path = "sizes_stored.rs"]
 mod stored;
+#[path = "sizes_target.rs"]
+mod target;
 #[path = "sizes_teach.rs"]
 mod teach;
 
@@ -687,38 +693,6 @@ impl JobSizes {
     }
 }
 
-/// The keys a run of `job` is taught to, in order: its client's whole history on its platform
-/// unless the run is a memory kill (a kill raises the floor of its class and of its fallback,
-/// never of every class of the client), its fallback class when it names one, and its class.
-fn keys_of_run(job: &JobRecord, run: &Run) -> Vec<Key> {
-    let killed = run.outcome == Outcome::OwnLimitKill;
-    let client = (!killed).then(|| JobSizes::client_key_of(job));
-    [
-        client,
-        JobSizes::fallback_key_of(job),
-        Some(JobSizes::key_of(job)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-}
-
-/// The memory a run of `result` teaches its class: the peak of its non-file memory series (the
-/// most the job held that the kernel cannot drop, sampled about once a second) when its host
-/// reported a whole one with a point; else the group's `memory.peak`, which counts the page
-/// cache of the files the job read too (an agent without `--memory-series`, a runtime that
-/// records no series, a run adopted after a restart of its agent, whose series misses its
-/// start, and a run so short no poll sampled it).
-fn peak_of(result: &js_jobs::JobResult) -> Option<u64> {
-    let whole = result
-        .memory_series
-        .as_ref()
-        .filter(|series| !series.partial);
-    whole
-        .and_then(js_types::MemorySeries::peak_bytes)
-        .or_else(|| result.usage.map(|usage| usage.peak_memory_bytes))
-}
-
 /// The run of `job`, booked as `booked`, as the estimator takes it (the module docs), with the
 /// day it ended and the CPU it booked, in millicores; `None` for a job that teaches nothing.
 fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
@@ -740,7 +714,12 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
         ResultReason::Cancelled => Outcome::Cancelled,
     };
     let killed = outcome == Outcome::OwnLimitKill;
-    let peak = peak_of(result);
+    let usage = result.usage;
+    let (peak, swap_peak_bytes) = peak_of(
+        result.memory_series.as_ref(),
+        usage.map(|usage| usage.peak_memory_bytes),
+        usage.and_then(|usage| usage.peak_swap_bytes),
+    );
     let cpu = result.usage.map_or(0, |usage| micros(usage.cpu_time));
     let wall = micros(ended.since(started));
     // A successful run under a second gives its peak (its series' if a poll sampled it, else
@@ -766,10 +745,7 @@ fn run_of(job: &JobRecord, booked: Booked) -> Option<(Run, Day, u64)> {
                 .usage
                 .is_some_and(|usage| reached(usage, memory_bytes)),
         ),
-        swap_peak_bytes: result
-            .usage
-            .and_then(|usage| usage.peak_swap_bytes)
-            .unwrap_or(0),
+        swap_peak_bytes,
         cpu_usage_us: cpu_us,
         node_cpu_pressure_permille: result.usage.map(|usage| contention(usage, wall)),
         cpu_held: result

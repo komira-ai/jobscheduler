@@ -148,8 +148,8 @@ pub struct ClassChecks {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryShadowView {
     /// Placements the mean charge (`docs/design/memory-host-charge.md`, section 1) would have
-    /// made at the same walk: the job's mean row from age 0 fitted the charge of the host it was
-    /// placed on, and fitted no host the flat memory booking refused at an earlier walk.
+    /// made at the same walk: the job's remaining row from age 0 fitted the charge of the host it
+    /// was placed on, and fitted no host the flat memory booking refused at an earlier walk.
     pub remaining_same: u64,
     /// Placements the mean charge would have made sooner: at an earlier walk the job's row fitted
     /// a host the flat memory booking refused, while the job was placed nowhere.

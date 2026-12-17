@@ -193,6 +193,29 @@ fn a_freed_attempt_its_hosts_memory_ended_books_its_class_at_least_its_peak() {
     assert_eq!(samples(&sizes), 6, "taught once");
 }
 
+/// Asserts that a pass that frees an attempt its host's memory ended, whose whole memory series
+/// counts its pages in swap (6 GiB at most in memory and in swap together) beside a swap peak
+/// of 1 GiB, teaches its class a held sample of 6 GiB, its series' peak, so the next job books
+/// 7680 MiB (`1.2 x 6 GiB + 128 MiB`, rounded up to 256 MiB), not the 8960 MiB of the 7 GiB that
+/// adding its swap peak to it gives. The attempt is read back from the stored row, so the flag
+/// goes through the job store. Catches a kill's swap counted twice, in its series and as its
+/// swap peak.
+#[test]
+fn a_kill_whose_series_counts_swap_teaches_its_series_peak_alone() {
+    let tables = Tables::new();
+    let mut sizes = light(Curves::Off);
+    let mut usage = used(6 * GIB, Some(GIB));
+    usage.memory_series = usage.memory_series.map(|series| MemorySeries {
+        counts_swap: true,
+        ..series
+    });
+    let job = retried(&tables, "big", killed(usage.clone()), true);
+    let kept = job.attempt.history()[0].end.usage.clone();
+    assert_eq!(kept, Some(usage), "the stored attempt");
+    sizes.freed_run(job, four());
+    assert_eq!((next(&sizes), samples(&sizes)), (7680 * MIB, 6), "after");
+}
+
 /// Asserts that while a start's teaching is begun and not taught, a pass that frees the attempt
 /// a host's memory ended (6 GiB, 1 GiB of swap) teaches the interim history the passes size from,
 /// so the next job books 8960 MiB at once, and holds the run for the teaching; the history that

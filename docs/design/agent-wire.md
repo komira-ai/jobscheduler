@@ -83,11 +83,22 @@ server's TLS offers only `http/1.1` in ALPN (`crates/js-lease-server/src/tls.rs`
   [memory-over-time.md](memory-over-time.md), build step 1a). The flag beside any other outcome is not read. A value that is not a
   boolean reads as false and is never part of a result's acceptance. A server from before the field ignores it, and an agent from
   before it sends none, so its kill stays a plain failure. The agent keeps it with a held result across its restart.
-- `JobResult.memory_series` (`MemorySeries`: `granularity_secs`, `points`, `run_usec` and `partial`), the job's non-file memory over
+- `JobResult.memory_series` (`MemorySeries`: `granularity_secs`, `points`, `run_usec`, `partial` and `counts_swap`), the job's non-file memory over
   its run, sent by an agent started with `--memory-series`: at most 128 points (`MEMORY_SERIES_MAX_POINTS`), each the most of
   `memory.current - (file - shmem) - slab_reclaimable` of the job's group the agent's about-once-a-second polls saw in `granularity_secs` seconds of
   the run, in MiB rounded up (`MEMORY_SERIES_BYTES_PER_POINT`), in order from its start; on a Mac, whose native runtime sends it too,
-  the physical footprint of the run's processes together, which counts no file page either. Pairs are combined by their maximum when a
+  the physical footprint of the run's processes together, which counts no file page either. The crun runtime adds the group's pages
+  in swap to each sample and sends `"counts_swap":true` (left out when false): `memory.current` does not count a page in swap, which
+  the job still holds. A page in zswap holds a swap slot, so `memory.swap.current` counts it at its whole size, and its compressed
+  copy is charged to `memory.current` (`zswap` of `memory.stat`). A page in the swap cache is in memory and keeps its slot, so both
+  count it, and the kernel counts the swap cache among the group's file pages (`file` holds `swapcached`), so `file - shmem` takes it
+  off the memory side already. A sample is `memory.current - (file - shmem) - slab_reclaimable - zswap + memory.swap.current`,
+  each subtraction stopping at 0, so each page counts once at its whole size; a group without `memory.swap.current` (a kernel that
+  does not account a group's swap) samples as before, its compressed copies kept. A server takes the largest point of a whole series
+  that counts swap as what the run held, and adds no swap peak to it. A series without the key (an agent from before it, a Mac's)
+  counts no swap, and the server adds the run's swap peak to its largest point as before. A server from before the key ignores it
+  and adds the swap peak to a series that counts swap already, so a run that swapped is taken as holding more than it did, by at
+  most its swap peak; a series that did not swap is read the same by both. Pairs are combined by their maximum when a
   run outlasts its points, and a span with no sample holds the last sample before it. It is decoded as `cpu_series` is: only a
   power-of-two granularity and at most 128 points decode, anything else reads as absent, and a server from before it ignores it.
   The job service books a class's memory from its peak (`docs/design/sizing.md`, section 7.7).
@@ -406,8 +417,8 @@ digits), with the comma that joins it to the message. Derived, and measured by t
 - `cpu_series` in a job's result, `,"cpu_series":{"granularity_secs":N,"points":[...],"run_usec":N,"partial":true}` with 128 points
   of 5 digits: 14 + (1 + 19 + 10) + 11 + (128 × 5 + 127) + 1 + (1 + 11 + 20) + 15 + 1 = **871** bytes per result (measured by
   `a_series_at_its_widest_adds_its_documented_bytes_to_a_result`). The agent's `results_room` counts it with the rest of the result.
-- `memory_series` in a job's result, `,"memory_series":{"granularity_secs":N,"points":[...],"run_usec":N,"partial":true}` with 128
-  points of 10 digits: 17 + (1 + 19 + 10) + 11 + (128 × 10 + 127) + 1 + (1 + 11 + 20) + 15 + 1 = **1,514** bytes per result
+- `memory_series` in a job's result, `,"memory_series":{"granularity_secs":N,"points":[...],"run_usec":N,"partial":true,"counts_swap":true}` with 128
+  points of 10 digits: 17 + (1 + 19 + 10) + 11 + (128 × 10 + 127) + 1 + (1 + 11 + 20) + 15 + 19 + 1 = **1,533** bytes per result
   (measured by `a_series_at_its_widest_adds_its_bytes_to_a_result` in `tests/memory_series.rs`). The agent's
   `results_room` counts it with the rest of the result.
 - `second_cpu_millis` and `second_cpu_pressure_some_permille` in a heartbeat's load (the per-second busy CPU and CPU pressure of the whole

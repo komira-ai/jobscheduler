@@ -171,7 +171,8 @@ pub struct JobResult {
     /// Its CPU second by second over its run, when the agent reported it; kept as reported
     /// beside `usage` and never part of it.
     pub cpu_series: Option<CpuSeries>,
-    /// Its non-file memory second by second over its run, when the agent reported it; kept as
+    /// Its non-file memory second by second over its run, with its pages in swap when the
+    /// series [counts them](MemorySeries::counts_swap), when the agent reported it; kept as
     /// reported beside `usage` and never part of it. Job sizing books a class from its peak.
     pub memory_series: Option<MemorySeries>,
     /// With [`ResultReason::InputFailed`], the agent's code of the input that failed
@@ -219,7 +220,8 @@ impl JobResult {
 }
 
 /// The larger of the group's `memory.peak` in `usage` (page cache included, as a memory limit
-/// counts it) and the peak of the non-file memory `series`, each when reported.
+/// counts it) and the peak of the non-file memory `series` (with its pages in swap when it
+/// counts them), each when reported.
 fn most_memory(usage: Option<ResourceUsage>, series: Option<&MemorySeries>) -> Option<u64> {
     let group = usage.map(|usage| usage.peak_memory_bytes);
     group.max(series.and_then(MemorySeries::peak_bytes))

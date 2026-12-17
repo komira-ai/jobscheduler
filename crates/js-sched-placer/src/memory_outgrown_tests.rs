@@ -270,10 +270,10 @@ fn burst(reported: bool) -> Burst {
     (first, second)
 }
 
-/// Asserts the burst is tested by its class's mean row against jobs charged their remaining rows:
-/// the first walk places seven jobs and refuses the eighth, `new-7`, at slot 64 (its 128th second:
-/// counted 212,925 MiB, which is 145,781 MiB and seven times 9,592 MiB, and new 7,194 MiB, so
-/// 220,119 MiB is above the 219,119 MiB `a` books; it then holds `a`, so the jobs behind it are not
+/// Asserts the burst is tested by its class's remaining row, the row it is charged once placed,
+/// against jobs charged their remaining rows: the first walk places seven jobs and refuses the
+/// eighth, `new-7`, at slot 64 (its 128th second: counted 212,925 MiB, which is 145,781 MiB and
+/// seven times 9,592 MiB, and new 9,592 MiB, so 222,517 MiB is above the 219,119 MiB `a` books; it then holds `a`, so the jobs behind it are not
 /// tried there); the second walk, with the seven started 9 s before and reporting 512 MiB each,
 /// places none: the reading is netted of the 512 MiB each holds and the seven are charged their
 /// remaining rows from their age, 9,592 MiB from the slot their 128th second falls in, so the job
@@ -289,10 +289,10 @@ fn a_burst_beside_jobs_that_outgrew_their_class_is_charged_the_class_s_remaining
     let ((first, first_refused), (second, second_refused)) = burst(true);
     let placed: Vec<String> = (0..7).map(|n| format!("{}@a", job_id("new", n))).collect();
     let counted = USED + 7 * PEAK_MIB * MIB;
-    let figures = (job_id("new", 7), counted, TAIL_MIB * MIB, ROOM);
+    let figures = (job_id("new", 7), counted, PEAK_MIB * MIB, ROOM);
     assert_eq!((first, first_refused), (placed, Some(figures.clone())));
     assert_eq!(counted, 212_925 * MIB);
-    assert!(counted + TAIL_MIB * MIB > ROOM);
+    assert!(counted + PEAK_MIB * MIB > ROOM);
     assert_eq!((second, second_refused), (Vec::new(), Some(figures)));
 }
 
@@ -308,8 +308,8 @@ fn a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report() {
 /// remaining row seven times beside the reading: what every run held over slots 0 to 24 (512 MiB
 /// at slot 0, 3,776 MiB at slot 4, 4,160 MiB from slot 5), what the 48 long runs held after the
 /// short ones ended (4,864 MiB from slot 25 to 63), and their 9,592 MiB from the tail slot through
-/// the span of the 704th second, and nothing after; the eighth, tested by its mean row (7,194 MiB
-/// at the tail slot), is refused there with 212,925 MiB counted. The charge keeps no class floor:
+/// the span of the 704th second, and nothing after; the eighth, tested by the same remaining row
+/// (9,592 MiB at the tail slot), is refused there with 212,925 MiB counted. The charge keeps no class floor:
 /// the 16 GiB the large jobs hold does not raise it. Catches a placement counted by any row but
 /// the class's remaining row, the runs' later peak charged from slot 0 (7,706 MiB there, which
 /// placed nine), a long run's growth averaged with the short runs that had ended, and a host
@@ -321,7 +321,7 @@ fn seven_of_ten_jobs_of_the_class_are_placed_each_charged_its_remaining_row() {
     let (placed, refused) = farm.walk(&farm.queue(0, BURST - 1), &[]);
     let all: Vec<String> = (0..7).map(|n| format!("{}@a", job_id("new", n))).collect();
     let seven = |mib: u64| USED + 7 * mib * MIB;
-    let figures = (job_id("new", 7), seven(PEAK_MIB), TAIL_MIB * MIB, ROOM);
+    let figures = (job_id("new", 7), seven(PEAK_MIB), PEAK_MIB * MIB, ROOM);
     assert_eq!((placed, refused), (all, Some(figures)));
     let held = charge(&farm.engine, "a").unwrap();
     let slots = [

@@ -1,6 +1,7 @@
 //! A run's non-file memory second by second (`--memory-series`) over the stand-in `crun`: the
-//! runtime reads `memory.current` and `memory.stat` of the lease's group at each poll of the
-//! running job, on the agent's monotonic clock, and gives the series once the job has ended.
+//! runtime reads `memory.current`, `memory.stat` and `memory.swap.current` of the lease's group
+//! at each poll of the running job, on the agent's monotonic clock, and gives the series once
+//! the job has ended.
 //! Each test moves its own monotonic clock by hand and writes the memory files itself; nothing
 //! waits for time. A job that is stopped is started with [`crate::adopt::started`].
 
@@ -113,7 +114,46 @@ fn a_polled_job_gives_its_largest_non_file_memory_by_the_second() {
             points: vec![420, 201, 201, 600],
             run_usec: 10 * SECOND,
             partial: false,
+            counts_swap: true,
         })
+    );
+    runtime.remove(&id).expect("removed");
+}
+
+/// Proves a job polled while its host moves its pages to swap gives, per second, what it held in
+/// memory and in swap together, and that its series says it counts swap. Started at 10 s: 10 s
+/// reads 600 MiB in memory and none in swap (600); 11 s reads 200 MiB in memory and 400 MiB in
+/// swap (600, not the 200 `memory.current` shows); 12 s reads 228 MiB in memory, 128 MiB of it
+/// zswap's compressed copies of pages that swap counts at their whole size, and 700 MiB in swap
+/// (800: the compressed copies counted once, through swap). Catches a series that loses what
+/// the host pushed to swap, counts zswap's pages twice, or does not say it counts swap.
+#[test]
+fn a_polled_job_gives_what_it_held_in_memory_and_in_swap() {
+    static MONO: AtomicU64 = AtomicU64::new(0);
+    fn mono() -> u64 {
+        MONO.load(Ordering::SeqCst)
+    }
+    let node = Node::new("memseries-swap");
+    let mut runtime = open(&node, true, mono);
+    at(&MONO, 10);
+    let id = crate::adopt::started(&node, &mut runtime, &node.spec("r9-hold"));
+    let group = node.cgroup_of(&id.0);
+    let polls = [(10, 600, 0, 0), (11, 200, 0, 400), (12, 228, 128, 700)];
+    for (seconds, used, zswap, swap) in polls {
+        at(&MONO, seconds);
+        current(&node, &id.0, used * MIB);
+        let stat = format!("anon 1\nfile 0\nshmem 0\nzswap {}\n", zswap * MIB);
+        std::fs::write(group.join("memory.stat"), stat).expect("memory.stat");
+        let swapped = format!("{}\n", swap * MIB);
+        std::fs::write(group.join("memory.swap.current"), swapped).expect("swap");
+        assert_eq!(runtime.poll(&id), Ok(Status::Running));
+    }
+    ended_at_twenty(&mut runtime, &MONO, &id);
+    at(&MONO, 50);
+    let series = runtime.memory_series(&id).expect("a series");
+    assert_eq!(
+        (series.points, series.counts_swap),
+        (vec![600, 600, 800], true)
     );
     runtime.remove(&id).expect("removed");
 }
@@ -182,6 +222,7 @@ fn a_poll_whose_memory_files_cannot_be_read_adds_nothing() {
             points: vec![100, 100, 400, 400, 200],
             run_usec: 10 * SECOND,
             partial: false,
+            counts_swap: true,
         })
     );
     runtime.remove(&id).expect("removed");
@@ -240,6 +281,7 @@ fn an_adopted_job_gives_a_partial_memory_series_from_its_first_poll() {
             points: vec![300, 300, 500],
             run_usec: 3 * SECOND,
             partial: true,
+            counts_swap: true,
         })
     );
     second.remove(&id).expect("removed");

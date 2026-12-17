@@ -16,11 +16,15 @@
 //!   over the ages of the job that slot `k` covers, of the mean by run of what the kept runs that
 //!   reached its age and were still running at that age held there, `h_j` what it reports holding
 //!   by a fresh report from the host (0 without one), `s_j` the share by weight of those runs still
-//!   running; what it reports
-//!   at every slot when no kept run reached its age, its flat figure when it has no fresh report;
-//!   its flat figure at every slot when its class has kept no memory run; what it named at every
-//!   slot when it named its memory. No class floor raises it. The flat figure is the mean of its
-//!   class's last 32 peaks, else of its fallback class's, else of its client's, else the server's
+//!   running; what it reports at every slot when no kept run reached its age, its flat figure when
+//!   it has no fresh report; the larger of its flat figure and its report at every slot when its
+//!   class has kept no memory run (its flat figure when it has no fresh report), so no job charged
+//!   by its class is charged below what it reports holding; what it named at every slot when it
+//!   named its memory. No class floor raises it. A job whose class has kept no memory
+//!   run is charged its target class's runs in their place, when that class has kept one (the
+//!   class its `size-class` label names beside its history key: its target and kind, whose runs
+//!   are its sibling actions'). The flat figure is the mean of its class's last 32 peaks, else of
+//!   its target class's, else of its fallback class's, else of its client's, else the server's
 //!   cold memory ([`crate::sizes::JobSizes::mean_memory_of`]); its flat booking while no host's
 //!   bounds are known.
 //! - `L`, the host's leases that are not jobs, at the flat memory the scheduler charges them, as
@@ -30,20 +34,21 @@
 //!   ([`Read::Instant`]: what its class's runs held at its age), else its mean row now. So `H(0)`
 //!   is never below the reading.
 //!
-//! A queued job is tested by its own mean row from age 0 ([`Engine::mean_age0`]): `m(k)`, the mean
-//! by run of what its class's kept runs held at age `k`, a run that had ended counting 0
-//! ([`js_sizing::MemoryCurve::mean_charge`]). A host fits it when `H(k) + m(k)` is within the
-//! host's schedulable memory at every slot. A placement then adds the job's remaining row from
-//! age 0 to its host's `H`, at once, as the walks after charge it there.
+//! A queued job is tested by its own remaining row from age 0 ([`Engine::remaining_age0`]):
+//! `r(k)`, at each age `k` the mean by run of what its class's kept runs still running there held
+//! ([`js_sizing::MemoryCurve::remaining_charge`]), the row it is charged by once placed. A host
+//! fits it when `H(k) + r(k)` is within the host's schedulable memory at every slot. A placement
+//! then adds the same row to its host's `H`, at once, as the walks after charge it there.
 //!
 //! So a job is admitted only when the jobs already on the host, each second by second over the rest
-//! of its life, and the new job's own mean row fit the limit together at every slot. A slot
+//! of its life, and the new job's own row fit the limit together at every slot, and no placement
+//! puts `H` over the limit at a slot by the row it is then charged. A slot
 //! charges each running job what the runs of its class that lived to the age it will be there held
 //! at that age, so the growth a job makes later is charged at the slots it is made in, a run that
 //! ended does not lower what the runs still running hold, and the late peaks of jobs that reach
-//! them at different times are not summed at one slot. A job placed joins `H` by its remaining
-//! row, which is never below its mean row and can put `H` above the limit at some slots; no job is
-//! placed where it is over until those slots have passed.
+//! them at different times are not summed at one slot. The mean row, below the remaining row
+//! where some runs had ended, nets the reading alone: it is what a job holds now, not what it is
+//! charged ahead.
 
 use js_jobs::JobId;
 use js_sizing::MEMORY_SLOTS;
@@ -61,12 +66,11 @@ use crate::sizes::{MeanKeys, day_of};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Read {
     /// Its mean row: what the runs held at each age ahead
-    /// ([`js_sizing::MemoryCurve::mean_charge`]). A queued job is tested by it, and the reading
-    /// is netted by it.
+    /// ([`js_sizing::MemoryCurve::mean_charge`]). The reading is netted by it.
     Instant,
     /// Its remaining row: what the runs still running at each age ahead held there
     /// ([`js_sizing::MemoryCurve::remaining_charge`]). A job on a host, the walk's placements
-    /// included, is charged by it.
+    /// included, is charged by it, and a queued job is tested by it.
     Remaining,
 }
 
@@ -108,7 +112,7 @@ impl Engine {
                     let by = |read| (keys, read, booked);
                     let row = self.row_of(by(Read::Remaining), (age, now_held), now);
                     let (base, _) = self.row_of(by(Read::Remaining), (age, None), now);
-                    let (instant, _) = self.row_of(by(Read::Instant), (age, now_held), now);
+                    let instant = self.mean_row_of(keys, (age, now_held), booked, now);
                     (row, base, instant)
                 }
                 None => (flat_row(), flat_row().0, flat_row().0),
@@ -145,8 +149,9 @@ impl Engine {
     }
 
     /// What a job whose flat figure `keys` read, `age_ms` old (0: queued, or placed and not
-    /// started), that reports holding `now_held` by a fresh report and books `booked` flat, is
-    /// charged at each slot ahead at `now` by its mean row ([`Read::Instant`], the module docs).
+    /// started), that reports holding `now_held` by a fresh report and books `booked` flat, holds
+    /// at each slot ahead at `now` by its mean row ([`Read::Instant`], the module docs): the
+    /// reading is netted by its first slot.
     pub(super) fn mean_row_of(
         &mut self,
         keys: &MeanKeys,
@@ -162,7 +167,9 @@ impl Engine {
     /// and books `booked` flat, is charged at each slot ahead at `now` by `read`, with whether the
     /// row is its class's (else its report or its flat figure at every slot): the class's row
     /// when a kept run reached its age; its report, else its flat figure, at every slot when it
-    /// has outlived every kept run; its flat figure at every slot when its class has kept none.
+    /// has outlived every kept run; when its class has kept none, the larger of its flat figure
+    /// and its report at every slot, so it is never charged below what it reports holding. A
+    /// class that has kept no memory run reads its target class's runs in their place.
     pub(super) fn row_of(
         &mut self,
         (keys, read, booked): (&MeanKeys, Read, u64),
@@ -171,39 +178,44 @@ impl Engine {
     ) -> (Vec<u64>, bool) {
         let flat = self.sizes.mean_memory_of(keys, day_of(now));
         let flat = flat.unwrap_or(booked);
-        let curve = self.memory_charge(&keys.own, booked, now);
+        let curve = match (self.memory_charge(&keys.own, booked, now), &keys.target) {
+            (None, Some(target)) => self.memory_charge(target, booked, now),
+            (own, _) => own,
+        };
         let row = curve.map(|curve| match read {
             Read::Instant => curve.mean_charge(age_ms, now_held),
             Read::Remaining => curve.remaining_charge(age_ms, now_held),
         });
         match row {
             Some(Some(row)) => (row, true),
-            // It has outlived every kept run of its class.
+            // It has outlived every kept run of its class: what it holds says more of what it
+            // will hold than the peaks of runs that ended younger.
             Some(None) => (vec![now_held.unwrap_or(flat); MEMORY_SLOTS], false),
-            None => (vec![flat; MEMORY_SLOTS], false),
+            // No kept run of its class or its target class: its flat figure stands for its row,
+            // and its report, carried ahead, raises it as it raises a row.
+            None => {
+                let charge = now_held.map_or(flat, |held| held.max(flat));
+                (vec![charge; MEMORY_SLOTS], false)
+            }
         }
     }
 
     /// What the queued `job` of the walk under way, booking `booked` flat, is charged at each slot
-    /// from age 0 at `now` once placed: its remaining row from age 0 ([`Read::Remaining`]) when it
-    /// left its memory at 0 ([`Engine::row_of`]), else `booked` at every slot.
-    pub(super) fn remaining_age0(&mut self, job: &JobId, booked: u64, now: FarmTime) -> Vec<u64> {
+    /// from age 0 at `now` once placed, and is tested by before: its remaining row from age 0
+    /// ([`Read::Remaining`]) when it left its memory at 0 ([`Engine::row_of`]), else `booked` at
+    /// every slot. With it, whether the row is a class's: its own, or its target class's.
+    pub(super) fn remaining_age0(
+        &mut self,
+        job: &JobId,
+        booked: u64,
+        now: FarmTime,
+    ) -> (Vec<u64>, bool) {
         match self.mean_keys_of(job) {
             Some(keys) => {
                 let by = (&keys, Read::Remaining, booked);
-                self.row_of(by, (0, None), now).0
+                self.row_of(by, (0, None), now)
             }
-            None => vec![booked; MEMORY_SLOTS],
-        }
-    }
-
-    /// What the queued `job` of the walk under way, booking `booked` flat, is tested by at each
-    /// slot from age 0 at `now`: its mean row ([`Engine::mean_row_of`], [`Read::Instant`]), else
-    /// `booked` at every slot.
-    pub(super) fn mean_age0(&mut self, job: &JobId, booked: u64, now: FarmTime) -> Vec<u64> {
-        match self.mean_keys_of(job) {
-            Some(keys) => self.mean_row_of(&keys, (0, None), booked, now),
-            None => vec![booked; MEMORY_SLOTS],
+            None => (vec![booked; MEMORY_SLOTS], false),
         }
     }
 }

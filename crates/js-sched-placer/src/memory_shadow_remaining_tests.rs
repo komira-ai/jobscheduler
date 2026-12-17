@@ -7,7 +7,7 @@
 //! taught 24 runs; a class `short` holds 2 GiB throughout its 20 s, so its mean row is 2 GiB for
 //! ten slots and then 0. A job on the host is charged its remaining row from its age (what its runs
 //! still running at each age ahead held there, with no margin); a queued job is tested by
-//! its mean row from age 0. A queued job here names its memory (10 GiB), so its flat booking and
+//! the same row from age 0. A queued job here names its memory (10 GiB), so its flat booking and
 //! its row at every slot from age 0, mean or remaining, are the same figure.
 
 use std::collections::BTreeMap;

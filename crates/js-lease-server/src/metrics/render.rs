@@ -461,7 +461,7 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 /// walk judges under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_remaining_max_placements_total";
-    let help = "Placements of queued jobs by how the mean memory charge (each job its class's recency-weighted mean row, no margin) would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the job's mean row did not fit the charge of the host it was placed on).";
+    let help = "Placements of queued jobs by how the mean memory charge (each job its class's recency-weighted remaining row, no margin) would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the job's row did not fit the charge of the host it was placed on).";
     family(out, name, "counter", help);
     let verdicts = [
         ("same", view.remaining_same),

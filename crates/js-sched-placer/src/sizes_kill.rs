@@ -7,8 +7,8 @@
 //!
 //! - **Its class is taught it as a held sample,** as a run that swapped is
 //!   ([`Outcome::NodePressureKill`]): its peak (its memory series' when the series is whole, else
-//!   its group's `memory.peak`) plus its swap peak, so its class's next booking is at least that
-//!   peak. The run is taught to the keys any other run of the job is.
+//!   its group's `memory.peak`) plus its swap peak, none when its series counts its pages in swap
+//!   already, so its class's next booking is at least that peak. The run is taught to the keys any other run of the job is.
 //! - **With profiles kept, it is scored in its class's check 3** ([`js_sizing::HeldOutWindow`],
 //!   `JobSizes::memory_curve_of`): a miss when what it held up to the kill, by its memory series
 //!   or by its exact peak (`memory.peak`), whichever is larger, was above what it was charged,
@@ -72,6 +72,26 @@ impl Kill<'_> {
     }
 }
 
+/// The memory a run teaches its class and the swap peak taught beside it: the largest point of
+/// its memory series `series` when its host reported a whole one with a point, beside no swap
+/// peak when the series counts the job's pages in swap ([`MemorySeries::counts_swap`]),
+/// which its points then hold, else beside `swap`; else the group's `memory.peak`, `exact`, which
+/// counts the page cache of the files the job read too (an agent without `--memory-series`, a
+/// runtime that records no series, a run adopted after a restart of its agent, whose series misses
+/// its start, and a run so short no poll sampled it), beside `swap`. No swap peak reported is 0.
+pub(super) fn peak_of(
+    series: Option<&MemorySeries>,
+    exact: Option<u64>,
+    swap: Option<u64>,
+) -> (Option<u64>, u64) {
+    let whole = series.filter(|series| !series.partial);
+    match whole.and_then(|series| Some((series.peak_bytes()?, series.counts_swap))) {
+        Some((peak, true)) => (Some(peak), 0),
+        Some((peak, false)) => (Some(peak), swap.unwrap_or(0)),
+        None => (exact, swap.unwrap_or(0)),
+    }
+}
+
 /// The estimator's run of a kill booked `memory_bytes`, that peaked at `peak` with `swap` bytes
 /// of swap and ran `wall_us`: a held sample, never a CPU sample, whatever its wall time.
 fn kill_run(peak: Option<u64>, swap: u64, wall_us: u64, memory_bytes: u64) -> Run {
@@ -98,15 +118,12 @@ fn kill_of(attempt: &Attempt, memory_bytes: u64) -> Option<Kill<'_>> {
     let started = attempt
         .started_at
         .filter(|_| host_memory & attempt.retried)?;
-    let whole = usage
-        .memory_series
-        .as_ref()
-        .filter(|series| !series.partial);
-    let peak = whole
-        .and_then(MemorySeries::peak_bytes)
-        .or(usage.peak_memory_bytes);
+    let (peak, swap) = peak_of(
+        usage.memory_series.as_ref(),
+        usage.peak_memory_bytes,
+        usage.peak_swap_bytes,
+    );
     let wall_us = micros(attempt.ended_at.since(started));
-    let swap = usage.peak_swap_bytes.unwrap_or(0);
     let ended_ms = millis(attempt.ended_at.as_duration());
     Some(Kill {
         run: kill_run(peak, swap, wall_us, memory_bytes),

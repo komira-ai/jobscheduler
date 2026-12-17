@@ -319,7 +319,7 @@ fn a_memory_curve_refusal_names_the_reports_and_remaining_rows_behind_the_charge
     let expected = format!(
         " slot=0 ahead=0s jobs=76800MiB leases=0MiB residual=156160MiB reading=220160MiB \
          reported=6/7 held=56320MiB above_held=12800MiB top=[{}] classes=[grows n=7 \
-         charge=76800MiB held=56320MiB]",
+         charge=76800MiB held=56320MiB] undercharged=[]",
         top.join("; ")
     );
     assert_eq!(terms, expected);

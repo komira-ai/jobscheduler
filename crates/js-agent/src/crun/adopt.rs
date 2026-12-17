@@ -568,7 +568,7 @@ impl CrunRuntime {
                 .then(crate::series::cpu::SeriesRecorder::adopted),
             memory_series: self
                 .memory_series
-                .then(crate::series::memory::MemoryRecorder::adopted),
+                .then(|| crate::series::memory::MemoryRecorder::adopted().counting_swap()),
         }
     }
 

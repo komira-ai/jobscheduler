@@ -36,6 +36,10 @@ use crate::rootfs::{self, HostPort, JobMount, Layer};
 use crate::run::RunSpec;
 use crate::sizing::StartSizing;
 
+#[path = "per_job_memory_series.rs"]
+mod memory_series;
+pub use memory_series::{MEMORY_SERIES_BYTES_PER_POINT, MEMORY_SERIES_MAX_POINTS, MemorySeries};
+
 /// The hello capability of an agent that takes [`crate::Command::JobStart`] and
 /// [`crate::Command::JobStop`] and reports `jobs` and `retired_jobs` in its heartbeat. Its
 /// value is `true`. An agent without it reads both commands as [`crate::Command::Unknown`],
@@ -758,86 +762,6 @@ impl TryFrom<CpuSeriesText> for CpuSeries {
     }
 }
 
-/// The most points a [`MemorySeries`] holds.
-pub const MEMORY_SERIES_MAX_POINTS: usize = 128;
-
-/// The bytes of one unit of a [`MemorySeries`] point: one MiB.
-pub const MEMORY_SERIES_BYTES_PER_POINT: u64 = 1 << 20;
-
-/// A job's non-file memory over its run: at most [`MEMORY_SERIES_MAX_POINTS`] points, each the
-/// most the job's group held over `granularity_secs` seconds of its run, in order from its
-/// start, in MiB rounded up ([`MEMORY_SERIES_BYTES_PER_POINT`]).
-///
-/// Non-file memory is `memory.current - (file - shmem) - slab_reclaimable` of the group's
-/// `memory.stat`: its anonymous memory, the kernel memory the kernel cannot free and its shared
-/// memory and tmpfs pages, which the kernel cannot drop, and none of the page cache of the files
-/// it read or of its reclaimable slab, which it can (an agent of an earlier release counts the
-/// reclaimable slab as held). On a Mac, which runs a job as the processes of an account, it is
-/// their physical footprint together, which counts no file page either. The agent samples it
-/// about once a second while the job runs.
-///
-/// The series starts at one second a point. Each time a run outlasts its points, neighbouring
-/// points are combined in pairs by their maximum and the granularity doubles, as a
-/// [`CpuSeries`] doubles, so the largest point is the most any sample saw. A point holds the
-/// samples taken in its span; a span with no sample (a pause of the agent) holds the last
-/// sample before it, so a gap never reads as nothing held.
-///
-/// It decodes only when well formed: `granularity_secs` a power of two and at most
-/// [`MEMORY_SERIES_MAX_POINTS`] points; anything else fails to decode (and so, inside a
-/// [`JobResult`], reads as absent).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "MemorySeriesText")]
-pub struct MemorySeries {
-    /// The seconds each point covers: 1, 2, 4, 8 and so on.
-    pub granularity_secs: u32,
-    /// The most non-file memory of each span of the run, in MiB rounded up.
-    pub points: Vec<u32>,
-    /// The job's run as the agent measured it, in microseconds of its monotonic clock: from
-    /// the moment its container was made (or, for a `partial` series, from the agent's first
-    /// sample of it) to its last sample.
-    pub run_usec: u64,
-    /// Whether the series misses the start of the run: a run the agent adopted after a
-    /// restart of its own, whose series starts at its first sample after the restart. Left
-    /// out when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub partial: bool,
-}
-
-/// A [`MemorySeries`] as text, before it is checked.
-#[derive(Deserialize)]
-struct MemorySeriesText {
-    granularity_secs: u32,
-    points: Vec<u32>,
-    run_usec: u64,
-    #[serde(default)]
-    partial: bool,
-}
-
-impl TryFrom<MemorySeriesText> for MemorySeries {
-    type Error = String;
-
-    fn try_from(text: MemorySeriesText) -> Result<Self, Self::Error> {
-        if !text.granularity_secs.is_power_of_two() {
-            return Err(format!(
-                "granularity_secs {} is not a power of two",
-                text.granularity_secs
-            ));
-        }
-        if text.points.len() > MEMORY_SERIES_MAX_POINTS {
-            return Err(format!(
-                "{} points, more than {MEMORY_SERIES_MAX_POINTS}",
-                text.points.len()
-            ));
-        }
-        Ok(Self {
-            granularity_secs: text.granularity_secs,
-            points: text.points,
-            run_usec: text.run_usec,
-            partial: text.partial,
-        })
-    }
-}
-
 /// The CPU throttle counters of a job's group: `nr_periods` and `nr_throttled` of its
 /// `cpu.stat` when it ended. `periods` 0 means the group had no `cpu.max`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -908,7 +832,8 @@ pub struct HeldJob {
     /// The memory the running job holds now, in bytes: the last point of the memory series
     /// its runtime has recorded of it so far ([`JobResult::memory_series`], sampled at the
     /// runtime's polls of its container: on Linux the non-file memory of its control group,
-    /// `memory.current - (file - shmem) - slab_reclaimable`; on a Mac the physical footprint
+    /// `memory.current - (file - shmem) - slab_reclaimable`, plus its pages in swap for a
+    /// series that [counts swap](MemorySeries::counts_swap); on a Mac the physical footprint
     /// of its processes),
     /// the most it held in the series' last span, a MiB a point. Sent only while the job is
     /// [`HeldState::Running`] and its runtime records its memory; the agent takes no new
