@@ -12,17 +12,18 @@
 //!   (`js_blackbox::walk_problems`). komira-ai/jobscheduler#1013's package failed it.
 //! - `install-page`: the install page's "Start the server", with the page's command line and pool
 //!   file (`install/`, held to the page by tests/judge.rs), run as this repository's
-//!   js-lease-server in the driver's process, with the three flags the page's next paragraph says
-//!   an agent needs (`--tls-cert`, `--tls-key` and `--agent-client-ca`); the released agent,
+//!   js-lease-server in the driver's process, its certificate and key and the hosts' CA
+//!   (`--tls-cert`, `--tls-key` and `--agent-client-ca`) minted for the run; the released agent,
 //!   given the page's `--pool` and the host's certificate and key (`--host-cert`, `--host-key`)
 //!   and reaching the server over TLS on the loopback, is in a session with it (listed live by
 //!   the job service with the package's version, its health route 200) within
 //!   `js_blackbox::SESSION_WITHIN` of its start. The test certificates are minted for the run.
 //!
 //! What the farm's job cannot do, which the page's steps do: install with dpkg and its maintainer
-//! script, apply the tmpfiles file, run systemd, mount the scratch disk, or run a job (the job is
-//! an ordinary user, and the agent's job runtime needs root): the agent runs with `--no-jobs`, so
-//! the page's "Submit a job" is not run.
+//! script, apply the tmpfiles file, run systemd, mount the scratch disk, make the certificates
+//! with OpenSSL (the image has no `openssl`), or run a job (the job is an ordinary user, and the
+//! agent's job runtime needs root): the agent runs with `--no-jobs`. The page's certificates and
+//! "Submit a job" are run by tests/install_page.rs, as root on a hosted runner.
 //!
 //! It is a `[[bin]]` (Cargo.toml) and not a test target for the reason the black-box driver is
 //! (tests/bin/driver.rs): libtest's `main` would take the root for a test name filter.
@@ -136,8 +137,8 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     host::put(&client_token, host::random_hex(), 0o600);
     host::put(&pool, INSTALL_POOL, 0o644);
     // The server's certificate and key, and the CA the hosts' certificates chain to, which the
-    // page names beside its command line for an agent to be admitted. The server's certificate
-    // is also the file the agent and the job service's client trust it by.
+    // page's command line names for an agent to be admitted. The server's certificate is also
+    // the file the agent and the job service's client trust it by.
     let ca = pki::ca();
     let pki::ServerIdentity { pem, key_pem, .. } = pki::server_identity();
     let server_pem = etc.join("server.pem");
@@ -155,17 +156,13 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
             ("state", text(&scratch.join("state"))),
             ("client_token", text(&client_token)),
             ("pool", text(&pool)),
+            ("tls_cert", text(&server_pem)),
+            ("tls_key", text(&tls_key)),
+            ("agent_client_ca", text(&agent_ca)),
         ]),
     )?;
     let mut argv = vec!["js-lease-server".to_owned()];
     argv.extend(arguments(&args));
-    for (flag, path) in [
-        ("--tls-cert", &server_pem),
-        ("--tls-key", &tls_key),
-        ("--agent-client-ca", &agent_ca),
-    ] {
-        argv.extend([flag.to_owned(), text(path)]);
-    }
     let files = server::Files::new(
         argv,
         (agent_port, job_port),

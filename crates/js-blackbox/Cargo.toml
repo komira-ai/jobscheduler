@@ -16,7 +16,10 @@ publish.workspace = true
 # what fills them in. Its own tests (tests/judge.rs) run everywhere. A second blackbox_test,
 # `install_smoke` (driver tests/bin/install_smoke.rs), is a clean install of the same package as the
 # install page has a user make one; its shapes are in install/. A third, `update_hook` (driver
-# tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it.
+# tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it. The
+# install page's last steps, which the farm's job cannot run (a job needs root), are
+# tests/install_page.rs, ignored everywhere but the `live-podman` job of ci.yml, which follows the
+# page to a job's result with this checkout's server, agent and client.
 
 # The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
 [[bin]]
@@ -61,13 +64,19 @@ rcgen.workspace = true
 rustls.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
+# The client `js`, run in the test's process: tests/install_page.rs runs the install page's
+# commands with it, and tests/judge.rs parses them with its command line.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+js-cli = { path = "../js-cli" }
+
 [lints]
 workspace = true
 
 [package.metadata.buildrules]
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the driver is run by the blackbox_test target, and
-# ci.yml runs tests/judge.rs with the workspace, its coverage job measuring the library.
+# ci.yml runs tests/judge.rs with the workspace, its coverage job measuring the library, and
+# tests/install_page.rs in its `live-podman` job.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]

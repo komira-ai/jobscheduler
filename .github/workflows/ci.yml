@@ -395,10 +395,14 @@ jobs:
   # (crates/js-agent/tests/live_podman.rs, ignored in every other job). The host is
   # prepared here and only read by the test: a subordinate id range for a user name that
   # has no account, and the image, pulled by digest because the agent pulls nothing. The
-  # job stands alone, so a failure here blocks no other job.
+  # same host then follows the install page (docs/install.md) to its end, as root
+  # (crates/js-blackbox/tests/install_page.rs, ignored in every other job): the page's
+  # OpenSSL recipe, its server, its agent on this Podman, and a job submitted with `js`,
+  # waited for and its result read; the page's image is the one pulled here. The job
+  # stands alone, so a failure here blocks no other job.
   live-podman:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     needs: queue-run
     if: ${{ !cancelled() && needs.queue-run.outputs.reused != 'true' }}
     permissions:
@@ -422,8 +426,8 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       # The runner image (ubuntu-24.04) carries the distribution's Podman: no apt, so no step needs the
       # Ubuntu archive. dpkg-query fails, naming the package, if an image lacks one.
-      - name: Podman of the runner image
-        run: dpkg-query --show podman
+      - name: Podman and OpenSSL of the runner image
+        run: dpkg-query --show podman openssl
       - run: podman --version
       # One line per file, for a user name no account has: ids 300000 to 365535, above every
       # id of the runner's passwd and group files and of its own ranges.
@@ -439,6 +443,13 @@ jobs:
       # toolchain and home.
       - name: Run one job in Podman and assert its sandbox
         run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-agent --test live_podman --locked -- --ignored --nocapture
+      # The install page's test runs the agent this checkout builds, from beside its own binary.
+      - name: Build the install page's test as the runner user
+        run: cargo test -p js-blackbox --test install_page --locked --no-run
+      - name: Build the agent as the runner user
+        run: cargo build -p js-agent --bin js-agent --locked
+      - name: Follow the install page to a job's result
+        run: sudo -E env "PATH=$PATH" "HOME=$HOME" cargo test -p js-blackbox --test install_page --locked -- --ignored --nocapture
       - name: Podman state after a failure
         if: ${{ failure() }}
         run: |

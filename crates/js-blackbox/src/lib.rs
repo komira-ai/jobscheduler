@@ -46,8 +46,20 @@
 //! | step | passes when |
 //! |---|---|
 //! | the package's tmpfiles.d file | it lets a job's ids walk down to the run directory ([`walk_problems`] finds nothing in the file the package put at [`TMPFILES`]) |
-//! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`]) and pool file ([`INSTALL_POOL`]), with the three flags the page names for agents (`--tls-cert`, `--tls-key`, `--agent-client-ca`), and the released agent, given the page's `--pool` and the host's certificate and key (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
+//! | the install page's examples | the server, started with the page's command line ([`INSTALL_SERVER_ARGS`], its certificate, key and the hosts' CA minted for the run) and pool file ([`INSTALL_POOL`]), and the released agent, given the page's `--pool` and the host's certificate and key (and `--no-jobs`), are in a session within [`SESSION_WITHIN`] of the agent's start |
+//!
+//! # The install page, to its end
+//!
+//! The farm's job cannot run a job (it is an ordinary user, and every runtime of the agent needs
+//! root), so the install page's last steps are run elsewhere: `tests/install_page.rs`, run as root
+//! on a hosted Linux runner with OpenSSL and a rootful Podman, follows the page from its
+//! certificates to a job's result, with this repository's server, agent and client. It reads the
+//! page's blocks by their first lines ([`INSTALL_CERTIFICATES`], [`INSTALL_POOL_BLOCK`],
+//! [`INSTALL_SERVER`], [`INSTALL_AGENT`], [`INSTALL_PULL`], [`INSTALL_CLIENT`]) with [`block`],
+//! splits their commands with [`commands`], and moves their example paths and ports to its own
+//! with [`relocate`]; tests/judge.rs holds each block to what the test needs of it.
 
+mod page;
 mod read;
 mod render;
 mod walk;
@@ -55,6 +67,7 @@ mod watch;
 
 use std::time::Duration;
 
+pub use page::{block, commands, relocate};
 pub use read::{AGENT_ROUTES, Heard, HostSeen, REQUESTS, agent_answers, host};
 pub use render::{arguments, render};
 pub use walk::{TMPFILES, WALK, directories, walk_problems};
@@ -131,3 +144,22 @@ pub const INSTALL_POOL: &str = include_str!("../install/agent-pool.toml");
 
 /// The pool of [`INSTALL_POOL`]: the pool the install page's agent joins.
 pub const INSTALL_POOL_NAME: &str = "hosts";
+
+/// The first line of the install page's certificates' recipe, a block run whole by a shell.
+pub const INSTALL_CERTIFICATES: &str = "umask 077";
+
+/// The first line of the install page's pool file.
+pub const INSTALL_POOL_BLOCK: &str = "# agent-pool.toml: the pool the agents join";
+
+/// The start of the first line of the install page's server command line.
+pub const INSTALL_SERVER: &str = "js-lease-server ";
+
+/// The start of the first line of the install page's agent command line.
+pub const INSTALL_AGENT: &str = "/usr/bin/js-agent ";
+
+/// The start of the first line of the install page's pull of the job's image.
+pub const INSTALL_PULL: &str = "podman pull ";
+
+/// The start of the first line of the install page's client commands: the host list, the
+/// submit, the wait and the result.
+pub const INSTALL_CLIENT: &str = "js --server ";

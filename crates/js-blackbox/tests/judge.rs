@@ -1,8 +1,9 @@
 //! The judge of the black-box test, on its own: the wait and the hold on a clock the test moves,
 //! the reader of the host list on answers written out here, the reader of the server's answered
 //! agent requests on metrics written out here and on the server's own metrics golden, the farm's shapes rendered, the
-//! tmpfiles.d judge, and the install smoke's shapes held to the install page and to what the server
-//! takes. Nothing here waits, starts a program or opens a socket.
+//! tmpfiles.d judge, the install smoke's shapes held to the install page and to what the server
+//! takes, and the install page's blocks read as its test runs them and held to each other.
+//! Nothing here waits, starts a program or opens a socket.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -10,9 +11,11 @@ use std::time::Duration;
 
 use js_blackbox::{
     AGENT_FLAGS, AGENT_JOB_FLAGS, BACK_WITHIN, BUSY_SPAN, BUSY_TRIES, ERROR_SPAN, FARM_POOL, GRACE,
-    Heard, Held, HostSeen, INSTALL_POOL, INSTALL_POOL_NAME, INSTALL_SERVER_ARGS, MAC_POOL,
-    NAME_SPAN, OUTAGE, PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK, Waited,
-    Watch, agent_answers, arguments, directories, host, render, walk_problems,
+    Heard, Held, HostSeen, INSTALL_AGENT, INSTALL_CERTIFICATES, INSTALL_CLIENT, INSTALL_POOL,
+    INSTALL_POOL_BLOCK, INSTALL_POOL_NAME, INSTALL_PULL, INSTALL_SERVER, INSTALL_SERVER_ARGS,
+    MAC_POOL, NAME_SPAN, OUTAGE, PROBE_EVERY, SERVER_ARGS, SESSION_WITHIN, Seen, TMPFILES, WALK,
+    Waited, Watch, agent_answers, arguments, block, commands, directories, host, relocate, render,
+    walk_problems,
 };
 use js_types::Monotonic;
 use serde_json::json;
@@ -553,40 +556,131 @@ fn the_packaged_tmpfiles_file_opens_the_walk_and_the_one_of_1013_does_not() {
     assert_eq!(TMPFILES, "usr/lib/tmpfiles.d/js-agent-crun.conf");
 }
 
-/// The text of the install page after the first `start`, up to the closing fence of its block (a line
-/// that is exactly ```` ``` ````), without the line break before that fence.
-fn page_block(page: &str, start: &str) -> String {
-    let at = page
-        .find(start)
-        .unwrap_or_else(|| panic!("the install page has no {start:?}"));
-    let rest = &page[at + start.len()..];
-    rest[..rest.find("\n```\n").expect("the block's end")].to_owned()
+#[test]
+fn a_block_is_found_by_its_first_line_and_read_to_its_closing_fence() {
+    // Catches: a block read past its fence into the next one, cut at a fence that opens another
+    // language inside it, found by a line that is not its first, read with its indentation, or
+    // taken from two blocks that start alike.
+    let page = "# P\n\n```toml\n# pool\nx = 1\n```sh\ny\n```\n\n1. A step:\n\n   ```sh ignore (a reason of a test)\n   b one \\\n       two\n   ```\n";
+    assert_eq!(
+        block(page, "# pool"),
+        Ok(vec!["# pool", "x = 1", "```sh", "y"])
+    );
+    assert_eq!(block(page, "b one"), Ok(vec!["b one \\", "    two"]));
+    assert_eq!(
+        block(page, "x = 1"),
+        Err("no block starts with \"x = 1\"".to_owned())
+    );
+    let twice = format!("{page}\n```sh\n# pool file\n```\n");
+    assert_eq!(
+        block(&twice, "# pool"),
+        Err("2 blocks start with \"# pool\"".to_owned())
+    );
+    assert_eq!(
+        block("text\n```sh\nopen\n", "open"),
+        Err("the block opened at line 2 is never closed".to_owned())
+    );
 }
 
 #[test]
-fn a_block_of_the_install_page_is_read_to_its_closing_fence() {
-    // Catches: a block read past its fence into the next one, or cut at a fence of another
-    // language inside it.
-    let page = "# P\n\n```toml\n# a\nx = 1\n```sh\ny\n```\n\n```sh\nz\n```\n";
-    assert_eq!(page_block(page, "```toml\n# a\n"), "x = 1\n```sh\ny");
-    assert_eq!(page_block(page, "```sh\nz"), "");
+fn a_command_is_its_plain_words_over_its_continued_lines() {
+    // Catches: a continued line read as a command of its own, a comment or an empty line read as
+    // a command, a quoted or expanded word passed on as if the shell had not changed it, and a
+    // command whose last line goes on to nothing taken as whole.
+    let lines = [
+        "# make it",
+        "",
+        "a --x 1 \\",
+        "    --y 2",
+        "b",
+        "  # not a command",
+        "c \\",
+        "",
+        "d",
+    ];
+    let words = |w: &[&str]| w.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        commands(&lines),
+        Ok(vec![
+            words(&["a", "--x", "1", "--y", "2"]),
+            words(&["b"]),
+            words(&["c"]),
+            words(&["d"]),
+        ])
+    );
+    assert_eq!(
+        commands(&["echo $HOME"]),
+        Err("the word \"$HOME\" holds '$': it is not a plain word".to_owned())
+    );
+    assert_eq!(
+        commands(&["a \\"]),
+        Err("the last line goes on to a line that is not there".to_owned())
+    );
+    assert_eq!(commands(&[]), Ok(Vec::new()));
+}
+
+#[test]
+fn a_word_is_moved_by_the_first_example_it_holds_once() {
+    // Catches: a word moved by every example it holds, or at every place, or changed when it
+    // holds none.
+    let moves = [
+        (":7300", ":41000"),
+        ("/etc/js-agent/", "/s/etc/"),
+        ("/etc/", "/never/"),
+    ];
+    assert_eq!(
+        relocate("https://localhost:7300", &moves),
+        "https://localhost:41000"
+    );
+    assert_eq!(
+        relocate("/etc/js-agent/host-1.pem", &moves),
+        "/s/etc/host-1.pem"
+    );
+    assert_eq!(relocate("/usr/bin/podman", &moves), "/usr/bin/podman");
+    assert_eq!(relocate("a:7300:7300", &moves), "a:41000:7300");
+}
+
+/// The install page's block that starts with `first`.
+fn install_block(first: &str) -> Vec<String> {
+    let page = repository_file("docs/install.md");
+    block(&page, first)
+        .unwrap_or_else(|e| panic!("the install page: {e}"))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The commands of the install page's block that starts with `first`.
+fn install_commands(first: &str) -> Vec<Vec<String>> {
+    let lines = install_block(first);
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    commands(&lines).unwrap_or_else(|e| panic!("the install page's block {first:?}: {e}"))
+}
+
+/// The value `command` gives `flag` (the word after it).
+fn flag<'a>(command: &'a [String], flag: &str) -> &'a str {
+    command
+        .windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+        .unwrap_or_else(|| panic!("{flag} in {command:?}"))
 }
 
 #[test]
 fn the_install_smokes_server_and_pool_are_the_install_pages() {
     // Catches: the install page's "Start the server" changed and the install smoke still running
     // the old command line or pool, so that a page whose example no longer starts is not seen.
-    let page = repository_file("docs/install.md");
-    let pool = page_block(
-        &page,
-        "```toml\n# agent-pool.toml: the pool the agents join\n",
-    );
-    assert_eq!(pool, INSTALL_POOL);
+    let pool = install_block(INSTALL_POOL_BLOCK);
+    assert_eq!(pool[1..].join("\n"), INSTALL_POOL);
     assert!(INSTALL_POOL.contains(&format!("name = \"{INSTALL_POOL_NAME}\"\n")));
 
-    let command = page_block(&page, "\njs-lease-server ");
+    let server = install_commands(INSTALL_SERVER);
+    let [command] = server.as_slice() else {
+        panic!("one server command line: {server:?}")
+    };
     let page_flags: Vec<&str> = command
-        .split_whitespace()
+        .iter()
+        .map(String::as_str)
         .filter(|w| w.starts_with("--"))
         .collect();
     let args = render(
@@ -597,6 +691,9 @@ fn the_install_smokes_server_and_pool_are_the_install_pages() {
             ("state", "/s/state"),
             ("client_token", "/s/client-token"),
             ("pool", "/s/agent-pool.toml"),
+            ("tls_cert", "/s/server.pem"),
+            ("tls_key", "/s/server.key"),
+            ("agent_client_ca", "/s/ca.pem"),
         ]),
     )
     .expect("the install page's server arguments");
@@ -614,14 +711,135 @@ fn the_install_smokes_server_and_pool_are_the_install_pages() {
         ["--job-listen", "127.0.0.1:7301"],
         ["--boot", "initialise"],
     ] {
-        assert!(command.contains(&pair.join(" ")), "{pair:?} in {command}");
+        assert!(
+            command.windows(2).any(|w| w == pair),
+            "{pair:?} in {command:?}"
+        );
         assert!(args.windows(2).any(|w| w == pair), "{pair:?}");
     }
-    // The flags the install smoke adds after the command line, for its agent to be admitted by
-    // its certificate, are the ones the page names beside it, and not on the command line.
-    for flag in ["--tls-cert", "--tls-key", "--agent-client-ca"] {
-        assert!(page.contains(&format!("`{flag}`")), "{flag}");
-        assert!(!page_flags.contains(&flag), "{flag}");
+}
+
+#[test]
+fn the_install_pages_steps_take_the_files_names_and_ports_the_steps_before_them_make() {
+    // Catches: an install page whose steps no longer fit together, which its test on a hosted
+    // runner would find only once it ran: a flag naming a file the certificates' recipe does not
+    // make, an agent whose id is not its certificate's name or whose pool is not the pool file's,
+    // an agent or client dialing a port or name the server does not serve, a job of an image the
+    // host did not pull, a wait or result of another job, or the page's words for what the wait
+    // and the result print naming another job or output.
+    let page = repository_file("docs/install.md");
+    let recipe = install_block(INSTALL_CERTIFICATES).join("\n");
+    let made: Vec<&str> = recipe
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .filter(|w| w[0] == "-out" || w[0] == ">")
+        .map(|w| w[1])
+        .collect();
+    let named = |path: &str| {
+        let file = path
+            .strip_prefix("/etc/jobscheduler/")
+            .or_else(|| path.strip_prefix("/etc/js-agent/"))
+            .unwrap_or_else(|| panic!("{path} is not in /etc/jobscheduler or /etc/js-agent"));
+        assert!(
+            made.contains(&file) || file == "agent-pool.toml",
+            "{path}: the recipe makes {made:?}"
+        );
+    };
+
+    let [server]: [Vec<String>; 1] = install_commands(INSTALL_SERVER)
+        .try_into()
+        .expect("one server command");
+    for f in [
+        "--token-file",
+        "--agent-pool-config",
+        "--tls-cert",
+        "--tls-key",
+        "--agent-client-ca",
+    ] {
+        named(flag(&server, f));
+    }
+    let listen = flag(&server, "--listen");
+    let job_listen = flag(&server, "--job-listen");
+    assert!(recipe.contains("subjectAltName=DNS:localhost,"), "{recipe}");
+
+    let [agent]: [Vec<String>; 1] = install_commands(INSTALL_AGENT)
+        .try_into()
+        .expect("one agent command");
+    for f in ["--ca-cert", "--host-cert", "--host-key"] {
+        named(flag(&agent, f));
+    }
+    let host_id = flag(&agent, "--host-id");
+    assert!(
+        recipe.contains(&format!("subjectAltName=DNS:{host_id} ")),
+        "{recipe}"
+    );
+    assert_eq!(flag(&agent, "--pool"), INSTALL_POOL_NAME);
+    assert_eq!(
+        Some(flag(&agent, "--server")),
+        listen
+            .strip_prefix("127.0.0.1:")
+            .map(|port| format!("https://localhost:{port}"))
+            .as_deref()
+    );
+
+    let [pull]: [Vec<String>; 1] = install_commands(INSTALL_PULL).try_into().expect("one pull");
+    let [_, _, image] = pull.as_slice() else {
+        panic!("podman pull IMAGE: {pull:?}")
+    };
+
+    let client = install_commands(INSTALL_CLIENT);
+    let [list, submit, wait, result] = client.as_slice() else {
+        panic!("the host list, the submit, the wait and the result: {client:?}")
+    };
+    let job_server = job_listen
+        .strip_prefix("127.0.0.1:")
+        .map(|port| format!("https://localhost:{port}"));
+    for command in &client {
+        assert_eq!(Some(flag(command, "--server")), job_server.as_deref());
+        named(flag(command, "--ca-cert"));
+        named(flag(command, "--token-file"));
+        assert_eq!(
+            [&command[0], &command[1], &command[3], &command[5]],
+            ["js", "--server", "--ca-cert", "--token-file"],
+            "js and its three global flags first: {command:?}"
+        );
+    }
+    assert_eq!(list[7..], ["host", "list"]);
+    assert_eq!(submit[7..9], ["job", "submit"]);
+    assert_eq!(flag(submit, "--spec.image"), image);
+    let id = flag(submit, "--id");
+    assert_eq!(wait[7..], ["job", "wait", "--job-id", id]);
+    assert_eq!(result[7..], ["job", "result", "--job-id", id]);
+    let said = submit
+        .windows(2)
+        .rev()
+        .find(|w| w[0] == "--spec.args")
+        .map(|w| w[1].as_str())
+        .expect("the job's arguments");
+    assert!(
+        page.contains(&format!("`job {id} succeeded`")),
+        "the wait's line"
+    );
+    assert!(page.contains(&format!("`{said}`")), "the result's output");
+    assert!(
+        page.contains(&format!(
+            "`hosts[0].id: {host_id}` and `hosts[0].state: live`"
+        )),
+        "the host list's lines"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_client_takes_the_install_pages_commands() {
+    // Catches: a command of the install page's "Submit a job" that `js` does not parse (a flag it
+    // does not know, a duration it cannot read), which its test on a hosted runner would find
+    // only once it ran.
+    for command in install_commands(INSTALL_CLIENT) {
+        if let Err(e) = js_cli::command().try_get_matches_from(&command) {
+            panic!("{command:?}: {e}");
+        }
     }
 }
 
@@ -645,6 +863,16 @@ fn the_server_takes_the_install_pages_command_line_and_pool() {
     );
     let pool = put("agent-pool.toml", INSTALL_POOL, 0o644);
     let state = dir.join("state").display().to_string();
+    let server = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
+        .expect("the server's certificate");
+    let tls_cert = put("server.pem", &server.cert.pem(), 0o644);
+    let tls_key = put("server.key", &server.signing_key.serialize_pem(), 0o600);
+    let mut ca = rcgen::CertificateParams::new(Vec::<String>::new()).expect("CA params");
+    ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca = ca
+        .self_signed(&rcgen::KeyPair::generate().expect("a CA key"))
+        .expect("the CA");
+    let agent_client_ca = put("ca.pem", &ca.pem(), 0o644);
     let args = render(
         INSTALL_SERVER_ARGS,
         &values(&[
@@ -653,6 +881,9 @@ fn the_server_takes_the_install_pages_command_line_and_pool() {
             ("state", &state),
             ("client_token", &client_token),
             ("pool", &pool),
+            ("tls_cert", &tls_cert),
+            ("tls_key", &tls_key),
+            ("agent_client_ca", &agent_client_ca),
         ]),
     )
     .expect("the install page's server arguments");
