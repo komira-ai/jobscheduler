@@ -30,7 +30,16 @@
 //!    three in it;
 //! 7. writes `actions/memory.max` when given one (the actions memory limit): the most
 //!    memory all leases together may use, so the rest of the node stays for what else
-//!    runs on it.
+//!    runs on it;
+//! 8. writes `actions/memory.zswap.writeback` = 0 ([`ZswapWriteback`]): the leases' pages
+//!    that reclaim swaps out stay compressed in zswap, in memory charged to the leases, and
+//!    are never written back to the swap disk. Writeback runs inside reclaim, where the
+//!    kernel charges the page it decompresses into past any `memory.max` (it lets reclaim's
+//!    own allocations exceed the limit rather than fail them), so leases that outgrow the
+//!    node would otherwise push their slice past its `memory.max` and take the memory the
+//!    rest of the node was left. With it off, leases that outgrow their slice slow down
+//!    while zswap takes their pages, then the kernel ends one inside the slice. The kernel
+//!    applies a 0 to every cgroup below, so every lease has it.
 //!
 //! [`limit_cpus`] then writes `actions/cpu.max`: the leases' CPUs, which is the CPUs the
 //! daemon may use minus the reserved CPUs. It is a bandwidth limit on all leases together,
@@ -78,6 +87,9 @@ pub const SUPERVISOR: &str = "supervisor";
 const SUPERVISOR_CPU_WEIGHT: u64 = 1000;
 /// The cgroup every lease cgroup is made under.
 pub const ACTIONS: &str = "actions";
+/// The file of a cgroup that says whether its pages in zswap may be written to the swap
+/// disk: `1`, the kernel's default, or `0`.
+pub const ZSWAP_WRITEBACK: &str = "memory.zswap.writeback";
 /// The first pause before the processes are listed and moved again when enabling
 /// controllers fails with EBUSY (a process appeared after the listing, or a thread
 /// that has begun to exit still counts as in the cgroup); each pause doubles up to
@@ -103,6 +115,21 @@ pub struct Delegation {
     /// kernel protects the daemon no further than that. `None` when every ancestor
     /// that shows a `memory.min` protects at least as much.
     pub memory_min_capped: Option<(String, u64)>,
+    /// What became of the leases' zswap writeback (`actions/memory.zswap.writeback`).
+    pub zswap_writeback: ZswapWriteback,
+}
+
+/// The leases' zswap writeback, `memory.zswap.writeback` of `actions/` (step 8 of the
+/// module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ZswapWriteback {
+    /// Written 0: the leases' pages in zswap stay in memory charged to the leases, and none
+    /// is written to the swap disk.
+    Off,
+    /// The kernel shows no `memory.zswap.writeback` (a kernel before Linux 6.8, or one built
+    /// without zswap): nothing was written, and the leases' pages in zswap may be written
+    /// back to the swap disk in reclaim.
+    NotOffered,
 }
 
 /// Why the daemon cannot use its cgroup. Each message names the fix.
@@ -225,8 +252,9 @@ impl CgroupFs for Mount<'_> {
 
 /// Sets up the daemon's delegated cgroup under the cgroup v2 mount `mount`, from the
 /// text of `/proc/self/cgroup` (see the module docs). Writes `supervisor_memory_min`
-/// (bytes) to `supervisor/memory.min`, 1000 to `supervisor/cpu.weight`, and
-/// `actions/memory.max` when `actions_memory_max` (bytes) is given.
+/// (bytes) to `supervisor/memory.min`, 1000 to `supervisor/cpu.weight`,
+/// `actions/memory.max` when `actions_memory_max` (bytes) is given, and 0 to
+/// `actions/memory.zswap.writeback` where the kernel shows it.
 ///
 /// # Errors
 /// The host, the unit or the cgroup does not allow it; the message names the fix.
@@ -445,11 +473,23 @@ pub fn delegate_in(
     if let Some(max) = actions_memory_max {
         write_memory_max(fs, &actions, max)?;
     }
+    let zswap_writeback = zswap_writeback_off(fs, &actions)?;
     Ok(Delegation {
         root: root.to_owned(),
         actions,
         memory_min_capped,
+        zswap_writeback,
     })
+}
+
+/// Writes 0 to `cgroup`'s [`ZSWAP_WRITEBACK`]; [`ZswapWriteback::NotOffered`] when the
+/// kernel shows no such file.
+fn zswap_writeback_off(fs: &dyn CgroupFs, cgroup: &str) -> Result<ZswapWriteback, DelegateError> {
+    match fs.write(cgroup, ZSWAP_WRITEBACK, "0") {
+        Ok(()) => Ok(ZswapWriteback::Off),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ZswapWriteback::NotOffered),
+        Err(e) => Err(io_err(fs, "write", cgroup, ZSWAP_WRITEBACK)(e)),
+    }
 }
 
 /// The nearest cgroup from `cgroup` up to (not including) the root whose `memory.min`

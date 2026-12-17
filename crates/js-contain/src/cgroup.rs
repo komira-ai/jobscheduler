@@ -21,10 +21,12 @@
 //!
 //! [`LeasePolicy::TrackedMemory`] is the other policy, the agent's for a job: the memory booking
 //! is no limit. The lease gets no `memory.max` and no `memory.swap.max`, so a job that uses more
-//! than it booked keeps running on what the host has (swap, compressed or not, absorbs a little
-//! of it), and its use is measured (`memory.peak`, `memory.swap.peak`) and reported, for the
-//! placement to pack hosts by. The bound on all jobs together is the share of the host that the
-//! placement books (`memory_schedulable_percent`); nothing in the lease enforces it. A job the
+//! than it booked keeps running on what the host has (zswap absorbs a little of it, compressed
+//! in memory: `actions/` keeps the leases' pages in zswap off the swap disk, see
+//! `crate::delegate`), and its use is measured (`memory.peak`, `memory.swap.peak`) and
+//! reported, for the placement to pack hosts by. The bound on all jobs together is the share of
+//! the host that the placement books (`memory_schedulable_percent`); nothing in the lease
+//! enforces it. A job the
 //! kernel's OOM killer picks dies whole (`memory.oom.group`), and since the lease has no limit of
 //! its own, the kill is the node's ([`OomOutcome::BusyNode`]), not the lease's, unless the job
 //! put a `memory.max` on a cgroup of its own inside the lease. Its CPU booking is what

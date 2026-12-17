@@ -114,7 +114,9 @@ pub enum CgroupError {
 ///
 /// `supervisor_memory_min` (`--supervisor-memory-min`) is written to the leaf's `memory.min`.
 /// Above 0 the lines say so, and warn when a cgroup above the leaf holds a smaller
-/// `memory.min`, which bounds what the kernel keeps for the agent.
+/// `memory.min`, which bounds what the kernel keeps for the agent. They also warn when the
+/// kernel has no `memory.zswap.writeback` to turn off for the jobs
+/// ([`delegate::ZswapWriteback::NotOffered`]).
 fn delegate_unit(
     mount: &Path,
     own_file: &Path,
@@ -139,6 +141,16 @@ fn delegate_unit(
              below the {supervisor_memory_min} of {leaf}, and the kernel keeps no more than \
              that for the agent: set MemoryMin= to at least {supervisor_memory_min} on the \
              agent's unit and on its slice"
+        ));
+    }
+    if done.zswap_writeback == delegate::ZswapWriteback::NotOffered {
+        lines.push(format!(
+            "warning: {actions} has no {file} (the kernel needs Linux 6.8 or later, with \
+             zswap): the jobs' pages in zswap can be written back to the swap disk in reclaim, \
+             which charges them past the jobs' memory limit and takes memory the rest of the \
+             host was left",
+            actions = done.actions,
+            file = delegate::ZSWAP_WRITEBACK,
         ));
     }
     let settings = CgroupSettings {

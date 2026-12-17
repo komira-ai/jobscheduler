@@ -181,6 +181,22 @@ OOM, which can stall `systemd-networkd` and hostkeeper until the node drops its 
 leaves the pool. Protecting the host's own daemons (`system.slice`, `systemd-networkd`,
 hostkeeper) is hostkeeper's, not this package's.
 
+The limit holds only because the jobs' pages in zswap stay in memory. When the agent sets its
+cgroups up it writes 0 to `actions/memory.zswap.writeback`, which the kernel applies to every
+lease below: reclaim compresses a job's pages into zswap, charged to the job, and never writes
+them back to the swap file. zswap's writeback runs inside reclaim, and the kernel charges the page
+it decompresses into past any `memory.max`, so with writeback on, jobs that outgrew the slice
+filled the swap file and held up to 25 GiB more than the slice's limit (the kernel's OOM report
+read a usage of 233.5 GiB against 214 GiB): the host's free memory fell below its minimum, every
+process that needed a page waited in reclaim, new TCP connections failed, and the SeaweedFS filer
+beside the jobs stopped answering until the kernel ended a job. With writeback off, the jobs slow
+down while zswap takes their pages, and once zswap takes no more (its pool is at most
+`max_pool_percent` of the host's memory, 10% on a farm node) the kernel ends a job inside the slice.
+The swap file and its disk stay for the rest of the host. To see it on a host:
+`cat /sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service/actions/memory.zswap.writeback` prints 0.
+A kernel without the file (before Linux 6.8) leaves writeback on, and the agent warns at start:
+`warning: <actions> has no memory.zswap.writeback ...`.
+
 systemd reads a unit's drop-ins in the order of their file names, whatever their directory, and a
 later one wins; the package's is named `10-js-agent.conf` so that a host's own sorts after it. To
 change the share on a host, write a drop-in of the slice whose name sorts after `10-js-agent.conf`
