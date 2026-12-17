@@ -80,9 +80,8 @@ pub fn own_memory() -> Result<Memory, String> {
         fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))
     };
     let (pressure, events) = (read("memory.pressure")?, read("memory.events")?);
-    Memory::parse(&pressure, &events).ok_or_else(|| {
-        format!("{} did not read: {pressure:?} {events:?}", dir.display())
-    })
+    Memory::parse(&pressure, &events)
+        .ok_or_else(|| format!("{} did not read: {pressure:?} {events:?}", dir.display()))
 }
 
 /// 32 random bytes from the kernel, in hex: a token of the test's.
