@@ -424,9 +424,10 @@ impl Oci {
 
     /// Sends `SIGTERM` to the container `name`, with `crun` run as [`Oci::lease_user`]. A
     /// container with no state (one that has ended, as `crun run` removes it on its way out,
-    /// or one `crun` has not made yet) has nothing to signal, and that is not an error: a
+    /// or one `crun` has not begun to make) has nothing to signal, and that is not an error: a
     /// caller that must know the container is over waits for its run, and kills the lease's
-    /// cgroup if it does not end.
+    /// cgroup if it does not end. A container whose process has started but that `crun run`
+    /// has not recorded yet (a job can be up by then) gets the signal once it is recorded.
     ///
     /// # Errors
     /// `crun kill` could not be run, or failed while the container's state is still there.

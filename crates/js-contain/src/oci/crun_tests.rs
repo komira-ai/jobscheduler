@@ -359,6 +359,125 @@ async fn a_failed_kill_is_a_success_once_the_state_is_gone() {
     assert_eq!(why, "crun kill: Permission denied (os error 13)");
 }
 
+/// A stand-in `crun` for the kill of the container `c` of `lease`: each call appends its
+/// arguments to the lease's `calls`, then runs `body`, in which `$state` is the
+/// container's state directory.
+fn kill_stand_in(lease: &Path, body: &str) -> Crun {
+    let program = lease.join("crun");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> {}\nstate={}\n{body}\n",
+        lease.join("calls").display(),
+        state_dir(lease).join("c").display()
+    );
+    js_testkit::spawn::install_script(&program, &script, "755");
+    Crun::new(program, no_scrub, None)
+}
+
+/// How many times the stand-in of [`kill_stand_in`] was run, each run checked to be the
+/// kill of `c` with signal 15.
+fn kill_calls(lease: &Path) -> usize {
+    let calls = std::fs::read_to_string(lease.join("calls")).unwrap_or_default();
+    for call in calls.lines() {
+        assert!(call.ends_with(" kill c 15"), "not the kill of c: {call}");
+    }
+    calls.lines().count()
+}
+
+/// The state directory of the container `c` of a new lease `name`, made, with its status
+/// file when `recorded`.
+fn lease_with_state(name: &str, recorded: bool) -> crate::test_dir::TestDir {
+    let lease = crate::unit_dir(name);
+    let state = state_dir(&lease).join("c");
+    std::fs::create_dir_all(&state).expect("state");
+    if recorded {
+        std::fs::write(state.join(STATUS_FILE), "{}").expect("status");
+    }
+    lease
+}
+
+/// Catches a terminate that comes after a job is up but before `crun run` has recorded its
+/// container (`crun run` writes the status file after the container's process has
+/// started): the kill fails on the missing file, and the container, which runs, must still
+/// get the signal. The stand-in refuses while there is no status file and writes it as it
+/// refuses, as `crun run` does just after such a kill; the terminate is then a success
+/// with the signal sent a second time, at the recorded container.
+#[tokio::test]
+async fn a_kill_before_the_container_is_recorded_reaches_it_once_it_is() {
+    let lease = lease_with_state("crun-kill-unrecorded", false);
+    let crun = kill_stand_in(
+        &lease,
+        "[ -e \"$state/status\" ] && exit 0\n: > \"$state/status\"\nexit 1",
+    );
+    crun.kill_waiting(&lease, "c", 15, Duration::ZERO)
+        .await
+        .expect("signalled once recorded");
+    assert_eq!(kill_calls(&lease), 2);
+}
+
+/// Catches a failed kill sent again when nothing changed: the kill of a recorded container
+/// that fails is an error after one call, and so is the kill of a container that stays
+/// unrecorded (its state there, no status file).
+#[tokio::test]
+async fn a_failed_kill_is_not_sent_again_unless_the_container_was_recorded_since() {
+    let refused = r#"crun kill: Runc command failed: status=exit status: 1, stdout="", stderr="""#;
+    for recorded in [true, false] {
+        let lease = lease_with_state(&format!("crun-kill-refused-{recorded}"), recorded);
+        let crun = kill_stand_in(&lease, "exit 1");
+        let why = crun
+            .kill_waiting(&lease, "c", 15, Duration::ZERO)
+            .await
+            .expect_err("the state stays");
+        assert_eq!(why, refused, "recorded {recorded}");
+        assert_eq!(kill_calls(&lease), 1, "recorded {recorded}");
+    }
+}
+
+/// Catches the second kill's failure mistaken in either direction: a container recorded
+/// after the first kill that then ends before the second (its state removed) is a
+/// success; one that stays recorded while the second kill fails is that kill's error (its
+/// exit 3, not the first's 1); and
+/// a `crun` that cannot be run for the second kill is an error naming that.
+#[tokio::test]
+async fn the_second_kill_of_a_container_recorded_since_is_judged_as_the_first() {
+    let ends = lease_with_state("crun-kill-ends-between", false);
+    let crun = kill_stand_in(
+        &ends,
+        "if [ -e \"$state/status\" ]; then rm -r \"$state\"; exit 1; fi\n\
+         : > \"$state/status\"\nexit 1",
+    );
+    crun.kill_waiting(&ends, "c", 15, Duration::ZERO)
+        .await
+        .expect("ended between the kills");
+    assert_eq!(kill_calls(&ends), 2);
+
+    let stays = lease_with_state("crun-kill-stays", false);
+    let crun = kill_stand_in(
+        &stays,
+        "[ -e \"$state/status\" ] && exit 3\n: > \"$state/status\"\nexit 1",
+    );
+    let why = crun
+        .kill_waiting(&stays, "c", 15, Duration::ZERO)
+        .await
+        .expect_err("the state stays");
+    assert_eq!(
+        why,
+        r#"crun kill: Runc command failed: status=exit status: 3, stdout="", stderr="""#
+    );
+    assert_eq!(kill_calls(&stays), 2);
+
+    let unrunnable = lease_with_state("crun-kill-unrunnable", false);
+    let crun = kill_stand_in(
+        &unrunnable,
+        ": > \"$state/status\"\nchmod 644 \"$0\"\nexit 1",
+    );
+    let why = crun
+        .kill_waiting(&unrunnable, "c", 15, Duration::ZERO)
+        .await
+        .expect_err("crun cannot be run the second time");
+    assert_eq!(why, "crun kill: Permission denied (os error 13)");
+    assert_eq!(kill_calls(&unrunnable), 1);
+}
+
 /// The kill of a container that has ended, through [`Crun::kill`] and its own wait for
 /// the state: nothing is there, so it is a success at once.
 #[tokio::test]
