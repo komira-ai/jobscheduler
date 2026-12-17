@@ -16,7 +16,8 @@
 //!
 //! This crate is the part of it that decides: the profile and the bounds it gives, the ledger
 //! that judges each placement as the stand-in agents see it ([`Ledger`]), the reader of the
-//! server's metrics ([`scrape`]), and the packer. Its tests (tests/judge.rs) run everywhere.
+//! server's metrics ([`scrape`]), what a failed run says of the host's memory under it
+//! ([`stall`]), and the packer. Its tests (tests/judge.rs and tests/stall.rs) run everywhere.
 //!
 //! # The pass conditions
 //!
@@ -45,6 +46,7 @@ pub mod deb;
 pub mod ledger;
 pub mod profile;
 pub mod scrape;
+pub mod stall;
 
 pub use deb::repack;
 pub use ledger::{Booked, Ledger, Reading, kept_across};
