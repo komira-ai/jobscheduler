@@ -80,7 +80,19 @@
 //! |---|---|
 //! | `memory_reading` (driver tests/bin/memory_reading.rs) | with each of [`FIXTURES`] bound over `/proc/meminfo` in turn while the agent runs, every heartbeat's `host_nonfile_bytes` is exactly that file's [`Meminfo::held_bytes`] (or, before it, the previous file's), and at least [`READINGS_EACH`] carry it ([`reading_problems`]) |
 //! | `slice_containment` (driver tests/bin/slice_containment.rs) | [`JOBS`] jobs of one class, each touching [`TOUCHED_BYTES`], three times what it books, run while a unit outside the slice holds [`NEIGHBOUR_BYTES`]: the slice's limit holds, every OOM kill is at it, the agent reports each and keeps beating, and the neighbour comes through ([`containment_problems`]) |
+//!
+//! # The mount-provider contract, in a VM
+//!
+//! A third test of the host's contract, `mount_provider_contract` (driver
+//! tests/bin/mount_provider.rs), runs the same package's crun unit in jobs mode with a stand-in
+//! mount provider on its socket and a FUSE root in tierstore's place, and holds it to the
+//! provider contract: per-slot ids, a provider that restarts, the classes of a provider's
+//! answers, the shapes of the paths it answers, a root that dies and serves again, and a start
+//! refused then placed again. What it judges by is the module [`contract`], whose header gives
+//! its pass conditions; the FUSE root's protocol and tree are the module [`fuse`].
 
+pub mod contract;
+pub mod fuse;
 mod meminfo;
 mod page;
 mod read;

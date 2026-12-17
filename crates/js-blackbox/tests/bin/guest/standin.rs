@@ -4,7 +4,8 @@
 //! welcomes every hello into one session, and to each heartbeat of that session answers with the
 //! commands the driver queued and an `ACCEPTED` for each result the heartbeat carries. It keeps
 //! what the driver judges by: every heartbeat's `host_nonfile_bytes`, labelled with the driver's
-//! mark at the moment it came, each job's last state, and each job's result.
+//! mark at the moment it came, and its `providers_down`; each job's last state, each job's result
+//! (and each allocation's, for a job placed again), and the jobs the agent retired.
 //!
 //! It runs no job and places nothing: the agent is the only program of this repository in the
 //! guest.
@@ -43,6 +44,13 @@ pub struct Heard {
     pub results: BTreeMap<String, Value>,
     /// How many heartbeats came after the last result was first heard.
     pub beats_after_result: u32,
+    /// Every result, the first time each allocation's came, in order: a job placed again under
+    /// another allocation has one for each.
+    pub ends: Vec<Value>,
+    /// Each heartbeat's `providers_down` (none listed: empty), in order.
+    pub providers_down: Vec<Vec<String>>,
+    /// Every job the agent listed as retired (`retired_jobs`).
+    pub retired: std::collections::BTreeSet<String>,
     /// The commands not yet sent.
     queued: Vec<Value>,
     /// The mark the driver set: the index of the fixture bound over `/proc/meminfo`.
@@ -96,6 +104,11 @@ impl Standin {
     /// Queues `command` (a job start or stop, as the wire says it) for the next heartbeat's answer.
     pub fn queue(&self, command: Value) {
         self.heard().queued.push(command);
+    }
+
+    /// Whether every queued command has gone out in an answer.
+    pub fn sent(&self) -> bool {
+        self.heard().queued.is_empty()
     }
 }
 
@@ -197,10 +210,29 @@ fn heartbeat(heard: &mut Heard, beat: &Value) -> (u16, Value) {
                 heard.results.insert(id.to_owned(), job["result"].clone());
                 heard.beats_after_result = 0;
             }
+            let allocation = &job["result"]["allocation_id"];
+            if !heard
+                .ends
+                .iter()
+                .any(|end| end["job_id"] == job["job_id"] && end["allocation_id"] == *allocation)
+            {
+                heard.ends.push(job["result"].clone());
+            }
             acks.push(json!({"job_id": id, "ack": "ACCEPTED"}));
         }
     }
+    let down = beat["providers_down"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    heard.providers_down.push(down);
     let retired: Vec<Value> = beat["retired_jobs"].as_array().cloned().unwrap_or_default();
+    heard
+        .retired
+        .extend(retired.iter().filter_map(Value::as_str).map(str::to_owned));
     let commands = std::mem::take(&mut heard.queued);
     (
         200,

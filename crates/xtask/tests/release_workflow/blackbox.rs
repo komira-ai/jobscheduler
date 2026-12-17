@@ -742,8 +742,8 @@ fn the_vm_tests_are_booked_only_where_the_farm_books_vms() {
     );
     let other = "    \"//crates/js-blackbox:released_blackbox\",\n";
     let moved = changed(other, "").replacen(
-        "    \"//crates/js-blackbox:memory_reading\",\n",
-        &format!("    \"//crates/js-blackbox:memory_reading\",\n{other}"),
+        "    \"//crates/js-blackbox:mount_provider_contract\",\n",
+        &format!("    \"//crates/js-blackbox:mount_provider_contract\",\n{other}"),
         1,
     );
     assert_eq!(

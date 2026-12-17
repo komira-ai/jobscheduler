@@ -162,6 +162,61 @@ blackbox_test(
     memory_gib = 4,
 )
 
+# What the mount-provider contract test puts onto the guest beside the package and its `uidmap`:
+# Debian 13's `xfsprogs` (its `mkfs.xfs`, which the driver makes the scratch disk with: a crun agent
+# starts no job unless its scratch root is XFS with project quota, as a farm host's disk is) and
+# the two libraries it links that the guest lacks, `liburcu8t64` and `libinih1`. Debian's, for the
+# reason `uidmap`'s is, and Debian 13's, whose files are all below /usr as the guest's are; each
+# links only libraries the guest has, at versions it has or newer.
+GUEST_XFS = [
+    {
+        "url": "https://snapshot.debian.org/file/e901728654a0c27bb78068b42b1e11aba0a638ed",
+        "sha256": "79e00160bfc45d25a46d2709edd364afb41723d9b96713de8f6c80b6a17f2d74",
+        "size": 1167884,
+    },
+    {
+        "url": "https://snapshot.debian.org/file/7c6448e7080f6696cd2613dcc23e18cf04c9ee67",
+        "sha256": "bf6d8fe515004a491947c72af8ce2c015c5f9b4e8d024b81952ee8f372d507e9",
+        "size": 76304,
+    },
+    {
+        "url": "https://snapshot.debian.org/file/c28a92121c7c39ae0b0b7c5f361d9ee1974158a6",
+        "sha256": "22e51939acb45906a57851508290782a2a704fce5208e213e951268b3c799c4a",
+        "size": 6808,
+    },
+]
+
+# The driver of the mount-provider contract test: the binary `js-blackbox-mount-provider`
+# (tests/bin/mount_provider.rs).
+program(
+    name = "mount_provider_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-mount-provider"),
+)
+
+# The mount-provider contract test (tests/bin/mount_provider.rs; src/contract.rs gives its pass
+# conditions; docs/release.md, "The mount-provider contract test"): the package, its `uidmap` and
+# `xfsprogs` put onto the root of a VM's guest of its own, and the driver run there as the guest's
+# root user, which starts the agent with the package's unit in jobs mode beside stand-ins of
+# everything it talks to (a mount provider on its socket, a FUSE root in tierstore's place, the job
+# service's wire) and holds it to the mount-provider contract. `buck2 test` runs it on the build
+# farm, once the farm books VMs. The package is pinned and passed as `memory_reading`'s is.
+blackbox_test(
+    name = "mount_provider_contract",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.687/js-agent_0.1.687_amd64.deb",
+            "sha256": "cf2ee00c43cfe2c6b33438d84baf5c5936bdf236ddc1e1db0e418e2632706285",
+            "size": 105276844,
+            "candidate": "js_agent",
+        },
+    ] + GUEST_UIDMAP + GUEST_XFS,
+    driver = ":mount_provider_driver",
+    visibility = ["PUBLIC"],
+    vm_image = ":farm_guest",
+    cpus = 2,
+    memory_gib = 4,
+)
+
 # The driver of the slice-containment test: the binary `js-blackbox-slice-containment`
 # (tests/bin/slice_containment.rs).
 program(

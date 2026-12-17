@@ -59,8 +59,14 @@ tonic = { workspace = true, features = ["transport"], optional = true }
 
 [dev-dependencies]
 # This crate's own tests of `database` (the files in tests/ see only the features that are on).
-js-testkit = { path = "../js-testkit", features = ["postgres"] }
+# `hyper-util`, `js-proto`, `tonic` and `tower`: the client of the fake mount provider that
+# tests/mount_provider.rs asks over its socket.
+hyper-util = { workspace = true, features = ["tokio"] }
+js-proto = { path = "../js-proto" }
+js-testkit = { path = "../js-testkit", features = ["mount-provider", "postgres"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tonic = { workspace = true, features = ["channel"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

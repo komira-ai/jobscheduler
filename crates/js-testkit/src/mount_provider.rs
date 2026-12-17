@@ -16,11 +16,13 @@
 //!
 //! A test scripts it: [`FakeProvider::refuse`] a ref (`INVALID_ARGUMENT`),
 //! [`FakeProvider::fail_mount`] (`UNAVAILABLE` for the next calls),
-//! [`FakeProvider::fail_release`] (`INTERNAL` for the next calls), and
-//! [`FakeProvider::hold`] a kind of call, which then never answers until
-//! [`FakeProvider::unhold`] ([`FakeProvider::wait_parked`] waits until a held call has
-//! arrived). [`FakeProvider::requests`] is every request the fake received, in
-//! order, and [`FakeProvider::prepared`] the sources it holds.
+//! [`FakeProvider::fail_release`] (`INTERNAL` for the next calls),
+//! [`FakeProvider::answer`] a code and a message for the next calls of a kind for a ref
+//! (a failed `Prepare`, `Mount` or `Release` changes nothing), [`FakeProvider::mount_at`]
+//! another path for the `Mount` of a ref, and [`FakeProvider::hold`] a kind of call, which
+//! then never answers until [`FakeProvider::unhold`] ([`FakeProvider::wait_parked`] waits
+//! until a held call has arrived). [`FakeProvider::requests`] is every request the fake
+//! received, in order, and [`FakeProvider::prepared`] the sources it holds.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +80,10 @@ struct Book {
     refused: BTreeSet<String>,
     mount_failures: u32,
     release_failures: u32,
+    /// The scripted answers by (kind, ref): the code, the message, and how many calls are left.
+    scripts: BTreeMap<(Kind, String), (tonic::Code, String, u32)>,
+    /// The path `Mount` answers for the sources of a ref, in place of [`mount_path`].
+    mount_paths: BTreeMap<String, String>,
     held: BTreeSet<Kind>,
     /// The held calls waiting to be let go. A call whose client gave up stays counted.
     parked: u32,
@@ -123,6 +129,18 @@ fn key(source: Option<Source>) -> (String, String, u32) {
     (source.agent, source.run, source.index)
 }
 
+/// The failure the next call of `kind` for `reference` is scripted to answer, if there is one:
+/// takes one call off the script. A call with no ref (a source the fake does not hold) is
+/// never scripted.
+fn scripted(book: &mut Book, kind: Kind, reference: Option<&str>) -> Option<Status> {
+    let (code, message, times) = book.scripts.get_mut(&(kind, reference?.to_owned()))?;
+    if *times == 0 {
+        return None;
+    }
+    *times -= 1;
+    Some(Status::new(*code, message.as_str()))
+}
+
 /// The service: every call goes through `Shared`.
 struct Fake {
     shared: Arc<Shared>,
@@ -144,6 +162,9 @@ impl MountProvider for Fake {
                 "the fake provider refuses the ref {}",
                 request.r#ref
             )));
+        }
+        if let Some(status) = scripted(&mut book, Kind::Prepare, Some(request.r#ref.as_str())) {
+            return Err(status);
         }
         match book.sources.entry(key(request.source)) {
             Entry::Vacant(slot) => {
@@ -174,12 +195,19 @@ impl MountProvider for Fake {
             return Err(Status::unavailable("the fake provider is not ready"));
         }
         let source = key(request.source);
-        if !book.sources.contains_key(&source) {
-            return Err(Status::failed_precondition("the source was not prepared"));
+        let reference = book.sources.get(&source).cloned();
+        if let Some(status) = scripted(&mut book, Kind::Mount, reference.as_deref()) {
+            return Err(status);
         }
-        Ok(Response::new(MountResponse {
-            path: mount_path(&source.0, &source.1, source.2),
-        }))
+        let Some(reference) = reference else {
+            return Err(Status::failed_precondition("the source was not prepared"));
+        };
+        let path = book
+            .mount_paths
+            .get(&reference)
+            .cloned()
+            .unwrap_or_else(|| mount_path(&source.0, &source.1, source.2));
+        Ok(Response::new(MountResponse { path }))
     }
 
     async fn release(
@@ -195,7 +223,12 @@ impl MountProvider for Fake {
             book.release_failures -= 1;
             return Err(Status::internal("the fake provider failed to release"));
         }
-        book.sources.remove(&key(request.source));
+        let source = key(request.source);
+        let reference = book.sources.get(&source).cloned();
+        if let Some(status) = scripted(&mut book, Kind::Release, reference.as_deref()) {
+            return Err(status);
+        }
+        book.sources.remove(&source);
         Ok(Response::new(ReleaseResponse {}))
     }
 
@@ -289,6 +322,37 @@ impl FakeProvider {
     /// The next `times` calls of `Release` answer `INTERNAL`, and release nothing.
     pub fn fail_release(&self, times: u32) {
         self.shared.book().release_failures = times;
+    }
+
+    /// The next `times` calls of `kind` for a source of the ref `reference` answer `code`
+    /// with `message` (0 clears the script). A `Prepare` carries its ref; a `Mount` or a
+    /// `Release` is of the ref its source was prepared with, so neither is scripted for a
+    /// source the fake does not hold; a `Sweep` names no ref and is never scripted.
+    pub fn answer(
+        &self,
+        kind: Kind,
+        reference: &str,
+        code: tonic::Code,
+        message: &str,
+        times: u32,
+    ) {
+        let mut book = self.shared.book();
+        let key = (kind, reference.to_owned());
+        if times == 0 {
+            book.scripts.remove(&key);
+        } else {
+            book.scripts.insert(key, (code, message.to_owned(), times));
+        }
+    }
+
+    /// From now on a `Mount` of a source prepared with `reference` answers `path` in place
+    /// of [`mount_path`], whatever the path is: a test chooses the shape of the directory
+    /// the agent is given (another root, another layout, a path outside every root).
+    pub fn mount_at(&self, reference: &str, path: &str) {
+        self.shared
+            .book()
+            .mount_paths
+            .insert(reference.to_owned(), path.to_owned());
     }
 
     /// From now on a call of `kind` is recorded and then not answered, until
