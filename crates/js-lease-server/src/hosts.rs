@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use js_agent_wire::Taint;
 use js_caps::{
-    COMPRESSOR, FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, SWAP_BYTES, UNIX_SOCKETS, ZSWAP,
+    COMPRESSOR, FULL_DISK_ACCESS, LOCAL_MOUNTS, MEMORY_CAP_BYTES, SWAP_BYTES, UNIX_SOCKETS,
+    VM_MOUNTS, ZSWAP,
 };
 use js_jobs::{HOST_JOB_TAINT, NodeRecord, ScaleMark};
 use js_registry::{HostMark, HostState, HostView, LoadSeconds};
@@ -300,7 +301,9 @@ pub(crate) fn mark_text(mark: HostMark) -> &'static str {
 /// placer may judge by memory curve. So are the swap size ([`SWAP_BYTES`]), zswap ([`ZSWAP`]) and
 /// compressor ([`COMPRESSOR`]) its hello reported. So are the Unix sockets ([`UNIX_SOCKETS`]) and mounts
 /// ([`LOCAL_MOUNTS`]) its agent gives a native job, so an operator reads which Macs take a job
-/// that asks for them.
+/// that asks for them. So are the VM slots (`vm.slots`), the guest image (`vm.image`) and
+/// whether it makes a VM job's mounts ([`VM_MOUNTS`]), by which the placer sends a host VM jobs,
+/// so an operator reads which hosts run them: the pool's shape never names them.
 fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
     let mut listed = host.shape.capabilities().clone();
     let claimed = host.claim.as_ref().map(Shape::capabilities);
@@ -317,6 +320,9 @@ fn listed_capabilities(host: &HostView) -> BTreeMap<String, String> {
         COMPRESSOR,
         UNIX_SOCKETS,
         LOCAL_MOUNTS,
+        VM_MOUNTS,
+        "vm.image",
+        "vm.slots",
     ] {
         listed.remove(key);
         let value = claimed.and_then(|claim| claim.get(key));
@@ -733,6 +739,49 @@ mod tests {
         let expected = caps(&[("arch", "x86_64"), ("memory-cap-bytes", "251658240000")]);
         assert_eq!(listed(host(&plain, Some(&capped))), expected);
         assert_eq!(listed(host(&naming, Some(&capped))), expected);
+    }
+
+    /// Asserts the VM keys a registered host is listed with, each map in full: the pool's
+    /// `exec=container` alone for a host with no claim and for one whose agent reported no VM key;
+    /// for a host whose agent reported `vm.slots` 7, a `vm.image` and `vm-mounts`, those three
+    /// beside the pool's capabilities, and its `vm.max_cpus` (which places nothing) left out.
+    /// It catches a listing that shows a VM host as one with no VM at all.
+    #[test]
+    fn a_registered_host_lists_the_vm_slots_image_and_mounts_its_agent_reported() {
+        let resources = Resources::new(1000, 1 << 20, 0, None).unwrap();
+        let caps = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let host = |claim: Option<&[(&str, &str)]>| {
+            let mut host = view(None);
+            host.shape = Shape::new(resources.clone(), caps(&[("exec", "container")]));
+            host.claim = claim.map(|pairs| Shape::new(resources.clone(), caps(pairs)));
+            host
+        };
+        let listed = |host: HostView| HostList::of(vec![host]).hosts.remove(0).capabilities;
+        let pool = caps(&[("exec", "container")]);
+        assert_eq!(listed(host(None)), pool);
+        assert_eq!(listed(host(Some(&[("exec", "container")]))), pool);
+        let image = "blackbox@sha256:0123";
+        let reported = [
+            ("exec", "container"),
+            ("vm-mounts", "true"),
+            ("vm.image", image),
+            ("vm.max_cpus", "7"),
+            ("vm.slots", "7"),
+        ];
+        assert_eq!(
+            listed(host(Some(&reported))),
+            caps(&[
+                ("exec", "container"),
+                ("vm-mounts", "true"),
+                ("vm.image", image),
+                ("vm.slots", "7"),
+            ])
+        );
     }
 
     /// Asserts the swap size and zswap a registered host is listed with, each map in full: none

@@ -1,4 +1,5 @@
 # Written once by `buildrules sync`; yours after that. The workspace's targets: :check, and one aggregate per step.
+load("@buildrules//rules/blackbox:defs.bzl", "vm_booking_configured")
 load("@buildrules//rules/docs:defs.bzl", "doc_examples", "docs_site")
 load("//:buildrules.bzl", "cargo_workspace")
 load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
@@ -39,9 +40,13 @@ export_file(
 # passed is the farm told about the release (docs/release.md, step 8a). The gate's other tests
 # are the release jobs `check-apt` and `beta-macos-first-install`, which `blackbox` needs.
 #
-# Each `blackbox_test` of the repository is in BLACKBOX_TESTS, one to a line in sorted order
-# (crates/xtask/tests/release_workflow/blackbox.rs refuses a suite that misses one). The list is
-# the suite's `tests`, which `buck2 test` follows to the tests it runs: a `test_suite` is not a
+# Each `blackbox_test` of the repository is in BLACKBOX_TESTS, or, when it books a VM of its own
+# (`vm_image`), in BLACKBOX_VM_TESTS, one to a line in sorted order
+# (crates/xtask/tests/release_workflow/blackbox.rs refuses a suite that misses one). The suite's
+# list, BLACKBOX_BOOKED, is BLACKBOX_TESTS and, where the farm books VMs (`[buildrules_re]
+# vm_properties` is set, buildrules' `vm_booking_configured()`), BLACKBOX_VM_TESTS: a VM test is
+# incompatible on a farm that books none, and a suite that named it there would be too. The list
+# is the suite's `tests`, which `buck2 test` follows to the tests it runs: a `test_suite` is not a
 # test itself, and `buck2 test` of it alone, with `test_deps` only, would run nothing. It is also
 # its `test_deps`, so `buck2 build //:blackbox` builds each test's driver and package.
 BLACKBOX_TESTS = [
@@ -66,10 +71,21 @@ BLACKBOX_TESTS = [
     "//crates/js-server-blackbox:restart",
 ]
 
+BLACKBOX_VM_TESTS = [
+    # The host's contract: the host memory the agent reports leaves out what the kernel can take
+    # back (its reclaimable slab and page cache).
+    "//crates/js-blackbox:memory_reading",
+    # The host's contract: jobs of one class over their booking stay inside the package's slice,
+    # and a unit outside it is neither reclaimed nor killed.
+    "//crates/js-blackbox:slice_containment",
+]
+
+BLACKBOX_BOOKED = BLACKBOX_TESTS + (BLACKBOX_VM_TESTS if vm_booking_configured() else [])
+
 test_suite(
     name = "blackbox",
-    test_deps = BLACKBOX_TESTS,
-    tests = BLACKBOX_TESTS,
+    test_deps = BLACKBOX_BOOKED,
+    tests = BLACKBOX_BOOKED,
 )
 
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside

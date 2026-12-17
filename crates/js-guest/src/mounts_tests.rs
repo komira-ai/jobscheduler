@@ -49,6 +49,63 @@ fn a_mounts_disk_and_outputs_directory_are_named_by_its_index() {
     assert_eq!(outputs_dir(12), "m/12");
 }
 
+/// Asserts the guest's device of each place among the drives is the kernel's name for the
+/// virtio block device attached at that place, across the end of each run of letters.
+/// Catches a device found by a name the VMM never gives (Firecracker's serials are not drive
+/// ids, so `/dev/disk/by-id/virtio-seed` never appears and the guest agent never starts) and
+/// a place off by one, where the guest would read its token from the overlay.
+#[test]
+fn each_place_among_the_drives_is_the_kernels_device_of_that_place() {
+    let named = |position| device(position).display().to_string();
+    assert_eq!(named(0), "/dev/vda");
+    assert_eq!(named(1), "/dev/vdb");
+    assert_eq!(named(12), "/dev/vdm");
+    assert_eq!(named(25), "/dev/vdz");
+    assert_eq!(named(26), "/dev/vdaa");
+    assert_eq!(named(27), "/dev/vdab");
+    assert_eq!(named(701), "/dev/vdzz");
+    assert_eq!(named(702), "/dev/vdaaa");
+}
+
+/// Asserts the fixed drives' devices, in the order the host lists them: the root, its
+/// writable layer (which the image's early init mounts as `/dev/vdb`), then the seed, inputs
+/// and outputs disks. Catches the list reordered on one side only.
+#[test]
+fn the_fixed_drives_are_the_first_five_devices() {
+    let devices: Vec<String> = (0..DRIVES.len())
+        .map(|p| format!("{} {}", DRIVES[p], device(p).display()))
+        .collect();
+    assert_eq!(
+        devices,
+        [
+            "rootfs /dev/vda",
+            "overlay /dev/vdb",
+            "seed /dev/vdc",
+            "inputs /dev/vdd",
+            "outputs /dev/vde",
+        ]
+    );
+}
+
+/// Asserts a read-only mount's disk comes after the fixed drives, at its place among the
+/// table's read-only mounts: not by its index, and a read-write mount between them takes no
+/// place. Catches a disk found by index, which is wrong as soon as the put mount's index
+/// comes first or the table lists the mounts in another order than their indexes.
+#[test]
+fn a_read_only_mounts_disk_is_placed_by_its_order_among_the_read_only_mounts() {
+    let table = MountTable {
+        mounts: vec![
+            mount(2, "/work/put", GuestMountMode::ReadWrite),
+            mount(1, "/work/deep", GuestMountMode::ReadOnly),
+            mount(0, "/work", GuestMountMode::ReadOnly),
+        ],
+    };
+    assert_eq!(table.position(1), 5);
+    assert_eq!(table.position(0), 6);
+    assert_eq!(read_only_at(&["/a", "/b", "/c"]).position(2), 7);
+    assert_eq!(read_only_at(&["/a", "/b", "/c"]).position(9), 8);
+}
+
 /// Asserts a directory with no table reads as a run with no mounts. Catches an inputs disk
 /// made without a table (an older helper's) refusing every run.
 #[test]

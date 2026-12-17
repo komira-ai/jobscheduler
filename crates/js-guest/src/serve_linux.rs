@@ -18,7 +18,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use js_guest::mounts::{GuestMount, GuestMountMode, MountTable, drive_id, outputs_dir};
+use js_guest::mounts::{GuestMount, GuestMountMode, MountTable, device, outputs_dir};
 use js_guest::vsock;
 use js_guest::wire::TOKEN_LEN;
 
@@ -34,9 +34,6 @@ pub(crate) const DIAL_PAUSE: Duration = Duration::from_millis(500);
 
 /// Binds a Unix socket path, as [`serve::bind`] does.
 pub(crate) type Bind = Box<dyn Fn(&Path) -> Result<UnixListener, String>>;
-
-/// The directory of the guest's disks by drive id; the VMM gives a drive's id as its serial.
-const DISKS_BY_ID: &str = "/dev/disk/by-id";
 
 /// How the agent reaches the host and waits between tries.
 ///
@@ -177,7 +174,7 @@ impl<'a> RunMounts<'a> {
     fn make(&mut self) -> Result<(), String> {
         let table = self.table.clone()?;
         for mount in table.in_order() {
-            self.mount(mount)
+            self.mount(&table, mount)
                 .map_err(|e| format!("mounting {} at {}: {e}", mount.index, mount.target))?;
             self.mounted.push(PathBuf::from(&mount.target));
         }
@@ -189,15 +186,14 @@ impl<'a> RunMounts<'a> {
         Ok(())
     }
 
-    /// One mount: a read-only disk found by its drive id, or a new directory of the outputs
-    /// disk bound read-write.
-    fn mount(&self, mount: &GuestMount) -> Result<(), String> {
+    /// One mount: a read-only disk found by its place among the VM's drives
+    /// ([`MountTable::position`]), or a new directory of the outputs disk bound read-write.
+    fn mount(&self, table: &MountTable, mount: &GuestMount) -> Result<(), String> {
         let target = Path::new(&mount.target);
         self.system.make_dirs(target)?;
         match mount.mode {
             GuestMountMode::ReadOnly => {
-                let device =
-                    Path::new(DISKS_BY_ID).join(format!("virtio-{}", drive_id(mount.index)));
+                let device = device(table.position(mount.index));
                 self.system.mount_read_only(&device, target, mount.no_exec)
             }
             GuestMountMode::ReadWrite => {

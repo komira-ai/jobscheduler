@@ -49,16 +49,26 @@ fn root_guest_with_a_unix_socket_exits_2() {
 /// (`images/vm-guest/files/kbf-guest.service`), its program first: the committed file, read
 /// as the test runs, so the line the test parses is the one the guest boots with.
 fn unit_line() -> Vec<String> {
+    unit_words("ExecStart=")
+}
+
+/// The words of the first line of the committed unit that starts with `key`, after it.
+fn unit_words(key: &str) -> Vec<String> {
     let unit = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../images/vm-guest/files/kbf-guest.service");
     let text = std::fs::read_to_string(&unit).unwrap();
-    let exec = text
-        .lines()
-        .find_map(|line| line.strip_prefix("ExecStart="));
-    exec.unwrap()
+    let line = text.lines().find_map(|line| line.strip_prefix(key));
+    line.unwrap()
         .split_whitespace()
         .map(str::to_owned)
         .collect()
+}
+
+/// The guest's device of the fixed drive `id`: its place in `js_guest::mounts::DRIVES`, the
+/// order the host lists the drives in `vm.json`.
+fn fixed_device(id: &str) -> PathBuf {
+    let drives = js_guest::mounts::DRIVES;
+    js_guest::mounts::device(drives.iter().position(|d| *d == id).unwrap())
 }
 
 /// Proves that `--root-guest` lifts the root refusal for `serve` and for nothing else: a
@@ -120,10 +130,12 @@ fn workdir_with_a_unix_socket_exits_2() {
 }
 
 /// Proves the committed unit's own command line runs the program the image installs and
-/// parses, with every flag landing in its own field (`--workdir` giving `/work`). Catches a
-/// flag renamed or dropped in the unit or in the program alone (the unit would then fail at
-/// boot, in a guest no test sees) and the two transports being accepted together or neither
-/// being required.
+/// parses, with every flag landing in its own field (`--workdir` giving `/work`), and names
+/// the seed, inputs and outputs disks by their places among the drives the host attaches.
+/// Catches a flag renamed or dropped in the unit or in the program alone (the unit would then
+/// fail at boot, in a guest no test sees), a disk named under `/dev/disk/by-id` (Firecracker
+/// gives no drive id as a serial, so the agent would wait for a device that never comes), and
+/// the two transports being accepted together or neither being required.
 #[test]
 fn the_units_command_line_parses_and_one_transport_is_required() {
     let line = unit_line();
@@ -144,17 +156,12 @@ fn the_units_command_line_parses_and_one_transport_is_required() {
     };
     assert_eq!(unix_socket, None);
     assert_eq!(vsock_port, Some(5002));
-    assert_eq!(token_file, PathBuf::from("/dev/disk/by-id/virtio-seed"));
+    assert_eq!(token_file, fixed_device("seed"));
+    assert_eq!(token_file, PathBuf::from("/dev/vdc"));
     assert_eq!(inputs, PathBuf::from("/inputs"));
     assert_eq!(outputs, PathBuf::from("/outputs"));
-    assert_eq!(
-        inputs_disk,
-        Some(PathBuf::from("/dev/disk/by-id/virtio-inputs"))
-    );
-    assert_eq!(
-        outputs_disk,
-        Some(PathBuf::from("/dev/disk/by-id/virtio-outputs"))
-    );
+    assert_eq!(inputs_disk, Some(fixed_device("inputs")));
+    assert_eq!(outputs_disk, Some(fixed_device("outputs")));
     assert_eq!(workdir, Some(PathBuf::from("/work")));
     assert!(root_guest);
 
@@ -165,6 +172,33 @@ fn the_units_command_line_parses_and_one_transport_is_required() {
         let args = head.iter().chain(&rest).copied();
         assert!(Cli::try_parse_from(args).is_err(), "{head:?}");
     }
+}
+
+/// Proves the unit waits for, and is bound to, the systemd device units of exactly the three
+/// disks its command line reads: the seed, inputs and outputs disks at their places among the
+/// drives. Catches a unit bound to a device that never appears, which leaves the agent
+/// unstarted (`inactive (dead)`) and the host waiting for the guest until its ready timeout,
+/// with nothing on the console.
+#[test]
+fn the_unit_waits_for_the_devices_of_the_disks_it_reads() {
+    let units: Vec<String> = ["seed", "inputs", "outputs"]
+        .iter()
+        .map(|id| {
+            let device = fixed_device(id);
+            format!(
+                "dev-{}.device",
+                device.file_name().unwrap().to_str().unwrap()
+            )
+        })
+        .collect();
+    assert_eq!(
+        units,
+        ["dev-vdc.device", "dev-vdd.device", "dev-vde.device"]
+    );
+    assert_eq!(unit_words("BindsTo="), units);
+    let mut after = units.clone();
+    after.push("local-fs.target".to_owned());
+    assert_eq!(unit_words("After="), after);
 }
 
 fn h() -> H {

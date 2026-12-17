@@ -284,3 +284,45 @@ fn wait_ready_gives_up_when_nobody_dials() {
         "VM run-1: wait for the guest failed: the guest agent did not connect within 1s"
     );
 }
+
+/// Asserts a wait that fails names the end of the guest's console after what it already said:
+/// the last 4096 bytes of `console.log`, its first line cut off, for a guest that never dials,
+/// and after the jailer's log for a Firecracker that ended; a console of blanks adds nothing.
+/// Catches a failed boot whose console is dropped, so a farm failure cannot be read without
+/// booting the image again elsewhere, and one that carries a whole console of any size.
+#[test]
+fn a_failed_wait_names_the_end_of_the_guest_console() {
+    let r = Rig::new();
+    r.booted();
+    let console = r.layout().run_file(CONSOLE_LOG);
+    let early = "x".repeat(100);
+    let last = "Kernel panic - not syncing: VFS: Unable to mount root fs";
+    let filler = "y".repeat(4096 - last.len() - 2);
+    std::fs::write(&console, format!("{early}\n{filler}\n{last}\n")).expect("console");
+    assert_eq!(
+        err_of(r.driver.wait_ready(&r.vm)),
+        format!(
+            "VM run-1: wait for the guest failed: the guest agent did not connect within 1s; \
+             guest console: {filler}\n{last}"
+        )
+    );
+
+    let r = Rig::new();
+    r.booted();
+    std::fs::write(r.layout().run_file(JAILER_LOG), "kvm: no access\n").expect("log");
+    std::fs::write(r.layout().run_file(CONSOLE_LOG), "init: no /dev/vdc\n").expect("console");
+    lock(&r.host().script).alive_polls = Some(0);
+    assert_eq!(
+        err_of(r.driver.wait_ready(&r.vm)),
+        "VM run-1: wait for the guest failed: Firecracker ended before the guest agent \
+         connected; jailer log: kvm: no access; guest console: init: no /dev/vdc"
+    );
+
+    let r = Rig::new();
+    r.booted();
+    std::fs::write(r.layout().run_file(CONSOLE_LOG), " \n\t\n").expect("console");
+    assert_eq!(
+        err_of(r.driver.wait_ready(&r.vm)),
+        "VM run-1: wait for the guest failed: the guest agent did not connect within 1s"
+    );
+}

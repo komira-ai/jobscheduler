@@ -62,9 +62,9 @@ fn the_mount_reads_writes_and_makes_under_its_directory() {
     );
 }
 
-/// Catches `delegate` not passing the memory limits through to the files the kernel
-/// reads, the processes of the unit not moved into `supervisor/`, and the controllers
-/// not enabled in both the unit and `actions/`.
+/// Catches `delegate` not passing the memory limits and the leases' zswap writeback through
+/// to the files the kernel reads, the processes of the unit not moved into `supervisor/`,
+/// and the controllers not enabled in both the unit and `actions/`.
 #[test]
 fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
     let dir = host("delegate");
@@ -76,6 +76,7 @@ fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
             root: "/unit".to_owned(),
             actions: "/unit/actions".to_owned(),
             memory_min_capped: None,
+            zswap_writeback: ZswapWriteback::Off,
         }
     );
     let unit = dir.join("unit");
@@ -91,6 +92,7 @@ fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
         text(&unit.join("actions"), "memory.max"),
         (8u64 << 30).to_string()
     );
+    assert_eq!(text(&unit.join("actions"), "memory.zswap.writeback"), "0");
 }
 
 /// Catches `delegate` on a directory that is not cgroup v2 (no `cgroup.controllers` at
