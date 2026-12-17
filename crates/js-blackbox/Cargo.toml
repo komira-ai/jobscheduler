@@ -18,8 +18,8 @@ publish.workspace = true
 # install page has a user make one; its shapes are in install/. A third, `update_hook` (driver
 # tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it. The
 # install page's last steps, which the farm's job cannot run (a job needs root), are
-# tests/install_page.rs, ignored everywhere but the `live-podman` job of ci.yml, which follows the
-# page to a job's result with this checkout's server, agent and client.
+# tests/install_page.rs, ignored everywhere but the `agent-privilege` job of ci.yml, which follows
+# the page to a job's result with this checkout's server, agent and client.
 
 # The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
 [[bin]]
@@ -65,9 +65,14 @@ rustls.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
 # The client `js`, run in the test's process: tests/install_page.rs runs the install page's
-# commands with it, and tests/judge.rs parses them with its command line.
+# commands with it, and tests/judge.rs parses them with its command line. The registry in the
+# test's process (js-testkit's `oci-registry`) serves tests/install_page.rs the image the page
+# pulls, a layer tar of the runner's busybox, named by js-oci's digests.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 js-cli = { path = "../js-cli" }
+js-oci = { path = "../js-oci" }
+js-testkit = { path = "../js-testkit", features = ["oci-registry"] }
+tar.workspace = true
 
 [lints]
 workspace = true
@@ -76,7 +81,7 @@ workspace = true
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the driver is run by the blackbox_test target, and
 # ci.yml runs tests/judge.rs with the workspace, its coverage job measuring the library, and
-# tests/install_page.rs in its `live-podman` job.
+# tests/install_page.rs in its `agent-privilege` job.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]

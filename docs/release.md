@@ -955,7 +955,7 @@ the binary `js-blackbox-install-smoke` (`crates/js-blackbox/tests/bin/install_sm
 
 What the farm's job cannot do, which a host's install does: run dpkg and the package's maintainer
 script, apply the tmpfiles file, run systemd, mount the scratch disk, make the certificates with
-OpenSSL, or run a job (the job is an ordinary user, and the agent's job runtime needs root): the page's last steps, from its certificates to a job's result, are `crates/js-blackbox/tests/install_page.rs`, which ci.yml's `live-podman` job runs as root with this commit's server, agent and client. The
+OpenSSL, or run a job (the job is an ordinary user, and the agent's job runtime needs root): the page's last steps, from its certificates to a job's result, are `crates/js-blackbox/tests/install_page.rs`, which ci.yml's `agent-privilege` job runs as root with this commit's server, agent and client, the page's image served on the loopback. The
 test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. It is
 one of the gate's tests (the suite `//:blackbox`, step 8a).
 

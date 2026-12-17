@@ -1260,6 +1260,7 @@ dependencies = [
  "js-cli",
  "js-client",
  "js-lease-server",
+ "js-oci",
  "js-system-clock",
  "js-testkit",
  "js-types",
@@ -1267,6 +1268,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "serde_json",
+ "tar",
  "tokio",
 ]
 

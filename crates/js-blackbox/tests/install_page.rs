@@ -5,13 +5,15 @@
 //!
 //! The farm's install smoke (tests/bin/install_smoke.rs) cannot do this: its job is an ordinary
 //! user, and every runtime of the agent needs root. This test is `#[ignore]`d, and needs what the
-//! page's reader has: root, OpenSSL, a rootful Podman with the page's image already pulled (the
-//! agent pulls none), a user with a subordinate id range, and the agent this checkout built
-//! (`cargo build -p js-agent --bin js-agent`, which puts it beside the directory of this test's
-//! binary). The `live-podman` job of `.github/workflows/ci.yml` makes them and runs it under
-//! `sudo`, with two variables: `JS_LIVE_IMAGE`, the image it pulled, which must be the page's,
-//! and `JS_LIVE_SUBUID_USER`, the user whose range the agent maps the jobs onto, in the place of
-//! the page's `jsjob`, which only the package makes. A missing piece is a failure, never a skip.
+//! page's reader has: root, OpenSSL, a rootful Podman, a user with a subordinate id range, and the
+//! agent this checkout built (`cargo build -p js-agent --bin js-agent`, which puts it beside the
+//! directory of this test's binary). The `agent-privilege` job of `.github/workflows/ci.yml` makes
+//! them and runs it under `sudo`, with two variables: `JS_INSTALL_SUBUID_USER`, the user whose
+//! range the agent maps the jobs onto, in the place of the page's `jsjob`, which only the package
+//! makes; and `JS_B_BUSYBOX`, the runner's static busybox. The page's image is served by a registry
+//! in this process on the loopback (js-testkit's `oci-registry`), so the run needs no network: an
+//! image of one layer, the busybox and its `echo`, which the page's own `podman pull` fetches. A
+//! missing piece is a failure, never a skip.
 //!
 //! Each step, and what passes it:
 //!
@@ -21,15 +23,17 @@
 //!    smoke runs it), start;
 //! 3. the agent: the page's command line, with the program this checkout built, starts, and the
 //!    page's `js ... host list` lists it live within [`js_blackbox::SESSION_WITHIN`];
-//! 4. the job: the page's `submit`, `wait` and `result` each exit 0; `wait` prints
+//! 4. the job: the page's `podman pull` of the image exits 0, and the page's `submit`, `wait` and
+//!    `result` each exit 0; `wait` prints
 //!    `job <id> succeeded`, and `result` prints a line that is the job's last argument (the
 //!    page's `echo` prints it).
 //!
 //! What the page writes as a path under `/etc/jobscheduler`, `/etc/js-agent`,
 //! `/var/lib/jobscheduler` or `/var/lib/js-agent`, and its ports 7300 and 7301, are moved to the
 //! test's own ([`js_blackbox::relocate`]): the recipe's directory, a scratch directory, and ports
-//! the kernel picks. The scratch root is a tmpfs mounted for the run, so it is on a file system
-//! of its own, as the page's step 2 has it.
+//! the kernel picks; the page's image, to the same repository and the digest of the image the
+//! registry serves. The scratch root is a tmpfs mounted for the run, so it is on a file system of
+//! its own, as the page's step 2 has it.
 #![cfg(target_os = "linux")]
 
 use std::io::Write as _;
@@ -40,6 +44,8 @@ use js_blackbox::{
     INSTALL_AGENT, INSTALL_CERTIFICATES, INSTALL_CLIENT, INSTALL_POOL_BLOCK, INSTALL_PULL,
     INSTALL_SERVER, SESSION_WITHIN, Seen, block, commands, relocate,
 };
+use js_oci::Digest;
+use js_testkit::oci_registry::{Artifact, Fixture};
 use nix::mount::{MntFlags, MsFlags, mount, umount2};
 
 #[allow(
@@ -57,6 +63,9 @@ mod server;
 
 /// The page's subordinate-id user, which the package makes and the runner has not.
 const PAGE_SUBUID_USER: &str = "jsjob";
+
+/// The program of the job the page submits, which the image must hold beside its busybox.
+const JOB_PROGRAM: &str = "echo";
 
 fn need(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set: see the module docs"))
@@ -159,6 +168,54 @@ fn js(words: &[String]) -> Said {
     }
 }
 
+/// A tar of the image's one layer: `bin/busybox`, the runner's static busybox, and `bin/echo`,
+/// a link to it (busybox runs the program its name says), all owned by root of the image.
+fn busybox_layer(busybox: &[u8]) -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    let header = |kind: tar::EntryType, mode: u32, size: u64| {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(kind);
+        h.set_mode(mode);
+        h.set_size(size);
+        h.set_uid(0);
+        h.set_gid(0);
+        h.set_mtime(0);
+        h
+    };
+    let mut dir = header(tar::EntryType::Directory, 0o755, 0);
+    tar.append_data(&mut dir, "bin/", std::io::empty())
+        .expect("the layer's bin/");
+    let mut file = header(tar::EntryType::Regular, 0o755, busybox.len() as u64);
+    tar.append_data(&mut file, "bin/busybox", busybox)
+        .expect("the layer's busybox");
+    let mut link = header(tar::EntryType::Symlink, 0o777, 0);
+    tar.append_link(&mut link, format!("bin/{JOB_PROGRAM}"), "busybox")
+        .expect("the layer's echo");
+    tar.into_inner().expect("the layer")
+}
+
+/// The image of `layer` for this machine: an OCI manifest, its config (with the layer's digest
+/// as its one diff id, the layer being uncompressed) and the layer.
+fn image_of(layer: Vec<u8>) -> Artifact {
+    let architecture = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let config = format!(
+        r#"{{"architecture":"{architecture}","os":"linux","config":{{"Env":["PATH=/bin"]}},"rootfs":{{"type":"layers","diff_ids":["{}"]}}}}"#,
+        Digest::of(&layer)
+    );
+    Artifact::build(
+        "application/vnd.oci.image.manifest.v1+json",
+        None,
+        "application/vnd.oci.image.config.v1+json",
+        config.into_bytes(),
+        "application/vnd.oci.image.layer.v1.tar",
+        vec![layer],
+    )
+}
+
 /// The agent this checkout built: `js-agent` in the directory above this test's binary's.
 fn built_agent() -> PathBuf {
     let exe = std::env::current_exe().expect("the test's own path");
@@ -176,15 +233,32 @@ fn built_agent() -> PathBuf {
 }
 
 #[test]
-#[ignore = "root, OpenSSL, a rootful Podman and the page's image: run by the live-podman job"]
+#[ignore = "root, OpenSSL, a rootful Podman and a static busybox: run by the agent-privilege job"]
 fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let page = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/install.md"),
     )
     .expect("read docs/install.md");
-    let image = need("JS_LIVE_IMAGE");
-    let subuid_user = need("JS_LIVE_SUBUID_USER");
+    let subuid_user = need("JS_INSTALL_SUBUID_USER");
+    let busybox = std::fs::read(need("JS_B_BUSYBOX")).expect("read the runner's busybox");
     let program = built_agent();
+
+    // The page's image, served on the loopback: the same repository, this image's digest.
+    let runtime = tokio::runtime::Runtime::new().expect("the registry's runtime");
+    let registry = runtime.block_on(Fixture::start_plain());
+    let served = image_of(busybox_layer(&busybox));
+    registry.publish(&served);
+    let [page_pull]: [Vec<String>; 1] = page_commands(&page, INSTALL_PULL, &[])
+        .try_into()
+        .expect("one pull");
+    let page_image = page_pull.last().expect("the pull's image").clone();
+    let repository = page_image
+        .split_once('/')
+        .and_then(|(_, rest)| rest.split_once('@'))
+        .map(|(repository, _)| repository)
+        .unwrap_or_else(|| panic!("the page's image {page_image} is no host/repository@digest"));
+    let registry_at = registry.at("127.0.0.1");
+    let image = format!("{registry_at}/{repository}@{}", served.digest);
 
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-install-page");
     let certs = scratch.join("certs");
@@ -205,6 +279,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
         (":7300", agent_port.as_str()),
         (":7301", job_port.as_str()),
         (PAGE_SUBUID_USER, subuid_user.as_str()),
+        (page_image.as_str(), image.as_str()),
     ];
 
     // 1. The certificates, and the client token.
@@ -266,13 +341,30 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
         log,
     };
 
+    // 4. The image, pulled by the page's command from the registry, which a file of the test's
+    // own lets Podman reach over plain http.
     let [pull]: [Vec<String>; 1] = page_commands(&page, INSTALL_PULL, &moves)
         .try_into()
         .expect("one pull");
-    assert_eq!(
-        pull.last(),
-        Some(&image),
-        "the page's image is the one the workflow pulled"
+    let registries = scratch.join("registries.conf");
+    host::put(
+        &registries,
+        format!("[[registry]]\nlocation = \"{registry_at}\"\ninsecure = true\n"),
+        0o600,
+    );
+    let pulled = Command::new(&pull[0])
+        .args(&pull[1..])
+        .env("CONTAINERS_REGISTRIES_CONF", &registries)
+        .stdin(Stdio::null())
+        .output()
+        .expect("start the page's pull");
+    assert!(
+        pulled.status.success(),
+        "the page's pull {pull:?}: {}\n{}{}\nthe registry saw: {:?}",
+        pulled.status,
+        String::from_utf8_lossy(&pulled.stdout),
+        String::from_utf8_lossy(&pulled.stderr),
+        registry.requests()
     );
 
     let client = page_commands(&page, INSTALL_CLIENT, &moves);
@@ -312,7 +404,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     .within(&format!("{host_id} listed live"), SESSION_WITHIN)
     .unwrap_or_else(|why| panic!("{why}\n{}", agent.log()));
 
-    // 4. The job.
+    // 5. The job.
     for (step, command) in [("submit", submit), ("wait", wait), ("result", result)] {
         let said = js(command);
         assert_eq!(
