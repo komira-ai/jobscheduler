@@ -24,6 +24,12 @@ pub const POOL: &str = "blackbox";
 /// Where its certificate and key are written (below the package's `/etc/js-agent`, 0700 root).
 const IDENTITY: &str = "/etc/js-agent/identity";
 
+/// The file of its certificate, in [`IDENTITY`].
+const HOST_CERT_FILE: &str = "/etc/js-agent/identity/host.crt";
+
+/// The file of its key, in [`IDENTITY`].
+const HOST_KEY_FILE: &str = "/etc/js-agent/identity/host.key";
+
 /// How long the agent has, from its unit's start, to say hello: its start check and its first
 /// request.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(180);
@@ -60,19 +66,21 @@ fn identity() -> Result<(String, String), String> {
 pub fn start(standin: &Standin, extra: &[String]) -> Result<(), String> {
     let (cert, key) = identity()?;
     fs::create_dir_all(IDENTITY).map_err(|e| format!("make {IDENTITY}: {e}"))?;
-    let cert_at = format!("{IDENTITY}/host.crt");
-    let key_at = format!("{IDENTITY}/host.key");
-    for (at, text, mode) in [(&cert_at, cert, 0o644), (&key_at, key, 0o600)] {
-        fs::write(at, text).map_err(|e| format!("write {at}: {e}"))?;
+    // An error names the file by what it is, never by the path or bytes written to it.
+    for (what, at, text, mode) in [
+        ("the host's certificate", HOST_CERT_FILE, cert, 0o644),
+        ("the host's key", HOST_KEY_FILE, key, 0o600),
+    ] {
+        fs::write(at, text).map_err(|e| format!("write {what}: {e}"))?;
         fs::set_permissions(at, fs::Permissions::from_mode(mode))
-            .map_err(|e| format!("chmod {at}: {e}"))?;
+            .map_err(|e| format!("set the mode of {what}: {e}"))?;
     }
     let mut flags = vec![
         format!("--server={}", standin.url()),
         format!("--pool={POOL}"),
         format!("--host-id={HOST_ID}"),
-        format!("--host-cert={cert_at}"),
-        format!("--host-key={key_at}"),
+        format!("--host-cert={HOST_CERT_FILE}"),
+        format!("--host-key={HOST_KEY_FILE}"),
     ];
     flags.extend_from_slice(extra);
     system::start_agent(&flags)
