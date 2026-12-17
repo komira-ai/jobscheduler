@@ -211,7 +211,7 @@ Then, with the CA and the token from the certificates' step:
 
 ```sh ignore (needs the running server and agent above; the install page test runs these commands)
 js --server https://localhost:7301 --ca-cert /etc/jobscheduler/ca.pem --token-file /etc/jobscheduler/client-token host list
-js --server https://localhost:7301 --ca-cert /etc/jobscheduler/ca.pem --token-file /etc/jobscheduler/client-token job submit --id hello-1 --spec.image docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec --spec.args ehco --spec.args hello-from-jobscheduler --spec.wall-limit-seconds 5m
+js --server https://localhost:7301 --ca-cert /etc/jobscheduler/ca.pem --token-file /etc/jobscheduler/client-token job submit --id hello-1 --spec.image docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec --spec.args echo --spec.args hello-from-jobscheduler --spec.wall-limit-seconds 5m
 js --server https://localhost:7301 --ca-cert /etc/jobscheduler/ca.pem --token-file /etc/jobscheduler/client-token job wait --job-id hello-1
 js --server https://localhost:7301 --ca-cert /etc/jobscheduler/ca.pem --token-file /etc/jobscheduler/client-token job result --job-id hello-1
 ```

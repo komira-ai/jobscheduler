@@ -30,7 +30,9 @@ def _flags_reference_impl(ctx):
         ),
         category = "flags_reference",
     )
-    return [DefaultInfo(default_output = page, other_outputs = [scratch])]
+    # The page is also a `RunInfo` of itself, as `docs_site`'s `tools` take one (the root BUCK binds it to the site's blocks): a
+    # block that named the tool would be given the page's path.
+    return [DefaultInfo(default_output = page, other_outputs = [scratch]), RunInfo(args = cmd_args(page))]
 
 flags_reference = rule(
     impl = _flags_reference_impl,
