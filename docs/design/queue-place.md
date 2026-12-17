@@ -66,7 +66,7 @@ pass whose queue holds a job older than the cap orders it again at the pass's ti
   60), and of every `pr-check` or `target` job that has waited less than an hour; a check that has waited an hour or more ties
   with it at 90 and goes first by its earlier submit; release work that has waited more than 30 minutes goes ahead of it, and
   release work that has waited less goes behind it;
-- **no class waits for ever.** A check waits behind release work submitted at most 30 minutes after it, however much release work
+- **no class but `default` waits for ever.** A check waits behind release work submitted at most 30 minutes after it, however much release work
   there is, and once both have waited the hour the class alone decides. That is the bound on what release urgency costs the
   checks. Release work waits behind merge-queue work submitted at most 30 minutes after it, and a check behind merge-queue work
   submitted at most an hour after it. `default` work is the one exception: its age counts at most the hour, 60 minutes against a
@@ -180,7 +180,8 @@ same (`js_sched::walk_in_order`), on a page of its own: [queue-backfill.md](queu
 
 - `js_queue_wait_seconds` is every placed job's wait from its submit. `js_queue_wait_release_seconds`,
   `js_queue_wait_pr_check_seconds` and `js_queue_wait_merge_queue_seconds` are the waits of the placed jobs of the classes
-  `release`, `pr-check` and `merge-queue`, each a part of it. The classes `default` and `target` have no family of their own: their waits are in `js_queue_wait_seconds` alone.
+  `release`, `pr-check` and `merge-queue`, each a part of it. The classes `default` and `target` have no family of their own:
+  their waits are in `js_queue_wait_seconds` alone.
 - Once the clients have classes (section 5), on a busy day the release jobs' mean wait
   (`rate(js_queue_wait_release_seconds_sum[1h]) / rate(js_queue_wait_release_seconds_count[1h])`) should be under the checks'
   (the same over `js_queue_wait_pr_check_seconds`), where it was 12 to 19 minutes behind them: release work goes ahead of every

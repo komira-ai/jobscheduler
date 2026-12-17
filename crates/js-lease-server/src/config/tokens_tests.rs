@@ -630,9 +630,9 @@ fn a_reload_replaces_the_whole_set_or_nothing() {
 }
 
 /// Asserts that a `[[client]]` table's `class` is the class of the client's jobs (`release`,
-/// `pr-check`, `target`, `merge-queue`, or `default` when the table gives none), that a class that is no class,
-/// or no string, is refused at start at its `class` key without repeating the value, and that a
-/// reload of the tokens keeps every client's class. Catches a class read and dropped, a misspelt
+/// `pr-check`, `target`, `merge-queue`, or `default` when the table gives none), that a class
+/// that is no class, or no string, is refused at start at its `class` key without repeating the
+/// value, and that a reload of the tokens keeps every client's class. Catches a class read and dropped, a misspelt
 /// class let through as another, a refusal that echoes what was given, and a reload that puts
 /// every client back in the default class.
 #[test]
