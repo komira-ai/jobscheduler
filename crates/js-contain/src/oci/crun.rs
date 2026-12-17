@@ -414,7 +414,8 @@ impl Crun {
     }
 
     /// [`Crun::kill`], waiting at most `wait` for the state of a container that is being
-    /// recorded or is ending.
+    /// recorded, and at most `wait` again for one that is ending: a kill that fails while
+    /// the state stays unrecorded returns its failure after both waits.
     async fn kill_waiting(
         &self,
         lease: &Path,
@@ -550,8 +551,9 @@ impl Crun {
 
 /// How long a failed `crun kill` or `crun delete` waits for the container's state to be removed by
 /// the `crun run` that owns it, and a failed `crun kill` of a container not yet recorded waits
-/// for that run to record it. That run is doing so already; the wait ends the moment the
-/// directory is gone or the record is there.
+/// for that run to record it (each wait at most this long, so such a kill waits at most twice
+/// this). That run is doing so already; each wait ends the moment the directory is gone or the
+/// record is there.
 const STATE_REMOVAL_WAIT: Duration = Duration::from_secs(3);
 
 /// The file in a container's state directory that records it, which `crun kill` reads.

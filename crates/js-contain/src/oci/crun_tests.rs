@@ -365,7 +365,7 @@ async fn a_failed_kill_is_a_success_once_the_state_is_gone() {
 fn kill_stand_in(lease: &Path, body: &str) -> Crun {
     let program = lease.join("crun");
     let script = format!(
-        "#!/bin/sh\necho \"$*\" >> {}\nstate={}\n{body}\n",
+        "#!/bin/sh\necho \"$*\" >> '{}'\nstate='{}'\n{body}\n",
         lease.join("calls").display(),
         state_dir(lease).join("c").display()
     );
