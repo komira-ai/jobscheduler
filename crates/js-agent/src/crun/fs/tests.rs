@@ -7,6 +7,7 @@
 //! can hold a lookup or a check until the test lets it go).
 //! Every bound is passed on the caller's clock (`now`), never waited for.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::fd::{AsRawFd as _, BorrowedFd, OwnedFd};
@@ -153,6 +154,9 @@ impl MountCalls for Mounts {
 /// Where a held read says it began, and the word it waits for.
 pub(super) type Gate = (Mutex<Sender<()>>, Mutex<Receiver<()>>);
 
+/// The checks a [`Paths`] holds one by one, by number, each with the sender whose drop lets it go.
+pub(super) type Holds = Arc<Mutex<BTreeMap<usize, Sender<()>>>>;
+
 /// The gives a recording [`Paths`] was asked for: each name and the ids it was to get.
 pub(super) type Gives = Vec<(std::ffi::OsString, (u32, u32))>;
 
@@ -191,6 +195,10 @@ pub(super) struct Paths {
     /// say they began, then wait for a word, when set: a request its file system reads and
     /// never answers, while it answers every request after it.
     pub(super) hang_next: Option<(Arc<AtomicUsize>, Gate)>,
+    /// Each check says its number (counted from 0) on the sender, then waits until the test
+    /// drops the sender of its own that it put in the map under that number, when set: so the
+    /// test lets go the probe it names, in any order it chooses.
+    pub(super) hold_each: Option<(Mutex<Sender<usize>>, Holds)>,
     /// The check of this number (counted from 0) panics, as a thread lost to a fault does.
     pub(super) panic_check: Option<usize>,
     /// A directory that answers but may not be listed, as the root of tierstore's file system
@@ -261,6 +269,18 @@ impl Paths {
         };
         (paths, count, beginning, go)
     }
+
+    /// Reads where each check waits until the test lets it go by its number: the number is said
+    /// on the receiver returned, and dropping the sender under it in the [`Holds`] lets it go.
+    pub(super) fn holding_each_check() -> (Self, Receiver<usize>, Holds) {
+        let (began, beginning) = channel();
+        let holds = Holds::default();
+        let paths = Self {
+            hold_each: Some((Mutex::new(began), Arc::clone(&holds))),
+            ..Self::default()
+        };
+        (paths, beginning, holds)
+    }
 }
 
 impl Paths {
@@ -281,6 +301,12 @@ impl Paths {
             taken.is_ok()
         });
         wait_at(hangs.map(|(_, gate)| gate));
+        if let Some((began, holds)) = &self.hold_each {
+            let (go, going) = channel::<()>();
+            holds.lock().expect("holds").insert(number, go);
+            let _ = began.lock().expect("began").send(number);
+            let _ = going.recv();
+        }
         match *self.gone.lock().expect("gone") {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
             None => Ok(()),

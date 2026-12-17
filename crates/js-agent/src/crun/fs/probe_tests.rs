@@ -113,8 +113,8 @@ fn a_probe_answered_a_refusal_makes_the_root_ready() {
 /// check numbered 1) never answers, and the root serves again; the root is said not ready, its
 /// probe late, up to [`PROBE_MS`] after that probe was asked, with no other probe asked; the
 /// probe asked then finds the root answering and makes it ready, and a lookup beneath it
-/// succeeds. When the first probe answers at last, the root stays ready and no probe is followed
-/// any more.
+/// succeeds, and the first probe, asked before it, is followed no more; when it answers at last,
+/// the root stays ready.
 #[test]
 fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() {
     let dir = scratch("fs-probe-lost");
@@ -134,6 +134,7 @@ fn a_root_whose_first_probe_never_answers_is_ready_once_a_later_probe_answers() 
     assert_eq!(checks.load(Ordering::SeqCst), 2, "no second probe yet");
     let back = until(|| Some(fs_.gone_roots(10 + PROBE_MS)).filter(BTreeMap::is_empty));
     assert_eq!(back, BTreeMap::new());
+    assert!(fs_.probes.is_empty(), "the lost probe is followed no more");
     assert_eq!(checks.load(Ordering::SeqCst), 3, "one more probe");
     assert_eq!(looked_up(&mut fs_, "back", &tree), FsPrepared::Ready);
     drop(go);
