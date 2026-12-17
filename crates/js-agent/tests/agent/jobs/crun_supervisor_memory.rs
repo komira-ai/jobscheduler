@@ -151,11 +151,12 @@ fn of_zswap(lines: &[String]) -> Vec<String> {
 }
 
 /// Asserts that opening the crun runtime turns the jobs' zswap writeback off: the tree's
-/// `unit/actions/memory.zswap.writeback` reads 0 and nothing is said of it. Then, on a tree
+/// `unit/actions/memory.zswap.writeback` reads 0 and nothing is said of it, and a restart of
+/// the agent over the same tree writes it again after a 1 was put there. Then, on a tree
 /// where that file cannot be opened (`ENOENT`, as on a kernel before Linux 6.8), the runtime
 /// still opens and says one warning, word for word, naming the file and what is lost. Catches
-/// the setting not reaching the jobs' cgroup, a start refused on an older kernel, and an older
-/// kernel passed over in silence.
+/// the setting not reaching the jobs' cgroup or lost at a restart, a start refused on an older
+/// kernel, and an older kernel passed over in silence.
 #[test]
 fn the_runtime_turns_the_jobs_zswap_writeback_off_and_warns_where_the_kernel_has_none() {
     let _own = NODE_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
@@ -164,6 +165,13 @@ fn the_runtime_turns_the_jobs_zswap_writeback_off_and_warns_where_the_kernel_has
     let lines = open(&mount, &own, &crun_settings());
     let file = mount.join("unit/actions/memory.zswap.writeback");
     assert_eq!(fs::read_to_string(&file).expect("written"), "0");
+    assert_eq!(of_zswap(&lines), Vec::<String>::new());
+
+    // A restart of the agent in the same unit (its cgroups and the jobs' left where they
+    // are) writes it again, whatever was written there in between.
+    fs::write(&file, "1\n").expect("set back on");
+    let lines = open(&mount, &own, &crun_settings());
+    assert_eq!(fs::read_to_string(&file).expect("written again"), "0");
     assert_eq!(of_zswap(&lines), Vec::<String>::new());
 
     let (mount, own) = tree("zwb-none", None);
