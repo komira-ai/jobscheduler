@@ -850,6 +850,13 @@ pub const ALLOWED: &[Allowed] = &[
         reason: "the real clock given to wait_gone_by on crun's delete path; the cell starts no container",
     },
     Allowed {
+        file: "crates/js-contain/src/oci/crun.rs",
+        item: "wait_recorded",
+        token: Token::InstantNow,
+        sites: 1,
+        reason: "the real clock of crun kill's wait for a started container's status file; the cell starts no container",
+    },
+    Allowed {
         file: "crates/js-contain/src/oci/supervise.rs",
         item: "wall_ms",
         token: Token::SystemTimeNow,

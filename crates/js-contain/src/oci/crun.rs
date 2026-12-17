@@ -405,14 +405,17 @@ impl Crun {
     }
 
     /// Sends signal `signal` (a number) to the container's main process. A container with
-    /// no state (it has ended, or is not made yet) has nothing to signal, which is not an
-    /// error.
+    /// no state (it has ended, or `crun run` has not begun to make it) has nothing to
+    /// signal, which is not an error. A container `crun run` has started but not yet
+    /// recorded (its state has no [`STATUS_FILE`] yet) is signalled once it is recorded.
     pub(crate) async fn kill(&self, lease: &Path, id: &str, signal: u32) -> Result<(), String> {
         self.kill_waiting(lease, id, signal, STATE_REMOVAL_WAIT)
             .await
     }
 
-    /// [`Crun::kill`], waiting at most `wait` for the state of a container that is ending.
+    /// [`Crun::kill`], waiting at most `wait` for the state of a container that is being
+    /// recorded, and at most `wait` again for one that is ending: a kill that fails while
+    /// the state stays unrecorded returns its failure after both waits.
     async fn kill_waiting(
         &self,
         lease: &Path,
@@ -421,17 +424,29 @@ impl Crun {
         wait: Duration,
     ) -> Result<(), String> {
         let client = self.client(lease)?;
-        let failed = match client.kill(id, signal, None).await {
-            Ok(()) => return Ok(()),
-            Err(e @ Error::CommandFailed { .. }) => e,
-            Err(e) => return Err(format!("crun kill: {e}")),
-        };
-        // `crun` ran and refused. A container that ended as the kill came (its `crun run`
-        // exits and removes the state: first the status file, which the kill reads, then
-        // the directory) leaves a kill that fails on the missing file; once the state is
-        // gone the container is over, which is what the kill was for. The state of a kill
-        // that failed for another reason stays, and that failure is returned after the wait.
         let state = state_dir(lease).join(id);
+        // Looked at before the kill, so that a status file seen after a failed kill is
+        // known to have been written after the kill read it.
+        let was_recorded = state.join(STATUS_FILE).exists();
+        let Some(mut failed) = kill_once(&client, id, signal).await? else {
+            return Ok(());
+        };
+        // `crun run` makes the state directory, starts the container's process and only
+        // then writes the status file, which `crun kill` reads to find the container: a job
+        // can be up before its container is recorded, and a kill in between fails on the
+        // missing file. Once the file is there the container is recorded and the kill
+        // reaches it, so it is sent then (once: the kill that failed did not read the file).
+        if !was_recorded && recorded_since(&state, wait).await {
+            let Some(again) = kill_once(&client, id, signal).await? else {
+                return Ok(());
+            };
+            failed = again;
+        }
+        // `crun` ran and refused. A container that ended as the kill came (its `crun run`
+        // exits and removes the state, the status file the kill reads with it) leaves a
+        // kill that fails on the missing file; once the state is gone the container is
+        // over, which is what the kill was for. The state of a kill that failed for another
+        // reason stays, and that failure is returned after the wait.
         let gone = tokio::task::spawn_blocking(move || wait_gone(&state, wait)).await;
         match gone {
             Ok(true) => Ok(()),
@@ -535,9 +550,16 @@ impl Crun {
 }
 
 /// How long a failed `crun kill` or `crun delete` waits for the container's state to be removed by
-/// the `crun run` that owns it. That run is removing it already; the wait ends the moment
-/// the directory is gone.
+/// the `crun run` that owns it, and a failed `crun kill` of a container not yet recorded waits
+/// for that run to record it (each wait at most this long, so such a kill waits at most twice
+/// this). That run is doing so already; each wait ends the moment the directory is gone or the
+/// record is there.
 const STATE_REMOVAL_WAIT: Duration = Duration::from_secs(3);
+
+/// The file in a container's state directory that records it, which `crun kill` reads.
+/// `crun run` (1.14) writes it (as `status.tmp`, renamed) after the container's process
+/// has started, and removes it with the directory when the container has ended.
+const STATUS_FILE: &str = "status";
 
 /// How long a `crun` command that is waited for (`kill`, `delete`, `state`, the blocking
 /// helper) may take before it is killed and counts as failed.
@@ -601,6 +623,39 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// One `crun kill` of the container `id` with `signal`: `None` once it signalled, the
+/// failure when `crun` ran and refused.
+///
+/// # Errors
+/// `crun` could not be run.
+async fn kill_once(client: &Runc, id: &str, signal: u32) -> Result<Option<Error>, String> {
+    match client.kill(id, signal, None).await {
+        Ok(()) => Ok(None),
+        Err(e @ Error::CommandFailed { .. }) => Ok(Some(e)),
+        Err(e) => Err(format!("crun kill: {e}")),
+    }
+}
+
+/// Whether the container whose state directory is `state` has been recorded (its
+/// [`STATUS_FILE`] is there), waiting at most `limit` for the file or for the directory to
+/// go (a container that ended, or was never made, is not recorded).
+async fn recorded_since(state: &Path, limit: Duration) -> bool {
+    let at = state.to_path_buf();
+    let settled = tokio::task::spawn_blocking(move || wait_recorded(&at, limit)).await;
+    matches!(settled, Ok(true)) && state.join(STATUS_FILE).exists()
+}
+
+/// Whether the state directory `state` holds its [`STATUS_FILE`] or is gone, polling until
+/// `limit` has passed.
+fn wait_recorded(state: &Path, limit: Duration) -> bool {
+    wait_until_by(
+        &|| !state.exists() || state.join(STATUS_FILE).exists(),
+        limit,
+        &Instant::now,
+        &nap,
+    )
+}
+
 /// Whether `path` is gone, polling until `limit` has passed.
 fn wait_gone(path: &Path, limit: Duration) -> bool {
     wait_gone_by(path, limit, &Instant::now, &nap)
@@ -613,9 +668,19 @@ fn nap() {
 
 /// [`wait_gone`] with the clock and the pause given, so a test drives each side of the loop.
 fn wait_gone_by(path: &Path, limit: Duration, now: &dyn Fn() -> Instant, pause: &dyn Fn()) -> bool {
+    wait_until_by(&|| !path.exists(), limit, now, pause)
+}
+
+/// Whether `done` holds, looking again after each `pause` until `limit` has passed by `now`.
+fn wait_until_by(
+    done: &dyn Fn() -> bool,
+    limit: Duration,
+    now: &dyn Fn() -> Instant,
+    pause: &dyn Fn(),
+) -> bool {
     let deadline = now() + limit;
     loop {
-        if !path.exists() {
+        if done() {
             return true;
         }
         if now() >= deadline {
