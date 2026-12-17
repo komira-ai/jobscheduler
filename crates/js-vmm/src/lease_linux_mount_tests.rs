@@ -11,7 +11,7 @@ use js_vm_lease::OwnerIds;
 use super::guest::{exited, ready, recv, send, spawn_guest};
 use super::*;
 use crate::lease_linux_fake::{MkfsHook, USER, listing};
-use crate::lease_linux_mounts::{image_bytes, inode_count, measure};
+use crate::lease_linux_mounts::{image_bytes, inode_count, measure, table_of};
 
 /// The owner ids of the copied files in these tests (the fake host runs the writes as the
 /// test's own user, so these only travel).
@@ -206,6 +206,55 @@ fn the_mount_images_are_drives_after_the_fixed_five_linked_and_given_to_the_vm_u
         );
     }
     assert_eq!(r.vm_json()["drives"][4]["drive_id"], json!("outputs"));
+}
+
+/// Asserts each drive of the `vm.json` a boot with mounts writes is at the place the guest
+/// looks for it: a fixed drive at its place in `DRIVES`, and the disk of each read-only
+/// mount at the place the guest computes from the table the helper writes from the same
+/// mounts (`MountTable::position`); that those places are the devices `/dev/vda` to
+/// `/dev/vdg`; and that the kernel command line's root and writable layer are the first two.
+/// Catches the helper and the guest disagreeing on the order, where the guest
+/// would mount one mount's tree at another's target, or read its token from another disk.
+#[test]
+fn every_drive_is_at_the_place_the_guest_finds_it() {
+    let r = Rig::new();
+    let given = mounts(&r);
+    boot_with(&r, &given).expect("boot");
+    let table = table_of(&given);
+    let config = r.vm_json();
+    let drives = config["drives"].as_array().expect("drives");
+    let placed: Vec<String> = drives
+        .iter()
+        .map(|d| d["drive_id"].as_str().expect("id").to_owned())
+        .map(|id| {
+            let fixed = js_guest::mounts::DRIVES.iter().position(|d| *d == id);
+            let index = id.strip_prefix("inputs-").and_then(|i| i.parse().ok());
+            let place = fixed
+                .or_else(|| index.map(|i| table.position(i)))
+                .expect("known");
+            format!("{id} {}", js_guest::mounts::device(place).display())
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            "rootfs /dev/vda",
+            "overlay /dev/vdb",
+            "seed /dev/vdc",
+            "inputs /dev/vdd",
+            "outputs /dev/vde",
+            "inputs-0 /dev/vdf",
+            "inputs-3 /dev/vdg",
+        ]
+    );
+    let args: Vec<&str> = BOOT_ARGS.split_whitespace().collect();
+    let root = format!("root={}", js_guest::mounts::device(0).display());
+    let overlay = js_guest::mounts::device(1).display().to_string();
+    assert!(args.contains(&root.as_str()), "{BOOT_ARGS}");
+    assert!(
+        args.ends_with(&["--overlay", overlay.as_str()]),
+        "{BOOT_ARGS}"
+    );
 }
 
 /// Asserts a table the guest would refuse (two mounts at one target, a target at the guest's

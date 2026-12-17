@@ -26,6 +26,8 @@
 //!                               the store has free
 //!     outputs.ext4              sparse file the guest formats and mounts at /outputs
 //!     jailer.log                the jailer's and Firecracker's standard error
+//!     console.log               Firecracker's standard output: the guest's console, whose
+//!                               end a wait for a guest that never dials names
 //! <store>/jail/firecracker/<name>/root/
 //!                               the jail the jailer builds: hard links to the kernel, the
 //!                               base root disk and the run's disks (the mounts' too),
@@ -83,9 +85,9 @@ use js_vm_lease::{
 
 use crate::ext4;
 use crate::lease_linux_disks::{
-    INPUTS_BYTES, INPUTS_DIR, INPUTS_IMAGE, JAILER_LOG, KERNEL, Layout, OUTPUTS, OUTPUTS_BYTES,
-    OVERLAY, OVERLAY_BYTES, PID_FILE, ROOTFS, SEED, VM_JSON, VSOCK, check_name, image_name,
-    jailer_argv, make_sparse, parse_pid, vm_config, write_seed,
+    CONSOLE_LOG, INPUTS_BYTES, INPUTS_DIR, INPUTS_IMAGE, JAILER_LOG, KERNEL, Layout, OUTPUTS,
+    OUTPUTS_BYTES, OVERLAY, OVERLAY_BYTES, PID_FILE, ROOTFS, SEED, VM_JSON, VSOCK, check_name,
+    image_name, jailer_argv, make_sparse, parse_pid, vm_config, write_seed,
 };
 use crate::lease_linux_host::{VmHost, VmUser};
 use crate::lease_linux_mounts::{image_bytes, inode_count, measure, table_of};
@@ -95,6 +97,10 @@ use crate::lease_system::{Control, DriverTiming, EXEC_PORT, lock};
 
 /// How much of the jailer's log an error carries.
 const LOG_TAIL_BYTES: u64 = 1024;
+
+/// How much of the guest's console an error carries: enough for a kernel's or an init's last
+/// words before it stopped.
+const CONSOLE_TAIL_BYTES: u64 = 4096;
 
 /// The bytes an output is buffered by before it is written into the put mount.
 const COPY_BUFFER_BYTES: usize = 1 << 20;
@@ -463,17 +469,33 @@ fn stream(disk: &File, on_disk: &str, out: &mut File) -> Result<(), String> {
 
 /// The end of the jailer's log as a suffix for an error, or nothing.
 fn log_note(log: &Path) -> String {
+    tail_note(log, "jailer log", LOG_TAIL_BYTES)
+}
+
+/// The end of the guest's console ([`CONSOLE_LOG`] of the run) as a suffix for an error, or
+/// nothing.
+fn console_note(layout: &Layout) -> String {
+    tail_note(
+        &layout.run_file(CONSOLE_LOG),
+        "guest console",
+        CONSOLE_TAIL_BYTES,
+    )
+}
+
+/// The last `bytes` of the file `path` as a suffix for an error that names it `what`, or
+/// nothing when the file is missing or says nothing.
+fn tail_note(path: &Path, what: &str, bytes: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
-    let Ok(mut file) = std::fs::File::open(log) else {
+    let Ok(mut file) = std::fs::File::open(path) else {
         return String::new();
     };
     let len = file.metadata().map_or(0, |m| m.len());
-    let _ = file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL_BYTES)));
-    let mut bytes = Vec::new();
-    let _ = file.take(LOG_TAIL_BYTES).read_to_end(&mut bytes);
-    match String::from_utf8_lossy(&bytes).trim() {
+    let _ = file.seek(SeekFrom::Start(len.saturating_sub(bytes)));
+    let mut tail = Vec::new();
+    let _ = file.take(bytes).read_to_end(&mut tail);
+    match String::from_utf8_lossy(&tail).trim() {
         "" => String::new(),
-        text => format!("; jailer log: {text}"),
+        text => format!("; {what}: {text}"),
     }
 }
 
@@ -574,14 +596,16 @@ impl<H: VmHost> VmDriver for LinuxDriver<H> {
         let stream = loop {
             if clock.now() >= deadline {
                 return Err(fail(format!(
-                    "the guest agent did not connect within {:?}",
-                    self.timing.ready
+                    "the guest agent did not connect within {:?}{}",
+                    self.timing.ready,
+                    console_note(&layout)
                 )));
             }
             if !self.running(&layout) {
                 let log = log_note(&layout.run_file(JAILER_LOG));
+                let console = console_note(&layout);
                 return Err(fail(format!(
-                    "Firecracker ended before the guest agent connected{log}"
+                    "Firecracker ended before the guest agent connected{log}{console}"
                 )));
             }
             // Any other accept error is retried until the deadline.

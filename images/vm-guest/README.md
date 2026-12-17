@@ -50,7 +50,9 @@ What the image adds over the base:
 
 - `/usr/local/bin/kbf-guest` and `/etc/systemd/system/kbf-guest.service`, enabled. The unit starts
   `kbf-guest serve --root-guest --vsock-port 5002` with the seed, inputs and outputs disks
-  (`/dev/disk/by-id/virtio-seed`, `virtio-inputs`, `virtio-outputs`): the agent reads its token from
+  (`/dev/vdc`, `/dev/vdd`, `/dev/vde`, named by their places among the drives the host lists in
+  `vm.json`, `js_guest::mounts::DRIVES`; Firecracker shows the guest no drive id, so
+  `/dev/disk/by-id` names none of them): the agent reads its token from
   the seed disk, mounts the inputs disk read-only at `/inputs`, formats the outputs disk and mounts
   it at `/outputs`, dials the host over vsock and, when it gets the one command of the boot, makes
   the job's mounts from `/inputs/mounts.json` and the directory `/work` that `--workdir /work`

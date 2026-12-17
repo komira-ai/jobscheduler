@@ -1,19 +1,23 @@
 # The guest agent (docs/design/vm-leases-linux.md, sections 2.4, 2.5 and 9.4): it runs as root, which
-# only this unit allows (--root-guest), reads its token from the read-only seed disk (Firecracker
-# gives a disk's drive id as its serial), mounts the inputs disk read-only at /inputs, formats the
-# outputs disk and mounts it at /outputs, and dials the host's vsock port 5002. When it gets the
-# one command of the boot it makes the job's mounts from /inputs/mounts.json (each read-only tree
-# is the disk inputs-<index>, the put mount is a directory of /outputs bound read-write) and the
+# only this unit allows (--root-guest), reads its token from the read-only seed disk, mounts the
+# inputs disk read-only at /inputs, formats the outputs disk and mounts it at /outputs, and dials
+# the host's vsock port 5002. Each disk is named by its place among the VM's drives, the order the
+# host lists them in vm.json (js_guest::mounts::DRIVES): /dev/vda the root, /dev/vdb its writable
+# layer, /dev/vdc the seed, /dev/vdd the inputs, /dev/vde the outputs. Firecracker gives a disk
+# no drive id the guest sees (its serial is made of the host file's device and inode numbers), so
+# /dev/disk/by-id names none of them. When it gets the one command of the boot it makes the job's
+# mounts from /inputs/mounts.json (each read-only tree is the disk after those five at its place
+# among the read-only mounts, the put mount is a directory of /outputs bound read-write) and the
 # directory /work (--workdir), and runs the command in /work, writing to /outputs. When the
 # command's run is reported it unmounts the job's mounts and /outputs and reboots the guest, so no
 # restart policy is set: the guest runs one command per boot.
 [Unit]
 Description=kbf-guest, the job service's agent in the VM
-BindsTo=dev-disk-by\x2did-virtio\x2dseed.device dev-disk-by\x2did-virtio\x2dinputs.device dev-disk-by\x2did-virtio\x2doutputs.device
-After=dev-disk-by\x2did-virtio\x2dseed.device dev-disk-by\x2did-virtio\x2dinputs.device dev-disk-by\x2did-virtio\x2doutputs.device local-fs.target
+BindsTo=dev-vdc.device dev-vdd.device dev-vde.device
+After=dev-vdc.device dev-vdd.device dev-vde.device local-fs.target
 
 [Service]
-ExecStart=/usr/local/bin/kbf-guest serve --root-guest --vsock-port 5002 --token-file /dev/disk/by-id/virtio-seed --inputs-disk /dev/disk/by-id/virtio-inputs --inputs /inputs --outputs-disk /dev/disk/by-id/virtio-outputs --outputs /outputs --workdir /work
+ExecStart=/usr/local/bin/kbf-guest serve --root-guest --vsock-port 5002 --token-file /dev/vdc --inputs-disk /dev/vdd --inputs /inputs --outputs-disk /dev/vde --outputs /outputs --workdir /work
 
 [Install]
 WantedBy=multi-user.target
