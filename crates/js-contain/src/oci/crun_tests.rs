@@ -363,7 +363,7 @@ async fn a_failed_kill_is_a_success_once_the_state_is_gone() {
 /// arguments to the lease's `calls`, then runs `body`, in which `$state` is the
 /// container's state directory.
 fn kill_stand_in(lease: &Path, body: &str) -> Crun {
-    let program = lease.join("crun");
+    let program = lease.join("crun-stand-in");
     let script = format!(
         "#!/bin/sh\necho \"$*\" >> '{}'\nstate='{}'\n{body}\n",
         lease.join("calls").display(),
