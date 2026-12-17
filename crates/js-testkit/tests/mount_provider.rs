@@ -343,3 +343,26 @@ fn a_sweep_is_never_scripted() {
     });
     assert_eq!(rig.fake.prepared(), BTreeMap::new());
 }
+
+#[test]
+fn a_mount_of_a_source_the_fake_does_not_hold_answers_the_code_set_for_it() {
+    let rig = rig();
+    rig.fake
+        .answer_unprepared(Code::Unavailable, "the source is not prepared here");
+    run(async {
+        let mut client = client(rig.fake.socket().to_path_buf());
+        assert_eq!(
+            failure(mount(&mut client, "run1", 0).await),
+            (
+                Code::Unavailable,
+                "the source is not prepared here".to_owned()
+            )
+        );
+        // A source it holds is mounted as before.
+        prepare(&mut client, "run1", 0, "r1").await.unwrap();
+        assert_eq!(
+            mount(&mut client, "run1", 0).await.unwrap(),
+            mount_path(AGENT, "run1", 0)
+        );
+    });
+}

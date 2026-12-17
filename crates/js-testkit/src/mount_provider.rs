@@ -19,7 +19,8 @@
 //! [`FakeProvider::fail_release`] (`INTERNAL` for the next calls),
 //! [`FakeProvider::answer`] a code and a message for the next calls of a kind for a ref
 //! (a failed `Prepare`, `Mount` or `Release` changes nothing), [`FakeProvider::mount_at`]
-//! another path for the `Mount` of a ref, and [`FakeProvider::hold`] a kind of call, which
+//! another path for the `Mount` of a ref, [`FakeProvider::answer_unprepared`] the answer to a
+//! `Mount` of a source it does not hold, and [`FakeProvider::hold`] a kind of call, which
 //! then never answers until [`FakeProvider::unhold`] ([`FakeProvider::wait_parked`] waits
 //! until a held call has arrived). [`FakeProvider::requests`] is every request the fake
 //! received, in order, and [`FakeProvider::prepared`] the sources it holds.
@@ -84,6 +85,9 @@ struct Book {
     scripts: BTreeMap<(Kind, String), (tonic::Code, String, u32)>,
     /// The path `Mount` answers for the sources of a ref, in place of [`mount_path`].
     mount_paths: BTreeMap<String, String>,
+    /// What a `Mount` of a source the fake does not hold answers, in place of
+    /// `FAILED_PRECONDITION`.
+    unprepared: Option<(tonic::Code, String)>,
     held: BTreeSet<Kind>,
     /// The held calls waiting to be let go. A call whose client gave up stays counted.
     parked: u32,
@@ -200,7 +204,10 @@ impl MountProvider for Fake {
             return Err(status);
         }
         let Some(reference) = reference else {
-            return Err(Status::failed_precondition("the source was not prepared"));
+            return Err(match &book.unprepared {
+                Some((code, message)) => Status::new(*code, message.as_str()),
+                None => Status::failed_precondition("the source was not prepared"),
+            });
         };
         let path = book
             .mount_paths
@@ -353,6 +360,14 @@ impl FakeProvider {
             .book()
             .mount_paths
             .insert(reference.to_owned(), path.to_owned());
+    }
+
+    /// From now on a `Mount` of a source the fake does not hold answers `code` with `message`,
+    /// in place of `FAILED_PRECONDITION` "the source was not prepared": a test gives the answer
+    /// of the provider it stands in for (tierstore answers `UNAVAILABLE` for a source it has
+    /// not prepared, as after its restart).
+    pub fn answer_unprepared(&self, code: tonic::Code, message: &str) {
+        self.shared.book().unprepared = Some((code, message.to_owned()));
     }
 
     /// From now on a call of `kind` is recorded and then not answered, until

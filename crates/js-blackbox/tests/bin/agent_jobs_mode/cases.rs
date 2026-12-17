@@ -11,8 +11,8 @@ use std::time::Duration;
 use js_blackbox::Seen;
 use js_blackbox::fuse::Health;
 use js_blackbox::jobs_mode::{
-    GAP_FAILURES, JOBS, Want, backoff_problems, backoffs, down_then_up, job_fault, judge_end,
-    start_failures, tree_line,
+    GAP_FAILURES, JOBS, Want, backoff_problems, backoffs, call_problem, down_then_up, job_fault,
+    judge_end, start_failures, tree_line,
 };
 use js_testkit::mount_provider::{Kind, Seen as Call};
 use serde_json::{Value, json};
@@ -71,12 +71,19 @@ pub fn run(root: &std::path::Path) -> ExitCode {
     };
     let mut failed = 0;
     for (name, case) in CASES {
-        match case(&rig) {
-            Ok(()) => println!("agent-jobs-mode: {name}: passed"),
-            Err(why) => {
-                failed += 1;
-                eprintln!("agent-jobs-mode: {name}: FAILED: {why}");
-            }
+        let mut problems: Vec<String> = case(&rig).err().into_iter().collect();
+        // A case that failed may leave a job running, the provider stopped or the root dead:
+        // the next case starts from the host as the first found it.
+        problems.extend(
+            rig.settle()
+                .into_iter()
+                .map(|why| format!("left behind: {why}")),
+        );
+        if problems.is_empty() {
+            println!("agent-jobs-mode: {name}: passed");
+        } else {
+            failed += 1;
+            eprintln!("agent-jobs-mode: {name}: FAILED: {}", problems.join("; "));
         }
     }
     if failed == 0 {
@@ -141,6 +148,32 @@ fn ran(job: &str, result: &Value) -> Vec<String> {
     let seen = JobsHost::seen(job);
     if seen != line {
         problems.push(format!("its put directory holds {seen:?}, not {line:?}"));
+    }
+    problems
+}
+
+/// [`ran`] of a job's end, or why it has none: a run that did not start or end is one problem
+/// of the case, and the case goes on to its other checks.
+fn ran_or_why(job: &str, end: Result<Value, String>) -> Vec<String> {
+    match end {
+        Ok(result) => ran(job, &result),
+        Err(why) => vec![why],
+    }
+}
+
+/// The problems of a start that must end refused as `want`, and be the job's own fault exactly
+/// when `fault`; or why it has no end.
+fn refused_as(end: Result<Value, String>, want: &Want, fault: bool) -> Vec<String> {
+    let result = match end {
+        Ok(result) => result,
+        Err(why) => return vec![why],
+    };
+    let mut problems = judged(&result, want);
+    let detail = detail(&result);
+    match (job_fault(&detail), fault) {
+        (true, false) => problems.push(format!("{detail:?} is taken for the job's fault")),
+        (false, true) => problems.push(format!("{detail:?} is not taken for the job's fault")),
+        _ => {}
     }
     problems
 }
@@ -217,7 +250,9 @@ fn per_slot(rig: &JobsHost) -> Result<(), String> {
         rig.place(job, 1);
     }
     let names: Vec<&str> = jobs.iter().map(String::as_str).collect();
-    rig.wait_started(&names, 1)?;
+    if let Err(why) = rig.wait_started(&names, 1) {
+        return verdict("A1", vec![why]);
+    }
     for job in &jobs {
         rig.release(job)?;
     }
@@ -242,13 +277,13 @@ fn path_shapes(rig: &JobsHost) -> Result<(), String> {
 
     let linux = "a4-linux";
     rig.prepare(linux)?;
-    problems.extend(ran(linux, &rig.run(linux, 1)?));
+    problems.extend(ran_or_why(linux, rig.run(linux, 1)));
 
     let numbered = "a4-numbered";
     let at = format!("{HOST_ID}/js.{numbered}/a1/0");
     rig.prepare_at(numbered, &at)?;
     rig.with_provider(|p| p.mount_at(&JobsHost::tree_ref(numbered), &format!("/trees/{at}")))?;
-    problems.extend(ran(numbered, &rig.run(numbered, 1)?));
+    problems.extend(ran_or_why(numbered, rig.run(numbered, 1)));
 
     for (job, path, why) in [
         (
@@ -305,17 +340,14 @@ fn answer_classes(rig: &JobsHost) -> Result<(), String> {
         )
     })?;
     rig.place(job, 1);
-    let result = rig.wait_end(job, 1, END_WITHIN)?;
-    let mut mine = judged(
-        &result,
+    let mut mine = refused_as(
+        rig.wait_end(job, 1, END_WITHIN),
         &Want::Refused {
             code: "provider-refused".to_owned(),
             reason: Some(why.to_owned()),
         },
+        true,
     );
-    if !job_fault(&detail(&result)) {
-        mine.push("the job service would not take provider-refused for the job's fault".to_owned());
-    }
     let (prepares, _) = rig.with_provider(|p| tree_calls(&p.requests(), job))?;
     if prepares != 1 {
         mine.push(format!(
@@ -339,21 +371,15 @@ fn answer_classes(rig: &JobsHost) -> Result<(), String> {
         )
     })?;
     rig.place(job, 1);
-    let result = rig.wait_end(job, 1, END_WITHIN)?;
-    let mut mine = judged(
-        &result,
+    let mut mine = refused_as(
+        rig.wait_end(job, 1, END_WITHIN),
         &Want::Refused {
             code: "provider-failed".to_owned(),
             reason: Some(why.to_owned()),
         },
+        false,
     );
-    if job_fault(&detail(&result)) {
-        mine.push(format!(
-            "{:?} is taken for the job's fault",
-            detail(&result)
-        ));
-    }
-    mine.extend(ran(job, &rig.run(job, 2)?));
+    mine.extend(ran_or_why(job, rig.run(job, 2)));
     problems.extend(mine.into_iter().map(|p| format!("{job}: {p}")));
 
     // A first FAILED_PRECONDITION to Mount: a provider that restarted holds no source, so the
@@ -369,13 +395,9 @@ fn answer_classes(rig: &JobsHost) -> Result<(), String> {
             1,
         );
     })?;
-    let mut mine = ran(job, &rig.run(job, 1)?);
-    let (prepares, mounts) = rig.with_provider(|p| tree_calls(&p.requests(), job))?;
-    if (prepares, mounts) != (2, 2) {
-        mine.push(format!(
-            "the agent asked {prepares} Prepares and {mounts} Mounts of the tree, not 2 and 2"
-        ));
-    }
+    let mut mine = ran_or_why(job, rig.run(job, 1));
+    let asked = rig.with_provider(|p| tree_calls(&p.requests(), job))?;
+    mine.extend(call_problem(asked, (2, 2)));
     problems.extend(mine.into_iter().map(|p| format!("{job}: {p}")));
 
     // UNAVAILABLE to Mount, twice: asked again, each time from its Prepare, after a wait that
@@ -391,13 +413,9 @@ fn answer_classes(rig: &JobsHost) -> Result<(), String> {
             2,
         )
     })?;
-    let mut mine = ran(job, &rig.run(job, 1)?);
-    let (prepares, mounts) = rig.with_provider(|p| tree_calls(&p.requests(), job))?;
-    if (prepares, mounts) != (3, 3) {
-        mine.push(format!(
-            "the agent asked {prepares} Prepares and {mounts} Mounts of the tree, not 3 and 3"
-        ));
-    }
+    let mut mine = ran_or_why(job, rig.run(job, 1));
+    let asked = rig.with_provider(|p| tree_calls(&p.requests(), job))?;
+    mine.extend(call_problem(asked, (3, 3)));
     let journal = journal_once(
         &format!("two provider-backoff findings of {job}"),
         &|text| {
@@ -424,20 +442,14 @@ fn answer_classes(rig: &JobsHost) -> Result<(), String> {
         )
     })?;
     rig.place(job, 1);
-    let result = rig.wait_end(job, 1, WAITED_WITHIN)?;
-    let mut mine = judged(
-        &result,
+    let mine = refused_as(
+        rig.wait_end(job, 1, WAITED_WITHIN),
         &Want::Refused {
             code: "input-unavailable".to_owned(),
             reason: Some(format!("provider-wait: {why}")),
         },
+        false,
     );
-    if job_fault(&detail(&result)) {
-        mine.push(format!(
-            "{:?} is taken for the job's fault",
-            detail(&result)
-        ));
-    }
     rig.with_provider(|p| {
         p.answer(
             Kind::Mount,
@@ -453,9 +465,9 @@ fn answer_classes(rig: &JobsHost) -> Result<(), String> {
 }
 
 /// A6: a start refused `input-unavailable: provider-wait` (a refusal the job service answers by
-/// placing the job on the same host again), acknowledged in one reply and stopped `replaced` in
-/// the next, as the job service answers the heartbeat that still lists it; the same job placed
-/// again under a new allocation runs.
+/// placing the job on the same host again), acknowledged in one reply and stopped `replaced` in a
+/// later one, once the agent has taken the acknowledgement, as the job service answers a
+/// heartbeat that still listed it; the same job placed again under a new allocation runs.
 fn refused_then_placed(rig: &JobsHost) -> Result<(), String> {
     let job = "a6-replaced";
     let why = "the tree is not ready";
@@ -479,7 +491,17 @@ fn refused_then_placed(rig: &JobsHost) -> Result<(), String> {
         },
     );
     // The stand-in acknowledged the result in the reply to the heartbeat that carried it, with
-    // no command. The stop goes in a reply of its own, after it.
+    // no command. The stop goes in a reply of its own once a heartbeat no longer lists the job,
+    // so the agent has taken the acknowledgement before the stop comes (the order of the
+    // incident; a stop that finds the refused job still held is another order).
+    agent::wait(
+        "a heartbeat that no longer lists the refused job",
+        END_WITHIN,
+        &mut || match rig.standin.heard().listed.last() {
+            Some(jobs) if !jobs.iter().any(|listed| listed == job) => Seen::Yes,
+            _ => Seen::No("the last heartbeat lists it".to_owned()),
+        },
+    )?;
     rig.standin
         .queue(json!({"type": "job_stop", "job_id": job, "reason": "replaced"}));
     let beats = rig.standin.heard().beats.len();
@@ -516,7 +538,9 @@ fn refused_then_placed(rig: &JobsHost) -> Result<(), String> {
 
 /// A2: a job runs and another's `Mount` is out when the provider's socket goes away; while it is
 /// gone the agent backs off, counted in its own findings; the provider comes back with nothing
-/// prepared, the agent asks it to `Prepare` again, and both jobs run to exit 0.
+/// prepared, the agent asks it to `Prepare` again, and both jobs run to exit 0. The `Mount` out
+/// when the socket went away fails `UNAVAILABLE` on the agent's side, so it is this connection
+/// loss that a right agent answers with a `Prepare` (komira-ai/jobscheduler#1275).
 fn provider_restart(rig: &JobsHost) -> Result<(), String> {
     let (running, waiting) = ("a2-running", "a2-waiting");
     rig.prepare(running)?;
@@ -554,18 +578,26 @@ fn provider_restart(rig: &JobsHost) -> Result<(), String> {
     let mut problems = backoff_problems(&counted, (waiting, 0), GAP_FAILURES);
     let put = JobsHost::put_dir(waiting).display().to_string();
     let put_running = JobsHost::put_dir(running).display().to_string();
+    // It comes back as tierstore does: holding nothing, and answering a `Mount` of what it does
+    // not hold `UNAVAILABLE`, so only a `Prepare` asked again starts the waiting job.
     rig.start_provider(|p| {
+        p.answer_unprepared(Code::Unavailable, "the source is not prepared here");
         p.mount_at(&JobsHost::put_ref(waiting), &put);
         p.mount_at(&JobsHost::put_ref(running), &put_running);
     })?;
-    rig.wait_started(&[waiting], 1)?;
+    let started = rig.wait_started(&[waiting], 1);
     let (prepares, _) = rig.with_provider(|p| tree_calls(&p.requests(), waiting))?;
     if prepares == 0 {
         problems.push(format!(
             "the provider that came back was asked no Prepare of {waiting}"
         ));
     }
-    for job in [running, waiting] {
+    let mut ending = vec![running];
+    match started {
+        Ok(()) => ending.push(waiting),
+        Err(why) => problems.push(why),
+    }
+    for job in ending {
         rig.release(job)?;
         match rig.wait_end(job, 1, END_WITHIN) {
             Ok(result) => {
@@ -626,18 +658,22 @@ fn dead_root(rig: &JobsHost) -> Result<(), String> {
         )
     })();
     rig.root.set_health(Health::Serves);
-    checked?;
-    agent::wait(
+    if let Err(why) = checked {
+        problems.push(why);
+    }
+    if let Err(why) = agent::wait(
         "the provider no longer listed down",
         DOWN_WITHIN,
         &mut || match down_then_up(&rig.standin.heard().providers_down) {
             (true, true) => Seen::Yes,
             _ => Seen::No("every heartbeat since lists it".to_owned()),
         },
-    )?;
+    ) {
+        problems.push(why);
+    }
     rig.prepare(after)?;
     problems.extend(
-        ran(after, &rig.run(after, 1)?)
+        ran_or_why(after, rig.run(after, 1))
             .into_iter()
             .map(|p| format!("{after}: {p}")),
     );

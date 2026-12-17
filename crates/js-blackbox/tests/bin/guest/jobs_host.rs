@@ -31,11 +31,12 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use js_blackbox::Seen;
-use js_blackbox::fuse::Owner;
+use js_blackbox::fuse::{Health, Owner};
 use js_blackbox::jobs_mode::{
     PROVIDER, PROVIDER_WAIT_SECS, PUT_TARGET, TREE_FILE, TREE_TARGET, job_start, tree_line,
+    unstarted,
 };
-use js_testkit::mount_provider::{FakeProvider, Seen as Call};
+use js_testkit::mount_provider::{FakeProvider, Kind, Seen as Call};
 use js_testkit::oci_registry::{Artifact, Fixture};
 use nix::mount::{MsFlags, mount};
 use serde_json::{Value, json};
@@ -106,6 +107,8 @@ pub struct JobsHost {
     image: String,
     /// The FIFO `go` of each job not let go yet, held open to write.
     gates: Mutex<BTreeMap<String, File>>,
+    /// Every job placed, with its attempt, since the host was last settled.
+    placed: Mutex<Vec<(String, u32)>>,
     // Dropped before its runtime.
     _registry: Fixture,
     _runtime: Runtime,
@@ -167,6 +170,7 @@ impl JobsHost {
             job_ids,
             image: format!("{at}/{REPOSITORY}@{}", artifact.digest),
             gates: Mutex::new(BTreeMap::new()),
+            placed: Mutex::new(Vec::new()),
             _registry: registry,
             _runtime: runtime,
         })
@@ -316,6 +320,10 @@ impl JobsHost {
     /// [`JobsHost::place`], the program reading the file `file` of its tree instead.
     pub fn place_reading(&self, job: &str, attempt: u32, file: &str) {
         let command = job::command(&format!("{TREE_TARGET}/{file}"), PUT_TARGET);
+        self.placed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((job.to_owned(), attempt));
         self.standin.queue(job_start(
             (job, &allocation(job, attempt)),
             &self.image,
@@ -359,40 +367,91 @@ impl JobsHost {
     }
 
     /// Waits until each of `jobs` (each under the allocation of attempt `attempt`) has written
-    /// `started`, or one of them ended; then says which did not start.
+    /// `started` or ended; then names each that ended without starting, or, when the wait ran
+    /// out, each that did neither.
     ///
     /// # Errors
     ///
     /// A line naming the jobs that did not start, with what the agent said of them.
     pub fn wait_started(&self, jobs: &[&str], attempt: u32) -> Result<(), String> {
-        let status = || {
-            let not: Vec<String> = jobs
-                .iter()
-                .filter(|job| !Self::put_dir(job).join("started").exists())
+        let started = |job: &str| Self::put_dir(job).join("started").exists();
+        let waiting = || -> Vec<String> {
+            jobs.iter()
+                .filter(|job| !started(job) && self.end_of(job, attempt).is_none())
                 .map(|job| {
-                    let end = self.end_of(job, attempt);
                     let state = self.standin.heard().states.get(*job).cloned();
-                    format!("{job} (state {state:?}, result {end:?})")
+                    format!("{job} (state {state:?})")
                 })
-                .collect();
-            not
+                .collect()
         };
-        let mut last = Vec::new();
         let waited = agent::wait("the jobs' start", START_WITHIN, &mut || {
-            last = status();
-            let ended = jobs.iter().any(|job| self.end_of(job, attempt).is_some());
-            if last.is_empty() || ended {
+            let left = waiting();
+            if left.is_empty() {
                 Seen::Yes
             } else {
-                Seen::No(last.join("; "))
+                Seen::No(left.join("; "))
             }
         });
-        last = status();
-        match (waited, last.is_empty()) {
-            (_, true) => Ok(()),
-            (Err(why), false) => Err(why),
-            (Ok(()), false) => Err(format!("not started: {}", last.join("; "))),
+        let ended: Vec<String> = jobs
+            .iter()
+            .filter(|job| !started(job))
+            .filter_map(|job| self.end_of(job, attempt).map(|end| unstarted(job, &end)))
+            .collect();
+        match (waited, ended.is_empty()) {
+            (Ok(()), true) => Ok(()),
+            (Ok(()), false) => Err(ended.join("; ")),
+            (Err(why), true) => Err(why),
+            (Err(why), false) => Err(format!("{}; {why}", ended.join("; "))),
         }
+    }
+
+    /// Puts the host back as a case found it, whatever the case left: the root serving, the
+    /// provider running and holding no kind of call, and every job placed since the last settling
+    /// ended (let go, its FIFO closed, and stopped when the stand-in has no end of it), so a case
+    /// that failed leaves no job holding a slot or its booking for the next. Gives what could not
+    /// be put back: the provider that would not start, and the jobs that did not end in time.
+    pub fn settle(&self) -> Vec<String> {
+        let mut left_over = Vec::new();
+        self.root.set_health(Health::Serves);
+        let running = self.provider().is_some();
+        if running {
+            let _ = self.with_provider(|p| {
+                for kind in [Kind::Prepare, Kind::Mount, Kind::Release, Kind::Sweep] {
+                    p.unhold(kind);
+                }
+            });
+        } else if let Err(why) = self.start_provider(|_| {}) {
+            left_over.push(why);
+        }
+        self.gates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        let placed =
+            std::mem::take(&mut *self.placed.lock().unwrap_or_else(PoisonError::into_inner));
+        let open: Vec<(String, u32)> = placed
+            .into_iter()
+            .filter(|(job, attempt)| self.end_of(job, *attempt).is_none())
+            .collect();
+        for (job, _) in &open {
+            self.stop(job);
+        }
+        let left = || -> Vec<String> {
+            open.iter()
+                .filter(|(job, attempt)| self.end_of(job, *attempt).is_none())
+                .map(|(job, _)| job.clone())
+                .collect()
+        };
+        let _late = agent::wait(
+            "the ends of the jobs left",
+            END_WITHIN,
+            &mut || match left().as_slice() {
+                [] => Seen::Yes,
+                jobs => Seen::No(jobs.join(", ")),
+            },
+        );
+        left_over.extend(left().into_iter().map(|job| format!("{job} did not end")));
+        left_over
     }
 
     /// Waits for the result of `job` under the allocation of `attempt`, for at most `within`.

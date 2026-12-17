@@ -30,12 +30,15 @@ const HOST_CERT_FILE: &str = "/etc/js-agent/identity/host.crt";
 /// The file of its key, in [`IDENTITY`].
 const HOST_KEY_FILE: &str = "/etc/js-agent/identity/host.key";
 
+/// The file of the CA it trusts the stand-in's certificate by: its `--ca-cert`.
+const CA_FILE: &str = "/etc/js-agent/ca.pem";
+
 /// How long the agent has, from its unit's start, to say hello: its start check and its first
 /// request.
 pub const HELLO_WITHIN: Duration = Duration::from_secs(180);
 
 /// A host certificate and key for [`HOST_ID`] of a CA made here and dropped: the agent requires
-/// one to start. The stand-in serves plain HTTP and asks for none.
+/// one to start, and presents it only to an `https://` server. The stand-in asks for none.
 fn identity() -> Result<(String, String), String> {
     let mut ca = CertificateParams::new(Vec::<String>::new()).map_err(|e| format!("CA: {e}"))?;
     ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -57,8 +60,9 @@ fn identity() -> Result<(String, String), String> {
     Ok((cert.pem(), key.serialize_pem()))
 }
 
-/// Writes the agent's identity, then its flags file (the stand-in as its server, the test's pool
-/// and host id, the identity, and `extra`), and starts its unit.
+/// Writes the agent's identity and the CA of the stand-in's certificate, then its flags file (the
+/// stand-in as its server, trusted by that CA, the test's pool and host id, the identity, and
+/// `extra`), and starts its unit.
 ///
 /// # Errors
 ///
@@ -70,6 +74,12 @@ pub fn start(standin: &Standin, extra: &[String]) -> Result<(), String> {
     for (what, at, text, mode) in [
         ("the host's certificate", HOST_CERT_FILE, cert, 0o644),
         ("the host's key", HOST_KEY_FILE, key, 0o600),
+        (
+            "the stand-in's CA",
+            CA_FILE,
+            standin.ca_pem().to_owned(),
+            0o644,
+        ),
     ] {
         fs::write(at, text).map_err(|e| format!("write {what}: {e}"))?;
         fs::set_permissions(at, fs::Permissions::from_mode(mode))
@@ -77,6 +87,7 @@ pub fn start(standin: &Standin, extra: &[String]) -> Result<(), String> {
     }
     let mut flags = vec![
         format!("--server={}", standin.url()),
+        format!("--ca-cert={CA_FILE}"),
         format!("--pool={POOL}"),
         format!("--host-id={HOST_ID}"),
         format!("--host-cert={HOST_CERT_FILE}"),

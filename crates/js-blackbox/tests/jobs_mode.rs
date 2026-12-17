@@ -5,8 +5,8 @@
 
 use js_blackbox::jobs_mode::{
     Backoff, CEILING_MS, End, FIRST_WAIT_MS, GAP_FAILURES, JOBS, PROVIDER_WAIT_SECS, Want,
-    backoff_problems, backoffs, ceiling_ms, down_then_up, end, job_fault, job_start, judge_end,
-    start_failures, tree_line,
+    backoff_problems, backoffs, call_problem, ceiling_ms, down_then_up, end, job_fault, job_start,
+    judge_end, start_failures, tree_line, unstarted,
 };
 use serde_json::{Value, json};
 
@@ -49,7 +49,7 @@ fn result(outcome: &str, more: &Value) -> Value {
 #[test]
 fn the_numbers_of_the_test_are_those_its_header_gives() {
     assert_eq!(JOBS, 4);
-    assert_eq!(PROVIDER_WAIT_SECS, 30);
+    assert_eq!(PROVIDER_WAIT_SECS, 60);
     assert_eq!(GAP_FAILURES, 3);
     assert_eq!((FIRST_WAIT_MS, CEILING_MS), (1_000, 16_000));
 }
@@ -534,6 +534,151 @@ fn down_then_up_says_whether_the_provider_was_listed_down_and_then_no_longer() {
             beat(&["tierstore", "other"]),
             beat(&[])
         ]),
+        (true, true)
+    );
+}
+
+#[test]
+fn the_calls_due_are_no_problem_and_any_other_count_is_named() {
+    assert_eq!(call_problem((2, 2), (2, 2)), None);
+    assert_eq!(
+        call_problem((1, 1), (2, 2)),
+        Some("the agent asked 1 Prepares and 1 Mounts of the tree, not 2 and 2".to_owned())
+    );
+    assert_eq!(
+        call_problem((3, 2), (3, 3)),
+        Some("the agent asked 3 Prepares and 2 Mounts of the tree, not 3 and 3".to_owned())
+    );
+}
+
+#[test]
+fn a_job_that_ended_before_it_started_is_named_with_its_outcome_and_detail() {
+    let refused = result(
+        "failed_to_start",
+        &json!({"detail": "input-unavailable: the job cannot reach the source of <path>"}),
+    );
+    assert_eq!(
+        unstarted("a1-1", &refused),
+        "a1-1 ended failed_to_start before it started: input-unavailable: the job cannot reach the source of <path>"
+    );
+    let bare = result("failed", &json!({"exit_code": 3}));
+    assert_eq!(
+        unstarted("a1-2", &bare),
+        "a1-2 ended failed before it started: no detail"
+    );
+    assert_eq!(
+        unstarted("a1-3", &json!({})),
+        "a1-3 ended before it started: not a job's result: {}"
+    );
+}
+
+// Each case's judges given the shapes the release before its incident's fix gives, as read in
+// the agent's source at that release's tag: each judge names the incident's own wrong.
+
+/// I60 (v0.1.607 and v0.1.608 ran each slot's job as a host id of its own): the agent's check
+/// that a job can reach its sources refuses every job outside slot 0, whose id does not own the
+/// tree. A1's start wait names it, and the end is judged no run.
+#[test]
+fn a1_judges_name_a_job_refused_because_its_slot_s_id_cannot_reach_its_tree() {
+    let refused = result(
+        "failed_to_start",
+        &json!({"detail": "input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)"}),
+    );
+    assert_eq!(
+        unstarted("a1-1", &refused),
+        "a1-1 ended failed_to_start before it started: input-unavailable: the job cannot reach the source of <path>: Permission denied (os error 13)"
+    );
+    assert_eq!(
+        judge_end(&refused, &Want::Exit { stdout: tree_line("a1-1") }),
+        Err(r#"outcome failed_to_start, not succeeded; exit code None, not 0; standard output "", not "the tree of a1-1\n"; standard error """#.to_owned())
+    );
+}
+
+/// I17 (v0.1.474 and before had no backoff and asked only `Mount` of a provider that came back):
+/// A2 counts no failure in a row of the waiting tree, and the restarted provider, which answers
+/// a `Mount` of a source it does not hold `UNAVAILABLE` as tierstore does, is asked no `Prepare`
+/// until the start ends at the agent's wait.
+#[test]
+fn a2_judges_name_an_agent_that_neither_backs_off_nor_prepares_again_after_a_restart() {
+    let journal = line(
+        "a2-waiting",
+        "start-failed",
+        "the provider tierstore did not mount source 0",
+    );
+    assert_eq!(
+        backoff_problems(&backoffs(&journal), ("a2-waiting", 0), GAP_FAILURES),
+        ["the agent counted 0 failures in a row of source 0 of a2-waiting, not at least 3"]
+    );
+    let waited = result("failed_to_start", &json!({"detail": "input-unavailable"}));
+    assert_eq!(
+        unstarted("a2-waiting", &waited),
+        "a2-waiting ended failed_to_start before it started: input-unavailable"
+    );
+    assert_eq!(
+        call_problem((0, 1), (1, 1)),
+        Some("the agent asked 0 Prepares and 1 Mounts of the tree, not 1 and 1".to_owned())
+    );
+}
+
+/// I11 (v0.1.500 took a provider's `FAILED_PRECONDITION` for a refusal of the request, the
+/// job's fault): A3's `Prepare` case judges the class, and the job service would never place the
+/// job again.
+#[test]
+fn a3_judges_name_a_failed_precondition_taken_for_the_job_s_fault() {
+    let refused = result("failed_to_start", &json!({"detail": "provider-refused"}));
+    let want = Want::Refused {
+        code: "provider-failed".to_owned(),
+        reason: Some("the tree list is not readable here".to_owned()),
+    };
+    assert_eq!(
+        judge_end(&refused, &want),
+        Err(
+            r#"detail "provider-refused", not of the code provider-failed; standard error """#
+                .to_owned()
+        )
+    );
+    assert!(job_fault("provider-refused"));
+    // On v0.1.500 a first FAILED_PRECONDITION to Mount ends the start the same way, with one
+    // Prepare and one Mount asked.
+    assert_eq!(
+        call_problem((1, 1), (2, 2)),
+        Some("the agent asked 1 Prepares and 1 Mounts of the tree, not 2 and 2".to_owned())
+    );
+}
+
+/// The release after I11's fix, the class right: A3's `Prepare` case passes on the class and
+/// fails only where the reason is missing (the reason came in a later release), named apart.
+#[test]
+fn a3_names_a_missing_reason_apart_from_a_wrong_class() {
+    let bare = result("failed_to_start", &json!({"detail": "provider-failed"}));
+    let want = Want::Refused {
+        code: "provider-failed".to_owned(),
+        reason: Some("the tree list is not readable here".to_owned()),
+    };
+    assert_eq!(
+        judge_end(&bare, &want),
+        Err(r#"detail "provider-failed", not "provider-failed: the tree list is not readable here"; standard error """#.to_owned())
+    );
+    assert!(!job_fault("provider-failed"));
+    let right = result(
+        "failed_to_start",
+        &json!({"detail": "provider-failed: the tree list is not readable here"}),
+    );
+    assert_eq!(judge_end(&right, &want), Ok(()));
+}
+
+/// I43 (v0.1.609 took a root that refuses to be listed for a dead one): after the root served
+/// again, every heartbeat still lists the provider down, which A5's second wait does not take
+/// for the provider back.
+#[test]
+fn a5_judges_name_an_agent_that_never_lists_a_root_that_refuses_listing_as_serving() {
+    let down = || vec!["tierstore".to_owned()];
+    assert_eq!(
+        down_then_up(&[vec![], down(), down(), down()]),
+        (true, false)
+    );
+    assert_eq!(
+        down_then_up(&[vec![], down(), down(), vec![]]),
         (true, true)
     );
 }

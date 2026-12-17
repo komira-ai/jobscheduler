@@ -1,22 +1,29 @@
-//! The stand-in in the job service's place: plain HTTP/1.1 on the guest's loopback at a port the
-//! kernel picks (the agent takes `http://` for a loopback server), speaking the agent's protocol
+//! The stand-in in the job service's place: HTTP/1.1 over TLS on the guest's loopback at a port the
+//! kernel picks, with a certificate for `127.0.0.1` of a CA of its own ([`Standin::ca_pem`], which
+//! the agent is given as its `--ca-cert`): the agent presents its host identity, a client
+//! certificate, to an `https://` server alone, and refuses to start against an `http://` one even
+//! on the loopback. It asks for no client certificate. It speaks the agent's protocol
 //! (`jobscheduler.agent.v1`, docs/design/agent-wire.md) as the wire says it and no further. It
 //! welcomes every hello into one session, and to each heartbeat of that session answers with the
 //! commands the driver queued and an `ACCEPTED` for each result the heartbeat carries. It keeps
 //! what the driver judges by: every heartbeat's `host_nonfile_bytes`, labelled with the driver's
-//! mark at the moment it came, and its `providers_down`; each job's last state, each job's result
-//! (and each allocation's, for a job placed again), and the jobs the agent retired.
+//! mark at the moment it came, its `providers_down` and the jobs it lists; each job's last state,
+//! each job's result (and each allocation's, for a job placed again), and the jobs the agent
+//! retired.
 //!
 //! It runs no job and places nothing: the agent is the only program of this repository in the
 //! guest.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead, BufReader, Read, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use js_blackbox::Reading;
+use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde_json::{Value, json};
 
 /// The session the stand-in welcomes the agent into.
@@ -49,6 +56,8 @@ pub struct Heard {
     pub ends: Vec<Value>,
     /// Each heartbeat's `providers_down` (none listed: empty), in order.
     pub providers_down: Vec<Vec<String>>,
+    /// The jobs each heartbeat lists, in order.
+    pub listed: Vec<Vec<String>>,
     /// Every job the agent listed as retired (`retired_jobs`).
     pub retired: std::collections::BTreeSet<String>,
     /// The commands not yet sent.
@@ -61,32 +70,45 @@ pub struct Heard {
 #[derive(Debug, Clone)]
 pub struct Standin {
     addr: SocketAddr,
+    ca_pem: String,
     heard: Arc<Mutex<Heard>>,
 }
 
 impl Standin {
-    /// Listens on `127.0.0.1` at a port the kernel picks, and serves each connection on a thread.
+    /// Makes its CA and its certificate for `127.0.0.1`, listens on `127.0.0.1` at a port the
+    /// kernel picks, and serves each connection on a thread.
     ///
     /// # Errors
     ///
-    /// A line, when the port cannot be bound.
+    /// A line, when the certificate cannot be made or the port cannot be bound.
     pub fn start() -> Result<Self, String> {
+        let (ca_pem, config) = tls()?;
+        let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("bind: {e}"))?;
         let addr = listener.local_addr().map_err(|e| format!("bind: {e}"))?;
         let heard = Arc::new(Mutex::new(Heard::default()));
         let shared = Arc::clone(&heard);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let shared = Arc::clone(&shared);
-                std::thread::spawn(move || serve(stream, &shared));
+                let (shared, config) = (Arc::clone(&shared), Arc::clone(&config));
+                std::thread::spawn(move || serve(config, stream, &shared));
             }
         });
-        Ok(Self { addr, heard })
+        Ok(Self {
+            addr,
+            ca_pem,
+            heard,
+        })
     }
 
     /// The URL the agent's `--server` names.
     pub fn url(&self) -> String {
-        format!("http://{}", self.addr)
+        format!("https://{}", self.addr)
+    }
+
+    /// The PEM of the CA of its certificate: the agent's `--ca-cert`.
+    pub fn ca_pem(&self) -> &str {
+        &self.ca_pem
     }
 
     /// What it has heard so far.
@@ -112,10 +134,37 @@ impl Standin {
     }
 }
 
-/// Serves one connection: one request, its answer, and the connection closed.
-fn serve(stream: TcpStream, heard: &Mutex<Heard>) {
+/// The PEM of a CA made here, and the stand-in's TLS configuration: a certificate for
+/// `127.0.0.1` that CA signed, and no client certificate asked for.
+fn tls() -> Result<(String, ServerConfig), String> {
+    let mut ca = CertificateParams::new(Vec::<String>::new()).map_err(|e| format!("CA: {e}"))?;
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca_key = KeyPair::generate().map_err(|e| format!("CA key: {e}"))?;
+    let ca = CertifiedIssuer::self_signed(ca, ca_key).map_err(|e| format!("CA: {e}"))?;
+    let key = KeyPair::generate().map_err(|e| format!("the stand-in's key: {e}"))?;
+    let cert = CertificateParams::new(vec!["127.0.0.1".to_owned()])
+        .and_then(|params| params.signed_by(&key, &ca))
+        .map_err(|e| format!("the stand-in's certificate: {e}"))?;
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("the stand-in's TLS versions: {e}"))?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![CertificateDer::from(cert.der().to_vec())],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der())),
+        )
+        .map_err(|e| format!("the stand-in's certificate: {e}"))?;
+    Ok((ca.pem(), config))
+}
+
+/// Serves one connection over TLS: one request, its answer, and the connection closed.
+fn serve(config: Arc<ServerConfig>, stream: TcpStream, heard: &Mutex<Heard>) {
     let _ = stream.set_read_timeout(Some(READ_LIMIT));
-    let mut reader = BufReader::new(&stream);
+    let Ok(connection) = ServerConnection::new(config) else {
+        return;
+    };
+    let mut reader = BufReader::new(StreamOwned::new(connection, stream));
     let Some((path, body)) = request(&mut reader) else {
         return;
     };
@@ -135,16 +184,19 @@ fn serve(stream: TcpStream, heard: &Mutex<Heard>) {
         404 => "Not Found",
         _ => "Conflict",
     };
+    let mut tls = reader.into_inner();
     let _ = write!(
-        &stream,
+        tls,
         "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
         text.len()
     );
+    tls.conn.send_close_notify();
+    let _ = tls.flush();
 }
 
 /// The path and body of one request read from `reader`, or `None` for one that is not HTTP/1.1
 /// with a `content-length` the stand-in can read.
-fn request(reader: &mut BufReader<&TcpStream>) -> Option<(String, Vec<u8>)> {
+fn request(reader: &mut BufReader<impl Read>) -> Option<(String, Vec<u8>)> {
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
     let path = line.split_whitespace().nth(1)?.to_owned();
@@ -198,10 +250,12 @@ fn heartbeat(heard: &mut Heard, beat: &Value) -> (u16, Value) {
     });
     heard.beats_after_result += 1;
     let mut acks = Vec::new();
+    let mut listed = Vec::new();
     for job in beat["jobs"].as_array().into_iter().flatten() {
         let Some(id) = job["job_id"].as_str() else {
             continue;
         };
+        listed.push(id.to_owned());
         if let Some(state) = job["state"].as_str() {
             heard.states.insert(id.to_owned(), state.to_owned());
         }
@@ -229,6 +283,7 @@ fn heartbeat(heard: &mut Heard, beat: &Value) -> (u16, Value) {
         .map(str::to_owned)
         .collect();
     heard.providers_down.push(down);
+    heard.listed.push(listed);
     let retired: Vec<Value> = beat["retired_jobs"].as_array().cloned().unwrap_or_default();
     heard
         .retired

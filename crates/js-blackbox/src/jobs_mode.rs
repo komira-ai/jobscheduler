@@ -23,11 +23,11 @@
 //! | J2, a job's failure | a job whose program exits 1 (the file it reads is not in its tree) ends `failed`, exit 1, with no input failure: the root served, so the job's failure is its own |
 //! | J3, a job's stop | a running job the stand-in stops ends `killed`, with no exit status of its own |
 //! | A1, one job a slot | [`JOBS`] jobs started together are all running at once (each wrote `started` before any was let go), and each then ends exit 0, printing its tree's line and writing it into its put directory |
-//! | A2, the provider restarts | the provider's socket goes away while a job runs and another's `Mount` is out; the agent backs off, counted in its own findings ([`backoff_problems`]: at least [`GAP_FAILURES`] in a row, no wait above its ceiling), asks the provider that comes back to `Prepare` again, and both jobs end exit 0 |
+//! | A2, the provider restarts | the provider's socket goes away while a job runs and another's `Mount` is out; the agent backs off, counted in its own findings ([`backoff_problems`]: at least [`GAP_FAILURES`] in a row, no wait above its ceiling), asks the provider that comes back, which answers a `Mount` of what it does not hold `UNAVAILABLE`, to `Prepare` again, and both jobs end exit 0 |
 //! | A3, the answer classes | `INVALID_ARGUMENT` ends the start `provider-refused` (the one job fault, [`job_fault`]); `FAILED_PRECONDITION` to `Prepare` ends it `provider-failed` (the host's) and the job placed again runs; a first `FAILED_PRECONDITION` and transient `UNAVAILABLE`s to `Mount` are asked again and the job runs; a `NOT_FOUND` that lasts ends it `input-unavailable: provider-wait` (the host's) at the agent's wait |
 //! | A4, the shapes of a tree's path | a tree at `<root>/<agent>/<run>/<index>` and one at `<root>/<agent>/<run>/a<attempt>/<index>` are given to their jobs; a path beneath no root and one that is not in normal form end the start `input-not-allowed`, the agent naming why ([`start_failures`]) |
 //! | A5, the root dies | while the FUSE root answers `EIO`, a running job whose read fails ends `input-unreadable`, a new start ends `input-unavailable` (the host's) and the heartbeats list the provider down; once the root serves, they stop listing it and a new job ends exit 0 |
-//! | A6, refused, then placed again | a start refused `input-unavailable: provider-wait`, acknowledged, then stopped `replaced` in a reply of its own (the server's answer to the stale heartbeat), runs when the same job is placed again on the host under a new allocation |
+//! | A6, refused, then placed again | a start refused `input-unavailable: provider-wait`, acknowledged, then stopped `replaced` in a reply of its own once the agent has taken the acknowledgement (the server's answer to the stale heartbeat), runs when the same job is placed again on the host under a new allocation |
 //!
 //! Every wait is bounded and ends on what the stand-ins heard (a result, a heartbeat, a call, a
 //! file the job wrote, a finding in the agent's journal), never on time alone.
@@ -39,9 +39,11 @@ use serde_json::{Value, json};
 pub const JOBS: usize = 4;
 
 /// The agent's `--mount-provider-wait`, in seconds: how long a start waits for its provider's
-/// directory before it ends `input-unavailable: provider-wait`. Longer than A2's gap
-/// ([`GAP_FAILURES`] failures waited out), short enough that A3 and A6 reach it.
-pub const PROVIDER_WAIT_SECS: u32 = 30;
+/// directory before it ends `input-unavailable: provider-wait`. Twice A2's longest gap (the held
+/// `Mount`, [`GAP_FAILURES`] failures waited out at their ceilings, the restart and the wait
+/// after it), so a right agent's waiting start never meets it; short enough that A3 and A6 reach
+/// it.
+pub const PROVIDER_WAIT_SECS: u32 = 60;
 
 /// A2: the failures in a row of the waiting start's source the agent must have counted (in its
 /// `provider-backoff` findings) before the provider comes back.
@@ -416,6 +418,32 @@ pub fn start_failures(journal: &str, run: &str) -> Vec<String> {
         .filter(|(of, _)| of == run)
         .map(|(_, message)| message)
         .collect()
+}
+
+/// What is wrong with the provider's `Prepare`s and `Mount`s of a job's tree, `asked`, when
+/// `wanted` were due: a line naming both, or `None` when they are the same.
+#[must_use]
+pub fn call_problem(asked: (usize, usize), wanted: (usize, usize)) -> Option<String> {
+    (asked != wanted).then(|| {
+        format!(
+            "the agent asked {} Prepares and {} Mounts of the tree, not {} and {}",
+            asked.0, asked.1, wanted.0, wanted.1
+        )
+    })
+}
+
+/// What a job that ended before it started (`result`, the wire's `JobResult`) says of why: its
+/// outcome and detail, read by [`end`], for the line of a wait for its start.
+#[must_use]
+pub fn unstarted(job: &str, result: &Value) -> String {
+    match end(result) {
+        Ok(end) => format!(
+            "{job} ended {} before it started: {}",
+            end.outcome,
+            end.detail.as_deref().unwrap_or("no detail")
+        ),
+        Err(why) => format!("{job} ended before it started: {why}"),
+    }
 }
 
 /// Whether the heartbeats' `providers_down` lists `seen`, in order, show the provider
