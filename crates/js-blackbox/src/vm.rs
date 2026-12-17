@@ -264,7 +264,7 @@ pub fn judge(result: &Value, expected: &Expected) -> Result<(), String> {
         .map(|c| c.to_string());
     let stdout = tail(result, "stdoutTail")?;
     let (want_state, want_reason, want_code, want_stdout) = match expected {
-        Expected::Exit { code, .. } => (
+        Expected::Exit { code, stdout } => (
             if *code == 0 {
                 "JOB_STATE_SUCCEEDED"
             } else {
@@ -272,7 +272,7 @@ pub fn judge(result: &Value, expected: &Expected) -> Result<(), String> {
             },
             "RESULT_REASON_EXIT",
             Some(code.to_string()),
-            None::<&str>,
+            Some(stdout.as_str()),
         ),
         Expected::Cancelled => ("JOB_STATE_CANCELLED", "RESULT_REASON_CANCELLED", None, None),
     };

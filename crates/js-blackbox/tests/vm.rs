@@ -59,8 +59,8 @@ fn entries(tar: &[u8]) -> Vec<Read> {
         .collect()
 }
 
-/// Asserts that the limits are the ones the header's table names, each above the last step it
-/// bounds, so a reader of a failure reads them from one place.
+/// Asserts the three limits the header's table names, so a change to one is a change to the pass
+/// conditions a reader of a failure reads.
 #[test]
 fn the_limits_are_those_of_the_pass_conditions() {
     assert_eq!(LIVE_WITHIN.as_secs(), 120);
