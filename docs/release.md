@@ -211,7 +211,7 @@ and `packaging/js-agent/js-agent.service`, `packaging/js-agent/tmpfiles.conf` an
 and the smoke bundle's tree and recipe under `packaging/js-smoke-bundle/` (its README aside), which
 the release publishes ([The smoke bundle](#the-smoke-bundle)).
 
-The VM files of js-agent's amd64 package ship too ([packaging/js-agent-vm/README.md](../packaging/js-agent-vm/README.md)):
+The VM files of js-agent's amd64 package ship too (`packaging/js-agent-vm/README.md`):
 js-vmm, the guest image with the guest agent `kbf-guest` in it, and the build that makes them. Every
 file under `images/vm-guest/` and `packaging/js-agent-vm/` ships (their READMEs aside), and so do the
 workspace crates the build files there name by `release_bin("<crate>", "<binary>")`, read by `plan`
