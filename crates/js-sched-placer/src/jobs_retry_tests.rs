@@ -446,6 +446,23 @@ fn a_host_of_an_earlier_attempt_is_chosen_only_when_it_reports_start_fence() {
     assert_eq!(farm.job("r").host, Some(host("a")));
 }
 
+/// The queued job `name` of `class`, submitted at `at_ms` on the store's clock of `tables`.
+fn classed(tables: &Tables, name: &str, class: JobClass, at_ms: u64) -> JobRecord {
+    tables.set_ms(at_ms);
+    let resources = Resources::new(1000, 1 << 30, 0, None).unwrap();
+    let new = NewJob {
+        id: Some(id(name)),
+        spec: spec_of(Needs::Shape(resources), 600),
+        priority: 0,
+        client: None,
+    };
+    tables
+        .jobs
+        .insert_queued_classed(new, class, None)
+        .unwrap()
+        .record
+}
+
 /// Asserts that a queue holding a job older than `MAX_AGE` is offered in the order at the pass's
 /// time, where the class decides among jobs that have all waited that long: a default-class job
 /// submitted at 0 is ahead of a pull-request check submitted 2000 s later while neither has
@@ -455,21 +472,7 @@ fn a_host_of_an_earlier_attempt_is_chosen_only_when_it_reports_start_fence() {
 #[test]
 fn a_queue_past_the_age_cap_is_ordered_at_the_pass() {
     let tables = Tables::new();
-    let record = |name: &str, class: JobClass, at_ms: u64| {
-        tables.set_ms(at_ms);
-        let resources = Resources::new(1000, 1 << 30, 0, None).unwrap();
-        let new = NewJob {
-            id: Some(id(name)),
-            spec: spec_of(Needs::Shape(resources), 600),
-            priority: 0,
-            client: None,
-        };
-        tables
-            .jobs
-            .insert_queued_classed(new, class, None)
-            .unwrap()
-            .record
-    };
+    let record = |name: &str, class: JobClass, at_ms: u64| classed(&tables, name, class, at_ms);
     let plain = record("plain", JobClass::Default, 0);
     let check = record("check", JobClass::PrCheck, 2_000_000);
     let queued = [plain, check];
@@ -487,5 +490,39 @@ fn a_queue_past_the_age_cap_is_ordered_at_the_pass() {
     assert_eq!(
         ids(&offered_of(&queued, &[], &open, late)),
         ["check", "plain"]
+    );
+}
+
+/// Asserts the order a pass offers a fresh merge-queue job in among aged work, the queue holding
+/// a default-class job of two hours (past the cap, so the pass orders the queue at its time):
+/// release work that waited 31 minutes first (91 minutes of rank against the merge-queue job's
+/// 90); then a pull-request check of an hour, which ties with the merge-queue job at 90 and goes
+/// first by its earlier submit; then the merge-queue job; then a check of 59 minutes and release
+/// work of 29 (89 each, by submit); and the default-class job of two hours last (60, its age
+/// capped). Catches a pass that puts the merge-queue job behind a default job that waited past
+/// the cap, ahead of release work that waited the step, or ahead of a check it ties with.
+#[test]
+fn a_pass_offers_a_fresh_merge_queue_job_by_its_rank_among_aged_work() {
+    let tables = Tables::new();
+    let minute = 60_000;
+    let queued = [
+        classed(&tables, "plain", JobClass::Default, 0),
+        classed(&tables, "check-60", JobClass::PrCheck, 60 * minute),
+        classed(&tables, "check-59", JobClass::PrCheck, 61 * minute),
+        classed(&tables, "release-31", JobClass::Release, 89 * minute),
+        classed(&tables, "release-29", JobClass::Release, 91 * minute),
+        classed(&tables, "merge", JobClass::MergeQueue, 120 * minute),
+    ];
+    let open = open_plain(&["a"]);
+    assert_eq!(
+        ids(&offered_of(&queued, &[], &open, at(120 * minute))),
+        [
+            "release-31",
+            "check-60",
+            "merge",
+            "check-59",
+            "release-29",
+            "plain"
+        ]
     );
 }

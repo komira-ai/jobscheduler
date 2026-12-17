@@ -130,6 +130,7 @@ async fn fixture(name: &str) -> Fixture {
     ended.iter().for_each(|job| recorder.job_ended(job));
     recorder.job_placed_as(Duration::from_secs(1), JobClass::PrCheck);
     recorder.job_placed_as(Duration::from_secs(45), JobClass::Release);
+    recorder.job_placed_as(Duration::from_secs(200), JobClass::MergeQueue);
     recorder.job_started(Some(Os::Linux), Duration::from_millis(80));
     recorder.job_started(Some(Os::Linux), Duration::from_secs(3));
     recorder.job_started(Some(Os::Macos), Duration::from_secs(90));
