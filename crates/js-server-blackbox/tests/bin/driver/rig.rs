@@ -38,7 +38,8 @@ pub struct Rig {
     pub gateway: Gateway,
     /// The server under test.
     pub server: Server,
-    _postgres: Postgres,
+    /// The server's store.
+    pub postgres: Postgres,
 }
 
 impl Rig {
@@ -86,7 +87,7 @@ impl Rig {
             board,
             gateway: Gateway::new(client),
             server,
-            _postgres: postgres,
+            postgres,
         };
         watch(|w| {
             w.until(WELCOMED_WITHIN, &mut || {

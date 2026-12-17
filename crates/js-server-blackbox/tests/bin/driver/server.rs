@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use js_blackbox::{FARM_POOL, MAC_POOL, SERVER_ARGS, Seen, arguments, render};
+use js_server_blackbox::stall::tail;
 use js_testkit::reaped::{Reaped, spawn};
 use rustix::process::{Pid, Signal, kill_process};
 
@@ -251,8 +252,6 @@ impl Server {
     /// The last lines of the server's standard error, for a failure message.
     pub fn log(&self) -> String {
         let text = std::fs::read_to_string(&self.files.log).unwrap_or_default();
-        let tail: Vec<&str> = text.lines().rev().take(40).collect();
-        let lines: Vec<&str> = tail.into_iter().rev().collect();
-        format!("the server's last lines:\n{}", lines.join("\n"))
+        format!("the server's last lines:\n{}", tail(&text, 40))
     }
 }

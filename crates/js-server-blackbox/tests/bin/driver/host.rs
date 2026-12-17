@@ -1,6 +1,7 @@
 //! What the driver does on its job's host: write a file with its mode, ask a plain-HTTP route on
-//! the loopback, pick a free port and a random token, wait on the system's clock. Nothing here
-//! needs root: the farm's job is an ordinary user, and every file is the job's own.
+//! the loopback, pick a free port and a random token, wait on the system's clock, read its own
+//! cgroup's memory. Nothing here needs root: the farm's job is an ordinary user, and every file
+//! it writes is the job's own.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -8,6 +9,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
+
+use js_server_blackbox::stall::Memory;
 
 /// How long one plain-HTTP probe may take to connect, and then to be answered.
 const PROBE_LIMIT: Duration = Duration::from_secs(10);
@@ -56,6 +59,29 @@ pub fn http_get(addr: SocketAddr, path: &str) -> Result<(u16, String), String> {
         .map_or("", |(_, body)| body)
         .to_owned();
     Ok((status, body))
+}
+
+/// The memory reading of the driver's own cgroup (cgroup v2, `/proc/self/cgroup`'s `0::` line),
+/// which holds the server and its Postgres too.
+///
+/// # Errors
+///
+/// A line saying which file could not be read, or quoting the text that did not read.
+pub fn own_memory() -> Result<Memory, String> {
+    let cgroups = fs::read_to_string("/proc/self/cgroup")
+        .map_err(|e| format!("read /proc/self/cgroup: {e}"))?;
+    let own = cgroups
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))
+        .ok_or_else(|| format!("no cgroup v2 line in /proc/self/cgroup: {cgroups:?}"))?;
+    let dir = Path::new("/sys/fs/cgroup").join(own.trim_start_matches('/'));
+    let read = |name: &str| {
+        let path = dir.join(name);
+        fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))
+    };
+    let (pressure, events) = (read("memory.pressure")?, read("memory.events")?);
+    Memory::parse(&pressure, &events)
+        .ok_or_else(|| format!("{} did not read: {pressure:?} {events:?}", dir.display()))
 }
 
 /// 32 random bytes from the kernel, in hex: a token of the test's.

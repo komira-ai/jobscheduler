@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use js_blackbox::Seen;
+use js_server_blackbox::stall::tail;
 use js_state::postgres::{PostgresConfig, schema};
 use js_testkit::reaped::{Reaped, spawn};
 
@@ -22,11 +23,15 @@ const BIN: &str = "opt/js-server-blackbox/postgres/bin";
 /// How long the cluster may take to take connections.
 const UP_WITHIN: Duration = Duration::from_secs(120);
 
+/// How many of the cluster's last log lines a failure message shows.
+const LOG_LINES: usize = 40;
+
 /// The cluster, running until it is dropped.
 pub struct Postgres {
     _child: Reaped,
     /// The store file's line: the cluster's `postgres` database, as `postgres`.
     pub url: String,
+    log: std::path::PathBuf,
 }
 
 impl Postgres {
@@ -68,6 +73,10 @@ impl Postgres {
                 .args(["-c", "dynamic_shared_memory_type=mmap"])
                 .args(["-c", "max_connections=200"])
                 .args(["-c", "fsync=off"])
+                // A failure's message shows the log's tail (`Postgres::log`): a session that
+                // waited a second for a lock, and a statement that took a second, are in it.
+                .args(["-c", "log_lock_waits=on"])
+                .args(["-c", "log_min_duration_statement=1000"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(stderr),
@@ -101,7 +110,17 @@ impl Postgres {
         .unwrap_or_else(|e| panic!("{e}\n{}", std::fs::read_to_string(&log).unwrap_or_default()));
         let url = format!("postgres://postgres@127.0.0.1:{port}/postgres?sslmode=disable");
         install_schema(&url);
-        Postgres { _child: child, url }
+        Postgres {
+            _child: child,
+            url,
+            log,
+        }
+    }
+
+    /// The last lines of the cluster's log, for a failure message.
+    pub fn log(&self) -> String {
+        let text = std::fs::read_to_string(&self.log).unwrap_or_default();
+        format!("the store's last lines:\n{}", tail(&text, LOG_LINES))
     }
 }
 
