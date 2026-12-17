@@ -61,6 +61,9 @@ pub const PID_FILE: &str = "firecracker.pid";
 pub const INPUTS_DIR: &str = "inputs";
 /// The jailer's standard error, in the run's directory.
 pub const JAILER_LOG: &str = "jailer.log";
+/// Firecracker's standard output, which carries the guest's console (`console=ttyS0`), beside
+/// [`JAILER_LOG`] in the run's directory.
+pub(crate) const CONSOLE_LOG: &str = "console.log";
 
 /// The paths of one VM in a store.
 #[derive(Debug, Clone)]

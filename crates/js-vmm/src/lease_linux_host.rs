@@ -24,6 +24,7 @@ use std::sync::Arc;
 use js_guest::wire::TOKEN_LEN;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 
+use crate::lease_linux_disks::CONSOLE_LOG;
 use crate::system::{Clock, RealClock};
 
 /// The name of the unprivileged account every VM runs as (`sysusers.conf` of the js-agent
@@ -85,8 +86,9 @@ pub trait VmHost: Send + Sync {
 
     /// Runs the jailer, `argv[0]` being its path, and waits for it to return: it forks
     /// Firecracker into a PID namespace of its own and returns. The jailer's standard error
-    /// is appended to `log`; its standard output is dropped (it would carry the guest's
-    /// console).
+    /// is appended to `log`, and its standard output, which Firecracker inherits and writes
+    /// the guest's console to, to the file `console.log` beside `log`, so a boot that fails
+    /// can be read after it.
     ///
     /// # Errors
     ///
@@ -310,17 +312,22 @@ impl VmHost for RealVmHost {
 
     fn start_jailer(&self, argv: &[String], log: &Path) -> Result<(), String> {
         let (program, args) = argv.split_first().ok_or("no jailer command")?;
-        let log = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .map_err(|e| format!("open {}: {e}", log.display()))?;
+        let append = |path: &Path| {
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+                .map_err(|e| format!("open {}: {e}", path.display()))
+        };
+        let console = log.with_file_name(CONSOLE_LOG);
+        let log = append(log)?;
+        let console = append(&console)?;
         let status = Command::new(program)
             .args(args)
             .env_clear()
             .current_dir("/")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(console)
             .stderr(log)
             .status()
             .map_err(|e| format!("run {program}: {e}"))?;
@@ -587,6 +594,26 @@ mod tests {
             host.start_jailer(&[], &log),
             Err("no jailer command".to_owned())
         );
+    }
+
+    /// Asserts the jailer's standard output, which Firecracker inherits and writes the guest's
+    /// console to, is appended to `console.log` beside the log, and its standard error to the
+    /// log alone. Catches a guest console that is dropped, so a boot that fails leaves nothing
+    /// of what the guest said.
+    #[test]
+    fn the_jailers_standard_output_is_kept_as_the_console_beside_the_log() {
+        let dir = scratch("host-jailer-console");
+        let host = host_in(&dir);
+        let log = dir.join("jailer.log");
+        for word in ["first", "second"] {
+            assert_eq!(
+                host.start_jailer(&strings(&["/bin/echo", word]), &log),
+                Ok(())
+            );
+        }
+        let console = std::fs::read_to_string(dir.join("console.log")).expect("console");
+        assert_eq!(console, "first\nsecond\n");
+        assert_eq!(std::fs::read_to_string(&log).expect("log"), "");
     }
 
     /// Asserts a log that cannot be opened stops the jailer from starting. Catches a jailer
