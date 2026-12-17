@@ -1,0 +1,15 @@
+# The job runtime part of the VM suite's agent flags file (tests/bin/vm_jobs.rs), after the farm's
+# connection and identity part (farm/js-agent.flags) in the file the packaged
+# js-agent-crun.service reads with --flags-file. It is the farm's job part (farm/js-agent-jobs.flags)
+# with what a guest that has no network cannot serve put in its place: the image comes from the
+# driver's registry on the guest's loopback, in place of the farm's two public registries; the
+# egress is left at `none`, in place of the farm's allow-list through its proxy; and tierstore's
+# roots and provider are a stand-in's, which answers a tree below its root.
+--image-allow-loopback={registry}
+# The stand-in of tierstore's file system root, and of its mount provider (run as root).
+--mount-root-ro=trees={trees}
+--mount-provider=tierstore={provider_socket}
+# The per-second CPU and memory series of each job, and the host's per-second CPU, as on the farm.
+--cpu-series
+--host-second-samples
+--memory-series

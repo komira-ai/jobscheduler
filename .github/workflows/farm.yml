@@ -61,7 +61,8 @@
 # `id-token: write` on a pull request, which the workflow lint allows to this job alone, under
 # its exact `if:` (crates/xtask/tests/apt_workflow/farm.rs): a push to main, or a pull request
 # from a branch of this repository that is not Dependabot's. A fork's pull request gets no OIDC
-# token, and is skipped.
+# token, and is skipped. The black-box tests' run also reads the organisation's variable
+# FARM_VM_PROPERTIES, the farm's words for booking a VM, which farm-connect has no input for.
 #
 # The two buck2 commands that reach the build farm (the `buildrules` command line, then `//:ci`
 # or the caller's build)
@@ -258,14 +259,16 @@ jobs:
       # documentation site behind its checks, the guest image's test, which builds the image, and
       # the VM files of js-agent's amd64 package);
       # or, when release.yml calls this file as `blackbox`, `buck2 test` of the caller's
-      # target on the caller's js-agent package, each test given 1800 s by the test runner;
+      # target on the caller's js-agent package, each test given 1800 s by the test runner, with
+      # the farm's words for a VM (`[buildrules_re] vm_properties`) from the organisation variable
+      # FARM_VM_PROPERTIES: empty while it is unset, and the suite then holds no VM test (BUCK);
       # or, when artifacts.yml calls it as `vm-files`, `buck2 build` of the VM files alone, the
       # directory copied to the runner by `--out`.
       - name: buck2 build //:ci, or test the caller's target, or build the VM files, on the build farm, local 0
         uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 120
         with:
-          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
+          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
           assert-remote: ${{ runner.temp }}/bin/assert_remote
           buck2: ${{ runner.temp }}/bin/buck2
       # The VM files of the release, for artifacts.yml's `deb-amd64`, which puts them into js-agent's

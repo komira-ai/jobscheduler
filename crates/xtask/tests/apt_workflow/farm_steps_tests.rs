@@ -278,6 +278,25 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
+    // The caller's tests without the farm's words for a VM, or with another variable's: the VM
+    // tests would then never be in the suite (BUCK), or be booked with a worker's properties.
+    for (from, to) in [
+        (" -c buildrules_re.vm_properties={4}", ""),
+        (
+            "vars.FARM_VM_PROPERTIES",
+            "vars.FARM_LINUX_X86_64_PROPERTIES",
+        ),
+    ] {
+        assert_eq!(CI_ARGS.matches(from).count(), 1, "{from}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(from, to)),
+            ),
+            [ci_with(number(CI_STEP))],
+            "{from}"
+        );
+    }
     // The lane's build that builds the guest image's test in place of the VM files target: the VM
     // files would then be built by no pull request.
     assert_eq!(

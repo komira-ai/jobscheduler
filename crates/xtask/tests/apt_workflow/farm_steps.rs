@@ -62,10 +62,12 @@ pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/b
 /// `blackbox` calls the file (the gate before the fleet), `test` of the target it names, with the
 /// js-agent package it names in place of the one each black-box test pins, and each test given
 /// 1800 s by buck2's test runner (`-- --timeout 1800`, in place of its default of 600 s, which
-/// the server's `restart` test came within reach of: docs/farm.md, "Time limits"). A build of a test
-/// target runs no test, and the three `-c` values go together (buildrules refuses some of them
+/// the server's `restart` test came within reach of: docs/farm.md, "Time limits"), and with the
+/// organisation variable FARM_VM_PROPERTIES as `[buildrules_re] vm_properties`, which books a VM
+/// test's VM and, set, puts the VM tests in the suite (the root BUCK). A build of a test target
+/// runs no test, and the three `blackbox.` values go together (buildrules refuses some of them
 /// alone).
-pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
+pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
 /// The stop of buck2's daemon, the one `run:` of the repository that runs buck2.
 pub const KILL_RUN: &str = "\"$RUNNER_TEMP/bin/buck2\" kill";
 /// The exact `if:` of [`KILL_RUN`]'s step.

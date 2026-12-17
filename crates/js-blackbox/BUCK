@@ -4,12 +4,13 @@ load(":driver.bzl", "bin_unit", "program")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared: src/lib.rs
-# includes the farm's shapes, farm/, and the install page's, install/.
+# includes the farm's shapes, farm/, the install page's, install/, and the VM suite's, vm/.
 cargo_package(
     path = ".",
     extra_srcs = [
         "farm",
         "install",
+        "vm",
     ],
 )
 
@@ -190,4 +191,34 @@ blackbox_test(
     vm_image = ":farm_guest",
     cpus = 2,
     memory_gib = 12,
+)
+
+# The driver of the VM suite: the binary `js-blackbox-vm-jobs` (tests/bin/vm_jobs.rs).
+program(
+    name = "vm_jobs_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-vm-jobs"),
+)
+
+# The VM suite of the released js-agent in jobs mode (tests/bin/vm_jobs.rs; src/vm.rs gives its
+# pass conditions; docs/release.md, "The VM suite of the released agent"): the package and the
+# `uidmap` its crun runtime needs put onto the root of a VM's guest of its own, booted from the
+# guest image the farm's hosts hold (`:farm_guest`), and the driver run there as the guest's root
+# user, which starts the agent with the package's unit and gives it jobs through this repository's
+# job service, which crun runs. `buck2 test` runs it on the build farm, once the farm books VMs
+# (`[buildrules_re] vm_properties`). The package is pinned and passed as `memory_reading`'s is.
+blackbox_test(
+    name = "vm_jobs",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.687/js-agent_0.1.687_amd64.deb",
+            "sha256": "cf2ee00c43cfe2c6b33438d84baf5c5936bdf236ddc1e1db0e418e2632706285",
+            "size": 105276844,
+            "candidate": "js_agent",
+        },
+    ] + GUEST_UIDMAP,
+    driver = ":vm_jobs_driver",
+    visibility = ["PUBLIC"],
+    vm_image = ":farm_guest",
+    cpus = 2,
+    memory_gib = 4,
 )

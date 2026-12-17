@@ -225,6 +225,21 @@ farm-connect writes the worker property set under `[komira_re]`. `.buckconfig` h
 buildrules (`[buildrules_re] linux_x86_64_properties =
 $(config komira_re.linux_x86_64_properties)`) and holds no value of its own.
 
+farm-connect has no input for a VM. The run of the black-box tests (release.yml's `blackbox`)
+passes the organisation's variable `FARM_VM_PROPERTIES` itself, as `-c
+buildrules_re.vm_properties=...`: the properties an action of a VM black-box test asks the farm
+for, with buildrules putting the test's image reference, CPUs and GiB in place of `{image}`,
+`{cpus}` and `{memory_gib}`. For this farm (kbf) it is
+
+```
+kbf-lease=vm,vm.image={image},kbf-book-cpus={cpus},kbf-book-mem-gib={memory_gib}
+```
+
+While it is unset the value is empty, buildrules books no VM, and the root BUCK leaves the VM
+tests (`BLACKBOX_VM_TESTS`) out of `//:blackbox`, so the gate runs the others. A VM test is placed
+only on a host that holds its image (`//crates/js-blackbox:farm_guest`), so a change to the guest
+reaches that target only after a release has put it on the hosts.
+
 That join is why the job holds `id-token: write` on a pull request. The workflow lint
 (`crates/xtask/tests/apt_workflow/farm.rs`) holds it to:
 

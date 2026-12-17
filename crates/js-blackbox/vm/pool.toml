@@ -1,0 +1,19 @@
+# The pool of the VM suite's agent (tests/bin/vm_jobs.rs), the control host's first
+# --agent-pool-config in that test: the farm's Linux pool (farm/pool.toml) with the capabilities
+# the suite's agent does not report left out. The suite runs jobs at the egress `none` (its agent
+# has no --egress), so the pool asks for no `egress`; its jobs name an image and a provider
+# mount, which the job service places by what the host reports, so the pool asks for neither
+# `layered-rootfs` nor `mount-provider.tierstore`. Its execution mode is the farm's: a crun host.
+heartbeat_interval = "1s"
+name = "{pool}"
+class = "burst-host"
+max_machines = 6
+exec = "container"
+
+[shape]
+cpu_millis = 2000
+memory_bytes = 4294967296
+
+[capabilities]
+os = "linux"
+arch = "x86_64"
