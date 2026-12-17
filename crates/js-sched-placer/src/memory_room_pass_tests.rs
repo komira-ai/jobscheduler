@@ -677,32 +677,23 @@ fn a_host_not_named_commits_with_its_own_capacity_and_its_cpu_lifted() {
     }
 }
 
-/// Asserts that a named host whose reading is too old keeps the flat test: heard with a reading
-/// and walked 15 000 ms later, the reading is fresh and the host is judged (the job is placed on
-/// 6000 MiB, the capacity handed has its memory lifted); walked 15 001 ms later it is not (the flat sum
-/// refuses the job as `booked-memory`, the job stays queued and the capacity handed is the
-/// store's 6000 MiB).
-/// Catches a stale reading taken into a charge, and a fresh one left out at its limit.
+/// Asserts that a named host whose reading is late is still judged by it through the pass: heard
+/// with a reading and walked 15 000 ms later, or 15 001 ms later (past the 15 s a reading is fresh
+/// for), the host is judged by the reading (the job is placed on 6000 MiB, no `booked-memory`
+/// refusal, and the capacity handed has its memory lifted). Catches a late reading that puts a
+/// judged host back on the flat sum of its bookings.
 #[test]
-fn a_named_host_with_a_reading_past_the_fresh_limit_keeps_the_flat_test() {
-    for (later_ms, fresh) in [(15_000, true), (15_001, false)] {
+fn a_named_host_whose_reading_is_past_the_fresh_limit_is_judged_by_it() {
+    for later_ms in [15_000, 15_001] {
         let (placer, clock, tables) = crowded(named(&["a"]), 1);
         placer.heard(&host("a"), Some(&reading(2_000)));
         clock.set(Timestamp::from_millis(NOW_MS + later_ms));
         let told = Told::default();
         let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
         let done = pass((&placer, &tables), (offering(6_000), None), sinks);
-        assert_eq!(done, if fresh { jobs(&["next-1"]) } else { Vec::new() });
-        let refused = if fresh {
-            Vec::new()
-        } else {
-            vec![(host("a"), "booked-memory")]
-        };
-        assert_eq!(told.refusals(), refused, "{later_ms}");
+        assert_eq!(done, jobs(&["next-1"]), "{later_ms}");
+        assert_eq!(told.refusals(), Vec::new(), "{later_ms}");
         let capacity = handed(&placer, 6_000);
-        assert_eq!(
-            capacity.memory_bytes,
-            if fresh { u64::MAX } else { 6_000 * MIB }
-        );
+        assert_eq!(capacity.memory_bytes, u64::MAX, "{later_ms}");
     }
 }

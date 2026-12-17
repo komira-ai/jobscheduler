@@ -20,7 +20,8 @@
 //! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
 //! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
 //! (`unread`). Under `shadow` and `on` the
-//! engine also charges each host with a memory capacity and a fresh reading by the mean memory
+//! engine also charges each host with a memory capacity and a fresh reading (on a host whose
+//! memory it judges, its last reading however old) by the mean memory
 //! charge of its jobs and records where that charge would have placed a job differently from the
 //! flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the hosts
 //! `--memory-curve-hosts` names whose agents report a memory cap on their jobs
@@ -352,6 +353,7 @@ impl Engine {
         self.at_reading.remove(host);
         self.window_from.remove(host);
         self.forget_memory_said(&worker);
+        self.forget_memory_reading(host);
         self.hosts.remove(host);
         self.sizes.host_forgotten(host);
     }

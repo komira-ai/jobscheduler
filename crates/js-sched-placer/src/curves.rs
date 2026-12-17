@@ -173,7 +173,8 @@ pub struct HostMemoryShadow {
     pub measured_bytes: Option<u64>,
     /// The fullest slot of the host's mean memory charge, `H = L + R + sum_j b_j`
     /// (`docs/design/memory-host-charge.md`, section 1), in bytes, as the last walk ended; `None`
-    /// while the host has no fresh reading (it books flat then). What its readings later showed
+    /// while the host has no charge: no reading, or none fresh on a host the walk does not judge
+    /// (it books flat then). What its readings later showed
     /// against it is in [`MemoryShadowView::held`].
     pub remaining_bytes: Option<u64>,
 }

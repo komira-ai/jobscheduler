@@ -233,8 +233,11 @@ large runs hold, because under a mean each large run counts only at its weight.
 - **Where a flat figure is used.** It is the charge per job wherever there is no curve:
   - a class with no kept run;
   - a Mac whose agent predates the `compressor` field (section 3.6);
-  - a Linux host whose reading is older than `FRESH_MS`. That host falls back to the flat sum test
-    (`booked_memory_refusal`, `crates/js-sched-placer/src/room.rs:296`).
+  - a judged host never read since the job service took it up. That host falls back to the flat
+    sum test (`booked_memory_refusal`, `crates/js-sched-placer/src/room.rs:296`) until its first
+    reading.
+    A judged host whose reading is older than `FRESH_MS` does not: its last reading stands (decision
+    10).
 - **The figure.** It is the plain mean of the class's ring of its last 32 peaks (`RING`,
   `crates/js-sizing/src/summary.rs:66`). This is the owner's "keep the `n` most recent", with
   `n` = 32.
@@ -321,8 +324,10 @@ Each is a measured or booked figure, with nothing added.
   12-11 line).
 - **The walk's own placements.** A job placed in this walk is counted at once, at its remaining row (steps E and F), so
   the walk does not place twice into the same room.
-- **`FRESH_MS`** (15 s, `crates/js-sched-placer/src/memory_shadow.rs:78`). It is an age bound on
-  measured figures, and adds no memory.
+- **`FRESH_MS`** (15 s, `crates/js-sched-placer/src/memory_shadow.rs`). It is an age bound on
+  each job's report `h_j`, and on the reading of a host the walk does not judge (the shadow's
+  counts). It adds no memory. A judged host's reading has no age bound: it stands until a newer one
+  comes (decision 10).
 - **The 120-slot look-ahead, as a mean forecast.**
   - A job's age is a fact. The mean of what its class held at each later age is the expected use.
   - Most of today's refusals are at slots ahead (section 2). So the look-ahead stays, and only its
@@ -727,6 +732,7 @@ Built (the change after komira-ai/jobscheduler#1491).
 | 7 | A wrong prediction | zswap, then swap. The kernel ends a job only when RAM and swap are full. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
 | 8 | Which hosts switch | Those whose agent reports swap and zswap on (Linux) or the compressor on (Mac), one node at a time, after steps A and B. A judged host that reports no swap is refused as `memory-no-swap`, not charged with margins |
 | 9 | The 2026-12-05 burst | The mean admits it, and swap carries it (section 5). The owner accepts this cost with the decision |
+| 10 | A judged host's late or missing reading | Its last reading stands until a newer one comes: a heartbeat later than `FRESH_MS`, one with no reading, or a walk that did not offer the host leaves the host charged by what it last showed, never put back on the flat sum of its bookings. Only a host the job service forgets loses its reading. A host whose non-file memory and swap in use are at or past `M` then takes no job until a reading shows less. A job started since the reading is charged on top of it, and a job ended since stays in it (komira-ai/jobscheduler#1487: two nodes with full swap took about 260 jobs, `crates/js-sched-placer/src/memory_late_tests.rs`) |
 
 **Open, for the owner.** On a host-wide OOM, the kernel picks its victim by `oom_score`.
 - Today the agent and the storage daemons have the default score (MEASURED).

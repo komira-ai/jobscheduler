@@ -4,9 +4,9 @@
 //! places, refuses or charges a job: the walks place exactly as they would without it.
 //!
 //! As a walk ends, each host with a memory charge (a memory capacity and a reading at most
-//! [`FRESH_MS`] old) keeps, for each slot `k` of [`HELD_SLOTS`], its charge `H(k)` with the
-//! moment it is for, the walk's time plus where slot `k` starts ([`memory_slot_ms`]), by two
-//! charges side by side:
+//! [`FRESH_MS`] old, or of any age on a host whose memory the walk judges) keeps, for each slot `k`
+//! of [`HELD_SLOTS`], its charge `H(k)` with the moment it is for, the walk's time plus where slot
+//! `k` starts ([`memory_slot_ms`]), by two charges side by side:
 //! - `today`, the charge the walk kept of the host ([`super::memory_room::HostCharge::held_at`]):
 //!   the mean charge as the memory charge computed it, the walk's placements on the host
 //!   included (a host refused for want of swap has none);
@@ -267,7 +267,7 @@ impl Engine {
     }
 
     /// The mean charge of `host` at each slot of [`HELD_SLOTS`] at `now`, a host with a charge
-    /// (which holds its leases that are not jobs, `L`) and so a fresh reading: its live
+    /// (which holds its leases that are not jobs, `L`) and so a reading: its live
     /// jobs' mean rows, the walk's placements on it from age 0, `L` and what the reading showed
     /// beyond `L` and the jobs it saw (`R`).
     fn mean_host(&mut self, host: &HostId, now: FarmTime) -> Row {

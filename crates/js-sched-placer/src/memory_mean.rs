@@ -6,7 +6,8 @@
 //! reading has it computed for the memory shadow's counts ([`super::memory_shadow`]).
 //!
 //! At each walk, each open host the room holds to a memory capacity and whose last reading is at
-//! most [`FRESH_MS`](super::memory_shadow::FRESH_MS) old has a charge
+//! most [`FRESH_MS`](super::memory_shadow::FRESH_MS) old (or, on a host whose memory the walk
+//! judges, whose last reading is of any age) has a charge
 //! `H(k) = L + R + sum_j b_j(k)` at each of the [`MEMORY_SLOTS`] slots `k` ahead
 //! ([`HostCharge`]):
 //! - `b_j(k)`, what its live job `j` (running, or placed and not started) is charged over the
@@ -74,7 +75,7 @@ pub(super) enum Read {
 }
 
 impl Engine {
-    /// The mean charge of `host`, which can book `limit` and whose fresh reading showed `used`,
+    /// The mean charge of `host`, which can book `limit` and whose reading showed `used`,
     /// as the walk at `now` finds it. With it, each of the host's jobs' part in `S`, for what a
     /// refusal of the host says filled its charge ([`Part`]): its remaining row before its report
     /// raised it as the base.
