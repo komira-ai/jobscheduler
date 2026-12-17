@@ -38,6 +38,7 @@ status 2 and before the file is read: `--listen: not allowed with --config; set 
 | none (the file only) | `server.alert_webhook_url`, `server.alert_webhook_token_file` and `server.alert_repeat_after`: every alert of the scaler, and the store's `store:unreachable`, is also POSTed as `{source, key, text}` JSON to the URL (`https`, or `http` to a loopback address) when it begins to hold, again every `alert_repeat_after` (default 1h, plus up to one tick and the receiver's latency) while it holds, and again if it clears and returns; delivery is off the tick path; the token file is owner-only and holds the bearer token the receiver wants; both other keys are refused without the URL |
 | `--token-file` | `server.client_token_file` |
 | `--client-token NAME=PATH` or `NAME:ROLE=PATH` (repeatable) | a `[[client]]` table with `name`, `token_file` and, optionally, `role` (`"client"`, the default, `"reader"` or `"operator"`): one more client of the job service (see "The job service's port" below); refused without `--job-listen` (`server.job_listen`) |
+| `--client-class NAME=CLASS` (repeatable) | the `class` of that client's `[[client]]` table: the priority class of the jobs of the client `NAME` of a `--client-token` (see "The job service's port" below); refused at start for a class that is none, a `NAME` no `--client-token` gives (`default` among them) and a client given twice |
 | `--pool-config` | removed: refused at start with the migration of [Migrating an agentless pool](#migrating-an-agentless-pool); a `[[pool]]` with `provider = { kind = "static", hosts_file = ... }` is refused the same way |
 | `--agent-pool-config` | a `[[pool]]` with `kind = "joined"` for machines started by hand (the pool's shape and timing are its keys), or with an elastic provider for machines the server launches |
 | `--agent-token-file` | `join_token_file` of that pool: both are accepted, hidden from help and not read (a path that does not exist still starts), and each one given prints one warning at start naming it and saying it is ignored because agents are admitted by host certificate only (the way `placement` is accepted and ignored). They stay because the deployed stack passes `--agent-token-file` and a release deploys automatically. `--require-host-credential` and `server.require_host_credential` are treated the same way |
@@ -59,12 +60,28 @@ table:
 name       = "ci"                             # 1 to 40 bytes of letters, digits, '.', '_' and '-'; unique; not "default"
 token_file = "/run/credentials/js/ci-token"   # owner-only (0600 or 0400), one token of at least 32 bytes, as client_token_file
 role       = "client"                         # optional: "client" (the default), "reader" or "operator"; anything else is refused
-class      = "pr-check"                       # optional: "default" (the default), "pr-check", "target" or "release"; anything else is refused
+class      = "pr-check"                       # optional: "default" (the default), "pr-check", "target", "release" or "merge-queue"; anything else is refused
 trusted    = false                            # optional: true or false (the default); anything that is not a boolean is refused
 ```
 
 The `class` is the priority class of every job the client submits ([queue-place.md](queue-place.md)): a release job goes ahead of
-the pull-request checks submitted less than 30 minutes before it, and a check ahead of the default class's jobs likewise. No
+the pull-request checks submitted less than 30 minutes before it, and a check ahead of the default class's jobs likewise; a
+`merge-queue` job goes ahead of the release work submitted less than 30 minutes before it, of the checks submitted less than an
+hour before it, and of every `default` job. With flags, `--client-class NAME=CLASS` gives the client `NAME` of a `--client-token`
+its class, as the table's `class` does:
+
+```sh ignore (a sketch of a server's flags; the paths are an operator's)
+js-lease-server ... \
+    --client-token kbf=/run/credentials/js/kbf-token \
+    --client-token kbf-mq=/run/credentials/js/kbf-mq-token \
+    --client-class kbf-mq=merge-queue
+```
+
+Each client is given once; a class that is none (`--client-class: kbf-mq: the class must be "default", "pr-check", "target",
+"release" or "merge-queue"`), a name no `--client-token` gives (`--client-class: other: no --client-token gives this client`), a
+client given twice, and an entry that is not `NAME=CLASS` are refused at start, naming the flag; beside `--config` the flag is
+refused, as every flag is. A server of a release from before the class `merge-queue` (or before `--client-class`) refuses a
+configuration that names it, so name it only once every server that may start with the configuration has the class. No
 request names a class, and a `client`'s request is recorded at priority 0 whatever priority it asks (only an `operator` sets
 one), so a client's jobs are raised only by its entry here; give release workflows a client of their own. A
 change of class takes a restart, as a change of role does, and applies to the jobs submitted after it. The class `target` is the
@@ -249,6 +266,7 @@ port and records no events (the counts of its own work, `js_blocking_tasks_total
 | `js_queue_wait_seconds` | histogram | | each placed job's wait from its submit to its placement |
 | `js_queue_wait_release_seconds` | histogram | | the waits of the placed jobs of the class `release` ([queue-place.md](queue-place.md)), a part of `js_queue_wait_seconds` |
 | `js_queue_wait_pr_check_seconds` | histogram | | the waits of the placed jobs of the class `pr-check`, a part of `js_queue_wait_seconds` |
+| `js_queue_wait_merge_queue_seconds` | histogram | | the waits of the placed jobs of the class `merge-queue`, a part of `js_queue_wait_seconds` |
 | `js_job_start_seconds` | histogram | `os` (`linux`, `macos`, `unknown`) | each job's start: from the commit of its placement to the commit of the heartbeat that first listed it running, both stamps of the store and so the server's clock alone, with no skew between the server's clock and a host's in it; by the operating system its host reported in its hello (`unknown` for a host that reported none, or a word other than `linux` and `macos`). A job is counted once per attempt, when that commit lands; a job that ran and ended between two heartbeats is never listed running and is not counted ([start-timeline.md](../runbooks/start-timeline.md)). Buckets from 50 ms to 60 s |
 | `js_job_start_failures_total` | counter | `code` | the jobs that failed to start, by code (`no-capacity`, `start-timeout`, `exclusive-not-ready`, `agent-refused`, `input-unavailable`); a start failure that a job's retry policy follows with another attempt is a retry, not counted here |
 | `js_jobs_lost_total` | counter | | the jobs lost: their host read gone by the job pass, or their container missing from the first listing after a new hello; a loss that a job's retry policy follows with another attempt is a retry, not counted here |

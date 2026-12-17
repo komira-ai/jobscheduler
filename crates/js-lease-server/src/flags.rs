@@ -92,6 +92,7 @@ pub(crate) fn beside_config(flag: &str) -> StartupError {
             "drop it, as it does nothing: agents are admitted by host certificate only".to_owned()
         }
         "--client-token" => "add a [[client]] table".to_owned(),
+        "--client-class" => "set the class key of its [[client]] table".to_owned(),
         other => format!(
             "set server.{}",
             other.trim_start_matches("--").replace('-', "_")

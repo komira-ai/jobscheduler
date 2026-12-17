@@ -1,7 +1,8 @@
 //! The bearer tokens of the client side: the token of `--token-file`
 //! (`server.client_token_file`), which the lease routes take, and the clients of the job
 //! service, each a name and a token of its own (`--client-token NAME=PATH`, a `[[client]]`
-//! table), among them the token of `--token-file` as the client named `default`.
+//! table), among them the token of `--token-file` as the client named `default`; and each named
+//! client's priority class (`--client-class NAME=CLASS`, a `[[client]]` table's `class`).
 //!
 //! A client is kept as its name and the SHA-256 digest of its token: its file is read, the
 //! token checked ([`parse_token`]) and hashed, and the text dropped. A presented token is
@@ -27,7 +28,7 @@ use js_jobs::{ClientName, JobClass};
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq;
 
-use super::{Cli, MIN_TOKEN_BYTES, read_private_reason};
+use super::{Cli, MIN_TOKEN_BYTES, read_private, read_private_reason};
 use crate::error::StartupError;
 
 /// The bearer token. It is compared in constant time and never printed.
@@ -67,6 +68,13 @@ pub(crate) fn parse_token(bytes: &[u8]) -> Result<Token, String> {
         )),
         (false, true, false) => Ok(Token(token.to_vec())),
     }
+}
+
+/// Reads the token from the file `--token-file` names, see [`read_private`].
+pub(crate) fn read_token(path: &Path) -> Result<Token, StartupError> {
+    let bytes = read_private(path, "--token-file")?;
+    parse_token(&bytes)
+        .map_err(|reason| StartupError::new("--token-file", format!("{} {reason}", path.display())))
 }
 
 /// The token of the secret file at `path`, read by `read`, or why there is none: the reason
@@ -171,6 +179,13 @@ impl Clients {
     /// Puts the jobs of the client `name` in `class` ([`Clients::classes`]).
     pub(crate) fn classify(&mut self, name: ClientName, class: JobClass) {
         self.classes.insert(name, class);
+    }
+
+    /// Whether `name` is a named client's: one an entry of the configuration gives, not
+    /// `default`, whose token is `--token-file`'s.
+    fn names(&self, name: &ClientName) -> bool {
+        let named = self.each.iter().filter(|client| client.file.is_some());
+        named.map(|client| &client.name).any(|known| known == name)
     }
 
     /// The priority class of each client the configuration gives one: the class the server
@@ -412,7 +427,8 @@ fn entry_of(entry: &str) -> Option<(ClientName, Role, &Path)> {
 
 /// The clients the flags give: the client named `default`, whose token is `default` (the
 /// token of `--token-file`), and one per `--client-token NAME[:ROLE]=PATH`, in order, each
-/// read from its file with the checks of `--token-file`. An entry that is not of that form,
+/// read from its file with the checks of `--token-file`, each of the class its
+/// `--client-class` gives ([`classify_by_flags`]). An entry that is not of that form,
 /// with a valid name and role, is refused by its position, without repeating it (a token
 /// pasted in its place is never printed); any other refusal names the entry by its name.
 /// Named clients need the job service, which alone takes them: without `--job-listen` the
@@ -438,7 +454,56 @@ pub(crate) fn from_flags(default: &Token, cli: &Cli) -> Result<Clients, StartupE
         let added = clients.add(entry, &token);
         added.map_err(|taken| named(taken.to_string()))?;
     }
+    classify_by_flags(&mut clients, &cli.client_class)?;
     Ok(clients)
+}
+
+/// What a priority class must be, as a `[[client]]` table's `class` or a `--client-class`
+/// entry's gives it ([`JobClass::parse`]).
+pub(crate) const CLASS_MUST: &str =
+    "must be \"default\", \"pr-check\", \"target\", \"release\" or \"merge-queue\"";
+
+/// The flag of a named client's priority class.
+const CLASS_FLAG: &str = "--client-class";
+
+/// What an entry of `--client-class` must be.
+const CLASS_ENTRY_MUST: &str = "must be NAME=CLASS, with NAME a client of --client-token and \
+     CLASS \"default\", \"pr-check\", \"target\", \"release\" or \"merge-queue\"";
+
+/// The name and the class an entry of `--client-class` gives, `NAME=CLASS`: `None` when it is
+/// not of that form or its name is not one; the class `None` when the text after the `=` is no
+/// class's name.
+fn class_entry_of(entry: &str) -> Option<(ClientName, Option<JobClass>)> {
+    let (name, class) = entry.split_once('=')?;
+    Some((ClientName::parse(name).ok()?, JobClass::parse(class)))
+}
+
+/// Gives each named client of `clients` that a `--client-class NAME=CLASS` of `entries` names
+/// its class ([`Clients::classify`]), as a `[[client]]` table's `class` does; a client no entry
+/// names stays of the default class. Refused, naming the flag: an entry not of that form, or
+/// whose name is not one, by its position and without repeating it; a class that is no class,
+/// without repeating it; a name no `--client-token` gives (`default`, the client of
+/// `--token-file`, among them), whose class no job would ever have; and a name given twice.
+fn classify_by_flags(clients: &mut Clients, entries: &[String]) -> Result<(), StartupError> {
+    let mut given = BTreeSet::new();
+    for (at, entry) in entries.iter().enumerate() {
+        let Some((name, class)) = class_entry_of(entry) else {
+            let reason = format!("entry {}: {CLASS_ENTRY_MUST}", at + 1);
+            return Err(StartupError::new(CLASS_FLAG, reason));
+        };
+        let refused = |reason: &str| StartupError::new(CLASS_FLAG, format!("{name}: {reason}"));
+        let Some(class) = class else {
+            return Err(refused(&format!("the class {CLASS_MUST}")));
+        };
+        if !clients.names(&name) {
+            return Err(refused("no --client-token gives this client"));
+        }
+        if !given.insert(name.clone()) {
+            return Err(refused("given twice; a client has one class"));
+        }
+        clients.classify(name, class);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
