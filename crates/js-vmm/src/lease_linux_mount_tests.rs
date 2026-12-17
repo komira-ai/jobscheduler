@@ -849,8 +849,9 @@ fn a_refused_write_is_that_outputs_error_and_the_copy_goes_on() {
     std::fs::write(copy.put_dir.join("pack").join("inner"), "x").expect("inner");
     let got = r.driver.collect(&r.vm, 100, Some(&copy)).expect("collect");
     let error = got.outputs[0].error.as_deref().expect("an error");
+    let temp = crate::lease_linux_put::TEMP_NAME;
     assert!(
-        error.starts_with("rename .js-vm-copy.tmp to pack: "),
+        error.starts_with(&format!("rename {temp} to pack: ")),
         "{error}"
     );
     assert_eq!(got.outputs[1], ok("empty"));

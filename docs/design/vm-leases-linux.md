@@ -1146,8 +1146,12 @@ The start of a VM job carries its mounts on the existing `fs` of the agent start
   owner ids of the `Collect` request: the ids of a container job's writes (`sub_uid + 1000`,
   [docs/runbooks/fuse-layers-and-mounts.md](../runbooks/fuse-layers-and-mounts.md) section 1). It opens the put
   mount's directory and each directory beneath it with `O_NOFOLLOW`, and follows no link. It writes each file under a temporary name in its
-  directory, then renames it to its name. A reader of the put mount thus never sees a part of a file. The Mac's
-  three-name commit (mac-one-program.md section 14) belongs to the Mac's put ingest and is not used here.
+  directory, closes it, then renames it to its name. A reader of the put mount thus never sees a part of a file. The
+  temporary name ends in `.part` (`.js-vm-copy.part`), and the file is closed before the rename, because a farm
+  job's put mount is a put directory of tierstore's file system: it makes a file only under a `.part` name, takes
+  any other name it holds nothing under for a directory, and commits the file under its key at the rename to a name
+  without `.part`, which it refuses while the file is open. The Mac's three-name commit (mac-one-program.md section
+  14) belongs to the Mac's put ingest and is not used here.
 
 **The guest** (`crates/js-guest`, `kbf-guest` on Linux; for an image's root, `kbf-guest init` makes the same mounts
 beneath the run's root, section 2.4):
