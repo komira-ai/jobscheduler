@@ -1,12 +1,13 @@
-//! What the mount-provider contract test judges by: the Buck2 target
-//! `//crates/js-blackbox:mount_provider_contract` (driver tests/bin/mount_provider.rs), which runs
-//! the released js-agent in jobs mode as the root of a VM's guest of its own, with a stand-in
-//! mount provider on the agent's socket (js-testkit's `FakeProvider`, scripted), a FUSE root in
-//! tierstore's place at `/trees` ([`crate::fuse`]), and a stand-in in the job service's place
-//! that places the jobs over the agent's wire. Nothing else of this repository runs beside the
-//! agent.
+//! What the agent's jobs-mode suite judges by: the Buck2 target
+//! `//crates/js-blackbox:agent_jobs_mode` (driver tests/bin/agent_jobs_mode.rs), which runs the
+//! released js-agent in jobs mode, with crun, as the root of a VM's guest of its own, and in the
+//! place of every other program it talks to a stand-in of the driver's: one in the job service's
+//! place that places the jobs over the agent's wire, a mount provider on the agent's socket
+//! (js-testkit's `FakeProvider`, scripted), and a FUSE root in tierstore's place at `/trees`
+//! ([`crate::fuse`]) that refuses to be listed. Nothing else of this repository runs beside the
+//! agent. The guest's harness (tests/bin/guest/) is the driver's own, apart from these cases.
 //!
-//! A job of the test names two trees of the provider: its input at [`TREE_TARGET`] (read-only,
+//! A job of the suite names two trees of the provider: its input at [`TREE_TARGET`] (read-only,
 //! beneath the FUSE root) and its put directory at [`PUT_TARGET`] (read-write, beneath a root the
 //! agent may write), both presented as tierstore presents them: owned by the job's own id (the
 //! subordinate id the container's uid 1000 maps to, never a slot's), mode 0700. Its program is the
@@ -14,8 +15,13 @@
 //! on the FIFO, then reads the input's file and prints it. Each job's end is read from the
 //! result the agent lists on the wire ([`end`]) and held to what it must be ([`judge_end`]).
 //!
-//! | scenario | passes when |
+//! The jobs mode's own cases come first, then the mount-provider contract's (A1 to A6):
+//!
+//! | case | passes when |
 //! |---|---|
+//! | J1, a job's exit and output | a job let go reads its tree and ends `succeeded`, exit 0, its tree's line its standard output and written into its put directory |
+//! | J2, a job's failure | a job whose program exits 1 (the file it reads is not in its tree) ends `failed`, exit 1, with no input failure: the root served, so the job's failure is its own |
+//! | J3, a job's stop | a running job the stand-in stops ends `killed`, with no exit status of its own |
 //! | A1, one job a slot | [`JOBS`] jobs started together are all running at once (each wrote `started` before any was let go), and each then ends exit 0, printing its tree's line and writing it into its put directory |
 //! | A2, the provider restarts | the provider's socket goes away while a job runs and another's `Mount` is out; the agent backs off, counted in its own findings ([`backoff_problems`]: at least [`GAP_FAILURES`] in a row, no wait above its ceiling), asks the provider that comes back to `Prepare` again, and both jobs end exit 0 |
 //! | A3, the answer classes | `INVALID_ARGUMENT` ends the start `provider-refused` (the one job fault, [`job_fault`]); `FAILED_PRECONDITION` to `Prepare` ends it `provider-failed` (the host's) and the job placed again runs; a first `FAILED_PRECONDITION` and transient `UNAVAILABLE`s to `Mount` are asked again and the job runs; a `NOT_FOUND` that lasts ends it `input-unavailable: provider-wait` (the host's) at the agent's wait |
@@ -180,6 +186,14 @@ pub enum Want {
         /// The reason that must follow the code, when it is not any.
         reason: Option<String>,
     },
+    /// It ran and exited by itself with the status `exit_code`, not 0: `failed`, with no input
+    /// failure.
+    Failed {
+        /// The exit status.
+        exit_code: i64,
+    },
+    /// It ran until it was stopped: `killed`, with no exit status of its own.
+    Killed,
     /// It ran and failed because its input stopped answering: `failed` with an exit status
     /// other than 0 and the input failure `input-unreadable`.
     InputUnreadable,
@@ -197,7 +211,8 @@ pub fn judge_end(result: &Value, want: &Want) -> Result<(), String> {
     let outcome = match want {
         Want::Exit { .. } => "succeeded",
         Want::Refused { .. } => "failed_to_start",
-        Want::InputUnreadable => "failed",
+        Want::Failed { .. } | Want::InputUnreadable => "failed",
+        Want::Killed => "killed",
     };
     if end.outcome != outcome {
         wrong.push(format!("outcome {}, not {outcome}", end.outcome));
@@ -223,6 +238,19 @@ pub fn judge_end(result: &Value, want: &Want) -> Result<(), String> {
                 && got_reason != Some(reason.as_str())
             {
                 wrong.push(format!("detail {detail:?}, not \"{code}: {reason}\""));
+            }
+        }
+        Want::Failed { exit_code } => {
+            if end.exit_code != Some(*exit_code) {
+                wrong.push(format!("exit code {:?}, not {exit_code}", end.exit_code));
+            }
+            if let Some(failure) = &end.input_failure {
+                wrong.push(format!("input failure {failure}, not none"));
+            }
+        }
+        Want::Killed => {
+            if let Some(code) = end.exit_code {
+                wrong.push(format!("exit code {code}, not none"));
             }
         }
         Want::InputUnreadable => {

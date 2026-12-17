@@ -72,12 +72,13 @@ BLACKBOX_TESTS = [
 ]
 
 BLACKBOX_VM_TESTS = [
+    # The agent's jobs-mode suite: a job's exit, failure and stop, and the mount-provider
+    # contract (per-slot ids, a provider that restarts, the classes of its answers, the shapes of
+    # its paths, a root that dies, a start refused then placed again).
+    "//crates/js-blackbox:agent_jobs_mode",
     # The host's contract: the host memory the agent reports leaves out what the kernel can take
     # back (its reclaimable slab and page cache).
     "//crates/js-blackbox:memory_reading",
-    # The mount-provider contract: per-slot ids, a provider that restarts, the classes of its
-    # answers, the shapes of its paths, a root that dies, and a start refused then placed again.
-    "//crates/js-blackbox:mount_provider_contract",
     # The host's contract: jobs of one class over their booking stay inside the package's slice,
     # and a unit outside it is neither reclaimed nor killed.
     "//crates/js-blackbox:slice_containment",

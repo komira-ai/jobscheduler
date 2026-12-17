@@ -1,9 +1,9 @@
-//! What the mount-provider contract test judges by (`js_blackbox::contract`), on its own: the
+//! What the agent's jobs-mode suite judges by (`js_blackbox::jobs_mode`), on its own: the
 //! wire's job start, the reader and the judge of a job's end, the class of a refusal, and the
 //! readers of the agent's findings, on answers and journal lines written out here. Nothing here
 //! starts a program, opens a socket or boots a VM.
 
-use js_blackbox::contract::{
+use js_blackbox::jobs_mode::{
     Backoff, CEILING_MS, End, FIRST_WAIT_MS, GAP_FAILURES, JOBS, PROVIDER_WAIT_SECS, Want,
     backoff_problems, backoffs, ceiling_ms, down_then_up, end, job_fault, job_start, judge_end,
     start_failures, tree_line,
@@ -289,6 +289,51 @@ fn a_job_that_exited_0_or_without_an_input_failure_is_not_input_unreadable() {
     assert_eq!(
         judge_end(&killed, &Want::InputUnreadable),
         Err(r#"exit code None, not a failure; input failure Some("host-port-lost"), not input-unreadable; standard error """#.to_owned())
+    );
+}
+
+#[test]
+fn a_job_that_exited_by_itself_with_the_status_wanted_failed() {
+    let failed = result("failed", &json!({"exit_code": 1}));
+    assert_eq!(judge_end(&failed, &Want::Failed { exit_code: 1 }), Ok(()));
+}
+
+#[test]
+fn a_failure_of_another_status_an_input_or_another_outcome_is_not_the_failure_wanted() {
+    let other = result("failed", &json!({"exit_code": 3}));
+    assert_eq!(
+        judge_end(&other, &Want::Failed { exit_code: 1 }),
+        Err(r#"exit code Some(3), not 1; standard error """#.to_owned())
+    );
+    let input = result(
+        "failed",
+        &json!({"exit_code": 1, "input_failure": "input-unreadable"}),
+    );
+    assert_eq!(
+        judge_end(&input, &Want::Failed { exit_code: 1 }),
+        Err(r#"input failure input-unreadable, not none; standard error """#.to_owned())
+    );
+    let killed = result("killed", &json!({}));
+    assert_eq!(
+        judge_end(&killed, &Want::Failed { exit_code: 1 }),
+        Err(r#"outcome killed, not failed; exit code None, not 1; standard error """#.to_owned())
+    );
+}
+
+#[test]
+fn a_job_stopped_while_it_ran_is_killed_with_no_exit_status() {
+    let killed = result("killed", &json!({}));
+    assert_eq!(judge_end(&killed, &Want::Killed), Ok(()));
+}
+
+#[test]
+fn a_job_that_exited_by_itself_is_not_killed() {
+    let ran = result("succeeded", &json!({"exit_code": 0}));
+    assert_eq!(
+        judge_end(&ran, &Want::Killed),
+        Err(
+            r#"outcome succeeded, not killed; exit code 0, not none; standard error """#.to_owned()
+        )
     );
 }
 

@@ -24,11 +24,12 @@ publish.workspace = true
 # Another, `vm_jobs` (driver tests/bin/vm_jobs.rs, sharing tests/bin/guest/system.rs), starts the
 # same package's crun unit in a VM's guest, as a farm host runs it, and gives it jobs through this
 # repository's job service; what it judges by is src/vm.rs, its shapes are in vm/, and its own
-# tests are tests/vm.rs. The mount-provider contract test, `mount_provider_contract` (driver
-# tests/bin/mount_provider.rs, sharing tests/bin/guest/), runs the same unit in a VM with stand-ins
-# of the mount provider (js-testkit's, scripted), of tierstore's FUSE root and of the job service;
-# what it judges by is src/contract.rs and the FUSE root's protocol src/fuse.rs, their tests
-# tests/contract.rs and tests/fuse.rs.
+# tests are tests/vm.rs. The agent's jobs-mode suite, `agent_jobs_mode` (driver
+# tests/bin/agent_jobs_mode.rs, its cases in tests/bin/agent_jobs_mode/, its harness in
+# tests/bin/guest/), runs the same unit in a VM with stand-ins of the job service, of the mount
+# provider (js-testkit's, scripted) and of tierstore's FUSE root; what it judges by is
+# src/jobs_mode.rs and the FUSE root's protocol src/fuse.rs, their tests tests/jobs_mode.rs and
+# tests/fuse.rs.
 # The install page's last steps, which the farm's job cannot run (a job needs root), are
 # tests/install_page.rs, ignored everywhere but the `agent-privilege` job of ci.yml, which follows
 # the page to a job's result with this checkout's server, agent and client.
@@ -63,12 +64,12 @@ path = "tests/bin/memory_reading.rs"
 name = "js-blackbox-slice-containment"
 path = "tests/bin/slice_containment.rs"
 
-# The driver of the mount-provider contract test (tests/bin/mount_provider.rs), which the
-# blackbox_test `mount_provider_contract` runs in a VM as the guest's root user; also its jobs'
-# program. Not shipped.
+# The driver of the agent's jobs-mode suite (tests/bin/agent_jobs_mode.rs), which the
+# blackbox_test `agent_jobs_mode` runs in a VM as the guest's root user; also its jobs' program.
+# Not shipped.
 [[bin]]
-name = "js-blackbox-mount-provider"
-path = "tests/bin/mount_provider.rs"
+name = "js-blackbox-agent-jobs-mode"
+path = "tests/bin/agent_jobs_mode.rs"
 
 # The driver of the VM suite (tests/bin/vm_jobs.rs), which the blackbox_test `vm_jobs` runs in a
 # VM as the guest's root user. Not shipped.
@@ -110,7 +111,7 @@ rcgen.workspace = true
 # The stand-in that answers the agent with errors in the server's place, over the server's TLS.
 rustls.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
-# The status codes the mount-provider contract test scripts its stand-in provider's answers with.
+# The status codes the jobs-mode suite scripts its stand-in provider's answers with.
 tonic.workspace = true
 
 # The client `js`, run in the test's process: tests/install_page.rs runs the install page's
@@ -127,7 +128,7 @@ workspace = true
 [package.metadata.buildrules]
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the drivers are run by the blackbox_test targets, and
-# ci.yml runs tests/contract.rs, tests/fuse.rs, tests/judge.rs, tests/host_contract.rs and
+# ci.yml runs tests/fuse.rs, tests/jobs_mode.rs, tests/judge.rs, tests/host_contract.rs and
 # tests/vm.rs with the workspace, its coverage job measuring the library, and
 # tests/install_page.rs in its `agent-privilege` job.
 

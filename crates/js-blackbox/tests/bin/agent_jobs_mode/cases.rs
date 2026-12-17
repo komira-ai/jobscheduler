@@ -1,25 +1,25 @@
-//! The scenarios, in the order they run, each held to its pass condition in the header of
-//! `js_blackbox::contract`. They share one guest, one agent and the stand-ins of rig.rs, so each
-//! names jobs of its own and leaves the stand-ins as it found them: the provider running with no
-//! script on a ref another scenario names, and the FUSE root serving. The ones that make the
-//! provider fail run one start at a time, so the provider's pace of one start does not hold back
-//! another's.
+//! The cases of the agent's jobs-mode suite, in the order they run, each held to its pass
+//! condition in the header of `js_blackbox::jobs_mode`. They share one guest, one agent and the
+//! harness of guest/jobs_host.rs, so each names jobs of its own and leaves the stand-ins as it
+//! found them: the provider running with no script on a ref another case names, and the FUSE root
+//! serving. The ones that make the provider fail run one start at a time, so the provider's pace
+//! of one start does not hold back another's.
 
 use std::process::ExitCode;
 use std::time::Duration;
 
 use js_blackbox::Seen;
-use js_blackbox::contract::{
+use js_blackbox::fuse::Health;
+use js_blackbox::jobs_mode::{
     GAP_FAILURES, JOBS, Want, backoff_problems, backoffs, down_then_up, job_fault, judge_end,
     start_failures, tree_line,
 };
-use js_blackbox::fuse::Health;
 use js_testkit::mount_provider::{Kind, Seen as Call};
 use serde_json::{Value, json};
 use tonic::Code;
 
 use crate::agent::{self, HOST_ID};
-use crate::rig::{END_WITHIN, Rig, WAITED_WITHIN};
+use crate::jobs_host::{END_WITHIN, JobsHost, WAITED_WITHIN};
 
 /// How long the agent has to tell the stand-in its provider is down, or serves again: a probe
 /// of the root every 10 s, and room.
@@ -28,11 +28,14 @@ const DOWN_WITHIN: Duration = Duration::from_secs(120);
 /// How long the provider's held `Mount` has to arrive.
 const PARKED_WITHIN: Duration = Duration::from_secs(120);
 
-/// A scenario: what it checks, and the check.
-type Scenario = (&'static str, fn(&Rig) -> Result<(), String>);
+/// A case: what it checks, and the check.
+type Case = (&'static str, fn(&JobsHost) -> Result<(), String>);
 
-/// Every scenario, in order.
-const SCENARIOS: [Scenario; 6] = [
+/// Every case, in order.
+const CASES: &[Case] = &[
+    ("J1, a job's exit and output", exit_and_output),
+    ("J2, a job's failure", job_failure),
+    ("J3, a job's stop", job_stop),
     (
         "A1, one job a slot, each reaching a tree and a put directory of the job's one id",
         per_slot,
@@ -53,37 +56,43 @@ const SCENARIOS: [Scenario; 6] = [
     ),
 ];
 
-/// Makes the rig and runs every scenario; the test's exit status.
+/// Makes the jobs-mode host and runs every case; the test's exit status.
 pub fn run(root: &std::path::Path) -> ExitCode {
-    let rig = match Rig::start(root) {
+    let rig = match JobsHost::start(root) {
         Ok(rig) => rig,
         Err(why) => {
-            eprintln!("mount-provider: FAILED: the rig: {why}");
-            eprintln!("mount-provider: the agent's journal:\n{}", system_journal());
+            eprintln!("agent-jobs-mode: FAILED: the jobs-mode host: {why}");
+            eprintln!(
+                "agent-jobs-mode: the agent's journal:\n{}",
+                system_journal()
+            );
             return ExitCode::FAILURE;
         }
     };
     let mut failed = 0;
-    for (name, scenario) in SCENARIOS {
-        match scenario(&rig) {
-            Ok(()) => println!("mount-provider: {name}: passed"),
+    for (name, case) in CASES {
+        match case(&rig) {
+            Ok(()) => println!("agent-jobs-mode: {name}: passed"),
             Err(why) => {
                 failed += 1;
-                eprintln!("mount-provider: {name}: FAILED: {why}");
+                eprintln!("agent-jobs-mode: {name}: FAILED: {why}");
             }
         }
     }
     if failed == 0 {
-        println!("mount-provider: passed");
+        println!("agent-jobs-mode: passed");
         return ExitCode::SUCCESS;
     }
-    eprintln!("mount-provider: the agent's journal:\n{}", system_journal());
+    eprintln!(
+        "agent-jobs-mode: the agent's journal:\n{}",
+        system_journal()
+    );
     ExitCode::FAILURE
 }
 
 /// The agent's journal, for a failure's message.
 fn system_journal() -> String {
-    Rig::journal()
+    JobsHost::journal()
 }
 
 /// How long a finding the agent made before a job's result may take to reach the journal.
@@ -95,7 +104,7 @@ const LOGGED_WITHIN: Duration = Duration::from_secs(30);
 fn journal_once(what: &str, logged: &dyn Fn(&str) -> bool) -> String {
     let mut journal = String::new();
     let _late = agent::wait(what, LOGGED_WITHIN, &mut || {
-        journal = Rig::journal();
+        journal = JobsHost::journal();
         if logged(&journal) {
             Seen::Yes
         } else {
@@ -129,7 +138,7 @@ fn ran(job: &str, result: &Value) -> Vec<String> {
             stdout: line.clone(),
         },
     );
-    let seen = Rig::seen(job);
+    let seen = JobsHost::seen(job);
     if seen != line {
         problems.push(format!("its put directory holds {seen:?}, not {line:?}"));
     }
@@ -162,10 +171,44 @@ fn tree_calls(calls: &[Call], job: &str) -> (usize, usize) {
     (prepares, mounts)
 }
 
+/// J1: a job let go reads its tree, prints its line, writes it into its put directory and ends
+/// exit 0.
+fn exit_and_output(rig: &JobsHost) -> Result<(), String> {
+    let job = "j1-exit";
+    rig.prepare(job)?;
+    verdict(job, ran(job, &rig.run(job, 1)?))
+}
+
+/// The file a job of J2 reads, which its tree does not hold.
+const ABSENT: &str = "absent";
+
+/// J2: a job whose program fails by itself (the file it reads is not in its tree, which the root
+/// serves) ends `failed` with its exit status and no input failure.
+fn job_failure(rig: &JobsHost) -> Result<(), String> {
+    let job = "j2-failed";
+    rig.prepare(job)?;
+    rig.place_reading(job, 1, ABSENT);
+    rig.wait_started(&[job], 1)?;
+    rig.release(job)?;
+    let result = rig.wait_end(job, 1, END_WITHIN)?;
+    verdict(job, judged(&result, &Want::Failed { exit_code: 1 }))
+}
+
+/// J3: a running job the stand-in stops ends `killed`; it is never let go.
+fn job_stop(rig: &JobsHost) -> Result<(), String> {
+    let job = "j3-stopped";
+    rig.prepare(job)?;
+    rig.place(job, 1);
+    rig.wait_started(&[job], 1)?;
+    rig.stop(job);
+    let result = rig.wait_end(job, 1, END_WITHIN)?;
+    verdict(job, judged(&result, &Want::Killed))
+}
+
 /// A1: [`JOBS`] jobs placed together, each in a slot of its own, all running at once before any
 /// is let go; each reads its tree and writes its put directory, both owned by the job's one id
 /// with mode 0700.
-fn per_slot(rig: &Rig) -> Result<(), String> {
+fn per_slot(rig: &JobsHost) -> Result<(), String> {
     let jobs: Vec<String> = (0..JOBS).map(|n| format!("a1-{n}")).collect();
     for job in &jobs {
         rig.prepare(job)?;
@@ -194,7 +237,7 @@ fn per_slot(rig: &Rig) -> Result<(), String> {
 /// the numbered one (`<root>/<agent>/<run>/a<attempt>/<index>`), and both jobs run; it answers a
 /// path beneath no root of the agent's, and one that is not in normal form, and the agent
 /// refuses each start `input-not-allowed`, naming why in its finding.
-fn path_shapes(rig: &Rig) -> Result<(), String> {
+fn path_shapes(rig: &JobsHost) -> Result<(), String> {
     let mut problems = Vec::new();
 
     let linux = "a4-linux";
@@ -204,7 +247,7 @@ fn path_shapes(rig: &Rig) -> Result<(), String> {
     let numbered = "a4-numbered";
     let at = format!("{HOST_ID}/js.{numbered}/a1/0");
     rig.prepare_at(numbered, &at)?;
-    rig.with_provider(|p| p.mount_at(&Rig::tree_ref(numbered), &format!("/trees/{at}")))?;
+    rig.with_provider(|p| p.mount_at(&JobsHost::tree_ref(numbered), &format!("/trees/{at}")))?;
     problems.extend(ran(numbered, &rig.run(numbered, 1)?));
 
     for (job, path, why) in [
@@ -220,7 +263,7 @@ fn path_shapes(rig: &Rig) -> Result<(), String> {
         ),
     ] {
         rig.prepare(job)?;
-        rig.with_provider(|p| p.mount_at(&Rig::tree_ref(job), &path))?;
+        rig.with_provider(|p| p.mount_at(&JobsHost::tree_ref(job), &path))?;
         rig.place(job, 1);
         let result = rig.wait_end(job, 1, END_WITHIN)?;
         let mut mine = judged(
@@ -245,7 +288,7 @@ fn path_shapes(rig: &Rig) -> Result<(), String> {
 }
 
 /// A3: each class of the provider's answers, one start at a time.
-fn answer_classes(rig: &Rig) -> Result<(), String> {
+fn answer_classes(rig: &JobsHost) -> Result<(), String> {
     let mut problems = Vec::new();
 
     // INVALID_ARGUMENT: the request is wrong in itself, the job's own fault, never asked again.
@@ -255,7 +298,7 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
     rig.with_provider(|p| {
         p.answer(
             Kind::Prepare,
-            &Rig::tree_ref(job),
+            &JobsHost::tree_ref(job),
             Code::InvalidArgument,
             why,
             u32::MAX,
@@ -289,7 +332,7 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
     rig.with_provider(|p| {
         p.answer(
             Kind::Prepare,
-            &Rig::tree_ref(job),
+            &JobsHost::tree_ref(job),
             Code::FailedPrecondition,
             why,
             1,
@@ -320,7 +363,7 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
     rig.with_provider(|p| {
         p.answer(
             Kind::Mount,
-            &Rig::tree_ref(job),
+            &JobsHost::tree_ref(job),
             Code::FailedPrecondition,
             "the source is not prepared here",
             1,
@@ -342,7 +385,7 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
     rig.with_provider(|p| {
         p.answer(
             Kind::Mount,
-            &Rig::tree_ref(job),
+            &JobsHost::tree_ref(job),
             Code::Unavailable,
             "the tree is not ready",
             2,
@@ -374,7 +417,7 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
     rig.with_provider(|p| {
         p.answer(
             Kind::Mount,
-            &Rig::tree_ref(job),
+            &JobsHost::tree_ref(job),
             Code::NotFound,
             why,
             u32::MAX,
@@ -395,7 +438,15 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
             detail(&result)
         ));
     }
-    rig.with_provider(|p| p.answer(Kind::Mount, &Rig::tree_ref(job), Code::NotFound, why, 0))?;
+    rig.with_provider(|p| {
+        p.answer(
+            Kind::Mount,
+            &JobsHost::tree_ref(job),
+            Code::NotFound,
+            why,
+            0,
+        )
+    })?;
     problems.extend(mine.into_iter().map(|p| format!("{job}: {p}")));
 
     verdict("A3", problems)
@@ -405,14 +456,14 @@ fn answer_classes(rig: &Rig) -> Result<(), String> {
 /// placing the job on the same host again), acknowledged in one reply and stopped `replaced` in
 /// the next, as the job service answers the heartbeat that still lists it; the same job placed
 /// again under a new allocation runs.
-fn refused_then_placed(rig: &Rig) -> Result<(), String> {
+fn refused_then_placed(rig: &JobsHost) -> Result<(), String> {
     let job = "a6-replaced";
     let why = "the tree is not ready";
     rig.prepare(job)?;
     rig.with_provider(|p| {
         p.answer(
             Kind::Mount,
-            &Rig::tree_ref(job),
+            &JobsHost::tree_ref(job),
             Code::Unavailable,
             why,
             u32::MAX,
@@ -447,7 +498,15 @@ fn refused_then_placed(rig: &Rig) -> Result<(), String> {
             }
         },
     )?;
-    rig.with_provider(|p| p.answer(Kind::Mount, &Rig::tree_ref(job), Code::Unavailable, why, 0))?;
+    rig.with_provider(|p| {
+        p.answer(
+            Kind::Mount,
+            &JobsHost::tree_ref(job),
+            Code::Unavailable,
+            why,
+            0,
+        )
+    })?;
     match rig.run(job, 2) {
         Ok(result) => problems.extend(ran(job, &result)),
         Err(why) => problems.push(format!("placed again under a new allocation: {why}")),
@@ -458,7 +517,7 @@ fn refused_then_placed(rig: &Rig) -> Result<(), String> {
 /// A2: a job runs and another's `Mount` is out when the provider's socket goes away; while it is
 /// gone the agent backs off, counted in its own findings; the provider comes back with nothing
 /// prepared, the agent asks it to `Prepare` again, and both jobs run to exit 0.
-fn provider_restart(rig: &Rig) -> Result<(), String> {
+fn provider_restart(rig: &JobsHost) -> Result<(), String> {
     let (running, waiting) = ("a2-running", "a2-waiting");
     rig.prepare(running)?;
     rig.place(running, 1);
@@ -478,7 +537,7 @@ fn provider_restart(rig: &Rig) -> Result<(), String> {
         "the agent's backoff while the provider is gone",
         END_WITHIN,
         &mut || {
-            counted = backoffs(&Rig::journal());
+            counted = backoffs(&JobsHost::journal());
             let most = counted
                 .iter()
                 .filter(|b| b.run == waiting && b.source == 0)
@@ -493,11 +552,11 @@ fn provider_restart(rig: &Rig) -> Result<(), String> {
         },
     )?;
     let mut problems = backoff_problems(&counted, (waiting, 0), GAP_FAILURES);
-    let put = Rig::put_dir(waiting).display().to_string();
-    let put_running = Rig::put_dir(running).display().to_string();
+    let put = JobsHost::put_dir(waiting).display().to_string();
+    let put_running = JobsHost::put_dir(running).display().to_string();
     rig.start_provider(|p| {
-        p.mount_at(&Rig::put_ref(waiting), &put);
-        p.mount_at(&Rig::put_ref(running), &put_running);
+        p.mount_at(&JobsHost::put_ref(waiting), &put);
+        p.mount_at(&JobsHost::put_ref(running), &put_running);
     })?;
     rig.wait_started(&[waiting], 1)?;
     let (prepares, _) = rig.with_provider(|p| tree_calls(&p.requests(), waiting))?;
@@ -522,7 +581,7 @@ fn provider_restart(rig: &Rig) -> Result<(), String> {
 /// input stopped answering; a start while the root is dead is refused, the host's fault, and the
 /// heartbeats list the provider down; once the root serves, they stop listing it and a new job
 /// runs.
-fn dead_root(rig: &Rig) -> Result<(), String> {
+fn dead_root(rig: &JobsHost) -> Result<(), String> {
     let (running, refused, after) = ("a5-running", "a5-refused", "a5-after");
     rig.prepare(running)?;
     rig.place(running, 1);

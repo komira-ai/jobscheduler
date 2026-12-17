@@ -1,14 +1,19 @@
-//! The guest made a host of the farm's shape, and every program the agent talks to stood in for
-//! in the driver's process: what the scenarios drive.
+//! A jobs-mode host made of the guest, with every program the agent talks to stood in for in the
+//! driver's process: the harness a jobs-mode suite drives (tests/bin/agent_jobs_mode.rs), kept apart
+//! from its cases so another suite in a VM can build on it. It decides nothing of a case: it
+//! makes the host, places, lets go and stops jobs, scripts and restarts the provider, and reports
+//! what the stand-ins heard.
 //!
 //! - The package installed (guest/system.rs), and its scratch root an XFS file system with
 //!   project quota, as a farm host's scratch disk (a crun agent starts no job without one): a
 //!   disk image on a tmpfs of its own, so the guest's root keeps its space.
-//! - The provider's roots: `/trees`, a FUSE file system in tierstore's place (fuse_root.rs), and
-//!   `/put`, a tmpfs a job's put directories are made in, each on a file system of its own.
-//! - The stand-in mount provider on the agent's socket, `FakeProvider`, which the scenarios script
-//!   and which can be stopped (its socket gone) and started again with nothing prepared.
-//! - A registry on the loopback serving the jobs' image (guest/image.rs: this program).
+//! - The provider's roots: `/trees`, a FUSE file system in tierstore's place (guest/fuse_root.rs),
+//!   whose root refuses to be listed as tierstore's does, and `/put`, a tmpfs a job's put
+//!   directories are made in, each on a file system of its own.
+//! - The stand-in mount provider on the agent's socket, `FakeProvider`, which a case scripts and
+//!   which can be stopped (its socket gone) and started again with nothing prepared.
+//! - A registry on the loopback serving the jobs' image (guest/image.rs: the driver's program,
+//!   whose `job` mode is guest/job.rs).
 //! - The stand-in in the job service's place (guest/standin.rs), and the package's unit started
 //!   against it with the flags of the provider's roots and socket.
 //!
@@ -26,10 +31,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use js_blackbox::Seen;
-use js_blackbox::contract::{
+use js_blackbox::fuse::Owner;
+use js_blackbox::jobs_mode::{
     PROVIDER, PROVIDER_WAIT_SECS, PUT_TARGET, TREE_FILE, TREE_TARGET, job_start, tree_line,
 };
-use js_blackbox::fuse::Owner;
 use js_testkit::mount_provider::{FakeProvider, Seen as Call};
 use js_testkit::oci_registry::{Artifact, Fixture};
 use nix::mount::{MsFlags, mount};
@@ -39,7 +44,7 @@ use tokio::runtime::Runtime;
 use crate::agent::{self, HOST_ID};
 use crate::fuse_root::Root;
 use crate::standin::Standin;
-use crate::{image, system};
+use crate::{image, job, system};
 
 /// The FUSE root's mount point: the agent's `--mount-root-ro=trees=`.
 const TREES: &str = "/trees";
@@ -75,7 +80,7 @@ const JOB_USER: &str = "jsjob";
 const CONTAINER_ID: u32 = 1000;
 
 /// The repository the jobs' image is served under.
-const REPOSITORY: &str = "blackbox/contract";
+const REPOSITORY: &str = "blackbox/jobs";
 
 /// How long a job placed has to start (its image pulled the first time) and write `started`.
 pub const START_WITHIN: Duration = Duration::from_secs(300);
@@ -86,8 +91,8 @@ pub const END_WITHIN: Duration = Duration::from_secs(180);
 /// How long a start the provider never serves has to end: the agent's wait, and room.
 pub const WAITED_WITHIN: Duration = Duration::from_secs(PROVIDER_WAIT_SECS as u64 + 180);
 
-/// The guest, the stand-ins and the agent, for the scenarios.
-pub struct Rig {
+/// The guest made a jobs-mode host: the stand-ins and the agent.
+pub struct JobsHost {
     /// The stand-in in the job service's place.
     pub standin: Standin,
     /// The FUSE root at [`TREES`].
@@ -106,13 +111,13 @@ pub struct Rig {
     _runtime: Runtime,
 }
 
-impl Rig {
+impl JobsHost {
     /// Makes the guest a host and starts the stand-ins and the agent, then waits for its hello.
     ///
     /// # Errors
     ///
     /// A line naming the step that failed.
-    pub fn start(root: &Path) -> Result<Rig, String> {
+    pub fn start(root: &Path) -> Result<JobsHost, String> {
         system::install(root)?;
         scratch_disk()?;
         tmpfs(Path::new(PUTS), "size=64m,mode=0755")?;
@@ -155,7 +160,7 @@ impl Rig {
             ],
         )?;
         agent::hello(&standin)?;
-        Ok(Rig {
+        Ok(JobsHost {
             standin,
             root: fuse,
             provider: Mutex::new(Some(provider)),
@@ -293,7 +298,7 @@ impl Rig {
         self.with_provider(|p| p.mount_at(&Self::put_ref(job), &put_path))
     }
 
-    /// [`Rig::prepare_at`] with the tree where the provider answers it by default.
+    /// [`JobsHost::prepare_at`] with the tree where the provider answers it by default.
     ///
     /// # Errors
     ///
@@ -302,14 +307,15 @@ impl Rig {
         self.prepare_at(job, &Self::tree_path(job))
     }
 
-    /// Places `job` under the allocation `<job>-<attempt>` in the next heartbeat's answer.
+    /// Places `job` under the allocation `<job>-<attempt>` in the next heartbeat's answer: its
+    /// program reads its tree's [`TREE_FILE`].
     pub fn place(&self, job: &str, attempt: u32) {
-        let command = [
-            image::HOG.to_owned(),
-            "job".to_owned(),
-            format!("{TREE_TARGET}/{TREE_FILE}"),
-            PUT_TARGET.to_owned(),
-        ];
+        self.place_reading(job, attempt, TREE_FILE);
+    }
+
+    /// [`JobsHost::place`], the program reading the file `file` of its tree instead.
+    pub fn place_reading(&self, job: &str, attempt: u32, file: &str) {
+        let command = job::command(&format!("{TREE_TARGET}/{file}"), PUT_TARGET);
         self.standin.queue(job_start(
             (job, &allocation(job, attempt)),
             &self.image,
@@ -332,6 +338,13 @@ impl Rig {
             .ok_or_else(|| format!("no FIFO of {job} is held"))?;
         gate.write_all(b"g")
             .map_err(|e| format!("let {job} go: {e}"))
+    }
+
+    /// Stops `job` in the next heartbeat's answer, as the job service stops a job its client
+    /// cancelled (a stop with no reason).
+    pub fn stop(&self, job: &str) {
+        self.standin
+            .queue(json!({"type": "job_stop", "job_id": job}));
     }
 
     /// The result the agent listed for `job` under the allocation of `attempt`, if it came.
@@ -416,7 +429,8 @@ impl Rig {
         fs::read_to_string(Self::put_dir(job).join("seen")).unwrap_or_default()
     }
 
-    /// Everything the agent's unit logged.
+    /// Everything the agent's unit logged (all of it, where guest/system.rs's `journal` gives the
+    /// last lines, for a failure's message): a case counts the agent's findings in it.
     pub fn journal() -> String {
         system::run(
             "journalctl",

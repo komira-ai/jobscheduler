@@ -162,7 +162,7 @@ blackbox_test(
     memory_gib = 4,
 )
 
-# What the mount-provider contract test puts onto the guest beside the package and its `uidmap`:
+# What the agent's jobs-mode suite puts onto the guest beside the package and its `uidmap`:
 # Debian 13's `xfsprogs` (its `mkfs.xfs`, which the driver makes the scratch disk with: a crun agent
 # starts no job unless its scratch root is XFS with project quota, as a farm host's disk is) and
 # the two libraries it links that the guest lacks, `liburcu8t64` and `libinih1`. Debian's, for the
@@ -186,22 +186,25 @@ GUEST_XFS = [
     },
 ]
 
-# The driver of the mount-provider contract test: the binary `js-blackbox-mount-provider`
-# (tests/bin/mount_provider.rs).
+# The driver of the agent's jobs-mode suite: the binary `js-blackbox-agent-jobs-mode`
+# (tests/bin/agent_jobs_mode.rs).
 program(
-    name = "mount_provider_driver",
-    exe = bin_unit("js-blackbox", "js-blackbox-mount-provider"),
+    name = "agent_jobs_mode_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-agent-jobs-mode"),
 )
 
-# The mount-provider contract test (tests/bin/mount_provider.rs; src/contract.rs gives its pass
-# conditions; docs/release.md, "The mount-provider contract test"): the package, its `uidmap` and
+# The agent's jobs-mode suite (tests/bin/agent_jobs_mode.rs; src/jobs_mode.rs gives its pass
+# conditions; docs/release.md, "The agent's jobs-mode suite"): the package, its `uidmap` and
 # `xfsprogs` put onto the root of a VM's guest of its own, and the driver run there as the guest's
 # root user, which starts the agent with the package's unit in jobs mode beside stand-ins of
-# everything it talks to (a mount provider on its socket, a FUSE root in tierstore's place, the job
-# service's wire) and holds it to the mount-provider contract. `buck2 test` runs it on the build
-# farm, once the farm books VMs. The package is pinned and passed as `memory_reading`'s is.
+# everything it talks to (the job service's wire, a mount provider on its socket, a FUSE root in
+# tierstore's place whose root refuses to be listed) and holds it to the jobs mode's cases and the
+# mount-provider contract's. It is a test of `//:blackbox`, which the release's `blackbox` stage
+# runs on the build farm once the farm books VMs, and never a pull request. The package is pinned
+# and passed as `memory_reading`'s is: `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=...
+# -c blackbox.js_agent_size=...` runs it on another release.
 blackbox_test(
-    name = "mount_provider_contract",
+    name = "agent_jobs_mode",
     packages = [
         {
             "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.687/js-agent_0.1.687_amd64.deb",
@@ -210,7 +213,7 @@ blackbox_test(
             "candidate": "js_agent",
         },
     ] + GUEST_UIDMAP + GUEST_XFS,
-    driver = ":mount_provider_driver",
+    driver = ":agent_jobs_mode_driver",
     visibility = ["PUBLIC"],
     vm_image = ":farm_guest",
     cpus = 2,

@@ -1,6 +1,7 @@
-//! The image of the slice test's jobs, made in the guest when the test runs: the guest has no
-//! network, so no image can be pulled from outside, and the jobs' program is the driver itself
-//! (its `hog` mode). The one layer holds the driver's own program as `/hog`, its ELF interpreter at
+//! The image of a guest driver's jobs (the slice test's, the jobs-mode suite's), made in the
+//! guest when the test runs: the guest has no network, so no image can be pulled from outside, and
+//! the jobs' program is the driver itself (the slice test's `hog` mode, the jobs-mode suite's
+//! `job` mode). The one layer holds the driver's own program as `/hog`, its ELF interpreter at
 //! the path the program names, and every shared library the running driver has mapped (as
 //! `/proc/self/maps` lists them), each at its path, so `/hog` runs in the container as it runs in
 //! the guest.
