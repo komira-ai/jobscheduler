@@ -9,9 +9,9 @@
 //! - the shapes it fills in: the pool of its agent ([`VM_POOL`]) and the job runtime part of its
 //!   agent's flags file ([`VM_AGENT_JOB_FLAGS`]), after the farm's connection part
 //!   ([`crate::AGENT_FLAGS`]);
-//! - the image its jobs name ([`shell_layer`], [`image_config`]): the guest's own shell and the
-//!   two libraries it loads, in one layer, served by the driver on the guest's loopback (the
-//!   guest has no network);
+//! - the image its jobs name ([`shell_layer`], over [`layer`], and [`image_config`]): the
+//!   guest's own shell and the two libraries it loads, in one layer, served by the driver on the
+//!   guest's loopback (the guest has no network);
 //! - the jobs ([`job_body`]) and what each must end as ([`Expected`], [`judge`]).
 //!
 //! # The pass conditions
@@ -83,8 +83,8 @@ pub struct Layer {
 }
 
 /// The one layer of the suite's image: each of [`SHELL_FILES`] with its bytes from `files` (in
-/// that order), mode 0755 and owned by root, the [`SHELL_LINKS`], and the
-/// [`IMAGE_DIRECTORIES`], each directory before what lies in it.
+/// that order), the [`SHELL_LINKS`], and the [`IMAGE_DIRECTORIES`] with every directory a file
+/// lies in, as [`layer`] writes them.
 ///
 /// # Errors
 ///
@@ -107,6 +107,28 @@ pub fn shell_layer(files: &[Vec<u8>]) -> Result<Layer, String> {
             parent = dir.parent();
         }
     }
+    let files: Vec<(&str, &[u8])> = SHELL_FILES
+        .iter()
+        .zip(files)
+        .map(|(path, bytes)| (*path, bytes.as_slice()))
+        .collect();
+    layer(&directories, &files, &SHELL_LINKS)
+}
+
+/// One image layer of `directories` (mode 0755, sorted, each once, so each comes before what lies
+/// in it), then `files` (each `(path, bytes)`, mode 0755), then the symbolic links `links` (each
+/// `(path, target)`), every entry owned by root, in the ustar format.
+///
+/// # Errors
+///
+/// A line naming the problem when the tar cannot be written: a path the format cannot hold, or one
+/// with a `..` in it.
+pub fn layer(
+    directories: &[String],
+    files: &[(&str, &[u8])],
+    links: &[(&str, &str)],
+) -> Result<Layer, String> {
+    let mut directories = directories.to_vec();
     directories.sort();
     directories.dedup();
     let mut tar = tar::Builder::new(Vec::new());
@@ -119,15 +141,14 @@ pub fn shell_layer(files: &[Vec<u8>]) -> Result<Layer, String> {
         tar.append_data(&mut header, format!("{dir}/"), std::io::empty())
             .map_err(fail)?;
     }
-    for (path, bytes) in SHELL_FILES.iter().zip(files) {
+    for (path, bytes) in files {
         let mut header = tar::Header::new_ustar();
         header.set_entry_type(tar::EntryType::Regular);
         header.set_mode(0o755);
         header.set_size(bytes.len() as u64);
-        tar.append_data(&mut header, path, bytes.as_slice())
-            .map_err(fail)?;
+        tar.append_data(&mut header, path, *bytes).map_err(fail)?;
     }
-    for (path, target) in SHELL_LINKS {
+    for (path, target) in links {
         let mut header = tar::Header::new_ustar();
         header.set_entry_type(tar::EntryType::Symlink);
         header.set_mode(0o777);

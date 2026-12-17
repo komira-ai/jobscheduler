@@ -231,7 +231,7 @@ buildrules_re.vm_properties=...`: the properties an action of a VM black-box tes
 for, with buildrules putting the test's image reference, CPUs and GiB in place of `{image}`,
 `{cpus}` and `{memory_gib}`. For this farm (kbf) it is
 
-```
+```text
 kbf-lease=vm,vm.image={image},kbf-book-cpus={cpus},kbf-book-mem-gib={memory_gib}
 ```
 

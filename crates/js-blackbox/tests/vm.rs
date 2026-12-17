@@ -9,7 +9,7 @@ use base64::Engine as _;
 use js_blackbox::vm::{
     CANCEL_WITHIN, Expected, IMAGE_DIRECTORIES, JOB_WITHIN, LIVE_WITHIN, ProviderMount,
     SHELL_FILES, SHELL_LINKS, VM_AGENT_JOB_FLAGS, VM_POOL, ended, image_config, job_body, judge,
-    shell_layer, state,
+    layer, shell_layer, state,
 };
 use js_blackbox::{FARM_POOL, render};
 use serde_json::{Value, json};
@@ -183,6 +183,39 @@ fn the_shell_layer_holds_the_files_the_links_and_the_directories() {
     let mut four = files.clone();
     four.push(Vec::new());
     assert!(shell_layer(&four).is_err());
+}
+
+/// Asserts that a layer holds each directory once, sorted, before its files and links, as given;
+/// that a link's target may climb (`..`); and that a path with `..` in it is refused, whether it is
+/// a directory's, a file's or a link's, by a line saying the layer could not be written and why.
+#[test]
+fn a_layer_holds_each_directory_once_and_refuses_a_path_it_cannot_write() {
+    let dirs = ["b".to_owned(), "a".to_owned(), "b".to_owned()];
+    let made = layer(&dirs, &[("b/f", b"x".as_slice())], &[("a/l", "../b/f")]).expect("a layer");
+    let read: Vec<(String, tar::EntryType)> = entries(&gunzip(&made.gzip))
+        .into_iter()
+        .map(|(path, kind, ..)| (path, kind))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("a/".to_owned(), tar::EntryType::Directory),
+            ("b/".to_owned(), tar::EntryType::Directory),
+            ("b/f".to_owned(), tar::EntryType::Regular),
+            ("a/l".to_owned(), tar::EntryType::Symlink),
+        ]
+    );
+    for refused in [
+        layer(&["../up".to_owned()], &[], &[]),
+        layer(&[], &[("../escape", b"x".as_slice())], &[]),
+        layer(&[], &[], &[("../link", "target")]),
+    ] {
+        let why = refused.expect_err("a path with `..` is refused");
+        assert!(
+            why.starts_with("write the image's layer: paths in archives must not have `..`"),
+            "{why}"
+        );
+    }
 }
 
 /// Asserts that the image's configuration is linux/amd64 with the one diff id and nothing a job
