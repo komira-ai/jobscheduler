@@ -959,6 +959,36 @@ ordinary user, and the agent's job runtime needs root). The page's "Submit a job
 test runs on Linux x86-64 only: the farm has no arm64 job and no black-box test on a Mac. It is
 one of the gate's tests (the suite `//:blackbox`, step 8a).
 
+## The host's contract tests
+
+Two more `blackbox_test`s of the same package do what the install smoke cannot: each books a VM
+of its own on a Linux host of the build farm (`vm_image`), the farm's Linux VM guest
+(`images/vm-guest`, Ubuntu 24.04 with systemd as its init) pinned by its manifest's SHA-256
+(`//crates/js-blackbox:farm_guest`), and the driver runs as the guest's root. The runner puts the
+released js-agent `.deb` onto the guest's root (pinned to a release, and replaced by `-c
+blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the
+other tests' are), with Debian 12's `uidmap` and `libsubid4`, which the agent's crun runtime needs
+and the guest lacks. The driver then does what dpkg and the postinst do beyond the package's files
+(the set-uid bit of `newuidmap` and `newgidmap`, the job user, its subordinate ids, the tmpfiles
+file, the scratch mount point) and starts the package's own `js-agent-crun.service` through the
+guest's systemd, in the package's `jobscheduler.slice` with the package's drop-in. In the job
+service's place is a stand-in on the guest's loopback that welcomes the agent, reads its
+heartbeats, and starts and stops the jobs the test asks for; no other program of this repository
+runs beside the agent.
+
+| Test | Passes when |
+|---|---|
+| `//crates/js-blackbox:memory_reading` (4 GiB) | with each of three files bound over `/proc/meminfo` in turn while the agent runs (`crates/js-blackbox/src/meminfo.rs`: 256 GiB with 18 GiB of reclaimable slab, its twin with none, and slab larger than what is left), every heartbeat's `host_nonfile_bytes` is exactly `MemTotal - MemFree - (Buffers + Cached - Shmem) - SReclaimable`, never below 0, for the file bound (or the one before, until that reading has come), and three heartbeats carry each. An agent that counts the reclaimable slab as held fails it |
+| `//crates/js-blackbox:slice_containment` (12 GiB) | five jobs of one class, each booking 1 GiB and touching 3 GiB, run while a unit outside the slice holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` is below the guest's memory, no read of its `memory.current` (one each 100 ms while the jobs run) nor its `memory.peak` goes over it, its `oom_kill` grows, every OOM kill the kernel logs is at the slice's limit of a process in the slice, the agent reports a kill for the host's memory for each lease killed and the test's stop for every other job, and keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never killed or restarted. A package without the slice drop-in fails it |
+
+`tests/host_contract.rs` holds the slice test's sizes to the package's drop-in and to the VM the
+BUCK file books: one job's touch fits under the limit, the five together do not, and their
+bookings do. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
+unset), so the root BUCK file lists the two apart (`BLACKBOX_VM_TESTS`) and the suite `//:blackbox`
+names them only where the farm books VMs (buildrules' `vm_booking_configured()`); there they are
+the gate's tests too (step 8a). The guest image is pinned: a host boots only an image it holds, so
+the pin moves to a newer guest after the release that ships it is on the farm's hosts.
+
 ## The black-box test of the released lease server
 
 `//crates/js-queue-blackbox:released_blackbox` is a `blackbox_test` of the released

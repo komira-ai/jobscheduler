@@ -16,7 +16,11 @@ publish.workspace = true
 # what fills them in. Its own tests (tests/judge.rs) run everywhere. A second blackbox_test,
 # `install_smoke` (driver tests/bin/install_smoke.rs), is a clean install of the same package as the
 # install page has a user make one; its shapes are in install/. A third, `update_hook` (driver
-# tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it.
+# tests/bin/update_hook.rs), drives the same package's update hook as hostkeeper runs it. Two
+# more, `memory_reading` and `slice_containment` (drivers tests/bin/memory_reading.rs and
+# tests/bin/slice_containment.rs, sharing tests/bin/guest/), run in a VM's guest of their own and
+# hold the agent the package installs to the host's contract: the host memory it reports, and the
+# slice its jobs stay inside; their fixtures and judges are src/meminfo.rs and src/slice.rs.
 
 # The driver (tests/bin/driver.rs), which the blackbox_test runs. Not shipped.
 [[bin]]
@@ -35,6 +39,19 @@ path = "tests/bin/install_smoke.rs"
 name = "js-blackbox-update-hook"
 path = "tests/bin/update_hook.rs"
 
+# The driver of the memory-reading test (tests/bin/memory_reading.rs), which the blackbox_test
+# `memory_reading` runs in a VM. Not shipped.
+[[bin]]
+name = "js-blackbox-memory-reading"
+path = "tests/bin/memory_reading.rs"
+
+# The driver of the slice-containment test (tests/bin/slice_containment.rs), which the
+# blackbox_test `slice_containment` runs in a VM; also its jobs' program and the neighbour outside
+# the slice. Not shipped.
+[[bin]]
+name = "js-blackbox-slice-containment"
+path = "tests/bin/slice_containment.rs"
+
 [dependencies]
 # The monotonic clock the wait reads.
 js-types = { path = "../js-types" }
@@ -49,16 +66,22 @@ js-system-clock = { path = "../js-system-clock" }
 js-client = { path = "../js-client" }
 # The agent's neighbour: this repository's lease server, run in the driver's process.
 js-lease-server = { path = "../js-lease-server" }
-# The scratch directory, and the switch in front of the server that makes it unreachable.
-js-testkit = { path = "../js-testkit" }
+# The scratch directory, the switch in front of the server that makes it unreachable, and the
+# registry the slice-containment test serves its jobs' image from.
+js-testkit = { path = "../js-testkit", features = ["oci-registry"] }
+# The slice-containment test's image layer: a gzip-compressed tar, and its diff id.
+flate2.workspace = true
 hex.workspace = true
 # The driver's own user and mount namespaces (the hosts file it binds, the update hook's root),
-# and the SIGTERM of the agent's stop.
-nix = { workspace = true, features = ["mount", "sched", "signal"] }
+# the SIGTERM of the agent's stop, the host contract drivers' check that they are root, the fixtures bound over /proc/meminfo, and the FIFO that lets
+# the slice test's neighbour go.
+nix = { workspace = true, features = ["fs", "mount", "sched", "signal", "user"] }
 # The test CA, the server's certificate and the host's certificate.
 rcgen.workspace = true
 # The stand-in that answers the agent with errors in the server's place, over the server's TLS.
 rustls.workspace = true
+sha2.workspace = true
+tar.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread"] }
 
 [lints]
@@ -66,8 +89,9 @@ workspace = true
 
 [package.metadata.buildrules]
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
-# does not run its tests as build actions: the driver is run by the blackbox_test target, and
-# ci.yml runs tests/judge.rs with the workspace, its coverage job measuring the library.
+# does not run its tests as build actions: the drivers are run by the blackbox_test targets, and
+# ci.yml runs tests/judge.rs and tests/host_contract.rs with the workspace, its coverage job
+# measuring the library.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]

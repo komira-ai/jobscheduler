@@ -31,10 +31,13 @@
 //!   `release-green` runs only when it passed: a run whose black-box tests were skipped deployed
 //!   nothing, and closes no RELEASE-RED issue.
 //! - The root BUCK file defines [`TARGET`] as a `test_suite` whose `tests` and `test_deps` are both
-//!   the list [`SUITE_LIST`], one label to a line in sorted order with no repeat, and that list is
-//!   every `blackbox_test` of the repository's BUCK files. `buck2 test` runs the targets a
-//!   suite's `tests` names and nothing for `test_deps` alone, so a black-box test missing from the
-//!   list would never gate a release.
+//!   the list [`BOOKED`], which is exactly [`BOOKED_LINE`]: [`SUITE_LIST`], and [`VM_LIST`] where
+//!   the farm books VMs. [`SUITE_LIST`] is every `blackbox_test` of the repository's BUCK files
+//!   that books no VM, and [`VM_LIST`] every one that does (`vm_image`), each one label to a line
+//!   in sorted order with no repeat. `buck2 test` runs the targets a suite's `tests` names and
+//!   nothing for `test_deps` alone, so a black-box test missing from the lists would never gate a
+//!   release; and a VM test in [`SUITE_LIST`] would make the suite incompatible on a farm that
+//!   books no VM, so no release would pass the gate.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -101,8 +104,18 @@ const PACKAGE_JOB: &str = r#"    if: ${{ !cancelled() && !failure() && github.ev
         run: tool/xtask release blackbox-package --dist dist --repo "$GITHUB_REPOSITORY" --version "$VERSION" --output "$GITHUB_OUTPUT"
 "#;
 
-/// The name of the root BUCK file's list of the black-box tests.
+/// The name of the root BUCK file's list of the black-box tests that book no VM.
 const SUITE_LIST: &str = "BLACKBOX_TESTS";
+
+/// The name of its list of the black-box tests that book a VM of their own (`vm_image`).
+const VM_LIST: &str = "BLACKBOX_VM_TESTS";
+
+/// The name of the suite's list.
+const BOOKED: &str = "BLACKBOX_BOOKED";
+
+/// The suite's list: the VM tests only where the farm books VMs, where they are compatible.
+const BOOKED_LINE: &str =
+    "BLACKBOX_BOOKED = BLACKBOX_TESTS + (BLACKBOX_VM_TESTS if vm_booking_configured() else [])";
 
 /// What is wrong with the job `blackbox` of `text`.
 fn blackbox_problems(text: &str) -> Vec<String> {
@@ -258,8 +271,9 @@ fn package_bucks() -> Vec<(String, String)> {
 
 /// The labels `//<package>:<name>` of the `blackbox_test` calls of the BUCK files `bucks`
 /// (package and text): a line `blackbox_test(` at the start of a line, and the `name = "..."` that
-/// is its first argument.
-fn blackbox_tests(bucks: &[(String, String)]) -> Vec<String> {
+/// is its first argument; each with whether the call books a VM, a line `    vm_image = ` before
+/// the `)` that ends it.
+fn blackbox_tests(bucks: &[(String, String)]) -> Vec<(String, bool)> {
     let mut labels = Vec::new();
     for (package, text) in bucks {
         let mut lines = text.lines();
@@ -270,7 +284,11 @@ fn blackbox_tests(bucks: &[(String, String)]) -> Vec<String> {
                     .and_then(|l| l.strip_prefix("    name = \""))
                     .and_then(|l| l.strip_suffix("\","))
                     .unwrap_or("?");
-                labels.push(format!("//{package}:{name}"));
+                let vm = lines
+                    .by_ref()
+                    .take_while(|l| *l != ")")
+                    .any(|l| l.starts_with("    vm_image = "));
+                labels.push((format!("//{package}:{name}"), vm));
             }
         }
     }
@@ -278,10 +296,10 @@ fn blackbox_tests(bucks: &[(String, String)]) -> Vec<String> {
     labels
 }
 
-/// The labels of the root BUCK file's list [`SUITE_LIST`], in the file's order (comment lines
-/// skipped), or `None` when there is no such list or one of its lines is not `    "<label>",`.
-fn suite_list(text: &str) -> Option<Vec<String>> {
-    let start = format!("\n{SUITE_LIST} = [\n");
+/// The labels of the root BUCK file's list `list`, in the file's order (comment lines skipped), or
+/// `None` when there is no such list or one of its lines is not `    "<label>",`.
+fn suite_list(text: &str, list: &str) -> Option<Vec<String>> {
+    let start = format!("\n{list} = [\n");
     let at = text.find(&start)? + start.len();
     let body = &text[at..at + text[at..].find("\n]\n")?];
     body.lines()
@@ -296,42 +314,57 @@ fn suite_list(text: &str) -> Option<Vec<String>> {
 
 /// What is wrong with the root BUCK file (`text`) given the repository's other BUCK files
 /// (`bucks`): [`TARGET`] is not a `test_suite` whose `tests` and `test_deps` are the list
-/// [`SUITE_LIST`], or the list is not every `blackbox_test` of `bucks`, one to a line, sorted.
+/// [`BOOKED`], [`BOOKED`] is not [`BOOKED_LINE`], or [`SUITE_LIST`] and [`VM_LIST`] are not every
+/// `blackbox_test` of `bucks` that books no VM and every one that does, one to a line, sorted.
 fn suite_problems(text: &str, bucks: &[(String, String)]) -> Vec<String> {
     let name = TARGET.trim_start_matches("//:");
     let suite = format!(
-        "\ntest_suite(\n    name = \"{name}\",\n    test_deps = {SUITE_LIST},\n    tests = {SUITE_LIST},\n)\n"
+        "\ntest_suite(\n    name = \"{name}\",\n    test_deps = {BOOKED},\n    tests = {BOOKED},\n)\n"
     );
     let mut problems = Vec::new();
     if !text.contains(&suite) {
         problems.push(format!(
-            "BUCK defines no test_suite {TARGET} whose test_deps and tests are {SUITE_LIST} alone"
+            "BUCK defines no test_suite {TARGET} whose test_deps and tests are {BOOKED} alone"
         ));
     }
-    let Some(listed) = suite_list(text) else {
+    if !text.lines().any(|l| l == BOOKED_LINE) {
         problems.push(format!(
-            "BUCK has no list {SUITE_LIST} of one quoted label to a line"
-        ));
-        return problems;
-    };
-    let mut sorted = listed.clone();
-    sorted.sort();
-    sorted.dedup();
-    if listed != sorted {
-        problems.push(format!(
-            "{SUITE_LIST} is not sorted without a repeat: {listed:?}"
+            "BUCK does not define {BOOKED} as {SUITE_LIST} and, where the farm books VMs, {VM_LIST}: `{BOOKED_LINE}`"
         ));
     }
     let tests = blackbox_tests(bucks);
-    let have: BTreeSet<&String> = listed.iter().collect();
-    let want: BTreeSet<&String> = tests.iter().collect();
-    for missing in want.difference(&have) {
-        problems.push(format!("{SUITE_LIST} misses the blackbox_test {missing}"));
-    }
-    for extra in have.difference(&want) {
-        problems.push(format!(
-            "{SUITE_LIST} names {extra}, which is no blackbox_test"
-        ));
+    for (list, vm, other) in [(SUITE_LIST, false, VM_LIST), (VM_LIST, true, SUITE_LIST)] {
+        let Some(listed) = suite_list(text, list) else {
+            problems.push(format!(
+                "BUCK has no list {list} of one quoted label to a line"
+            ));
+            continue;
+        };
+        let mut sorted = listed.clone();
+        sorted.sort();
+        sorted.dedup();
+        if listed != sorted {
+            problems.push(format!("{list} is not sorted without a repeat: {listed:?}"));
+        }
+        let have: BTreeSet<&String> = listed.iter().collect();
+        let want: BTreeSet<&String> = tests
+            .iter()
+            .filter(|(_, books)| *books == vm)
+            .map(|(label, _)| label)
+            .collect();
+        for missing in want.difference(&have) {
+            problems.push(format!("{list} misses the blackbox_test {missing}"));
+        }
+        for extra in have.difference(&want) {
+            if tests.iter().any(|(label, _)| label == *extra) {
+                let books = if vm { "books no VM" } else { "books a VM" };
+                problems.push(format!(
+                    "{list} names {extra}, a blackbox_test that {books}: it belongs in {other}"
+                ));
+            } else {
+                problems.push(format!("{list} names {extra}, which is no blackbox_test"));
+            }
+        }
     }
     problems
 }
@@ -546,28 +579,32 @@ fn the_farm_is_told_only_after_blackbox_passed() {
 }
 
 /// Asserts that the root BUCK file's suite is every `blackbox_test` of the repository: its
-/// `tests` and `test_deps` are the one sorted list, and the list names each test once; and that
-/// each change below is refused: the suite renamed, a test left out of the list (as the suite
-/// held one test before this one), the list not the suite's `tests` (so `buck2 test` would run
-/// nothing), the list out of order or with a repeat, a label that is no `blackbox_test`, and a
-/// new `blackbox_test` in a package that the list does not name.
+/// `tests` and `test_deps` are the booked list, the VM tests only where the farm books VMs, and
+/// the two sorted lists name each test once, in the list of its kind; and that each change below
+/// is refused: the suite renamed, a test left out of its list (as the suite held one test before
+/// this one), the list not the suite's `tests` (so `buck2 test` would run nothing), the VM tests
+/// booked on every farm, a VM test in the list of the others (so a farm that books no VM could
+/// pass no release), the VM list gone, a list out of order or with a repeat, a label that is no
+/// `blackbox_test`, and a new `blackbox_test` of either kind in a package that no list names.
 #[test]
 fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
     let buck = root_buck();
     let bucks = package_bucks();
     assert_eq!(suite_problems(&buck, &bucks), Vec::<String>::new());
     let tests = blackbox_tests(&bucks);
-    assert!(
-        tests.contains(&"//blackbox/js-agent-prepare:test".to_owned())
-            && tests.contains(&"//crates/js-blackbox:released_blackbox".to_owned()),
-        "{tests:?}"
-    );
+    for (label, vm) in [
+        ("//blackbox/js-agent-prepare:test", false),
+        ("//crates/js-blackbox:released_blackbox", false),
+        ("//crates/js-blackbox:slice_containment", true),
+    ] {
+        assert!(tests.contains(&(label.to_owned(), vm)), "{tests:?}");
+    }
     let changed = |from: &str, to: &str| {
         assert!(buck.contains(from), "{from:?}");
         buck.replacen(from, to, 1)
     };
     let suite_line = format!(
-        "BUCK defines no test_suite //:blackbox whose test_deps and tests are {SUITE_LIST} alone"
+        "BUCK defines no test_suite //:blackbox whose test_deps and tests are {BOOKED} alone"
     );
     assert_eq!(
         suite_problems(
@@ -577,13 +614,13 @@ fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
         std::slice::from_ref(&suite_line)
     );
     assert_eq!(
-        suite_problems(&changed("    tests = BLACKBOX_TESTS,\n", ""), &bucks),
+        suite_problems(&changed("    tests = BLACKBOX_BOOKED,\n", ""), &bucks),
         std::slice::from_ref(&suite_line)
     );
     assert_eq!(
         suite_problems(
             &changed(
-                "    tests = BLACKBOX_TESTS,\n",
+                "    tests = BLACKBOX_BOOKED,\n",
                 "    tests = [\"//blackbox/js-agent-prepare:test\"],\n"
             ),
             &bucks
@@ -605,7 +642,7 @@ fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
         1,
     );
     // The list as read, with the prepare test moved to just after the update hook's.
-    let mut moved = suite_list(&buck).unwrap_or_default();
+    let mut moved = suite_list(&buck, SUITE_LIST).unwrap_or_default();
     moved.retain(|t| t != "//blackbox/js-agent-prepare:test");
     let after = moved
         .iter()
@@ -652,10 +689,79 @@ fn the_black_box_suite_is_every_black_box_test_of_the_repository() {
         "blackbox/js-server-restart".to_owned(),
         "blackbox_test(\n    name = \"test\",\n    image = UBUNTU,\n)\n".to_owned(),
     ));
+    more.push((
+        "blackbox/js-agent-vm".to_owned(),
+        "blackbox_test(\n    name = \"test\",\n    driver = \":driver\",\n    vm_image = \":guest\",\n    cpus = 2,\n)\n".to_owned(),
+    ));
     assert_eq!(
         suite_problems(&buck, &more),
+        [
+            format!("{SUITE_LIST} misses the blackbox_test //blackbox/js-server-restart:test"),
+            format!("{VM_LIST} misses the blackbox_test //blackbox/js-agent-vm:test"),
+        ]
+    );
+}
+
+/// Asserts that the VM tests gate a release only where the farm books VMs, and in their own list:
+/// the booked list that names them on every farm, a VM test moved into the list of the others,
+/// a test that books no VM moved into the VM list, and the VM list gone, are each refused.
+#[test]
+fn the_vm_tests_are_booked_only_where_the_farm_books_vms() {
+    let buck = root_buck();
+    let bucks = package_bucks();
+    let changed = |from: &str, to: &str| {
+        assert!(buck.contains(from), "{from:?}");
+        buck.replacen(from, to, 1)
+    };
+    assert_eq!(
+        suite_problems(
+            &changed(
+                BOOKED_LINE,
+                "BLACKBOX_BOOKED = BLACKBOX_TESTS + BLACKBOX_VM_TESTS"
+            ),
+            &bucks
+        ),
         [format!(
-            "{SUITE_LIST} misses the blackbox_test //blackbox/js-server-restart:test"
+            "BUCK does not define {BOOKED} as {SUITE_LIST} and, where the farm books VMs, {VM_LIST}: `{BOOKED_LINE}`"
+        )]
+    );
+    let vm_test = "    \"//crates/js-blackbox:slice_containment\",\n";
+    let moved = changed(vm_test, "").replacen(
+        "    \"//crates/js-blackbox:released_blackbox\",\n",
+        &format!("    \"//crates/js-blackbox:released_blackbox\",\n{vm_test}"),
+        1,
+    );
+    assert_eq!(
+        suite_problems(&moved, &bucks),
+        [
+            format!(
+                "{SUITE_LIST} names //crates/js-blackbox:slice_containment, a blackbox_test that books a VM: it belongs in {VM_LIST}"
+            ),
+            format!("{VM_LIST} misses the blackbox_test //crates/js-blackbox:slice_containment"),
+        ]
+    );
+    let other = "    \"//crates/js-blackbox:released_blackbox\",\n";
+    let moved = changed(other, "").replacen(
+        "    \"//crates/js-blackbox:memory_reading\",\n",
+        &format!("    \"//crates/js-blackbox:memory_reading\",\n{other}"),
+        1,
+    );
+    assert_eq!(
+        suite_problems(&moved, &bucks),
+        [
+            format!("{SUITE_LIST} misses the blackbox_test //crates/js-blackbox:released_blackbox"),
+            format!(
+                "{VM_LIST} names //crates/js-blackbox:released_blackbox, a blackbox_test that books no VM: it belongs in {SUITE_LIST}"
+            ),
+        ]
+    );
+    assert_eq!(
+        suite_problems(
+            &changed("\nBLACKBOX_VM_TESTS = [\n", "\nBLACKBOX_GUEST_TESTS = [\n"),
+            &bucks
+        ),
+        [format!(
+            "BUCK has no list {VM_LIST} of one quoted label to a line"
         )]
     );
 }

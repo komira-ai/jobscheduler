@@ -1,5 +1,5 @@
 load("//:buildrules.bzl", "cargo_package")
-load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test")
+load("@buildrules//rules/blackbox:defs.bzl", "blackbox_test", "blackbox_vm_image")
 load(":driver.bzl", "bin_unit", "program")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
@@ -98,4 +98,96 @@ blackbox_test(
     ],
     driver = ":update_hook_driver",
     visibility = ["PUBLIC"],
+)
+
+# The guest image the host's contract tests book a VM of: the farm's Linux VM guest
+# (images/vm-guest, `//images/vm-guest:blackbox`) as the js-agent 0.1.687 package ships it to its
+# hosts, Ubuntu 24.04 with systemd as its init. Its manifest is that package's
+# /var/lib/js-vm/base/manifest.json, whose SHA-256 the reference names; a host boots it only once
+# it holds that image, so the pin moves to a newer guest after the release that ships it is on the
+# farm's hosts.
+blackbox_vm_image(
+    name = "farm_guest",
+    reference = "blackbox@sha256:c22b15bed4903dfdf653779971debf13da38260a5676ba4bace0be9d4216088e",
+    manifest = "guest/manifest.json",
+)
+
+# What the host's contract tests put onto the guest beside the package: Debian 12's `uidmap` (the
+# set-uid newuidmap and newgidmap the agent's crun runtime maps a job's ids with, which the guest
+# lacks) and the `libsubid4` it links. Debian's, not Ubuntu's: the runner unpacks a package's data
+# from a tar that is plain, gzip or xz, and Ubuntu's are zstd. Both link only libraries the guest
+# has, at versions it has or newer.
+GUEST_UIDMAP = [
+    {
+        "url": "https://snapshot.debian.org/file/0d3fd8c5083a1d09a844ed83ac9f40422a7e077a",
+        "sha256": "5c1c214484e57bcfaff4136e6cdbe4e8108776c7159ce7c9087218896a5eb12d",
+        "size": 211172,
+    },
+    {
+        "url": "https://snapshot.debian.org/file/91b8bb376594381988a3572c1bcd975b6a1e75de",
+        "sha256": "45c7dc6f2cc457bd37dff087ddf77b50e2c801d32ba65af574eb43834d33ac46",
+        "size": 188584,
+    },
+]
+
+# The driver of the memory-reading test: the binary `js-blackbox-memory-reading`
+# (tests/bin/memory_reading.rs).
+program(
+    name = "memory_reading_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-memory-reading"),
+)
+
+# The memory-reading test (tests/bin/memory_reading.rs; docs/release.md, "The host's contract
+# tests"): the js-agent package installed in a VM's guest as on a host, its crun unit started by
+# the guest's systemd, and fixtures bound over /proc/meminfo while it runs; every heartbeat's host
+# memory is held to the fixture's. `buck2 test` runs it on the build farm in a VM of its own, once
+# the farm books VMs (`[buildrules_re] vm_properties`). The package is pinned to a release, and a
+# run of another release passes its package: `-c blackbox.js_agent_url=...
+# -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`.
+blackbox_test(
+    name = "memory_reading",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.687/js-agent_0.1.687_amd64.deb",
+            "sha256": "cf2ee00c43cfe2c6b33438d84baf5c5936bdf236ddc1e1db0e418e2632706285",
+            "size": 105276844,
+            "candidate": "js_agent",
+        },
+    ] + GUEST_UIDMAP,
+    driver = ":memory_reading_driver",
+    visibility = ["PUBLIC"],
+    vm_image = ":farm_guest",
+    cpus = 2,
+    memory_gib = 4,
+)
+
+# The driver of the slice-containment test: the binary `js-blackbox-slice-containment`
+# (tests/bin/slice_containment.rs).
+program(
+    name = "slice_containment_driver",
+    exe = bin_unit("js-blackbox", "js-blackbox-slice-containment"),
+)
+
+# The slice-containment test (tests/bin/slice_containment.rs; docs/release.md, "The host's contract
+# tests"): the js-agent package installed in a VM's guest as on a host, with its slice drop-in, and
+# jobs of one class touching three times their booking while a unit outside the slice holds a
+# block of memory; the slice's limit holds and the unit outside it is not touched. `buck2 test`
+# runs it on the build farm in a VM of its own, once the farm books VMs, and its sizes are held to
+# the drop-in's limit (tests/host_contract.rs). The package is pinned and passed as
+# `memory_reading`'s is.
+blackbox_test(
+    name = "slice_containment",
+    packages = [
+        {
+            "url": "https://github.com/komira-ai/jobscheduler/releases/download/v0.1.687/js-agent_0.1.687_amd64.deb",
+            "sha256": "cf2ee00c43cfe2c6b33438d84baf5c5936bdf236ddc1e1db0e418e2632706285",
+            "size": 105276844,
+            "candidate": "js_agent",
+        },
+    ] + GUEST_UIDMAP,
+    driver = ":slice_containment_driver",
+    visibility = ["PUBLIC"],
+    vm_image = ":farm_guest",
+    cpus = 2,
+    memory_gib = 12,
 )
