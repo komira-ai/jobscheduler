@@ -5,10 +5,12 @@
 //! class goes ahead of the jobs of a lower one submitted up to [`CLASS_STEP`] per class between
 //! them before it, and a job of a lower class that has waited longer than that goes ahead of it,
 //! until both have waited [`MAX_AGE`]. No class waits for ever behind another: the waiting ages
-//! every job alike, so a job ages past every job submitted after it. The classes are the default,
-//! the pull-request check and the build target (one step over the default each) and release work
-//! (two steps); the target class orders the queue as the check does and differs from it in what
-//! a start of it may reach, not in its place.
+//! every job alike, so a job ages past every job submitted after it, save a default-class job
+//! behind merge-queue work: its capped age is worth less than the three steps between them. The
+//! classes are the default, the pull-request check and the build target (one step over the
+//! default each), release work (two steps) and merge-queue work (three); the target class orders
+//! the queue as the check does and differs from it in what a start of it may reach, not in its
+//! place.
 //!
 //! Below [`MAX_AGE`] the order is the same at every time, and is [`crate::queue_order`]'s; the
 //! placer orders a queue holding a job older than that at each pass ([`queue_order_at`]).
@@ -36,6 +38,10 @@ pub const CLASS_STEP: Duration = Duration::from_secs(30 * 60);
 /// whole of it still ranks ahead of release work submitted now.
 pub const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
+/// The highest rank a class has, [`JobClass::MergeQueue`]'s: the queue key counts the steps a
+/// class is below it, so no class's key is taken off its submit.
+const MAX_RANK: u32 = 3;
+
 /// The priority class of a job, by its rank: the [`CLASS_STEP`]s it is over the default (see the
 /// module documentation). The variants are in the order of their ranks, and [`JobClass::Target`]
 /// ranks with [`JobClass::PrCheck`], so the order the type derives puts it after it though the
@@ -55,20 +61,24 @@ pub enum JobClass {
     Target,
     /// Release work: one [`CLASS_STEP`] over [`JobClass::PrCheck`].
     Release,
+    /// The work of a merge queue's runs, which hold every pull request queued behind them: one
+    /// [`CLASS_STEP`] over [`JobClass::Release`], the highest.
+    MergeQueue,
 }
 
 /// Every class, in the order of the variants: by rank, [`JobClass::Target`] with
 /// [`JobClass::PrCheck`].
-pub const JOB_CLASSES: [JobClass; 4] = [
+pub const JOB_CLASSES: [JobClass; 5] = [
     JobClass::Default,
     JobClass::PrCheck,
     JobClass::Target,
     JobClass::Release,
+    JobClass::MergeQueue,
 ];
 
 impl JobClass {
     /// The class named `text` as a configuration names it (`default`, `pr-check`, `target`,
-    /// `release`), `None` for any other text.
+    /// `release`, `merge-queue`), `None` for any other text.
     #[must_use]
     pub fn parse(text: &str) -> Option<JobClass> {
         JOB_CLASSES.into_iter().find(|class| class.as_str() == text)
@@ -82,28 +92,32 @@ impl JobClass {
             JobClass::PrCheck => "pr-check",
             JobClass::Target => "target",
             JobClass::Release => "release",
+            JobClass::MergeQueue => "merge-queue",
         }
     }
 
     /// How many [`CLASS_STEP`]s the class is over [`JobClass::Default`]: one for
-    /// [`JobClass::PrCheck`] and for [`JobClass::Target`], two for [`JobClass::Release`].
+    /// [`JobClass::PrCheck`] and for [`JobClass::Target`], two for [`JobClass::Release`], three
+    /// ([`MAX_RANK`]) for [`JobClass::MergeQueue`].
     fn rank(self) -> u32 {
         match self {
             JobClass::Default => 0,
             JobClass::PrCheck | JobClass::Target => 1,
             JobClass::Release => 2,
+            JobClass::MergeQueue => MAX_RANK,
         }
     }
 
     /// The byte a job row holds for the class; [`JobClass::Default`] is written as no byte. A
     /// byte is never renumbered: [`JobClass::Target`]'s, 3, was added after
-    /// [`JobClass::Release`]'s, 2.
+    /// [`JobClass::Release`]'s, 2, and [`JobClass::MergeQueue`]'s, 4, after it.
     pub(crate) fn code(self) -> u8 {
         match self {
             JobClass::Default => 0,
             JobClass::PrCheck => 1,
             JobClass::Release => 2,
             JobClass::Target => 3,
+            JobClass::MergeQueue => 4,
         }
     }
 
@@ -115,12 +129,14 @@ impl JobClass {
 
 impl JobRecord {
     /// What the queue orders jobs of one priority by, the lower first ([`crate::queue_order`]):
-    /// the job's submit, by the store's clock, plus [`CLASS_STEP`] for each class above the
-    /// job's up to [`JobClass::Release`]. Two jobs compare as their priorities in Slurm's
-    /// multifactor model do at any one time, with the age factor never capped.
+    /// the job's submit, by the store's clock, plus [`CLASS_STEP`] for each rank the job's class
+    /// is below the highest ([`JobClass::MergeQueue`]'s). Two jobs compare as their priorities in
+    /// Slurm's multifactor model do at any one time, with the age factor never capped. The steps
+    /// are added to the submit, never taken off it, so no key is below its submit; and no rank
+    /// is above [`MAX_RANK`], so the count of steps does not underflow.
     #[must_use]
     pub fn queue_key(&self) -> StoreTime {
-        let below = JobClass::Release.rank() - self.class.rank();
+        let below = MAX_RANK.saturating_sub(self.class.rank());
         let behind = CLASS_STEP.saturating_mul(below);
         StoreTime::from_duration(self.submitted_at.as_duration().saturating_add(behind))
     }

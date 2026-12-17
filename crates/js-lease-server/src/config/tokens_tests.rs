@@ -630,9 +630,9 @@ fn a_reload_replaces_the_whole_set_or_nothing() {
 }
 
 /// Asserts that a `[[client]]` table's `class` is the class of the client's jobs (`release`,
-/// `pr-check`, `target`, or `default` when the table gives none), that a class that is no class,
-/// or no string, is refused at start at its `class` key without repeating the value, and that a
-/// reload of the tokens keeps every client's class. Catches a class read and dropped, a misspelt
+/// `pr-check`, `target`, `merge-queue`, or `default` when the table gives none), that a class
+/// that is no class, or no string, is refused at start at its `class` key without repeating the
+/// value, and that a reload of the tokens keeps every client's class. Catches a class read and dropped, a misspelt
 /// class let through as another, a refusal that echoes what was given, and a reload that puts
 /// every client back in the default class.
 #[test]
@@ -654,6 +654,11 @@ fn a_named_client_is_of_the_class_its_table_gives() {
             "tgt-token-0123456789-abcdefghijklmnopqrs",
             "class = \"target\"",
         ),
+        table(
+            "mq",
+            "mq-token-0123456789-abcdefghijklmnopqrst",
+            "class = \"merge-queue\"",
+        ),
     ]
     .concat();
     let text = rig.file("job_listen = \"127.0.0.1:0\"", &tables);
@@ -663,6 +668,7 @@ fn a_named_client_is_of_the_class_its_table_gives() {
         (name("ops"), JobClass::Default),
         (name("rel"), JobClass::Release),
         (name("tgt"), JobClass::Target),
+        (name("mq"), JobClass::MergeQueue),
     ]);
     assert_eq!(config.clients.now().classes(), wants);
     let read = |path: &Path| std::fs::read(path).map_err(|error| error.to_string());
@@ -672,11 +678,11 @@ fn a_named_client_is_of_the_class_its_table_gives() {
     for (class, wants) in [
         (
             "class = \"urgent\"",
-            "client \"ci\": class: must be \"default\", \"pr-check\", \"target\" or \"release\"",
+            "client \"ci\": class: must be \"default\", \"pr-check\", \"target\", \"release\" or \"merge-queue\"",
         ),
         (
             "class = \"Release\"",
-            "client \"ci\": class: must be \"default\", \"pr-check\", \"target\" or \"release\"",
+            "client \"ci\": class: must be \"default\", \"pr-check\", \"target\", \"release\" or \"merge-queue\"",
         ),
         ("class = 3", "client \"ci\": class:"),
     ] {
@@ -752,4 +758,128 @@ fn a_trust_mark_is_set_and_taken_back() {
     assert_eq!(clients.trusted(), BTreeSet::from([name("ci")]));
     clients.trust(name("ci"), false);
     assert!(clients.trusted().is_empty());
+}
+
+/// The token of the client `kbf-mq`, of the class `merge-queue` by `--client-class`.
+const MERGE_QUEUE: &str = "kbf-mq-token-0123456789-abcdefghijklmn";
+
+/// `--client-class` with each of `entries`.
+fn class_flags(entries: &[&str]) -> Vec<OsString> {
+    entries
+        .iter()
+        .flat_map(|entry| ["--client-class".into(), OsString::from(entry)])
+        .collect()
+}
+
+/// Asserts that `--client-class NAME=CLASS` gives the client `NAME` of a `--client-token` the
+/// class `CLASS`, as a `[[client]]` table's `class` does, so the server records it on each job
+/// the client submits; that a client no `--client-class` names is of the default class; and that
+/// a reload of the tokens keeps every client's class. Catches the flag read and dropped, a class
+/// given to the wrong client, and a reload that puts every client back in the default class.
+#[test]
+fn a_client_class_flag_gives_the_client_of_a_client_token_its_class() {
+    let rig = ClientsRig::new("class_flags");
+    let tokens = rig.client_flags(&[("kbf-mq", MERGE_QUEUE), ("ci", CI), ("ops", OPS)]);
+    let classes = class_flags(&["kbf-mq=merge-queue", "ci=pr-check"]);
+    let config = rig
+        .config_of_flags(&[tokens, classes].concat())
+        .expect("the flags start");
+    let wants = BTreeMap::from([
+        (name("ci"), JobClass::PrCheck),
+        (name("kbf-mq"), JobClass::MergeQueue),
+    ]);
+    assert_eq!(config.clients.now().classes(), wants);
+    assert_eq!(
+        named(&config.clients.now(), MERGE_QUEUE).as_deref(),
+        Some("kbf-mq")
+    );
+    let read = |path: &Path| std::fs::read(path).map_err(|error| error.to_string());
+    assert_eq!(config.clients.reload(&read), Ok(false));
+    assert_eq!(config.clients.now().classes(), wants, "the reload");
+
+    let every = ["default", "pr-check", "target", "release", "merge-queue"];
+    for class in every {
+        let tokens = rig.client_flags(&[("kbf-mq", MERGE_QUEUE)]);
+        let flag = class_flags(&[&format!("kbf-mq={class}")]);
+        let config = rig
+            .config_of_flags(&[tokens, flag].concat())
+            .expect("the flags start");
+        let classes = config.clients.now().classes();
+        assert_eq!(
+            classes.get(&name("kbf-mq")).map(|c| c.as_str()),
+            Some(class)
+        );
+    }
+}
+
+/// Asserts each refusal of `--client-class` at start, by its exact message, which names the flag:
+/// a class that is no class (not repeated), a name no `--client-token` gives (`default`, the
+/// client of `--token-file`, among them), one client given two classes, an entry not of the form
+/// `NAME=CLASS` or whose name is not one (named by its position and not repeated); and the flag
+/// beside `--config`, refused naming the table key that takes its place. Catches any of them
+/// accepted, a class given to a client that has no token (so no job is ever of it), a second
+/// class silently taking the place of the first, and a refusal that names no flag.
+#[test]
+fn a_client_class_flag_is_refused_at_start_naming_the_flag() {
+    let rig = ClientsRig::new("class_refusals");
+    let must = "must be \"default\", \"pr-check\", \"target\", \"release\" or \"merge-queue\"";
+    let form = format!(
+        "must be NAME=CLASS, with NAME a client of --client-token and CLASS {}",
+        must.trim_start_matches("must be ")
+    );
+    for (entries, said) in [
+        (
+            vec!["kbf-mq=urgent"],
+            format!("--client-class: kbf-mq: the class {must}"),
+        ),
+        (
+            vec!["kbf-mq=Merge-Queue"],
+            format!("--client-class: kbf-mq: the class {must}"),
+        ),
+        (
+            vec!["other=merge-queue"],
+            "--client-class: other: no --client-token gives this client".to_owned(),
+        ),
+        (
+            vec!["default=release"],
+            "--client-class: default: no --client-token gives this client".to_owned(),
+        ),
+        (
+            vec!["kbf-mq=merge-queue", "kbf-mq=release"],
+            "--client-class: kbf-mq: given twice; a client has one class".to_owned(),
+        ),
+        (vec!["kbf-mq"], format!("--client-class: entry 1: {form}")),
+        (
+            vec!["kbf-mq=release", "=release"],
+            format!("--client-class: entry 2: {form}"),
+        ),
+        (
+            vec!["bad name=release"],
+            format!("--client-class: entry 1: {form}"),
+        ),
+    ] {
+        let tokens = rig.client_flags(&[("kbf-mq", MERGE_QUEUE)]);
+        let extra = [tokens, class_flags(&entries)].concat();
+        assert_eq!(
+            flag_refusal(&rig, &extra),
+            ("--client-class", said.clone()),
+            "{entries:?}"
+        );
+        assert!(
+            !said.contains("urgent") && !said.contains("bad name"),
+            "{said}"
+        );
+    }
+
+    let mut beside: Vec<OsString> = ["js-lease-server", "--config", "js.toml"]
+        .map(OsString::from)
+        .into();
+    beside.extend(class_flags(&["kbf-mq=merge-queue"]));
+    let refused = Config::from_cli(Cli::try_parse_from(beside).expect("parses")).err();
+    assert_eq!(
+        refused.map(|err| err.to_string()).as_deref(),
+        Some(
+            "--client-class: not allowed with --config; set the class key of its [[client]] table"
+        )
+    );
 }
