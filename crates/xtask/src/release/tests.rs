@@ -214,6 +214,14 @@ fn only_compiled_files_of_shipped_crates_and_the_root_inputs_ship() {
         // The smoke bundle's tree and recipe: the release publishes the bundle.
         "packaging/js-smoke-bundle/bundle.toml",
         "packaging/js-smoke-bundle/tree/bin/smoke",
+        // The build of the VM files of js-agent's amd64 package: the guest image's rules and
+        // inputs, and the target that lays the files out.
+        "images/vm-guest/BUCK",
+        "images/vm-guest/debs.bzl",
+        "images/vm-guest/defs.bzl",
+        "images/vm-guest/files/kbf-guest.service",
+        "images/vm-guest/fragment.config",
+        "packaging/js-agent-vm/BUCK",
     ] {
         assert!(is_shipped(path, &shipped), "{path} ships");
     }
@@ -249,6 +257,12 @@ fn only_compiled_files_of_shipped_crates_and_the_root_inputs_ship() {
         // directory is not its.
         "packaging/js-smoke-bundle/README.md",
         "packaging/js-smoke-bundle-notes/bundle.toml",
+        // The READMEs of the VM files' build are in no package; a directory that only starts
+        // like one of its directories is not one.
+        "images/vm-guest/README.md",
+        "packaging/js-agent-vm/README.md",
+        "images/vm-guest-notes/BUCK",
+        "packaging/js-agent-vm",
         // The earlier hostkeeper archive package's directories no longer ship.
         "packaging/js-agent/hostkeeper/manifest.toml.in",
         "packaging/js-agent-macos/hostkeeper/units/js-agent.plist",

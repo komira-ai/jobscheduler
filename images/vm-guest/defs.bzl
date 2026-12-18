@@ -7,7 +7,10 @@ load("//:buildrules.lock.bzl", "MEMBERS", "PACKAGES", "UNITS")
 def release_bin(crate, name):
     """The label of the unit that builds the `[[bin]]` `name` of the workspace member `crate` with
     the release profile, from the table `buildrules sync` writes (a unit's target is its id with
-    `:` made `_`, in the member's package)."""
+    `:` made `_`, in the member's package). `cargo xtask release plan` reads these calls in the
+    build files of images/vm-guest/ and packaging/js-agent-vm/ (crates/xtask/src/release/vm_build.rs):
+    the crates they name ship, so name a workspace binary only through this, with the crate a plain
+    string literal."""
     roots = MEMBERS[crate]["release"]["roots"]
     ids = [i for i in roots if UNITS[i]["target_name"] == name and UNITS[i]["target_kind"] == ["bin"]]
     if len(ids) != 1:

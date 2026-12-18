@@ -2,6 +2,7 @@
 //!
 //! The workspace: `app` (a shipped crate) depends on `lib` and has `fake` as a
 //! dev-dependency; `tools` depends on nothing shipped and nothing depends on it.
+//! [`Repo::vm_build`] adds the crates and build files of the VM files.
 
 #![allow(dead_code)]
 
@@ -42,6 +43,37 @@ impl Repo {
         repo.member("tools", "");
         repo.commit("workspace");
         repo
+    }
+
+    /// Adds the build of the VM files, committed, laid out as this repository's: the driver
+    /// crate `vmm` (which depends on `vmlib`), the guest agent's crate `guest` and the image's
+    /// tool `imagetool`, each named by `release_bin(` in the build files under
+    /// `images/vm-guest/` and `packaging/js-agent-vm/`, beside the image's other inputs and a
+    /// README in each directory. No `--ship` crate depends on any of them.
+    pub fn vm_build(&self) {
+        self.member("vmm", "[dependencies]\nvmlib = { path = \"../vmlib\" }\n");
+        self.member("vmlib", "");
+        self.member("guest", "");
+        self.member("imagetool", "");
+        self.write(
+            "images/vm-guest/defs.bzl",
+            "# release_bin(crate, name) is the label of a workspace binary.\n\
+             def release_bin(crate, name):\n    return crate + name\n\n\
+             _TOOL = release_bin(\"imagetool\", \"imagetool\")\n",
+        );
+        self.write(
+            "images/vm-guest/BUCK",
+            "load(\":defs.bzl\", \"release_bin\")\n\
+             rootfs(files = {\"/usr/local/bin/kbf-guest\": (release_bin(\"guest\", \"kbf-guest\"), \"755\")})\n",
+        );
+        self.write("images/vm-guest/files/kbf-guest.service", "[Unit]\n");
+        self.write("images/vm-guest/README.md", "the guest image\n");
+        self.write(
+            "packaging/js-agent-vm/BUCK",
+            "vm_files(driver = release_bin(\"vmm\", \"vmm\"))\n",
+        );
+        self.write("packaging/js-agent-vm/README.md", "the VM files\n");
+        self.commit("the VM files' build");
     }
 
     /// Writes the crate `name` with `extra` after its package table.

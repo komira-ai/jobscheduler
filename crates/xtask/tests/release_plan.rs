@@ -193,6 +193,153 @@ fn an_include_that_is_not_a_plain_path_fails_the_plan() {
     assert!(matches!(result, Err(Error::Io { .. })), "{result:?}");
 }
 
+/// A repository with the VM files' build ([`Repo::vm_build`]), released as v0.1.0.
+fn released_with_vm_build(name: &str) -> Repo {
+    let repo = Repo::new(name);
+    repo.vm_build();
+    repo.tag("v0.1.0");
+    repo
+}
+
+/// Catches a fix to the VM files of js-agent's package that is never released: a change to
+/// the source of the driver crate, of a crate it depends on, of the guest agent's crate or of
+/// the image's tool (each named by the VM files' build and depended on by no `--ship` crate),
+/// to a manifest of one of them, or to a file of the build itself, cuts the next patch, and
+/// the reason names the file.
+#[test]
+fn a_change_to_what_the_vm_files_are_built_from_releases() {
+    for (name, path) in [
+        ("vmm-src", "crates/vmm/src/lib.rs"),
+        ("vmm-deep-src", "crates/vmm/src/pack/mod.rs"),
+        ("vmlib-src", "crates/vmlib/src/lib.rs"),
+        ("guest-src", "crates/guest/src/main.rs"),
+        ("imagetool-src", "crates/imagetool/src/lib.rs"),
+        ("vmm-manifest", "crates/vmm/Cargo.toml"),
+        ("vmm-build-script", "crates/vmm/build.rs"),
+        ("image-buck", "images/vm-guest/BUCK"),
+        ("image-rules", "images/vm-guest/defs.bzl"),
+        ("image-input", "images/vm-guest/files/kbf-guest.service"),
+        ("image-new-input", "images/vm-guest/fragment.config"),
+        ("package-buck", "packaging/js-agent-vm/BUCK"),
+    ] {
+        let repo = released_with_vm_build(name);
+        repo.write("docs/release.md", "words\n");
+        let before = std::fs::read_to_string(repo.dir.join(path)).unwrap_or_default();
+        // A comment is valid in all of them (the manifests must stay readable).
+        repo.write(path, &format!("{before}\n# changed {name}\n"));
+        repo.commit("change");
+        let said = plan::run(&repo.plan()).expect("plan");
+        assert_eq!(field(&said, "release"), "true", "{path}");
+        assert_eq!(field(&said, "version"), "0.1.1", "{path}");
+        assert_eq!(
+            field(&said, "reason"),
+            format!("{path} changed since v0.1.0")
+        );
+    }
+}
+
+/// Catches a release for a change to the VM files' sources that ships nothing: their crates'
+/// tests, benches, examples, markdown and crate-level lock file, and the README of each
+/// directory of the build, are left out as they are for every shipped crate.
+#[test]
+fn a_vm_crates_tests_and_the_vm_builds_markdown_are_not_released() {
+    let repo = released_with_vm_build("vm-nothing");
+    for path in [
+        "crates/vmm/tests/pack.rs",
+        "crates/vmm/benches/pack.rs",
+        "crates/vmm/examples/pack.rs",
+        "crates/vmm/README.md",
+        "crates/vmm/Cargo.lock",
+        "crates/vmlib/tests/lib.rs",
+        "crates/guest/tests/guest.rs",
+        "crates/guest/notes.md",
+        "crates/imagetool/tests/image.rs",
+        "images/vm-guest/README.md",
+        "packaging/js-agent-vm/README.md",
+    ] {
+        repo.write(path, "// changed\n");
+    }
+    repo.commit("things that do not ship");
+    let said = plan::run(&repo.plan()).expect("plan");
+    assert_eq!(field(&said, "release"), "false");
+    assert_eq!(
+        field(&said, "reason"),
+        "nothing that ships changed since v0.1.0"
+    );
+}
+
+/// Catches a file compiled into a VM crate from outside its `src/` not releasing: an include
+/// in the driver's source ships the file it names, as it does in a `--ship` crate.
+#[test]
+fn a_file_a_vm_crates_source_includes_releases() {
+    let repo = Repo::new("vm-include");
+    repo.vm_build();
+    repo.write(
+        "crates/vmm/src/lib.rs",
+        "pub const HELP: &str = include_str!(\"../help.md\");\n",
+    );
+    repo.write("crates/vmm/help.md", "help\n");
+    repo.commit("an include");
+    repo.tag("v0.1.0");
+    repo.write("crates/vmm/help.md", "changed\n");
+    repo.commit("change the included file");
+    let said = plan::run(&repo.plan()).expect("plan");
+    assert_eq!(field(&said, "release"), "true");
+    assert_eq!(
+        field(&said, "reason"),
+        "crates/vmm/help.md changed since v0.1.0"
+    );
+}
+
+/// Catches a deleted file of the VM files' build not releasing: the package changes without
+/// it, as it does when a shipped crate loses a file.
+#[test]
+fn deleting_a_file_of_the_vm_build_releases() {
+    let repo = released_with_vm_build("vm-delete");
+    std::fs::remove_file(repo.dir.join("images/vm-guest/files/kbf-guest.service")).expect("rm");
+    repo.commit("delete an input of the image");
+    let said = plan::run(&repo.plan()).expect("plan");
+    assert_eq!(field(&said, "release"), "true");
+    assert_eq!(
+        field(&said, "reason"),
+        "images/vm-guest/files/kbf-guest.service changed since v0.1.0"
+    );
+}
+
+/// Catches the plan shipping less than the VM files are built from when it cannot read their
+/// build: a crate named by something other than a plain string literal fails the plan naming
+/// the file and line, a crate that is not a workspace member fails it naming the crate, and a
+/// build file it cannot read fails it.
+#[test]
+fn a_vm_build_crate_the_plan_cannot_resolve_fails_the_plan() {
+    let repo = released_with_vm_build("vm-bad");
+    repo.write(
+        "packaging/js-agent-vm/BUCK",
+        "DRIVER = \"vmm\"\nvm_files(driver = release_bin(DRIVER, \"vmm\"))\n",
+    );
+    repo.commit("a computed crate");
+    assert_eq!(
+        plan::run(&repo.plan()),
+        Err(Error::VmBuildCrate {
+            file: "packaging/js-agent-vm/BUCK".to_owned(),
+            line: 2,
+        })
+    );
+    repo.write(
+        "packaging/js-agent-vm/BUCK",
+        "vm_files(driver = release_bin(\"nope\", \"vmm\"))\n",
+    );
+    repo.commit("a crate that is not a member");
+    assert_eq!(
+        plan::run(&repo.plan()),
+        Err(Error::UnknownCrate("nope".to_owned()))
+    );
+    // A build file the checkout lost cannot be read: the plan fails rather than skip it.
+    std::fs::remove_file(repo.dir.join("packaging/js-agent-vm/BUCK")).expect("remove");
+    let result = plan::run(&repo.plan());
+    assert!(matches!(result, Err(Error::Io { .. })), "{result:?}");
+}
+
 /// Catches a minor or major bump that is ignored (the release would be a patch above the
 /// tag), and one that is repeated (after the bump is released, the next push must be a
 /// patch above it, not the bumped number again).
