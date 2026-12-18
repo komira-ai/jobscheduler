@@ -42,6 +42,7 @@ fn with_swap(swap: Option<u64>) -> Hello {
 fn with_swapped(swapped: Option<u64>) -> NodeLoad {
     NodeLoad {
         host_swap_used_bytes: swapped,
+        jobs_memory_bytes: None,
         ..load()
     }
 }

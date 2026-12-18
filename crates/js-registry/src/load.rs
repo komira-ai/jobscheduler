@@ -72,6 +72,7 @@ pub fn node_load(wire: &WireLoad) -> Result<NodeLoad, BadLease> {
         memory_working_set_bytes: wire.node_memory_bytes().0,
         memory_active_file_bytes: wire.node_memory_bytes().1,
         host_swap_used_bytes: wire.host_swap_used_bytes.unwrap_or(0),
+        jobs_memory_bytes: wire.jobs_memory_bytes,
         covered: wire
             .covered
             .iter()

@@ -50,6 +50,14 @@ pub struct Sample {
     /// lacks a swap line, and on a Mac, whose agent does not read it; the rest of the sample
     /// stands.
     pub host_swap_used_bytes: Option<u64>,
+    /// What the jobs hold, in bytes: the actions cgroup (the parent of every lease's group)
+    /// measured as a job's memory series is: its non-file memory (`memory.current - (file -
+    /// shmem) - slab_reclaimable`) less its `zswap` plus its `memory.swap.current`, so a page in
+    /// zswap counts once at its whole size; the non-file memory alone when `memory.swap.current`
+    /// cannot be read. `None` when `memory.current` or `memory.stat` cannot be read or lacks
+    /// `file` or `shmem`, and on a Mac, whose agent has no control groups; the rest of the sample
+    /// stands.
+    pub jobs_memory_bytes: Option<u64>,
     /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`. `None`
     /// when that file cannot be read or lacks the line, and on a Mac, whose agent does not read
     /// it; the rest of the sample stands.
