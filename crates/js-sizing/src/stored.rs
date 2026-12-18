@@ -4,6 +4,10 @@
 //! (`codec`), so that the next server books every class from its first pass as the last one did
 //! (`docs/design/sizing.md`, "Where the history lives").
 //!
+//! The spans of the kept runs are two more records: [`StoredTailSpans`] (the memory runs' spans, at
+//! most [`TAIL_SPANS`](crate::TAIL_SPANS) a run) and [`StoredRunSpans`] (both resources' spans, at
+//! most [`MAX_TAIL_SPANS`](crate::MAX_TAIL_SPANS) a run).
+//!
 //! Each is a version byte and then its fields in order: an integer as an unsigned LEB128 varint,
 //! a flag as one byte, 0 or 1, a text as its length and its UTF-8 bytes, a list as its length and
 //! its items. The same value always encodes to the same bytes, and a record decodes only when it
@@ -17,8 +21,9 @@ use crate::Key;
 use crate::curve::SeriesWindow;
 use crate::memory_checks::HeldOutWindow;
 use crate::memory_curve::HeldOut;
-use crate::profile::{CPU_UNIT, MEMORY_UNIT, Profile};
-use crate::tail_spans::TailSpans;
+use crate::profile::{CPU_UNIT, Combine, MEMORY_UNIT, Profile};
+use crate::slots::MAX_TAIL_SPANS;
+use crate::tail_spans::{TAIL_SPANS, TailSpans};
 
 /// The version byte of a stored [`Key`].
 const KEY_VERSION: u8 = 1;
@@ -31,6 +36,9 @@ const MEMORY_CHECKS_VERSION: u8 = 1;
 
 /// The version byte of a stored [`StoredTailSpans`].
 const TAIL_SPANS_VERSION: u8 = 1;
+
+/// The version byte of a stored [`StoredRunSpans`].
+const RUN_SPANS_VERSION: u8 = 1;
 
 /// The longest text a stored key holds: an instance's or a platform's name.
 const MAX_TEXT: usize = 4096;
@@ -140,13 +148,14 @@ impl StoredTailSpans {
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Writer::new(TAIL_SPANS_VERSION);
-        self.spans.write(&mut out);
+        self.spans.write_v1(&mut out);
         out.bytes
     }
 
     /// The spans `bytes` hold; `None` for anything that is not exactly such a record (the module
     /// docs), of more than [`crate::MAX_RUNS`] runs or a run of more than [`crate::TAIL_SPANS`]
-    /// spans.
+    /// spans. A run of more spans is written folded: its first 55 as they are and the most of the
+    /// rest as the 56th.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         decoded(bytes, Self::read, Self::encode)
@@ -155,7 +164,56 @@ impl StoredTailSpans {
     /// The fields after the version byte.
     fn read(input: &mut Reader<'_>) -> Option<Self> {
         Some(Self {
-            spans: TailSpans::read(input)?,
+            spans: TailSpans::read(input, Combine::Max, TAIL_SPANS)?,
+        })
+    }
+}
+
+/// What one class's kept runs held span by span after 128 s, for both resources, in full
+/// ([`TailSpans`], up to [`crate::MAX_TAIL_SPANS`] spans a run), as a record of its own with its
+/// own version byte, beside [`StoredClass`] and [`StoredTailSpans`], whose shapes it does not
+/// change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRunSpans {
+    /// Each kept memory run's end time and spans (the most held in each), the oldest first.
+    pub memory: TailSpans,
+    /// Each kept CPU run's end time and spans (the mean in each), the oldest first.
+    pub cpu: TailSpans,
+}
+
+impl Default for StoredRunSpans {
+    fn default() -> Self {
+        Self {
+            memory: TailSpans::new(Combine::Max),
+            cpu: TailSpans::new(Combine::Mean),
+        }
+    }
+}
+
+impl StoredRunSpans {
+    /// The stored form: a version byte, then the memory runs and the CPU runs, each run's end time
+    /// and the list of its spans, the oldest run first (the module docs).
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Writer::new(RUN_SPANS_VERSION);
+        self.memory.write(&mut out);
+        self.cpu.write(&mut out);
+        out.bytes
+    }
+
+    /// The spans `bytes` hold; `None` for anything that is not exactly such a record (the module
+    /// docs), of more than [`crate::MAX_RUNS`] runs of either resource or a run of more than
+    /// [`crate::MAX_TAIL_SPANS`] spans.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        decoded(bytes, Self::read, Self::encode)
+    }
+
+    /// The fields after the version byte.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            memory: TailSpans::read(input, Combine::Max, MAX_TAIL_SPANS)?,
+            cpu: TailSpans::read(input, Combine::Mean, MAX_TAIL_SPANS)?,
         })
     }
 }
