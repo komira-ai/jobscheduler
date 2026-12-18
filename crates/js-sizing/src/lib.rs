@@ -180,12 +180,6 @@
 //! peaks within [`MAX_SPREAD`] times their median) measure the fit and gate nothing, as the CPU
 //! curve's [`Checks`] do.
 //!
-//! A [`ClassCurve`] reads a profile of either resource and its [`TailSpans`] (the mean or the most
-//! of each run in each span, up to [`MAX_TAIL_SPANS`] spans, which [`StoredRunSpans`] encodes) over the
-//! one slot layout of [`slot_of`] and [`slot_ms`]: [`ClassCurve::ahead`] is what a job of a given
-//! age is predicted to use at each offset ahead of it, from the runs that lasted that long, a run
-//! that had ended counting 0.
-//!
 //! A kept run is its slots (4 bytes each, at most 64), a few counters and its end time:
 //! about 330 bytes. A profile of 64 runs is about 21 KiB, and the self-check
 //! window adds 16 pairs of counters.
@@ -193,7 +187,6 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![forbid(unsafe_code)]
 
-mod class_curve;
 mod codec;
 mod curve;
 mod key;
@@ -201,7 +194,6 @@ mod memory_checks;
 mod memory_curve;
 mod profile;
 mod run;
-mod slots;
 mod store;
 mod stored;
 mod summary;
@@ -209,7 +201,6 @@ mod tail_spans;
 #[cfg(test)]
 mod tests;
 
-pub use class_curve::ClassCurve;
 pub use curve::{
     CURVE_SLOTS, Checks, Clamp, Curve, MAX_OVERRUNS, MIN_USABLE_SERIES, SeriesWindow, TAIL_SLOT,
     age_slot,
@@ -225,12 +216,11 @@ pub use profile::{
     START_SLOTS, Unit, Window, series_agrees,
 };
 pub use run::{Bounds, CpuSample, Discard, Hint, Observed, Outcome, Run};
-pub use slots::{MAX_SLOTS, MAX_TAIL_SPANS, slot_ms, slot_of};
 pub use store::{
     CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,
 };
-pub use stored::{StoredClass, StoredMemoryChecks, StoredRunSpans, StoredTailSpans};
+pub use stored::{StoredClass, StoredMemoryChecks, StoredTailSpans};
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,
@@ -239,7 +229,7 @@ pub use summary::{
 };
 pub use tail_spans::{
     MEMORY_SLOTS, TAIL_SPAN_SECS, TAIL_SPANS, TailSpans, in_curve_slots, memory_slot,
-    memory_slot_ms, tail_spans_of, tail_spans_with,
+    memory_slot_ms, tail_spans_of,
 };
 
 /// One mebibyte.

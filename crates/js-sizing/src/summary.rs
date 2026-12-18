@@ -630,19 +630,6 @@ impl Summary {
         }
     }
 
-    /// What a job of the class is charged flat by a curve host, in millicores: the median of the
-    /// recent runs' means, as sampled (no rounding, no floor, no ceiling and no 90th percentile of
-    /// peaks); [`COLD_CPU_MILLIS`] (at most the node's CPUs) while there is no CPU sample.
-    #[must_use]
-    pub fn curve_cpu_millis(&self, bounds: &Bounds) -> u32 {
-        if !self.has_cpu_sample() {
-            return COLD_CPU_MILLIS.min(bounds.node_cpu_millis);
-        }
-        let kept = self.cpu_n.min(RING as u64) as usize;
-        let mut means = self.cpu_ring[..kept].to_vec();
-        percentile(&mut means, 500)
-    }
-
     /// The median (P50) of the recent samples' means rounded up to 250 m, between
     /// [`CPU_MIN_MILLIS`] and the node's CPUs; [`COLD_CPU_MILLIS`] while there is no CPU
     /// sample. A pressured or held sample is kept only above it.

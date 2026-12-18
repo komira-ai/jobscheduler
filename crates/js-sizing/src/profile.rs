@@ -9,12 +9,8 @@
 
 use std::collections::VecDeque;
 
-use crate::class_curve::KeptRun;
-use crate::slots::MAX_TAIL_SPANS;
 use crate::stored::{Reader, Writer};
-use crate::tail_spans::{
-    CPU_SPAN_SCALE, TAIL_SPAN_SECS, TAIL_SPANS, TailSpans, fold_to_v1, with_v1_extended,
-};
+use crate::tail_spans::{TAIL_SPAN_SECS, TAIL_SPANS, TailSpans};
 
 /// A profile slot is this many seconds of a run's age.
 pub const SLOT_SECS: u32 = 2;
@@ -41,8 +37,6 @@ pub const OVERRUN_PERMILLE: u64 = 1250;
 /// The histogram's log-spaced buckets.
 pub const BUCKETS: usize = 64;
 
-/// Milliseconds in 24 hours: the longest a run is taken to have lasted.
-const DAY_MS: u64 = 86_400_000;
 /// A slot's length in seconds.
 const SLOT: u64 = SLOT_SECS as u64;
 /// Seconds of a run's age that the start slots cover; the tail is what follows.
@@ -465,55 +459,10 @@ impl Profile {
             let reached = usize::try_from(reached).map_or(TAIL_SPANS, |n| n.min(TAIL_SPANS));
             let tail = spans
                 .of(back, run.ended_ms)
-                .map_or_else(|| vec![run.tail_peak; reached], fold_to_v1);
+                .map_or_else(|| vec![run.tail_peak; reached], <[u32]>::to_vec);
             (u128::from(w), [run.slots.as_slice(), &tail].concat())
         })
         .collect()
-    }
-
-    /// What each kept run held at each slot of the one layout ([`crate::slot_of`]) it reached,
-    /// with its decay weight at `at_ms` and how long it lasted (at most 24 hours), the oldest kept
-    /// run first: its start slots, then its span in each span of 32 s it reached, as `spans` hold
-    /// them ([`TailSpans`]; a list of the length a stored `t` row holds is read with its last
-    /// span's value for each later span the run reached), or, for a run they do not hold, what it
-    /// held after 128 s in each span it reached: its peak there for memory, its mean there (rounded
-    /// half up) for CPU. CPU figures are in thousandths of a sixteenth of a core, the start slots
-    /// too, though a profile keeps those to whole sixteenths (its stored form, which does not
-    /// change).
-    pub(crate) fn curve_runs(&self, at_ms: u64, spans: &TailSpans) -> Vec<KeptRun> {
-        let weights = self.weights(at_ms);
-        let kept = self.runs.len();
-        let runs = self.runs.iter().zip(weights).enumerate();
-        runs.map(|(at, (run, w))| {
-            let reached = usize::try_from(run.tail_secs.div_ceil(TAIL_SPAN_SECS))
-                .map_or(MAX_TAIL_SPANS, |n| n.min(MAX_TAIL_SPANS));
-            let (scale, after_128_s) = match self.unit.combine {
-                Combine::Max => (1u32, run.tail_peak),
-                Combine::Mean => {
-                    let scaled = u128::from(run.tail_sum) * u128::from(CPU_SPAN_SCALE);
-                    (
-                        CPU_SPAN_SCALE,
-                        ratio(scaled, u128::from(run.tail_secs)).unwrap_or(0),
-                    )
-                }
-            };
-            let starts = run.slots.iter().map(|&v| v.saturating_mul(scale));
-            let tail = spans.of(kept - 1 - at, run.ended_ms).map_or_else(
-                || vec![after_128_s; reached],
-                |held| with_v1_extended(held, reached),
-            );
-            KeptRun {
-                weight: w,
-                lasted_ms: run.secs().saturating_mul(1_000).min(DAY_MS),
-                values: starts.chain(tail).collect(),
-            }
-        })
-        .collect()
-    }
-
-    /// How the profile reduces a slot's seconds: what it measures.
-    pub(crate) fn combine(&self) -> Combine {
-        self.unit.combine
     }
 
     /// The decayed mean after 128 s at `at_ms`; `None` when no run lasted past
@@ -721,7 +670,7 @@ pub(crate) fn shaped_by(runs: usize, window: Window) -> bool {
 }
 
 /// `num / den` rounded half up; `None` when `den` is 0.
-pub(crate) fn ratio(num: u128, den: u128) -> Option<u32> {
+fn ratio(num: u128, den: u128) -> Option<u32> {
     (num * 2 + den)
         .checked_div(den * 2)
         .map(|q| u32::try_from(q).unwrap_or(u32::MAX))
