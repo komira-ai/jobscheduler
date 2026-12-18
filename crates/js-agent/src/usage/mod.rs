@@ -60,6 +60,7 @@ mod host;
 mod host_sampler;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub(crate) mod nonfile;
 mod outbox;
 mod sampler;
 mod wire;

@@ -98,6 +98,12 @@ pub struct NodeLoad {
     /// when not measured (an agent that does not send it, a Mac's agent) and on a host with none
     /// in use.
     pub host_swap_used_bytes: u64,
+    /// What the jobs hold, in bytes: the actions cgroup measured as a job's memory series is
+    /// (its non-file memory less its `zswap` plus its swap in use), so a page in zswap counts
+    /// once at its whole size and nothing outside the jobs counts; the same measure as the
+    /// jobs' memory capacity. `None` when not measured (an agent that does not send it, one
+    /// that could not read the group's files, a Mac's agent), never a zero in its place.
+    pub jobs_memory_bytes: Option<u64>,
     /// The leases that ran for the whole window since the previous reading, by the
     /// agent's own start.
     pub covered: Vec<LeaseId>,

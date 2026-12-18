@@ -90,6 +90,7 @@ fn a_sample_reads_every_field() {
             working_set_bytes: 4300,
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
+            jobs_memory_bytes: None,
             agent_rss_bytes: None,
             active_file_bytes: 300,
             cpu_limited: false,
@@ -409,4 +410,45 @@ fn a_sample_carries_the_agents_resident_memory_when_its_status_reads() {
     let present = sample(files.with("/proc/self/status", status), &[]).unwrap();
     assert_eq!(present.agent_rss_bytes, Some(5000 * 1024));
     assert_eq!(present.cpu_usage_usec, missing.cpu_usage_usec);
+}
+
+/// Asserts the sample's jobs' memory is the actions group's figure as a job's memory series
+/// counts it, a page in zswap once at its whole size: the group holds 2 GiB of anonymous
+/// memory in RAM, 3 GiB in zswap compressed to 1 GiB (`memory.current` 3 GiB, `zswap` 1 GiB)
+/// and 1 GiB in the swap file (`memory.swap.current` 4 GiB, the zswap pages holding slots),
+/// 1 GiB of page cache that stays out, so it reads 6 GiB: not 3 GiB (swap left out) nor 7 GiB
+/// (the compressed copies counted beside their pages). A `memory.swap.current` that is missing
+/// or not a number leaves the swap out, as the series does for a job (the 3 GiB of RAM,
+/// compressed copies included); a `memory.stat` without `file` or `shmem` gives none, and the
+/// rest of the sample stands. Catches zswap counted twice, the swap lost, and a zero invented.
+#[test]
+fn a_sample_carries_the_jobs_memory_with_zswap_counted_once() {
+    let gib = 1_u64 << 30;
+    let stat = format!(
+        "anon {}\nfile {gib}\nshmem 0\nzswap {gib}\nzswapped {}\ninactive_file 700\nactive_file {gib}\n",
+        2 * gib,
+        3 * gib
+    );
+    let files = node(1000, 4 * gib, 700, 300, "max 100000\n")
+        .with(&format!("{ACTIONS}/memory.stat"), &stat)
+        .with(
+            &format!("{ACTIONS}/memory.swap.current"),
+            &format!("{}\n", 4 * gib),
+        );
+    let held = sample(files.clone(), &[]).unwrap();
+    assert_eq!(held.jobs_memory_bytes, Some(6 * gib));
+    let no_swap_file = node(1000, 4 * gib, 700, 300, "max 100000\n")
+        .with(&format!("{ACTIONS}/memory.stat"), &stat);
+    let alone = sample(no_swap_file, &[]).unwrap();
+    assert_eq!(alone.jobs_memory_bytes, Some(3 * gib));
+    let garbled = files
+        .clone()
+        .with(&format!("{ACTIONS}/memory.swap.current"), "x\n");
+    assert_eq!(
+        sample(garbled, &[]).unwrap().jobs_memory_bytes,
+        Some(3 * gib)
+    );
+    let plain = sample(node(1000, 5000, 700, 300, "max 100000\n"), &[]).unwrap();
+    assert_eq!(plain.jobs_memory_bytes, None);
+    assert_eq!(plain.cpu_usage_usec, held.cpu_usage_usec);
 }

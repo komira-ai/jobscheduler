@@ -1,6 +1,7 @@
 use js_testkit::dir::TestDir;
 
 use super::*;
+use crate::usage::nonfile::{nonfile, with_swap};
 
 /// Asserts the non-file memory of a group: `memory.current` less `file - shmem`, so shared
 /// memory and tmpfs stay counted and page cache does not; never below 0; none without `file`
