@@ -23,22 +23,32 @@
 //!   writes what it sizes from, so the next start loads it.
 //!
 //! A row is named by its kind, `s` for a summary, `c` for a class's profiles, `m` for what its
-//! memory checks measured ([`js_sizing::StoredMemoryChecks`]) and `t` for what its memory runs
-//! held span by span after 128 s ([`js_sizing::StoredTailSpans`]), both written and deleted with
-//! the class's row, and the hex of its key's stored form ([`js_sizing::Key::encode`]). A row that
-//! does not decode is left out of the history (its key is cold) and deleted by the next write, and
-//! so is a memory checks or spans row of a class with no row. A class with no memory checks row (a
-//! server of a build before it kept none) starts its memory checks' windows empty, and one with
-//! no spans row reads each of its memory runs at its peak after 128 s in every span it reached,
-//! until its runs are learned again. A build before the `m` or the `t` kind reads such a row as
-//! one of no kind it writes, and deletes it.
+//! memory checks measured ([`js_sizing::StoredMemoryChecks`]), `t` for what its memory runs
+//! held span by span after 128 s ([`js_sizing::StoredTailSpans`]) and `r` for the series its CPU
+//! runs and its memory runs recorded ([`js_sizing::StoredRunCurves`]), all three written and
+//! deleted with the class's row, and the hex of its key's stored form ([`js_sizing::Key::encode`]).
+//! A row that does not decode is left out of the history (its key is cold) and deleted by the
+//! next write, and so is a memory checks, spans or series row of a class with no row. A class with
+//! no memory checks row (a server of a build before it kept none) starts its memory checks'
+//! windows empty, and one with no spans row reads each of its memory runs at its peak after 128 s
+//! in every span it reached, until its runs are learned again. A build before the `m`, `t` or `r`
+//! kind reads such a row as one of no kind it writes, and deletes it.
+//!
+//! The `c`, `m` and `t` rows are written in the shapes the build before the `r` kind reads, so
+//! that build reads what this one writes and only loses the series. A class with no `r` row (a
+//! server of that build wrote the class), or whose row holds fewer runs than its profiles keep,
+//! has the missing series converted from its profiles when the rows are loaded
+//! ([`js_sizing::RunCurves::completed`]); a write then stores them, once, and they are replaced as
+//! the class learns runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{
     Booked, IdSource, JobId, JobStore, JobStoreError, SizesHead, SizesWrite, StoredHead,
 };
-use js_sizing::{Key, StoredClass, StoredMemoryChecks, StoredTailSpans, Summaries, Summary};
+use js_sizing::{
+    Key, StoredClass, StoredMemoryChecks, StoredRunCurves, StoredTailSpans, Summaries, Summary,
+};
 use js_state::{StoreTime, Version};
 use tracing::{info, warn};
 
@@ -63,6 +73,9 @@ const MEMORY_CHECKS: char = 'm';
 /// The first letter of the row name of what a class's memory runs held span by span after 128 s.
 const TAIL_SPANS: char = 't';
 
+/// The first letter of the row name of the series a class's CPU runs and memory runs recorded.
+const RUN_CURVES: char = 'r';
+
 /// What the store holds of the learned sizes, as far as this server wrote or read it, and what
 /// changed since its last write.
 #[derive(Debug, Default)]
@@ -79,10 +92,15 @@ pub(super) struct Stored {
     memory: BTreeSet<Key>,
     /// The keys whose class has a row of what its memory runs held span by span.
     spans: BTreeSet<Key>,
+    /// The keys whose class has a row of the series its runs recorded.
+    curves: BTreeSet<Key>,
     /// The keys whose summary changed since the last write.
     changed_summaries: BTreeSet<Key>,
     /// The keys whose class's profiles changed since the last write.
     changed_classes: BTreeSet<Key>,
+    /// The keys whose series a load made from their profiles, which the next write stores in their
+    /// `r` rows alone: the class's other rows are as they were read.
+    changed_curves: BTreeSet<Key>,
     /// The rows a load read that did not decode, deleted by the next write.
     unread: BTreeSet<String>,
     /// The live allocations the last write named; `None` before the first.
@@ -174,12 +192,17 @@ struct Rows {
     /// What the spans rows held, until every row is read ([`Rows::settle`]).
     spans: BTreeMap<Key, StoredTailSpans>,
     spans_keys: BTreeSet<Key>,
+    /// What the series rows held, until every row is read ([`Rows::settle`]).
+    curves: BTreeMap<Key, StoredRunCurves>,
+    curve_keys: BTreeSet<Key>,
+    /// The classes whose series a load made from their profiles, which the first write stores.
+    converted: BTreeSet<Key>,
     unread: BTreeSet<String>,
 }
 
 impl Rows {
-    /// Takes the row `name` holding `bytes`: a summary, a class's profiles, or a row that does
-    /// not decode.
+    /// Takes the row `name` holding `bytes`: a summary, a class's profiles, its memory checks, its
+    /// spans or its series, or a row that does not decode.
     fn take(&mut self, name: String, bytes: &[u8]) {
         let parsed = parse_name(&name);
         let taken = match parsed {
@@ -197,6 +220,8 @@ impl Rows {
             Some((TAIL_SPANS, key)) => {
                 StoredTailSpans::decode(bytes).map(|spans| self.spans.insert(key, spans).is_none())
             }
+            Some((RUN_CURVES, key)) => StoredRunCurves::decode(bytes)
+                .map(|curves| self.curves.insert(key, curves).is_none()),
             _ => None,
         };
         if taken.is_none() {
@@ -204,9 +229,10 @@ impl Rows {
         }
     }
 
-    /// Gives each class read the memory checks and the spans its rows held, once every row is
-    /// read; a memory checks or spans row of a class with no row is left out, and deleted by the
-    /// next write.
+    /// Gives each class read the memory checks, the spans and the series its rows held, once every
+    /// row is read, the series completed from its profiles and spans (a class with no series row
+    /// has them converted); a memory checks, spans or series row of a class with no row is left
+    /// out, and deleted by the next write.
     fn settle(&mut self) {
         for (key, checks) in std::mem::take(&mut self.memory) {
             if self.profiles.take_memory(&key, checks) {
@@ -222,6 +248,14 @@ impl Rows {
                 self.unread.insert(row_name(TAIL_SPANS, &key));
             }
         }
+        let settled = self
+            .profiles
+            .settle_curves(std::mem::take(&mut self.curves));
+        self.curve_keys = settled.kept;
+        self.converted = settled.converted;
+        let orphans = settled.orphans.iter();
+        self.unread
+            .extend(orphans.map(|key| row_name(RUN_CURVES, key)));
     }
 }
 
@@ -269,6 +303,14 @@ impl JobSizes {
             |key| class_of(key).map(|class| class.stored_spans().encode()),
             &mut rows,
         );
+        let mut converted = std::mem::take(&mut self.stored.changed_curves);
+        converted.extend(classes.iter().cloned());
+        let curves = changed_rows(
+            (converted, &mut self.stored.curves, held_classes),
+            (RUN_CURVES, |key| class_of(key).is_some()),
+            |key| class_of(key).map(|class| class.stored_curves().encode()),
+            &mut rows,
+        );
         let mut classes = changed_rows(
             (classes, &mut self.stored.classes, held_classes),
             (CLASS, |key| class_of(key).is_some()),
@@ -277,6 +319,7 @@ impl JobSizes {
         );
         classes.extend(memory);
         classes.extend(spans);
+        classes.extend(curves);
         let unchanged = self.stored.live.as_ref() == Some(&self.live);
         if rows.is_empty() & unchanged {
             return None;
@@ -356,6 +399,7 @@ impl JobSizes {
         self.stored.classes.extend(rows.class_keys);
         self.stored.memory.extend(rows.memory_keys);
         self.stored.spans.extend(rows.spans_keys);
+        self.stored.curves.extend(rows.curve_keys);
         self.stored.unread.extend(rows.unread);
         self.stored.live = None;
         self.all_changed();
@@ -365,7 +409,8 @@ impl JobSizes {
     /// says.
     fn hold(&mut self, rows: Rows, live: BTreeMap<JobId, Booked>, writer: Option<Writer>) {
         self.summaries = rows.summaries;
-        if self.profiles.is_some() {
+        let keeps_profiles = self.profiles.is_some();
+        if keeps_profiles {
             self.profiles = Some(rows.profiles);
         }
         self.live = live.clone();
@@ -375,6 +420,14 @@ impl JobSizes {
             classes: rows.class_keys,
             memory: rows.memory_keys,
             spans: rows.spans_keys,
+            curves: rows.curve_keys,
+            // The series a load made from the profiles are stored by the first write; a server
+            // that keeps no profiles has none to store (a row it deletes was read).
+            changed_curves: if keeps_profiles {
+                rows.converted
+            } else {
+                BTreeSet::new()
+            },
             unread: rows.unread,
             live: Some(live),
             ..Stored::default()
@@ -486,6 +539,10 @@ impl SchedPlacer {
             stored
                 .unread
                 .extend(spans.map(|key| row_name(TAIL_SPANS, key)));
+            let curves = rows.curve_keys.iter();
+            stored
+                .unread
+                .extend(curves.map(|key| row_name(RUN_CURVES, key)));
             return Ok(None);
         };
         let loaded = LoadedSizes {
@@ -552,3 +609,7 @@ impl SchedPlacer {
 #[cfg(test)]
 #[path = "sizes_stored_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sizes_stored_curves_tests.rs"]
+mod curves_tests;

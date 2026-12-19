@@ -238,7 +238,8 @@ runs that used less.
 **Where the history lives.** In the state store, beside the job tables, so that a start changes nothing about how jobs are booked
 (`crates/js-sched-placer/src/sizes_stored.rs`). After each pass that changed them the server writes what its passes size from: a row for
 the summary of each key that changed (its stored form, `crates/js-sizing/src/codec.rs`), a row for the profiles of each class that changed
-(`crates/js-sizing/src/stored.rs`), deletions for the keys and classes an eviction dropped, and one head row with the job allocations live
+(`crates/js-sizing/src/stored.rs`) with three beside it, one for what its memory checks measured, one for what its memory runs held after
+128 s and one for the series its runs recorded, written and deleted with it, deletions for the keys and classes an eviction dropped, and one head row with the job allocations live
 at that pass and the server that writes them, in one transaction at the head's version (`sizes/head` and `sizes/row/`,
 `crates/js-jobs/src/store/sizes.rs`). None of them is a job table: a pass neither reads them nor reads its tables again for them. A start
 takes the head over at the version it read, so the server before it writes no more (a server started earlier never takes it back), reads

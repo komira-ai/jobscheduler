@@ -45,16 +45,19 @@ impl JobSizes {
     /// No margin, step, least booking or kill floor. `None` while no host's bounds are known.
     pub(crate) fn mean_memory_of(&self, keys: &MeanKeys, day: Day) -> Option<u64> {
         let bounds = self.bounds.as_ref()?;
+        Some(self.mean_memory_under(keys, day, bounds))
+    }
+
+    /// [`JobSizes::mean_memory_of`] under `bounds`, which the caller holds.
+    pub(super) fn mean_memory_under(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
         let summaries = self.sizing();
         let mean = |key: &Key| summaries.mean_memory(key, day);
         let stand_in = |key: &Key| mean(key).filter(|memory| *memory < bounds.host_memory);
         let own = mean(&keys.own).map(|memory| memory.min(bounds.host_memory));
-        let figure = own
-            .or_else(|| keys.target.as_ref().and_then(stand_in))
+        own.or_else(|| keys.target.as_ref().and_then(stand_in))
             .or_else(|| keys.fallback.as_ref().and_then(stand_in))
             .or_else(|| stand_in(&keys.client))
-            .unwrap_or_else(|| self.cold_memory_on(&keys.os, bounds));
-        Some(figure)
+            .unwrap_or_else(|| self.cold_memory_on(&keys.os, bounds))
     }
 
     /// The plain mean of the last 32 memory samples of `key`'s class on `day`, in bytes

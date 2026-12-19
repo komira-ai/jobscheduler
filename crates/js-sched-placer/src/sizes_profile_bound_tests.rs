@@ -183,13 +183,16 @@ fn a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() {
 }
 
 /// The documented bound and what a class holds against it: 256 MiB; a class whose CPU and memory
-/// profiles each keep 64 runs of 128 s or more holds under 45 KB; one whose 64 runs last past
-/// 1888 s, so that its memory spans hold all 56 spans of each run, holds under 61 KB, so the
-/// bound holds at least 4,400 such classes; a class of one run of 42 s holds under 1.5 KB.
-/// Catches a bound or a class size that no longer matches the numbers the bound was sized from,
-/// and memory spans left out of what a class holds.
+/// profiles each keep 64 runs of 128 s or more holds under 117 KB (116,114 bytes), the 128-point
+/// series of its 64 runs of each resource (65,536 bytes of points and 6,144 of runs) included, where
+/// its profiles alone held under 45 KB; one whose 64 runs last past 1888 s, so that its memory spans
+/// hold all 56 spans of each run, holds under 132 KB (131,730 bytes), so the bound holds at least
+/// 2,000 such classes; a class of one run of 42 s holds under 2.3 KB. The class sizes and the count are
+/// what the series raise them to: before a class kept its runs' series they were 45 KB, 61 KB, 4,400
+/// classes and 1.5 KB. Catches a bound or a class size that no longer matches the numbers the bound
+/// was sized from, memory spans left out of what a class holds, and series left out of it.
 #[test]
-fn the_bound_is_256_mib_and_holds_4400_classes_at_the_most_a_class_holds() {
+fn the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds() {
     assert_eq!(PROFILE_BYTES, 256 << 20);
     let tables = Tables::new();
     let mut sizes = sizes_with(Curves::Shadow);
@@ -222,10 +225,11 @@ fn the_bound_is_256_mib_and_holds_4400_classes_at_the_most_a_class_holds() {
     let most = class(&sizes, &longest[0]);
     assert_eq!(most.memory_spans.len(), MAX_RUNS);
     let bytes = |job: &JobRecord| class_bytes(&JobSizes::key_of(job), class(&sizes, job));
-    assert!(bytes(&jobs[0]) < 45_000, "{}", bytes(&jobs[0]));
-    assert!(bytes(&longest[0]) < 61_000, "{}", bytes(&longest[0]));
-    // Its spans' 64 runs of 56 spans of 4 bytes are 14,336 bytes more than the 128 s class's.
+    assert!(bytes(&jobs[0]) < 117_000, "{}", bytes(&jobs[0]));
+    assert!(bytes(&longest[0]) < 132_000, "{}", bytes(&longest[0]));
+    // Its spans' 64 runs of 56 spans of 4 bytes are 14,336 bytes more than the 128 s class's, less
+    // the 768 its memory series hold fewer (125 points of 4 bytes a run, not 128).
     assert!(bytes(&longest[0]) > bytes(&jobs[0]) + 13_000);
-    assert!(PROFILE_BYTES / bytes(&longest[0]) >= 4_400);
-    assert!(bytes(&one) < 1_500, "{}", bytes(&one));
+    assert!(PROFILE_BYTES / bytes(&longest[0]) >= 2_000);
+    assert!(bytes(&one) < 2_300, "{}", bytes(&one));
 }

@@ -1,0 +1,289 @@
+//! What a job's class says of the job ([`JobSizes::ahead_of`]): its term of each resource, from the
+//! class's curve read at the job's own age, or its flat figure. Runs of the job tables on the
+//! in-memory fake, each with the series its host recorded; every clock is the test's.
+
+use js_sizing::{ClassCurve, JobCurve, TailSpans};
+use js_types::sched::FarmTime;
+use js_types::sched::Resources as Capacity;
+
+use super::super::tests::{bk, sizes_with};
+use super::{Ahead, CurveCache, FLAT_TERM_MS, Resource};
+use crate::engine::rig::Tables;
+use crate::sizes::curve_rig::{
+    memory_run_of, queued_of, queued_spec, series_run, series_run_of, spec_of_action, teach_both,
+};
+use crate::sizes::tests::GIB;
+use crate::sizes::{Curves, JobSizes, KindCurves, MeanKeys, bounds_of};
+
+/// The farm time every curve is read at.
+fn now() -> FarmTime {
+    FarmTime::from_millis(5_000_000)
+}
+
+/// A history in mode `curves` over one host of 88 cores and 256 GiB.
+fn sizes_in(curves: Curves) -> JobSizes {
+    let mut sizes = sizes_with(curves);
+    sizes.set_bounds(bounds_of([Capacity::new(88_000, 256 * GIB)]));
+    sizes
+}
+
+/// What the class of a queued job of `class` says of its `resource` at `age_ms`.
+fn ahead(
+    sizes: &JobSizes,
+    tables: &Tables,
+    class: &str,
+    (resource, age_ms): (Resource, u64),
+) -> Ahead {
+    let of = if resource == Resource::Cpu {
+        "cpu"
+    } else {
+        "mem"
+    };
+    let job = queued_of(tables, &format!("q-{class}-{of}-{age_ms}"), class);
+    let keys = JobSizes::mean_keys_of(&job);
+    read(sizes, &keys, (resource, age_ms))
+}
+
+/// What the class `keys` name says of its `resource` at `age_ms`, with a cache of its own.
+fn read(sizes: &JobSizes, keys: &MeanKeys, (resource, age_ms): (Resource, u64)) -> Ahead {
+    let mut cache = CurveCache::default();
+    let answer = sizes.ahead_of(keys, resource, (age_ms, now()), &mut cache);
+    answer.expect("bounds are known")
+}
+
+/// A CPU series of 75 points of 16 s (a run of 1,200 s, 20 minutes) at a quarter core but for
+/// two cores in the point of its 897th second to its 912th (the 57th), minute 15.
+fn twenty_minutes() -> Vec<u16> {
+    let mut points = vec![4; 75];
+    points[56] = 32;
+    points
+}
+
+/// Asserts that a class whose runs last 20 minutes has a period of 16 s (128 points of 16 s cover
+/// 2,048 s; 8 s would cover 1,024 s) and its burst at minute 15 where it happens: a new job's term
+/// is 75 points of 16 s, a quarter core (250 millicores) but for two cores (2,000) at the 57th;
+/// a job 14 minutes old (840 s, 8 s into its 53rd point) is 23 points, its burst the fifth, so its
+/// term is 2,000 at 56 s from now and 250 a millisecond before. Catches a curve of 2 s slots, which
+/// holds nothing of a burst at minute 15, and a job's term read from its start instead of its age.
+#[test]
+fn a_class_of_twenty_minute_runs_has_its_burst_at_minute_15_in_a_16_second_period() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    for at in 0..3 {
+        let job = series_run(
+            &tables,
+            (&format!("long-{at}"), "long"),
+            (&twenty_minutes(), 16),
+        );
+        assert!(sizes.observe(&job, bk()));
+    }
+    let new = ahead(&sizes, &tables, "long", (Resource::Cpu, 0));
+    let curve = new.curve.expect("a class with runs has a curve");
+    let mut expected = vec![250; 75];
+    expected[56] = 2_000;
+    assert_eq!(
+        (curve.period_ms(), curve.values().to_vec()),
+        (16_000, expected)
+    );
+    assert!(new.has_run);
+    let old = ahead(&sizes, &tables, "long", (Resource::Cpu, 840_000));
+    let curve = old.curve.expect("a job inside its runs");
+    assert_eq!((curve.period_ms(), curve.into_first_ms()), (16_000, 8_000));
+    assert_eq!(curve.values().len(), 23);
+    assert_eq!(
+        [curve.value_at(55_999), curve.value_at(56_000)],
+        [250, 2_000]
+    );
+}
+
+/// Asserts that a class whose runs last 3 s has a period of 1 s and three points, not a 2 s slot
+/// that smears them: a run of a core, two cores and a core in its three seconds is the term
+/// 1,000, 2,000, 1,000 of a new job, and a job 1.5 s old is 1.5 s into its second point, whose
+/// term is 2,000 for the next 500 ms. Catches a curve held to 2 s slots.
+#[test]
+fn a_class_of_three_second_runs_has_three_points_of_a_second() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let job = series_run(&tables, ("short-0", "short"), (&[16, 32, 16], 1));
+    assert!(sizes.observe(&job, bk()));
+    let new = ahead(&sizes, &tables, "short", (Resource::Cpu, 0))
+        .curve
+        .unwrap();
+    assert_eq!(
+        (new.period_ms(), new.values().to_vec()),
+        (1_000, vec![1_000, 2_000, 1_000])
+    );
+    let old = ahead(&sizes, &tables, "short", (Resource::Cpu, 1_500))
+        .curve
+        .unwrap();
+    assert_eq!(old.into_first_ms(), 500);
+    assert_eq!(old.values(), [2_000, 1_000]);
+    assert_eq!([old.value_at(499), old.value_at(500)], [2_000, 1_000]);
+}
+
+/// Asserts a class's memory is read in bytes, at the period its runs give: runs of 20 s of 1 GiB
+/// at a point a second are twenty points of 1 GiB (1,073,741,824 bytes) and a job of 5 s is 15 of
+/// them. Catches a memory term in MiB.
+#[test]
+fn a_class_with_memory_runs_gives_its_term_in_bytes() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    teach_both(&mut sizes, &tables, ("both", 3), (16, 1024, 20));
+    let new = ahead(&sizes, &tables, "both", (Resource::Memory, 0))
+        .curve
+        .unwrap();
+    assert_eq!(
+        (new.period_ms(), new.values().to_vec()),
+        (1_000, vec![GIB; 20])
+    );
+    let old = ahead(&sizes, &tables, "both", (Resource::Memory, 5_000))
+        .curve
+        .unwrap();
+    assert_eq!(old.values().to_vec(), vec![GIB; 15]);
+}
+
+/// Asserts what a class that has kept no run is charged: its flat figure for 62 s and nothing
+/// after. A class never seen is charged the cold figures of the server (two cores, 4 GiB), its
+/// term [`FLAT_TERM_MS`] long; a class with runs but a job older than every one of them has the
+/// median of its runs' mean CPU as sampled (999 millicores: the CPU time over the wall time the job
+/// records hold) and of their memory samples (1 GiB) the same way, and a job as old as its longest
+/// run has an empty term, not a flat one. Catches a flat term that is not the history's, one that
+/// lasts past the fade, and a job that has outlived its runs read as ended.
+#[test]
+fn a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let cold = ahead(&sizes, &tables, "never", (Resource::Cpu, 0));
+    assert_eq!(
+        (cold.curve.as_ref(), cold.has_run, cold.flat),
+        (None, false, 2_000)
+    );
+    assert_eq!(cold.term(), JobCurve::held(2_000, FLAT_TERM_MS));
+    let cold = ahead(&sizes, &tables, "never", (Resource::Memory, 0));
+    assert_eq!(
+        (cold.curve.as_ref(), cold.has_run, cold.flat),
+        (None, false, 4 * GIB)
+    );
+    teach_both(&mut sizes, &tables, ("both", 3), (16, 1024, 20));
+    let past = ahead(&sizes, &tables, "both", (Resource::Cpu, 30_000));
+    assert_eq!(
+        (past.curve.as_ref(), past.has_run, past.flat),
+        (None, true, 999)
+    );
+    let term = past.term();
+    assert_eq!(
+        (term.period_ms(), term.values().to_vec()),
+        (62_000, vec![999])
+    );
+    let past = ahead(&sizes, &tables, "both", (Resource::Memory, 30_000));
+    assert_eq!(
+        (past.curve.as_ref(), past.has_run, past.flat),
+        (None, true, GIB)
+    );
+    let ended = ahead(&sizes, &tables, "both", (Resource::Cpu, 20_000));
+    assert!(ended.curve.as_ref().is_some_and(JobCurve::is_empty));
+    assert!(ended.term().is_empty());
+}
+
+/// Asserts that nothing is read while no host's bounds are known (a job's flat figure is held to
+/// the hosts'). Catches an answer from a history that has no host to hold its figures to.
+#[test]
+fn nothing_is_read_while_no_host_is_known() {
+    let tables = Tables::new();
+    let sizes = sizes_with(Curves::On);
+    let keys = JobSizes::mean_keys_of(&queued_of(&tables, "q", "never"));
+    let mut cache = CurveCache::default();
+    assert_eq!(
+        sizes.ahead_of(&keys, Resource::Cpu, (0, now()), &mut cache),
+        None
+    );
+}
+
+/// Asserts that a history that keeps no profiles (curves off) reads every job flat: a class that
+/// ran has no curve and is charged what its summaries learned (999 millicores of CPU). Catches a curve read
+/// from profiles a history does not keep.
+#[test]
+fn a_history_that_keeps_no_profiles_reads_every_job_flat() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::Off);
+    let job = series_run(&tables, ("c-0", "c"), (&[16; 10], 2));
+    assert!(sizes.observe(&job, bk()));
+    let cpu = ahead(&sizes, &tables, "c", (Resource::Cpu, 0));
+    assert_eq!(
+        (cpu.curve.as_ref(), cpu.has_run, cpu.flat),
+        (None, false, 999)
+    );
+    let memory = ahead(&sizes, &tables, "c", (Resource::Memory, 0));
+    assert_eq!((memory.curve.as_ref(), memory.has_run), (None, false));
+}
+
+/// Asserts that a curve is read once for a cache and again after it is cleared: a class's curve
+/// is held in the cache, so a run learned since is not seen by it, and is by the next walk's.
+/// Catches a cache that never forgets.
+#[test]
+fn a_cleared_cache_reads_the_runs_learned_since() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let job = series_run(&tables, ("c-0", "c"), (&[16; 10], 2));
+    assert!(sizes.observe(&job, bk()));
+    let keys = JobSizes::mean_keys_of(&queued_of(&tables, "q", "c"));
+    let mut cache = CurveCache::default();
+    let first = sizes
+        .ahead_of(&keys, Resource::Cpu, (0, now()), &mut cache)
+        .unwrap();
+    assert_eq!(first.curve.unwrap().values().to_vec(), vec![1_000; 10]);
+    let job = series_run(&tables, ("c-1", "c"), (&[32; 10], 2));
+    assert!(sizes.observe(&job, bk()));
+    let held = sizes
+        .ahead_of(&keys, Resource::Cpu, (0, now()), &mut cache)
+        .unwrap();
+    assert_eq!(held.curve.unwrap().values().to_vec(), vec![1_000; 10]);
+    cache.clear();
+    let read = sizes
+        .ahead_of(&keys, Resource::Cpu, (0, now()), &mut cache)
+        .unwrap();
+    let curve = read.curve.unwrap();
+    // The two runs weigh as the class weighs them at the farm time, the newer one more.
+    let class = sizes.profiles.as_ref().unwrap().get(&keys.own).unwrap();
+    let spans = TailSpans::default();
+    let weighed = ClassCurve::of(&class.cpu, &class.cpu_curves, &spans, 5_000_000);
+    assert_eq!(Some(curve.clone()), weighed.unwrap().at(0));
+    let values = curve.values().to_vec();
+    assert_eq!(values.len(), 10);
+    assert!(
+        values.iter().all(|value| (1_001..=1_999).contains(value)),
+        "{values:?}"
+    );
+}
+
+/// Asserts the stand-ins of a class that has kept no run: its kind's CPU curve when the kind mode
+/// is on (and its flat figure when it is shadow), and its target class's memory curve in either.
+/// A job of class `fresh` whose kind and target have runs of 10 s (a core, 1 GiB) is read by
+/// them: under `on` its CPU term is the kind's ten points of 1,000 millicores, under `shadow` it
+/// has none; its memory term is the target's ten points of 1 GiB in both. Catches a stand-in read
+/// when the mode does not book by it, and a class with no run left with no curve.
+#[test]
+fn a_class_with_no_run_is_read_by_its_kind_for_cpu_and_its_target_for_memory() {
+    let key = |test: &str| format!("komira//src/lib:lib mojo_compile cov/tests/{test}/{test}");
+    for (kinds, cpu_run) in [(KindCurves::On, true), (KindCurves::Shadow, false)] {
+        let tables = Tables::new();
+        let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
+        let spec = spec_of_action(&key("old"), ("lib.target", "lib.kind"));
+        let cpu = series_run_of(&tables, ("old-cpu", spec.clone()), (&[16; 5], 2));
+        assert!(sizes.observe(&cpu, bk()));
+        let memory = memory_run_of(&tables, ("old-mem", spec), (1, &[1024; 10]));
+        assert!(sizes.observe(&memory, bk()));
+        let fresh = spec_of_action(&key("fresh"), ("lib.target", "lib.kind"));
+        let keys = JobSizes::mean_keys_of(&queued_spec(&tables, "fresh", fresh));
+        let cpu = read(&sizes, &keys, (Resource::Cpu, 0));
+        assert_eq!(cpu.has_run, cpu_run, "{kinds:?}");
+        let expected = cpu_run.then(|| vec![1_000; 5]);
+        assert_eq!(cpu.curve.map(|curve| curve.values().to_vec()), expected);
+        let memory = read(&sizes, &keys, (Resource::Memory, 0));
+        assert_eq!(
+            memory.curve.map(|curve| curve.values().to_vec()),
+            Some(vec![GIB; 10]),
+            "{kinds:?}"
+        );
+    }
+}

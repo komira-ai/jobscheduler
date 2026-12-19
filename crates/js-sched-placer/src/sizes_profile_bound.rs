@@ -12,23 +12,33 @@ use super::ClassProfile;
 /// The most bytes the profiles of all classes hold ([`class_bytes`]). A class that learned one
 /// run holds about 1 KB, one that keeps 64 runs of 128 s or more about 44 KB, and one whose 64
 /// runs also last past 1888 s (each holding all 56 of its memory spans after 128 s) under 61 KB,
-/// the most a class holds. The 27,579 classes the farm ran in three days needed about 140 MiB
-/// before the spans were kept, and all 70,219 its job store kept over seven days about 273 MiB, a
-/// third of them classes that no job names any more; 256 MiB holds the three days with room, and
-/// still about 4,400 classes at the most a class holds, three times the 1,467 classes that ran 24
-/// times or more in a day.
+/// all without the series of its runs (below). The 27,579 classes the farm ran in three days needed
+/// about 140 MiB before the spans and the series were kept, and all 70,219 its job store kept over
+/// seven days about 273 MiB, a third of them classes that no job names any more. That 140 MiB
+/// counts neither the spans nor the series, so it is not known whether 256 MiB still holds the
+/// three days: the classes' mix of runs and lengths is not measured with them, and a class the bound
+/// drops loses its history. Each run a class keeps also keeps its series of each resource: at
+/// most 128 points of 4 bytes and a record of 48 bytes, so 64 runs add at most about 72 KB for
+/// both: a class of runs of 128 points in each resource holds about 116 KB (116,114 bytes
+/// measured) and the most a class holds is about 132 KB (131,730 bytes measured, runs past 1888 s
+/// with their spans too): about 2,000 such classes in the bound, where the most a class held
+/// before the series was 61 KB, 4,400 classes, three times the 1,467 classes that ran 24 times or
+/// more in a day. The bound is not changed for the series: that is the most a class holds, not a
+/// measure of the farm's classes.
 pub const PROFILE_BYTES: usize = 256 << 20;
 
 /// The bytes the class `key` holds with its profiles `class`, which the bound counts: the class
 /// itself, its key twice (in the map and in the index) with the names it holds, the end of its
-/// last run in the index, and the buffers of its two profiles, its memory spans and its four
-/// windows. The allocator's rounding and the trees' spare slots are not counted.
+/// last run in the index, and the buffers of its two profiles, the series of their runs, its memory
+/// spans and its four windows. The allocator's rounding and the trees' spare slots are not counted.
 pub(super) fn class_bytes(key: &Key, class: &ClassProfile) -> usize {
     2 * (size_of::<Key>() + key.heap_bytes())
         + size_of::<ClassProfile>()
         + size_of::<u64>()
         + class.cpu.heap_bytes()
+        + class.cpu_curves.heap_bytes()
         + class.memory.heap_bytes()
+        + class.memory_curves.heap_bytes()
         + class.memory_spans.heap_bytes()
         + class.series.heap_bytes()
         + class.held_out.heap_bytes()
@@ -105,6 +115,12 @@ impl Classes {
     #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.bytes
+    }
+
+    /// The classes bounded at `bound` bytes from the next [`Classes::put`] on.
+    #[cfg(test)]
+    pub(super) fn set_bound(&mut self, bound: usize) {
+        self.bound = bound;
     }
 
     /// Takes the class `key` out, with its bytes; `None` when it has no profiles. A caller that

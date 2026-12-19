@@ -53,14 +53,20 @@
 //! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
 //! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
 //! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
+//! Beside each profile the class keeps the series each of the profile's runs recorded, as the agent
+//! sent it ([`RunCurves`]): a run is learned by a profile and its series together or by neither
+//! (the CPU series is the one the profile learns, after the host's squeeze is taken out), so they
+//! keep the same runs. A server keeps both resources' series in a row of its own (`sizes_stored`),
+//! and [`JobSizes::ahead_of`] (in `sizes_profile_ahead.rs`) gives a job's term of either resource
+//! from them; nothing places by it yet.
 //! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checked, Checks, Clamp, Curve, HeldOut,
-    HeldOutWindow, Key, MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile,
-    Run, RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
-    in_curve_slots, series_agrees,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checks, Clamp, Curve, HeldOut, HeldOutWindow,
+    Key, MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
+    RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
+    in_curve_slots,
 };
 use js_types::sched::FarmTime;
 use js_types::{CpuBasis, MemoryBasis, Slots};
@@ -72,12 +78,29 @@ use super::{CPU_STEP, JobSizes, class_name, day_of_millis, micros, millis};
 use crate::curves::{ClassChecks, MemoryClassChecks};
 use crate::telemetry::CurveChecks;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "nothing places by a job's term yet (the host sum reads it next); remove this then"
+    )
+)]
+#[path = "sizes_profile_ahead.rs"]
+pub(super) mod ahead;
 #[path = "sizes_profile_bound.rs"]
 mod bound;
+#[path = "sizes_profile_curves.rs"]
+mod curves;
 #[path = "sizes_profile_demand.rs"]
 pub(super) mod demand;
+#[path = "sizes_profile_part.rs"]
+mod part;
 
 use demand::Squeeze;
+use part::{
+    Measured, Part, Shown, cpu_agrees, mebibytes, memory_agrees, millicores, part, series_of,
+    usable,
+};
 
 /// Whether the history learns profiles, and whether it books from them: the server's
 /// `--placement-curves`. Placement is the same with [`Curves::Off`] and [`Curves::Shadow`];
@@ -127,10 +150,14 @@ impl Curves {
 pub(super) struct ClassProfile {
     /// The CPU profile, in sixteenths of a core.
     cpu: Profile,
+    /// The series each run the CPU profile keeps recorded, in step with it ([`RunCurves`]).
+    cpu_curves: RunCurves,
     /// Whether each of the class's last runs carried a usable CPU series (check 4).
     series: SeriesWindow,
     /// The memory profile, in MiB.
     memory: Profile,
+    /// The series each run the memory profile keeps recorded, in step with it ([`RunCurves`]).
+    memory_curves: RunCurves,
     /// What each run the memory profile keeps held in each span of 32 s after 128 s, in step
     /// with it ([`TailSpans`]): what its memory curve charges a job in its tail by.
     memory_spans: TailSpans,
@@ -163,8 +190,10 @@ impl ClassProfile {
     pub(super) fn of_stored(stored: StoredClass) -> Self {
         Self {
             cpu: stored.cpu,
+            cpu_curves: RunCurves::default(),
             series: stored.series,
             memory: stored.memory,
+            memory_curves: RunCurves::default(),
             memory_spans: TailSpans::default(),
             held_out: stored.held_out,
             memory_series: SeriesWindow::default(),
@@ -177,8 +206,10 @@ impl ClassProfile {
     fn new() -> Self {
         Self {
             cpu: Profile::new(CPU_UNIT),
+            cpu_curves: RunCurves::default(),
             series: SeriesWindow::default(),
             memory: Profile::new(MEMORY_UNIT),
+            memory_curves: RunCurves::default(),
             memory_spans: TailSpans::default(),
             held_out: HeldOut::default(),
             memory_series: SeriesWindow::default(),
@@ -287,7 +318,7 @@ impl Read {
         }
     }
 
-    /// The series' mean as the learner reads it ([`Checked::actual_mean`]): its work over its
+    /// The series' mean as the learner reads it ([`js_sizing::Checked::actual_mean`]): its work over its
     /// seconds ([`Read::secs`]), rounded half up, in its unit; `None` for a series with no point.
     fn mean(&self) -> Option<u32> {
         let (secs, g) = (self.secs(), u64::from(self.granularity_secs.max(1)));
@@ -303,183 +334,6 @@ impl Read {
     }
 }
 
-/// What one dimension (CPU or memory) of a run came to.
-#[derive(Debug, Clone, Copy)]
-struct Part {
-    /// `learned`, `not-learned`, `no-series`, `partial`, `disagrees` or `not-a-success`.
-    status: &'static str,
-    /// What the check found; `None` when the run was not checked.
-    checked: Option<Checked>,
-    /// The mean of the series as the run recorded it, before its host's squeeze was taken out
-    /// ([`Squeeze::demand`]), in the profile's unit; `None` when the run was not checked, and
-    /// for memory, whose series is learned as recorded.
-    recorded_mean: Option<u32>,
-    /// How far over its cores the run's host was over the run, in thousandths
-    /// ([`demand::permille`]); `None` when the run was not checked, and for memory.
-    squeeze_permille: Option<u64>,
-}
-
-impl Part {
-    /// A dimension that was not checked, for `status`.
-    const fn skipped(status: &'static str) -> Self {
-        Self {
-            status,
-            checked: None,
-            recorded_mean: None,
-            squeeze_permille: None,
-        }
-    }
-
-    /// `self` with the mean of `read`, the series as the run recorded it, and the squeeze of its
-    /// host over it, when the run was checked: what the check line logs beside the mean the
-    /// class learned.
-    fn recorded(self, read: Option<&Read>, squeeze: Option<&Squeeze>) -> Self {
-        let read = read.filter(|_| self.checked.is_some());
-        Self {
-            recorded_mean: read.and_then(Read::mean),
-            squeeze_permille: read.map(|read| demand::permille(squeeze, read)),
-            ..self
-        }
-    }
-}
-
-/// What a dimension logs: each field of its check, in the unit of the log, absent when the run
-/// was not checked or the profile had nothing to predict from.
-struct Shown {
-    status: &'static str,
-    runs: Option<usize>,
-    shaped: Option<bool>,
-    mean: Option<u64>,
-    level: Option<u64>,
-    peak: Option<u64>,
-    predicted_peak: Option<u64>,
-    curve_error: Option<u64>,
-    flat_error: Option<u64>,
-    fit_permille: Option<u64>,
-    recorded_mean: Option<u64>,
-    squeeze_permille: Option<u64>,
-}
-
-impl Shown {
-    /// `part` with each value in the unit `scale` converts the profile's to.
-    fn of(part: Part, scale: fn(u64) -> u64) -> Self {
-        let checked = part.checked;
-        let value = |sixteenths: u32| scale(u64::from(sixteenths));
-        Self {
-            status: part.status,
-            runs: checked.map(|checked| checked.runs),
-            shaped: checked.map(|checked| checked.shaped),
-            mean: checked.map(|checked| value(checked.actual_mean)),
-            level: checked
-                .and_then(|checked| checked.predicted_level)
-                .map(value),
-            peak: checked.map(|checked| value(checked.actual_peak)),
-            predicted_peak: checked
-                .and_then(|checked| checked.predicted_peak)
-                .map(value),
-            curve_error: checked.and_then(|checked| checked.curve_error).map(scale),
-            flat_error: checked.and_then(|checked| checked.flat_error).map(scale),
-            fit_permille: checked.and_then(|checked| checked.window.fit_permille()),
-            recorded_mean: part.recorded_mean.map(value),
-            squeeze_permille: part.squeeze_permille,
-        }
-    }
-}
-
-/// What a class's check line says of its CPU curve after the run, beside the run's own check:
-/// the measurements checks 3 and 4 are taken from, for tuning.
-#[derive(Debug, Clone, Copy)]
-struct Measured {
-    /// Its last scored runs that overran their predicted peak (check 3).
-    overruns: usize,
-    /// Its last runs whose CPU series was usable (check 4).
-    usable: usize,
-}
-
-impl Measured {
-    /// The measurements of `class`.
-    fn of(class: &ClassProfile) -> Self {
-        Self {
-            overruns: class.cpu.overruns(),
-            usable: class.series.usable(),
-        }
-    }
-}
-
-/// A CPU value in sixteenths of a core as millicores.
-fn millicores(sixteenths: u64) -> u64 {
-    sixteenths.saturating_mul(1000) / 16
-}
-
-/// Whether a CPU series of the status `status` is usable (check 4): it was learned, or the profile
-/// chose not to learn it; not one that was missing, partial or disagreed with the run's CPU
-/// time, nor a run that was no success.
-fn usable(status: &str) -> bool {
-    matches!(status, "learned" | "not-learned")
-}
-
-/// A memory value, which the log gives in the profile's own unit (MiB).
-fn mebibytes(value: u64) -> u64 {
-    value
-}
-
-/// Whether a CPU series agrees with the run's exact CPU time, in microseconds; a run with no
-/// usage has none to agree with.
-fn cpu_agrees(series: RunSeries<'_>, usage_usec: Option<u64>) -> bool {
-    usage_usec.is_some_and(|usec| series_agrees(series, usec))
-}
-
-/// A memory series has no exact figure to agree with.
-fn memory_agrees(_: RunSeries<'_>, _: Option<u64>) -> bool {
-    true
-}
-
-/// The series `read` holds, as the learner reads it.
-fn series_of(read: &Read) -> RunSeries<'_> {
-    RunSeries {
-        granularity_secs: read.granularity_secs,
-        points: &read.points,
-        run_usec: read.run_usec,
-    }
-}
-
-/// Checks `read` against `profile`, then learns it as `clean` or not (`ended_ms` is when the run
-/// ended), unless the series is missing, partial or disagrees with `usage_usec`; a run `squeeze`
-/// says its host squeezed is checked and learned as it would have run with room for it
-/// ([`Squeeze::demand`]).
-fn part(
-    profile: &mut Profile,
-    read: Option<&Read>,
-    (ended_ms, clean): (u64, bool),
-    usage_usec: Option<u64>,
-    agrees: fn(RunSeries<'_>, Option<u64>) -> bool,
-    squeeze: Option<&Squeeze>,
-) -> Part {
-    let Some(read) = read else {
-        return Part::skipped("no-series");
-    };
-    if read.partial {
-        return Part::skipped("partial");
-    }
-    if !agrees(series_of(read), usage_usec) {
-        return Part::skipped("disagrees");
-    }
-    let demanded = squeeze.and_then(|squeeze| squeeze.demand(read));
-    let series = series_of(demanded.as_ref().unwrap_or(read));
-    let checked = profile.check_and_learn(series, ended_ms, clean);
-    let status = if checked.learned {
-        "learned"
-    } else {
-        "not-learned"
-    };
-    Part {
-        status,
-        checked: Some(checked),
-        recorded_mean: None,
-        squeeze_permille: None,
-    }
-}
-
 impl Profiles {
     /// How many classes have profiles.
     pub(super) fn len(&self) -> usize {
@@ -489,6 +343,14 @@ impl Profiles {
     /// The profiles of the class `key`, if it has them.
     pub(super) fn get(&self, key: &Key) -> Option<&ClassProfile> {
         self.classes.get(key)
+    }
+
+    /// Bounds the classes at one byte under what they hold, so that the next class put drops the
+    /// one whose last run ended earliest.
+    #[cfg(test)]
+    pub(in crate::sizes) fn bound_under_held(&mut self) {
+        let held = self.classes.bytes();
+        self.classes.set_bound(held - 1);
     }
 
     /// Every class that has profiles, in key order.
@@ -597,7 +459,7 @@ impl Profiles {
         let usage_usec = result.usage.map(|usage| micros(usage.cpu_time));
         class.hold_out(memory.as_ref(), run, ended_ms);
         let cpu = part(
-            &mut class.cpu,
+            (&mut class.cpu, &mut class.cpu_curves),
             cpu.as_ref(),
             (ended_ms, clean),
             usage_usec,
@@ -606,7 +468,7 @@ impl Profiles {
         )
         .recorded(cpu.as_ref(), squeeze);
         let learned = part(
-            &mut class.memory,
+            (&mut class.memory, &mut class.memory_curves),
             memory.as_ref(),
             (ended_ms, true),
             None,
@@ -992,6 +854,10 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "sizes_curve_tests.rs"]
 mod curve_tests;
+
+#[cfg(test)]
+#[path = "sizes_profile_curves_tests.rs"]
+mod curves_tests;
 
 #[cfg(test)]
 #[path = "sizes_memory_checks_tests.rs"]
