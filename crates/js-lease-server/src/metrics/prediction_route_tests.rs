@@ -57,7 +57,7 @@ async fn get_metrics_answers_each_hosts_pairs_by_resource_offset_and_definition(
         Process::start(&procfs),
     );
     let mut request = HttpRequest::get("/metrics").body(Body::empty()).unwrap();
-    let peer: std::net::SocketAddr = "10.0.0.9:4000".parse().unwrap();
+    let peer: std::net::SocketAddr = "127.0.0.1:1".parse().unwrap();
     request.extensions_mut().insert(ConnectInfo(peer));
     let reply = app.oneshot(request).await.unwrap();
     assert_eq!(reply.status(), StatusCode::OK);
