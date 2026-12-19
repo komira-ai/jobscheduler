@@ -6,11 +6,13 @@
 //! job ahead of it holds, the one where it fits first: where its CPU curve fits
 //! ([`Engine::cpu_start`], the host's sum of the running jobs' curves at their own ages, ahead of
 //! now) and, on a host whose memory the walk judges by curve, its memory curve too
-//! ([`Engine::memory_start`], the host's memory sum of the running jobs at their own ages), whichever
-//! is later; of the hosts with that start, the one it would fill least by both curves
-//! ([`Engine::fill_of`]), the first in the walk's order on a tie. It holds that host alone, at that
-//! start, in milliseconds from now, unless a host it could use is held already for a job ahead of
-//! it, when it holds nothing and waits its turn. A start can be told only on a host that books by
+//! ([`Engine::memory_start`], the host's memory sum of the running jobs at their own ages), both
+//! at once ([`Engine::start_on`]): the first start at which the fit test would accept the job on
+//! both sums, which is not the later of the two earliest starts, as one sum may fit again only
+//! after the other has stopped fitting; of the hosts with that start, the one it would fill least
+//! by both curves ([`Engine::fill_of`]), the first in the walk's order on a tie. It holds that
+//! host alone, at that start, in milliseconds from now, unless a host it could use is held already
+//! for a job ahead of it, when it holds nothing and waits its turn. A start can be told only on a host that books by
 //! curve under `--placement-curves on` and has room for the job now on every other axis (its disk
 //! and GPUs, its memory on a host whose memory the room judges, and no host port it declares held
 //! there), and whose memory sum, if the walk judges it, frees room for the job at some start. A
@@ -32,8 +34,8 @@
 //! it to its host's sum) and where the last point of its memory curve above 0 ends (its class's
 //! memory curve at age 0, as a placement adds it to its host's memory sum), whichever is later:
 //! every kept run of its class had ended by then. A job whose CPU or memory it named, or whose
-//! class has kept no run of either, has no end the walk can tell, and is placed on a held host
-//! never.
+//! class has kept no run for its CPU curve or none for its memory curve, has no end the walk can
+//! tell, and is placed on a held host never.
 //!
 //! **Same size.** Two jobs are the same size when they ask the same of a host and the walk would
 //! offer and judge them alike: the same request but for its key (each job's own id), the same
@@ -47,7 +49,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
-use super::curve_room::{CpuStart, Fill};
+use super::curve_room::Fill;
 use super::jobs_walker::Walker;
 use crate::sizes::{Curves, Resource};
 
@@ -117,9 +119,9 @@ impl Engine {
     /// there in milliseconds from now; `behind` when a host it could use is held for a job ahead of it
     /// (the module's doc). Its memory is judged as a placement at `now` judges it: by the room, or
     /// by the host's memory sum on a host whose memory the walk judges, from the first start its
-    /// curve fits there ([`Engine::memory_start`]). Of the hosts with the earliest start, and of the curve
-    /// hosts when none has a start it can tell, it holds the one it would fill least
-    /// ([`Engine::fill_of`]), the first in the walk's order on a tie.
+    /// curve fits there with its CPU curve ([`Engine::start_on`]). Of the hosts with the earliest
+    /// start, and of the curve hosts when none has a start it can tell, it holds the one it would
+    /// fill least ([`Engine::fill_of`]), the first in the walk's order on a tie.
     pub(super) fn reservation<'h>(
         &mut self,
         walker: &Walker,
@@ -128,23 +130,11 @@ impl Engine {
         let hosts: Vec<&HostId> = hosts.collect();
         let mut starts: Vec<(&HostId, Option<u64>, bool, Fill)> = Vec::new();
         for host in hosts {
-            let cpu = self.cpu_start(walker, host);
-            let at = match cpu {
-                CpuStart::At(at) => Some(at),
-                CpuStart::NotCurved | CpuStart::Never => None,
-            };
-            let memory_start = self.memory_start(host, walker);
-            let start = at.zip(memory_start);
-            let start = start.map(|(cpu, memory)| cpu.max(memory));
+            let (curved, start) = self.start_on(walker, host);
             let room = self.room_fits(host, walker.booked);
             let room = room & !self.port_held_on(host, &walker.host_ports);
             let fill = self.fill_of(walker, host);
-            starts.push((
-                host,
-                start.filter(|_| room),
-                cpu != CpuStart::NotCurved,
-                fill,
-            ));
+            starts.push((host, start.filter(|_| room), curved, fill));
         }
         let known = starts
             .iter()

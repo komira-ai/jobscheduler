@@ -72,11 +72,13 @@ impl HostTable {
         })
     }
 
-    /// The first start, in milliseconds from now, from which a new job's `term`, held to the
-    /// host's cores, fits at every point where it is above 0 ([`HostSum::earliest_start`]); `None`
-    /// when it fits from no start, even once every job has ended and the fade is gone.
-    pub(super) fn earliest(&self, term: &JobCurve) -> Option<u64> {
-        self.sum.earliest_start(&self.held(term), self.cores)
+    /// The first start at or after `from_ms`, in milliseconds from now, from which a new job's
+    /// `term`, held to the host's cores, fits at every point where it is above 0
+    /// ([`HostSum::earliest_start_from`]); `None` when it fits from no start, even once every job
+    /// has ended and the fade is gone.
+    pub(super) fn earliest(&self, term: &JobCurve, from_ms: u64) -> Option<u64> {
+        self.sum
+            .earliest_start_from(&self.held(term), self.cores, from_ms)
     }
 
     /// The fullest the sum gets over a new job's `term`, held to the host's cores, with the term

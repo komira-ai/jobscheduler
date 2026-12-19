@@ -464,11 +464,14 @@ fn a_waiting_jobs_start_is_where_its_curve_fits_never_or_not_told_on_a_plain_hos
         engine.book.tables = BTreeMap::from([(host("a"), table)]);
         let walker = engine.shaped(walker(&early, now).unwrap(), &early, now);
         assert_eq!(
-            engine.cpu_start(&walker, &host("a")),
+            engine.cpu_start(&walker, &host("a"), 0),
             expected,
             "{beyond} m"
         );
-        assert_eq!(engine.cpu_start(&walker, &host("b")), CpuStart::NotCurved);
+        assert_eq!(
+            engine.cpu_start(&walker, &host("b"), 0),
+            CpuStart::NotCurved
+        );
     }
 }
 

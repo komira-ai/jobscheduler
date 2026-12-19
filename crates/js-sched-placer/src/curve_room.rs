@@ -556,15 +556,15 @@ impl Engine {
         fitted
     }
 
-    /// Where `walker`'s CPU fits `host` ([`HostTable::earliest`]), held to the host's cores, when
-    /// `host` books by curve in this walk under [`Curves::On`]; [`CpuStart::NotCurved`] on any other
-    /// host, whose CPU the walk cannot tell ahead.
-    pub(super) fn cpu_start(&self, walker: &Walker, host: &HostId) -> CpuStart {
+    /// Where, at or after `from_ms` from now, `walker`'s CPU fits `host` ([`HostTable::earliest`]),
+    /// held to the host's cores, when `host` books by curve in this walk under [`Curves::On`];
+    /// [`CpuStart::NotCurved`] on any other host, whose CPU the walk cannot tell ahead.
+    pub(super) fn cpu_start(&self, walker: &Walker, host: &HostId, from_ms: u64) -> CpuStart {
         let table = self.book.tables.get(host);
         let table = table.filter(|_| self.curves == Curves::On);
         table.map_or(CpuStart::NotCurved, |table| {
             table
-                .earliest(&walker.cpu_term())
+                .earliest(&walker.cpu_term(), from_ms)
                 .map_or(CpuStart::Never, CpuStart::At)
         })
     }

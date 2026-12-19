@@ -90,13 +90,13 @@ fn a_refusal_names_the_correction_the_readings_made_to_the_sum() {
 #[test]
 fn the_earliest_start_is_the_first_moment_the_job_fits_and_none_when_it_never_does() {
     let busy = table(vec![JobTerm::new(curve(&[80_000, 80_000]))], 0, 0);
-    assert_eq!(busy.earliest(&curve(&[10_000])), Some(2_000));
+    assert_eq!(busy.earliest(&curve(&[10_000]), 0), Some(2_000));
     let leased = table(Vec::new(), 90_000, 0);
-    assert_eq!(leased.earliest(&curve(&[1_000])), None);
+    assert_eq!(leased.earliest(&curve(&[1_000]), 0), None);
     let empty = table(Vec::new(), 0, 0);
-    assert_eq!(empty.earliest(&curve(&[100_000])), Some(0));
+    assert_eq!(empty.earliest(&curve(&[100_000]), 0), Some(0));
     let long = table(vec![JobTerm::new(JobCurve::held(88_000, 300_000))], 0, 0);
-    assert_eq!(long.earliest(&curve(&[1_000])), Some(300_000));
+    assert_eq!(long.earliest(&curve(&[1_000]), 0), Some(300_000));
 }
 
 /// Asserts a job added to the table is a term at age 0 with no correction, held to the host's

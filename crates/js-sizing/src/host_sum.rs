@@ -333,15 +333,26 @@ impl HostSum {
 
     /// The earliest start, in milliseconds from now, at which `new` fits under `limit`
     /// ([`HostSum::fit`]); `None` when it does not fit even once every job has ended and the
-    /// fade is gone. A fit can first hold only at offset 0 or where a point of the new job starts
-    /// just after a step down of the total, so those are the only starts tried.
+    /// fade is gone.
     #[must_use]
     pub fn earliest_start(&self, new: &JobCurve, limit: u64) -> Option<u64> {
-        let mut starts = BTreeSet::from([0]);
+        self.earliest_start_from(new, limit, 0)
+    }
+
+    /// The earliest start of `new` at or after `from_ms` from now at which it fits under `limit`
+    /// ([`HostSum::fit`]); `None` when it fits at no start from `from_ms` on. Past the last step the
+    /// total is constant, so that is when it does not fit even once every job has ended and the
+    /// fade is gone; but where a negative reading correction lowers the total early on, it can fit
+    /// there (so [`HostSum::earliest_start`] is `Some`) and at no start from a later `from_ms`. A
+    /// fit can first hold only at `from_ms` or where a point of the new job starts just after a
+    /// step down of the total, so those are the only starts tried.
+    #[must_use]
+    pub fn earliest_start_from(&self, new: &JobCurve, limit: u64, from_ms: u64) -> Option<u64> {
+        let mut starts = BTreeSet::from([from_ms]);
         let drops = self.steps.windows(2).filter(|pair| pair[1].1 < pair[0].1);
         for drop in drops.map(|pair| pair[1].0) {
             for (from, _, _) in new.steps().filter(|step| step.2 > 0) {
-                starts.extend(drop.checked_sub(from));
+                starts.extend(drop.checked_sub(from).filter(|start| *start >= from_ms));
             }
         }
         starts

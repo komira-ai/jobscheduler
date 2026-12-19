@@ -11,7 +11,8 @@
 //! - `compile` uses 22 cores for 60 s, then a quarter core to 140 s;
 //! - `link` uses 22 cores for 80 s, then a quarter core to 140 s;
 //! - `pin` uses a core and 64 MiB for 6 s (its CPU and memory end at the 3rd point);
-//! - `slow` uses a core and 64 MiB for 30 s (both end at the 15th point).
+//! - `slow` uses a core and 64 MiB for 30 s (both end at the 15th point);
+//! - `ward` uses 4 cores for 200 s.
 //!
 //! Only `pin` and `slow` are taught a memory series, so only their ends are told: a job ends where
 //! the later of its CPU and memory curves does, and a class with a CPU curve and no memory run has
@@ -38,17 +39,18 @@ const GIB: u64 = 1 << 30;
 /// The cores of a host of the tests, in millicores.
 const CORES: u64 = 88_000;
 
-/// What a job of `fill` books at each slot while it runs.
+/// What a job of `fill` books while it runs.
 const FILL_MILLIS: u64 = 4_000;
 
 /// Each class: how long its run lasts, in seconds, and what it uses (in millicores) for how many
 /// seconds from its start; a quarter core after that, to its end.
-const CLASSES: [(&str, u64, (u64, u64)); 5] = [
+const CLASSES: [(&str, u64, (u64, u64)); 6] = [
     ("compile", 140, (22_000, 60)),
     ("fill", 40, (4_000, 40)),
     ("link", 140, (22_000, 80)),
     ("pin", 6, (1_000, 6)),
     ("slow", 30, (1_000, 30)),
+    ("ward", 200, (4_000, 200)),
 ];
 
 /// What a job uses after its burst, in millicores: a quarter core.
@@ -62,7 +64,7 @@ const HOSTS: [&str; 3] = ["a", "b", "c"];
 
 /// The measured shape: each host holds 19 jobs of `fill` (76 000 m) that end 10 s (`a`), 20 s
 /// (`b`) and 30 s (`c`) after [`NOW_MS`], so a compile's 22 000 m fits none of them now (98 000 m)
-/// and fits `a` first, from the 5th slot, while a small job fits every one of them now.
+/// and fits `a` first, from 10 s, while a small job fits every one of them now.
 const MEASURED: [(&str, usize, u64); 3] = [("a", 19, 30), ("b", 19, 20), ("c", 19, 10)];
 
 /// The class of the job `id`, the one its id starts with: how long its run lasts and what it uses.
@@ -110,22 +112,30 @@ impl Scene {
         teach(sizes, &tables, ("link", 24), &busy_until(80, 352, 140));
         teach_both(sizes, &tables, ("pin", 24), (16, 64, 6));
         teach_both(sizes, &tables, ("slow", 24), (16, 64, 30));
-        let model = queued_of(&tables, "fill-model", "fill");
-        let mut running = BTreeMap::new();
-        for (on, count, age_s) in fills {
-            for at in 0..*count {
-                let name = format!("fill-{on}-{at:02}");
-                let age = (Some(&model), Some(age_s * 1000));
-                live(&mut engine, on, (&name, FILL_MILLIS), age);
-                let start = NOW_MS - age_s * 1000;
-                running.insert(JobId::parse(&name).unwrap(), (host(on), start));
-            }
-        }
-        Self {
+        teach(sizes, &tables, ("ward", 24), &busy_until(200, 64, 200));
+        let mut scene = Self {
             engine,
             tables,
             names,
-            running,
+            running: BTreeMap::new(),
+        };
+        for (on, count, age_s) in fills {
+            scene.hold(on, ("fill", *count), *age_s);
+        }
+        scene
+    }
+
+    /// `count` live jobs of `class` on `on`, each booking [`FILL_MILLIS`] flat, started `age_s`
+    /// seconds before [`NOW_MS`].
+    fn hold(&mut self, on: &str, (class, count): (&str, usize), age_s: u64) {
+        let model = queued_of(&self.tables, &format!("{class}-model-{on}"), class);
+        for at in 0..count {
+            let name = format!("{class}-{on}-{at:02}");
+            let age = (Some(&model), Some(age_s * 1000));
+            live(&mut self.engine, on, (&name, FILL_MILLIS), age);
+            let start = NOW_MS - age_s * 1000;
+            let job = JobId::parse(&name).unwrap();
+            self.running.insert(job, (host(on), start));
         }
     }
 
@@ -223,7 +233,7 @@ fn count_on(placed: &[(JobId, HostId)], prefix: &str, on: &str) -> usize {
 }
 
 /// What a minute of passes showed: the pass, in seconds after [`NOW_MS`], that placed
-/// `compile-00` and the host it went to; the fullest slot any host's table booked after any pass;
+/// `compile-00` and the host it went to; the fullest any host's table booked at any moment after any pass;
 /// the most any host's jobs used in any second; and how many jobs of the queue were still queued
 /// at the end.
 #[derive(Debug, PartialEq, Eq)]
@@ -296,9 +306,9 @@ fn minute(settings: Settings, queue: &[(&str, usize, &str)], reads: bool) -> Min
 /// Asserts the measured shape: a compile at the front of the queue fits no host now (each holds
 /// 76 000 m of jobs that end 10, 20 and 30 s from now, and its 22 000 m would pass the 88 000 m),
 /// and the six jobs of `pin` and six of `slow` behind it are all placed at once, none of `slow` on
-/// `a`: the compile holds `a`, where its CPU fits first (from the 5th slot), and a job of `slow`
-/// (it ends at the 15th slot) would still use `a` then, while a job of `pin` (it ends at the 3rd)
-/// is placed there too. The compile waits, a host could run it, and it is placed on `a` by the
+/// `a`: the compile holds `a`, where its CPU fits first (from 10 s), and a job of `slow`
+/// (it ends at 30 s) would still use `a` then, while a job of `pin` (it ends at 6 s) is placed
+/// there too. The compile waits, a host could run it, and it is placed on `a` by the
 /// pass 10 s from now, when the jobs on `a` end: the same pass as when no job queues behind it.
 /// Before backfill the compile closed every host to every job behind it, and the twelve small jobs
 /// waited 10 s for it. Catches a walk where one job that fits no host now holds every host it
@@ -339,7 +349,7 @@ fn small_jobs_behind_a_compile_that_fits_no_host_now_are_placed_at_once_and_it_s
 /// taught and each host reading that use every 5 s (so the readings judge each placement, as on
 /// the farm): at a slack of 1.0, a queue of the compile, 60 jobs of `pin` and
 /// 30 of `slow` over the measured shape, a pass a second for 60 s. In no second does any host's
-/// jobs use more than its 88 000 m, nor does any host's table book more than that at any slot
+/// jobs use more than its 88 000 m, nor does any host's table book more than that at any moment
 /// after any pass: not in the pass that places the compile, nor in those after it, when the jobs
 /// behind it no longer wait for it and the hosts the fills leave fill again. The compile is placed
 /// on `a`, the host it held, in the same pass as when it queues alone, and every job of the queue
@@ -368,7 +378,7 @@ fn the_queue_never_fills_a_host_past_its_cores_when_the_held_compile_places() {
 /// another size, fits no host now either and is refused on `b` and `c`, but it holds nothing,
 /// since the host it could start on first is not held and a host it could use is held for the
 /// compile ahead of it; so a job of `slow` behind all three is placed on `b`, the one host with
-/// room for it that the compile does not hold. `a` frees first (5th slot), `b` next (10th); `c` is
+/// room for it that the compile does not hold. `a` frees first (10 s), `b` next (20 s); `c` is
 /// full (96 000 m) and refuses all three it is offered: the compile, the link and the job of `slow`.
 /// Catches a walk where every job that waits holds a host, which closes the hosts again once
 /// a few large jobs wait, and one that offers a waiting size again.
@@ -449,3 +459,6 @@ fn without_curves_a_job_that_fits_no_host_holds_every_host_it_could_use() {
     assert_eq!(waiting.len(), 7, "{waiting:?}");
     assert!(waiting.iter().all(|(_, capable)| *capable), "{waiting:?}");
 }
+
+#[path = "curve_reserve_tests.rs"]
+mod reserve;

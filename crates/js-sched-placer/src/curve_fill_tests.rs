@@ -4,8 +4,16 @@
 use js_jobs::JobId;
 use js_sizing::{HostSum, JobCurve, JobTerm};
 
+use super::super::super::jobs_walker::{Walker, walker};
 use super::super::super::memory_room::{FOR_LIFE_MS, HostCharge};
-use super::Fill;
+use super::super::tests::{NOW_MS, engine_in, mode};
+use super::super::{CpuStart, HostTable, Shaped};
+use super::{Engine, Fill};
+use crate::curves::CurveSettings;
+use crate::engine::rig::{Tables, at, host as named};
+use crate::map;
+use crate::sizes::Curves;
+use crate::sizes::curve_rig::queued_of;
 
 const GIB: u64 = 1 << 30;
 
@@ -52,7 +60,8 @@ fn a_fill_compares_as_the_share_of_its_limit_it_takes() {
 /// of its 100 GiB, the same as a host holding 90 GiB with nothing added; a job of 50 GiB over a
 /// host holding 60 fills it past its limit (110 of 100); a job that starts after the host's term
 /// has ended (a curve of 10 s of nothing and then 30 GiB) adds its 30 GiB to what the host holds
-/// then, 0, so the host is fullest, at 60 GiB, while the job is still using nothing; and a host with no job at all reads its leases and the readings' correction. Catches a fill of
+/// then, 0, so the host is fullest, at 60 GiB, while the job is still using nothing; and a host with
+/// no job at all reads its leases and the readings' correction. Catches a fill of
 /// the host's sum alone, of the job's alone, or of the host's sum at its emptiest offset.
 #[test]
 fn a_hosts_memory_fill_is_its_fullest_offset_with_the_job_added() {
@@ -91,15 +100,15 @@ fn held_at(spans: &[(u64, u64)]) -> HostCharge {
 /// and one that tells a start where a job charged for its life ends.
 #[test]
 fn a_jobs_memory_start_is_the_first_offset_from_which_it_fits_at_every_point() {
-    assert_eq!(host(60, 20).earliest(&job(40, 60)), Some(0));
-    assert_eq!(host(70, 20).earliest(&job(40, 60)), Some(20_000));
-    assert_eq!(host(70, 128).earliest(&job(40, 60)), Some(128_000));
+    assert_eq!(host(60, 20).earliest(&job(40, 60), 0), Some(0));
+    assert_eq!(host(70, 20).earliest(&job(40, 60), 0), Some(20_000));
+    assert_eq!(host(70, 128).earliest(&job(40, 60), 0), Some(128_000));
     let for_life = sum_of(vec![JobCurve::held(70 * GIB, FOR_LIFE_MS)], 0, 0);
-    assert_eq!(for_life.earliest(&job(40, 60)), None);
-    assert_eq!(host(0, 0).earliest(&job(101, 60)), None);
+    assert_eq!(for_life.earliest(&job(40, 60), 0), None);
+    assert_eq!(host(0, 0).earliest(&job(101, 60), 0), None);
     let middle = held_at(&[(5, 10)]);
-    assert_eq!(middle.earliest(&job(40, 2)), Some(0));
-    assert_eq!(middle.earliest(&job(40, 60)), Some(10_000));
+    assert_eq!(middle.earliest(&job(40, 2), 0), Some(0));
+    assert_eq!(middle.earliest(&job(40, 60), 0), Some(10_000));
 }
 
 /// Asserts that a start shifts a job's curve over the host's later terms by its age: beside 70 GiB
@@ -111,8 +120,8 @@ fn a_jobs_memory_start_is_the_first_offset_from_which_it_fits_at_every_point() {
 #[test]
 fn a_jobs_memory_start_reads_the_hosts_later_terms_at_the_jobs_shifted_age() {
     let held = held_at(&[(0, 60), (128, 192)]);
-    assert_eq!(held.earliest(&job(40, 2)), Some(60_000));
-    assert_eq!(held.earliest(&job(40, 200)), Some(192_000));
+    assert_eq!(held.earliest(&job(40, 2), 0), Some(60_000));
+    assert_eq!(held.earliest(&job(40, 200), 0), Some(192_000));
 }
 
 /// Asserts a job whose first points are 0 is not told a start by a job charged for its life: beside
@@ -124,9 +133,9 @@ fn a_jobs_memory_start_reads_the_hosts_later_terms_at_the_jobs_shifted_age() {
 fn a_job_with_leading_zero_points_is_told_no_start_where_a_job_for_life_ends() {
     let late = JobCurve::new(10_000, 0, vec![0, 40 * GIB]);
     let for_life = sum_of(vec![JobCurve::held(70 * GIB, FOR_LIFE_MS)], 0, 0);
-    assert_eq!(for_life.earliest(&late), None);
-    assert_eq!(host(70, 20).earliest(&late), Some(10_000));
-    assert_eq!(host(70, 20).earliest(&JobCurve::default()), Some(0));
+    assert_eq!(for_life.earliest(&late, 0), None);
+    assert_eq!(host(70, 20).earliest(&late, 0), Some(10_000));
+    assert_eq!(host(70, 20).earliest(&JobCurve::default(), 0), Some(0));
 }
 
 /// Asserts what a job's term is at an offset is told for the jobs of the sum alone: the term of the
@@ -139,4 +148,117 @@ fn a_job_that_is_no_term_of_the_sum_has_no_term_at_any_offset() {
     assert_eq!(held.job_at(&named, 0), Some(60 * GIB));
     assert_eq!(held.job_at(&named, 20_000), Some(0));
     assert_eq!(held.job_at(&JobId::parse("absent").unwrap(), 0), None);
+}
+
+/// A curve of `values` per second.
+fn per_second(values: &[u64]) -> JobCurve {
+    JobCurve::new(1_000, 0, values.to_vec())
+}
+
+/// A host of 10 000 m of cores whose running jobs use 8000 m for the first 4 s, nothing for 2 s and
+/// 8000 m again for 6 s, with `leases` held beyond them.
+fn cores_with(leases: u64) -> HostTable {
+    HostTable::new(cores_sum(leases), 10_000)
+}
+
+/// The sum of [`cores_with`]: 8000 m for the first 4 s, nothing for 2 s and 8000 m for 6 s.
+fn cores_sum(leases: u64) -> HostSum {
+    let busy = [
+        8_000, 8_000, 8_000, 8_000, 0, 0, 8_000, 8_000, 8_000, 8_000, 8_000, 8_000,
+    ];
+    HostSum::new(vec![JobTerm::new(per_second(&busy))], leases, 0)
+}
+
+/// The engine of the tests, in mode `on`, whose host `a` has [`cores_with`] its CPU sum and 70 GiB
+/// held for 5 s in its memory sum (100 GiB to book) judged by the walk, host `b` the same CPU sum
+/// and a memory the room judges, and host `c` neither, with a waiting job that asks 4000 m for 2 s
+/// and `gib` GiB for 2 s.
+fn two_sums(gib: u64) -> (Engine, Walker) {
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a", "b", "c"]);
+    engine.book.tables.insert(named("a"), cores_with(0));
+    engine.book.tables.insert(named("b"), cores_with(0));
+    engine.remaining.charges.insert(named("a"), host(70, 5));
+    engine.remaining.judged.insert(map::worker(&named("a")));
+    let tables = Tables::new();
+    let record = queued_of(&tables, "new-job", "any");
+    let waiting = walker(&record, at(NOW_MS)).unwrap();
+    let curve = Some(Shaped {
+        curve: JobCurve::held(4_000, 2_000),
+    });
+    let waiting = Walker {
+        curve,
+        memory: job(gib, 2),
+        ..waiting
+    };
+    (engine, waiting)
+}
+
+/// Asserts a job's start on a host is the first moment both its curves fit, not the later of the
+/// two sums' earliest starts: host `a`'s cores are used 8000 m of 10 000 for 4 s, free for 2 s and
+/// used again for 6 s, and its memory holds 70 of 100 GiB for 5 s. A job asking 4000 m and 40 GiB for
+/// 2 s fits the cores from 4 s (the free 2 s) and the memory from 5 s, but at 5 s its CPU meets
+/// the 8000 m at 6 s, so it is told 12 s: the cores' own earliest start from 5 s is 12 s, and the
+/// memory's from 0 is 5 s and from 12 s is 12 s. The start is the first moment the fit test of
+/// both sums accepts the job: at 12 s both accept it, and at no millisecond before it do both.
+/// Catches a start taken as the later of the two earliest starts (5 s), where the CPU is over its
+/// cores.
+#[test]
+fn a_start_is_the_first_moment_both_curves_fit_not_the_later_of_their_earliest_starts() {
+    let (engine, waiting) = two_sums(40);
+    let a = named("a");
+    assert_eq!(engine.cpu_start(&waiting, &a, 0), CpuStart::At(4_000));
+    assert_eq!(engine.memory_start(&a, &waiting, 0), Some(5_000));
+    assert_eq!(engine.cpu_start(&waiting, &a, 5_000), CpuStart::At(12_000));
+    assert_eq!(engine.memory_start(&a, &waiting, 12_000), Some(12_000));
+    assert_eq!(engine.start_on(&waiting, &a), (true, Some(12_000)));
+    let cores = cores_sum(0);
+    let memory = HostSum::new(vec![JobTerm::new(job(70, 5))], 0, 0);
+    let cpu_fits = |at: u64| {
+        let cpu = &waiting.curve.as_ref().unwrap().curve;
+        cores.fit(cpu, at, 10_000).is_ok()
+    };
+    let memory_fits = |at: u64| memory.fit(&waiting.memory, at, 100 * GIB).is_ok();
+    assert!(cpu_fits(12_000) && memory_fits(12_000));
+    assert!(memory_fits(5_000) && !cpu_fits(5_000));
+    assert!((0..12_000).all(|at| !(cpu_fits(at) && memory_fits(at))));
+}
+
+/// Asserts what a start is on the other hosts: the first moment the CPU fits (4 s) on a curve host
+/// whose memory the room judges, where the memory start is the offset itself; none on a host with
+/// no CPU sum in the walk, which the walk cannot tell ahead (it is not curved); none on a host whose
+/// cores never leave room for the job (10 000 m leased beyond its jobs); and none on a host whose
+/// memory sum never has room (a job of 101 GiB beside a host of 100). Catches a host that books no CPU by curve
+/// told a start, a job that fits no sum told one, and a host whose memory the room judges held to a
+/// memory sum.
+#[test]
+fn a_start_is_told_on_curve_hosts_only_and_only_where_both_sums_ever_have_room() {
+    let (mut engine, waiting) = two_sums(40);
+    assert_eq!(engine.start_on(&waiting, &named("b")), (true, Some(4_000)));
+    assert_eq!(engine.start_on(&waiting, &named("c")), (false, None));
+    engine.book.tables.insert(named("a"), cores_with(10_000));
+    assert_eq!(engine.start_on(&waiting, &named("a")), (true, None));
+    let (engine, waiting) = two_sums(101);
+    assert_eq!(engine.start_on(&waiting, &named("a")), (true, None));
+    assert_eq!(engine.start_on(&waiting, &named("b")), (true, Some(4_000)));
+}
+
+/// Asserts the earliest start of a sum from an offset: the memory of host `a` fits a job of 40
+/// GiB for 60 s from 20 s and from no earlier, so from 0 it is 20 s, from 25 s it is 25 s (the
+/// offset itself), and a job charged for a life, where the host holds a job for its life, has none from
+/// any offset. The CPU table of the host does the same: from 0 the job fits from 4 s, from 4 s at
+/// 4 s, and from 4.001 s only from 12 s (its 2 s no longer fit the 2 s the cores are free). Catches
+/// a search from an offset that begins at 0, and one that returns a start before the offset.
+#[test]
+fn the_earliest_start_from_an_offset_is_the_first_fit_at_or_after_it() {
+    assert_eq!(host(70, 20).earliest(&job(40, 60), 0), Some(20_000));
+    assert_eq!(host(70, 20).earliest(&job(40, 60), 25_000), Some(25_000));
+    assert_eq!(host(70, 20).earliest(&job(40, 60), 19_999), Some(20_000));
+    let for_life = sum_of(vec![JobCurve::held(70 * GIB, FOR_LIFE_MS)], 0, 0);
+    assert_eq!(for_life.earliest(&job(40, 60), 25_000), None);
+    let cores = cores_with(0);
+    let new = JobCurve::held(4_000, 2_000);
+    assert_eq!(cores.earliest(&new, 0), Some(4_000));
+    assert_eq!(cores.earliest(&new, 4_000), Some(4_000));
+    assert_eq!(cores.earliest(&new, 4_001), Some(12_000));
+    assert_eq!(cores.earliest(&new, 5_000), Some(12_000));
 }

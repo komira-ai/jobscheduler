@@ -153,6 +153,58 @@ fn the_earliest_start_matches_the_fit_on_a_host_of_many_steps() {
     }
 }
 
+/// Asserts a search that starts at an offset finds the first start at or after it that the fit
+/// accepts, checked at every millisecond for 40 s on the host of many steps: from 0 it is the
+/// earliest start; from a start the fit accepts it is that start; from one it refuses it is the next
+/// the fit accepts; and from past the last step it is the offset itself, where the leases alone are
+/// held. A job that fits nowhere has none from any offset. Catches a search that restarts at 0, one
+/// that returns a start before the offset, and one that skips the offset itself.
+#[test]
+fn the_earliest_start_from_an_offset_is_the_first_fit_at_or_after_it() {
+    let fine = JobTerm::reported(per_second(&[300, 900, 200, 700, 100, 600, 800, 100]), 650);
+    let coarse = JobTerm::new(JobCurve::new(3_000, 1_500, vec![400, 1_100, 300, 900]));
+    let host = HostSum::new(vec![fine, coarse], 150, -80);
+    let new = JobCurve::new(3_000, 0, vec![700, 0, 900]);
+    for limit in [1_200, 1_600, 2_000] {
+        for from in [0, 1, 999, 1_000, 2_500, 7_777, 12_000, 30_000] {
+            let by_search = host.earliest_start_from(&new, limit, from);
+            let by_trial = (from..40_000).find(|start| host.fit(&new, *start, limit).is_ok());
+            assert_eq!(by_search, by_trial, "limit {limit} from {from}");
+            assert!(by_search.is_none_or(|start| start >= from));
+        }
+        assert_eq!(
+            host.earliest_start_from(&new, limit, 0),
+            host.earliest_start(&new, limit)
+        );
+    }
+    let full = HostSum::new(vec![JobTerm::new(per_second(&[100, 100]))], 3_000, 0);
+    assert_eq!(
+        full.earliest_start_from(&per_second(&[100]), 2_500, 500),
+        None
+    );
+    assert_eq!(
+        full.earliest_start_from(&per_second(&[100]), 3_200, 500),
+        Some(500)
+    );
+}
+
+/// Asserts a host whose reading says it uses less than its leases, which fades to nothing, has
+/// room for a job early and none later: 1000 of leases with a correction of -600, a job of 450
+/// under a limit of 1000 fits at 0, where the total is at most about 470 in the first second, and
+/// from 10 s on, where the correction has faded to a third, at no start, though the search from 0
+/// is told 0. Catches a
+/// search from an offset taken to be told whenever the search from 0 is, and one that fits a job
+/// where the reading's correction has faded.
+#[test]
+fn a_host_whose_reading_fades_has_room_early_and_no_start_from_later() {
+    let host = HostSum::new(Vec::new(), 1_000, -600);
+    let new = per_second(&[450]);
+    assert_eq!(host.earliest_start(&new, 1_000), Some(0));
+    assert_eq!(host.earliest_start_from(&new, 1_000, 0), Some(0));
+    assert_eq!(host.earliest_start_from(&new, 1_000, 10_000), None);
+    assert!(host.fit(&new, 10_000, 1_000).is_err());
+}
+
 /// Asserts the figure that ranks a host is the largest total plus the job's point over the job's
 /// points, a point of 0 included: a host at 2000 for 1 s then 1000 with a job of 300 then 400 reads
 /// 2300; a job of 0 then 400 reads 2000 (the host's own, where the job is idle), and so does one that

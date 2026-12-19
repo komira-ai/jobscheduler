@@ -205,8 +205,8 @@
 //! scheduler's other leases, and the host's own signed term. It answers the total at an offset, the
 //! largest total over an interval, whether a new job fits under a limit (testing each of its points
 //! above 0 against the largest total in it, [`HostSum::fit`]), how full the host gets with it
-//! ([`HostSum::fullest`]) and the earliest start at which it fits ([`HostSum::earliest_start`]),
-//! each to the millisecond. A server stores a class's series as [`StoredRunCurves`], a record of
+//! ([`HostSum::fullest`]) and the earliest start at which it fits, from now or from a later offset
+//! ([`HostSum::earliest_start`], [`HostSum::earliest_start_from`]), each to the millisecond. A server stores a class's series as [`StoredRunCurves`], a record of
 //! its own beside [`StoredClass`] and [`StoredTailSpans`]. [`Summary::curve_cpu_millis`] is the
 //! flat CPU a curve host charges a class with no run: the median of its runs' means, unrounded.
 

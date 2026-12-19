@@ -365,8 +365,8 @@ fn reserved(shapes: [Shape; 2], used: [u64; 2]) -> ([Option<u64>; 2], BTreeMap<H
     let offered = walker(&sized, now).expect("a job of compile is offered");
     let walker = engine.shaped(offered, &job, now);
     let starts = [
-        engine.memory_start(&a, &walker),
-        engine.memory_start(&b, &walker),
+        engine.memory_start(&a, &walker, 0),
+        engine.memory_start(&b, &walker, 0),
     ];
     let held = engine.reservation(&walker, (hosts.into_iter(), false));
     (starts, held)

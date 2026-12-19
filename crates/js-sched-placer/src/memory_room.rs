@@ -163,16 +163,16 @@ impl HostCharge {
         })
     }
 
-    /// The first start, in milliseconds from now, from which a job charged `term` fits at every
-    /// point of it above 0 ([`HostSum::earliest_start`]); `None` when it fits from no start, even
-    /// once every job has ended and the fade is gone, and when its first point above 0 would come
-    /// only where a job charged for its life ends ([`FOR_LIFE_MS`]).
-    pub(super) fn earliest(&self, term: &JobCurve) -> Option<u64> {
+    /// The first start at or after `from_ms`, in milliseconds from now, from which a job charged
+    /// `term` fits at every point of it above 0 ([`HostSum::earliest_start_from`]); `None` when it
+    /// fits from no start, even once every job has ended and the fade is gone, and when its first
+    /// point above 0 would come only where a job charged for its life ends ([`FOR_LIFE_MS`]).
+    pub(super) fn earliest(&self, term: &JobCurve, from_ms: u64) -> Option<u64> {
         let lead = term
             .steps()
             .find(|step| step.2 > 0)
             .map_or(0, |step| step.0);
-        let start = self.sum.earliest_start(term, self.limit);
+        let start = self.sum.earliest_start_from(term, self.limit, from_ms);
         start.filter(|start| start.saturating_add(lead) < FOR_LIFE_MS)
     }
 
@@ -234,7 +234,7 @@ pub(super) struct RemainingBook {
     pub(super) charges: BTreeMap<HostId, HostCharge>,
     /// The hosts whose memory the walk judges, as the scheduler names them: those whose sum it
     /// reads and those it refuses for want of swap.
-    judged: BTreeSet<WorkerId>,
+    pub(super) judged: BTreeSet<WorkerId>,
     /// The hosts the walk would judge but whose last hello said no swap takes what their jobs
     /// hold beyond their prediction, with the swap facts it stated ([`swap_facts`]): every queued
     /// job is refused there as `memory-no-swap`.
