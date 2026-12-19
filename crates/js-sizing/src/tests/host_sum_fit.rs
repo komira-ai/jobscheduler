@@ -289,3 +289,35 @@ fn the_peaks_over_equal_windows_are_the_largest_total_in_each_and_the_last_is_op
     assert_eq!(host.peaks(1_000, 0), Vec::<u64>::new());
     assert_eq!(host.peaks(3_000, 1), vec![940]);
 }
+
+/// Asserts the earliest start is the first start the fit accepts when tried at every millisecond,
+/// over a host of jobs of 1 s and 16 s points with two bumps 9 s apart, 50 of leases and a host
+/// term of -40, for jobs with a point of 0 between two others, of two points, and of one 16 s point,
+/// under three limits; and that a job with a point above the limit fits at no start. Catches a
+/// search that rules out a start a point does not meet, misses one it does, or stops at the first
+/// bump.
+#[test]
+fn the_earliest_start_is_the_first_fit_tried_at_every_millisecond_over_bumps_apart() {
+    let host = HostSum::new(
+        vec![
+            JobTerm::new(per_second(&[
+                500, 2_000, 500, 500, 500, 500, 500, 500, 500, 500, 2_000, 500,
+            ])),
+            JobTerm::new(JobCurve::new(16_000, 0, vec![100, 300])),
+        ],
+        50,
+        -40,
+    );
+    let jobs = [
+        per_second(&[800, 0, 800]),
+        per_second(&[800, 800]),
+        JobCurve::new(16_000, 0, vec![900]),
+    ];
+    for new in &jobs {
+        for limit in [2_000, 2_600, 3_000] {
+            let first = (0..40_000).find(|start| host.fit(new, *start, limit).is_ok());
+            assert_eq!(host.earliest_start(new, limit), first, "limit {limit}");
+        }
+    }
+    assert_eq!(host.earliest_start(&per_second(&[100, 3_001]), 3_000), None);
+}

@@ -343,20 +343,46 @@ impl HostSum {
     /// ([`HostSum::fit`]); `None` when it fits at no start from `from_ms` on. Past the last step the
     /// total is constant, so that is when it does not fit even once every job has ended and the
     /// fade is gone; but where a negative reading correction lowers the total early on, it can fit
-    /// there (so [`HostSum::earliest_start`] is `Some`) and at no start from a later `from_ms`. A
-    /// fit can first hold only at `from_ms` or where a point of the new job starts just after a
-    /// step down of the total, so those are the only starts tried.
+    /// there (so [`HostSum::earliest_start`] is `Some`) and at no start from a later `from_ms`.
+    ///
+    /// When `new` does not fit at `from_ms`, each of its points above 0 rules out the starts at
+    /// which the point meets a run of steps whose total is over what the point leaves of `limit`
+    /// (a point over `[from, to)` meets a run over `[a, b)` from every start `t` with
+    /// `a < t + to` and `t + from < b`), and the earliest start is the first one no point rules
+    /// out: one pass over the steps a point, whatever the number of steps down.
     #[must_use]
     pub fn earliest_start_from(&self, new: &JobCurve, limit: u64, from_ms: u64) -> Option<u64> {
-        let mut starts = BTreeSet::from([from_ms]);
-        let drops = self.steps.windows(2).filter(|pair| pair[1].1 < pair[0].1);
-        for drop in drops.map(|pair| pair[1].0) {
-            for (from, _, _) in new.steps().filter(|step| step.2 > 0) {
-                starts.extend(drop.checked_sub(from).filter(|start| *start >= from_ms));
+        if self.fit(new, from_ms, limit).is_ok() {
+            return Some(from_ms);
+        }
+        let mut ruled_out: Vec<(u64, u64)> = Vec::new();
+        for (from, to, value) in new.steps().filter(|step| step.2 > 0) {
+            let room = limit.checked_sub(value)?;
+            let mut at = 0;
+            while let Some(&(begins, total)) = self.steps.get(at) {
+                at += 1;
+                if total <= room {
+                    continue;
+                }
+                while self.steps.get(at).is_some_and(|step| step.1 > room) {
+                    at += 1;
+                }
+                let lowest = (begins + 1).saturating_sub(to);
+                let past = self
+                    .steps
+                    .get(at)
+                    .map_or(u64::MAX, |step| step.0.saturating_sub(from));
+                ruled_out.push((lowest, past));
             }
         }
-        starts
-            .into_iter()
-            .find(|start| self.fit(new, *start, limit).is_ok())
+        ruled_out.sort_unstable();
+        let mut start = from_ms;
+        for (lowest, past) in ruled_out {
+            if lowest > start {
+                break;
+            }
+            start = start.max(past);
+        }
+        (start != u64::MAX).then_some(start)
     }
 }
