@@ -33,7 +33,7 @@ impl CurveHosts {
     }
 }
 
-/// The hosts whose memory is booked by each job's memory curve at its age, slot by slot, under
+/// The hosts whose memory is booked by the sum of each job's memory curve at its age under
 /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 5), among the hosts
 /// that book CPU by curve: those named, or every host when none is named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,8 +69,8 @@ pub struct CurveSettings {
     /// Whether a class with no curve falls back to its kind's
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
-    /// The hosts, among those that book CPU by curve, whose memory is booked by each job's memory
-    /// curve at its age, slot by slot; every such host by default.
+    /// The hosts, among those that book CPU by curve, whose memory is booked by the sum of each
+    /// job's memory curve at its age; every such host by default.
     pub memory_hosts: MemoryCurveHosts,
 }
 
@@ -91,8 +91,8 @@ pub struct CurveView {
     /// The largest total of each curve host's sum, in millicores, as the last walk
     /// found it; empty under [`crate::sizes::Curves::Shadow`].
     pub host_peaks: BTreeMap<HostId, u64>,
-    /// Classes whose memory profile has kept a run, whose running jobs are charged their remaining
-    /// maximum on the hosts [`CurveSettings::memory_hosts`] books under
+    /// Classes whose memory profile has kept a run, whose running jobs are read by their class's
+    /// curve at their age on the hosts [`CurveSettings::memory_hosts`] books under
     /// [`crate::sizes::Curves::On`] (`docs/design/memory-over-time.md`, section 2).
     pub memory_curve_classes: u64,
     /// Classes with a profile that has kept no memory run, whose jobs are charged their flat
@@ -142,23 +142,23 @@ pub struct ClassChecks {
 
 /// What `/metrics` reads of the memory shadow under `--placement-curves shadow` and `on`
 /// (`docs/design/memory-over-time.md`, section 2, "The shadow's counts"): how each placement
-/// compared with what the mean memory charge would have done, each host's last reading and
-/// charge, and what each prediction of a host's or a running job's memory later met. Every count
+/// compared with what the host's memory sum would have done, each host's last reading and its
+/// sum, and what each prediction of a host's or a running job's memory later met. Every count
 /// is since the server started; nothing in it places a job.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryShadowView {
-    /// Placements the mean charge (`docs/design/memory-host-charge.md`, section 1) would have
-    /// made at the same walk: the job's remaining row from age 0 fitted the charge of the host it
-    /// was placed on, and fitted no host the flat memory booking refused at an earlier walk.
+    /// Placements the memory sum (`docs/design/memory-over-time.md`) would have made at the same
+    /// walk: the job's memory curve from age 0 fitted the sum of the host it was placed on, and
+    /// fitted no host the flat memory booking refused at an earlier walk.
     pub remaining_same: u64,
-    /// Placements the mean charge would have made sooner: at an earlier walk the job's row fitted
+    /// Placements the memory sum would have made sooner: at an earlier walk the job's curve fitted
     /// a host the flat memory booking refused, while the job was placed nowhere.
     pub remaining_sooner: u64,
-    /// Placements the mean charge would not have made: the job's row did not fit the charge of
-    /// the host it was placed on.
+    /// Placements the memory sum would not have made: the job's curve did not fit the sum of the
+    /// host it was placed on.
     pub remaining_later: u64,
     /// The sum, over the placements counted in [`MemoryShadowView::remaining_sooner`], of the
-    /// time from the first walk the job's row fitted a host to the placement, in milliseconds.
+    /// time from the first walk the job's curve fitted a host to the placement, in milliseconds.
     pub remaining_sooner_ms: u64,
     /// Each host's last reading and charge.
     pub hosts: BTreeMap<HostId, HostMemoryShadow>,
@@ -166,23 +166,22 @@ pub struct MemoryShadowView {
     pub held: MemoryHeld,
 }
 
-/// One host's last reading and memory charge.
+/// One host's last reading and memory sum.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HostMemoryShadow {
     /// The memory the host's last reading showed in use, in bytes; `None` before its first.
     pub measured_bytes: Option<u64>,
-    /// The fullest slot of the host's mean memory charge, `H = L + R + sum_j b_j`
-    /// (`docs/design/memory-host-charge.md`, section 1), in bytes, as the last walk ended; `None`
-    /// while the host has no charge: no reading, or none fresh on a host the walk does not judge
-    /// (it books flat then). What its readings later showed
+    /// The largest total of the host's memory sum (`docs/design/memory-over-time.md`), in bytes, as
+    /// the last walk ended; `None` while the host has no sum: no reading, or none fresh on a host
+    /// the walk does not judge (it books flat then). What its readings later showed
     /// against it is in [`MemoryShadowView::held`].
     pub remaining_bytes: Option<u64>,
 }
 
-/// The slots ahead ([`js_sizing::memory_slot_ms`]) at which each prediction of a host's memory
-/// charge, and of each running job's row, is kept and later compared with what was held
+/// The slots ahead ([`js_sizing::memory_slot_ms`]) at which each prediction of a host's memory sum,
+/// and of each running job's term, is kept and later compared with what was held
 /// (`docs/design/memory-host-charge.md`, section 6, step A): now, 16 s, 64 s, 128 s, 960 s and
-/// the last slot, from 1888 s on.
+/// 1888 s ahead, each the offset where the slot starts.
 pub const HELD_SLOTS: [usize; 6] = [0, 8, 32, 64, 90, 119];
 
 /// What the predictions at one slot ahead, by one charge, recorded against what was later held.
@@ -198,13 +197,12 @@ pub struct HeldCount {
     pub above_bytes: u64,
 }
 
-/// One host's pairs, at each slot of [`HELD_SLOTS`] in order, by the charge the walk kept of the
-/// host (`today`: the mean charge the memory charge computed, its placements on the host included)
-/// and by step A's own reading of the mean charge (`docs/design/memory-host-charge.md`, section
-/// 1).
+/// One host's pairs, at each slot of [`HELD_SLOTS`] in order, by the sum the walk kept of the host
+/// (`today`: the host's memory sum, its placements on the host included) and by step A's own
+/// reading of the mean charge (`docs/design/memory-host-charge.md`, section 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeldPairs {
-    /// By the charge the walk kept of the host; a host the walk refused for want of swap keeps
+    /// By the sum the walk kept of the host; a host the walk refused for want of swap keeps
     /// none.
     pub today: [HeldCount; 6],
     /// By the mean charge.

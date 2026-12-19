@@ -7,9 +7,10 @@
 //! [`FRESH_MS`] old, or of any age on a host whose memory the walk judges) keeps, for each slot `k`
 //! of [`HELD_SLOTS`], its charge `H(k)` with the moment it is for, the walk's time plus where slot
 //! `k` starts ([`memory_slot_ms`]), by two charges side by side:
-//! - `today`, the charge the walk kept of the host ([`super::memory_room::HostCharge::held_at`]):
-//!   the mean charge as the memory charge computed it, the walk's placements on the host
-//!   included (a host refused for want of swap has none);
+//! - `today`, the total of the host's memory sum at that offset
+//!   ([`super::memory_room::HostCharge::total_at`]): the jobs' curves at their own ages, `L` and
+//!   the faded correction of the readings ([`super::memory_sum`]), the walk's placements on the
+//!   host included (a host refused for want of swap has none);
 //! - the instant mean charge, `L + R + sum_j b_j(k)`, `b_j(k)` being the mean row of job `j` (what
 //!   its class's runs held at each age ahead, an ended run counting 0, where `today` counts only
 //!   the runs still running at that age and a slot over several ages takes the largest: the
@@ -22,8 +23,8 @@
 //!   now. A job the walk placed adds its mean row from age 0.
 //!
 //! Each running job (one that has started) keeps the same way its own row at the walk: `today`
-//! (its part of the host's charge, [`super::memory_terms::Part`], or its flat booking on a host
-//! with no charge, which books it flat) and its mean row.
+//! (its term of the host's sum at that offset, or its flat booking on a host with no sum, which
+//! books it flat) and its mean row.
 //!
 //! A slot keeps a new prediction only once the last it kept is at least its spacing old: the
 //! larger of [`FRESH_MS`] and a sixteenth of how far ahead the slot is, so a host or job keeps at
@@ -47,7 +48,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
-use super::memory_room::present_of;
+use super::memory_room::HostCharge;
 use super::memory_shadow::FRESH_MS;
 use crate::curves::{HELD_SLOTS, HeldCount, HeldPairs, MemoryHeld};
 use crate::sizes::day_of;
@@ -136,6 +137,18 @@ fn record(count: &mut HeldCount, held: u64, predicted: u64) {
     }
 }
 
+/// What a live job the reading saw is taken to hold in it, the figure the reading is netted of to
+/// find what the host holds beyond its jobs (`R`): what the job reports holding by a fresh report,
+/// else its mean charge now (`ahead`'s first slot).
+fn present_of(ahead: &[u64], now_held: Option<u64>) -> u64 {
+    now_held.unwrap_or_else(|| ahead.first().copied().unwrap_or(0))
+}
+
+/// Where slot `k` of the memory slots starts ([`memory_slot_ms`]), in milliseconds from now.
+fn offset_ms(k: usize) -> u64 {
+    memory_slot_ms(k).0
+}
+
 /// `row` with `more` added at each slot.
 fn add(row: &mut Row, more: &Row) {
     for (figure, more) in row.iter_mut().zip(more) {
@@ -216,7 +229,12 @@ impl Engine {
             .remaining
             .charges
             .iter()
-            .map(|(host, charge)| (host.clone(), HELD_SLOTS.map(|k| charge.held_at(k))))
+            .map(|(host, charge)| {
+                (
+                    host.clone(),
+                    HELD_SLOTS.map(|k| charge.total_at(offset_ms(k))),
+                )
+            })
             .collect();
         for (host, today) in charged {
             let jobs = on.remove(&host).unwrap_or_default();
@@ -256,8 +274,9 @@ impl Engine {
             let (on, mut waiting) = kept.unwrap_or_else(|| (host.clone(), Waiting::default()));
             let due = waiting.due(now_ms);
             if due.contains(&true) {
-                let part = self.remaining.part_of(&host, &job);
-                let today = part.map_or([flat; SLOTS], |part| HELD_SLOTS.map(|k| part[k]));
+                let charge = self.remaining.charges.get(&host);
+                let term = |k: usize| charge.and_then(|charge| charge.job_at(&job, offset_ms(k)));
+                let today = HELD_SLOTS.map(|k| term(k).unwrap_or(flat));
                 let now_held = self.held_now(&job, &host, now);
                 let mean = self.mean_row(key.as_ref(), flat, (age, now_held), now);
                 waiting.keep(now_ms, due, (today, mean));
@@ -275,7 +294,7 @@ impl Engine {
             .remaining
             .charges
             .get(host)
-            .map_or(0, |charge| charge.leases);
+            .map_or(0, HostCharge::leases);
         let reading = self.memory_reading(host);
         let (read_ms, used) = reading.map_or((0, 0), |(at, used)| (at.as_millis(), used));
         let here = self.book.live.iter().filter(|(_, held)| held.host == *host);

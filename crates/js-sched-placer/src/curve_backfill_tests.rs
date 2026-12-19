@@ -8,11 +8,14 @@
 //!
 //! The classes, each taught 24 runs:
 //! - `fill` uses 4 cores for 40 s;
-//! - `compile` uses 22 cores for 60 s, then a quarter core to 140 s, past the curve's 128 s, so its
-//!   end is never told;
+//! - `compile` uses 22 cores for 60 s, then a quarter core to 140 s;
 //! - `link` uses 22 cores for 80 s, then a quarter core to 140 s;
-//! - `pin` uses a core and 64 MiB for 6 s (its CPU and memory end at the 3rd slot);
-//! - `slow` uses a core and 64 MiB for 30 s (both end at the 15th slot).
+//! - `pin` uses a core and 64 MiB for 6 s (its CPU and memory end at the 3rd point);
+//! - `slow` uses a core and 64 MiB for 30 s (both end at the 15th point).
+//!
+//! Only `pin` and `slow` are taught a memory series, so only their ends are told: a job ends where
+//! the later of its CPU and memory curves does, and a class with a CPU curve and no memory run has
+//! no end the walk can tell.
 
 use std::collections::BTreeMap;
 

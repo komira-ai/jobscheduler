@@ -1,6 +1,6 @@
 //! Both curves bind under `--placement-curves on`: a job is placed on a curve host only when its
 //! CPU curve fits the host's CPU sum at every point and its memory curve fits the host's memory
-//! charge at every slot. Each pass is one walk over host `a`, 88 cores and 256 GiB held to
+//! sum at every point. Each pass is one walk over host `a`, 88 cores and 256 GiB held to
 //! [`ROOM`] of memory, read once 1 s before the walk (a fresh memory reading, and no CPU window
 //! yet, so the CPU is judged by the jobs' curves alone).
 //!
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use js_jobs::{Booked, Capacity, JobId, JobRecord};
 use js_sched::RefusalKind;
-use js_sizing::MEMORY_SLOTS;
+use js_sizing::{JobCurve, faded};
 use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
 
@@ -157,7 +157,7 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     assert_eq!(table.total_at(0), HEAVY_CPU * 11);
     let (_, heavy_memory) = shape_of(cpu.placed[0].1);
     let charge = &engine.remaining.charges[&host("a")];
-    let another = vec![heavy_memory; MEMORY_SLOTS];
+    let another = JobCurve::held(heavy_memory, 60_000);
     assert!(charge.fits(&another), "memory has room: {charge:?}");
 
     let (mut engine, tables, open) = host_a();
@@ -170,10 +170,12 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     assert_eq!(memory.placed.len(), fits);
     assert_eq!((memory.cpu_refused, memory.memory_refused), (0, 1));
     let charge = &engine.remaining.charges[&host("a")];
-    assert_eq!(charge.held_at(0), USED + 4 * charged);
-    assert_eq!(charge.held_at(29), USED + 4 * charged);
-    assert_eq!(charge.held_at(30), USED);
-    assert_eq!(charge.held_at(MEMORY_SLOTS - 1), USED);
+    let read = i64::try_from(USED).unwrap();
+    let left = |ms: u64| u64::try_from(faded(read, ms)).unwrap();
+    assert_eq!(charge.total_at(0), USED + 4 * charged);
+    assert_eq!(charge.total_at(59_999), 4 * charged + left(59_999));
+    assert_eq!(charge.total_at(60_000), left(60_000));
+    assert_eq!(charge.total_at(62_000), 0);
     let table = engine.book.tables[&host("a")].clone();
     let room = table.peak().total + LIGHT_CPU <= LIMIT;
     assert!(room, "CPU has room at every offset: {}", table.total_at(0));

@@ -1,6 +1,6 @@
-//! The flat figure of the mean memory charge (`docs/design/memory-host-charge.md`, section 3.4):
-//! what the memory shadow's mean charge (`crate::engine`'s `memory_mean`) charges a job of a
-//! class that has kept no memory run, at every slot. Nothing books it.
+//! The flat figure of a job's memory term (`docs/design/memory-host-charge.md`, section 3.4): what
+//! a host's memory sum (`crate::engine`'s `memory_sum`) charges for its first 62 s a job of a class
+//! that has kept no memory run, or that has outlived every run it kept.
 
 use js_jobs::JobRecord;
 use js_sizing::{Bounds, Day, Key};
@@ -37,18 +37,13 @@ impl JobSizes {
         }
     }
 
-    /// The flat figure on `day` of a job whose figure `keys` read: the plain mean of its class's
-    /// last 32 memory samples ([`js_sizing::Summaries::mean_memory`]), held at the most memory a
-    /// host has (a figure there books the whole host); else the mean of its target class's, else
-    /// of its fallback class's, else of its client's whole history, each only below that memory;
-    /// else the cold memory set for its operating system, else the server's (`cold_memory_bytes`).
-    /// No margin, step, least booking or kill floor. `None` while no host's bounds are known.
-    pub(crate) fn mean_memory_of(&self, keys: &MeanKeys, day: Day) -> Option<u64> {
-        let bounds = self.bounds.as_ref()?;
-        Some(self.mean_memory_under(keys, day, bounds))
-    }
-
-    /// [`JobSizes::mean_memory_of`] under `bounds`, which the caller holds.
+    /// The flat figure on `day` of a job whose figure `keys` read, under `bounds`, which the
+    /// caller holds: the plain mean of its class's last 32 memory samples
+    /// ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has (a figure there
+    /// books the whole host); else the mean of its target class's, else of its fallback class's,
+    /// else of its client's whole history, each only below that memory; else the cold memory set
+    /// for its operating system, else the server's (`cold_memory_bytes`). No margin, step, least
+    /// booking or kill floor.
     pub(super) fn mean_memory_under(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
         let summaries = self.sizing();
         let mean = |key: &Key| summaries.mean_memory(key, day);

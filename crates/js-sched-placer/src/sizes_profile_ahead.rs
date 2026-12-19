@@ -28,13 +28,6 @@ pub(crate) enum Resource {
     /// CPU, in millicores.
     Cpu,
     /// Memory, in bytes.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the memory sum reads a job's memory term next; remove this then"
-        )
-    )]
     Memory,
 }
 

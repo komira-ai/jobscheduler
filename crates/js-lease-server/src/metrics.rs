@@ -54,9 +54,9 @@
 //!   `--placement-curves shadow` and `on` the classes booking by curve and flat and, under `on`,
 //!   each curve host's fullest booked slot, read from the placer
 //!   ([`js_sched_placer::place::SchedPlacer::curve_view`]); under `shadow` and `on` the memory
-//!   shadow: the placements by how the mean memory charge would have placed them beside the flat
-//!   booking, each host's last reading and the fullest slot of its charge, and each host's memory
-//!   charge and each running job's row against what was later held, by the walk's charge
+//!   shadow: the placements by how the memory sum would have placed them beside the flat
+//!   booking, each host's last reading and the largest total of its memory sum, and each host's
+//!   memory charge and each running job's row against what was later held, by the walk's charge
 //!   (`charge="today"`) and the mean charge, per slot ahead
 //!   (`js_host_memory_held_*`, `js_job_memory_held_*`)
 //!   ([`js_sched_placer::place::SchedPlacer::memory_shadow_view`]); nothing in it is booked; and

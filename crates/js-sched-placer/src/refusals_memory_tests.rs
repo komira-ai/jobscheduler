@@ -1,9 +1,8 @@
 //! The info line a pass says for a host refused as `memory-curve` or as `cpu-curve`
-//! ([`super::TERMS_EVERY_MS`]): the latest refusal's figures and, for memory, what filled the
-//! host's memory charge at its slot and, for CPU, the offset of the sum that failed and the
-//! readings' correction there, said for a host and kind at most once a minute of farm time. The
-//! refusals are booked as the walk books them ([`Engine::book_memory_refusal`]), and the engine's
-//! time is moved by walks that offer nothing.
+//! ([`super::TERMS_EVERY_MS`]): the latest refusal's figures and the offset of the sum that failed
+//! and the host term there, said for a host and kind at most once a minute of farm time. The
+//! refusals are booked as the walk books them ([`Engine::book_refusal`]), and the engine's time
+//! is moved by walks that offer nothing.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -13,7 +12,6 @@ use js_sched::{CurveTerms, Refusal, RefusalKind};
 use js_types::HostId;
 
 use crate::engine::jobs::{OpenHost, PassMetrics};
-use crate::engine::memory_terms::MemoryTerms;
 use crate::engine::rig::{at, candidate, engine_with, every, host};
 use crate::engine::{Engine, Settings};
 use crate::map;
@@ -23,7 +21,7 @@ const GIB: u64 = 1 << 30;
 
 /// What the info line says before its fields.
 const SAID: &str = "INFO js_sched_placer::engine::refusals: a host refused queued jobs as \
-                    memory-curve; what filled its memory charge";
+                    memory-curve; what filled its memory sum";
 
 /// What the info line of a `cpu-curve` refusal says before its fields.
 const SAID_CPU: &str = "INFO js_sched_placer::engine::refusals: a host refused queued jobs as \
@@ -53,8 +51,8 @@ fn tick(engine: &mut Engine, ms: u64) {
     assert!(decided.is_empty());
 }
 
-/// Books that host `on` refused `job` as `memory-curve`: 30 GiB counted (2 GiB of leases and
-/// a residual of 28 GiB, the reading 30 GiB, no job), 4 GiB new, a limit of 32 GiB, at slot 0.
+/// Books that host `on` refused `job` as `memory-curve`: 30 GiB counted at 12.5 s, 4 GiB new, a
+/// limit of 32 GiB, the host term there -2 GiB.
 fn refuse(engine: &mut Engine, on: &str, job: &str) {
     let refusal = Refusal {
         kind: RefusalKind::MemoryCurve,
@@ -62,11 +60,13 @@ fn refuse(engine: &mut Engine, on: &str, job: &str) {
         new: 4 * GIB,
         limit: 32 * GIB,
         measured_cpu_millis: None,
-        terms: None,
+        terms: Some(CurveTerms {
+            offset_ms: 12_500,
+            correction: -2 * i128::from(GIB),
+        }),
     };
-    let terms = MemoryTerms::at(0, &[], (2 * GIB, 28 * GIB, 30 * GIB));
     let job = JobId::parse(job).unwrap();
-    engine.book_memory_refusal(&job, map::worker(&host(on)), refusal, Some(terms));
+    engine.book_refusal(&job, map::worker(&host(on)), refusal);
 }
 
 /// Books that host `on` refused `job` as `cpu-curve`: 84 000 m counted at 40.25 s, 12 000 m new, a
@@ -131,18 +131,16 @@ fn line_cpu(on: &str, count: u64, job: &str) -> String {
 fn line(on: &str, count: u64, job: &str) -> String {
     format!(
         "{SAID} host={on} refused={count} job={job} detail=counted 30720MiB + new 4096MiB > \
-         limit 32768MiB slot=0 ahead=0s jobs=0MiB leases=2048MiB residual=28672MiB \
-         reading=30720MiB reported=0/0 held=0MiB above_held=0MiB top=[] classes=[] \
-         undercharged=[]"
+         limit 32768MiB s=12.500s correction=-2048MiB"
     )
 }
 
 /// Asserts a pass in which host `a` refused two jobs as `memory-curve` says at info, in full,
-/// the count, the latest job, its figures and every term of the host's memory charge at the
-/// slot it names, in one line for the host. Catches the terms left at debug, which the server
-/// does not log, so a stretch of refusals shows no figures.
+/// the count, the latest job, its figures, the offset of the sum that failed and the host term
+/// there, in one line for the host. Catches the figures left at debug, which the server does not
+/// log, so a stretch of refusals shows none.
 #[test]
-fn a_memory_curve_refusal_says_its_figures_and_terms_at_info() {
+fn a_memory_curve_refusal_says_its_figures_offset_and_correction_at_info() {
     let mut engine = engine();
     tick(&mut engine, 1_000);
     refuse(&mut engine, "a", "j1");

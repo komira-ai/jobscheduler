@@ -1,31 +1,32 @@
-//! The mean memory charge judged slot by slot under `--placement-curves on`: a job fits a memory
-//! curve host when, at every slot ahead, what the host's jobs are charged there (each over the
-//! rest of its life: the mean over its class's kept runs still running at the ages the job will be
-//! at in that slot of what each held there, the largest of those ages, no margin), with the queued
-//! job's own mean row from age 0, is within the host's schedulable memory. A job the walk places is
-//! then charged by its remaining row from age 0, not by the mean row it was tested by. Each walk is over host `a`,
-//! 88 cores and 256 GiB held to a room the test names, read once 1 s before the walk with [`USED`] in use (a
-//! fresh memory reading, and no CPU window, so the CPU is judged by the jobs' curves alone).
+//! The memory sum judged over the offsets ahead under `--placement-curves on`: a job fits a memory
+//! curve host when, at every point of its own curve from age 0, the largest the host's sum is over
+//! the point (each of the host's jobs at its own age: the mean over its class's kept runs that
+//! reached its age of what each held at the age it will be there, 0 once a run ended, no margin;
+//! and the reading, faded over 62 s) and the point's figure are within the host's schedulable
+//! memory. A job the walk places is then in the sum by the curve it was tested by. Each walk is over
+//! host `a`, 88 cores and 256 GiB held to a room the test names, read once 1 s before the walk with
+//! [`USED`] in use (a fresh memory reading, and no CPU window, so the CPU is judged by the jobs'
+//! curves alone).
 //!
 //! The classes are taught 24 runs each, memory only:
 //! - `compile` holds 1 GiB for 40 s, then 15 GiB for 20 s: its peak comes late;
 //! - `short` holds 8 GiB for 10 s;
 //! - `long` holds 8 GiB for 60 s.
 //!
-//! The runs of each of these classes are alike, so a row is the same whatever the runs' weights:
-//! the mean row of a job at a slot is what its runs held at that age (`compile`: 1 GiB for its
-//! first 20 slots, 15 GiB for the 10 after), and so is its remaining row from age 0: no run of these
-//! classes ends before the others, so the runs still running at each age are all of them. A start
-//! slot is 2 s.
+//! The runs of each of these classes are alike, so a curve is the same whatever the runs' weights:
+//! what its runs held at that age (`compile`: 1 GiB for its first 40 s, 15 GiB for the 20 after),
+//! and no run of these classes ends before the others, so the runs still running at each age are
+//! all of them.
 
 use std::collections::BTreeMap;
 
-use js_jobs::{AllocationId, Booked, Capacity, JobRecord};
+use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord};
 use js_sched::RefusalKind;
 use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
 
 use super::super::curve_room::LiveJob;
+use super::HostCharge;
 use crate::curves::CurveSettings;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
@@ -33,6 +34,7 @@ use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{memory_run, queued_of, run_booking, teach_memory};
 use crate::sizes::{Curves, JobSizes};
+use js_sizing::faded;
 
 const GIB: u64 = 1 << 30;
 
@@ -42,7 +44,7 @@ const NOW_MS: u64 = 5_000_000;
 /// What host `a` reads in use before the walk beside its jobs: 1 GiB, which no job accounts for.
 const USED: u64 = GIB;
 
-/// What a job of `compile` is charged at its peak, from its first slot to its last.
+/// What a job of `compile` is charged at its peak, from its 40th second to its 60th.
 const PEAK: u64 = 15 * GIB;
 
 /// What a job of `short` or `long` is charged while its runs held memory.
@@ -125,7 +127,6 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
         flat_millis: 1_000,
         memory_bytes: BOOKED,
         memory_key: Some(JobSizes::key_of(&record)),
-        memory_class: None,
         mean_keys: Some(JobSizes::mean_keys_of(&record)),
         started_ms: Some(NOW_MS - age_ms),
         cpu_keys: None,
@@ -134,11 +135,13 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
 }
 
 /// What one walk of `queued` over `open` showed: the jobs it placed, in order, and the latest
-/// `memory-curve` refusal of host `a` (the job, what the host counted at the first slot over, what
-/// the job added there and the limit), with how many there were.
+/// `memory-curve` refusal of host `a` (the job, what the host counted at the first point over, what
+/// the job added there and the limit), with the offset in milliseconds it was found at and how many
+/// there were.
 struct Walked {
     placed: Vec<String>,
     refused: Option<(String, u64, u64, u64)>,
+    at_ms: Option<u64>,
     refusals: u64,
 }
 
@@ -149,6 +152,7 @@ fn walk(engine: &mut Engine, open: &BTreeMap<HostId, OpenHost>, queued: &[JobRec
     let (decided, _) = engine.walk_jobs(queued, open, at(NOW_MS));
     let refused = engine.take_refused();
     let latest = refused.latest(&host("a"), RefusalKind::MemoryCurve);
+    let at_ms = latest.and_then(|(_, refusal)| refusal.terms.as_ref().map(|t| t.offset_ms));
     let latest = latest.map(|(job, refusal)| {
         let (counted, new, limit) = (refusal.counted, refusal.new, refusal.limit);
         (job.to_string(), counted, new, limit)
@@ -159,6 +163,7 @@ fn walk(engine: &mut Engine, open: &BTreeMap<HostId, OpenHost>, queued: &[JobRec
             .map(|(job, ..)| job.to_string())
             .collect(),
         refused: latest,
+        at_ms,
         refusals: refused.count(&host("a"), RefusalKind::MemoryCurve),
     }
 }
@@ -169,19 +174,33 @@ fn queued(tables: &Tables, names: &[(&str, &str)]) -> Vec<JobRecord> {
     names.iter().map(of).collect()
 }
 
-/// Asserts that five compiles queued together, whose peaks come late, are charged their peak where
-/// they reach it once placed, so a short job fits beside them before it and a long one that would
-/// meet it does not. Host `a` is held to 80 GiB and reads 1 GiB in use. Each compile is tested by
-/// its mean row and charged, once placed, by its remaining row, both 1 GiB for its first 20 slots
-/// and 15 GiB for the 10 after, so the walk places all five: the fifth is tested against four
-/// compiles' 60 GiB and the 1 GiB the host reads, and its 15 GiB at their peak, 76 GiB, within 80.
-/// The short job behind them (8 GiB for 5 slots) is placed: the compiles hold 5 GiB at its slots.
-/// The long job (8 GiB for 30 slots) is refused as `memory-curve` at slot 20, where the five
-/// compiles' 75 GiB and the 1 GiB beside them are counted (76 GiB), its 8 GiB new, the 80 GiB
-/// limit. The host's charge is 14 GiB at the short job's 5 slots, 6 GiB to the compiles' peak at
-/// slot 20, 76 GiB over its 10 slots, and the reading's 1 GiB after. Catches the compiles' peak
-/// charged from their first slot (76 GiB at slot 0, refusing the short job there), and a peak not
-/// charged where they reach it together, which placed the long job into it.
+/// What the reading's 1 GiB adds at `ms` ahead, faded.
+fn reading_at(ms: u64) -> u64 {
+    u64::try_from(faded(i64::try_from(USED).unwrap(), ms)).unwrap()
+}
+
+/// The sum of host `a` as the last walk left it.
+fn sum(engine: &Engine) -> HostCharge {
+    engine.remaining.charges[&host("a")].clone()
+}
+
+/// What `charge`'s jobs alone hold `ms` ahead: its total less the readings' correction.
+fn jobs_at(charge: &HostCharge, ms: u64) -> u64 {
+    u64::try_from(i128::from(charge.total_at(ms)) - i128::from(charge.correction_at(ms))).unwrap()
+}
+
+/// Asserts that five compiles queued together, whose peaks come late, are in the sum at their peak
+/// where they reach it once placed, so a short job fits beside them before it and a long one that
+/// would meet it does not. Host `a` is held to 80 GiB and reads 1 GiB in use. Each compile is tested
+/// by its curve and added by it once placed, 1 GiB for 40 s and 15 GiB for the 20 after, so the walk
+/// places all five: the fifth is tested against four compiles' 60 GiB and the reading's 0.1 GiB left
+/// at 40 s, and its 15 GiB at their peak, 75.1 GiB, within 80. The short job behind them (8 GiB for
+/// 10 s) is placed: the compiles hold 5 GiB and the reading 1 GiB over its 10 s. The long job (8 GiB
+/// for 60 s) is refused as `memory-curve` at offset 40 000 ms, where the five compiles' 75 GiB and the
+/// reading's 0.1 GiB beside them are counted, its 8 GiB new, the 80 GiB limit. The jobs' part of the
+/// host's sum is 13 GiB for 10 s, 5 GiB to 40 s, 75 GiB for the 20 s after and nothing after. Catches
+/// the compiles' peak charged from their first second (75 GiB at offset 0, refusing the short job
+/// there), and a peak not charged where they reach it together, which placed the long job into it.
 #[test]
 fn compiles_with_late_peaks_leave_room_before_their_peak_and_none_at_it() {
     let room = 80 * GIB;
@@ -197,47 +216,41 @@ fn compiles_with_late_peaks_leave_room_before_their_peak_and_none_at_it() {
     ];
     let walked = walk(&mut engine, &open, &queued(&tables, &names));
     assert_eq!(walked.placed, ["c0", "c1", "c2", "c3", "c4", "short-0"]);
-    let at_peak = 5 * PEAK + USED;
-    // The long job is refused at slot 20, where the compiles' peak is counted and its 8 GiB does
-    // not fit beside it.
+    let at_peak = 5 * PEAK + reading_at(40_000);
+    // The long job is refused at offset 40 000 ms, where the compiles' peak is counted and its
+    // 8 GiB does not fit beside it.
     let refused = ("long-0".to_owned(), at_peak, EIGHT, room);
     assert_eq!(walked.refused, Some(refused));
+    assert_eq!(walked.at_ms, Some(40_000));
     assert_eq!(walked.refusals, 1);
     assert!(at_peak + EIGHT > room);
-    let before = 5 * GIB + USED;
-    let charge = engine.remaining.charges[&host("a")].clone();
-    let held = [0, 4, 5, 19, 20, 29, 30].map(|slot| charge.held_at(slot));
-    let expected = [
-        before + EIGHT,
-        before + EIGHT,
-        before,
-        before,
-        at_peak,
-        at_peak,
-        USED,
-    ];
-    assert_eq!(held, expected);
+    let charge = sum(&engine);
+    let ms = [0, 9_999, 10_000, 39_999, 40_000, 59_999, 60_000];
+    let expected = [13, 13, 5, 5, 75, 75, 0].map(|gib| gib * GIB);
+    assert_eq!(ms.map(|ms| jobs_at(&charge, ms)), expected);
+    assert_eq!(charge.total_at(0), 5 * GIB + EIGHT + USED);
 }
 
 /// Asserts that two compiles whose peaks would meet are never placed together past the host's
 /// memory, and that two whose peaks fall apart are. Host `a` is held to 30 GiB, less than two
-/// compiles' peaks (30 GiB) with the 1 GiB the host reads, and more than one's with it (16 GiB).
+/// compiles' peaks (30 GiB) with the reading's 0.1 GiB left at 40 s, and more than one's with it.
 /// - Two compiles queued at once: the first is placed, the second is refused as `memory-curve` at
-///   slot 20, where both would peak, with the first's 15 GiB and the 1 GiB beside it counted and
-///   its own 15 GiB new.
-/// - A compile 4 s old on the host (charged 1 GiB for its next 18 slots and its 15 GiB peak at
-///   the 10 after) refuses a new one (its peak 20 to 29 slots ahead) the same way, with the old
-///   one's 15 GiB and the 1 GiB beside it counted where both peak.
-/// - A compile 30 s old (charged 1 GiB for its next 5 slots and its 15 GiB peak at the 10 after,
-///   then it ends) leaves room for a new one, whose peak comes after it ended.
+///   offset 40 000 ms, where both would peak, with the first's 15 GiB and the reading's 0.1 GiB
+///   beside it counted and its own 15 GiB new.
+/// - A compile 4 s old on the host (1 GiB for its next 36 s and its 15 GiB peak for the 20 after)
+///   refuses a new one (its peak 40 to 60 s ahead) the same way, with the old one's 15 GiB and the
+///   reading's 0.1 GiB counted where both peak.
+/// - A compile 30 s old (1 GiB for its next 30 s, then it ends) leaves room for a new one, whose
+///   peak comes after it ended.
 ///
-/// Catches a test of memory at one slot alone (now, or the new job's peak by itself), which
+/// Catches a test of memory at one point alone (now, or the new job's peak by itself), which
 /// either places two peaks that meet, as when a host swapped and a job was left 1 GiB, or keeps
 /// a host from a job whose peak comes after the running one's.
 #[test]
 fn two_compiles_whose_peaks_would_meet_are_never_placed_together_past_memory() {
     let room = 30 * GIB;
-    assert!((PEAK + USED..2 * PEAK + USED).contains(&room));
+    let meeting = PEAK + reading_at(40_000);
+    assert!(meeting + PEAK > room);
 
     let (mut engine, tables, open) = host_a(room, USED);
     let walked = walk(
@@ -246,8 +259,9 @@ fn two_compiles_whose_peaks_would_meet_are_never_placed_together_past_memory() {
         &queued(&tables, &[("c0", "compile"), ("c1", "compile")]),
     );
     assert_eq!(walked.placed, ["c0"]);
-    let refused = ("c1".to_owned(), PEAK + USED, PEAK, room);
+    let refused = ("c1".to_owned(), meeting, PEAK, room);
     assert_eq!(walked.refused, Some(refused));
+    assert_eq!(walked.at_ms, Some(40_000));
 
     for (age_ms, placed) in [(4_000, false), (30_000, true)] {
         // The host reads 2 GiB: the running compile's 1 GiB now and 1 GiB beside it.
@@ -265,58 +279,50 @@ fn two_compiles_whose_peaks_would_meet_are_never_placed_together_past_memory() {
     }
 }
 
-/// The charge of host `a` at each slot as the last walk left it.
-fn charged(engine: &Engine) -> Vec<u64> {
-    let charge = &engine.remaining.charges[&host("a")];
-    (0..js_sizing::MEMORY_SLOTS)
-        .map(|slot| charge.held_at(slot))
-        .collect()
-}
-
-/// `value` over `n` slots.
-fn slots(value: u64, n: usize) -> Vec<u64> {
-    vec![value; n]
-}
-
-/// Asserts the edges of a running job's charge against the table's slots and the reading. A job of
-/// `compile` exactly 38 s old (on the edge of the 20th slot of its age) is charged 1 GiB at its
-/// next slot (its 38th and 39th seconds), its 15 GiB peak at each of the 10 after (to the slot
-/// that starts at 58 s) and nothing after, as its runs ended. One 39 s old, partway into that
-/// slot, is charged 15 GiB at each of its next 11 slots: a slot covers two of its ages, the 39th
-/// and 40th second at the first, and is charged the larger. And a job of `short` started 500 ms
-/// ago, after the reading, is not netted from it: a reading of 3 GiB is carried in full beside the
-/// job's own 8 GiB. Catches a slot that charges a job the mean of the ages it covers (8 GiB at the
-/// first slot of the job 39 s old), or the age it starts at alone (1 GiB there), and a reading
-/// netted of a job it never saw, which hides what the host holds.
+/// Asserts the edges of a running job's term against the reading. A job of `compile` exactly 38 s
+/// old is 1 GiB for its next 2 s, its 15 GiB peak for the 20 s after and nothing after, as its runs
+/// ended. One 39 s old is 1 GiB for 1 s and 15 GiB for 20, to the second its runs ended in (a term
+/// is exact to the second, not to a slot of two). And a job of `short` started 500 ms ago, after the
+/// reading, is not netted from it: a reading of 3 GiB is carried in full beside the job's own 8
+/// GiB. Catches a point that charges a job the larger or the mean of the ages it covers, and a
+/// reading netted of a job it never saw, which hides what the host holds.
 #[test]
-fn a_job_partway_into_a_slot_is_charged_the_larger_of_its_ages_and_a_late_one_is_not_netted() {
-    let tail = |from: usize| slots(0, js_sizing::MEMORY_SLOTS - from);
-    let edge = [vec![GIB], slots(PEAK, 10), tail(11)].concat();
-    let partway = [slots(PEAK, 11), tail(11)].concat();
-    for (age_ms, expected) in [(38_000, edge), (39_000, partway)] {
+fn a_job_partway_into_a_point_is_charged_exactly_and_a_late_one_is_not_netted() {
+    for (age_ms, edge) in [(38_000, 2_000), (39_000, 1_000)] {
         let (mut engine, tables, open) = host_a(96 * GIB, USED);
         running(&mut engine, &tables, ("run-1", "compile"), age_ms);
         assert!(walk(&mut engine, &open, &[]).placed.is_empty());
-        assert_eq!(charged(&engine), expected, "{age_ms}");
+        let charge = sum(&engine);
+        let job = JobId::parse("run-1").unwrap();
+        let at = |ms: u64| charge.job_at(&job, ms).unwrap();
+        let end = edge + 20_000;
+        let found = [0, edge - 1, edge, end - 1, end].map(at);
+        assert_eq!(found, [GIB, GIB, PEAK, PEAK, 0], "{age_ms}");
     }
     let (mut engine, tables, open) = host_a(96 * GIB, 3 * GIB);
     running(&mut engine, &tables, ("run-1", "short"), 500);
     assert!(walk(&mut engine, &open, &[]).placed.is_empty());
-    assert_eq!(charged(&engine)[0], EIGHT + 3 * GIB);
+    assert_eq!(sum(&engine).total_at(0), EIGHT + 3 * GIB);
 }
 
 /// Teaches host `a`'s engine the class `build`: ten runs in order, the `long` ones (by position)
-/// holding 2 GiB for 20 s and then 46 GiB until their 120th second, the rest 2 GiB for 20 s.
-fn teach_build(engine: &mut Engine, tables: &Tables, long: &[usize]) {
+/// holding 2 GiB for 20 s and then 50 GiB until their 120th second, the rest 2 GiB for 20 s.
+fn teach_build(engine: &mut Engine, long: &[usize]) {
     let short = series(&[(20, 2048)]);
-    let long_run = series(&[(20, 2048), (100, 46 * 1024)]);
-    for at in 0..10 {
-        let points = if long.contains(&at) {
+    let long_run = series(&[(20, 2048), (100, 50 * 1024)]);
+    for at in 0..10u64 {
+        let points = if long.contains(&usize::try_from(at).unwrap()) {
             &long_run
         } else {
             &short
         };
-        let run = memory_run(tables, (&format!("build-run-{at}"), "build"), points);
+        // Each run is made in a store of its own and ends a second after the one before, the last a
+        // second before the walk: they end within one step of the weight's decay, so they weigh
+        // the same and the mean of the runs is the plain mean.
+        let end_ms = NOW_MS - (10 - at) * 1_000;
+        let own = Tables::new();
+        own.set_ms(end_ms - u64::try_from(points.len()).unwrap() * 1_000);
+        let run = memory_run(&own, (&format!("build-run-{at}"), "build"), points);
         assert!(engine.sizes().observe(&run, run_booking()), "{}", run.id);
     }
 }
@@ -328,73 +334,72 @@ fn builds(tables: &Tables, count: usize) -> Vec<JobRecord> {
     queued(tables, &names)
 }
 
-/// Asserts that jobs of a class whose runs are mostly short and two in ten long and large are each
-/// charged, once past the short runs' end, what the long runs held, so a walk does not place more
-/// of them on a host than fit if they all run long. The class `build` keeps eight runs that hold
-/// 2 GiB for 20 s and two, the newest, that then hold 46 GiB until their 120th second. A queued
-/// job is tested by the row it is charged once placed, its remaining row: 2 GiB at its first 10
-/// slots and, at the 50 after, what the runs still running there held, the two long runs'
-/// 46 GiB. Host `a` is held to 191 GiB and reads 1 GiB; of thirty queued jobs exactly four are
-/// placed (the 4th is tested at slot 10 against 3 x 46 GiB, the 1 GiB and its own 46 GiB, which
-/// fit; the 5th against 4 x 46 GiB, which do not), the 5th is refused as `memory-curve` at slot
-/// 10 with its own 46 GiB there and holds the host, and the host's charge is 9 GiB at slots 0 to 9, 185 GiB from slot 10 to
-/// slot 59 and the reading from slot 60. A job that ends at 20 s, as eight in ten do, leaves the
-/// host at the next walk with its charge, so the jobs behind wait the 20 s it takes to tell a
-/// short job from a long one. Catches the short runs that ended counted as 0 beside the long ones
-/// still running (each job charged a fifth of 46 GiB from slot 10, so eighteen were placed, and
-/// their long runs, if all long, held 829 GiB on the 191 GiB host), and the long runs' peak
-/// charged from slot 0.
+/// Asserts that jobs of a class whose runs are half short and half long and large are each charged,
+/// once past the short runs' end, the mean of the runs with the short ones counted 0, so a walk
+/// places no more of them on a host than fit if half of them run long. The class `build` keeps five
+/// runs that hold 2 GiB for 20 s and five, the newest, that then hold 50 GiB until their 120th
+/// second. A queued job is tested by the curve it is added by once placed: 2 GiB for 20 s and 25 GiB
+/// (5 x 50 GiB over ten runs) for the 100 s after. Host `a` is held to 101 GiB and reads 1 GiB; of
+/// thirty queued jobs exactly four are placed (the 4th is tested at 20 s against 3 x 25 GiB, the
+/// reading's 0.15 GiB left there and its own 25 GiB, which fit; the 5th against 4 x 25 GiB, which do
+/// not), the 5th is refused as `memory-curve` at offset 20 000 ms with its own 25 GiB there and holds
+/// the host, and the jobs' part of the host's sum is 8 GiB for 20 s, 100 GiB to the 120th second and
+/// nothing after. A job that ends at 20 s, as half in ten do, leaves the host at the next walk with
+/// its curve, so the jobs behind wait the 20 s it takes to tell a short job from a long one. Catches
+/// the short runs that ended counted as holding what they held (each job a tenth of 50 GiB from 20
+/// s too small: 8 jobs placed) and the long runs' peak charged from the first second.
 #[test]
-fn jobs_of_a_class_with_two_long_runs_in_ten_are_charged_the_long_runs_past_the_short_ones_end() {
-    let room = 191 * GIB;
+fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_mean_past_the_short_ones_end() {
+    let room = 101 * GIB;
     let (mut engine, tables, open) = host_a(room, USED);
-    teach_build(&mut engine, &tables, &[8, 9]);
+    teach_build(&mut engine, &[5, 6, 7, 8, 9]);
     let walked = walk(&mut engine, &open, &builds(&tables, 30));
-    let held = charged(&engine);
-    let long = 4 * 46 * GIB + USED;
-    let figures = (walked.placed.len(), held[0], held[10], held[59], held[60]);
-    assert_eq!(figures, (4, 4 * 2 * GIB + USED, long, long, USED));
-    assert!(held[..10].iter().all(|&at| at == held[0]));
-    assert!(held[10..60].iter().all(|&at| at == long));
+    let charge = sum(&engine);
+    let ms = [0, 19_999, 20_000, 119_999, 120_000];
+    let jobs = ms.map(|ms| jobs_at(&charge, ms));
+    assert_eq!(walked.placed.len(), 4);
+    assert_eq!(jobs[..2], [8 * GIB, 8 * GIB]);
+    assert_eq!(jobs[2..4], [100 * GIB, 100 * GIB]);
+    assert_eq!(jobs[4], 0);
+    assert_eq!(charge.total_at(0), 8 * GIB + USED);
     let (job, counted, new, limit) = walked
         .refused
         .expect("the next job is refused as memory-curve");
-    assert_eq!(
-        (job.as_str(), counted, new, limit),
-        ("b04", long, 46 * GIB, room)
-    );
+    assert_eq!((job.as_str(), limit), ("b04", room));
+    assert_eq!(counted, jobs[2] + reading_at(20_000));
+    assert_eq!(new, 25 * GIB);
+    assert_eq!(walked.at_ms, Some(20_000));
     assert!(counted + new > room);
-    assert!(held.iter().all(|&at| at <= room));
+    assert!(charge.peak().total <= room);
 }
 
-/// Asserts the other side of the line: with nine short runs and one long one taught first, so that
-/// it weighs least, a queued job of the class is tested, as it is charged once placed, by 2 GiB at
-/// its first 10 slots and the long run's 46 GiB at the 50 after, as the long run is the one still
-/// running there, however little it weighs. Host `a` is held to 49 GiB and reads 1 GiB; of fifteen
-/// queued jobs one is placed (the 2nd is tested at slot 10 against 46 GiB, the 1 GiB and its own
-/// 46 GiB, which do not fit) and the 2nd is refused as `memory-curve` at slot 10; the host's charge is 3 GiB at slots 0 to 9,
-/// 47 GiB from slot 10 and the reading alone from the 60th slot. The 2nd waits the 20 s the 1st
-/// takes to end as nine in ten do, or to show it is long. Catches the short runs that ended counted
-/// as 0 beside the long one (each job charged under a tenth of 46 GiB from slot 10, so eight were
-/// placed, 368 GiB if all ran long on the 49 GiB host), and the long run's weight taken for the
-/// share of the runs still running.
+/// Asserts the other side of the line: with nine short runs and one long one taught, a queued job of
+/// the class is tested, as it is added once placed, by 2 GiB for 20 s and a tenth of the long run's
+/// 50 GiB, 5 GiB, for the 100 s after (the nine short runs counted 0). Host `a` is held to 26 GiB and
+/// reads 1 GiB; of fifteen queued jobs five are placed (the 5th is tested at 20 s against 4 x 5 GiB,
+/// the reading's 0.15 GiB and its own 5 GiB, which fit; the 6th against 5 x 5 GiB, which do not) and
+/// the 6th is refused as `memory-curve` at offset 20 000 ms; the jobs' part of the sum is 10 GiB for
+/// 20 s, 25 GiB to the 120th second and nothing after. Catches the long run's figure taken for the
+/// share of the runs still running (50 GiB at every job from 20 s, so one placed), and a long run
+/// ignored (2 GiB for the job's life).
 #[test]
-fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_it_past_the_short_ones_end() {
-    let room = 49 * GIB;
+fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_a_tenth_of_it_past_the_short_ones_end() {
+    let room = 26 * GIB;
     let (mut engine, tables, open) = host_a(room, USED);
-    teach_build(&mut engine, &tables, &[0]);
+    teach_build(&mut engine, &[0]);
     let walked = walk(&mut engine, &open, &builds(&tables, 15));
-    let held = charged(&engine);
-    let long = 46 * GIB + USED;
-    let figures = (walked.placed.len(), held[0], held[10], held[59], held[60]);
-    assert_eq!(figures, (1, 2 * GIB + USED, long, long, USED));
-    assert!(held[..10].iter().all(|&at| at == held[0]));
-    assert!(held[10..60].iter().all(|&at| at == long));
+    let charge = sum(&engine);
+    let ms = [0, 19_999, 20_000, 119_999, 120_000];
+    let jobs = ms.map(|ms| jobs_at(&charge, ms));
+    assert_eq!(walked.placed.len(), 5);
+    assert_eq!(jobs[..2], [10 * GIB, 10 * GIB]);
+    assert_eq!(jobs[2..4], [25 * GIB, 25 * GIB]);
+    assert_eq!(jobs[4], 0);
     let (job, counted, new, limit) = walked
         .refused
         .expect("the next job is refused as memory-curve");
-    assert_eq!(
-        (job.as_str(), counted, new, limit),
-        ("b01", long, 46 * GIB, room)
-    );
+    assert_eq!((job.as_str(), limit), ("b05", room));
+    assert_eq!(counted, jobs[2] + reading_at(20_000));
+    assert_eq!(new, 5 * GIB);
+    assert_eq!(walked.at_ms, Some(20_000));
 }

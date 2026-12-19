@@ -20,11 +20,12 @@
 //! beside the profile and rebuilt with it. Under [`Curves::Shadow`] and [`Curves::On`] a class's
 //! memory profile is read for a prediction's memory ([`JobSizes::memory_curve_of`]), and the
 //! held-out checks score each run against the curve the class held before it. A class's memory
-//! rows from its first kept memory run ([`JobSizes::memory_charge_of`],
-//! `docs/design/memory-over-time.md`) are what the mean charge reads, each job on a host charged
-//! its class's recency-weighted remaining row from its age and a queued job tested by the same
-//! row from age 0, slot by slot, on the hosts whose memory the walk judges under [`Curves::On`]; the memory
-//! shadow counts what that charge would have placed. Its six memory checks ([`MemoryChecks`])
+//! curve ([`JobSizes::ahead_of`], `docs/design/memory-over-time.md`) is what a host's memory sum
+//! reads, each job on a host read by its class's recency-weighted curve at its age and a queued job
+//! tested by the same curve from age 0, on the hosts whose memory the walk judges under
+//! [`Curves::On`]; the memory shadow counts what that sum would have placed. The rows of its first
+//! kept memory run ([`JobSizes::memory_charge_of`]) are what step A's mean charge reads. Its six
+//! memory checks ([`MemoryChecks`])
 //! gate nothing: each class's are counted on `/metrics`
 //! ([`JobSizes::memory_curve_counts`]). Their
 //! state is kept here too: whether each of the last runs recorded a whole memory series (check
@@ -622,8 +623,8 @@ impl JobSizes {
 
     /// The memory curve `key`'s class holds, from the class's first kept memory run
     /// ([`MemoryCurve::from_first_run`]), for a job whose flat memory booking is `flat_bytes`, at
-    /// `now`. The mean charge reads its rows (`memory_mean`,
-    /// `docs/design/memory-over-time.md`, section 2); its six memory checks measure it and gate
+    /// `now`. Step A's mean charge reads its rows (`memory_held`,
+    /// `docs/design/memory-host-charge.md`); its six memory checks measure it and gate
     /// nothing. `None` books flat: profiles not kept, no profile, or no memory run kept.
     pub(crate) fn memory_charge_of(
         &self,

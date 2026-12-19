@@ -5,18 +5,18 @@
 //! **What a job that waits holds** ([`Engine::reservation`]). Of the hosts it could run on that no
 //! job ahead of it holds, the one where it fits first: where its CPU curve fits
 //! ([`Engine::cpu_start`], the host's sum of the running jobs' curves at their own ages, ahead of
-//! now) and, on a host whose memory the walk judges by curve, its memory charge too
-//! ([`Engine::memory_start`], the running jobs' memory charges at each slot ahead), whichever is
-//! later; of the hosts with that start, the one it would fill least by both curves
+//! now) and, on a host whose memory the walk judges by curve, its memory curve too
+//! ([`Engine::memory_start`], the host's memory sum of the running jobs at their own ages), whichever
+//! is later; of the hosts with that start, the one it would fill least by both curves
 //! ([`Engine::fill_of`]), the first in the walk's order on a tie. It holds that host alone, at that
 //! start, in milliseconds from now, unless a host it could use is held already for a job ahead of
 //! it, when it holds nothing and waits its turn. A start can be told only on a host that books by
 //! curve under `--placement-curves on` and has room for the job now on every other axis (its disk
 //! and GPUs, its memory on a host whose memory the room judges, and no host port it declares held
-//! there), and whose memory charge, if the walk judges it, frees room for the job within 128 s.
-//! A CPU start is searched to the end of the host's sum, with no cap of 128 s: a start of the
-//! first moment from which the job's curve fits what the host's jobs are predicted to use then; a
-//! job whose curve fits from no start, even once every job has ended, has none. A job with no
+//! there), and whose memory sum, if the walk judges it, frees room for the job at some start. A
+//! start is searched to the end of the host's sums, with no cap of 128 s: the first moment from
+//! which the job's curve fits what the host's jobs are predicted to use then; a job whose curve
+//! fits from no start, even once every job has ended, has none. A job with no
 //! such host but some curve host it could run on holds the one of those it would fill least alone,
 //! at start 0, which takes no job behind it, so the host drains for it. A job with no curve host
 //! it could run on holds every host it could run on at start 0, behind another job or not: the
@@ -29,29 +29,27 @@
 //!
 //! **When a job ends** ([`Engine::job_end`]). A job ends, in milliseconds from its start, where
 //! the last point of its CPU curve above 0 ends (its class's curve at age 0, as a placement adds
-//! it to its host's sum) and where its memory charge ends (what its class's kept runs held at each
-//! slot from age 0, as a placement charges it to its host's memory:
-//! [`js_sizing::MemoryCurve::ahead`]), whichever is later: every kept run of its class had ended
-//! by then. A job whose CPU or memory it named, or whose class has kept no run of either, has no
-//! end the walk can tell, and is placed on a held host never; so is a job some of whose memory
-//! runs lasted past 128 s.
+//! it to its host's sum) and where the last point of its memory curve above 0 ends (its class's
+//! memory curve at age 0, as a placement adds it to its host's memory sum), whichever is later:
+//! every kept run of its class had ended by then. A job whose CPU or memory it named, or whose
+//! class has kept no run of either, has no end the walk can tell, and is placed on a held host
+//! never.
 //!
 //! **Same size.** Two jobs are the same size when they ask the same of a host and the walk would
 //! offer and judge them alike: the same request but for its key (each job's own id), the same
-//! booking, network, host ports, isolation, bars, wall limit and CPU curve, and the same end
-//! ([`same_size`]).
+//! booking, network, host ports, isolation, bars, wall limit, CPU curve and memory curve, and the
+//! same end ([`same_size`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_sched::{QueueBackfill, Request};
-use js_sizing::{SLOT_SECS, in_curve_slots};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
 use super::curve_room::{CpuStart, Fill};
 use super::jobs_walker::Walker;
-use crate::sizes::Curves;
+use crate::sizes::{Curves, Resource};
 
 /// One walk of a pass's queued jobs, each named by its index in `walkers`.
 pub(super) struct JobWalk<'a> {
@@ -110,26 +108,24 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
         let hosts = open.iter().filter(|host| usable.contains(host));
         let hosts = hosts.filter(|host| !self.tainted.contains(*host));
         let walker = &self.walkers[*at];
-        self.engine.reservation(walker, (hosts, behind), self.now)
+        self.engine.reservation(walker, (hosts, behind))
     }
 }
 
 impl Engine {
     /// The hosts of `hosts` that `walker`, which waits, holds, each with the start it expects
     /// there in milliseconds from now; `behind` when a host it could use is held for a job ahead of it
-    /// (the module's doc). Its memory is judged as a placement at `now` judges it: by the room,
-    /// or slot by slot on a host whose memory the walk judges, from the first slot its charge fits
-    /// there ([`Engine::memory_start`]). Of the hosts with the earliest start, and of the curve
+    /// (the module's doc). Its memory is judged as a placement at `now` judges it: by the room, or
+    /// by the host's memory sum on a host whose memory the walk judges, from the first start its
+    /// curve fits there ([`Engine::memory_start`]). Of the hosts with the earliest start, and of the curve
     /// hosts when none has a start it can tell, it holds the one it would fill least
     /// ([`Engine::fill_of`]), the first in the walk's order on a tie.
     pub(super) fn reservation<'h>(
         &mut self,
         walker: &Walker,
         (hosts, behind): (impl Iterator<Item = &'h HostId>, bool),
-        now: FarmTime,
     ) -> BTreeMap<HostId, u64> {
         let hosts: Vec<&HostId> = hosts.collect();
-        let memory = self.memory_booking(walker, &hosts, now);
         let mut starts: Vec<(&HostId, Option<u64>, bool, Fill)> = Vec::new();
         for host in hosts {
             let cpu = self.cpu_start(walker, host);
@@ -137,12 +133,12 @@ impl Engine {
                 CpuStart::At(at) => Some(at),
                 CpuStart::NotCurved | CpuStart::Never => None,
             };
-            let memory_start = self.memory_start(host, &memory).map(slot_ms);
+            let memory_start = self.memory_start(host, walker);
             let start = at.zip(memory_start);
             let start = start.map(|(cpu, memory)| cpu.max(memory));
             let room = self.room_fits(host, walker.booked);
             let room = room & !self.port_held_on(host, &walker.host_ports);
-            let fill = self.fill_of(walker, host, &memory);
+            let fill = self.fill_of(walker, host);
             starts.push((
                 host,
                 start.filter(|_| room),
@@ -174,33 +170,21 @@ impl Engine {
         let on = self.curves == Curves::On;
         let cpu = on.then_some(walker.curve.as_ref()).flatten();
         let cpu = cpu.map(|shaped| shaped.curve.end_ms());
-        let key = cpu.and(self.memory_key_of(&walker.job));
-        let flat = walker.charge.memory_bytes;
-        let curve = key.and_then(|key| self.memory_charge(&key, flat, now));
-        let memory = curve.and_then(|curve| ends(&in_curve_slots(&curve.ahead(0))));
-        let memory = memory.map(slot_ms);
+        let keys = cpu.and(self.mean_keys_of(&walker.job));
+        let curves = &mut self.book.curves;
+        let ahead = keys.and_then(|keys| {
+            let at = (0, now);
+            self.sizes.ahead_of(&keys, Resource::Memory, at, curves)
+        });
+        let memory = ahead.filter(|ahead| ahead.has_run);
+        let memory = memory.map(|_| walker.memory.end_ms());
         cpu.zip(memory).map(|(cpu, memory)| cpu.max(memory))
     }
 }
 
-/// The slot from which every charge of `charges` is 0, the last slot standing for every slot
-/// after it; `None` when the last is not 0.
-fn ends(charges: &[u64]) -> Option<usize> {
-    let tail = charges.last().copied().unwrap_or(0);
-    let last = charges.iter().rposition(|charge| *charge > 0);
-    (tail == 0).then(|| last.map_or(0, |slot| slot.saturating_add(1)))
-}
-
-/// Milliseconds from now of the start of slot `slot` of the memory rows, which are in slots of 2 s
-/// ([`js_sizing::SLOT_SECS`]) for the first 128 s.
-fn slot_ms(slot: usize) -> u64 {
-    let slot = u64::try_from(slot).unwrap_or(u64::MAX);
-    slot.saturating_mul(u64::from(SLOT_SECS) * 1_000)
-}
-
 /// Whether `a` and `b` ask the same of a host and the walk would offer and judge them alike: the
-/// same request but for its key, booking, network, host ports, isolation, bars, wall limit and
-/// CPU curve.
+/// same request but for its key, booking, network, host ports, isolation, bars, wall limit, CPU
+/// curve and memory curve.
 fn same_size((a, b): (&Walker, &Walker)) -> bool {
     let Request {
         key: _,
@@ -222,7 +206,7 @@ fn same_size((a, b): (&Walker, &Walker)) -> bool {
         & (*do_not_cache == other.do_not_cache)
         & (*whole_worker == other.whole_worker)
         & (*pin == other.pin);
-    let curve = a.cpu_term() == b.cpu_term();
+    let curve = (a.cpu_term() == b.cpu_term()) & (a.memory == b.memory);
     request
         & (a.booked == b.booked)
         & (a.network == b.network)

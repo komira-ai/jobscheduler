@@ -26,8 +26,8 @@ use crate::engine::Engine;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::room::Room;
+use crate::sizes::JobSizes;
 use crate::sizes::curve_rig::{queued_of, teach_both};
-use crate::sizes::{JobSizes, class_name};
 
 const MIB: u64 = 1 << 20;
 
@@ -163,7 +163,6 @@ fn started(
         flat_millis: cpu_millis,
         memory_bytes,
         memory_key: Some(JobSizes::key_of(record)),
-        memory_class: Some(class_name(record)),
         mean_keys: Some(JobSizes::mean_keys_of(record)),
         started_ms: Some(start_ms),
         cpu_keys: Some(JobSizes::mean_keys_of(record)),
@@ -251,7 +250,9 @@ fn stream((big_every_s, small_per_pass): (u64, usize)) -> BTreeMap<HostId, Host>
             let (decided, _) = engine.walk_jobs(&queue, &open, at(now_ms));
             for (id, on, booked, _) in decided {
                 let (class, record) = &classes[&id];
-                started(&mut engine, (&id, record), (&on, booked), now_ms);
+                // The reading of this second was taken before the pass placed the job, so the job starts
+                // just after it: the reading does not show it and the sum does not net it from the reading.
+                started(&mut engine, (&id, record), (&on, booked), now_ms + 1);
                 let host = shown.get_mut(&on).unwrap();
                 if class.name == BIG.name {
                     host.big += 1;

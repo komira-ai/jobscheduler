@@ -15,11 +15,13 @@
 
 use std::collections::BTreeMap;
 
-use js_jobs::{Booked, JobRecord};
-use js_sizing::MEMORY_SLOTS;
+use js_jobs::{Booked, JobId, JobRecord};
+use js_sizing::faded;
 
 use super::super::Engine;
-use super::tests::{charge, hear, naming, open_of, placed_on, running, walk, world};
+use super::tests::{
+    charge, hear, memory_refusal_at, naming, open_of, placed_on, running, walk, world,
+};
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run_of, queued_spec, run_booking, spec_of_action};
@@ -103,24 +105,28 @@ fn queued(tables: &Tables, id: &str, test: &str) -> JobRecord {
     )
 }
 
-/// Asserts the rig: thirteen of `sdk_exec`'s coverage test compiles with the residual hold
-/// 216,125 MiB at their fullest, within the 219,119 MiB `a` books, and twenty hold 323,645 MiB,
-/// past it by more than a 64 GiB swap file. Catches a rig whose numbers are not the ones the tests
-/// here reason from.
+/// Asserts the rig: fourteen of `sdk_exec`'s coverage test compiles hold 215,040 MiB at their
+/// fullest (from their 64th second on, when the host's reading has faded out of the sum), within
+/// the 219,119 MiB `a` books, and fifteen hold 230,400 MiB, past it; twenty hold 307,200 MiB, past
+/// it by more than a 64 GiB swap file. Catches a rig whose numbers are not the ones the tests here
+/// reason from.
 #[test]
 fn twenty_test_compiles_hold_more_than_the_host_books_and_its_swap() {
-    let fullest = |count: u64| count * FULL_MIB + RESIDUAL_MIB;
-    assert_eq!(fullest(13), 216_125);
-    assert!(fullest(13) * MIB <= ROOM);
-    assert_eq!(fullest(20), 323_645);
+    let fullest = |count: u64| count * FULL_MIB;
+    assert_eq!(fullest(14), 215_040);
+    assert!(fullest(14) * MIB <= ROOM);
+    assert_eq!(fullest(15), 230_400);
+    assert!(fullest(15) * MIB > ROOM);
+    assert_eq!(fullest(20), 307_200);
     assert!(fullest(20) * MIB > ROOM + 64 * GIB);
 }
 
 /// Asserts a running compile of a key that has never run, 310 s old and holding 15,888 MiB (the
 /// farm's `test_run_sql_q6`), is charged what its sibling actions held at its age and after: its
-/// report, 15,888 MiB, now, as every sibling run still runs at its age; and nothing at the last
-/// slot, past their end. Catches the kind's mean of 3,264 MiB charged at every slot, which the
-/// farm logged as `charge=3112MiB held=15888MiB by=flat`.
+/// report, 15,888 MiB, now, as every sibling run still runs at its age, and the siblings' 15,360 MiB
+/// for the 290 s they run on (to 600 s), plus the 528 MiB beyond them faded; and nothing at the 290th
+/// second, past their end. Catches the kind's mean of 3,264 MiB charged for 62 s, which the farm
+/// logged as `charge=3112MiB held=15888MiB by=flat`.
 #[test]
 fn a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held() {
     let (mut engine, tables) = farm();
@@ -138,16 +144,27 @@ fn a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held() {
     engine.jobs_memory_heard(&host("a"), &reports, at(NOW_MS - 1_000));
     let open = open_of(&[("a", Some(ROOM))]);
     walk(&mut engine, &[], &open, &[("a", booked)], NOW_MS);
-    let jobs = charge(&engine, "a").unwrap().jobs;
-    assert_eq!(jobs[0], report);
-    assert_eq!(jobs[MEMORY_SLOTS - 1], 0);
+    let held = charge(&engine, "a").unwrap();
+    let job = JobId::parse("q6-on-a").unwrap();
+    let term = |ms: u64| held.job_at(&job, ms).unwrap();
+    let beyond = i64::try_from(report - FULL_MIB * MIB).unwrap();
+    assert_eq!(term(0), report);
+    assert_eq!(term(10_000), FULL_MIB * MIB + faded_to(beyond, 10_000));
+    assert_eq!(term(62_000), FULL_MIB * MIB);
+    assert_eq!(term(289_999), FULL_MIB * MIB);
+    assert_eq!(term(290_000), 0);
+}
+
+/// `correction` faded to `ms` ahead, as the sum fades it, in bytes.
+fn faded_to(correction: i64, ms: u64) -> u64 {
+    u64::try_from(faded(correction, ms)).unwrap()
 }
 
 /// Asserts a host is not filled by compiles of keys that have never run: twenty of `sdk_exec`'s
 /// coverage test compiles, each of its own new key, queued for an empty host that shows only its
-/// residual, and the walk places thirteen, which hold 216,125 MiB at their fullest with the
-/// residual. Catches each tested and charged at the kind's mean, 3,264 MiB, which places all
-/// twenty: they grow to 323,645 MiB, past the host and its swap.
+/// residual, and the walk places fourteen, which hold 215,040 MiB at their fullest. Catches each
+/// tested and charged at the kind's mean, 3,264 MiB, which places all twenty: they grow to
+/// 307,200 MiB, past the host and its swap.
 #[test]
 fn compiles_of_new_keys_do_not_fill_the_host_past_its_room() {
     let (mut engine, tables) = farm();
@@ -165,21 +182,22 @@ fn compiles_of_new_keys_do_not_fill_the_host_past_its_room() {
     let no_jobs: [(&str, Booked); 0] = [];
     let decided = walk(&mut engine, &queued, &open, &no_jobs, NOW_MS);
     let placed = placed_on(&decided);
-    let first: Vec<String> = (0..13).map(|n| format!("cov-{n:02}@a")).collect();
+    let first: Vec<String> = (0..14).map(|n| format!("cov-{n:02}@a")).collect();
     assert_eq!(placed, first);
 }
 
-/// Asserts a job the walk places and charges by its target class's rows is labelled `by=curve` in
-/// a later `memory-curve` refusal of the walk, as a running job charged by them is: of fourteen
-/// coverage test compiles of new keys queued for an empty host, thirteen are placed and the
-/// fourteenth refused, and the refusal's five jobs charged the most, `cov-00` to `cov-04`, each
-/// placed by the walk (`age=-`), are `by=curve`. Catches a placed job labelled by its own class
-/// alone, which named the target's rows `by=flat`.
+/// Asserts a job the walk refuses is refused by its target class's curve at the point it grows at:
+/// of fifteen coverage test compiles of new keys queued for an empty host that shows only its
+/// residual, fourteen are placed and the fifteenth refused as `memory-curve` at offset 64 000 ms,
+/// where the compiles grow to 15,360 MiB (14 x 15,360 MiB counted, 15,360 MiB new, the room the
+/// limit), with the host's reading faded out of the sum there (no correction). Catches a job tested
+/// by its kind's mean rather than its target's curve, and a refusal at the first point, where the
+/// fifteen's 2,048 MiB each fit.
 #[test]
-fn a_job_placed_by_its_target_s_rows_is_labelled_by_curve() {
+fn a_job_refused_by_its_target_s_curve_is_refused_where_the_curve_grows() {
     let (mut engine, tables) = farm();
     hear(&mut engine, "a", (1, RESIDUAL_MIB * MIB), NOW_MS - 1_000);
-    let queued: Vec<JobRecord> = (0..14)
+    let queued: Vec<JobRecord> = (0..15)
         .map(|n| {
             queued(
                 &tables,
@@ -191,23 +209,25 @@ fn a_job_placed_by_its_target_s_rows_is_labelled_by_curve() {
     let open = open_of(&[("a", Some(ROOM))]);
     let no_jobs: [(&str, Booked); 0] = [];
     let decided = walk(&mut engine, &queued, &open, &no_jobs, NOW_MS);
-    assert_eq!(placed_on(&decided).len(), 13);
-    let refused = engine.take_refused();
-    let text = refused.memory_terms(&host("a")).unwrap().to_string();
-    let top = text.split("top=[").nth(1).unwrap();
-    let top = top.split("] classes=").next().unwrap();
-    let jobs: Vec<&str> = top.split("; ").collect();
-    assert_eq!(jobs.len(), 5, "{text}");
-    for (n, job) in jobs.iter().enumerate() {
-        assert!(job.starts_with(&format!("cov-{n:02} ")), "{text}");
-        assert!(job.contains(" age=- "), "{text}");
-        assert!(job.ends_with(" held=- by=curve"), "{text}");
-    }
+    assert_eq!(placed_on(&decided).len(), 14);
+    let refused = memory_refusal_at(&mut engine, "a");
+    let figures = (
+        "cov-14".to_owned(),
+        14 * FULL_MIB * MIB,
+        FULL_MIB * MIB,
+        ROOM,
+    );
+    assert_eq!(refused, Some((figures, (64_000, 0))));
 }
 
 /// What a compile of `spec`'s key, 310 s old and reporting nothing, alone on `a`, is charged at
-/// each slot ahead by the walk at [`NOW_MS`].
-fn charged_alone(engine: &mut Engine, tables: &Tables, spec: js_jobs::JobSpec) -> Vec<u64> {
+/// each of `offsets_ms` ahead by the walk at [`NOW_MS`].
+fn charged_alone(
+    engine: &mut Engine,
+    tables: &Tables,
+    spec: js_jobs::JobSpec,
+    offsets_ms: &[u64],
+) -> Vec<u64> {
     let model = queued_spec(tables, "alone-model", spec);
     let booked = running(
         engine,
@@ -218,12 +238,17 @@ fn charged_alone(engine: &mut Engine, tables: &Tables, spec: js_jobs::JobSpec) -
     hear(engine, "a", (1, RESIDUAL_MIB * MIB), NOW_MS - 1_000);
     let open = open_of(&[("a", Some(ROOM))]);
     walk(engine, &[], &open, &[("a", booked)], NOW_MS);
-    charge(engine, "a").unwrap().jobs
+    let held = charge(engine, "a").unwrap();
+    let job = JobId::parse("alone-on-a").unwrap();
+    offsets_ms
+        .iter()
+        .map(|ms| held.job_at(&job, *ms).unwrap())
+        .collect()
 }
 
 /// Asserts a key with a kept run of its own is charged its own row, not its target class's: a
 /// coverage test compile of `sdk_exec` whose own run held 4,096 MiB for 400 s is charged 4,096 MiB
-/// at 310 s, where its sibling actions held 15,360 MiB. Catches the target class read ahead of the
+/// for its next 90 s, where its sibling actions held 15,360 MiB. Catches the target class read ahead of the
 /// job's own class.
 #[test]
 fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
@@ -231,18 +256,18 @@ fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let spec = spec_of_action(&test_compile("test_run_sql_q6"), (SDK_EXEC, KIND));
     let own = memory_run_of(&tables, ("q6-once", spec.clone()), (EVERY, &[4_096; 50]));
     assert!(engine.sizes().observe(&own, run_booking()));
-    let jobs = charged_alone(&mut engine, &tables, spec);
-    assert_eq!(jobs[0], 4_096 * MIB);
+    let jobs = charged_alone(&mut engine, &tables, spec, &[0, 89_999, 90_000]);
+    assert_eq!(jobs, [4_096 * MIB, 4_096 * MIB, 0]);
 }
 
-/// Asserts a key whose target class has kept no run either is charged its flat figure at every
-/// slot, its kind's mean of 3,264 MiB: a compile of a target that has never run. Catches a target
+/// Asserts a key whose target class has kept no run either is charged its flat figure for 62 s,
+/// its kind's mean of 3,264 MiB: a compile of a target that has never run. Catches a target
 /// class with no run taken as a curve of nothing, and the kind's figure lost on the way.
 #[test]
 fn a_key_of_a_target_that_never_ran_is_charged_its_kind_s_mean() {
     let (mut engine, tables) = farm();
     let key = "komira//src/fresh:fresh mojo_compile cov/tests/t/t";
     let spec = spec_of_action(key, ("fresh.mojo-compile.build", KIND));
-    let jobs = charged_alone(&mut engine, &tables, spec);
-    assert_eq!(jobs, vec![3_264 * MIB; MEMORY_SLOTS]);
+    let jobs = charged_alone(&mut engine, &tables, spec, &[0, 61_999, 62_000]);
+    assert_eq!(jobs, [3_264 * MIB, 3_264 * MIB, 0]);
 }

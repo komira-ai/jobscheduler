@@ -18,13 +18,13 @@
 //! number, in every mode), and each host by its load readings when it has fresh ones. Under
 //! `--placement-curves on` the engine itself tests a job against a curve host's sum over time
 //! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
-//! engine also charges each host with a memory capacity and a fresh reading (on a host whose
-//! memory it judges, its last reading however old) by the mean memory
-//! charge of its jobs and records where that charge would have placed a job differently from the
-//! flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the hosts
-//! `--memory-curve-hosts` names whose agents report a memory cap on their jobs
+//! engine also sums the memory of each host with a memory capacity and a fresh reading (on a host
+//! whose memory it judges, its last reading however old) over time by its jobs' memory curves at
+//! their own ages (`memory_sum`) and records where that sum would have placed a job differently
+//! from the flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the
+//! hosts `--memory-curve-hosts` names whose agents report a memory cap on their jobs
 //! (`memory-cap-bytes`) at or below the host's memory, or macOS's compressor (`compressor`), the
-//! engine tests a job's memory against that charge, refuses every job on such a host whose agent
+//! engine tests a job's memory against that sum, refuses every job on such a host whose agent
 //! reports no swap behind it (`memory-no-swap`), and the scheduler makes no memory test of that
 //! host (`memory_room`).
 //!
@@ -78,14 +78,12 @@ pub(crate) mod jobs_seen;
 mod jobs_walker;
 #[path = "memory_held.rs"]
 mod memory_held;
-#[path = "memory_mean.rs"]
-mod memory_mean;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]
 mod memory_shadow;
-#[path = "memory_terms.rs"]
-mod memory_terms;
+#[path = "memory_sum.rs"]
+mod memory_sum;
 pub use jobs_seen::TablesFrom;
 #[path = "open_files_learned.rs"]
 mod open_files_learned;
@@ -192,11 +190,11 @@ pub struct Engine {
     /// the curve hosts ([`curve_room`]).
     book: curve_room::CurveBook,
     /// What the memory shadow keeps under `shadow` and `on`: each host's last reading, the queued
-    /// jobs the mean charge fitted sooner and its counts (`memory_shadow`).
+    /// jobs the memory sum fitted sooner and its counts (`memory_shadow`).
     memory: memory_shadow::MemoryShadow,
-    /// What the mean memory charge keeps for the walk under way under `shadow` and `on`: each
-    /// host's memory charge, the hosts whose memory the walk judges by it and the judged hosts it
-    /// refuses for want of swap (`memory_room`).
+    /// What the memory sum keeps for the walk under way under `shadow` and `on`: each host's
+    /// memory sum, the hosts whose memory the walk judges by it and the judged hosts it refuses for
+    /// want of swap (`memory_room`).
     remaining: memory_room::RemainingBook,
     /// How many placement rounds the walks over the queued jobs ran, for the tests that
     /// count them ([`jobs`]).

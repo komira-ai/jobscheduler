@@ -1,9 +1,11 @@
-//! A host's jobs charged over the rest of their lives, under `--placement-curves on`
-//! (`memory_room`, `docs/design/memory-host-charge.md`, section 1): each job on a host is charged
-//! at each slot ahead the mean, over its class's kept runs that reached its age and were still
-//! running at the age it will be there, of what each held at that age, so the growth a compile has
-//! still to make is charged at the slots it makes it in, and a queued job is placed only when that
-//! charge and its own mean row fit the host together at every slot.
+//! A host's jobs summed over the rest of their lives, under `--placement-curves on`
+//! (`memory_room`, `docs/design/memory-host-charge.md`, section 1): each job on a host is, at each
+//! offset ahead, the mean over its class's kept runs that reached its age, each counted at the age
+//! it will be there (0 once it has ended), so the growth a compile has still to make is in the sum
+//! at the offset it makes it at, and a queued job is placed only when that sum and its own curve
+//! fit the host together at every point. The tests model the class in the test itself (the
+//! functions [`full`], [`short`] and [`curve_half_mib`]) and compare the sum with it second by
+//! second, so the sum is exact.
 //!
 //! The rig is the farm's: Mojo compiles of one class, `so`, on a host that books 219,119 MiB
 //! and whose reading shows 16,445 MiB beyond what its jobs hold, as the job service's refusal
@@ -12,22 +14,20 @@
 //! - 32 full compiles of 3,008 s (94 points) that grow to 20,480 MiB at their end;
 //! - 32 short ones of 1,216 s (38 points) that grow to 12,288 MiB at theirs.
 //!
-//! Thirteen compiles of the class run on the host, placed two minutes apart (2 to 26 minutes old),
-//! and each is a full one: each reports what a full compile holds at its age, 93,211 MiB
-//! together, so the reading shows 109,656 MiB. As full compiles they go on to hold 225,599 MiB
-//! with the residual at their fullest, past the 219,119 MiB the host books, and 236,565 MiB with a
-//! fourteenth placed now. The mean row charged each of them what the runs held at each age ahead,
-//! the short runs that had ended counting 0, so the growth still to come after a slot was not
-//! charged there: it found room for the fourteenth at every slot and placed it, and the compiles
-//! grew past the limit into swap.
+//! Compiles of the class run on the host, placed two minutes apart (2 minutes old and older), and
+//! each is a full one: each reports what a full compile holds at its age, so the reading shows
+//! their sum and the residual. A job whose age the short runs reached (under 1,216 s) is the mean
+//! of all 64 runs with the short runs counted 0 from their end, which is half a full compile; one
+//! they did not reach is the full runs alone.
 
 use std::collections::BTreeMap;
 
-use js_jobs::{Booked, JobRecord};
+use js_jobs::{Booked, JobId, JobRecord};
 
 use super::super::Engine;
+use super::HostCharge;
 use super::tests::{
-    Figures, charge, hear, memory_refusal, naming, open_of, placed_on, running, walk, world,
+    Refused, charge, hear, memory_refusal_at, naming, open_of, placed_on, running, walk, world,
 };
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
@@ -64,25 +64,28 @@ fn compile(points: u32, peak: u32) -> Vec<u32> {
 }
 
 /// A full compile: 3,008 s, growing to 20,480 MiB.
-fn full() -> Vec<u32> {
+fn full_points() -> Vec<u32> {
     compile(94, 20_480)
 }
 
 /// A short compile: 1,216 s, growing to 12,288 MiB.
-fn short() -> Vec<u32> {
+fn short_points() -> Vec<u32> {
     compile(38, 12_288)
 }
 
 /// What a full compile holds `age_s` seconds old, in MiB; 0 once it has ended.
 fn full_at(age_s: u64) -> u64 {
-    let point = usize::try_from(age_s / u64::from(EVERY)).unwrap();
-    full().get(point).map_or(0, |mib| u64::from(*mib))
+    full(age_s / u64::from(EVERY))
 }
 
 /// Teaches the engine's history `so`: 64 runs, a full compile and a short one by turns.
 fn teach(engine: &mut Engine, tables: &Tables) {
     for n in 0..64 {
-        let points = if n % 2 == 0 { full() } else { short() };
+        let points = if n % 2 == 0 {
+            full_points()
+        } else {
+            short_points()
+        };
         let id = format!("so-{n:02}");
         let job = memory_run_at(tables, (&id, "so"), (EVERY, &points));
         assert!(engine.sizes().observe(&job, run_booking()), "{}", job.id);
@@ -132,64 +135,130 @@ impl Host {
 
     /// Walks the queued compile over `a` at [`NOW_MS`]: where it was placed, and the
     /// `memory-curve` refusal of `a`.
-    fn walk(&mut self) -> (Vec<String>, Option<Figures>) {
+    fn walk(&mut self) -> (Vec<String>, Refused) {
         let open = open_of(&[("a", Some(ROOM))]);
         let queued = [self.queued.clone()];
         let decided = walk(&mut self.engine, &queued, &open, &self.booked, NOW_MS);
-        (placed_on(&decided), memory_refusal(&mut self.engine, "a"))
+        (
+            placed_on(&decided),
+            memory_refusal_at(&mut self.engine, "a"),
+        )
+    }
+
+    /// `a`'s sum as a walk at [`NOW_MS`] that places nothing finds it.
+    fn charge(&mut self) -> HostCharge {
+        let open = open_of(&[("a", Some(ROOM))]);
+        let decided = walk(&mut self.engine, &[], &open, &self.booked, NOW_MS);
+        assert!(decided.is_empty());
+        charge(&self.engine, "a").unwrap()
     }
 }
 
-/// The most full compiles of `ages` (in seconds) hold together, in MiB, from now to the last
-/// one's end, with the host's residual beside them.
-fn fullest(ages: &[u64]) -> u64 {
-    let ahead = 0..u64::from(EVERY) * 94;
-    let at = |t: u64| ages.iter().map(|age| full_at(age + t)).sum::<u64>();
-    ahead.map(at).max().unwrap() + RESIDUAL_MIB
+/// What a full compile holds at point `j` of its series, in MiB, 0 once it has ended.
+fn full(j: u64) -> u64 {
+    usize::try_from(j)
+        .ok()
+        .and_then(|j| full_points().get(j).copied())
+        .map_or(0, u64::from)
 }
 
-/// Asserts the rig: thirteen full compiles 2 to 26 minutes old hold 93,211 MiB now and go on to
-/// hold 225,599 MiB with the residual at their fullest, past the 219,119 MiB `a` books; with a
-/// fourteenth placed now, 236,565 MiB. Catches a rig whose numbers are not the ones the tests here
-/// reason from.
+/// What a short compile holds at point `j` of its series, in MiB, 0 once it has ended.
+fn short(j: u64) -> u64 {
+    usize::try_from(j)
+        .ok()
+        .and_then(|j| short_points().get(j).copied())
+        .map_or(0, u64::from)
+}
+
+/// What a job of the class `age_s` seconds old is, `t_s` seconds on, in half MiB: the mean of the
+/// class's runs that reached its age (all 64 when it is younger than the short runs' 1,216 s, the
+/// 32 full ones after), each counted 0 once it ended.
+fn curve_half_mib(age_s: u64, t_s: u64) -> u64 {
+    let point = (age_s + t_s) / u64::from(EVERY);
+    if age_s < 1_216 {
+        full(point) + short(point)
+    } else {
+        2 * full(point)
+    }
+}
+
+/// The sum of the jobs of `ages`, `t_s` seconds ahead, in bytes, from the model.
+fn modelled(ages: &[u64], t_s: u64) -> u64 {
+    let half: u64 = ages.iter().map(|age| curve_half_mib(*age, t_s)).sum();
+    half * MIB / 2
+}
+
+/// Asserts the rig and the model: a job of the class new, and jobs 120 s, 1,200 s and 1,320 s old
+/// (the last of which the short runs did not reach), are the model's curves at each of the
+/// seconds a point of 32 s starts at, a point before and a point after, to the end of the runs; the
+/// full compiles' 20,480 MiB at the 3,008th second is the last point. Catches a curve that counts a
+/// run that had ended as holding what it held, one that counts a run that did not reach the job's
+/// age, and a point read at the wrong age.
 #[test]
-fn thirteen_full_compiles_go_on_to_hold_more_than_the_host_books() {
-    let thirteen = ages(13);
-    let now: u64 = thirteen.iter().map(|age| full_at(*age)).sum();
-    assert_eq!(now, 93_211);
-    let fullest_now = fullest(&thirteen);
-    assert_eq!(fullest_now, 225_599);
-    assert!(fullest_now * MIB > ROOM);
-    assert_eq!(fullest(&[thirteen, vec![0]].concat()), 236_565);
+fn the_model_of_the_class_is_the_sum_s_curve() {
+    let mut a = Host::new(&[120, 1_200, 1_320]);
+    let held = a.charge();
+    let jobs = ["so-on-a-00", "so-on-a-01", "so-on-a-02"];
+    let ages = [120, 1_200, 1_320];
+    for (name, age) in jobs.into_iter().zip(ages) {
+        let job = JobId::parse(name).unwrap();
+        for t in (62..3_100).step_by(7) {
+            let found = held.job_at(&job, t * 1_000).unwrap();
+            assert_eq!(found, curve_half_mib(age, t) * MIB / 2, "{name} {t}");
+        }
+    }
+    assert_eq!(full(93), 20_480);
+    assert_eq!(short(37), 12_288);
+}
+
+/// The sum of the compiles and the refusal of the queued compile, by the model: the first 32 s
+/// point of the queued compile (from point 2, past the 62 s the readings fade over) at which the
+/// fullest the compiles on the host get over it and the point itself do not fit [`ROOM`], as `(counted, new,
+/// offset in ms)`, or `None` when every point fits.
+fn first_over(ages: &[u64]) -> Option<(u64, u64, u64)> {
+    for point in 2..94u64 {
+        let new = curve_half_mib(0, point * 32) * MIB / 2;
+        let from = point * 32;
+        let totals: Vec<u64> = (from..from + 32).map(|t| modelled(ages, t)).collect();
+        let most = totals.iter().copied().max().unwrap();
+        if most + new > ROOM {
+            let first = totals.iter().position(|total| *total == most).unwrap();
+            return Some((most, new, (from + u64::try_from(first).unwrap()) * 1_000));
+        }
+    }
+    None
 }
 
 /// Asserts a compile is refused on a host whose compiles, each over the rest of its life, will fill
-/// it: at each slot ahead the thirteen are charged what their class's runs still running at the
-/// age each will be there held at that age (the mean of the full and the short runs while both
-/// ran, the full runs' alone once the short ones had ended), so at slot 89 (928 to 960 s ahead)
-/// `a` counts 228,637,278,208 bytes (218,045.5 MiB) with the residual, and the fourteenth, charged
-/// its mean row's 8,934 MiB there, is refused at that slot. The mean row, which counts the short
-/// runs as 0 once they ended, placed it; each run's most from an age to its end charged at every
-/// slot before refused it at slot 0, counting 241,725 MiB. Catches a running job charged what its
-/// class held at each age with the runs that ended counted as 0 beside the runs still running.
+/// it: the host's sum is the model's, second by second from the 62nd to the end of the runs (the 20
+/// compiles, each the mean of the runs that reached its age with the ended counted 0), and the
+/// twenty-first is refused as `memory-curve` at the first point of its own curve where that sum and its
+/// figure do not fit 219,119 MiB, with the model's figures there. Catches a running job charged
+/// the most its class held from an age to its end at every offset, the growth still to come after
+/// an offset charged at it, and the first point over mistaken for the largest.
 #[test]
 fn a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room() {
-    let mut a = Host::new(&ages(13));
+    let ages = ages(20);
+    let mut a = Host::new(&ages);
     let (placed, refused) = a.walk();
     assert!(placed.is_empty(), "{placed:?}");
-    let counted = 228_637_278_208;
-    let figures = ("so-next".to_owned(), counted, 8_934 * MIB, ROOM);
-    assert_eq!(refused, Some(figures));
+    let (counted, new, offset) = first_over(&ages).unwrap();
+    let figures = ("so-next".to_owned(), counted, new, ROOM);
+    assert_eq!(refused, Some((figures, (offset, 0))));
     let held = charge(&a.engine, "a").unwrap();
-    assert_eq!(held.held_at(89), counted);
+    for t in 62..3_100 {
+        assert_eq!(held.total_at(t * 1_000), modelled(&ages, t), "{t}");
+    }
 }
 
 /// Asserts the boundary: a host with six of the compiles (2 to 12 minutes old), whose growth to
-/// come and the new compile's mean row fit its room, places the queued compile, and refuses
-/// nothing. Catches a charge that refuses every compile beside growing ones.
+/// come and the new compile's curve fit its room (no point of the model is over), places the queued
+/// compile, and refuses nothing. Catches a sum that refuses every compile beside growing ones.
 #[test]
 fn a_compile_is_placed_where_the_growth_to_come_fits() {
-    let mut a = Host::new(&ages(6));
+    let ages = ages(6);
+    assert_eq!(first_over(&ages), None);
+    let mut a = Host::new(&ages);
     let (placed, refused) = a.walk();
     assert_eq!(placed, ["so-next@a"]);
     assert_eq!(refused, None);

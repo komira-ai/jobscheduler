@@ -11,15 +11,12 @@
 //! book holds a few entries per host, whatever the number of jobs.
 //!
 //! A host refused as `memory-curve` also gets an info line of its own, so the default log level
-//! shows what filled its memory charge: the latest such refusal's figures (`counted + new >
-//! limit`) and the terms of the charge at the slot it names ([`super::memory_terms`]): the
-//! jobs' charge, the leases, the residual, the host's reading and the jobs and classes charged
-//! the most. A host refused as `cpu-curve` gets one too, with the figures of the latest such
-//! refusal: the sum counted at the first point of the job's curve that does not fit, the job's own
-//! figure there, the limit, the offset in seconds at which the sum is largest over that point and
-//! the readings' correction in it
-//! (`counted 84000m + new 12000m > limit 88000m s=40.250s correction=-6000m`,
-//! [`js_sched::CurveTerms`]).
+//! shows what filled its memory sum, and so does a host refused as `cpu-curve`, with the figures
+//! of the latest such refusal: the sum counted at the first point of the job's curve that does not
+//! fit, the job's own figure there, the limit, the offset in seconds at which the sum is largest
+//! over that point and the readings' correction in it
+//! (`counted 84000m + new 12000m > limit 88000m s=40.250s correction=-6000m` for CPU, and in MiB
+//! for memory, [`js_sched::CurveTerms`]).
 //! A pass says each for a host at most once in [`TERMS_EVERY_MS`] of farm time, the first pass
 //! that refuses the host after that long saying it again, so a stretch of refusals shows its terms
 //! about once a minute per host rather than at every pass.
@@ -59,7 +56,6 @@ use tracing::{debug, info, warn};
 
 use super::Engine;
 use super::jobs::PassMetrics;
-use super::memory_terms::MemoryTerms;
 use crate::map;
 
 /// The reason a host refused a queued job for a mount provider down there that the job names,
@@ -71,7 +67,7 @@ const PROVIDER_DOWN: &str = "provider-down";
 const MEMORY_NO_SWAP: &str = "memory-no-swap";
 
 /// The least farm time, in milliseconds, between two info lines of one host's `memory-curve`
-/// terms, or of its `cpu-curve` figures: a pass says them for a host refused as that kind when no
+/// figures, or of its `cpu-curve` figures: a pass says them for a host refused as that kind when no
 /// pass has said them for it in this long.
 pub(super) const TERMS_EVERY_MS: u64 = 60_000;
 
@@ -87,19 +83,16 @@ type DownTally = (u64, JobId, BTreeSet<String>);
 /// swap facts its hello stated.
 type NoSwapTally = (u64, JobId, String);
 
-/// How often a host refused for one kind in a walk, and the latest of them, with what filled
-/// the host's memory charge when the latest is a `memory-curve` refusal.
+/// How often a host refused for one kind in a walk, and the latest of them.
 #[derive(Debug, Clone)]
 struct Tally {
     count: u64,
     job: JobId,
     latest: Refusal,
-    memory: Option<MemoryTerms>,
 }
 
-/// The latest refusal of a host for a kind: its job, its figures and, for `memory-curve`, what
-/// filled the host's memory charge at the slot it names.
-type Latest = (JobId, Refusal, Option<MemoryTerms>);
+/// The latest refusal of a host for a kind: its job and its figures.
+type Latest = (JobId, Refusal);
 
 /// The refusals of a walk, per host and kind, until the pass takes them.
 #[derive(Debug, Default)]
@@ -110,7 +103,7 @@ pub(crate) struct Book {
     /// The hosts refused jobs for want of swap ([`MEMORY_NO_SWAP`]).
     no_swap: BTreeMap<HostId, NoSwapTally>,
     dropped: u64,
-    /// When a pass last said each host's `memory-curve` terms and `cpu-curve` figures at info
+    /// When a pass last said each host's `memory-curve` and `cpu-curve` figures at info
     /// ([`SAID_KINDS`]): kept across passes, so they are said at most once in
     /// [`TERMS_EVERY_MS`].
     said: BTreeMap<(WorkerId, RefusalKind), FarmTime>,
@@ -149,24 +142,11 @@ impl Engine {
 
     /// Logs that `worker` refused `job` for `refusal` and adds it to the book.
     pub(super) fn book_refusal(&mut self, job: &JobId, worker: WorkerId, refusal: Refusal) {
-        self.book_memory_refusal(job, worker, refusal, None);
-    }
-
-    /// [`Engine::book_refusal`], with `memory` what filled the host's memory charge at the slot
-    /// a `memory-curve` refusal names ([`super::memory_terms`]): the debug line and the pass's
-    /// line say it after the refusal's figures.
-    pub(super) fn book_memory_refusal(
-        &mut self,
-        job: &JobId,
-        worker: WorkerId,
-        refusal: Refusal,
-        memory: Option<MemoryTerms>,
-    ) {
         debug!(
             job = %job,
             host = %worker,
             reason = refusal.kind.as_str(),
-            detail = %detail(&refusal, memory.as_ref()),
+            detail = %figures(&refusal),
             "a host refused a queued job"
         );
         let tallies = self.refused.hosts.entry(worker).or_default();
@@ -174,12 +154,10 @@ impl Engine {
             count: 0,
             job: job.clone(),
             latest: refusal,
-            memory: None,
         });
         tally.count = tally.count.saturating_add(1);
         tally.job = job.clone();
         tally.latest = refusal;
-        tally.memory = memory;
     }
 
     /// Logs that `host` was refused `job` because the providers `named`, which the job names,
@@ -219,7 +197,7 @@ impl Engine {
         *tally = (tally.0.saturating_add(1), job.clone(), facts);
     }
 
-    /// Forgets when `worker`'s `memory-curve` terms and `cpu-curve` figures were last said: its
+    /// Forgets when `worker`'s `memory-curve` and `cpu-curve` figures were last said: its
     /// host is gone, and a host that comes back under its name has them said at its first
     /// refusal.
     pub(super) fn forget_terms_said(&mut self, worker: &WorkerId) {
@@ -257,7 +235,7 @@ impl Engine {
         let hosts = book.hosts.into_iter().filter_map(|(worker, kinds)| {
             let kinds = kinds
                 .into_iter()
-                .map(|(kind, t)| (kind, (t.count, (t.job, t.latest, t.memory))))
+                .map(|(kind, t)| (kind, (t.count, (t.job, t.latest))))
                 .collect();
             map::host_id(&worker).ok().map(|host| (host, kinds))
         });
@@ -297,15 +275,8 @@ impl Refused {
     /// The job and figures of the latest refusal of `host` for `kind`.
     #[must_use]
     pub fn latest(&self, host: &HostId, kind: RefusalKind) -> Option<(&JobId, &Refusal)> {
-        let (_, (job, latest, _)) = self.hosts.get(host)?.get(&kind)?;
+        let (_, (job, latest)) = self.hosts.get(host)?.get(&kind)?;
         Some((job, latest))
-    }
-
-    /// What filled `host`'s memory charge at the slot its latest `memory-curve` refusal names.
-    #[cfg(test)]
-    pub(super) fn memory_terms(&self, host: &HostId) -> Option<&MemoryTerms> {
-        let (_, (_, _, memory)) = self.hosts.get(host)?.get(&RefusalKind::MemoryCurve)?;
-        memory.as_ref()
     }
 
     /// Tells `metrics` each refusal by host and kind, logs one debug line per host (its count
@@ -313,7 +284,7 @@ impl Refused {
     /// its count for a provider down ([`PROVIDER_DOWN`]), with the latest job and the providers
     /// down there that it named, then its count for want of swap ([`MEMORY_NO_SWAP`]), with the
     /// latest job and the swap facts its hello stated), then one info line for each host whose
-    /// `memory-curve` terms or `cpu-curve` figures are due ([`TERMS_EVERY_MS`],
+    /// `memory-curve` or `cpu-curve` figures are due ([`TERMS_EVERY_MS`],
     /// [`Refused::announce_terms`]),
     /// and then, when any host refused, one info line for the whole pass ([`summary`]): how many
     /// hosts refused, the count of each reason over them, and each host's count of each reason.
@@ -324,12 +295,11 @@ impl Refused {
         for host in hosts {
             let mut said = Vec::new();
             let mut counts: Vec<(&'static str, u64)> = Vec::new();
-            for (kind, (count, (job, latest, memory))) in self.hosts.get(host).into_iter().flatten()
-            {
+            for (kind, (count, (job, latest))) in self.hosts.get(host).into_iter().flatten() {
                 for _ in 0..*count {
                     metrics.refused(host, kind.as_str());
                 }
-                let latest = detail(latest, memory.as_ref());
+                let latest = figures(latest);
                 let kind = kind.as_str();
                 said.push(format!("{kind} x{count} (latest job {job}: {latest})"));
                 counts.push((kind, *count));
@@ -374,24 +344,23 @@ impl Refused {
 impl Refused {
     /// Logs at info, for each host and kind of [`SAID_KINDS`] due ([`TERMS_EVERY_MS`]), how many
     /// jobs the host refused as that kind in the pass and the latest one's figures
-    /// (`counted + new > limit`), then for `memory-curve` what filled its charge at the slot it
-    /// names ([`MemoryTerms`]) and for `cpu-curve` the offset of the slot and the readings'
-    /// correction there.
+    /// (`counted + new > limit`, with the offset of the sum that failed and the readings'
+    /// correction there).
     fn announce_terms(&self) {
         let due = self.hosts.iter().flat_map(|(host, kinds)| {
             let due = SAID_KINDS.into_iter();
             let due = due.filter(|kind| self.due.contains(&(host.clone(), *kind)));
             due.filter_map(move |kind| kinds.get(&kind).map(|tally| (host, kind, tally)))
         });
-        for (host, kind, (count, (job, latest, memory))) in due {
-            let detail = detail(latest, memory.as_ref());
+        for (host, kind, (count, (job, latest))) in due {
+            let detail = figures(latest);
             match kind {
                 RefusalKind::MemoryCurve => info!(
                     host = %host,
                     refused = count,
                     job = %job,
                     detail = %detail,
-                    "a host refused queued jobs as memory-curve; what filled its memory charge"
+                    "a host refused queued jobs as memory-curve; what filled its memory sum"
                 ),
                 _ => info!(
                     host = %host,
@@ -444,22 +413,13 @@ fn joined(named: &BTreeSet<String>) -> String {
     names.join(", ")
 }
 
-/// The figures of `refusal` ([`figures`]), then, for a `memory-curve` refusal, what filled the
-/// host's memory charge at the slot it names (`memory`, [`MemoryTerms`]).
-fn detail(refusal: &Refusal, memory: Option<&MemoryTerms>) -> String {
-    let mut text = figures(refusal);
-    if let Some(memory) = memory {
-        let _ = write!(text, "{memory}");
-    }
-    text
-}
-
 /// The figures of a refusal: `counted + new > limit`, with the unit of its kind; for CPU, the
 /// load the host's fresh reading measured, or that it had none and was charged by bookings; for
-/// `cpu-curve`, after them, the offset `s` in seconds, to the millisecond, at which the sum was
-/// largest over the first point of the job's curve that did not fit, and the readings' correction
-/// in the sum there, signed (`s=40.250s correction=-6000m`, [`js_sched::CurveTerms`]): `counted`
-/// is the sum at `s`, `new` the job's figure at the point.
+/// `cpu-curve` and `memory-curve`, after them, the offset `s` in seconds, to the millisecond, at
+/// which the sum was largest over the first point of the job's curve that did not fit, and the
+/// readings' correction in the sum there, signed, in the figures' unit (`s=40.250s
+/// correction=-6000m`, [`js_sched::CurveTerms`]): `counted` is the sum at `s`, `new` the job's
+/// figure at the point.
 fn figures(refusal: &Refusal) -> String {
     let (unit, scale) = match refusal.kind {
         RefusalKind::Cpu | RefusalKind::CpuCurve => ("m", 1),
@@ -482,13 +442,19 @@ fn figures(refusal: &Refusal) -> String {
         (RefusalKind::Cpu, None) => text.push_str(" (no fresh load reading: charged by bookings)"),
         _ => {}
     }
-    if let (RefusalKind::CpuCurve, Some(terms)) = (refusal.kind, refusal.terms) {
+    if let (RefusalKind::CpuCurve | RefusalKind::MemoryCurve, Some(terms)) =
+        (refusal.kind, refusal.terms)
+    {
         let CurveTerms {
             offset_ms,
             correction,
         } = terms;
         let (secs, millis) = (offset_ms / 1_000, offset_ms % 1_000);
-        let _ = write!(text, " s={secs}.{millis:03}s correction={correction:+}m");
+        let correction = correction / i128::from(scale);
+        let _ = write!(
+            text,
+            " s={secs}.{millis:03}s correction={correction:+}{unit}"
+        );
     }
     text
 }

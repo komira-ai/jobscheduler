@@ -10,8 +10,18 @@ use js_sizing::{Bounds, Day};
 
 use super::super::tests::{GIB, booked, exited, needs, of_class, ran};
 use super::super::{ColdMemoryOn, ColdSize, JobSizes};
+use super::MeanKeys;
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::spec_falling_back;
+
+impl JobSizes {
+    /// The flat figure on `day` of a job whose figure `keys` read, under the bounds the history
+    /// holds ([`JobSizes::mean_memory_under`]); `None` while no host's bounds are known.
+    pub(crate) fn mean_memory_of(&self, keys: &MeanKeys, day: Day) -> Option<u64> {
+        let bounds = self.bounds.as_ref()?;
+        Some(self.mean_memory_under(keys, day, bounds))
+    }
+}
 
 /// The day of every run and figure of these tests: the store's clock starts at 0.
 const DAY: Day = Day(0);

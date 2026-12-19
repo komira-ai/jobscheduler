@@ -97,7 +97,6 @@ pub(super) fn live(
         flat_millis: flat,
         memory_bytes: 64 * MIB,
         memory_key: None,
-        memory_class: None,
         mean_keys: None,
         started_ms: age_ms.map(|age| NOW_MS - age),
         cpu_keys: class.map(crate::sizes::JobSizes::mean_keys_of),

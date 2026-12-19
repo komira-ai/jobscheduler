@@ -484,11 +484,11 @@ fn off_reads_no_live_job() {
 
 /// Asserts what `shadow` keeps of a live job, for the memory shadow to project: its record is
 /// read once, and the engine holds its flat CPU and memory, its class for its CPU (it left its
-/// CPU at 0) and none for its memory (it named 64 MiB, so it is projected at that), and its
+/// CPU at 0) and no key for its memory (it named 64 MiB, so it is projected at that), and its
 /// start. Catches a shadow that projects no live job, one that keeps a job's memory as anything
 /// but what its allocation booked, and one that projects a named memory by its class.
 #[test]
-fn shadow_keeps_each_live_jobs_memory_class_and_start() {
+fn shadow_keeps_each_live_jobs_memory_key_and_start() {
     let tables = Tables::new();
     let (placer, _) = placer_in(Curves::Shadow, CurveSettings::default());
     let row = running(&tables, ("started", "early"), (1_000, true));
@@ -499,10 +499,6 @@ fn shadow_keeps_each_live_jobs_memory_class_and_start() {
     let held = &engine.book.live[&JobId::parse("started").unwrap()];
     assert_eq!((held.flat_millis, held.memory_bytes), (1_000, 64 * MIB));
     assert!(held.memory_key.is_none() & held.cpu_keys.is_some());
-    assert_eq!(
-        held.memory_class, None,
-        "a named memory is charged by no class"
-    );
     assert!(held.started_ms.is_some());
     drop(engine);
     assert!(placer.memory_shadow_view().is_some());

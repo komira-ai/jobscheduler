@@ -383,7 +383,6 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
                         16 * GIB,
                         32 * GIB,
                     ),
-                    None,
                 ),
             ),
         ),
@@ -394,7 +393,6 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
                 (
                     job.clone(),
                     refusal(js_sched::RefusalKind::ColdCap, 3, 1, 3),
-                    None,
                 ),
             ),
         ),
@@ -444,7 +442,7 @@ fn a_pass_says_its_refusals_in_one_info_line_with_the_counts() {
             measured_cpu_millis: None,
             terms: None,
         };
-        (kind, (count, (job.clone(), refusal, None)))
+        (kind, (count, (job.clone(), refusal)))
     };
     let tierstore = BTreeSet::from(["tierstore".to_owned()]);
     let refused = super::Refused {
@@ -583,6 +581,21 @@ fn a_cpu_curve_refusal_says_its_offset_and_correction_after_its_figures() {
     assert_eq!(
         super::figures(&cpu),
         "counted 9000m + new 2000m > limit 10000m (measured 9500m)"
+    );
+    let memory = Refusal {
+        kind: RefusalKind::MemoryCurve,
+        counted: 9 << 30,
+        new: 2 << 30,
+        limit: 10 << 30,
+        terms: Some(js_sched::CurveTerms {
+            offset_ms: 6_250,
+            correction: -(3 << 30),
+        }),
+        ..curve
+    };
+    assert_eq!(
+        super::figures(&memory),
+        "counted 9216MiB + new 2048MiB > limit 10240MiB s=6.250s correction=-3072MiB"
     );
 }
 

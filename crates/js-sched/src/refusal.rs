@@ -33,8 +33,9 @@ pub enum RefusalKind {
     /// budget; the scheduler never makes it.
     BookedOpenFiles,
     /// The caller's check of a host whose memory it judges
-    /// ([`crate::Scheduler::set_memory_judged`]): the host's memory charge plus the
-    /// request's flat memory is above the memory it can book; the scheduler never makes it.
+    /// ([`crate::Scheduler::set_memory_judged`]): the host's memory over time, at the first point
+    /// of the request's memory curve that does not fit, plus the request's figure there is above
+    /// the memory it can book; the scheduler never makes it.
     MemoryCurve,
 }
 
@@ -85,23 +86,24 @@ pub struct Refusal {
     /// fresh reading: none yet, a dropped one, a stale one or a CPU-limited actions cgroup)
     /// and for the kinds other than CPU.
     pub measured_cpu_millis: Option<u64>,
-    /// For [`RefusalKind::CpuCurve`], where `counted` was read and the readings' correction
-    /// there; `None` for the other kinds. The caller that judges the host by curve sets it.
+    /// For [`RefusalKind::CpuCurve`] and [`RefusalKind::MemoryCurve`], where `counted` was read
+    /// and the readings' correction there; `None` for the other kinds. The caller that judges the
+    /// host by curve sets it.
     pub terms: Option<CurveTerms>,
 }
 
-/// Where a [`RefusalKind::CpuCurve`] refusal found a host's CPU sum over the limit: at the first
-/// of the new job's points whose figure is above 0 and does not fit, the start of the step of the
-/// sum that is largest over the point. The refusal's `counted` is the sum there, its `new` the
-/// new job's figure at the point.
+/// Where a [`RefusalKind::CpuCurve`] or [`RefusalKind::MemoryCurve`] refusal found a host's sum
+/// over the limit: at the first of the new job's points whose figure is above 0 and does not fit,
+/// the start of the step of the sum that is largest over the point. The refusal's `counted` is the
+/// sum there, its `new` the new job's figure at the point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CurveTerms {
     /// How far ahead of now that step of the sum starts, in milliseconds: the offset `s` of the
     /// sum that failed.
     pub offset_ms: u64,
-    /// What the readings added to the jobs' curves in the sum there, in millicores: the host's
-    /// term and the jobs' own corrections, each faded to the offset; negative where the readings
-    /// show the host below its jobs' curves.
+    /// What the readings added to the jobs' curves in the sum there, in millicores for the CPU
+    /// kind and in bytes for the memory kind: the host's term and the jobs' own corrections, each
+    /// faded to the offset; negative where the readings show the host below its jobs' curves.
     pub correction: i128,
 }
 

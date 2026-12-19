@@ -88,7 +88,6 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         flat_millis: 1_000,
         memory_bytes: RUNNING_FLAT,
         memory_key: Some(JobSizes::key_of(class)),
-        memory_class: None,
         mean_keys: Some(JobSizes::mean_keys_of(class)),
         started_ms: Some(NOW_MS - age_ms),
         cpu_keys: None,
@@ -154,12 +153,14 @@ fn at_slot(k: usize) -> usize {
 }
 
 /// Asserts the pairs of a scripted curve and readings, exactly: a `rise` job 50 s old, with no
-/// report, on a host whose fresh reading shows 3 GiB. The walk's charge and the mean charge are
-/// the job's 2 GiB plus the 1 GiB the reading shows beyond it, 3 GiB at slot 0, and that 1 GiB
-/// alone at slot 8 (16 s ahead), when every run of the class had ended. A walk 1 s later keeps
+/// report, on a host whose fresh reading shows 3 GiB. The mean charge is the job's 2 GiB plus the
+/// 1 GiB the reading shows beyond it, 3 GiB at slot 0, and that 1 GiB alone at slot 8 (16 s
+/// ahead), when every run of the class had ended; the walk's memory sum, which fades the reading's
+/// 1 GiB over 62 s, is the same 3 GiB at slot 0 and 0.2 GiB at slot 8. A walk 1 s later keeps
 /// nothing more (its slots are not due). A reading of 4 GiB 2 s after the walk meets slot 0 alone:
 /// held over predicted 1.333, above by 1 GiB; a reading of 2 GiB 17 s after the walk meets slot 8:
-/// 2, above by 1 GiB. No later slot is met and no job pair is recorded. Catches a pair taken
+/// 2 over the mean charge, above by 1 GiB, and 9.999 over the sum's 0.2 GiB, above by 1.8 GiB. No
+/// later slot is met and no job pair is recorded. Catches a pair taken
 /// against another slot's or another walk's prediction, a residual that is not the reading beyond
 /// the job's charge, a slot kept at every walk, and a reading that meets a moment it is before.
 #[test]
@@ -175,7 +176,7 @@ fn a_scripted_curve_and_readings_record_the_exact_pairs() {
     let mut expected = HeldPairs::default();
     expected.today[0] = count(&[1_333], (1, GIB));
     expected.mean[0] = count(&[1_333], (1, GIB));
-    expected.today[at_slot(8)] = count(&[2_000], (1, GIB));
+    expected.today[at_slot(8)] = count(&[9_999], (1, 2 * GIB - 214_748_365));
     expected.mean[at_slot(8)] = count(&[2_000], (1, GIB));
     assert_eq!(pairs(&engine, false), expected);
     assert_eq!(pairs(&engine, true), HeldPairs::default());
@@ -225,7 +226,8 @@ fn a_placement_since_the_prediction_excludes_its_pair() {
 /// walk records nothing. A host with a fresh reading of 5 GiB at the walk keeps 5 GiB at each
 /// slot; its first reading after slot 0's moment comes 15.001 s after it, so slot 0 is dropped
 /// unrecorded, while a reading exactly 15 s after slot 8's moment (16 s ahead) is recorded:
-/// 6 GiB, held over predicted 1.2 and above by 1 GiB by both charges. Catches a stale reading
+/// 6 GiB, held over predicted 1.2 and above by 1 GiB by the mean charge, and over the sum's 1 GiB
+/// (the 5 GiB faded to a fifth) 6, above by 5 GiB. Catches a stale reading
 /// kept in a charge, a prediction compared with a reading long after its moment, and a bound
 /// that is not inclusive.
 #[test]
@@ -244,7 +246,7 @@ fn a_reading_older_than_fresh_ms_records_nothing() {
     assert_eq!(pairs(&engine, false), HeldPairs::default());
     read(&mut engine, (3, 6 * GIB), NOW_MS + 31_000);
     let mut expected = HeldPairs::default();
-    expected.today[at_slot(8)] = count(&[1_200], (1, GIB));
+    expected.today[at_slot(8)] = count(&[6_000], (1, 5 * GIB));
     expected.mean[at_slot(8)] = count(&[1_200], (1, GIB));
     assert_eq!(pairs(&engine, false), expected);
 }
@@ -286,8 +288,11 @@ fn the_prediction_and_the_reading_it_meets_both_count_swap_in_use() {
 
 /// Asserts the jobs' series: each running job's row at the walk against its own later reports.
 /// A `rise` job 50 s old that reports 1 GiB is charged 2 GiB at slot 0 and 0 at slot 8, where none
-/// of its class's runs still ran, by the walk's charge and by the mean charge alike. A `rise` job
-/// 70 s old, past every kept run, that reports 3 GiB is charged its report at every slot. A job
+/// of its class's runs still ran, by the mean charge; the walk's sum has its report, 1 GiB, at
+/// slot 0 and 0 at slot 8, the report's correction faded away. A `rise` job 70 s old, past every
+/// kept run, that reports 3 GiB is charged its report at every slot by the mean charge, and by
+/// the sum its report at slot 0 and its class's flat 2 GiB plus the correction's remaining fifth,
+/// 2.2 GiB, at slot 8. A job
 /// 0.5 s old reports nothing and records nothing; a report of a job no walk kept is left out.
 /// Reports 2 s after the walk (2.5 GiB and 4 GiB) meet slot 0: 1.25 (above by 0.5 GiB) and 1.333
 /// (above by 1 GiB); reports 17 s after the walk (1.5 GiB and 3 GiB) meet slot 8: a prediction of
@@ -325,8 +330,8 @@ fn each_running_job_records_its_row_against_its_own_reports() {
     expected.mean[0] = count(&[1_250, 1_333], (2, GIB / 2 + GIB));
     let unbounded = 3 * GIB / 2 * 1000;
     expected.mean[at_slot(8)] = count(&[unbounded, 1_000], (1, 3 * GIB / 2));
-    expected.today[0] = expected.mean[0].clone();
-    expected.today[at_slot(8)] = expected.mean[at_slot(8)].clone();
+    expected.today[0] = count(&[1_333, 2_500], (2, 5 * GIB / 2));
+    expected.today[at_slot(8)] = count(&[unbounded, 1_363], (2, 3 * GIB / 2 + 858_993_459));
     assert_eq!(pairs(&engine, true), expected);
     assert_eq!(pairs(&engine, false), HeldPairs::default());
 }

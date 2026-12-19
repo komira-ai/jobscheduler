@@ -106,7 +106,6 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         flat_millis: 1_000,
         memory_bytes: RUNNING_FLAT,
         memory_key: Some(JobSizes::key_of(class)),
-        memory_class: None,
         mean_keys: Some(JobSizes::mean_keys_of(class)),
         started_ms: Some(NOW_MS - age_ms),
         cpu_keys: None,
@@ -193,25 +192,22 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     taught(&mut engine, &tables);
     let rise = queued_of(&tables, "rise-model", "rise");
     let short = queued_of(&tables, "short-model", "short");
-    let rise_keys = JobSizes::mean_keys_of(&rise);
-    let short_keys = JobSizes::mean_keys_of(&short);
+    let (rise_key, short_key) = (JobSizes::key_of(&rise), JobSizes::key_of(&short));
     let now = at(NOW_MS);
+    let rise_curve = engine.memory_charge(&rise_key, RUNNING_FLAT, now).unwrap();
     let young = [
         vec![512 * MIB; 20],
         vec![2 * GIB; 10],
         vec![0; MEMORY_SLOTS - 30],
     ]
     .concat();
-    let row = engine.mean_row_of(&rise_keys, (0, None), RUNNING_FLAT, now);
-    assert_eq!(row, young);
+    assert_eq!(rise_curve.mean_charge(0, None), Some(young));
     let older = [vec![2 * GIB; 5], vec![0; MEMORY_SLOTS - 5]].concat();
-    let row = engine.mean_row_of(&rise_keys, (50_000, None), RUNNING_FLAT, now);
-    assert_eq!(row, older);
+    assert_eq!(rise_curve.mean_charge(50_000, None), Some(older));
+    let short_curve = engine.memory_charge(&short_key, RUNNING_FLAT, now).unwrap();
     let flat = [vec![2 * GIB; 10], vec![0; MEMORY_SLOTS - 10]].concat();
-    let row = engine.mean_row_of(&short_keys, (0, None), RUNNING_FLAT, now);
-    assert_eq!(row, flat);
-    let row = engine.mean_row_of(&short_keys, (50_000, Some(7 * GIB)), RUNNING_FLAT, now);
-    assert_eq!(row, vec![7 * GIB; MEMORY_SLOTS]);
+    assert_eq!(short_curve.mean_charge(0, None), Some(flat));
+    assert_eq!(short_curve.mean_charge(50_000, Some(7 * GIB)), None);
     let waiting = named(&tables, "named-job");
     let (lines, _guard) = capture_targets();
     let booked = running(&mut engine, "rise-running", &rise, 50_000);

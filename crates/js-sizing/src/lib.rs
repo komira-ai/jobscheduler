@@ -174,7 +174,8 @@
 //! ([`MemoryCurve::from_first_run`]). Its remaining maximum
 //! ([`MemoryCurve::remaining_max`]) is what a job of a given age is charged as still to hold
 //! from then on, the 90th percentile by run of what the kept runs that reached that age still
-//! held: the job service books it on its curve hosts. The six [`MemoryChecks`] (the
+//! held: the checks compare it with the exact curve sum and the job service no longer books by
+//! it. The six [`MemoryChecks`] (the
 //! profile is scored and shaped, no held-out run missed it, no run's peak passed the maximum it
 //! was booked, at least [`MIN_WHOLE_MEMORY_SERIES`] whole series, and the 95th percentile of the
 //! peaks within [`MAX_SPREAD`] times their median) measure the fit and gate nothing, as the CPU

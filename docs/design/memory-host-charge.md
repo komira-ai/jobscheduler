@@ -8,6 +8,30 @@ how a host judged by memory curves is charged:
 - what its jobs' classes recently used, as a recency-weighted mean;
 - with no safety margin of any kind.
 
+**Superseded in its mechanics by the memory sum.** A judged host's memory is now
+judged by the same exact sum as its CPU (`js_sizing::HostSum`, `crates/js-sched-placer/src/memory_sum.rs`), in place of
+the slot rows `m_j(k)` and `r_j(k)`, the residual `R` and the per-job floors that the sections below describe. Where
+they disagree this note wins:
+- **A running job is its class's curve at its own age.** The curve is the 128-point class curve of `js-sizing`, read
+  at the job's age: the weighted mean, over the class's runs that reached that age, of what they held, a run that had
+  ended counting 0 (defects M1 to M3). A job older than every kept run is flat at its class's flat figure for 62 s, corrected by its own report (M4); a class
+  with no kept run is flat at its figure for 62 s (M5), the cold figure (4 GiB by default) only for a class that has
+  never been seen, never beside a kept run.
+- **A report corrects its own job, once.** A fresh report from the job's host replaces the job's term now and
+  fades over 62 s to the curve; it is not a floor under the curve (M6), and no class-mate's report is read for it.
+- **One host term.** What the newest reading shows beyond the jobs it saw (the reading netted of each job's
+  figure now) is one signed correction, in full now and faded over 62 s (M7). It is read from the reading's
+  `jobs_memory_bytes` when it has one, else from the working set and swap as before, so zswap is not counted
+  twice (MM2).
+- **The limit is as before**: the host's schedulable memory. A new job fits when, at each point of its curve above
+  0, the largest total over the point plus the point is within it; a point of 0 is not tested. A waiting job's earliest
+  start reads the same sum, and a job that named its memory is a term for its life.
+- **The refusal** is `memory-curve` with the sum, the point, the limit, the offset of the largest total and the readings'
+  correction there (the host term and the jobs' corrections), said at info once a minute per host. The diagnostic of the top jobs and classes (`memory_terms`) was
+  removed with the rows.
+- **Recorded, not placed**: step A's records still keep the old mean rows beside the sum's total (`memory_held.rs`),
+  from the `MemoryCurve` of `js-sizing`, which the prediction also uses.
+
 Swap and zswap are the margin. Nothing in our code ends a job on memory. The page follows
 [memory-over-time.md](memory-over-time.md), which has the rest of the memory booking and its build steps.
 Appendix A compares Borg, Kubernetes, YARN and Twine.

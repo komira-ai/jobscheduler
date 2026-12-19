@@ -173,7 +173,6 @@ pub(super) fn started(
         flat_millis: cpu_millis,
         memory_bytes,
         memory_key: None,
-        memory_class: None,
         mean_keys: None,
         started_ms: Some(start_ms),
         cpu_keys: Some(JobSizes::mean_keys_of(record)),

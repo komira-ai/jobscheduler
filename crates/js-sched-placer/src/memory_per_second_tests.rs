@@ -1,8 +1,8 @@
-//! A host's jobs charged second by second over the rest of their lives, under
-//! `--placement-curves on` (`memory_room`, `docs/design/memory-host-charge.md`, section 1): each
-//! job on a host is charged at each slot ahead what its class's runs still running at the age it
-//! will be there held at that age, and the host's charge sums them slot by slot, so compiles whose
-//! peaks come at different times are charged each at its own time.
+//! A host's jobs summed second by second over the rest of their lives, under
+//! `--placement-curves on` (`memory_sum`, `docs/design/memory-host-charge.md`, section 1): each
+//! job on a host is its class's curve at the age it will be there, and the host's sum adds them
+//! offset by offset, so compiles whose peaks come at different times are counted each at its own
+//! time.
 //!
 //! The rig is the farm's, as the job service's ended runs recorded it: a host that books 219,119
 //! MiB, whose reading shows 13,486 MiB beyond what its jobs hold, and two classes of Mojo
@@ -14,9 +14,9 @@
 //!
 //! Compiles of `so` run on the host, placed 50 s apart (50 s to 17.5 minutes old), each holding
 //! what the run it follows held at its age, the runs taken in turn. A compile of `bench` waits.
-//! No two of the compiles reach their late peaks together, so the host's charge at each slot is
+//! No two of the compiles reach their late peaks together, so the host's sum at each offset is
 //! the sum of what each holds at its own age there, and the waiting compile is placed while that
-//! sum and its own row fit, and refused only at the slot where they do not.
+//! sum and its own curve fit, and refused only where they do not.
 
 use std::collections::BTreeMap;
 
@@ -24,7 +24,7 @@ use js_jobs::{Booked, JobRecord};
 
 use super::super::Engine;
 use super::tests::{
-    Figures, charge, hear, memory_refusal, naming, open_of, placed_on, running, walk, world,
+    Refused, charge, hear, memory_refusal_at, naming, open_of, placed_on, running, walk, world,
 };
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
@@ -160,11 +160,14 @@ impl Host {
 
     /// Walks the queued compile over `a` at [`NOW_MS`]: where it was placed, and the
     /// `memory-curve` refusal of `a`.
-    fn walk(&mut self) -> (Vec<String>, Option<Figures>) {
+    fn walk(&mut self) -> (Vec<String>, Refused) {
         let open = open_of(&[("a", Some(ROOM))]);
         let queued = [self.queued.clone()];
         let decided = walk(&mut self.engine, &queued, &open, &self.booked, NOW_MS);
-        (placed_on(&decided), memory_refusal(&mut self.engine, "a"))
+        (
+            placed_on(&decided),
+            memory_refusal_at(&mut self.engine, "a"),
+        )
     }
 }
 
@@ -207,15 +210,15 @@ fn twenty_one_compiles_never_hold_their_late_peaks_together() {
 }
 
 /// Asserts a compile is placed beside compiles whose peaks come at different times, and that the
-/// charge it is placed by covers what the host then holds: the 21 compiles are charged at each slot
-/// what their class's runs still running at the age each will be there held at that age, the
-/// waiting compile's mean row fits beside them at every slot, and once it is placed the host's
-/// charge peaks at 164,722,376,705 bytes (157,091.5 MiB), within its 219,119 MiB and above the
-/// 145,756 MiB the compiles and it hold at their fullest. Before, each was charged at slot 0 the
-/// most its class's runs still held from its age to their ends, 224,123 MiB with the residual
-/// there, and the compile, charged 703.5 MiB there, was refused as `memory-curve` at slot 0.
-/// Catches a running job's later peak charged at every slot before it, which counts the peaks
-/// of jobs that never hold them together.
+/// sum it is placed by covers what the host then holds: each of the 21 compiles is its class's
+/// curve at the age it will be at each offset, corrected by what it reports now and the host term
+/// by what the reading shows beyond them, so the sum at offset 0 is the reading, 130,221 MiB, and
+/// the waiting compile's own curve fits beside them at every point, so the host's sum with it,
+/// 703.5 MiB at offset 0, never goes above the 219,119 MiB it books. Before, each was charged at
+/// slot 0 the most its class's runs still held from its age to their ends, 224,123 MiB with the
+/// residual there, and the compile was refused as `memory-curve` at slot 0. Catches a running
+/// job's later peak charged at every offset before it, which counts the peaks of jobs that never
+/// hold them together.
 #[test]
 fn a_compile_is_placed_beside_compiles_whose_peaks_come_at_different_times() {
     let ages = ages(21, 50);
@@ -223,31 +226,73 @@ fn a_compile_is_placed_beside_compiles_whose_peaks_come_at_different_times() {
     let (placed, refused) = a.walk();
     assert_eq!((placed, refused), (vec!["bench-next@a".to_owned()], None));
     let charged = charge(&a.engine, "a").unwrap();
-    assert_eq!(charged.peak(), 164_722_376_705);
-    assert!(charged.peak() <= ROOM);
-    assert!(charged.peak() >= fullest(&ages, &BENCH_A) * MIB);
+    let reading = 130_221 * MIB;
+    assert_eq!(charged.total_at(0), reading + 7035 * MIB / 10);
+    assert!(charged.peak().total <= ROOM);
 }
 
 /// Asserts the boundary on the same compiles placed closer: 30 of them, 35 s apart (35 s to 17.5
-/// minutes old), leave room for the waiting compile at every slot, the host's charge with its
-/// mean row peaking at 216,098 MiB of 219,119 MiB, so it is placed. Catches a charge that
-/// refuses every compile beside a host full of others.
+/// minutes old), leave room for the waiting compile at every offset, so it is placed, and the sum
+/// with it is within the memory the host books. Catches a sum that refuses every compile beside a
+/// host full of others.
 #[test]
-fn thirty_compiles_leave_room_for_it_at_every_slot() {
+fn thirty_compiles_leave_room_for_it_at_every_offset() {
     let mut a = Host::new(&ages(30, 35));
     let (placed, refused) = a.walk();
     assert_eq!((placed, refused), (vec!["bench-next@a".to_owned()], None));
+    let charged = charge(&a.engine, "a").unwrap();
+    assert!(charged.peak().total <= ROOM);
 }
 
-/// Asserts the failure case: 32 of the compiles, 35 s apart, are charged together at slot 57
-/// (114 s to 116 s ahead) 226,213,669,548 bytes (215,734 MiB) with the residual, and the waiting compile's mean row there, 3,633 MiB, does not fit beside them, so it
-/// is refused as `memory-curve` at that slot and not before. Catches a charge that lets a job past
-/// the slot where the jobs on the host, held second by second, fill it.
+/// What the compiles of `ages` (in seconds), each its class's curve at its own age, hold `t`
+/// seconds ahead, in bytes: each of the three runs of `so` reaches every age here, and the runs
+/// weigh alike, so each compile holds the third of what they held at its age then, rounded to the
+/// nearest byte. The readings' correction has faded by then (beyond 62 s).
+fn held_ahead(ages: &[u64], t: u64) -> u64 {
+    let third = |mib: u64| (mib * MIB + 1) / 3;
+    let so = |age: &u64| third(SO.iter().map(|run| held(run, age + t)).sum());
+    ages.iter().map(so).sum()
+}
+
+/// Where a compile of `bench` started now first does not fit beside the compiles of `ages` at
+/// [`ROOM`], by the model of the sum: its curve is a point of 16 s each, the mean of the two runs
+/// of `bench` there. The first point whose figure above 0 is over the room beside the largest the
+/// compiles hold over it is the one: the figure the compiles hold there, the point's figure and the
+/// first offset, in milliseconds, at which they hold it.
+fn first_point_over(ages: &[u64]) -> (u64, u64, u64) {
+    let every = u64::from(EVERY);
+    let figure = |from: u64| (held(&BENCH_A, from) + held(&BENCH_B, from)) * MIB / 2;
+    let largest = |from: u64| {
+        let totals = (from..from + every).map(|t| (held_ahead(ages, t), t));
+        totals.fold((0, from), |best, at| if at.0 > best.0 { at } else { best })
+    };
+    (0..)
+        .map(|point| {
+            let from = point * every;
+            let ((counted, at), new) = (largest(from), figure(from));
+            (counted, new, at * 1_000)
+        })
+        .find(|(counted, new, _)| *new > 0 && counted + new > ROOM)
+        .unwrap()
+}
+
+/// Asserts the failure case: 36 of the compiles, 25 s apart (25 s to 15 minutes old), hold about
+/// 200,000 MiB now, within the 219,119 MiB the host books, but their curves together reach the room
+/// well before their end: their sum, with the waiting compile's own curve, is over it from about
+/// 200 s ahead, where the compiles that began first reach their late peaks as the ones that began
+/// last reach their middles. So the compile is refused as `memory-curve`, not at offset 0 where it
+/// would fit, and the refusal names the sum there, the point's figure and the limit: the point of
+/// 192 s to 208 s, whose figure is 5156 MiB (the mean of the two runs of `bench` there), beside the
+/// 225,780,782,422 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
+/// them, each compile a third of its class's three runs at its age. Catches a sum
+/// that lets a job past the offset where the jobs on the host, held point by point, fill it, and
+/// one that refuses at offset 0 for a host that is full only later.
 #[test]
-fn thirty_two_compiles_leave_no_room_for_it_where_their_charge_fills_the_host() {
-    let mut a = Host::new(&ages(32, 35));
+fn thirty_six_compiles_leave_no_room_for_it_where_their_sum_fills_the_host() {
+    let mut a = Host::new(&ages(36, 25));
     let (placed, refused) = a.walk();
     assert!(placed.is_empty(), "{placed:?}");
-    let figures = ("bench-next".to_owned(), 226_213_669_548, 3_633 * MIB, ROOM);
-    assert_eq!(refused, Some(figures));
+    let ((job, counted, new, limit), (offset_ms, _)) = refused.expect("refused as memory-curve");
+    assert_eq!((job.as_str(), limit), ("bench-next", ROOM));
+    assert_eq!((counted, new, offset_ms), first_point_over(&ages(36, 25)));
 }

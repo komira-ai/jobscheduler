@@ -47,6 +47,12 @@ pub(super) struct Walker {
     /// ([`js_sizing::Summary::curve_cpu_millis`]), or, while no host's bounds are known, the
     /// figure the job was sized to ([`super::Engine::shaped`]).
     pub(super) cpu_flat: u64,
+    /// What the job is predicted to hold of memory from its start, in bytes, as a host's memory
+    /// sum reads it ([`super::Engine::queued_memory`]): its class's curve at age 0, its flat
+    /// figure for the first 62 s when its class has none, or its booking for its life when it
+    /// named its memory. Nothing under `--placement-curves off`, which judges no memory by
+    /// curve.
+    pub(super) memory: JobCurve,
     /// Its class's name, for the curve mode's lines, under `--placement-curves shadow` and
     /// `on`; `None` under `off`.
     pub(super) class: Option<String>,
@@ -95,6 +101,7 @@ pub(super) fn walker(job: &JobRecord, now: FarmTime) -> Option<Walker> {
         charge,
         curve: None,
         cpu_flat: resources.cpu_millis(),
+        memory: JobCurve::default(),
         class: None,
         cpu_basis: js_types::CpuBasis::NoProfile,
         kind_curve: None,

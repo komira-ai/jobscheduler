@@ -12,7 +12,8 @@ the swap in use the agents report (step 1c, komira-ai/jobscheduler#1315) beside 
 memory, so `R` reads both: what the jobs pushed out to swap is still held.
 
 **Read the notes below as history.** The charge they describe was changed a fourth time, and section 2 says what is
-charged now.
+charged now. The slot rows, remaining rows and report floors they describe are
+replaced by the exact memory sum, which the note at the top of [memory-host-charge.md](memory-host-charge.md) says.
 
 **Changed by the owner's ruling for curves (as komira-ai/jobscheduler#1336 did for CPU):** a class
 was charged its remaining maximum from its first kept memory run, with no count of runs to wait
@@ -763,8 +764,7 @@ The minimum, in the repository's simulator and unit tests:
   each slot, an ended run holding 0, with no margin and no cap at flat; a slot that covers several ages takes their
   mean; its report is carried ahead only by the share of runs still running (`MemoryCurve::mean_charge`); the reading
   is netted by it. A job on a host is charged its remaining row, and a queued job is tested by it from age 0: at each
-  age, the mean of what the runs still running at that age held there, a slot over several ages taking the largest
-  (`MemoryCurve::remaining_charge`).
+  age, the mean of what the runs still running at that age held there, a slot over several ages taking the largest.
 - **No removed term:** a job is never charged above its remaining row except by its own report; no class floor raises
   it, and a class-mate's higher report does not raise another job's charge.
 - **No swap:** a judged host whose hello reports no swap (Linux: no swap or zswap off; Mac: compressor false) is

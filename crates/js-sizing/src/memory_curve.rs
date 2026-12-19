@@ -1,16 +1,15 @@
-//! The memory curve of a class: what a job of the class would hold at each memory slot of its
-//! age (2 s slots to 128 s, then spans of 32 s: [`crate::memory_slot`]), with the usual memory
-//! margin, and what a running job of the class is still projected to hold at each slot ahead of
-//! it. The job service books the remaining maximum
-//! ([`MemoryCurve::remaining_max`]) of a class from its first kept run
-//! ([`MemoryCurve::from_first_run`]) on its curve hosts, and reads the same figures in shadow
-//! elsewhere (`docs/design/memory-over-time.md`). The remaining maximum of a job of age `a` is the
-//! 90th percentile, by run, of what the kept runs that reached `a` still held from `a` on, with
-//! the margin, never above the flat booking: a class whose many runs are small and few are large
-//! charges a young job what most of its runs held, and charges more as the job outlives the small
-//! runs. The per-slot memory shadow books a queued job and projects a running one by the same rows
-//! ([`MemoryCurve::booking`] is the row at age 0, [`MemoryCurve::charge`] a slot of
-//! [`MemoryCurve::ahead`]), so the shadow and the booking judge one rule.
+//! The memory curve of a class on the old layout: what a job of the class would hold at each
+//! memory slot of its age (2 s slots to 128 s, then spans of 32 s: [`crate::memory_slot`]), with
+//! the usual memory margin, and what a running job of the class is still projected to hold at
+//! each slot ahead of it ([`MemoryCurve::ahead`]). The job service no longer books a host's
+//! memory by it: a curve host's memory is judged by the exact curve sum ([`crate::HostSum`], a
+//! class's runs read at each job's own age, `docs/design/memory-host-charge.md`). The curve is read
+//! now by the checks that compare the old figures with the sum (the mean charge of a held job,
+//! [`MemoryCurve::mean_charge_at`]) and by a prediction's basis ([`MemoryCurve::booking`] is the
+//! row at age 0, [`MemoryCurve::charge`] a slot of [`MemoryCurve::ahead`]). The remaining maximum
+//! of a job of age `a` ([`MemoryCurve::remaining_max`]) is the 90th percentile, by run, of what
+//! the kept runs that reached `a` still held from `a` on, with the margin, never above the flat
+//! booking.
 //!
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and the
 //! [`TailSpans`] kept beside it (each run's most in each span after 128 s), and is in bytes. All
@@ -215,69 +214,6 @@ impl MemoryCurve {
             let running = reached.iter().filter(|(_, slots)| slots.len() > then);
             let running: u128 = running.map(|(w, _)| weight(*w)).sum();
             mean.max(rounded(held * running, total))
-        });
-        Some(row.collect())
-    }
-
-    /// What a job of the class `age_ms` old (0: placed and not started) is charged at each of the
-    /// [`MEMORY_SLOTS`] slots ahead over the rest of its life
-    /// (`docs/design/memory-host-charge.md`, section 1), in bytes, with no margin: at slot `k`,
-    /// `max(r(k), held x s(k))`.
-    /// - `r(k)`, the job's row over the rest of its life: at each memory slot of the job's age
-    ///   that slot `k` covers, the mean, by run, of what the kept runs that reached the job's own
-    ///   memory slot and were still running at that age held there (after 128 s, the most each
-    ///   held in the span); the largest of those figures. A run that had ended by an age is not
-    ///   one of the runs counted there, so it does not lower what the runs still running hold;
-    ///   0 where every one of them had ended. Each run counts at its decay weight.
-    /// - `s(k)` and `held` are those of [`MemoryCurve::mean_charge`]: the share by weight of those
-    ///   runs still running at the age the job will be at the start of slot `k`
-    ///   ([`crate::memory_slot_ms`]), and what the job reports holding now (0 without a report).
-    ///
-    /// So a slot charges what a job still running then holds there, as the runs that lived to
-    /// that age held it, and a host's slot sums what each of its jobs holds at the same time: the
-    /// growth a run makes later is charged at the slots it is made in, not at every slot before.
-    /// A job's charge follows its class's runs second by second to the last of them, and is never
-    /// cut by the runs that ended before it. `None` when no kept run reached the job's own memory
-    /// slot, as for [`MemoryCurve::mean_charge`]. Each figure is rounded to the nearest byte.
-    #[must_use]
-    pub fn remaining_charge(&self, age_ms: u64, held: Option<u64>) -> Option<Vec<u64>> {
-        let own = memory_slot(age_ms);
-        let reached: Vec<(u128, &[u32])> = self
-            .runs
-            .iter()
-            .filter(|(_, slots)| slots.len() > own)
-            .map(|(w, slots)| (*w, slots.as_slice()))
-            .collect();
-        if reached.is_empty() {
-            return None;
-        }
-        let weighed: u128 = reached.iter().map(|(w, _)| *w).sum();
-        // Runs too old to weigh anything still say what the class held: they count alike.
-        let weight = |w: u128| if weighed == 0 { 1 } else { w };
-        let total: u128 = reached.iter().map(|(w, _)| weight(*w)).sum();
-        let held = u128::from(held.unwrap_or(0));
-        // What the runs still running at `slot` of the job's age held there, by their mean:
-        // nothing where every one had ended.
-        let living = |slot: usize| {
-            let (sum, running) = reached.iter().fold((0u128, 0u128), |(sum, running), run| {
-                let (w, slots) = run;
-                match slots.get(slot) {
-                    Some(mib) => (sum + weight(*w) * u128::from(*mib), running + weight(*w)),
-                    None => (sum, running),
-                }
-            });
-            if running == 0 {
-                0
-            } else {
-                rounded(sum * u128::from(MIB), running)
-            }
-        };
-        let row = (0..MEMORY_SLOTS).map(|k| {
-            let (from, to) = covered(age_ms, k);
-            let most = (from..=to).map(living).max().unwrap_or(0);
-            let running = reached.iter().filter(|(_, slots)| slots.len() > from);
-            let running: u128 = running.map(|(w, _)| weight(*w)).sum();
-            most.max(rounded(held * running, total))
         });
         Some(row.collect())
     }

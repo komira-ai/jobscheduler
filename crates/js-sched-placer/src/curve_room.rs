@@ -94,11 +94,8 @@ pub(super) struct LiveJob {
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
     /// projected at its flat memory booking.
     pub(super) memory_key: Option<Key>,
-    /// The name of its class ([`class_name`]), once its record is read, when it left its memory
-    /// at 0: what a `memory-curve` refusal of its host names it by ([`super::memory_terms`]).
-    pub(super) memory_class: Option<String>,
-    /// What its flat memory figure is read from, once its record is read, when it left its memory
-    /// at 0: the memory shadow's mean charge reads it ([`super::memory_mean`]).
+    /// What its memory curve and its flat memory figure are read from, once its record is read,
+    /// when it left its memory at 0: its host's memory sum reads it ([`super::memory_sum`]).
     pub(super) mean_keys: Option<MeanKeys>,
     /// When it started, in milliseconds since the epoch, once it has.
     pub(super) started_ms: Option<u64>,
@@ -133,7 +130,7 @@ pub(super) struct CurveBook {
     /// The table of each curve host of the walk under way, or of the last walk.
     tables: BTreeMap<HostId, HostTable>,
     /// The curves the walk under way has read, so a class's runs are weighed once at its time.
-    curves: CurveCache,
+    pub(super) curves: CurveCache,
     /// The largest total each curve host's sum reaches ahead, as the last walk ended.
     peaks: BTreeMap<HostId, u64>,
     /// Under [`Curves::Shadow`], the queued jobs logged as placed by their curve while the flat
@@ -304,7 +301,6 @@ impl Engine {
                     memory_bytes,
                     cpu_keys: None,
                     memory_key: None,
-                    memory_class: None,
                     mean_keys: None,
                     started_ms: None,
                 });
@@ -325,7 +321,6 @@ impl Engine {
         held.into_iter().for_each(|held| {
             held.cpu_keys = leaves_cpu(job).then(|| JobSizes::mean_keys_of(job));
             held.memory_key = leaves_memory(job).then(|| key.clone());
-            held.memory_class = leaves_memory(job).then(|| class_name(job));
             held.mean_keys = leaves_memory(job).then(|| JobSizes::mean_keys_of(job));
             held.started_ms = started;
         });
@@ -342,11 +337,11 @@ impl Engine {
         now: FarmTime,
     ) {
         let hosts: Vec<&HostId> = hosts.collect();
+        self.book.curves.clear();
         self.begin_memory_walk(&hosts, queued, now);
         let ids: BTreeSet<&JobId> = queued.iter().map(|job| &job.id).collect();
         self.book.shadowed.retain(|job| ids.contains(job));
         self.book.predictions.clear();
-        self.book.curves.clear();
         let curved: Vec<&HostId> = hosts
             .into_iter()
             .filter(|host| self.judges_by_curve(host))
@@ -455,8 +450,10 @@ impl Engine {
             .zip(slots)
             .map(|(name, slots)| KindCurve { name, slots });
         let class = (self.curves != Curves::Off).then(|| class_name(job));
+        let memory = self.queued_memory(job, walker.charge.memory_bytes, now);
         Walker {
             curve: curve.map(|curve| Shaped { curve }),
+            memory,
             cpu_flat,
             class,
             cpu_basis,

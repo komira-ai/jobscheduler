@@ -88,7 +88,6 @@ fn live(engine: &mut Engine, name: &str, (flat_millis, memory_bytes): (u64, u64)
         flat_millis,
         memory_bytes,
         memory_key: None,
-        memory_class: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 10_000),
         cpu_keys: None,
@@ -389,14 +388,15 @@ fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
 /// rounded up slot by slot (its runs' 2 GiB with the margin for the ten slots they reached, and
 /// its flat booking at every slot after, which no run reached), and one whose memory profile
 /// scored too few runs is Unscored with its flat booking in MiB rounded up. The host's memory is
-/// the walk's mean charge of it before the job was added, in MiB rounded up: a live job of 12 GiB
-/// and 1 byte (a flat job, charged that at every slot) read by a fresh reading of 14 GiB leaves
-/// 2 GiB less 1 byte beyond it, so the first job reads 12 289 MiB charged at each of the 65
-/// slots, a residual of 2048 MiB and the 20 480 MiB the room holds; the second job, walked after
-/// the first was placed, reads the first's 2 GiB (its class's runs held that for ten slots) added
-/// to the ten first slots, 14 337 MiB there and 12 289 MiB after. Catches a memory curve in bytes,
-/// a rounding down, a slot no run reached predicted at 0, a residual left out of the host's
-/// memory, and a placement not added to the charge the next job's prediction reads.
+/// the walk's memory sum before the job was added, in MiB rounded up, the largest total over each
+/// slot: a live job of 12 GiB and 1 byte (named, so charged that for its life) read by a fresh
+/// reading of 14 GiB leaves 2 GiB less 1 byte beyond it, the host term, which fades over 62 s, so
+/// the first job reads 14 336 MiB at the first slot, falling through the fade to 12 289 MiB from the
+/// slot at 62 s, with no residual (the scheduler's leases are 0) and the 20 480 MiB the room holds;
+/// the second job, walked after the first was placed, reads the first's 2 GiB (its class's runs
+/// held that for ten slots) added to the ten first slots. Catches a memory curve in bytes, a
+/// rounding down, a slot no run reached predicted at 0, a host term left out of the host's memory
+/// or not faded, and a placement not added to the sum the next job's prediction reads.
 #[test]
 fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_up() {
     let tables = Tables::new();
@@ -424,19 +424,33 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     assert_eq!(slots.as_slice(), mib.as_slice());
     assert!(mib[0] > 0);
     let host_memory = got.host_memory.clone().unwrap();
+    let beyond = i64::try_from(2 * GIB - 1).unwrap();
+    let sum: Vec<u64> = (0..65)
+        .map(|slot| {
+            let host_term = u64::try_from(js_sizing::faded(beyond, slot * 2_000)).unwrap();
+            (12 * GIB + 1 + host_term).div_ceil(MIB)
+        })
+        .collect();
+    assert_eq!(
+        (sum[0], sum[1], sum[31], sum[64]),
+        (14_336, 13_845, 12_289, 12_289)
+    );
     let expected = HostProjection {
-        charged: host_memory.charged.clone(),
-        residual: 2_048,
+        charged: Slots::new(sum.clone()).unwrap(),
+        residual: 0,
         limit: 20_480,
     };
     assert_eq!(host_memory, expected);
-    assert_eq!(host_memory.charged.as_slice(), [12_289; 65].as_slice());
     let got = predicted(&decided, "few-next");
     assert_eq!(got.memory.basis, MemoryBasis::Unscored);
     let after = got.host_memory.unwrap();
-    let two = [vec![14_337; 10], vec![12_289; 55]].concat();
+    let two: Vec<u64> = sum
+        .iter()
+        .zip(0..)
+        .map(|(mib, slot)| mib + if slot < 10 { 2_048 } else { 0 })
+        .collect();
     assert_eq!(after.charged.as_slice(), two.as_slice());
-    assert_eq!((after.residual, after.limit), (2_048, 20_480));
+    assert_eq!((after.residual, after.limit), (0, 20_480));
 }
 
 /// Asserts that a host with no memory charge has no host memory in its prediction: a host the
