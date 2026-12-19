@@ -31,7 +31,9 @@
 //! placement's commit keeps the projection of its host as a record of what the placer saw
 //! ([`predict`]). The engine learns each live job's class and start from the job table once a pass
 //! ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its flat
-//! number for the first 62 s and, its start unknown, is in no reading.
+//! number for its life, as one that named its CPU is, and, its start unknown, is in no reading. A
+//! job whose class has no kept run, or that has outlived every kept run, is charged its flat
+//! number for the first 62 s.
 //!
 //! The store holds a placement on a curve host to every axis but its CPU
 //! ([`Engine::commit_capacity`]), which it cannot judge by curve; what keeps two servers (an

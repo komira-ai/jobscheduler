@@ -551,6 +551,27 @@ fn a_job_that_named_its_cpu_counts_in_the_sum_for_its_life() {
     assert_eq!(engine.book.tables[&host("a")].total_at(3_600_000), 15_000);
 }
 
+/// Asserts a table built before any walk has set the sizes' bounds (so no class can be read
+/// ahead) charges a running job whose record is read its booked flat number for the first 62 s
+/// and nothing after: on host `a`, jobs of 5000 m (10 s old) and 7000 m (10 min old) of the
+/// taught class `early` count 12 000 m at 0 and at 61 999 ms and 0 from 62 000 ms. Catches such
+/// a job charged for its life as an unread one is, or dropped from the sum at once.
+#[test]
+fn a_read_job_with_no_class_figure_yet_is_charged_its_flat_number_for_62_s() {
+    let tables = Tables::new();
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    teach_bursts(&mut engine, &tables);
+    let early = queued_of(&tables, "of-early", "early");
+    let of_early = |age_ms: u64| (Some(&early), Some(age_ms));
+    live(&mut engine, "a", ("young", 5_000), of_early(10_000));
+    live(&mut engine, "a", ("old", 7_000), of_early(600_000));
+    let table = engine.table_of(&host("a"), at(NOW_MS));
+    assert_eq!(table.total_at(0), 12_000);
+    assert_eq!(table.total_at(61_999), 12_000);
+    assert_eq!(table.total_at(62_000), 0);
+    assert_eq!(table.total_at(3_600_000), 0);
+}
+
 /// Asserts which jobs leave their CPU at 0: one that names no CPU (sized from its class), also
 /// when it names its memory; not one that names its CPU, nor one that books the whole host.
 /// Catches a named CPU read as a request to be sized.
