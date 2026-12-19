@@ -1,15 +1,20 @@
-//! The memory curve of a class on the old layout: what a job of the class would hold at each
+//! The memory curve of a class on the slot layout: what a job of the class would hold at each
 //! memory slot of its age (2 s slots to 128 s, then spans of 32 s: [`crate::memory_slot`]), with
 //! the usual memory margin, and what a running job of the class is still projected to hold at
-//! each slot ahead of it ([`MemoryCurve::ahead`]). The job service no longer books a host's
-//! memory by it: a curve host's memory is judged by the exact curve sum ([`crate::HostSum`], a
-//! class's runs read at each job's own age, `docs/design/memory-host-charge.md`). The curve is read
-//! now by the checks that compare the old figures with the sum (the mean charge of a held job,
-//! [`MemoryCurve::mean_charge_at`]) and by a prediction's basis ([`MemoryCurve::booking`] is the
-//! row at age 0, [`MemoryCurve::charge`] a slot of [`MemoryCurve::ahead`]). The remaining maximum
-//! of a job of age `a` ([`MemoryCurve::remaining_max`]) is the 90th percentile, by run, of what
-//! the kept runs that reached `a` still held from `a` on, with the margin, never above the flat
-//! booking.
+//! each slot ahead ([`MemoryCurve::ahead`]).
+//!
+//! The job service books no host's memory by it: a curve host's memory is judged by the exact
+//! curve sum ([`crate::HostSum`], a class's runs read at each job's own age, a run that ended
+//! counting 0, `docs/design/curve-sum.md`). The placer reads this curve in two places: the
+//! held-out check of a class's last runs ([`MemoryCurve::misses`], with [`MemoryCurve::age0`] the
+//! peak a run is held against) and a prediction's memory basis ([`MemoryCurve::reach`] says
+//! whether a slot has a run, [`MemoryCurve::booking`] is the row there), and it builds it by
+//! [`MemoryCurve::of`] or, from a class's first run, [`MemoryCurve::from_first_run`]. The rest
+//! ([`MemoryCurve::charge`], [`MemoryCurve::present`], [`MemoryCurve::mean_charge`],
+//! [`MemoryCurve::mean_charge_at`], [`MemoryCurve::ahead`]) is read by this crate's tests only, which compare the old figures
+//! with the sum. The remaining maximum of a job of age `a` ([`MemoryCurve::remaining_max`]) is
+//! the 90th percentile, by run, of what the kept runs that reached `a` still held from `a` on,
+//! with the margin, never above the flat booking.
 //!
 //! The curve is read from a memory [`Profile`] (MiB, each slot the largest second) and the
 //! [`TailSpans`] kept beside it (each run's most in each span after 128 s), and is in bytes. All

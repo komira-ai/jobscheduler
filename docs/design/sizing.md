@@ -510,3 +510,10 @@ to 66 book 3.75 cores on an 88-core host, with or without their peaks reported) 
 `crates/js-sched-placer/src/sizes_client_tests.rs`: `a_class_books_the_mean_cpu_of_its_runs_whatever_their_peaks`.
 `crates/js-sched-placer/src/sizes_farm_tests.rs`: `a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind` (7.9).
 
+**On a curve host the booking is not what is charged.** Under `--placement-curves on`, a host the placer books by curve charges
+its jobs by their class's curve at the job's own age, summed exactly, with the host's cores as the CPU limit and no slack
+([curve-sum.md](curve-sum.md)). The stored booking above stays what the allocation, the agent's `cpu.weight` and every other host
+use. Only a job with no curve is charged a flat figure there, and for 62 s: for CPU, the median of the class's runs' mean CPU as
+sampled (`Summary::curve_cpu_millis`, with no 250 m step and no ceiling but the host's cores); for memory, the plain mean of the
+class's last 32 peaks, with no margin and no 1 GiB least. A job that named its memory is charged its booking for its life, and a
+job that named its CPU is charged that flat figure for 62 s.

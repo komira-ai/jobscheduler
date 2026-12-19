@@ -1,0 +1,166 @@
+# The exact curve sum: one representation and one host sum for CPU and memory
+
+Status: built behind `--placement-curves on` (and recorded under `shadow`). This page says what a class's curve is, how a
+host's CPU and memory are summed from the curves of its jobs, what corrects the sum, what limits it, how it is stored,
+and the decision that fixed how an ended run counts. It supersedes the slot rows of
+[cpu-over-time.md](cpu-over-time.md), [placement-profiles-live.md](placement-profiles-live.md) (sections 2 and 3) and
+[memory-over-time.md](memory-over-time.md) (the 120 slots, the remaining rows and the report floors), and the rows `m_j(k)`
+and `r_j(k)` of [memory-host-charge.md](memory-host-charge.md); those pages keep what they measured and say where they
+are replaced.
+
+Code: `crates/js-sizing` (`run_curves.rs`, `class_curve.rs`, `job_curve.rs`, `host_sum.rs`, `stored.rs`) is the pure part;
+`crates/js-sched-placer` reads it (`sizes_profile_ahead.rs` for a job's term, `curve_table.rs` and `curve_room.rs` for CPU,
+`memory_sum.rs` and `memory_room.rs` for memory, `curve_fill.rs` for the start of a waiting job, `recorder.rs` for the
+record of what a sum predicted).
+
+## 1. What a run records, and what a class keeps
+
+The agent sends each run's series per resource ([agent-wire.md](agent-wire.md): `cpu_series`, `memory_series`): at most 128
+points, each covering `granularity_secs` seconds, a power of two from 1. When a run outlasts its points, neighbouring points
+are combined in pairs and the granularity doubles: a CPU pair by its mean (weighted by the time each point covers, the last
+point covering only the part of it the run lived), a memory pair by its maximum. A CPU point is in sixteenths of a core,
+a memory point in MiB.
+
+A class keeps the series of each run its profile keeps (`RunCurves`, beside the profile of the same resource, learned with the
+same end time and evicted with the same run, so at most 64 runs of 128 points).
+
+## 2. A class's curve: 128 points and a period
+
+A class's curve is 128 points and `period_secs`: the smallest power of two `p` of seconds with `128 * p` at least the longest
+kept run's length (rounded up to a second), and never below the largest granularity among the kept runs. Each kept run is
+brought to the period by combining its points in pairs exactly as the agent does, and never by interpolation: a CPU point is the
+mean of the points it replaces, weighted by the time each covers, a memory point their maximum. A run reaches point `j` when
+`j * p` is less than its length; a point past a run's end is 0 for that run.
+
+So a class whose runs last twenty minutes has a period of 16 s (128 x 16 = 2,048 s), and a class of 3 s runs has a period of
+1 s and three points above 0, which a 2 s layout would have smeared.
+
+## 3. A job's term: the curve at the job's own age
+
+A job of age `t` is conditioned on having reached it. Of the class's kept runs, those at least `t` long count (every run for a
+new job), each by the recency weight of the profile (`2^(-age / 6 h)` from the run's end). If their weights sum to 0 they weigh
+alike. Point `j` of the job's curve is the weighted mean, over those runs, of the run's point `j` at the period, a run that did
+not reach `j` counting 0. CPU leaves in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one rounding
+to the nearest at the end. There is no floor, no margin, no 90th percentile, no cap at the flat booking and no cold figure
+for a class that has a run.
+
+The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
+past the last point any counted run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
+summed at their own ages, and a term ends where the class's runs end. A new job is a job of age 0.
+
+A class with no kept run of its own is read as its kin where there is one: for CPU, as its kind's runs (`--placement-kind-curves`,
+on by default), for memory, as its target class's. A job that **has no curve** has its flat figure for the first 62 s and nothing
+after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, a job that has outlived
+every kept run (no run is `t` long), and, for CPU, a job that named its CPU or whose record is not read. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its kind's, its client's, and the cold CPU (22 cores by default,
+never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
+target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its memory,
+or whose record is not read, is its booking for its life. A job placed and not started is a term at age 0.
+
+## 4. The host sum
+
+For a host, at offset `s`:
+
+```text
+term_n(s) = max(0, curve_n(s) + fade(s) * c_n)          a job's curve and its own correction
+total(s)  = max(0, sum_n term_n(s) + L + fade(s) * h)   the host's sum
+```
+
+- **`L`** is what the scheduler holds on the host beyond its jobs (action leases and VMs, at the flat figure the scheduler
+  charges them), constant in `s`.
+- **`c_n`**, a job's own correction, exists for memory only: a job with a fresh report of its own (at most 15 s old, from its
+  host) has `c_n = report - curve_n(0)`, so its term now is its report and fades to its curve. Nothing is the maximum of the
+  report and the curve. CPU has no per-job report.
+- **`h`**, the host term, is signed and one per host: the newest reading less `L` and less what each job the reading saw is
+  predicted to hold now (its report when it has a fresh one, else its curve at 0). The reading for CPU is the **newest window's**
+  mean demand (busy cores plus busy cores times the share of the window some task waited for a CPU), not the larger of the last
+  two, so a fall lowers the sum at once; for memory it is what the actions group held (`NodeLoad.jobs_memory_bytes`, swap and
+  zswap counted once, [agent-wire.md](agent-wire.md)), or, from an agent that does not send it, the host's non-file memory with
+  its swap in use. A job in the reading is subtracted once, not also left in `h`. A job placed and not started, or started
+  after the reading, is not in it and is not subtracted; for CPU a job that started inside the window is subtracted by its
+  share (`closed - started` over `closed - opened`). With no usable reading `h` is 0.
+- **`fade(s)`** is the share of a correction still there `s` ahead: `FADE_PERMILLE[floor(s / 2 s)]` (1000, 760, 590, 480, ... 20
+  per mille at 60 s), 0 from 62 s on, a faded figure rounded up for both signs. It was measured, before the curves, as the regression of what
+  a host's jobs used beyond what they were booked on itself, second by second.
+- A job placed in the same walk joins the sum as a term at age 0 with no correction.
+
+Two terms of different periods each change at their own offsets, so the sum is a list of steps, and the largest total over any
+interval, a fit and a search for a start are exact to the millisecond (`js_sizing::HostSum`).
+
+## 5. The limit, the fit, and the refusal
+
+- **The limit.** CPU: the host's cores on a curve host, with no slack; each point of a term is held to the host's cores, the
+  most a job can use there. (`--cpu-slack` still sets the cap of a host the scheduler's own CPU test judges.) Memory:
+  `memory_schedulable_percent` of the host's memory, the one memory setting; the jobs' group cap
+  (`MemoryMax=` of the package) is the host-level backstop, not a booking input.
+- **The fit.** A new job with points `v_i` of period `p` fits when, for each of its points with `v_i > 0`, the largest total over
+  `[i * p, (i + 1) * p)` plus `v_i` is within the limit. A point of 0 is not tested, whatever the sum is there.
+- **The pack share and the rank.** A host's fullest figure is the largest total over the new job's span plus the job; the walk
+  offers a job first the curve host where that is lowest.
+- **The refusal.** `cpu-curve` and `memory-curve` log, at info once a minute per host and kind, the sum at the first point that
+  does not fit, the job's figure there, the limit, the offset at which the sum is largest over the binding point and the corrections there (the host term and
+  the jobs', each faded to that offset), CPU in millicores and memory in MiB:
+
+  ```text
+  counted 87250m + new 1000m > limit 88000m s=40.250s correction=-6000m
+  ```
+- **The start of a job that waits.** The earliest start `T` (milliseconds from now, searched over the whole horizon of the
+  sums, with no 128 s cap) at which the job fits both sums is what a reservation holds ([queue-backfill.md](queue-backfill.md)).
+  It reads the same curves as the fit. The job's end is the end of the last point above 0 of its CPU curve and of its memory
+  curve, whichever is later, and none for a class without both.
+
+## 6. Storage
+
+A class's series are stored in a row of their own, kind `r` (`StoredRunCurves`, version 1, with each kept run's granularity,
+length and points, decoded exactly: more than 128 points, a granularity that is not a power of two or trailing bytes refuse
+the row), written and deleted with the class's `c` row. The rows `s`, `c`, `m` and `t` are written as before, so the build
+before reads what this one writes and only loses the series; that build deletes an `r` row as one of no kind it writes. A class
+with no `r` row, or a kept run with no series, is **converted when read**, once, from the profile's record of the run: its 2 s
+start slots become points of 2 s; what follows 128 s is, for memory, the run's tail spans of 32 s (else its peak after 128 s)
+and for CPU its mean after 128 s, each held over the points it covers; the run lasts the seconds the profile kept; and points are
+combined in pairs until at most 128 remain. The conversion is stored on the next write and replaced as the class learns runs.
+The stored `Prediction` of a placement keeps its 65 slots (B8): in the host's projection, slot `k < 64` is the largest total of
+the sum over `[2k, 2k + 2)` s, less `L`, which the projection keeps as its residual, and slot 64 the same from 128 s on; a job's own CPU is its largest figure in each slot, and its
+memory is the 90th-percentile curve of its profile, which no host is charged by.
+
+## 7. What is recorded, and what `/metrics` says
+
+- The booked gauges (`js_host_cpu_booked_millicores`, `js_host_memory_booked_bytes`) are the sum at `s = 0` on a host booked by
+  curve; the flat bookings stay as `..._flat_...`, and `..._max_...` and `..._max_offset_seconds` give the largest total and
+  where it is first reached ([configuration.md](configuration.md), "The metrics port").
+- The recorder (`js_host_sum_prediction_*`) keeps, as a walk begins, what each host's CPU and memory sums predict now and 60,
+  300 and 900 s ahead, by the sum placement reads (`ended0`) and by the same sum with each point the mean of only the runs that
+  reached it (`survivor`), and compares them with the host's first reading at or after the moment (within 15 s). It places and
+  refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
+
+## 8. The decision: ended runs count 0, at the job's own age, and no margin is added
+
+Memory charge steps E and F (komira-ai/jobscheduler#1486 and komira-ai/jobscheduler#1490) charged a job, at each age ahead,
+the mean of only the runs still running there (the remaining row, a survivor mean), and the CPU curve's slot mean read only the
+runs that reached the slot. For a class of many short runs and a few long, large ones that is the long runs from the age the
+short ones end on, for every young job of the class at once. A case measured under the same survivor charge of
+komira-ai/jobscheduler#1377, which steps E and F restored: 19 running compiles that held 82,962 MiB were charged 208,101 MiB
+at 320 s ahead ([memory-over-time.md](memory-over-time.md), section 2, "Why ended runs count as 0").
+
+This page reverses it. A run that has ended counts **0** at every point past its end, so the curve is the class's expected use
+at each age, and a job is **conditioned on its own age** by dropping the runs shorter than it. A young job is the mean with the
+short runs counted 0; a job older than the short runs is what the long ones held, since a job still running then is one of
+them. The survivor mean is no longer what placement reads: the recorder computes it beside the sum (`survivor`) to measure it.
+No margin is added anywhere: no 90th percentile, no 1.2x and 128 MiB, no floor, no cold figure for a class with a run, no
+250 m step. A prediction that is too low is corrected by the reading, which lowers and raises the sum and fades over 62 s, and,
+for memory, by swap.
+
+## 9. Known limits
+
+- **The correction is signed and spans 62 s.** A compile that enters its burst between two readings is read low, the correction
+  lowers the sum, and a one-core job is placed beside the burst; a host can run over its cores by the amount of that lag (up to
+  1.25 cores in the test that models a wave). The owner decides whether the correction of a rising curve should be limited.
+- **A pass with no reading holds back nothing of its own.** A class taught as its host recorded it (squeezed by a host over its
+  cores, with no reading of that host heard when the runs were learned) is booked below what its jobs then ask: in the
+  placer's test each of its jobs is booked 5 cores and asks 8, so one pass places 17 of them (85,000 m) on an 88-core host,
+  they ask 136,000 m, and the first reading after the placement shows it and stops further placement there until it falls. The
+  unread-work bound that once held a host back for this was removed with the slot rows, and the test records the overbooking
+  (`a_burst_of_a_class_learned_without_a_reading_overbooks_a_host_until_a_reading_shows_it`). The owner decides whether a pass
+  with no reading should limit what it places.
+- **The sum is as old as the walk.** The table is rebuilt for each host at every walk, and a job is as old as the server's
+  record of its start, which trails the container's by the time the server takes to hear `running`.

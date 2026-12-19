@@ -6,6 +6,13 @@
 //! by the age of its end (it halves every [`HALF_LIFE_MS`]). The profile checks each new
 //! run against itself before it learns the run, and keeps the last [`CHECK_RUNS`] checks
 //! as its self-check window. All arithmetic is integer, so every architecture agrees.
+//!
+//! The profile is the class's record on the slot layout (2 s slots to 128 s, then the run's sum
+//! and seconds): what the checks measure and the slot curves ([`crate::Curve`],
+//! [`crate::MemoryCurve`]) read. A class's curve as the job service places by it is read from the
+//! runs' own series, kept beside the profile with the same end times ([`crate::RunCurves`],
+//! [`crate::ClassCurve`], `docs/design/curve-sum.md`); a profile with runs and no series is
+//! converted into them ([`crate::RunCurves::completed`]).
 
 use std::collections::VecDeque;
 

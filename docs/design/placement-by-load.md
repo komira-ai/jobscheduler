@@ -28,7 +28,7 @@ considered and not proposed: under CPU saturation the measured per-lease use is 
 ## Decision
 There is no pinning, no cpuset and no QoS tier: a container may use any core. Admit an action when the node's measured load, plus the predicted
 cost of what the measurement does not yet cover, plus the predicted cost of the new lease, stays within the node's capacity, for CPU and memory
-separately. Per-node measurements come from cgroups each heartbeat; per-action-key costs are learned; the memory kill-and-retry ladder is unchanged. CPU admission is bounded by capacity plus a tunable slack `s_cpu` (default 0.10, flag `--placement-cpu-slack`, range from 0, where 0 plans to exactly `C_cpu`); memory has no slack. Load placement is on by default, with no shadow mode.
+separately. Per-node measurements come from cgroups each heartbeat; per-action-key costs are learned; the memory kill-and-retry ladder is unchanged. CPU admission is bounded by capacity plus a tunable slack `s_cpu` (default 0.10, flag `--placement-cpu-slack`, range from 0, where 0 plans to exactly `C_cpu`); memory has no slack. On a host the job placer books by curve (`--placement-curves on`), the CPU limit is the host's cores with no slack ([curve-sum.md](curve-sum.md)); the slack stays the bound of every host the scheduler's own test judges. Load placement is on by default, with no shadow mode.
 
 The flat rule (Signals, Learned cost, Admission, the overshoot bound, Starvation) is self-contained and complete without profiles. The Time profiles section is a layer on top of it:
 it changes how a lease's cost is expressed (a curve instead of a number) and how the predicate is evaluated (at each future minute), and every case it does not cover falls back to the flat
@@ -82,8 +82,8 @@ is dropped, and a dropped reading needs two new accepted readings before the wor
 `measured_cpu` = `busy + busy * min(delta pressure, delta mono) / delta mono` (`NodeLoad::demand_millicores_since`): the busy cores plus the busy cores times the share of the
 window in which some task waited for a CPU. The kernel weighs each CPU's waiting time by the time it was not idle, so that product is at most the mean number of tasks that
 waited: `measured_cpu` is a lower bound on the runnable tasks, and it reaches up to twice the busy cores, where busy cores stop at the host's. A window in which either reading
-has no pressure counter (0), or the counter went back, adds nothing. Admission, scoring and the curve hosts' residual use the larger of the last two windows (a rise is believed
-at once, a fall after two windows). Values that fail `validate` (implied busy cores above
+has no pressure counter (0), or the counter went back, adds nothing. Admission and scoring use the larger of the last two windows (a rise is believed
+at once, a fall after two windows); a curve host's reading term uses the newest window alone, so a fall lowers its sum at once. Values that fail `validate` (implied busy cores above
 4x the capacity in cores, memory above 4x capacity, counter going back) count as absent. All arithmetic is integer, saturating or `u128`. A signal older
 than three windows is stale. `W` is the heartbeat interval the welcome sets (5 s by default).
 
@@ -273,11 +273,14 @@ asserts a wrong profile. The **shape guard** (per key): 2 of the last 3 runs, or
 is a statement about the whole population, so that a single noisy minute does not demote a key. Lowering `g` further (admitting more at a larger worst case, `r_b k / g` for a wrong profile) is a later decision from the histograms
 and not part of shipping; the off switch keeps the flat rule one setting away.
 
-The job service's live path does not use these lease curves for memory. Its memory shadow
-([placement-profiles-live.md](placement-profiles-live.md) section 2) projects a job per 2 s slot of its class's
-profile, not by the remaining maximum, and books nothing. On its memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, and every Mac that reports its compressor, unless `--memory-curve-hosts` narrows them), the job service
-books memory by each job's mean memory row at its own age, per 2 s slot ([memory-over-time.md](memory-over-time.md),
-section 2), not by these lease curves.
+The job service's live path does not use these lease curves, for CPU or for memory. A job's class has a curve of 128 points
+and a period, a host's CPU and memory are the exact sum of its jobs' curves each at its own age, and the limit of a curve host's
+CPU is its cores, with no slack ([curve-sum.md](curve-sum.md), [placement-profiles-live.md](placement-profiles-live.md) section 3).
+Its memory shadow ([placement-profiles-live.md](placement-profiles-live.md) section 2) computes the memory sum and books nothing.
+On its memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, and
+every Mac that reports its compressor, unless `--memory-curve-hosts` narrows them), the job service books memory by the sum
+([memory-over-time.md](memory-over-time.md), section 2), not by these lease curves. `--cpu-slack` below still bounds the hosts
+the scheduler's own test judges.
 
 ## Starvation
 A host marked for a whole-node request (reserved or draining for a whole-machine, exclusive or VM lease) is excluded **before** the load predicate and before scoring: its load falls as it drains, which would otherwise let the predicate pass it for work that refills it, so the whole-node request would miss its deadline. The existing mark is the gate; the predicate never sees such a host.
