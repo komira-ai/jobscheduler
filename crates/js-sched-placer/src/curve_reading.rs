@@ -23,15 +23,13 @@
 use js_sched::LoadView;
 
 /// `L`: what the scheduler holds on a host beyond its jobs, in millicores: its leases and VMs
-/// less what the host's live jobs book, `flat_sum`. A host in fallback (no usable reading)
-/// holds at least what the scheduler charges it.
+/// less what the host's live jobs book, `flat_sum`. It is the bookings alone, also for a host in
+/// fallback: the CPU the scheduler charges such a host before a new lease
+/// ([`LoadView::left_cpu_millis`]) can be more (a worker that never sent a reading charges each
+/// lease at least a core), and that floor is not held CPU: the jobs' terms hold what each job
+/// books, and the floor on top would count it a second time.
 pub(super) fn leases_of(view: &LoadView, flat_sum: u64) -> u64 {
     let bookings = view.predicted_cpu_millis.saturating_add(view.vm_cpu_millis);
-    let bookings = if view.fallback {
-        bookings.max(view.left_cpu_millis)
-    } else {
-        bookings
-    };
     bookings.saturating_sub(flat_sum)
 }
 

@@ -31,12 +31,12 @@ fn view(fallback: bool, (predicted, left, vm): (u64, u64, u64), newest: Option<u
 }
 
 /// Asserts what the scheduler holds beyond the jobs is its leases and VMs less the jobs' flat
-/// numbers, at least 0; and that a host in fallback holds at least what the scheduler charges it
-/// before a new lease: 12 000 m of leases and 3000 m of VMs under jobs booked 10 000 m flat is
-/// 5000 m; jobs booked more than that is 0 (saturating, never negative); in fallback with 20 000 m
-/// charged, it is 20 000 m less the flat numbers, and with less charged than booked the booking.
-/// Catches a lease count that drops the VMs, one that goes below 0, and a fallback host charged
-/// less than the scheduler does.
+/// numbers, at least 0, and the same for a host in fallback: 12 000 m of leases and 3000 m of VMs
+/// under jobs booked 10 000 m flat is 5000 m; jobs booked more than that is 0 (saturating, never
+/// negative); a host in fallback that the scheduler charges 20 000 m before a new lease (a floor
+/// on each lease, not booked CPU) holds 5000 m all the same, as with less charged. Catches a lease
+/// count that drops the VMs, one that goes below 0, and a fallback host charged the scheduler's
+/// floor on top of the jobs' terms, which hold their bookings already.
 #[test]
 fn what_the_scheduler_holds_beyond_the_jobs_is_its_leases_and_vms_less_their_flat_numbers() {
     let read = view(false, (12_000, 0, 3_000), Some(1));
@@ -44,7 +44,7 @@ fn what_the_scheduler_holds_beyond_the_jobs_is_its_leases_and_vms_less_their_fla
     assert_eq!(leases_of(&read, 15_000), 0);
     assert_eq!(leases_of(&read, 40_000), 0, "saturating");
     let fallback = view(true, (12_000, 20_000, 3_000), None);
-    assert_eq!(leases_of(&fallback, 10_000), 10_000);
+    assert_eq!(leases_of(&fallback, 10_000), 5_000);
     let low = view(true, (12_000, 9_000, 3_000), None);
     assert_eq!(leases_of(&low, 10_000), 5_000);
 }
