@@ -37,7 +37,7 @@ pub(super) fn leases_of(view: &LoadView, flat_sum: u64) -> u64 {
 
 /// What the host's newest window read, in millicores, with the VMs' CPU; `None` for a host with
 /// no usable reading.
-pub(super) fn reading_of(view: &LoadView) -> Option<u64> {
+pub(in crate::engine) fn reading_of(view: &LoadView) -> Option<u64> {
     let newest = view.measured_newest_cpu_millis.filter(|_| !view.fallback)?;
     Some(u64::from(newest).saturating_add(view.vm_cpu_millis))
 }

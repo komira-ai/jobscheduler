@@ -440,10 +440,10 @@ fresh, judged or not.
 - **What it no longer does.** The shadow's per-slot projection of each host by its jobs' curves with the margin, its
   counts against it (`js_memory_curve_placements_total` and its kin) and the count of placements the charge admitted
   and the projection refused are removed with that projection. There is one charge to count.
-- **The records.** Beside them, each host's charge and each running job's row are compared with what was later held
-  (`js_host_memory_held_*`, `js_job_memory_held_*`, step A of memory-host-charge.md); a host's reading there is its
-  non-file memory and its swap in use together. The label `charge="today"` is the
-  charge the walk judged and `charge="mean"` the mean charge computed for every host, judged or not.
+- **The records.** Beside them, each host's sums are compared with what its readings later showed
+  (`js_host_sum_prediction_*`, the recorder of memory-host-charge.md), for CPU and memory, at 0, 60, 300 and 900 s
+  ahead, by `definition` `ended0` (the sum placement reads) and `survivor`; a host's memory reading there is what
+  its jobs held, or, from an agent that does not report it, its non-file memory and its swap in use together.
 - **The counts are taken while the farm packs by flat bookings** on every host not judged. Packing by the mean
   charge is denser by design. A miss that is harmless at flat density can cost swap at 95%.
 - **DECIDES:** keep the mean charge on a named host only while the readings above its charge stay under section 6's
@@ -543,9 +543,11 @@ From the first defence to the last.
    - zswap keeps the first pages compressed in memory, so a small miss costs CPU, not disk.
    - Encryption is needed because run files on a tmpfs can be swapped (`crates/js-agent/src/cli.rs:221-224`).
    - Swap is never room: nothing books it.
-   - **DECIDES:** the size is at least twice the largest shortfall of a reading above the host's charge
-     (`js_host_memory_held_above_bytes_total`). If that is above 16 GiB, the cushion grows to match. If it is above
-     32 GiB, the step stops.
+   - **DECIDES:** the size is at least twice the mean absolute error of the host's memory sum against its readings,
+     the largest over the offsets (`js_host_sum_prediction_error_abs_sum_total` over `js_host_sum_predictions_total`,
+     resource `memory`, `definition="ended0"`). The counters hold sums, so the largest single shortfall is not
+     recorded; the swap in use of the named host during the stages (section 6) is what shows it. If the mean is above
+     8 GiB, the cushion grows to match. If it is above 16 GiB, the step stops.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
 5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today;
@@ -590,7 +592,7 @@ Since the ruling at the top of this page, the six checks below are measurements:
 charged its mean row from its first kept memory run whatever they say, and `/metrics`
 counts the classes that pass each (`js_memory_curve_class_checks`). As designed, a class booked
 flat at the next pass unless all six held. The checks score runs against the 90th-percentile curve, which charges no
-host; they do not measure the mean charge (the records of `js_host_memory_held_*` do).
+host; they do not measure the sum placement reads (the records of `js_host_sum_prediction_*` do).
 1. **Scored:** 16 scored memory runs (`CHECK_RUNS`), as CPU's check 1.
 2. **Shaped:** the memory profile's existing `shaped` test, curve error at most 80% of flat (`FIT_PERMILLE`). A class
    whose memory does not change over its life gains nothing.
@@ -719,8 +721,7 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
 |---|---|---|
 | Every host's agent records series | the agents' flags (`--memory-series`) | on every host |
 | Placements the mean charge would make sooner, Linux hosts | the `sooner` count of `js_memory_remaining_max_placements_total` in shadow over its three verdicts | at least 5% |
-| Readings above the host's charge | `js_host_memory_held_above_total` over the `js_host_memory_held_over_predicted` count, `charge="today"`, per host and slot | under 1% |
-| Shortfall when above: p99, and the largest | `js_host_memory_held_above_bytes_total` over `js_host_memory_held_above_total`, per host and slot (the mean shortfall; the largest from the per-slot records) | p99 at most 12.6 GiB; largest at most half the swap |
+| Readings above the host's sum | the signed error over the pair count (`js_host_sum_prediction_error_signed_sum` over `js_host_sum_predictions_total`, resource `memory`, `definition="ended0"`), per host and offset: positive when the readings are above the sum. The records the earlier gates (the share of readings above under 1%, the shortfall when above at most 12.6 GiB) read are gone; the counters hold sums, so the gate is on means | the mean signed error at 0 s and 60 s is at most 1% of the host's schedulable memory above 0, and the mean absolute error at 900 s at most 12.6 GiB (`abs_sum_total` over `predictions_total`) |
 | Hosts refused as `memory-no-swap` | `js_placement_refusals_total`, reason `memory-no-swap` | none on a host that has swap; each is a hello that reports none |
 | Refusals by reason, `booked-memory` against `cpu` and `cpu-curve` | `js_placement_refusals_total` | memory refuses at least as often as CPU |
 | Largest memory a job names | `js usage` | below 90% of a host |
@@ -734,7 +735,7 @@ These are measured at flat density (section 2). Only the canary measures a named
 |---|---|---|
 | Host-memory ends | `/metrics` (build step 1) | any one on a named host |
 | Swap in use | `/metrics` | above half the swap at any time |
-| Readings above the host's charge | `js_host_memory_held_above_total` over the `js_host_memory_held_over_predicted` count, `charge="today"`, per host and slot | above 1% |
+| Readings above the host's sum | the mean signed error as in the gate above | on the named host, above 1% of its schedulable memory at 0 s or 60 s |
 | Late runs: runs longer than their class's 90th percentile run time | job records | on the named host, more than twice the flat host's share |
 | Run time per class | job records | p50 more than 5% slower than on the flat host |
 | Queue wait and jobs per hour | `js usage` | no better than the flat host after a working day: memory curves buy nothing there, so turn them off |
@@ -749,7 +750,7 @@ The build adds to `/metrics`:
 - the mean charge's own placement verdicts (`js_memory_remaining_max_*`, step 3; the shadow's own verdicts and
   projection counters are deleted). Its too-low and check counters, which
   read the largest figure of a host's per-slot charge, were replaced by the per-slot records of
-  [memory-host-charge.md](memory-host-charge.md), section 6, step A (`js_host_memory_held_*`, `js_job_memory_held_*`);
+  the recorder of [memory-host-charge.md](memory-host-charge.md) (`js_host_sum_prediction_*`);
 - a `memory-curve` refusal reason, now the first slot over of a candidate's row, a `memory-no-swap` refusal reason for a
   judged host with no swap behind its jobs, and a count of memory-curve classes against flat.
 

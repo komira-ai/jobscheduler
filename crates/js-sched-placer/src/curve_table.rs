@@ -13,11 +13,12 @@ use js_sched::{CurveTerms, Refusal, RefusalKind};
 use js_sizing::{HostSum, JobCurve, JobTerm, Peak};
 use js_types::PREDICTION_SLOTS;
 
+use crate::curves::SumView;
 use crate::sizes::PREDICTION_SLOT_MS;
 
 /// A curve host's CPU, in millicores, over the offsets ahead.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct HostTable {
+pub(in crate::engine) struct HostTable {
     /// What the host's jobs and leases are predicted to use at each offset, the readings'
     /// correction faded in.
     sum: HostSum,
@@ -89,8 +90,23 @@ impl HostTable {
     }
 
     /// The largest total the sum reaches over all offsets, and where it first does.
-    pub(super) fn peak(&self) -> Peak {
+    pub(in crate::engine) fn peak(&self) -> Peak {
         self.sum.peak()
+    }
+
+    /// The total `s_ms` ahead ([`HostSum::total_at`]).
+    pub(in crate::engine) fn total_at(&self, s_ms: u64) -> u64 {
+        self.sum.total_at(s_ms)
+    }
+
+    /// The sum as `/metrics` reads it: the total now, the largest total and where it first is.
+    pub(in crate::engine) fn view(&self) -> SumView {
+        let peak = self.peak();
+        SumView {
+            now: self.sum.total_at(0),
+            max: peak.total,
+            max_offset_ms: peak.at_ms,
+        }
     }
 
     /// Adds a job placed now, its `term` held to the host's cores, with no correction.
@@ -116,11 +132,6 @@ impl HostTable {
     /// The sum now.
     pub(super) fn now(&self) -> u64 {
         self.sum.total_at(0)
-    }
-
-    /// The total `s_ms` ahead ([`HostSum::total_at`]).
-    pub(super) fn total_at(&self, s_ms: u64) -> u64 {
-        self.sum.total_at(s_ms)
     }
 
     /// What the readings add to the total `s_ms` ahead ([`HostSum::correction_at`]).

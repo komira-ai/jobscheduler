@@ -70,14 +70,14 @@
 //! Under `shadow` and `on` every other host the room holds to a memory capacity and whose reading
 //! is at most [`FRESH_MS`] old has the sum computed the same way, for the memory shadow's counts
 //! ([`super::memory_shadow`]) and the record of what each prediction met
-//! ([`super::memory_held`]).
+//! ([`super::recorder`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_caps::{COMPRESSOR, FLAG_SET, MEMORY_CAP_BYTES, SWAP_BYTES, ZSWAP};
 use js_jobs::JobId;
 use js_sched::{CurveTerms, Refusal, RefusalKind};
-use js_sizing::{HostSum, JobCurve, JobTerm, Key, MemoryCurve, Peak};
+use js_sizing::{HostSum, JobCurve, JobTerm, Peak};
 use js_types::PREDICTION_SLOTS;
 use js_types::sched::{FarmTime, OperationId, WorkerId};
 use js_types::{HostId, Shape};
@@ -85,6 +85,7 @@ use js_types::{HostId, Shape};
 use super::Engine;
 use super::jobs_walker::Walker;
 use super::memory_shadow::FRESH_MS;
+use crate::curves::SumView;
 use crate::map;
 use crate::sizes::{Curves, PREDICTION_SLOT_MS};
 
@@ -129,6 +130,7 @@ impl HostCharge {
     }
 
     /// What `job`'s term is `s_ms` ahead, when it is one of the sum's.
+    #[cfg(test)]
     pub(super) fn job_at(&self, job: &JobId, s_ms: u64) -> Option<u64> {
         let at = self.jobs.iter().position(|held| held == job)?;
         self.sum.terms().get(at).map(|term| term.at(s_ms))
@@ -137,6 +139,16 @@ impl HostCharge {
     /// The most the host's total reaches ahead, and where it first does.
     pub(super) fn peak(&self) -> Peak {
         self.sum.peak()
+    }
+
+    /// The sum as `/metrics` reads it: the total now, the largest total and where it first is.
+    pub(super) fn view(&self) -> SumView {
+        let peak = self.peak();
+        SumView {
+            now: self.sum.total_at(0),
+            max: peak.total,
+            max_offset_ms: peak.at_ms,
+        }
     }
 
     /// Whether a job charged `term` from now fits the host at every point of it above 0.
@@ -222,9 +234,6 @@ struct HeldNow {
 /// What the memory charge keeps for the walk under way.
 #[derive(Debug, Default)]
 pub(super) struct RemainingBook {
-    /// The memory curve each class charges for a flat booking, as the walk read it (`None`: the
-    /// class books flat).
-    curves: BTreeMap<(Key, u64), Option<MemoryCurve>>,
     /// What each running job's agent last reported it holds, by job: replaced for a host at
     /// each of its beats, and kept for the live jobs alone.
     held_now: BTreeMap<JobId, HeldNow>,
@@ -304,20 +313,6 @@ impl Engine {
         shape.is_some_and(|shape| shape.capabilities().contains_key(COMPRESSOR))
     }
 
-    /// The memory curve `key`'s class charges for a flat booking of `flat` at `now`, read once a
-    /// walk; `None` when it books flat.
-    pub(super) fn memory_charge(
-        &mut self,
-        key: &Key,
-        flat: u64,
-        now: FarmTime,
-    ) -> Option<MemoryCurve> {
-        let sizes = &self.sizes;
-        let cached = self.remaining.curves.entry((key.clone(), flat));
-        let curve = cached.or_insert_with(|| sizes.memory_charge_of(key, flat, now));
-        curve.clone()
-    }
-
     /// What `job`'s agent last reported it holds, in bytes, when the report came from `host`,
     /// where the walk holds the job, and is at most [`FRESH_MS`] old at `now`.
     pub(super) fn held_now(&self, job: &JobId, host: &HostId, now: FarmTime) -> Option<u64> {
@@ -340,7 +335,6 @@ impl Engine {
         if self.curves == Curves::Off {
             return;
         }
-        self.held_reported(host, memory, now);
         let held = &mut self.remaining.held_now;
         held.retain(|_, held| held.host != *host);
         for (job, bytes) in memory {
@@ -361,7 +355,6 @@ impl Engine {
     /// memory; else a fresh one), the hosts refused for want of swap, and, under `on`, the room
     /// leaving each host the walk judges to the walk's test.
     pub(super) fn begin_remaining_walk(&mut self, hosts: &[&HostId], now: FarmTime) {
-        self.remaining.curves.clear();
         self.remaining.judged.clear();
         self.remaining.no_swap.clear();
         let live = &self.book.live;

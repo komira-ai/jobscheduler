@@ -56,6 +56,8 @@ use crate::room::Room;
 use crate::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize, Curves, JobSizes};
 use crate::telemetry::{HostLoad, Telemetry};
 
+#[path = "curve_oldest.rs"]
+mod curve_oldest;
 #[path = "curve_room.rs"]
 mod curve_room;
 #[path = "jobs.rs"]
@@ -76,8 +78,6 @@ mod jobs_retry;
 pub(crate) mod jobs_seen;
 #[path = "jobs_walker.rs"]
 mod jobs_walker;
-#[path = "memory_held.rs"]
-mod memory_held;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]
@@ -87,6 +87,8 @@ mod memory_sum;
 pub use jobs_seen::TablesFrom;
 #[path = "open_files_learned.rs"]
 mod open_files_learned;
+#[path = "recorder.rs"]
+mod recorder;
 #[path = "refusals.rs"]
 pub mod refusals;
 #[path = "whole.rs"]
@@ -196,6 +198,9 @@ pub struct Engine {
     /// memory sum, the hosts whose memory the walk judges by it and the judged hosts it refuses for
     /// want of swap (`memory_room`).
     remaining: memory_room::RemainingBook,
+    /// What each host's predictions of its sums later met, under `shadow` and `on`
+    /// ([`recorder`]).
+    records: recorder::RecordBook,
     /// How many placement rounds the walks over the queued jobs ran, for the tests that
     /// count them ([`jobs`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -232,6 +237,7 @@ impl Engine {
             book: curve_room::CurveBook::default(),
             memory: memory_shadow::MemoryShadow::default(),
             remaining: memory_room::RemainingBook::default(),
+            records: recorder::RecordBook::default(),
             #[cfg(any(test, feature = "test-support"))]
             job_rounds: 0,
         }
@@ -310,6 +316,7 @@ impl Engine {
     /// Adds `booked`, an allocation the pass committed on `host` outside the walk (a whole-host
     /// job), to the ledger the walk that follows is held to.
     pub(crate) fn room_add(&mut self, host: &HostId, booked: js_jobs::Booked) {
+        self.record_placed(host);
         self.room.add(host, booked);
     }
 
@@ -439,6 +446,7 @@ impl Engine {
         let after = (self.sched.leases_held(), self.sched.queued_len());
         if load.is_some() {
             if self.sched.load_counters().readings_accepted > accepted {
+                self.cpu_heard(host, now);
                 let earlier = self.at_reading.insert(host.clone(), (now, jobs));
                 // The reading just accepted covers the leases held at the one before it, so its
                 // window opened then; after a first or dropped reading it covers nothing.

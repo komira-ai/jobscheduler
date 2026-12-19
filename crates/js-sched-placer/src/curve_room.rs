@@ -61,10 +61,11 @@ use js_types::sched::{FarmTime, WorkerId};
 use js_types::{CpuBasis, HostId, Slots};
 use tracing::warn;
 
+use super::curve_oldest::{OldestRoom, OldestWatch};
 use super::jobs::JobHosts;
 use super::jobs_walker::Walker;
 use super::{Engine, jobs};
-use crate::curves::CurveView;
+use crate::curves::{CurveView, SumView};
 use crate::map;
 use crate::place::SchedPlacer;
 use crate::sizes::{
@@ -128,15 +129,19 @@ pub(super) struct CurveBook {
     /// engine read of their jobs.
     pub(super) live: BTreeMap<JobId, LiveJob>,
     /// The table of each curve host of the walk under way, or of the last walk.
-    tables: BTreeMap<HostId, HostTable>,
+    pub(super) tables: BTreeMap<HostId, HostTable>,
     /// The curves the walk under way has read, so a class's runs are weighed once at its time.
     pub(super) curves: CurveCache,
-    /// The largest total each curve host's sum reaches ahead, as the last walk ended.
-    peaks: BTreeMap<HostId, u64>,
+    /// Each curve host's sum as the last walk ended: its total now, the largest total it reaches
+    /// ahead and where.
+    sums: BTreeMap<HostId, SumView>,
     /// Under [`Curves::Shadow`], the queued jobs logged as placed by their curve while the flat
     /// placement placed them nowhere: logged once while they wait, until placed or gone from the
     /// queue ([`shadow`]).
     shadowed: BTreeSet<JobId>,
+    /// The oldest queued job of the pass and what the walk found of its CPU room on the tables
+    /// ([`super::curve_oldest`]).
+    pub(super) oldest: OldestWatch,
     /// What each job placed in the walk under way was predicted, kept until the walk hands the
     /// placements to their commits ([`predict`]).
     predictions: BTreeMap<JobId, js_types::Prediction>,
@@ -246,15 +251,18 @@ impl Engine {
         let (curve_classes, flat_classes, checks) = self.sizes.curve_counts();
         let (memory_curve_classes, memory_flat_classes, memory_checks) =
             self.sizes.memory_curve_counts();
-        let host_peaks = match self.curves {
-            Curves::On => self.book.peaks.clone(),
+        let host_sums = match self.curves {
+            Curves::On => self.book.sums.clone(),
             Curves::Shadow | Curves::Off => BTreeMap::new(),
         };
+        let host_peaks = host_sums.iter().map(|(host, sum)| (host.clone(), sum.max));
         let view = CurveView {
             curve_classes,
             flat_classes,
             checks,
-            host_peaks,
+            host_peaks: host_peaks.collect(),
+            host_sums,
+            predictions: self.records.view.clone(),
             memory_curve_classes,
             memory_flat_classes,
             memory_checks,
@@ -337,6 +345,7 @@ impl Engine {
         now: FarmTime,
     ) {
         let hosts: Vec<&HostId> = hosts.collect();
+        let offered: BTreeSet<HostId> = hosts.iter().map(|host| (*host).clone()).collect();
         self.book.curves.clear();
         self.begin_memory_walk(&hosts, queued, now);
         let ids: BTreeSet<&JobId> = queued.iter().map(|job| &job.id).collect();
@@ -352,6 +361,17 @@ impl Engine {
             tables.insert(host.clone(), table);
         }
         self.book.tables = tables;
+        self.record_walk(&offered, now);
+    }
+
+    /// Whether `term`, a new job's CPU from its start, fits the table of some curve host of the
+    /// walk, and which hosts the walk judges by their tables ([`super::curve_oldest`]).
+    pub(super) fn room_for(&self, term: &JobCurve) -> OldestRoom {
+        let tables = &self.book.tables;
+        OldestRoom {
+            fits: tables.values().any(|table| table.fits(term)),
+            hosts: tables.keys().cloned().collect(),
+        }
     }
 
     /// The cores of `worker` and the most a host judged by the scheduler's own CPU test may be
@@ -368,7 +388,7 @@ impl Engine {
 
     /// The table of `host` as the walk at `now` finds it: a term for each of its live jobs, held to
     /// the host's cores, `L` and the host term of its reading ([`reading`]).
-    fn table_of(&mut self, host: &HostId, now: FarmTime) -> HostTable {
+    pub(super) fn table_of(&mut self, host: &HostId, now: FarmTime) -> HostTable {
         let worker = map::worker(host);
         let (cores, _) = self.limit_of(&worker);
         let live = self.book.live.values().filter(|held| held.host == *host);
@@ -587,6 +607,7 @@ impl Engine {
     /// the shadow logged it while it waited.
     pub(super) fn placed_by_curve(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
         self.predict(walker, host, now);
+        self.record_placed(host);
         self.book.shadowed.remove(&walker.job);
         let term = walker.cpu_term();
         self.book
@@ -596,13 +617,13 @@ impl Engine {
             .for_each(|table| table.add(&term));
     }
 
-    /// Keeps the largest total of each curve host's sum as the walk ended, for `/metrics`, and ends
-    /// the memory shadow's walk at `now`.
-    pub(super) fn end_curve_walk(&mut self, now: FarmTime) {
-        self.end_memory_walk(now);
-        let peaks = self.book.tables.iter();
-        self.book.peaks = peaks
-            .map(|(host, table)| (host.clone(), table.peak().total))
+    /// Keeps each curve host's sum as the walk ended (its total now, its largest total and where
+    /// that is first reached), for `/metrics`, and ends the memory shadow's walk.
+    pub(super) fn end_curve_walk(&mut self) {
+        self.end_memory_walk();
+        let sums = self.book.tables.iter();
+        self.book.sums = sums
+            .map(|(host, table)| (host.clone(), table.view()))
             .collect();
     }
 }
@@ -659,6 +680,7 @@ pub(super) use fill::Fill;
 
 #[path = "curve_reading.rs"]
 mod reading;
+pub(super) use reading::reading_of;
 
 #[path = "curve_table.rs"]
 mod table;

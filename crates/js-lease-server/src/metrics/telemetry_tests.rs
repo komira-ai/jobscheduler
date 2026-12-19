@@ -3,6 +3,7 @@
 
 use js_registry::HostMark;
 use js_sched::{LoadCounters, LoadView};
+use js_sched_placer::curves::SumView;
 use js_sched_placer::telemetry::{
     CheckCounts, CurveChecks, HostLoad, RatioHistogram, RunFit, Telemetry,
 };
@@ -29,6 +30,10 @@ fn host(
         host: HostId::new(name).unwrap(),
         cpu: Split::of(8000, cpu),
         memory: Split::of(1 << 30, memory),
+        cpu_flat: cpu,
+        memory_flat: memory,
+        cpu_sum: None,
+        memory_sum: None,
         mark,
         live: true,
         cpu_pressure_some_usec,
@@ -332,6 +337,34 @@ fn the_hosts_kept_empty_are_the_live_ones_with_no_mark_and_nothing_booked() {
     ];
     let text = section(hosts, None);
     assert!(text.contains("\njs_hosts_kept_empty 2\n"), "{text}");
+}
+
+/// Asserts that a host judged by curve with no job on it is kept empty although its sum is above
+/// 0: the sum holds what the host's reading shows in use (the system's own CPU and memory), the
+/// jobs' bookings are what the gauge counts. It catches a count read from the corrected sum,
+/// which no live curve host would ever leave at 0.
+#[test]
+fn a_curve_host_with_no_job_booked_is_kept_empty_whatever_its_sum_is() {
+    let sum = SumView {
+        now: 700,
+        max: 700,
+        max_offset_ms: 0,
+    };
+    let idle = HostSeen {
+        cpu: Split::of(8000, 700),
+        memory: Split::of(1 << 30, 900),
+        cpu_flat: 0,
+        memory_flat: 0,
+        cpu_sum: Some(sum),
+        memory_sum: Some(SumView { now: 900, ..sum }),
+        ..host("host-a", (0, 0), None, (None, None))
+    };
+    let busy = HostSeen {
+        cpu_flat: 100,
+        ..host("host-b", (0, 0), None, (None, None))
+    };
+    let text = section(vec![idle, busy], None);
+    assert!(text.contains("\njs_hosts_kept_empty 1\n"), "{text}");
 }
 
 /// Asserts that a scrape reads the telemetry of the placer of the server: none for a server

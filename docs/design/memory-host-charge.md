@@ -29,8 +29,10 @@ they disagree this note wins:
 - **The refusal** is `memory-curve` with the sum, the point, the limit, the offset of the largest total and the readings'
   correction there (the host term and the jobs' corrections), said at info once a minute per host. The diagnostic of the top jobs and classes (`memory_terms`) was
   removed with the rows.
-- **Recorded, not placed**: step A's records still keep the old mean rows beside the sum's total (`memory_held.rs`),
-  from the `MemoryCurve` of `js-sizing`, which the prediction also uses.
+- **Recorded, not placed**: the recorder (`recorder.rs`) keeps, as a walk begins, what each host's CPU and memory sums
+  predict now, 60 s, 300 s and 900 s ahead, by the sum placement reads (`ended0`) and by the same sum built from only
+  the runs that reached each point (`survivor`), and compares them with the host's first reading at or after the moment
+  (`js_host_sum_prediction_*`). The old mean rows and the per-job records are gone.
 
 Swap and zswap are the margin. Nothing in our code ends a job on memory. The page follows
 [memory-over-time.md](memory-over-time.md), which has the rest of the memory booking and its build steps.
@@ -506,32 +508,29 @@ The order: measure first, then a shadow, then switch one node at a time. Each st
 request, and the tests come first in each step.
 
 ### Step A. Record predicted against held, with no decision changed
-1. **Per host, per slot-ahead bucket.** The buckets are `k` = 0, 8, 32, 64, 90 and 119: now, 16 s,
-   64 s, 128 s, about 12 minutes and about 30 minutes ahead.
-   - At each walk, the placer keeps `H(k)` for those `k`, with the time each is for.
-   - When a fresh reading passes that time, it records the reading against the prediction.
-   - It counts only a host with no placement since the prediction. So the reading has no jobs the
-     prediction did not know.
-2. **Per job.** Each live job's row at the walk is compared with its own report at the later time.
-   This series has no placement bias.
-3. **Both charges.** Step A records today's charge and the mean charge side by side, from the first
-   day. Since step D the `today` series (`charge="today"`) is the charge the walk judged, which is the mean charge
-   on a judged host.
-4. **Exported on `/metrics`, for each host and bucket:**
-   - a histogram of held divided by predicted;
-   - a counter of readings above the prediction, and by how much.
-
-   These replace the held-out check of `remaining_max`.
-5. **A store dump, read once.** It gives the span maximum less the span mean, by class and slot
+Built, and replaced by the recorder of the memory sum (`crates/js-sched-placer/src/recorder.rs`). The first records
+kept the mean rows by slot and the per-job rows; they are gone, with their histograms.
+1. **Per host, per offset.** The offsets are now, 60 s, 300 s and 900 s ahead.
+   - At each walk, the recorder keeps the total of the host's sum for those offsets, with the time each is for, for CPU
+     and for memory, by two definitions: `ended0` (the sum placement reads) and `survivor` (each point the weighted mean
+     over only the runs that reached it).
+   - When a reading at or after that time comes, at most 15 s after it, it records the reading against the prediction.
+   - It counts only a prediction with no placement on the host since it was made, and no job the walks found there that
+     it did not know. So the reading has no jobs the prediction did not charge.
+2. **Exported on `/metrics`, for each host, resource, offset and definition:** the signed error sum
+   (`js_host_sum_prediction_error_signed_sum`), the absolute error sum
+   (`js_host_sum_prediction_error_abs_sum_total`) and the pair count (`js_host_sum_predictions_total`). The mean error is
+   the sum over the count. The per-job series is not kept.
+3. **A store dump, read once.** It gives the span maximum less the span mean, by class and slot
    (section 3.2), and the runs not learned (section 3.3).
 
 **Tests first.**
 - A scripted curve and reading. The recorded pair equals the figures exactly.
 - A placement since the prediction excludes the pair.
-- A reading older than `FRESH_MS` records nothing.
+- A reading older than 15 s past the moment records nothing.
 
-**What a bad result looks like.** The mean charge's readings above prediction are frequent in the
-near buckets. Then the mean predicts too low, and swap pays often.
+**What a bad result looks like.** The mean signed error is positive and large in the near offsets. Then the sum
+predicts too low, and swap pays often.
 
 ### Step B. Shadow the mean charge beside today's
 Built, and removed in step D. The memory shadow (`memory_shadow.rs`) computed `H(k)` by section 1 beside today's. For

@@ -418,6 +418,7 @@ impl Engine {
         self.sizes.set_bounds(bounds_of(self.capacities()));
         let day = day_of(now);
         self.begin_curve_walk(nodes.keys(), queued, now);
+        self.note_oldest(queued, open, now);
         let mut walkers: Vec<Walker> = Vec::new();
         for job in queued.iter().skip(from) {
             let sized = self.sized_job(job, day, open);
@@ -477,7 +478,7 @@ impl Engine {
         let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
         let ends = std::mem::take(&mut walk.ends);
         self.sched.drop_matches();
-        self.end_curve_walk(now);
+        self.end_curve_walk();
         let end = WalkEnd::of(began, walked, (&walkers, &ends));
         let walkers = walkers.into_iter().skip(behind);
         let decided = walkers.zip(placed).zip(usable.iter().skip(behind));
@@ -701,7 +702,7 @@ impl SchedPlacer {
             ..*hosts
         };
         let (live, queued, marks) = (&tables.live, &tables.queued, &tables.marks);
-        let store_now = super::jobs_oldest::told(jobs, tables, hosts.open, metrics);
+        let (store_now, oldest) = super::jobs_oldest::read(jobs, tables);
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
@@ -782,7 +783,15 @@ impl SchedPlacer {
             }
         }
         let walk = (&ready[..], behind, seed);
-        let (decided, waiting, end) = self.engine().walk_from(walk, hosts.open, now, true);
+        let (decided, waiting, end, curved) = {
+            let mut engine = self.engine();
+            engine.watch_oldest(oldest.as_ref().map(|oldest| oldest.job().clone()));
+            let (decided, waiting, end) = engine.walk_from(walk, hosts.open, now, true);
+            (decided, waiting, end, engine.take_oldest_room())
+        };
+        if let Some(oldest) = oldest {
+            oldest.told((hosts.open, live.as_slice()), curved, metrics);
+        }
         let next = decided
             .is_empty()
             .then(|| Resume::new(&ready, hosts.open, end));

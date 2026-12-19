@@ -348,7 +348,7 @@ no job is placed, moved, throttled or killed by it, and the start path is unchan
   `js_host_memory_projection_short_bytes_total` were removed with the projection.
 - **Not gated on overruns, unlike CPU's check 3.** The profile's overrun flag compares a run's peak with its start
   slots' 90th percentile only, so every long run whose peak comes after 128 s counts as one. The held records
-  (`js_host_memory_held_*`) measure calibration instead; an enforcing step chooses its gate from them.
+  (`js_host_sum_prediction_*`) measure calibration instead; an enforcing step chooses its gate from them.
 - **What the recorded data says (MEASURED, one hour of usage records: 10,191 runs with a peak, no memory series).**
   The usage records carry each run's peak but not its memory series, which only the job store holds, so this
   bounds the tail and cannot measure the shape:
@@ -683,7 +683,11 @@ The live mode books today's memory figure, so its fallback is today's:
   under `shadow` and under `on` (under `shadow` no class is booked by its curve; the counts say which would be). `state` is
   a label name the metrics already use (`js_jobs{state}`); its values here are new.
 - **`js_host_cpu_booked_peak_millicores{host}`:** the largest total of each host's sum, with a line for a host
-  only under `on`. It sits beside the existing `js_host_cpu_booked_millicores`, which stays the sum of flat numbers.
+  only under `on`. `js_host_cpu_booked_millicores` is the host's sum now (the corrected sum at s = 0) on such a host,
+  and `js_host_cpu_booked_flat_millicores` keeps the sum of flat numbers. `js_host_cpu_booked_max_millicores` and
+  `js_host_cpu_booked_max_offset_seconds` say the largest total and where it first comes; memory has the same four
+  (`js_host_memory_booked_bytes`, `_flat_bytes`, `_max_bytes`, `_max_offset_seconds`) on a host whose memory it judges.
+  `js_queue_oldest_age_seconds_while_free_cpu` counts a pass whose oldest job's CPU curve fits some curve host's sum.
 - **`js_curve_checks_total{resource,status}` and `js_curve_overruns_total{resource}`:** the runs freed while serving
   by the status of their check, and those past their predicted peak (`placement-by-load.md`, Telemetry).
 - **Memory shadow, under `shadow` and `on` only** (section 2, "Memory over time, in shadow"):

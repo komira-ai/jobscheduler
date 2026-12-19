@@ -244,7 +244,7 @@ fn reports(out: &mut String, hosts: &[HostSeen]) {
     let name = "js_hosts_kept_empty";
     let help = "Live hosts with no mark that have nothing booked (no CPU and no memory) at the scrape: the hosts the packing keeps empty. A lost host and one waiting to say hello again are not counted.";
     let empty = hosts.iter().filter(|host| {
-        host.live && host.mark.is_none() && host.cpu.booked == 0 && host.memory.booked == 0
+        host.live && host.mark.is_none() && host.cpu_flat == 0 && host.memory_flat == 0
     });
     scalar(out, name, "gauge", help, u64::try_from(empty.count()).ok());
 }

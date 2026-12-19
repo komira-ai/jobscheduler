@@ -57,17 +57,28 @@ impl Ahead {
 /// The curves a walk has read, so that a class's runs are weighed once for all of its jobs at one
 /// farm time; a cache is emptied when the history or the farm time changes (a walk starts one).
 #[derive(Debug, Default)]
-pub(crate) struct CurveCache(BTreeMap<(Key, Resource), Option<ClassCurve>>);
+pub(crate) struct CurveCache {
+    curves: BTreeMap<(Key, Resource), Option<ClassCurve>>,
+    survivors: bool,
+}
 
 impl CurveCache {
     /// Forgets every curve.
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.curves.clear();
+    }
+
+    /// Reads the curves from now on by only the runs that reached each point when `on`
+    /// ([`js_sizing::ClassCurve::at_survivors`]), by every run that counts otherwise
+    /// ([`js_sizing::ClassCurve::at`]): the recorder measures the first against the second, and
+    /// nothing is placed by it. The curves read so far are kept.
+    pub(crate) fn survivors(&mut self, on: bool) {
+        self.survivors = on;
     }
 
     /// The curve of `resource` read for the class `key`, when one was read and the class has it.
     fn get(&self, key: &Key, resource: Resource) -> Option<&ClassCurve> {
-        self.0
+        self.curves
             .get(&(key.clone(), resource))
             .and_then(Option::as_ref)
     }
@@ -102,8 +113,16 @@ impl JobSizes {
             Resource::Cpu => self.flat_cpu_of(keys, day_of(now), bounds),
             Resource::Memory => self.mean_memory_under(keys, day_of(now), bounds),
         };
+        let survivors = cache.survivors;
+        let at = |curve: &ClassCurve| {
+            if survivors {
+                curve.at_survivors(age_ms)
+            } else {
+                curve.at(age_ms)
+            }
+        };
         Some(Ahead {
-            curve: curve.and_then(|curve| curve.at(age_ms)),
+            curve: curve.and_then(at),
             has_run: curve.is_some(),
             flat,
         })
@@ -153,7 +172,7 @@ impl JobSizes {
     /// there.
     fn load(&self, key: &Key, resource: Resource, now: FarmTime, cache: &mut CurveCache) {
         cache
-            .0
+            .curves
             .entry((key.clone(), resource))
             .or_insert_with(|| self.class_curve_of(key, resource, now));
     }

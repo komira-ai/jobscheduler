@@ -19,10 +19,10 @@
 //! that rule and is never `later`.
 //!
 //! The counts are kept since the server started, for `/metrics`
-//! ([`crate::curves::MemoryShadowView`]), with each host's last reading and the largest total of
-//! its sum as the last walk ended. Beside them, step A of `docs/design/memory-host-charge.md`
-//! records each host's sum and each running job's term against what was later held
-//! ([`super::memory_held`]).
+//! ([`crate::curves::MemoryShadowView`]), with each host's last reading, the largest total of
+//! its sum as the last walk ended and, on a host whose memory the walk judges, the sum as the
+//! host's booking ([`crate::curves::SumView`]). Beside them, the recorder
+//! ([`super::recorder`]) compares each host's predicted totals with what its readings later showed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,8 +36,8 @@ use tracing::info;
 use super::Engine;
 use super::curve_room::leaves_memory;
 use super::jobs_walker::Walker;
-use super::memory_held::HeldBook;
-use crate::curves::MemoryShadowView;
+use super::memory_room::HostCharge;
+use crate::curves::{MemoryShadowView, RecordResource};
 use crate::sizes::{Curves, JobSizes, MeanKeys, class_name};
 
 /// A reading older than this at a walk is not read into the sum of a host the walk does not
@@ -70,9 +70,6 @@ pub(super) struct MemoryShadow {
     remaining_since: BTreeMap<JobId, FarmTime>,
     /// The counts `/metrics` reads.
     view: MemoryShadowView,
-    /// What each prediction of a host's or a running job's memory later met
-    /// ([`super::memory_held`]).
-    pub(super) held: HeldBook,
 }
 
 impl Engine {
@@ -120,7 +117,6 @@ impl Engine {
         let held_to = held_to.filter(|host| self.room.memory_capacity(host).is_some());
         self.memory.hosts = held_to.cloned().collect();
         self.begin_remaining_walk(hosts, now);
-        self.begin_held_walk();
     }
 
     /// The last reading of `host` the shadow took, with its time: the memory it showed held, its
@@ -220,8 +216,6 @@ impl Engine {
             }
             None => false,
         };
-        let key = self.memory_key_of(&walker.job);
-        self.held_placed(host, &walker.job, key, walker.charge.memory_bytes);
         let class = self.memory.queued.get(&walker.job);
         let class = class.map_or("", |queued| queued.class.as_str());
         let view = &mut self.memory.view;
@@ -256,30 +250,31 @@ impl Engine {
         }
     }
 
-    /// Ends the memory shadow's walk at `now`: keeps, for `/metrics`, the largest total of each
-    /// host's sum. A host the room no longer holds to a memory capacity leaves the view; its
-    /// last reading is kept until the engine forgets the host
+    /// Ends the memory shadow's walk: keeps, for `/metrics`, the largest total of each host's sum,
+    /// and for a host whose memory the walk judges the sum as it booked it (the total now, the
+    /// largest total and where it is first reached). A host the room no longer holds to a memory
+    /// capacity leaves the view; its last reading is kept until the engine forgets the host
     /// ([`Engine::forget_memory_reading`]), so a walk that did not hold the host does not put it
     /// back on the flat test until its next reading.
-    pub(super) fn end_memory_walk(&mut self, now: FarmTime) {
+    pub(super) fn end_memory_walk(&mut self) {
         let hosts = &self.memory.hosts;
         self.memory
             .view
             .hosts
             .retain(|host, _| hosts.contains(host));
         for host in &self.memory.hosts {
-            let peak = self.remaining.charges.get(host);
-            let peak = peak.map(|charge| charge.peak().total);
+            let charge = self.remaining.charges.get(host);
+            let judged = self.judges_memory(host);
             let seen = self.memory.view.hosts.entry(host.clone()).or_default();
-            seen.remaining_bytes = peak;
+            seen.remaining_bytes = charge.map(|charge| charge.peak().total);
+            seen.judged = charge.map(HostCharge::view).filter(|_| judged);
         }
-        self.end_held_walk(now);
     }
 
     /// Takes `load`, a reading of `host` heard at `now`, into the memory shadow: the memory the
     /// actions group held ([`NodeLoad::jobs_memory_bytes`], which counts swap and zswap once) when
     /// the agent sends it, else the host's non-file memory and its swap in use together, is kept for
-    /// the next walk's host term and taken by step A's predictions ([`super::memory_held`]). What
+    /// the next walk's host term and taken by the recorder's predictions ([`super::recorder`]). What
     /// the jobs pushed out to swap has left the non-file memory and is still held, so a reading
     /// that fell into swap leaves the host term where it was. `/metrics` shows the non-file memory
     /// alone, as the host's swap in use has its own line. Nothing under [`Curves::Off`], or without
@@ -293,7 +288,7 @@ impl Engine {
             .jobs_memory_bytes
             .unwrap_or_else(|| used.saturating_add(load.host_swap_used_bytes));
         self.memory.readings.insert(host.clone(), (now, held));
-        self.held_heard(host, held, now);
+        self.record_heard(host, RecordResource::Memory, held, now);
         let seen = self.memory.view.hosts.entry(host.clone()).or_default();
         seen.measured_bytes = Some(used);
     }
@@ -306,11 +301,7 @@ impl Engine {
 
     /// What `/metrics` reads of the memory shadow; `None` under [`Curves::Off`].
     pub(super) fn memory_shadow_view_of(&self) -> Option<MemoryShadowView> {
-        let with_held = || MemoryShadowView {
-            held: self.memory.held.view.clone(),
-            ..self.memory.view.clone()
-        };
-        self.shadows_memory().then(with_held)
+        self.shadows_memory().then(|| self.memory.view.clone())
     }
 }
 

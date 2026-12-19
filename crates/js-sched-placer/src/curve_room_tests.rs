@@ -22,6 +22,10 @@ use crate::sizes::curve_rig::{
     burst_at, busy_until, queued_of, run_booking, teach, without_series,
 };
 
+#[path = "curve_oldest_tests.rs"]
+mod oldest;
+#[path = "recorder_cpu_tests.rs"]
+mod recorder;
 #[path = "curve_room_sum_tests.rs"]
 mod sum;
 /// The farm time of the walks, in milliseconds.

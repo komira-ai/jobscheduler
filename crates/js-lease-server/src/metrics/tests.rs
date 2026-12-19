@@ -374,6 +374,10 @@ async fn a_scrape_without_the_job_tables_reads_the_hosts_alone() {
         host: HostId::new("host-a").unwrap(),
         cpu: free(8000),
         memory: free(17_179_869_184),
+        cpu_flat: 0,
+        memory_flat: 0,
+        cpu_sum: None,
+        memory_sum: None,
         mark: None,
         live: true,
         cpu_pressure_some_usec: None,
@@ -522,6 +526,7 @@ fn a_curve_view_is_written_as_its_classes_and_each_hosts_peak() {
             (HostId::new("host-b").unwrap(), 0),
             (HostId::new("host-a").unwrap(), 12_250),
         ]),
+        ..CurveView::default()
     };
     let seen = super::render::Snapshot {
         jobs: None,
@@ -679,8 +684,10 @@ async fn a_scrape_reads_the_curve_view_of_a_placer_at_on_and_none_otherwise() {
 /// fails its checks), and a job placed on `host-a` that named its 1.5 cores (booked flat, so
 /// charged 1500 m at every slot) make GET /metrics answer `js_curve_classes` with no class by
 /// curve and one flat, and `js_host_cpu_booked_peak_millicores` of 1500 for `host-a`, beside
-/// the summed bookings. Catches a route whose scrape leaves out the placer's view, and a view
-/// the scrape reads before the passes that make it.
+/// its booked CPU (the host's sum now, 1500), its flat bookings (1500), the largest total of its
+/// sum (1500) at offset 0 s; its memory is booked flat, so it has no line of the memory's largest
+/// total. Catches a route whose scrape leaves out the placer's view, and a view the scrape reads
+/// before the passes that make it.
 #[tokio::test]
 async fn get_metrics_at_on_answers_the_curve_classes_and_each_curve_hosts_peak() {
     let mut rig = crate::agent_api::job_rig::clocked_curve_rig("metrics_curve_route");
@@ -733,6 +740,22 @@ async fn get_metrics_at_on_answers_the_curve_classes_and_each_curve_hosts_peak()
     assert_eq!(
         lines("js_host_cpu_booked_millicores{host=\"host-a\"}"),
         ["js_host_cpu_booked_millicores{host=\"host-a\"} 1500"]
+    );
+    assert_eq!(
+        lines("js_host_cpu_booked_flat_millicores{"),
+        ["js_host_cpu_booked_flat_millicores{host=\"host-a\"} 1500"]
+    );
+    assert_eq!(
+        lines("js_host_cpu_booked_max_millicores{"),
+        ["js_host_cpu_booked_max_millicores{host=\"host-a\"} 1500"]
+    );
+    assert_eq!(
+        lines("js_host_cpu_booked_max_offset_seconds{"),
+        ["js_host_cpu_booked_max_offset_seconds{host=\"host-a\"} 0"]
+    );
+    assert_eq!(
+        lines("js_host_memory_booked_max_bytes{"),
+        Vec::<&str>::new()
     );
 }
 

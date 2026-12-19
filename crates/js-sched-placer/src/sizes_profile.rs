@@ -23,8 +23,7 @@
 //! curve ([`JobSizes::ahead_of`], `docs/design/memory-over-time.md`) is what a host's memory sum
 //! reads, each job on a host read by its class's recency-weighted curve at its age and a queued job
 //! tested by the same curve from age 0, on the hosts whose memory the walk judges under
-//! [`Curves::On`]; the memory shadow counts what that sum would have placed. The rows of its first
-//! kept memory run ([`JobSizes::memory_charge_of`]) are what step A's mean charge reads. Its six
+//! [`Curves::On`]; the memory shadow counts what that sum would have placed. Its six
 //! memory checks ([`MemoryChecks`])
 //! gate nothing: each class's are counted on `/metrics`
 //! ([`JobSizes::memory_curve_counts`]). Their
@@ -623,9 +622,9 @@ impl JobSizes {
 
     /// The memory curve `key`'s class holds, from the class's first kept memory run
     /// ([`MemoryCurve::from_first_run`]), for a job whose flat memory booking is `flat_bytes`, at
-    /// `now`. Step A's mean charge reads its rows (`memory_held`,
-    /// `docs/design/memory-host-charge.md`); its six memory checks measure it and gate
-    /// nothing. `None` books flat: profiles not kept, no profile, or no memory run kept.
+    /// `now`: the rows the tests read the memory checks and the sum against. `None`: profiles not
+    /// kept, no profile, or no memory run kept.
+    #[cfg(test)]
     pub(crate) fn memory_charge_of(
         &self,
         key: &Key,

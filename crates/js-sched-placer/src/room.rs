@@ -341,7 +341,13 @@ impl Room {
     /// CPU the share asks for; for the whole host, a host that books nothing. A host with no
     /// capacity is not in the ledger and never has.
     pub(crate) fn cpu_free_for(&self, needs: &Needs) -> bool {
-        self.lines.values().any(|line| match needs {
+        self.cpu_free_among(needs, |_| false)
+    }
+
+    /// [`Room::cpu_free_for`] over the hosts of the ledger that `left_out` does not name.
+    pub(crate) fn cpu_free_among(&self, needs: &Needs, left_out: impl Fn(&HostId) -> bool) -> bool {
+        let lines = self.lines.iter().filter(|(host, _)| !left_out(host));
+        lines.into_iter().any(|(_, line)| match needs {
             Needs::WholeHost => line.booking.allocations == 0,
             Needs::Shape(resources) => {
                 let total = line.booking.cpu_millis.checked_add(resources.cpu_millis());
