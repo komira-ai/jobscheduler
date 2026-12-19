@@ -12,7 +12,8 @@ use super::*;
 /// Asserts the memory shadow's families of a scrape that read its view: the placements by
 /// verdict by the mean memory charge (5, 8 and 4, so a swap shows), the milliseconds the sooner
 /// ones would have gained (9000), and for each host in host order its last reading and the
-/// fullest slot of its charge, each left out for a host with none; that the families of the
+/// largest total of its sum, each left out for a host with none (the last family of the scrape,
+/// so a host's absence is asserted by its line, not by the family after it); that the families of the
 /// per-slot projection with margins (its verdicts, its gain, the placements the memory charge
 /// admitted and it refused, each host's projection and its checks against the readings) and the
 /// remaining maximum's reading checks are not written; and that a scrape with no view writes none
@@ -62,10 +63,16 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_reading_and_ch
         "# TYPE js_host_memory_measured_bytes gauge\n\
             js_host_memory_measured_bytes{host=\"host-a\"} 5368709120\n# HELP",
         "# TYPE js_host_memory_remaining_max_bytes gauge\n\
-            js_host_memory_remaining_max_bytes{host=\"host-a\"} 2147483648\n# HELP",
+            js_host_memory_remaining_max_bytes{host=\"host-a\"} 2147483648\n",
     ];
     for part in wanted {
         assert!(text.contains(part), "{part}\n{text}");
+    }
+    for none in [
+        "js_host_memory_measured_bytes{host=\"host-b\"}",
+        "js_host_memory_remaining_max_bytes{host=\"host-b\"}",
+    ] {
+        assert!(!text.contains(none), "{none}\n{text}");
     }
     for gone in [
         "js_memory_curve_placements_total",
