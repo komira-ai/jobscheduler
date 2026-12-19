@@ -15,7 +15,7 @@
 //!   name (all when none is named), each live job charged by its class's curve at its age (a
 //!   job that books flat, by its flat number at each slot some run of its class reached and
 //!   nothing after), the host's readings correcting those charges near now and fading into
-//!   them over the slots ahead (`super::FADE_PERMILLE`). Under shadow they follow the flat
+//!   them over the slots ahead (`js_sizing::FADE_PERMILLE`). Under shadow they follow the flat
 //!   placements, since those are the placements made.
 //! - **The flat host is kept** when the job's curve booking (its curve, or its flat number at
 //!   every slot, held to the host's cores as `on` holds it) fits its table at every slot, or when

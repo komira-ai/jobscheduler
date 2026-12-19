@@ -183,17 +183,46 @@
 //! A kept run is its slots (4 bytes each, at most 64), a few counters and its end time:
 //! about 330 bytes. A profile of 64 runs is about 21 KiB, and the self-check
 //! window adds 16 pairs of counters.
+//!
+//! # Class curves and the host sum
+//!
+//! Beside a class's profile of one resource, [`RunCurves`] keeps the series the agent sent for
+//! each kept run (at most [`MAX_POINTS`] points of a power-of-two number of seconds, CPU points
+//! combined in pairs by their mean and memory points by their maximum as a run outlasts them),
+//! learned with the same end time and evicted with the same run. A [`ClassCurve`] reads them at
+//! one period: 128 points of the smallest power-of-two number of seconds that covers the longest
+//! kept run and is no finer than any run's own points, each run brought to it by the same pairing
+//! and never interpolated. [`ClassCurve::at`] gives a job of a given age its [`JobCurve`]: the
+//! recency-weighted mean, at each point from the job's own, of the kept runs at least that long,
+//! a run that ended counting 0, rounded to the nearest once (millicores for CPU, bytes for
+//! memory), with no floor, margin or percentile; `None` when the job has outlived every kept run.
+//! A class with no series for a run (one stored before series were) is converted from its profile
+//! ([`RunCurves::completed`]).
+//!
+//! A [`HostSum`] adds the jobs' step functions exactly: each job's [`JobTerm`] (its curve and the
+//! correction of the live reading, which fades by [`FADE_PERMILLE`] to nothing at 62 s), the
+//! scheduler's other leases, and the host's own signed term. It answers the total at an offset, the
+//! largest total over an interval, whether a new job fits under a limit (testing each of its points
+//! above 0 against the largest total in it, [`HostSum::fit`]), how full the host gets with it
+//! ([`HostSum::fullest`]) and the earliest start at which it fits ([`HostSum::earliest_start`]),
+//! each to the millisecond. A server stores a class's series as [`StoredRunCurves`], a record of
+//! its own beside [`StoredClass`] and [`StoredTailSpans`]. [`Summary::curve_cpu_millis`] is the
+//! flat CPU a curve host charges a class with no run: the median of its runs' means, unrounded.
 
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 #![forbid(unsafe_code)]
 
+mod class_curve;
 mod codec;
 mod curve;
+mod host_sum;
+mod job_curve;
 mod key;
 mod memory_checks;
 mod memory_curve;
 mod profile;
 mod run;
+mod run_curves;
 mod store;
 mod stored;
 mod summary;
@@ -201,10 +230,15 @@ mod tail_spans;
 #[cfg(test)]
 mod tests;
 
+pub use class_curve::ClassCurve;
 pub use curve::{
     CURVE_SLOTS, Checks, Clamp, Curve, MAX_OVERRUNS, MIN_USABLE_SERIES, SeriesWindow, TAIL_SLOT,
     age_slot,
 };
+pub use host_sum::{
+    Binding, FADE_PERMILLE, FADE_STEP_MS, HostSum, JobTerm, Peak, fade_permille, faded,
+};
+pub use job_curve::JobCurve;
 pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
 pub use memory_checks::{
     HeldOutWindow, MAX_SPREAD, MIN_WHOLE_MEMORY_SERIES, MemoryChecks, spread_within,
@@ -216,11 +250,12 @@ pub use profile::{
     START_SLOTS, Unit, Window, series_agrees,
 };
 pub use run::{Bounds, CpuSample, Discard, Hint, Observed, Outcome, Run};
+pub use run_curves::{MAX_GRANULARITY_SECS, MAX_POINTS, RunCurves};
 pub use store::{
     CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,
 };
-pub use stored::{StoredClass, StoredMemoryChecks, StoredTailSpans};
+pub use stored::{StoredClass, StoredMemoryChecks, StoredRunCurves, StoredTailSpans};
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,

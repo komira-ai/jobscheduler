@@ -410,7 +410,7 @@ D_h(k) = min( max(0, sum_{j seen, by curve} C_j(0) - measured - V_cpu) x f(k), s
 L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
 ```
 - `f(k)` is the share of a host's excess over its bookings still there `2k` seconds later (`FADE_PERMILLE` in
-  `crates/js-sched-placer/src/curve_room.rs`): 1 now, 0.76 at 2 s, 0.48 at 6 s, 0.20 at 16 s, 0.10 at 30 and
+  `crates/js-sizing/src/host_sum.rs`): 1 now, 0.76 at 2 s, 0.48 at 6 s, 0.20 at 16 s, 0.10 at 30 and
   40 s, 0 from 62 s on. MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts: the
   regression on itself, second by second, of what the jobs on a host used beyond what they booked.
 - `P_h` is every action lease of the host at its flat cost, with no reading: a reading in `B_h` would hold the host

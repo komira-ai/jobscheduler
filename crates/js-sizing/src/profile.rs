@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 use crate::stored::{Reader, Writer};
 use crate::tail_spans::{TAIL_SPAN_SECS, TAIL_SPANS, TailSpans};
 
+mod curve_runs;
+
 /// A profile slot is this many seconds of a run's age.
 pub const SLOT_SECS: u32 = 2;
 /// Slots of ages 0 to 128 s.
@@ -557,7 +559,7 @@ impl Profile {
     }
 
     /// The weight of each kept run at `at_ms`, in Q32.
-    fn weights(&self, at_ms: u64) -> Vec<u64> {
+    pub(crate) fn weights(&self, at_ms: u64) -> Vec<u64> {
         self.runs
             .iter()
             .map(|r| weight(at_ms.saturating_sub(r.ended_ms)))
@@ -670,7 +672,7 @@ pub(crate) fn shaped_by(runs: usize, window: Window) -> bool {
 }
 
 /// `num / den` rounded half up; `None` when `den` is 0.
-fn ratio(num: u128, den: u128) -> Option<u32> {
+pub(crate) fn ratio(num: u128, den: u128) -> Option<u32> {
     (num * 2 + den)
         .checked_div(den * 2)
         .map(|q| u32::try_from(q).unwrap_or(u32::MAX))

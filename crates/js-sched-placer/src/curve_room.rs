@@ -67,7 +67,7 @@ use js_jobs::{
     JobStore, Needs,
 };
 use js_sched::{CurveTerms, LoadView, MeasuredSplit, Refusal, RefusalKind};
-use js_sizing::{CURVE_SLOTS, Curve, Key, TAIL_SLOT};
+use js_sizing::{CURVE_SLOTS, Curve, FADE_PERMILLE, Key, TAIL_SLOT};
 use js_types::sched::{FarmTime, WorkerId};
 use js_types::{CpuBasis, HostId, Slots};
 use tracing::warn;
@@ -150,19 +150,9 @@ pub(super) struct CurveBook {
     predictions: BTreeMap<JobId, js_types::Prediction>,
 }
 
-/// How much of what a host's reading shows beyond or below the charges of the jobs it covers is
-/// still there `k` slots (2 s each) ahead, in thousandths, for `k` from 0 to 30; nothing from 60 s on.
-/// MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts
-/// (`docs/design/placement-profiles-live.md`, "The packing rule"): the regression on itself of what the jobs on a host used
-/// beyond what they booked, second by second, at lags of 2 to 60 s (0.76 at 2 s, 0.59 at 4 s,
-/// 0.48 at 6 s, 0.39 at 8 s, 0.34 at 10 s, 0.29 at 12 s, 0.20 at 16 s, 0.15 at 20 s, 0.10 at 30
-/// and 40 s, 0.02 at 60 s), joined by straight lines: slot `k` is the lag of `2k` seconds.
-pub(super) const FADE_PERMILLE: [u64; 31] = [
-    1000, 760, 590, 480, 390, 340, 290, 245, 200, 175, 150, 140, 130, 120, 110, 100, 100, 100, 100,
-    100, 100, 92, 84, 76, 68, 60, 52, 44, 36, 28, 20,
-];
-
-/// `value` faded to `slot` ([`FADE_PERMILLE`]), rounded up: 0 from slot 31 on.
+/// `value` faded to `slot` ([`FADE_PERMILLE`]: how much of what a host's reading shows beyond or
+/// below the charges of the jobs it covers is still there `slot` slots of 2 s ahead, in
+/// thousandths), rounded up: 0 from slot 31 on.
 fn faded(value: u64, slot: usize) -> u64 {
     let permille = FADE_PERMILLE.get(slot).copied().unwrap_or(0);
     u64::try_from((u128::from(value) * u128::from(permille)).div_ceil(1000)).unwrap_or(u64::MAX)
