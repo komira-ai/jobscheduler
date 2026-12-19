@@ -46,16 +46,16 @@ fn read_after_starts(fresh_ms: u64) -> Engine {
 
 /// Asserts that a job that started after the newest reading's window opened is subtracted from
 /// the reading by the share of the window it ran. Seven jobs booked flat at 10 000 m each (70 000
-/// m, predicted for 62 s) under a reading of 80 000 m: when four of them started a second before
+/// m, charged for their life) under a reading of 80 000 m: when four of them started a second before
 /// the reading, inside its 5 s window, the reading holds the use of the three that ran it whole
 /// (30 000 m) and a fifth of each of the four (2000 m each), 38 000 m, so 42 000 m is above what it
 /// holds and the sum is 112 000 m now, 101 920 m at 2 s (70 000 m and 42 000 m faded to 760
-/// thousandths), 90 160 m at 6 s, 76 300 m at 20 s, 70 840 m at 60 s and 0 from 62 s, where the jobs'
-/// terms end; a job that names 8000 m is refused as `cpu-curve` with 112 000 m counted at offset 0
+/// thousandths), 90 160 m at 6 s, 76 300 m at 20 s, 70 840 m at 60 s and 70 000 m from 62 s, where the
+/// correction is gone and the jobs are still charged; a job that names 8000 m is refused as `cpu-curve` with 112 000 m counted at offset 0
 /// and the correction of +42 000 m. When the four started when the window opened (5 s before the
 /// reading, the boundary) or before it (6 s), the reading holds all seven, 10 000 m is above their
 /// terms, the sum is 80 000 m now, 77 600 m at 2 s, 74 800 m at 6 s, 71 500 m at 20 s, 70 200 m at 60 s
-/// and 0 from 62 s, and the job of 8000 m fills the host to its 88 000 m and is placed. A reading
+/// and 70 000 m from 62 s, and the job of 8000 m fills the host to its 88 000 m and is placed. A reading
 /// that subtracted every started job whole would show the four jobs a second old as 40 000 m of
 /// it, and place the job on a host whose newest jobs no reading showed yet. Catches a reading
 /// netted against the jobs that started inside or after its window as if it held them whole.
@@ -65,17 +65,17 @@ fn jobs_that_started_after_the_newest_window_opened_are_subtracted_by_their_shar
         (
             1_000,
             (42_000, 112_000),
-            [112_000, 101_920, 90_160, 76_300, 70_840, 0],
+            [112_000, 101_920, 90_160, 76_300, 70_840, 70_000],
         ),
         (
             5_000,
             (10_000, 80_000),
-            [80_000, 77_600, 74_800, 71_500, 70_200, 0],
+            [80_000, 77_600, 74_800, 71_500, 70_200, 70_000],
         ),
         (
             6_000,
             (10_000, 80_000),
-            [80_000, 77_600, 74_800, 71_500, 70_200, 0],
+            [80_000, 77_600, 74_800, 71_500, 70_200, 70_000],
         ),
     ];
     for (fresh_ms, (correction, counted_now), loads) in cases {

@@ -167,7 +167,8 @@ fn a_term_ends_where_the_runs_end_and_an_outlived_jobs_reading_is_carried_by_the
 /// minute (896 s to 912 s). Four jobs of that class placed and not started make the sum 1000 m
 /// until 896 000 ms, 88 000 m for 16 s and 1000 m after; a new job of it is refused as `cpu-curve`
 /// with 88 000 m counted and 22 000 m new at offset 896 000 ms, and not before (its earlier points
-/// fit beside 1000 m), while a job that names 87 000 m for its first 62 s fits beside the 1000 m.
+/// fit beside 1000 m), and a job that names 87 000 m, charged for its life, is refused at the same
+/// burst (88 000 m counted, 87 000 m new).
 /// Catches a curve cut off at 128 s, and one that smears its burst over the points before it.
 #[test]
 fn a_burst_in_the_fifteenth_minute_of_a_twenty_minute_class_refuses_at_the_fifteenth_minute_only() {
@@ -195,7 +196,10 @@ fn a_burst_in_the_fifteenth_minute_of_a_twenty_minute_class_refuses_at_the_fifte
 
     let beside = named(&tables, "named", 87_000);
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&beside), (&["a"], NOW_MS));
-    assert_eq!(placed, BTreeMap::from([(beside.id, host("a"))]));
+    assert_eq!(placed, BTreeMap::new());
+    let figures = said(&mut engine, "a");
+    let counted = ("named".to_owned(), 88_000, 87_000, LIMIT);
+    assert_eq!(figures, Some((counted, (896_000, 0))));
 }
 
 /// Asserts that a class of runs of 3 s is read at 1 s a point and not smeared into slots of 2 s:
@@ -273,8 +277,8 @@ fn a_class_curve_has_no_floor_and_rounds_to_the_nearest_millicore() {
     assert_eq!(totals(&quiet, &[0, 100_000]), [188, 188]);
 }
 
-/// A host `a` of a job that books `flat` millicores, has no class and so is predicted at that
-/// figure for 62 s, 60 s old (in every reading), read at `used` busy millicores.
+/// A host `a` of a job that books `flat` millicores, has no class and so is charged that figure
+/// for its life, 60 s old (in every reading), read at `used` busy millicores.
 fn one_job_read_at(flat: u64, used: u64) -> Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     live(&mut engine, "a", ("held", flat), (None, Some(60_000)));
@@ -282,12 +286,12 @@ fn one_job_read_at(flat: u64, used: u64) -> Engine {
     engine
 }
 
-/// Asserts that a reading raises the sum and fades out by 62 s: one job of 10 000 m predicted for
-/// 62 s under a reading of 25 000 m has 15 000 m the jobs do not account for, so the sum is 25 000
+/// Asserts that a reading raises the sum and fades out by 62 s: one job of 10 000 m, charged for
+/// its life, under a reading of 25 000 m has 15 000 m the jobs do not account for, so the sum is 25 000
 /// m now, 21 400 m at 2 s (10 000 m and 15 000 m at 760 thousandths), 18 850 m at 4 s, 10 300 m at 60
-/// s (the correction at 20 thousandths, 300 m), and 0 from 62 s, where the job's term ends and the
-/// correction is gone. The correction is 15 000 m now and 300 m up to 62 s. Catches a correction
-/// that is not applied, one that is never faded out, and one that lasts past the job.
+/// s (the correction at 20 thousandths, 300 m), and 10 000 m from 62 s, where the correction is gone
+/// and the job is still charged. The correction is 15 000 m now and 300 m up to 62 s. Catches a
+/// correction that is not applied, one that is never faded out, and one that lasts past 62 s.
 #[test]
 fn a_reading_above_the_jobs_raises_the_sum_and_fades_out_by_62_seconds() {
     let mut engine = one_job_read_at(10_000, 25_000);
@@ -295,7 +299,7 @@ fn a_reading_above_the_jobs_raises_the_sum_and_fades_out_by_62_seconds() {
     let offsets = [0, 2_000, 4_000, 60_000, 61_999, 62_000];
     assert_eq!(
         totals(&table, &offsets),
-        [25_000, 21_400, 18_850, 10_300, 10_300, 0]
+        [25_000, 21_400, 18_850, 10_300, 10_300, 10_000]
     );
     let corrections: Vec<i64> = offsets.iter().map(|at| table.correction_at(*at)).collect();
     assert_eq!(corrections, [15_000, 11_400, 8_850, 300, 300, 0]);
@@ -304,21 +308,24 @@ fn a_reading_above_the_jobs_raises_the_sum_and_fades_out_by_62_seconds() {
 /// Asserts that a reading lowers the sum as it raises it, and nothing keeps the sum at what is
 /// booked: the same job of 10 000 m under a reading of 4000 m has 6000 m less than it is predicted
 /// to use, so the sum is 4000 m now, 5440 m at 2 s (10 000 m less 6000 m at 760 thousandths), 6460
-/// m at 4 s, 9880 m at 60 s and 0 from 62 s. Catches a reading below the jobs that is kept at the
-/// booking, and a correction rounded away from the reading.
+/// m at 4 s, 9880 m at 60 s and 10 000 m from 62 s, where the correction is gone. Catches a reading
+/// below the jobs that is kept at the booking, and a correction rounded away from the reading.
 #[test]
 fn a_reading_below_the_jobs_lowers_the_sum_and_fades_out_by_62_seconds() {
     let mut engine = one_job_read_at(10_000, 4_000);
     let table = sum_of(&mut engine, "a");
     let offsets = [0, 2_000, 4_000, 60_000, 62_000];
-    assert_eq!(totals(&table, &offsets), [4_000, 5_440, 6_460, 9_880, 0]);
+    assert_eq!(
+        totals(&table, &offsets),
+        [4_000, 5_440, 6_460, 9_880, 10_000]
+    );
     assert_eq!(table.correction_at(0), -6_000);
 }
 
 /// Asserts that the reading the sum is corrected by is the newest window alone: one job of 10 000
 /// m 60 s old, a window of 30 000 m and then one of 4000 m (readings 5 s apart), where the larger
 /// of the last two windows is 30 000 m. The sum is 4000 m now, 5440 m at 2 s, 6460 m at 4 s, 9880 m at
-/// 60 s and 0 from 62 s, as under a single reading of 4000 m, and the correction now is -6000 m (not
+/// 60 s and 10 000 m from 62 s, as under a single reading of 4000 m, and the correction now is -6000 m (not
 /// +20 000 m). Catches a correction read from the larger of two windows, which keeps the sum
 /// at the old window's load for as long as it is the larger.
 #[test]
@@ -331,7 +338,10 @@ fn a_fall_in_the_newest_window_lowers_the_sum_at_once_though_the_larger_of_two_i
     engine.heard(&on, Some(&reading(3, 34_000)), at(NOW_MS));
     let table = sum_of(&mut engine, "a");
     let offsets = [0, 2_000, 4_000, 60_000, 62_000];
-    assert_eq!(totals(&table, &offsets), [4_000, 5_440, 6_460, 9_880, 0]);
+    assert_eq!(
+        totals(&table, &offsets),
+        [4_000, 5_440, 6_460, 9_880, 10_000]
+    );
     assert_eq!(table.correction_at(0), -6_000);
 }
 
@@ -488,8 +498,8 @@ fn leased_beyond(beyond: u64, tables: &Tables) -> Engine {
 /// offset, so a job of `early` (a burst of 22 000 m from 20 s) is refused as `cpu-curve` at 20 000
 /// ms with 80 000 m counted, and with 60 000 m leased it is placed (82 000 m at the burst). A host
 /// holding one job of 1000 m under a reading of 80 000 m has nothing leased beyond it and 79 000 m
-/// above it: the sum is 80 000 m now, 61 040 m at 2 s, 12 850 m at 20 s, 2580 m at 60 s and 0 from 62
-/// s, where the job's term ends, so the same job of `early` is placed (34 850 m at the burst). Catches
+/// above it: the sum is 80 000 m now, 61 040 m at 2 s, 12 850 m at 20 s, 2580 m at 60 s and 1000 m from
+/// 62 s, where the reading is gone and the job is still charged, so the same job of `early` is placed (34 850 m at the burst). Catches
 /// a fade applied to what the scheduler books, a reading carried to every offset, and one added to
 /// the jobs twice.
 #[test]
@@ -520,7 +530,10 @@ fn what_the_scheduler_books_beyond_the_jobs_is_carried_and_a_reading_fades() {
     teach_bursts(&mut engine, &tables);
     let read = sum_of(&mut engine, "a");
     let offsets = [0, 2_000, 20_000, 60_000, 62_000];
-    assert_eq!(totals(&read, &offsets), [80_000, 61_040, 12_850, 2_580, 0]);
+    assert_eq!(
+        totals(&read, &offsets),
+        [80_000, 61_040, 12_850, 2_580, 1_000]
+    );
     let early = queued_of(&tables, "new-early", "early");
     let (done, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
     assert_eq!(done, BTreeMap::from([(early.id, host("a"))]));

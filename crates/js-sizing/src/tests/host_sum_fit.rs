@@ -109,11 +109,14 @@ fn the_earliest_start_is_the_first_start_the_fit_accepts() {
         0,
     );
     let new = per_second(&[800, 800, 800, 800]);
-    assert_eq!(host.earliest_start(&new, 2_500), Some(2_000));
-    assert_eq!(host.earliest_start(&new, 2_800), Some(0));
+    assert_eq!(host.earliest_start_from(&new, 2_500, 0), Some(2_000));
+    assert_eq!(host.earliest_start_from(&new, 2_800, 0), Some(0));
     let first = (0..12_000).find(|start| host.fit(&new, *start, 2_500).is_ok());
     assert_eq!(first, Some(2_000));
-    assert_eq!(host.earliest_start(&JobCurve::default(), 0), Some(0));
+    assert_eq!(
+        host.earliest_start_from(&JobCurve::default(), 0, 0),
+        Some(0)
+    );
 }
 
 /// Asserts the search reaches past 128 s: a host holding 2000 for 5 minutes fits a job of 800 under
@@ -123,16 +126,16 @@ fn the_earliest_start_is_the_first_start_the_fit_accepts() {
 fn the_earliest_start_is_found_beyond_128_seconds_and_a_job_that_cannot_fit_has_none() {
     let host = HostSum::new(vec![JobTerm::new(JobCurve::held(2_000, 300_000))], 0, 0);
     let new = JobCurve::held(800, 1_000);
-    assert_eq!(host.earliest_start(&new, 2_500), Some(300_000));
+    assert_eq!(host.earliest_start_from(&new, 2_500, 0), Some(300_000));
     assert!(host.fit(&new, 299_999, 2_500).is_err());
     assert_eq!(host.fit(&new, 300_000, 2_500), Ok(()));
     let full = HostSum::new(vec![], 3_000, 0);
     assert_eq!(
-        full.earliest_start(&JobCurve::held(100, 1_000), 2_500),
+        full.earliest_start_from(&JobCurve::held(100, 1_000), 2_500, 0),
         None
     );
     assert_eq!(
-        full.earliest_start(&JobCurve::held(100, 1_000), 3_100),
+        full.earliest_start_from(&JobCurve::held(100, 1_000), 3_100, 0),
         Some(0)
     );
 }
@@ -147,7 +150,7 @@ fn the_earliest_start_matches_the_fit_on_a_host_of_many_steps() {
     let host = HostSum::new(vec![fine, coarse], 150, -80);
     let new = JobCurve::new(3_000, 0, vec![700, 0, 900]);
     for limit in [1_200, 1_600, 1_800, 2_000, 2_400] {
-        let by_search = host.earliest_start(&new, limit);
+        let by_search = host.earliest_start_from(&new, limit, 0);
         let by_trial = (0..40_000).find(|start| host.fit(&new, *start, limit).is_ok());
         assert_eq!(by_search, by_trial, "limit {limit}");
     }
@@ -174,7 +177,7 @@ fn the_earliest_start_from_an_offset_is_the_first_fit_at_or_after_it() {
         }
         assert_eq!(
             host.earliest_start_from(&new, limit, 0),
-            host.earliest_start(&new, limit)
+            host.earliest_start_from(&new, limit, 0)
         );
     }
     let full = HostSum::new(vec![JobTerm::new(per_second(&[100, 100]))], 3_000, 0);
@@ -199,7 +202,7 @@ fn the_earliest_start_from_an_offset_is_the_first_fit_at_or_after_it() {
 fn a_host_whose_reading_fades_has_room_early_and_no_start_from_later() {
     let host = HostSum::new(Vec::new(), 1_000, -600);
     let new = per_second(&[450]);
-    assert_eq!(host.earliest_start(&new, 1_000), Some(0));
+    assert_eq!(host.earliest_start_from(&new, 1_000, 0), Some(0));
     assert_eq!(host.earliest_start_from(&new, 1_000, 0), Some(0));
     assert_eq!(host.earliest_start_from(&new, 1_000, 10_000), None);
     assert!(host.fit(&new, 10_000, 1_000).is_err());
@@ -316,8 +319,15 @@ fn the_earliest_start_is_the_first_fit_tried_at_every_millisecond_over_bumps_apa
     for new in &jobs {
         for limit in [2_000, 2_600, 3_000] {
             let first = (0..40_000).find(|start| host.fit(new, *start, limit).is_ok());
-            assert_eq!(host.earliest_start(new, limit), first, "limit {limit}");
+            assert_eq!(
+                host.earliest_start_from(new, limit, 0),
+                first,
+                "limit {limit}"
+            );
         }
     }
-    assert_eq!(host.earliest_start(&per_second(&[100, 3_001]), 3_000), None);
+    assert_eq!(
+        host.earliest_start_from(&per_second(&[100, 3_001]), 3_000, 0),
+        None
+    );
 }

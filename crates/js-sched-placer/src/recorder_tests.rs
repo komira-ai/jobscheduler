@@ -114,7 +114,7 @@ const READ: u64 = 5_000_000_000;
 
 /// What a host with no job and a reading of [`READ`] is predicted to hold at each of
 /// [`RECORD_OFFSETS_MS`]: the reading now, 20 thousandths of it at 60 s (the host term fades to 2%
-/// by then, [`js_sizing::fade_permille`]) and nothing from 62 s on.
+/// by then, [`js_sizing::FADE_PERMILLE`]) and nothing from 62 s on.
 const PREDICTED: [u64; 4] = [READ, 100_000_000, 0, 0];
 
 /// An engine that has walked at [`NOW_MS`] over host `a`, heard 1 s before at a reading of

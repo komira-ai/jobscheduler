@@ -13,6 +13,7 @@ use js_sched::{CurveTerms, Refusal, RefusalKind};
 use js_sizing::{HostSum, JobCurve, JobTerm, Peak};
 use js_types::PREDICTION_SLOTS;
 
+use super::super::memory_room::FOR_LIFE_MS;
 use crate::curves::SumView;
 use crate::sizes::PREDICTION_SLOT_MS;
 
@@ -76,10 +77,16 @@ impl HostTable {
     /// The first start at or after `from_ms`, in milliseconds from now, from which a new job's
     /// `term`, held to the host's cores, fits at every point where it is above 0
     /// ([`HostSum::earliest_start_from`]); `None` when it fits from no start, even once every job
-    /// has ended and the fade is gone.
+    /// has ended and the fade is gone, and when its first point above 0 would come only where a
+    /// job charged for its life ends ([`FOR_LIFE_MS`]), which is no moment the host has room.
     pub(super) fn earliest(&self, term: &JobCurve, from_ms: u64) -> Option<u64> {
-        self.sum
-            .earliest_start_from(&self.held(term), self.cores, from_ms)
+        let held = self.held(term);
+        let lead = held
+            .steps()
+            .find(|step| step.2 > 0)
+            .map_or(0, |step| step.0);
+        let start = self.sum.earliest_start_from(&held, self.cores, from_ms);
+        start.filter(|start| start.saturating_add(lead) < FOR_LIFE_MS)
     }
 
     /// The fullest the sum gets over a new job's `term`, held to the host's cores, with the term

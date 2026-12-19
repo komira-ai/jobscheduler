@@ -21,10 +21,10 @@
 //! ([`Room::open_files_refusal`]). A job charged more than one job may be there is never placed
 //! there ([`OpenHost::takes_open_files`]). A host with no table books no open files.
 //!
-//! A host whose memory the walk judges by its jobs' memory charge at each slot ahead
+//! A host whose memory the walk judges by the sum of its jobs' memory curves, point by point
 //! (`docs/design/memory-over-time.md`, section 5) is held to every axis but its memory
 //! ([`Room::judge_memory`]), as a host booked by CPU curve is held to every axis but its CPU: the
-//! engine judges its memory slot by slot (`crate::engine`'s `memory_room`), and the store is
+//! engine judges its memory by that sum (`crate::engine`'s `memory_room`), and the store is
 //! handed its capacity with the memory lifted ([`Room::capacity`]).
 //!
 //! Each placement also carries the live allocations of its host the pass decided on
@@ -151,7 +151,7 @@ struct Line {
     open_files: Option<HostOpenFiles>,
     /// What its live allocations book, and what the pass's placements on it have added.
     booking: HostBooking,
-    /// Whether the walk judges the host's memory itself, slot by slot.
+    /// Whether the walk judges the host's memory itself, by the sum of its jobs' memory curves.
     judged: bool,
 }
 
@@ -251,9 +251,9 @@ impl Room {
             })
     }
 
-    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it slot by slot
-    /// by its jobs' memory charges: from here no memory test of this ledger is made on it
-    /// ([`Room::fits`], [`Room::capacity`], [`Room::memory_refusal`]). A host with no capacity
+    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it by the
+    /// sum of its jobs' memory curves, point by point: from here no memory test of this ledger is
+    /// made on it ([`Room::fits`], [`Room::capacity`], [`Room::memory_refusal`]). A host with no capacity
     /// is not judged.
     pub(crate) fn judge_memory(&mut self, host: &HostId) {
         if let Some(line) = self.lines.get_mut(host) {

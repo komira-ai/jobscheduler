@@ -1,7 +1,7 @@
 //! The settings and the view of the live curve mode, `--placement-curves on`
 //! (`docs/design/placement-profiles-live.md`): which hosts book by curve
-//! (`server.curve_hosts`), which of them book memory by each job's memory curve at its age, slot
-//! by slot (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics`
+//! (`server.curve_hosts`), which of them book memory by the sum of each job's memory curve at its age, point
+//! by point (`server.memory_curve_hosts`, `docs/design/memory-over-time.md`), and what `/metrics`
 //! reads of it and of the memory shadow. The memory shadow runs under `shadow` and `on` and books
 //! nothing; the memory curves book memory on the named hosts under `on`. A job whose class books by
 //! its CPU curve is placed only where its curve fits, however long it waits: no wait bound turns

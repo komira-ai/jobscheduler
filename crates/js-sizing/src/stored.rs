@@ -196,7 +196,7 @@ impl StoredRunCurves {
     /// The series `bytes` hold; `None` for anything that is not exactly such a record (the module
     /// docs), of more than [`crate::MAX_RUNS`] runs a resource, a run of no point or of more than
     /// [`crate::MAX_POINTS`], a granularity that is not a power of two (or past
-    /// [`crate::MAX_GRANULARITY_SECS`]), a length outside its last point's span, or a period the
+    /// 2^15 seconds), a length outside its last point's span, or a period the
     /// runs do not give.
     #[must_use]
     pub fn decode(bytes: &[u8]) -> Option<Self> {

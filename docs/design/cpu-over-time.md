@@ -403,7 +403,7 @@ accepts. What corrects is the next placement:
 - `js-cpu-replay predicted <records>` reads the usage records `js usage --json` prints (one `GetUsage` page or one record
   per line, `.gz` allowed) of jobs placed under `--placement-curves shadow` or `on`, and lays each placement's stored
   prediction (the job's own CPU and memory by its curve or its flat number, and the host's projected CPU and memory
-  over the next 128 s) against the per-second CPU and memory series the agents recorded. It prints, per host, the
+  over the next 128 s and the rest of the sum's horizon) against the per-second CPU and memory series the agents recorded. It prints, per host, the
   2 s slots of the projection that the host's jobs used more than; per class, the CPU used above and below the
   prediction and the memory peak against the prediction; and the `--top N` (default 20) largest misses of job CPU, job
   memory, host CPU and host memory. A "Kind curves" section counts the placements booked by their class's curve, by

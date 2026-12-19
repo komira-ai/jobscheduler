@@ -64,6 +64,7 @@ use tracing::warn;
 use super::curve_oldest::{OldestRoom, OldestWatch};
 use super::jobs::JobHosts;
 use super::jobs_walker::Walker;
+use super::memory_room::FOR_LIFE_MS;
 use super::{Engine, jobs};
 use crate::curves::{CurveView, SumView};
 use crate::map;
@@ -88,8 +89,8 @@ pub(super) struct LiveJob {
     /// The keys of its class and kind, once its record is read, when it left its CPU at 0
     /// ([`leaves_cpu`]): it is read by its class's curve at its age, or under
     /// `--placement-kind-curves on` its kind's while its class has none
-    /// ([`JobSizes::ahead_of`]). A job that named its CPU is charged its flat number, as it was
-    /// booked.
+    /// ([`JobSizes::ahead_of`]). A job that named its CPU, or whose record is unread, is charged
+    /// its flat number for its life ([`FOR_LIFE_MS`]), as it was booked.
     pub(super) cpu_keys: Option<MeanKeys>,
     /// Its class, once its record is read, when it left its memory at 0 ([`leaves_memory`]):
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
@@ -219,8 +220,8 @@ impl Engine {
     /// The capacity the store holds a placement on `host` to, which `capacity` is: the CPU
     /// lifted off a host that books by curve (rule 1 judged it, on a table of every live
     /// allocation the store holds there, which the placement's [`js_jobs::Placement::seen`]
-    /// holds the store to), the memory lifted off a host whose memory the walk judges slot by
-    /// slot ([`crate::room::Room::judge_memory`], `Engine::within_memory`, held to the store the
+    /// holds the store to), the memory lifted off a host whose memory the walk judges by the sum of
+    /// its jobs' memory curves ([`crate::room::Room::judge_memory`], `Engine::within_memory`, held to the store the
     /// same way), the rest as it is.
     pub(super) fn commit_capacity(
         &self,
@@ -425,17 +426,18 @@ impl Engine {
     /// What a live job is predicted to use from now, in millicores, not yet held to the host's
     /// cores: its class's curve conditioned on its age (age 0 for a job placed and not started), its
     /// flat figure for the first 62 s when its class has no run or it has outlived every kept run
-    /// ([`JobSizes::ahead_of`]), and its booked flat number for the first 62 s when it named its
-    /// CPU or its record is not read (`keys` is `None`).
+    /// ([`JobSizes::ahead_of`]), and its booked flat number for its life ([`FOR_LIFE_MS`]) when it
+    /// named its CPU or its record is not read (`keys` is `None`), as the memory sum charges a job
+    /// that named its memory.
     fn live_curve(
         &mut self,
         (flat, keys, started): (u64, Option<&MeanKeys>, Option<u64>),
         now: FarmTime,
     ) -> JobCurve {
-        let held = || JobCurve::held(flat, FLAT_TERM_MS);
         let Some(keys) = keys else {
-            return held();
+            return JobCurve::held(flat, FOR_LIFE_MS);
         };
+        let held = || JobCurve::held(flat, FLAT_TERM_MS);
         let age = started.map_or(0, |at| now.as_millis().saturating_sub(at));
         let curves = &mut self.book.curves;
         let ahead = self.sizes.ahead_of(keys, Resource::Cpu, (age, now), curves);
@@ -475,6 +477,7 @@ impl Engine {
             curve: curve.map(|curve| Shaped { curve }),
             memory,
             cpu_flat,
+            cpu_named: !leaves,
             class,
             cpu_basis,
             kind_curve,

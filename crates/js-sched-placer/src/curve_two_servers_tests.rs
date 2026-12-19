@@ -222,8 +222,8 @@ fn above_its_booking(fresh_age: Option<u64>) -> super::Engine {
 /// inside its window is netted by the share of the window it ran. Under a reading of 40 000 m, a
 /// host whose only started job is booked 1000 m has 39 000 m beyond it, which the table keeps as
 /// 39 000 m now beside the 31 000 m of the jobs' terms (the job not started being in no reading),
-/// 70 000 m in all, fading over the next 62 s (60 640 m at 2 s, nothing from 62 s, where the
-/// terms end), so a job that names 30 000 m is refused as `cpu-curve` at offset 0 with 70 000 m
+/// 70 000 m in all, fading over the next 62 s (60 640 m at 2 s, 31 000 m from 62 s, the jobs, which name no class,
+/// being charged their booking for their life), so a job that names 30 000 m is refused as `cpu-curve` at offset 0 with 70 000 m
 /// counted and the correction of +39 000 m (it would have been placed on 9000 m, on top of the
 /// start), and one of 18 000 m, which fills the host to its 88 000 m, is placed. Started a second
 /// ago, inside the reading's window of 5 s, the job of 30 000 m is in the reading by a fifth,
@@ -239,7 +239,7 @@ fn a_job_placed_and_not_started_is_never_netted_away_by_the_reading() {
     assert_eq!(table.total_at(0), 70_000);
     assert_eq!(table.correction_at(0), 39_000);
     assert_eq!(table.total_at(2_000), 60_640);
-    assert_eq!(table.total_at(62_000), 0);
+    assert_eq!(table.total_at(62_000), 31_000);
     let big = named(&tables, "big", 30_000);
     let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
@@ -277,10 +277,11 @@ fn below_its_booking() -> super::Engine {
 /// Asserts that a reading below a started job lowers the sum now and the sum rises back as the
 /// reading fades. A host whose only job (30 000 m, of no class, started a minute ago) is read at
 /// 10 000 m has 20 000 m less than the job is predicted to use: the sum is 10 000 m now, 14 800 m
-/// at 2 s (30 000 m less 20 000 m at 760 thousandths), 29 600 m at 60 s and nothing from 62 s. A
-/// job that names 80 000 m is refused as `cpu-curve` where the sum is largest over its 62 s, at
-/// 60 000 ms, with 29 600 m counted and the correction of -400 m; one of 58 400 m, which fills the
-/// host to its 88 000 m there, is placed, and one of 58 401 m is refused. Catches a reading below
+/// at 2 s (30 000 m less 20 000 m at 760 thousandths), 29 600 m at 60 s and 30 000 m from 62 s, where the job is still
+/// charged for its life. A job that names 80 000 m is charged the same, so it is refused as
+/// `cpu-curve` where the sum is largest over its life, at 62 000 ms, with 30 000 m counted and no
+/// correction; one of 58 000 m, which fills the host to its 88 000 m there, is placed, and one of
+/// 58 001 m is refused. Catches a reading below
 /// the jobs that is dropped, and one that lowers the sum for the whole 62 s.
 #[test]
 fn a_reading_below_a_started_job_lowers_the_sum_now_and_it_rises_back_as_the_reading_fades() {
@@ -290,7 +291,7 @@ fn a_reading_below_a_started_job_lowers_the_sum_now_and_it_rises_back_as_the_rea
     let read: Vec<u64> = [0, 2_000, 60_000, 62_000]
         .map(|at| table.total_at(at))
         .to_vec();
-    assert_eq!(read, [10_000, 14_800, 29_600, 0]);
+    assert_eq!(read, [10_000, 14_800, 29_600, 30_000]);
     let big = named(&tables, "big", 80_000);
     let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
@@ -298,14 +299,14 @@ fn a_reading_below_a_started_job_lowers_the_sum_now_and_it_rises_back_as_the_rea
     let (_, figures) = refused.latest(&host("a"), RefusalKind::CpuCurve).unwrap();
     assert_eq!(
         (figures.counted, figures.new, figures.limit),
-        (29_600, 80_000, LIMIT)
+        (30_000, 80_000, LIMIT)
     );
     let terms = figures.terms.as_ref().unwrap();
-    assert_eq!((terms.offset_ms, terms.correction), (60_000, -400));
-    let fits = named(&tables, "fits", 58_400);
+    assert_eq!((terms.offset_ms, terms.correction), (62_000, 0));
+    let fits = named(&tables, "fits", 58_000);
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&fits), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(fits.id, host("a"))]));
-    let over = named(&tables, "over", 58_401);
+    let over = named(&tables, "over", 58_001);
     let mut engine = below_its_booking();
     let (placed, _) = walk(&mut engine, &[over], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());

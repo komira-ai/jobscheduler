@@ -507,12 +507,12 @@ fn the_servers_booked_cpu_curve_is_held_to_the_hosts_cores_times_the_slack() {
     assert_eq!(scrape::booked_peaks_within(METRICS, 96_800), Ok(()));
     assert_eq!(
         scrape::booked_peaks_within(METRICS, 90_000),
-        Err("the server booked the CPU curve of placer-node-1 at 96000 millicores in its fullest slot, above its cores times the slack (90000)".to_owned())
+        Err("the server's CPU sum of placer-node-1 reached 96000 millicores, above its cores times the slack (90000)".to_owned())
     );
     let unnamed = format!("# TYPE {BOOKED_PEAK} gauge\n{BOOKED_PEAK} 100\n");
     assert_eq!(
         scrape::booked_peaks_within(&unnamed, 50),
-        Err("the server booked the CPU curve of a host at 100 millicores in its fullest slot, above its cores times the slack (50)".to_owned())
+        Err("the server's CPU sum of a host reached 100 millicores, above its cores times the slack (50)".to_owned())
     );
     assert_eq!(
         scrape::booked_peaks_within("js_jobs{state=\"queued\"} 1\n", 96_800),

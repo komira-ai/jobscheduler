@@ -19,7 +19,7 @@ use crate::tail_spans::TailSpans;
 /// The most points a run's series holds.
 pub const MAX_POINTS: usize = 128;
 /// The longest a point of a run's series covers, in seconds: a class's period is a `u16`.
-pub const MAX_GRANULARITY_SECS: u32 = 1 << 15;
+pub(crate) const MAX_GRANULARITY_SECS: u32 = 1 << 15;
 /// The largest value of a CPU point (sixteenths of a core): the wire holds 16 bits.
 const MAX_CPU_POINT: u32 = u16::MAX as u32;
 

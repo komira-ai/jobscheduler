@@ -706,7 +706,7 @@ them: any other client is answered `PERMISSION_DENIED` `operator-only` (403). Th
   when it placed the job under `--placement-curves shadow` or `on`: the job's CPU and memory
   with the basis of each, the job's kind's CPU curve (`kindCurveMillis` in the CPU part) when
   the class has no curve and the kind has one, and the host's CPU and memory over
-  the next 128 seconds),
+  the next 128 seconds and the rest of the sum's horizon),
   `started_at_ms` (`startedAtMs`, when the attempt started) and `class_name` (`className`),
   each absent when the job store did not keep it. A client from
   before the fields skips them. A page holds

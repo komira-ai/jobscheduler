@@ -51,11 +51,11 @@ summed at their own ages, and a term ends where the class's runs end. A new job 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its kind's runs (`--placement-kind-curves`,
 on by default), for memory, as its target class's. A job that **has no curve** has its flat figure for the first 62 s and nothing
 after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, a job that has outlived
-every kept run (no run is `t` long), and, for CPU, a job that named its CPU or whose record is not read. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+every kept run (no run is `t` long). The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
 runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its kind's, its client's, and the cold CPU (22 cores by default,
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
-target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its memory,
-or whose record is not read, is its booking for its life. A job placed and not started is a term at age 0.
+target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its CPU or its memory,
+or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
 
 ## 4. The host sum
 

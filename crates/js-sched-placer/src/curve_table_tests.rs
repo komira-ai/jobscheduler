@@ -5,6 +5,7 @@
 use js_sched::RefusalKind;
 use js_sizing::{HostSum, JobCurve, JobTerm, Peak};
 
+use super::super::super::memory_room::FOR_LIFE_MS;
 use super::HostTable;
 
 /// A host of 88 cores.
@@ -97,6 +98,29 @@ fn the_earliest_start_is_the_first_moment_the_job_fits_and_none_when_it_never_do
     assert_eq!(empty.earliest(&curve(&[100_000]), 0), Some(0));
     let long = table(vec![JobTerm::new(JobCurve::held(88_000, 300_000))], 0, 0);
     assert_eq!(long.earliest(&curve(&[1_000]), 0), Some(300_000));
+}
+
+/// Asserts a job charged for its life leaves no start where it ends: on a host whose cores a job
+/// of 88 000 m holds for its life ([`FOR_LIFE_MS`]), a job of 1000 m has no start (the only point
+/// it could start from is where the first ends), and beside a job of 80 000 m for its life one of
+/// 8000 m starts now, one of 8001 m never, and one of 0 and 8000 m (its first point above 0 the
+/// second) also now. Catches a start reported at the far end of a job charged for its life.
+#[test]
+fn a_start_is_none_where_it_would_come_only_when_a_job_charged_for_its_life_ends() {
+    let full = table(
+        vec![JobTerm::new(JobCurve::held(88_000, FOR_LIFE_MS))],
+        0,
+        0,
+    );
+    assert_eq!(full.earliest(&curve(&[1_000]), 0), None);
+    let most = table(
+        vec![JobTerm::new(JobCurve::held(80_000, FOR_LIFE_MS))],
+        0,
+        0,
+    );
+    assert_eq!(most.earliest(&curve(&[8_000]), 0), Some(0));
+    assert_eq!(most.earliest(&curve(&[8_001]), 0), None);
+    assert_eq!(most.earliest(&curve(&[0, 8_000]), 0), Some(0));
 }
 
 /// Asserts a job added to the table is a term at age 0 with no correction, held to the host's

@@ -519,6 +519,38 @@ fn a_running_jobs_charge_is_held_to_its_hosts_cores() {
     assert_eq!((peak.total, peak.at_ms), (16_000, 20_000));
 }
 
+/// Asserts a running job that named its CPU, or whose record is unread, is charged its flat number
+/// for its life, as a job that named its memory is, and not for 62 s only: on host `a` of 88 000 m,
+/// jobs of 20 000 m (unread, 10 min old), 30 000 m (unread, not started) and 100 000 m (unread, 10
+/// min old, held to the host's cores) each count at 0, at 61 999 ms, at 62 000 ms and an hour
+/// ahead, the last two summing to the cores; a queued job that names 15 000 m and is placed counts
+/// its 15 000 m an hour ahead too. Catches a named CPU that drops out of the sum after 62 s.
+#[test]
+fn a_job_that_named_its_cpu_counts_in_the_sum_for_its_life() {
+    let tables = Tables::new();
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    live(&mut engine, "a", ("named", 20_000), (None, Some(600_000)));
+    walk(&mut engine, &[], (&["a"], NOW_MS));
+    let table = engine.book.tables[&host("a")].clone();
+    for ahead in [0, 61_999, 62_000, 3_600_000] {
+        assert_eq!(table.total_at(ahead), 20_000, "{ahead} ms ahead");
+    }
+    live(&mut engine, "a", ("unstarted", 30_000), (None, None));
+    walk(&mut engine, &[], (&["a"], NOW_MS));
+    let table = engine.book.tables[&host("a")].clone();
+    assert_eq!(table.total_at(3_600_000), 50_000);
+    live(&mut engine, "a", ("huge", 100_000), (None, Some(600_000)));
+    walk(&mut engine, &[], (&["a"], NOW_MS));
+    let table = engine.book.tables[&host("a")].clone();
+    assert_eq!(table.total_at(3_600_000), 138_000);
+    let needs = js_jobs::Needs::Shape(Resources::new(15_000, 0, 0, None).unwrap());
+    let queued = tables.submit_with("queued-named", needs, 600);
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    let (done, _) = walk(&mut engine, std::slice::from_ref(&queued), (&["a"], NOW_MS));
+    assert_eq!(done, BTreeMap::from([(queued.id.clone(), host("a"))]));
+    assert_eq!(engine.book.tables[&host("a")].total_at(3_600_000), 15_000);
+}
+
 /// Asserts which jobs leave their CPU at 0: one that names no CPU (sized from its class), also
 /// when it names its memory; not one that names its CPU, nor one that books the whole host.
 /// Catches a named CPU read as a request to be sized.

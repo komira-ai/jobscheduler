@@ -156,7 +156,7 @@
 //! # placement_curves = "on" ("shadow" judges the hosts named by curve for its log line alone);
 //! # curve_max_wait_seconds, the removed wait bound, is refused with any value
 //! # memory_curve_hosts (an array of host ids; every curve host): the hosts, among those that book by curve,
-//! # that book memory by each job's memory curve at its age, slot by slot (only a host whose agent reports
+//! # that book memory by each job's memory curve at its age, summed point by point (only a host whose agent reports
 //! # memory-cap-bytes at or below its memory does); the flag's name (--memory-curve-hosts) and
 //! # rules; refused when it names a host a given curve_hosts does not; read in every mode, booking
 //! # only under placement_curves = "on"

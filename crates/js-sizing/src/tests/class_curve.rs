@@ -78,10 +78,10 @@ fn a_class_of_twenty_minute_runs_has_a_16_second_period_and_its_burst_is_in_the_
     let refused = sum.fit(&new, 900_000, 20_500).expect_err("at minute 15");
     assert_eq!((refused.from_ms, refused.at_ms), (900_000, 900_000));
     assert_eq!((refused.total, refused.new_term), (20_000, 1_000));
-    assert_eq!(sum.earliest_start(&new, 20_500), Some(0));
+    assert_eq!(sum.earliest_start_from(&new, 20_500, 0), Some(0));
     let burst = JobCurve::held(1_000, 1_000_000);
     assert_eq!(
-        sum.earliest_start(&burst, 20_500),
+        sum.earliest_start_from(&burst, 20_500, 0),
         Some(912_000),
         "a long job waits past the burst, which no 128 s horizon sees"
     );

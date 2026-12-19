@@ -28,7 +28,7 @@
 //!
 //! | burst | each placement passes when |
 //! |---|---|
-//! | 42 heavy-tail jobs and 10 small ones | the job is booked at most [`profile::compile_cpu_ceiling`] of CPU (its class's runs' means, not its peaks), and its host's jobs are expected to use at most its cores times the slack and one peak, second by second for [`ledger::AHEAD_SECS`]; the server's own fullest booked CPU slot of each host is within its cores times the slack |
+//! | 42 heavy-tail jobs and 10 small ones | the job is booked at most [`profile::compile_cpu_ceiling`] of CPU (its class's runs' means, not its peaks), and its host's jobs are expected to use at most its cores times the slack and one peak, second by second for [`ledger::AHEAD_SECS`]; the largest total of the server's own CPU sum of each host is within its cores times the slack |
 //! | 30 bimodal jobs and 10 small ones | the job is booked at least the heavy runs' peak ([`profile::link_memory_floor`]) and at most that peak with its margin ([`profile::link_memory_ceiling`]); the peaks of its host's jobs fit the host's bookable memory |
 //! | 15 young jobs of one class and 10 small ones | its host holds at most [`profile::young_per_host`] of the young jobs; the peaks of its host's jobs fit the host's bookable memory |
 //!

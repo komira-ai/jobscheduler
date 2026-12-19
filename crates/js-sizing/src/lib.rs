@@ -171,11 +171,12 @@
 //! holding nothing, as [`MemoryCurve::ahead`] charges a job at age 0), with the margin of the flat
 //! memory booking and never above it: once the profile has scored [`CHECK_RUNS`] runs for the
 //! per-slot shadow ([`MemoryCurve::of`]), and from its first kept run for the booking
-//! ([`MemoryCurve::from_first_run`]). Its remaining maximum
-//! ([`MemoryCurve::remaining_max`]) is what a job of a given age is charged as still to hold
-//! from then on, the 90th percentile by run of what the kept runs that reached that age still
-//! held: the checks compare it with the exact curve sum and the job service no longer books by
-//! it. The six [`MemoryChecks`] (the
+//! ([`MemoryCurve::from_first_run`]). No host's memory is booked by this slot curve: a curve host's
+//! memory is judged by the exact curve sum of the next section. The slot curve feeds the held-out
+//! check of a class's last runs and a prediction's memory basis, and only this crate's tests compare
+//! it with the sum. Its remaining maximum ([`MemoryCurve::remaining_max`]) is what a job of a given
+//! age would be charged as still to hold from then on, the 90th percentile by run of what the kept
+//! runs that reached that age still held. The six [`MemoryChecks`] (the
 //! profile is scored and shaped, no held-out run missed it, no run's peak passed the maximum it
 //! was booked, at least [`MIN_WHOLE_MEMORY_SERIES`] whole series, and the 95th percentile of the
 //! peaks within [`MAX_SPREAD`] times their median) measure the fit and gate nothing, as the CPU
@@ -206,7 +207,7 @@
 //! largest total over an interval, whether a new job fits under a limit (testing each of its points
 //! above 0 against the largest total in it, [`HostSum::fit`]), how full the host gets with it
 //! ([`HostSum::fullest`]) and the earliest start at which it fits, from now or from a later offset
-//! ([`HostSum::earliest_start`], [`HostSum::earliest_start_from`]), each to the millisecond. A server stores a class's series as [`StoredRunCurves`], a record of
+//! ([`HostSum::earliest_start_from`]), each to the millisecond. A server stores a class's series as [`StoredRunCurves`], a record of
 //! its own beside [`StoredClass`] and [`StoredTailSpans`]. [`Summary::curve_cpu_millis`] is the
 //! flat CPU a curve host charges a class with no run: the median of its runs' means, unrounded.
 
@@ -236,9 +237,7 @@ pub use curve::{
     CURVE_SLOTS, Checks, Clamp, Curve, MAX_OVERRUNS, MIN_USABLE_SERIES, SeriesWindow, TAIL_SLOT,
     age_slot,
 };
-pub use host_sum::{
-    Binding, FADE_PERMILLE, FADE_STEP_MS, HostSum, JobTerm, Peak, fade_permille, faded,
-};
+pub use host_sum::{Binding, FADE_PERMILLE, HostSum, JobTerm, Peak, faded};
 pub use job_curve::JobCurve;
 pub use key::{Basis, Cfg, Day, Instance, Key, Level, PlatformClass, Shape};
 pub use memory_checks::{
@@ -251,7 +250,7 @@ pub use profile::{
     START_SLOTS, Unit, Window, series_agrees,
 };
 pub use run::{Bounds, CpuSample, Discard, Hint, Observed, Outcome, Run};
-pub use run_curves::{MAX_GRANULARITY_SECS, MAX_POINTS, RunCurves};
+pub use run_curves::{MAX_POINTS, RunCurves};
 pub use store::{
     CpuCounts, Estimate, Fallback, MAX_BYTES, MAX_BYTES_PER_INSTANCE, MAX_PINNED_BYTES, STALE_DAYS,
     Summaries,

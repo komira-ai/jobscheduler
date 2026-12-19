@@ -29,11 +29,11 @@ pub const FADE_PERMILLE: [u64; 31] = [
 ];
 
 /// The milliseconds one entry of [`FADE_PERMILLE`] covers.
-pub const FADE_STEP_MS: u64 = 2_000;
+pub(crate) const FADE_STEP_MS: u64 = 2_000;
 
 /// The thousandths of a correction still there `s_ms` ahead ([`FADE_PERMILLE`]): 0 from 62 s on.
 #[must_use]
-pub fn fade_permille(s_ms: u64) -> u64 {
+pub(crate) fn fade_permille(s_ms: u64) -> u64 {
     usize::try_from(s_ms / FADE_STEP_MS)
         .ok()
         .and_then(|step| FADE_PERMILLE.get(step))
@@ -247,8 +247,9 @@ impl HostSum {
     }
 
     /// The offset after which the total no longer changes.
+    #[cfg(test)]
     #[must_use]
-    pub fn horizon_ms(&self) -> u64 {
+    pub(crate) fn horizon_ms(&self) -> u64 {
         self.steps.last().map_or(0, |step| step.0)
     }
 
@@ -331,19 +332,11 @@ impl HostSum {
             .unwrap_or_else(|| self.total_at(0))
     }
 
-    /// The earliest start, in milliseconds from now, at which `new` fits under `limit`
-    /// ([`HostSum::fit`]); `None` when it does not fit even once every job has ended and the
-    /// fade is gone.
-    #[must_use]
-    pub fn earliest_start(&self, new: &JobCurve, limit: u64) -> Option<u64> {
-        self.earliest_start_from(new, limit, 0)
-    }
-
     /// The earliest start of `new` at or after `from_ms` from now at which it fits under `limit`
     /// ([`HostSum::fit`]); `None` when it fits at no start from `from_ms` on. Past the last step the
     /// total is constant, so that is when it does not fit even once every job has ended and the
     /// fade is gone; but where a negative reading correction lowers the total early on, it can fit
-    /// there (so [`HostSum::earliest_start`] is `Some`) and at no start from a later `from_ms`.
+    /// there (so a start from 0 is `Some`) and at no start from a later `from_ms`.
     ///
     /// When `new` does not fit at `from_ms`, each of its points above 0 rules out the starts at
     /// which the point meets a run of steps whose total is over what the point leaves of `limit`

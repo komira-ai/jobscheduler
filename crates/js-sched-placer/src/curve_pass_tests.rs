@@ -549,7 +549,7 @@ fn a_shadow_pass_commits_as_off_does_and_logs_a_job_its_curve_fits_on_no_host() 
 }
 
 /// Asserts what a job whose record cannot be read is charged: a read of the store that fails is
-/// logged at warn with the job and the job is charged its flat number for 62 s (the class
+/// logged at warn with the job and the job is charged its flat number for its life (the class
 /// and the start stay unknown); a job the store does not hold is charged the same without a line.
 /// Catches a failed read that stops the pass or leaves the job uncharged.
 #[test]
@@ -579,7 +579,7 @@ fn a_live_job_that_cannot_be_read_is_charged_its_flat_number() {
     let table = engine.table_of(&host("a"), at(NOW_MS));
     assert_eq!(
         [0, 61_999, 62_000].map(|at_ms| table.total_at(at_ms)),
-        [3_000, 3_000, 0]
+        [3_000, 3_000, 3_000]
     );
     assert!(
         engine

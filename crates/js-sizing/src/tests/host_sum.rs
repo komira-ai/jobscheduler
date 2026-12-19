@@ -2,6 +2,7 @@
 //! the scheduler's other leases and the host's own faded term.
 
 use super::*;
+use crate::host_sum::{FADE_STEP_MS, fade_permille};
 
 /// Asserts the fade is the measured table, unchanged, in steps of 2 s that end at 62 s: 1000
 /// thousandths for the first 2 s, 760 for the next, 20 for 60 s to 62 s, and nothing from 62 s.
