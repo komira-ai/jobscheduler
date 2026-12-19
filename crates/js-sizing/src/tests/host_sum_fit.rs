@@ -217,3 +217,23 @@ fn the_largest_total_over_an_interval_is_found_with_where_it_is_first_reached() 
         }
     );
 }
+
+/// Asserts the peaks over equal windows are the largest totals in each, the last window open ended,
+/// and the leases are what the host was built with: a host of 100, 900, 300 and 900 per second,
+/// with 40 of leases, read in windows of 2 s over 3 windows is 940, 940 and 40 (the last holds
+/// nothing but the leases); read over two windows it is 940 and 940 (the second window reaches the
+/// end); read in windows of 1 s over 6 windows the figures follow the steps, and the last window
+/// holds the leases alone. Windows of 0 ms are read as 1 ms and no windows give none. Catches a
+/// window that stops at the end of the curve, one that leaves out the steps inside it, and a last
+/// window that is closed.
+#[test]
+fn the_peaks_over_equal_windows_are_the_largest_total_in_each_and_the_last_is_open_ended() {
+    let host = HostSum::new(vec![JobTerm::new(per_second(&[100, 900, 300, 900]))], 40, 0);
+    assert_eq!(host.leases(), 40);
+    assert_eq!(host.peaks(2_000, 3), vec![940, 940, 40]);
+    assert_eq!(host.peaks(2_000, 2), vec![940, 940]);
+    assert_eq!(host.peaks(1_000, 6), vec![140, 940, 340, 940, 40, 40]);
+    assert_eq!(host.peaks(0, 2), vec![140, 940]);
+    assert_eq!(host.peaks(1_000, 0), Vec::<u64>::new());
+    assert_eq!(host.peaks(3_000, 1), vec![940]);
+}

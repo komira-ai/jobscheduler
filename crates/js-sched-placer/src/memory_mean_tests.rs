@@ -110,12 +110,11 @@ fn live(
         host: on,
         flat_millis: 1_000,
         memory_bytes: flat,
-        key: None,
-        kind: None,
         memory_key: class.map(JobSizes::key_of),
         memory_class: class.map(class_name),
         mean_keys: class.map(JobSizes::mean_keys_of),
         started_ms: Some(NOW_MS - age_ms),
+        cpu_keys: None,
     };
     engine.book.live.insert(job, held);
     booked

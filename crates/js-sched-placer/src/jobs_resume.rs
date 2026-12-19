@@ -25,12 +25,12 @@
 //!   that aged), on the same open hosts with the same cordons lapsed, and every job behind them
 //!   books a shape, not the whole host ([`Resume::matching`]).
 //!
-//! - the pass runs within the slot ([`js_sizing::SLOT_SECS`]) of the walk of the whole queue the
-//!   last walk resumed from, or was: a held host's start is counted in those slots, so within
-//!   one the starts the last walk held stand as a walk of the whole queue would hold them, and
-//!   past it the whole queue is walked again. A resumed walk's end keeps the time of the walk of
-//!   the whole queue it began from, so resumed walks one after another never stretch past that
-//!   slot.
+//! - the pass runs within a slot ([`js_sizing::SLOT_SECS`], 2 s) of the walk of the whole queue
+//!   the last walk resumed from, or was: a held host's start is counted in milliseconds from that
+//!   walk, so within a slot the starts the last walk held stand as a walk of the whole queue
+//!   would hold them to within it, and past it the whole queue is walked again. A resumed walk's
+//!   end keeps the time of the walk of the whole queue it began from, so resumed walks one after
+//!   another never stretch past that slot.
 //!
 //! What the clock alone moves within that slot is left to the next walk of the whole queue, at
 //! the latest the tick's, as a pass skipped after a heartbeat leaves it: the room the running
@@ -51,8 +51,8 @@ use js_types::sched::FarmTime;
 use super::jobs::OpenHost;
 use super::jobs_walker::Walker;
 
-/// The width of a slot a held host's start is told in, in milliseconds: how long after a walk of
-/// the whole queue a walk may resume from where it ended.
+/// The width of a slot, in milliseconds: how long after a walk of the whole queue a walk may
+/// resume from where it ended.
 const SLOT_MS: u64 = SLOT_SECS as u64 * 1000;
 
 /// Where one walk of the queued jobs ended: the walk's own state, with each job that waited (one
@@ -62,15 +62,15 @@ pub(crate) struct WalkEnd {
     /// When the walk of the whole queue this one began from ran (this one, when it walked the
     /// whole queue).
     at: FarmTime,
-    /// The hosts open and held, each held one with its start in slots from `at`, and the jobs
+    /// The hosts open and held, each held one with its start in milliseconds from `at`, and the jobs
     /// that waited, each the index of its own in `waiters`.
-    walked: Walked<usize, HostId, usize>,
+    walked: Walked<usize, HostId, u64>,
     /// Each job that waited, as the walk offered it, with when it ends ([`super::Engine::job_end`]).
-    waiters: Vec<(Walker, Option<usize>)>,
+    waiters: Vec<(Walker, Option<u64>)>,
 }
 
 /// The walkers of a walk, the hosts each could run on and when each ends, by index.
-type Walking<'h> = (Vec<Walker>, Vec<BTreeSet<&'h HostId>>, Vec<Option<usize>>);
+type Walking<'h> = (Vec<Walker>, Vec<BTreeSet<&'h HostId>>, Vec<Option<u64>>);
 
 impl WalkEnd {
     /// A walk of no job yet on `hosts` at `at`.
@@ -99,9 +99,9 @@ impl WalkEnd {
     pub(super) fn behind<'h>(
         self,
         (walkers, usable, ends): Walking<'h>,
-    ) -> (Walked<usize, HostId, usize>, Walking<'h>) {
+    ) -> (Walked<usize, HostId, u64>, Walking<'h>) {
         let ahead = self.waiters.len();
-        let (mut all, mut all_ends): (Vec<Walker>, Vec<Option<usize>>) =
+        let (mut all, mut all_ends): (Vec<Walker>, Vec<Option<u64>>) =
             self.waiters.into_iter().unzip();
         all.extend(walkers);
         all_ends.extend(ends);
@@ -116,11 +116,11 @@ impl WalkEnd {
     /// `walkers`, each ending as `ends` says.
     pub(super) fn of(
         at: FarmTime,
-        mut walked: Walked<usize, HostId, usize>,
-        (walkers, ends): (&[Walker], &[Option<usize>]),
+        mut walked: Walked<usize, HostId, u64>,
+        (walkers, ends): (&[Walker], &[Option<u64>]),
     ) -> Self {
         let waited = std::mem::take(&mut walked.waited);
-        let waiters: Vec<(Walker, Option<usize>)> = waited
+        let waiters: Vec<(Walker, Option<u64>)> = waited
             .into_iter()
             .map(|at| (walkers[at].clone(), ends[at]))
             .collect();

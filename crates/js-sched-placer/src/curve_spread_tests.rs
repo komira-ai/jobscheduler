@@ -9,14 +9,13 @@
 //! - `big` uses a quarter core and holds 40 GiB for 100 s (a compile of a large binary);
 //! - `small` uses 4 cores and holds 1 GiB for 20 s.
 //!
-//! A host has 88 cores (96 800 m under the default slack) and 219 119 MiB, which its agent
+//! A host has 88 cores (88 000 m, the limit of a curve host) and 219 119 MiB, which its agent
 //! reports as the cap of its jobs, so its memory is judged by curve.
 
 use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord};
 use js_types::HostId;
-use js_types::sched::LeaseId;
 use js_types::sched::usage::NodeLoad;
 
 use super::LiveJob;
@@ -127,11 +126,10 @@ fn farm(tables: &Tables) -> Engine {
 }
 
 /// A reading numbered `seq` of a host whose CPU counter stands at `cpu_usec`, whose jobs hold
-/// `held` bytes and whose leases `covered` ran the whole window since the reading before.
-fn reading(seq: u64, (cpu_usec, held): (u64, u64), covered: Vec<LeaseId>) -> NodeLoad {
+/// `held` bytes.
+fn reading(seq: u64, (cpu_usec, held): (u64, u64)) -> NodeLoad {
     NodeLoad {
         seq,
-        covered,
         mono_usec: seq * READ_EVERY_S * 1_000_000,
         cpu_usage_usec: cpu_usec,
         memory_working_set_bytes: held,
@@ -164,12 +162,11 @@ fn started(
         host: on.clone(),
         flat_millis: cpu_millis,
         memory_bytes,
-        key: Some(JobSizes::key_of(record)),
-        kind: None,
         memory_key: Some(JobSizes::key_of(record)),
         memory_class: Some(class_name(record)),
         mean_keys: Some(JobSizes::mean_keys_of(record)),
         started_ms: Some(start_ms),
+        cpu_keys: Some(JobSizes::mean_keys_of(record)),
     };
     engine.book.live.insert(job.clone(), held);
 }
@@ -206,7 +203,7 @@ fn stream((big_every_s, small_per_pass): (u64, usize)) -> BTreeMap<HostId, Host>
     for on in &hosts {
         engine.heard(
             on,
-            Some(&reading(seq, (0, 0), Vec::new())),
+            Some(&reading(seq, (0, 0))),
             at(NOW_MS - READ_EVERY_S * 1000),
         );
     }
@@ -227,11 +224,7 @@ fn stream((big_every_s, small_per_pass): (u64, usize)) -> BTreeMap<HostId, Host>
             seq += 1;
             for on in &hosts {
                 let held = held_on(&running, on);
-                let whole = running.iter().filter(|(_, (job, _))| {
-                    (job.on == *on) & (job.start_s + READ_EVERY_S <= now_s)
-                });
-                let covered = whole.filter_map(|(id, _)| engine.job_lease(id)).collect();
-                let read = reading(seq, (counter[on], held), covered);
+                let read = reading(seq, (counter[on], held));
                 engine.heard(on, Some(&read), at(now_ms));
             }
         }

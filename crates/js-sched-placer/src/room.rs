@@ -8,8 +8,8 @@
 //! store holds it to. A job that names no disk books the disk its host's agent books for it,
 //! the scratch quota's default ([`OpenHost::quota_disk_bytes`]), so the allocation the store
 //! records books what the agent books. A host that books by CPU curve is held to every axis but
-//! its CPU ([`Room::fits_without_cpu`]): the engine judges that one slot by slot
-//! ([`crate::engine`]). The memory shadow reads the room too: every axis but memory
+//! its CPU ([`Room::fits_without_cpu`]): the engine judges that one against the host's sum over
+//! time ([`crate::engine`]). The memory shadow reads the room too: every axis but memory
 //! ([`Room::fits_without_memory`]), the memory a host can book ([`Room::memory_capacity`]) and
 //! whether its flat bookings refuse a job ([`Room::booked_memory_refusal`]).
 //!

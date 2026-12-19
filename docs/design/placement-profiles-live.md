@@ -2,7 +2,7 @@
 
 Status: built behind `--placement-curves on`, off by default: the curve booking from a class's first run (section 2,
 "Every class from its first run"), the four checks as measurements, the packing rule
-on the curve hosts, the pack limit's fullest slot, a job placed only where its curve fits however long it waits (the
+on the curve hosts, the pack limit's fullest point, a job placed only where its curve fits however long it waits (the
 wait bound that once tested it flat, and its settings, were removed), `server.curve_hosts` with its flag `--curve-hosts`,
 the metrics of section 5,
 a run's CPU learned as it would have run on a host with room for it (section 2, "What a run demanded"),
@@ -30,7 +30,7 @@ The owner's direction: the scheduler predicts each job's CPU from current and hi
 prediction. A class whose use has a shape over time books that curve, and placement packs the curves so that the
 bursts of the jobs on one host do not fall in the same seconds. A class with no reliable shape books a flat number
 near its sustained level, not its peaks. Of the curve hosts a job fits, placement offers it first the one where its
-curve added to the host's predicted curve has the lowest peak (best fit), within the 1.1x CPU slack; a host the
+curve added to the host's predicted sum has the lowest peak (best fit), within the host's cores; a host the
 settings do not book by curve is still packed to half of its bookings and then the least full host takes the job
 (komira-ai/jobscheduler#1076). This document says what the live mode
 books, how it combines with the host's readings, what each class must show in shadow before it books its curve,
@@ -62,26 +62,27 @@ what it books until then, and how the mode is turned on and back off.
    books the flat number. One booking function serves both, with two outcomes per class: flat or curve.
 
 ### The design, in ten lines
-1. **Every class books its curve from its first clean run.** For each 2 s slot of its first 128 s, the booking is
-   the slot's decayed mean over the class's recent runs that reached it; more runs refine it. From 128 s on it is the class's tail level. Each slot is held
-   to the cores of the host it is judged on, never more (section 2, "Why held to the host's cores, not a quarter
-   of it").
+1. **Every class books its curve from its first clean run.** The curve is 128 points and a period (a power of two
+   of seconds, the smallest that makes 128 periods cover the class's longest kept run); a point is the weighted mean,
+   over the class's recent runs, of what each used in that stretch of its life, a run that had ended counting 0. A job
+   is read at its own age: the mean over the runs still running at that age. Each point is held to the
+   cores of the host it is judged on, never more (section 2, "Why held to the host's cores, not a quarter of it").
 2. **A class with no kept run books one flat number**, its sustained level. This covers classes whose runs carry
    no usable series, evicted classes, and new classes. The margin is the host's 1.1x slack, not a margin per job
    (section 2, question 1).
 3. **A cold class** books `--cold-cpu-millis` and `--cold-memory-bytes` (and the `-on <os>` tables), as today
    (section 2).
-4. **The packing rule.** A job fits a host when, at every 2 s slot of the next 128 s and at the slot from 128 s
-   on, the host's booked CPU plus the job's booking stays within cores x 1.1. On a host where curves are booked,
-   this replaces the check of summed flat CPU numbers, so a curve can place more jobs than flat as well as fewer
+4. **The packing rule.** A job fits a host when, at each point of its curve that is above 0, the largest value the
+   host's sum takes over that point's span plus the point stays within the host's cores (no slack). On a host where
+   curves are booked, this replaces the check of summed flat CPU numbers, so a curve can place more jobs than flat as
+   well as fewer (section 3).
+5. **Current use.** The host's sum at an offset is the curve or flat number of each job on it, read at that job's
+   own age, plus what the scheduler books beyond the jobs. On top of that goes whatever the newest reading shows
+   beyond or below it (komira-ai/jobscheduler#1055), signed, in full now and faded to nothing over the next 62 s
    (section 3).
-5. **Current use.** The host's booked CPU at a slot is the curve or flat number of each job on it, at that job's
-   age. The jobs are weighted by how many of their class's runs were still running at that age. On top of that
-   sum goes whatever the host's readings show beyond or below it (komira-ai/jobscheduler#1055), in full now and
-   faded into the predictions over the next minute (section 3).
 6. **Best fit.** A job goes first to the curve host where the host's predicted curve with it added has the lowest
    peak (section 3).
-7. **The pack limit** reads the host's largest predicted slot over the horizon, with the job added. With every class
+7. **The pack limit** reads the host's largest predicted total over the horizon, with the job added. With every class
    flat and no profile kept, and no reading, this is today's sum of bookings (section 3).
 8. **Memory stays one number per class**, from the high end of its recent peaks (`sizing.md`, 7.7). A wrong memory figure can kill a job on a
    busy host, and that kill teaches no class (section 2).
@@ -111,8 +112,8 @@ what it books until then, and how the mode is turned on and back off.
 | Part | Change |
 |---|---|
 | `js-sizing` | The profile already answers `slot_p90`, `slot_runs`, `tail`, `level`. It gains, beside its window of 16 scores, a ring of the last 16 scored runs' peak-overrun flags (check 3) and a ring of the last 16 runs' CPU series status (check 4), and pure functions reading them. It answers how many kept runs went past 128 s (`tail_runs`, from each kept run's tail seconds). |
-| `js-sched-placer` | `Curves` gains `On`. `JobSizes` answers, per job, flat or curve with the figures. A per-host table of 65 slots (64 of 2 s, then one from 128 s on). The packing test in `try_job`, in place of the CPU axis of `Room::fits` on a curve host. |
-| `js-sched` | The pack limit's CPU share can read a per-host figure the placer gives (the largest booked slot) in place of the summed bookings. One read-only accessor for a host's slot-0 CPU charge (`cpu_left`, `crates/js-sched/src/admission/horizon.rs:57`). The minute horizon used for leases is unchanged. |
+| `js-sched-placer` | `Curves` gains `On`. `JobSizes` answers, per job, flat or curve with the figures. A per-host sum of its jobs' step functions over time (`js_sizing::HostSum`). The packing test in `try_job`, in place of the CPU axis of `Room::fits` on a curve host. |
+| `js-sched` | The pack limit's CPU share can read a per-host figure the placer gives (the largest total of the sum) in place of the summed bookings. One read-only accessor for a host's slot-0 CPU charge (`cpu_left`, `crates/js-sched/src/admission/horizon.rs:57`). The minute horizon used for leases is unchanged. |
 | `js-lease-server` | The `on` value, `server.curve_hosts` and its flag `--curve-hosts`, metrics (section 5). |
 | `js-cpu-replay` | `shadow` prints the four checks per class. The trace carries series, so the replay can run the curve mode and its held-out-day gate (section 4). |
 | Agent, wire, store | Nothing. A job's stored booking and its `cpu.weight` are its flat number (section 2). |
@@ -120,7 +121,7 @@ what it books until then, and how the mode is turned on and back off.
 ### Decisions needed
 Section 8 has the questions for the owner, each with a recommendation. In short:
 1. The flat number is the sustained level with no margin per job; the 1.1x slack is the margin: yes.
-2. On curve hosts, the slot-by-slot rule replaces the check of summed flat CPU numbers: yes.
+2. On curve hosts, the rule on the host's sum over time replaces the check of summed flat CPU numbers: yes.
 3. A curve slot books the 90th percentile of the class's runs at that age, held to a quarter of the host: yes.
    Since replaced: with a curve for every class from its first run, a slot books the decayed mean of the class's runs
    that reached it (section 2), held to the host's cores rather than a quarter of them.
@@ -129,7 +130,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
 6. Canary on named hosts: yes.
 7. A job waits for its curve to fit, however long, and is never tested with its flat number instead: decided by the
    owner (question 7).
-8. The pack limit reads the largest booked slot: yes.
+8. The pack limit reads the largest total of the sum: yes.
 9. Gate `on` on a replay that shows no loss against the flat step: yes.
 10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour, and since bounded by bytes, not by a count: 256 MiB (`PROFILE_BYTES`) (question 10).
 
@@ -379,177 +380,119 @@ L_h(0) = max( measured, max(before, F_covered) + U_seen ) + U_unseen + V_cpu
 - A reading older than 3 windows (15 s) is stale (`crates/js-types/src/sched/usage.rs:13`). The host is then
   charged by bookings alone.
 
-### Live: the host's booked CPU at each slot
-Slots `k` are 0 to 63 (2 s each, the next 128 s) and `H` (from 128 s on). A job `j` on host `h` is at age slot
-`i_j`, and `s = i_j + k` is the age slot that slot `k` falls in. Its charge `C_j(k)` is, in order, the first case
-that applies:
+### Live: a curve host's CPU as a sum over time
+A curve host's CPU is the exact sum of its jobs' step functions (`js_sizing::HostSum`,
+`crates/js-sizing/src/host_sum.rs`; the placer's table over it is `crates/js-sched-placer/src/curve_table.rs`).
+A class's curve is 128 points and a period (section 2). A job of age `t` contributes, at `s` milliseconds from now,
+the point `floor((t + s) / period)` of its class's curve conditioned on age `t` (the mean over the kept runs still
+running at `t`; a run that ended before the point counts 0), and nothing once every run it is read from has ended. Two
+jobs of different periods each change at their own offsets, and the sum changes at all of them: it is held as a list of
+steps, and a maximum over any interval, a fit and a search for a start are exact to the millisecond.
 ```text
-flat job:                                   C_j(k) = flat_j                                  every k and H
-curve job, i_j < 64, slot_runs(i_j) >= 1    (its own age is inside the recorded runs):
-    k < 64, s < 64:                         C_j(k) = B_j(s)                              0 where no run reached s
-    k < 64, s >= 64, or k = H:              C_j(k) = B_j(H)                              0 where no run lasted past 128 s
-curve job otherwise                         (past 128 s already, or past its recorded runs):
-                                            C_j(k) = B_j(H) if i_j >= 64, else flat_j     every k and H
+term_j(s) = max(0, curve_j(s) + fade(s) x c_j)               a job's curve, its own correction fading out
+total(s)  = max(0, sum_j term_j(s) + L + fade(s) x h)        the host's sum
 ```
-- `B_j(s)` is the mean of the runs still running at `s`, and a running job is charged it unweighted: a job charged at
-  slot `s` is one still running there, so the runs that had ended by `s` are not counted as using nothing. (It was
-  first weighted by the share of runs that lasted to `s`, `slot_runs(s) / slot_runs(i_j)`. A young job of a class
-  of mostly short runs was then charged a sliver of its long runs' use, and many such jobs fitted a host on paper and
-  ran together.)
-- A slot no kept run reached charges 0. The class's runs had all ended by then.
-A job that books flat is charged the same way, its flat number standing for `B_j` at every slot its class's runs
-reached and 0 after (`Curve::level`): every class keeps a profile under `shadow` and `on`, whatever its checks, so
-only a job that named its CPU, whose class has no profile yet, or whose start the placer has not read yet (its age is
-unknown) is charged its flat number at every slot.
-The host's booked CPU, with the reading faded into it, is then:
-```text
-B_h    = max( 0, P_h + V_cpu - sum_j flat_j )                             what the scheduler books beyond the jobs
-E_h    = measured + V_cpu - sum_{j seen} C_j(0)                            the reading beside the jobs it holds, now
-R_h(k) = max( B_h, max(0, E_h) x f(k) )
-D_h(k) = min( max(0, sum_{j seen, by curve} C_j(0) - measured - V_cpu) x f(k), sum_{j seen, by curve} C_j(k) )
-L_h(k) = sum_j C_j(k) - D_h(k) + R_h(k)
-```
-- `f(k)` is the share of a host's excess over its bookings still there `2k` seconds later (`FADE_PERMILLE` in
-  `crates/js-sizing/src/host_sum.rs`): 1 now, 0.76 at 2 s, 0.48 at 6 s, 0.20 at 16 s, 0.10 at 30 and
-  40 s, 0 from 62 s on. MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts: the
+- A job with no curve (its class has no kept run, it named its CPU, or it has outlived every run it is read from, or its
+  start is not known) is its flat number for the first 62 s of every walk and nothing after.
+- `L` is what the scheduler books beyond the jobs: the host's leases and VMs, less the jobs' flat numbers, never below 0,
+  constant in `s`.
+- `h` is the host term, signed, one per host: the newest reading window's mean demand, less the sum of the terms at 0 of
+  the jobs that were in the reading, less `L`. A job placed and not started, or started after the window closed, is not
+  in the reading and is not subtracted; one that started inside the window is subtracted by the share of the window it
+  ran. With no usable reading `h` is 0. The reading is the newest window alone, not the larger of the last two, so a fall
+  lowers the sum at once.
+- `fade(s)` is the share of a correction still there `s` ahead (`FADE_PERMILLE` in `crates/js-sizing/src/host_sum.rs`,
+  steps of 2 s): 1 now, 0.76 at 2 s, 0.48 at 6 s, 0.20 at 16 s, 0.10 at 30 and 40 s, 0 from 62 s on; a faded figure is
+  rounded up for both signs. MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts: the
   regression on itself, second by second, of what the jobs on a host used beyond what they booked.
-- `P_h` is every action lease of the host at its flat cost, with no reading: a reading in `B_h` would hold the host
-  at the reading at every slot.
-- With no usable reading (none yet, or the host in fallback: stale or implausible) `E_h` is the VMs' CPU (no job is
-  seen without a reading) and lowers nothing, and `B_h` is at least the scheduler's own charge beyond the jobs
-  (`L_h(0) - sum_j flat_j`), as the scheduler charges such a host.
-- A reading nets and lowers only the jobs it holds: `j seen` is a job that had started when the newest accepted
-  reading's window opened (the time the reading before it was taken in, `Engine::window_opened`) and whose lease that
-  reading lists as running for its whole window (`js_sched::Scheduler::covered_leases`). A job that started inside the
-  newest window, or since, uses CPU no reading shows yet, or shows only part of, so its own charges, at every slot, are
-  charged in full beside the reading until a window it ran whole is read: netted from the reading, a job a few hundred
-  milliseconds old cancelled its own charge out of the reading's excess, vanished from slot 0, and each pass between two
-  readings filled the host again. MEASURED on the farm once memory no longer bound, before this rule: hosts at 1.7 to
-  3.4 times their cores in load average, CPU 95-100% busy, CPU pressure (some, over a minute) 19-32%; that this hole
-  admitted the excess is from reading the code, not measured.
-  Without that, jobs that start together read as idle and the host looks empty; and a flat sum of their bookings would
-  not do, since a job's slot-0 curve charge can be above its flat booking.
-- A reading lowers only the jobs that book a curve (`j covered, by curve`). A job that books flat, its class's or
-  kind's curve not passing (its charges weighted by its class's survival or not), is never lowered by a reading: a
-  reading below its flat number is taken while it waits on I/O or starts up, and lowering it then made room on the
-  host just ahead of its burst. MEASURED on the farm with every host booking by curve: about 97% of the classes book
-  flat (`js_curve_classes`: 623 by curve, 18 101 flat), so most of a host's started jobs were lowered by every low
-  reading.
-- `L_h(0)` is the host's charges now, with the reading in full; with every job flat, no profile and the reading
-  at the jobs' charges, it is the scheduler's charge above, every job at its flat number.
-- The reading's term nets only the seen jobs' charges. A job placed and not started, or started since the reading's
-  window opened, is in no reading or in part of one, so netting its charge would let a running job above its curve, or
-  work no job accounts for, swallow it: the host would take a new job on top of a start. Like `U_unseen` above, it is
-  added on top in full; a job that started inside the window is so counted twice for the part of the window it ran,
-  until the next reading.
+- A job that books flat is read the same way, its flat number standing for its curve for the first 62 s.
+- A placement in the same walk adds its job as a term at age 0 with no correction.
 
 ### The packing rule
 A job `n` fits host `h` when both hold:
 ```text
-1. for every k in 0..63 and H:   L_h(k) + B_n(k)  <=  cores_h x (1 + s_cpu)       CPU, slot by slot
+1. at each point i of n's curve above 0, over the span [i p_n, (i + 1) p_n):   max total(s) + v_i  <=  cores_h
 2. the existing checks, unchanged: Capacity::has_room for memory, disk and GPUs, and js-sched's predicate
 ```
-- **Rule 1 is the owner's packing.** Two shaped jobs whose bursts would meet in the same slot do not both fit. Two
-  whose bursts fall apart do. A flat job fills every slot evenly.
-- **Each slot is held to the host's cores.** A job uses at most every core its host has, so on a host whose cores are
-  below a slot of the job's curve (the curve is held to the largest host's cores, which may be many times a
-  smaller one's), `B_n(k)` and `C_j(k)` there are `cores_h`, not more. Its own peak, held so, fits the host
-  once nothing else is booked or read there; without the hold, a curve above every host it can run on would fit
-  none of them, ever. The cap is the existing slack, the same as the
-  slot-0 predicate's, so nothing is booked past it at any slot (AGENTS.md B14).
+- **Rule 1 is the owner's packing.** Two shaped jobs whose bursts would meet at the same moment do not both fit. Two
+  whose bursts fall apart do, whatever the periods of their classes. A flat job fills every offset to 62 s evenly. A
+  point of the new job that is 0 is not tested, whatever the host's sum is there.
+- **The limit is the host's cores.** There is no slack on a curve host (`--cpu-slack` keeps its meaning for the hosts
+  the scheduler's own test judges). Each point of a job's curve is held to the host's cores: a job uses at most every
+  core its host has, so on a host whose cores are below a point of the job's curve (the curve is held to the largest
+  host's cores, which may be many times a smaller one's), the point is `cores_h`, not more. Its own peak, held so, fits
+  the host once nothing else is predicted there; without the hold, a curve above every host it can run on would fit none
+  of them, ever.
 - **Rule 1 replaces two CPU checks on a curve host.** These are the CPU axis of `Capacity::has_room`, the sum of
   stored flat numbers (`crates/js-jobs/src/record.rs:594`, through `Room::fits` in
-  `crates/js-sched-placer/src/room.rs`), and js-sched's slot-0 CPU test.
-  - Rule 1's slot 0 is that test, with each job charged `C_j(0)`.
-  - Its slot `H` bounds the long run: every job past 128 s at its class's level.
-  - Keeping the flat sum beside it would count every job at its full level until it ends. A curve could then only
-    turn jobs away, never use the cores a past burst frees, which is the point (question 2).
-  - On a host not named in `curve_hosts`, and in `off` and `shadow`, both checks stay as they are.
-- **The new job is charged its whole curve,** unweighted. It is the job being admitted, and its burst is what the
-  test is for. Once placed, it is a running job and is charged like the others.
-- **With every class flat and no profile kept** (a job that named its CPU, a class not yet seen), every `C_j` and
-  `B_n` is constant and the reading reads the same at every slot, so rule 1 reads `L_h(0) + flat_n <= cap` at every
-  slot. A flat job of a class with a profile is charged nothing past its class's last run, and the reading fades, so `on`
-  then refuses less than `shadow` on a host whose jobs are near their class's end or read below their charges. That is today's slot-0 test with the flat numbers. `L_h(0)` is at least the sum of the bookings at the default
-  `cpu_floor_permille` of 1000, since `F_covered`, `U_seen` and `U_unseen` count every job once, so the flat sum check adds nothing to it. Since best fit
-  (below), `on` offers a job the curve host with the lowest resulting peak first, so it can place a job on another
-  host than `shadow`, whose pack limit fills a host to half first; `shadow` still places as `off` does
-  (`shadow_places_as_off_does_and_on_places_each_job_where_its_fullest_slot_is_lowest`).
-  - One case departs from it. A job placed and not started, once a reading has been taken in after its placement,
-    is covered by that reading in the slot-0 test (`F_covered`), while `R_h` adds it on top of the reading in full.
-    So until it starts, `on` can refuse a host whose reading is above its started jobs where `shadow` places.
+  `crates/js-sched-placer/src/room.rs`), and js-sched's slot-0 CPU test. Keeping the flat sum beside it would count
+  every job at its full level until it ends. A curve could then only turn jobs away, never use the cores a past burst
+  frees, which is the point (question 2). On a host not named in `curve_hosts`, and in `off` and `shadow`, both checks
+  stay as they are.
+- **The new job is charged its whole curve.** It is the job being admitted, and its burst is what the test is for. Once
+  placed, it is a running job and is read at its own age like the others.
+- **A job that waits** is tested by its curve at every walk, however long it has waited; the earliest start at which it
+  would fit (the first offset at which every point of it fits the sum, searched over the whole horizon of the sum) is
+  what a reservation holds for it (`Curved`, `jobs_backfill.rs`).
+- **With every class flat and no profile kept** (a job that named its CPU, a class not yet seen), every job's term is its
+  flat number for 62 s, so rule 1 reads `total + flat_n <= cores` for the first 62 s. That is today's slot-0 test with the
+  flat numbers, at the cores instead of the slack's cores. Since best fit (below), `on` offers a job the curve host with
+  the lowest resulting peak first, so it can place a job on another host than `shadow`, whose pack limit fills a host to
+  half first; `shadow` still places as `off` does
+  (`shadow_places_as_off_does_and_on_places_each_job_where_its_fullest_point_is_lowest`).
 
 ### Current use: readings plus predicted remaining use
-- **Survival.** A job is charged at age `s` what the class's runs still running at `s` used: a job whose class mostly
+- **Survival.** A job is read at age `t` as what the class's runs still running at `t` used: a job whose class mostly
   ends at 40 s and sometimes runs to 80 s is charged, at 60 s, what those long runs used, since a job still
-  running then is one of them; it books nothing past the last run. A job that
-  has outlived its recorded runs (no kept run reached its age) books its flat number at every slot until
-  it ends.
-- **The reading fades into the predictions, both ways.** `E_h` is what the host's readings show beside its started
-  jobs' charges now: other work, or jobs above or below their curves. The first build carried its excess to every
-  slot and let a reading below the charges lower nothing. MEASURED on the farm, that kept a host that read a burst
-  full for the whole 128 s, and a host whose jobs were in a quiet phase full by their bookings: three of the five
-  hosts read 25% to 44% busy while their bookings refused work. The excess of a host halves in about 6 s and is gone
-  within a minute (`f` above), so it is charged in full now and faded into the jobs' predictions over the slots
-  ahead, and a reading below the started jobs' charges lowers those that book a curve the same way, never below what a
-  job placed and not started, or a job that books flat, books. What the scheduler books beyond the jobs (`B_h`) is a booking and stays at every slot.
+  running then is one of them; it is nothing past the last run. A job that has outlived its recorded runs (no kept run
+  reached its age) is its flat number for 62 s from every walk, corrected by the reading as any job is.
+- **The reading fades into the predictions, both ways.** The host term is what the newest window shows beside the jobs'
+  terms now: other work, or jobs above or below their curves. The first build carried its excess to every slot and let a
+  reading below the charges lower nothing. MEASURED on the farm, that kept a host that read a burst full for the whole
+  128 s, and a host whose jobs were in a quiet phase full by their bookings: three of the five hosts read 25% to 44% busy
+  while their bookings refused work. The excess of a host halves in about 6 s and is gone within a minute (`fade`
+  above), so it is in full now and fades out over 62 s, and a reading below the jobs lowers the sum the same way, never
+  below 0. What the scheduler books beyond the jobs (`L`) is a booking and stays at every offset.
 - **Ages.** A job's age is the time since its agent reported it started. A job allocated but not yet started is age
-  0. The table is rebuilt for each host at every reading the scheduler accepts, and each placement adds its job's
-  charges. This is the rhythm of js-sched's per-minute lanes (`crates/js-sched/src/admission/profile.rs:1-25`).
+  0. The table is rebuilt for each host at every walk, and each placement adds its job's term.
   - The start is the store's time when the server records `running`, so from the container's start until then the
-    job is charged at age 0 and its burst sits in the table late by that delay. MEASURED in `start-latency.md`
-    (agent 0.1.267, 343 jobs): the server heard `running` 1.4 s at the median after the container ran. That is
-    under one 2 s slot, and a burst of the farm's classes spans several, so it is left as it is. The agent's own
+    job is read at age 0 and its burst sits in the table late by that delay. MEASURED in `start-latency.md`
+    (agent 0.1.267, 343 jobs): the server heard `running` 1.4 s at the median after the container ran. The agent's own
     start time on the wire would close it, if a later measurement shows a tail that matters.
 - **Why not js-sched's minute lanes.** js-sched already charges leases over a 30-minute horizon of 1-minute slots
   (`HORIZON`, `crates/js-sched/src/load.rs:127`). The job placer feeds them nothing (`life_minutes: 1`,
   `crates/js-sched-placer/src/jobs.rs:532`). Most jobs end within 128 s, so a minute slot would hold a job's whole
-  life and book its peak for it. The 2 s table lives in `js-sched-placer`.
+  life and book its peak for it. The sum lives in `js-sched-placer` and `js-sizing`.
 - **Memory current use** is unchanged: the larger of the summed bookings and the working set plus the uncovered
   jobs' bookings, at slot 0 (`horizon.rs:80-84`).
 
-### A host takes a bounded amount of unread work between readings
-- **The rule.** A host charged by measurement is offered a job only while `sum_{j uncovered} flat_j + flat_n <=
-  cores_h / 4`, or when it holds no uncovered job: `j uncovered` is a job whose lease the newest accepted reading
-  does not cover (placed or started since the readings last held it, `LoadView::uncovered_cpu_millis`), at the
-  number the scheduler charges it. A job placed in the walk counts at once. A host refused by it is refused as
-  `unread-cpu`. It holds on every host, by curve or flat, and in every curve mode (`crates/js-sched-placer/src/unread.rs`).
-- **Why.** One walk places every queued job off one reading of each host, and each job is charged its flat or
-  survival-weighted number, below what a compile uses once it ramps. A host that read low (its jobs starting up or
-  waiting on I/O) took every job the reading left room for; when they ramped it read far above its cores and was
-  refused, and it was refilled when the reading fell. MEASURED on the farm's five 88-core hosts with every host booking
-  by curve: booked CPU 27 to 122 cores a host while the one-minute load swung between about 40 and 340 in waves
-  minutes apart, queue waits of 1.5 to 13 minutes, and no host in fallback. The bound lets a host take a quarter of its
-  cores of work no reading shows, and more only once a reading has held that work: the placer covers a lease at the
-  second accepted reading it is held at, so about 5 to 10 s.
-- **Why a quarter.** It is the share of a host the score gives one key (`placement-by-load.md`, key 4). A burst of
-  unread work at the p99 targets of `placement-by-load.md` (`r k = 4`) is then at most `4 x cores / 4 = cores` beyond
-  what the readings show, where without the bound it was the whole headroom times `r k`. An idle 88-core host takes
-  22 cores of jobs per 5 to 10 s, full by its readings in under a minute. INFERRED from the farm's placement rate
-  (7 277 history-sized placements in about 70 minutes over the five hosts, about 1.7 a second, most jobs booked at one
-  core), that does not slow how fast the queue drains: the five hosts take about 110 one-core jobs per 5 to 10 s.
-  Nothing in it is tuned to one kind of job; it reads only the charges and the readings.
-- **What it leaves.** A host in fallback (no fresh reading) is not bounded: no reading would come to cover its jobs,
-  so the bound would hold it at a quarter of its cores for good, and it is charged every job's full number already.
-  A job that ends before a reading covers it frees its charge when it ends. The scheduler's own admission of action
-  leases is unchanged: the bound is the job placer's.
+### The newest reading corrects a curve host's sum, so no bound on unread work is needed
+- **The rule.** A curve host's sum is its jobs' curves, each read at the job's own age, plus the host term: the
+  newest accepted reading less what the jobs' curves say at that moment, less what the scheduler books beyond the
+  jobs. The term fades to nothing over 62 s and is signed: a reading above the jobs raises the sum, one below lowers it
+  (`crates/js-sched-placer/src/curve_table.rs`, `curve_room.rs`). A job started after the reading's window is not
+  subtracted from it; one started inside it is subtracted by its share of the window.
+- **Why.** The earlier bound (a quarter of a host's cores of jobs no reading covered, refused as `unread-cpu`) held a
+  host back because a reading could not see a job placed since. The sum now counts such a job at age 0 at its curve,
+  and the term does not take it away, so the bound is gone and the refusal with it.
 
-### The pack limit and the 1.1x slack
-- **Slack:** rule 1's cap is the existing one, `cores x (1 + s_cpu)`. A larger `--cpu-slack` loosens it.
+### The pack limit and the CPU slack
+- **Slack:** a curve host's limit is its cores, with no slack. `--cpu-slack` (`s_cpu_permille`) still sets the cap of a
+  host the scheduler's own CPU test judges, and the figure the shadow compares a curve host's table with.
 - **Pack limit** (default 0.5, `DEFAULT_PACK_LIMIT_PERMILLE`, `load.rs:157`):
   - It orders hosts and never refuses one (`load.rs:338-372`).
   - It reads a host's "booked share", the larger of CPU and memory with the new job added. Its CPU share becomes
-    `max over k of (sum_j C_j(k) - D_h(k) + max(0, E_h) x f(k) + B_n(k)) / cores_h`: the fullest slot of the
-    host's predicted curve as its reading corrects it near now. What the scheduler books beyond the jobs (`B_h`)
-    stays out of it.
-  - **Best fit.** Of the curve hosts a job fits, the walk offers it first the one where that fullest slot is the
+    `(the largest total of the host's sum over the new job's span, with the job added) / cores_h`: the fullest point of
+    the host's predicted sum as its reading corrects it near now. What the scheduler books beyond the jobs (`L`) is in
+    the sum.
+  - **Best fit.** Of the curve hosts a job fits, the walk offers it first the one where that fullest point is the
     lowest, the host where its predicted peaks overlap least with the running jobs' (the first in the walk's order
     on a tie); the other curve hosts it fits are offered only when the scheduler refuses that one for something
     else (its memory, say). So a curve host is no longer packed to half before the next one takes a job: each job
     goes where the summed curve stays lowest, which spreads the bursts.
   - So "fill a host to half its booking" means half at its fullest booked moment, and "least full" past it means
     least full at that moment.
-  - With every class flat it is today's share, since every slot is the same.
+  - With every class flat it is today's share, since every offset is the same.
   - The memory share is unchanged.
 
 ## 4. Gates, and the fallback when a profile is wrong
@@ -632,15 +575,14 @@ label names (`sizing.md`, section 7.8). The curves now do too.
    the flat placement it makes. For each job whose curve rule would choose a different host, or no host, it logs
    one line:
    `a job's curve booking would place it differently`, with `job`, `class`, `flat_host`, `curve_host` (absent when no
-   host fits) and `slot` (the first slot over the cap).
+   host fits) and `offset_ms` (where the sum first fails the job, from now).
    - This says how many jobs the curves move or delay, and which classes, before any job is placed by a curve.
    - Built (`crates/js-sched-placer/src/curve_shadow.rs`, READ). The tables are the ones `on` would build, on the
      hosts `server.curve_hosts` names, and they follow the flat placements. The flat host is kept, and no line is
-     logged, when the job's curve fits it at every slot. Otherwise `curve_host` is the least full host, at its fullest
-     booked slot, of the round's other open hosts that the curve fits, that have room but for CPU and that the
+     logged, when the job's curve fits it at every point. Otherwise `curve_host` is the least full host, at its fullest
+     point, of the round's other open hosts that the curve fits, that have room but for CPU and that the
      scheduler refused for nothing but its `cpu` test; when the flat placement placed the job, a host the settings do
-     not name, which the round offered and the scheduler did not refuse, may be it too. `slot` is 0 to 63 for the 2 s slots and 64 for the slot from
-     128 s on, and it is absent when `flat_host` is. A job the flat placement leaves waiting is logged once while it
+     not name, which the round offered and the scheduler did not refuse, may be it too. `offset_ms` is the offset of the sum that failed the job on the flat host, in milliseconds, and it is absent when `flat_host` is. A job the flat placement leaves waiting is logged once while it
      waits, until it is placed or leaves the queue.
    - The line is a bound, not a replay (INFERRED). It does not model the scheduler's ranking among hosts both rules
      admit, refusals that carry no kind, or how long a job waits. A line with no `curve_host` is a delay under `on`
@@ -740,7 +682,7 @@ The live mode books today's memory figure, so its fallback is today's:
 - **`js_curve_classes{state}`:** a gauge with `state` one of `curve` (a CPU run kept) or `flat` (none), written
   under `shadow` and under `on` (under `shadow` no class is booked by its curve; the counts say which would be). `state` is
   a label name the metrics already use (`js_jobs{state}`); its values here are new.
-- **`js_host_cpu_booked_peak_millicores{host}`:** the fullest slot of each host's booked curve, with a line for a host
+- **`js_host_cpu_booked_peak_millicores{host}`:** the largest total of each host's sum, with a line for a host
   only under `on`. It sits beside the existing `js_host_cpu_booked_millicores`, which stays the sum of flat numbers.
 - **`js_curve_checks_total{resource,status}` and `js_curve_overruns_total{resource}`:** the runs freed while serving
   by the status of their check, and those past their predicted peak (`placement-by-load.md`, Telemetry).
@@ -761,30 +703,15 @@ Each pass logs one debug line per host that refused queued jobs (`a host refused
 the counts per reason and per host (`queued jobs were refused in this pass`); each refusal is a debug line (`a host refused a queued job`). For `cpu-curve` the figures read, in this order
 (`crates/js-sched-placer/src/refusals.rs`, `figures`), all in millicores:
 
-- `counted <n>m + new <n>m > limit <n>m`: what the host's CPU table held at the first slot over, what the job books
-  there, and the host's cores times the CPU slack.
-- `slot=<k>`: that slot, `2k` seconds ahead.
-- `charges=`, `booked=`, `reading=`: what filled the table at the slot, summing to `counted`: the running jobs'
-  charges as a reading below them lowers them, what the scheduler books beyond the jobs (leases and VMs), and what
-  the reading shows beyond the charges of the jobs it holds, faded to the slot, less `booked`.
+- `counted <n>m + new <n>m > limit <n>m`: what the host's sum is at the first point of the job's curve that does not fit
+  (the largest total over the point, at the start of the step it is reached in), what the job books at that point, and
+  the host's cores.
+- `s=<secs>.<millis>s`: that step's offset from now, to the millisecond.
+- `correction=<signed>m`: what the newest reading adds to the sum there (the host term and the jobs' own corrections,
+  each faded to that offset), positive where the reading is above the jobs and negative where it is below.
 
-Then what the reading term is read from. These sum to nothing and decide nothing; they are there so the log can tell
-the causes of a large reading term apart (`crates/js-sched-placer/src/curve_split.rs`):
-
-- `seen=`: the slot-0 charges of the jobs the newest reading holds (they had started when its window opened and their
-  leases ran all of it). The reading term is the reading less these, faded.
-- `unseen=`: the slot-0 charges of the other jobs that had started by the time that window closed. They are charged
-  in full, and the reading holds part of their use as well.
-- `overlap=`: each of those jobs' slot-0 charge times the share of the window it ran, summed: about how much of the
-  reading is their use counted a second time. A job placed and not started, or started after the window closed, is
-  in neither `unseen` nor `overlap`.
-- `busy=` and `pressure=`: the demand the reading measured, split. `busy` is the cores busy over the window the
-  demand was read from (the larger of the last two); `pressure` is those busy cores times the share of that window
-  in which some task waited for a CPU. They sum to the measured demand. On a host with no usable reading (in
-  fallback, or before its first window) the line reads `busy=none pressure=none`.
-
-What the reading shows beyond `seen` and `overlap` and that is not `pressure` is load on the host that no job's
-charge accounts for.
+The line is said at info for a host at most once a minute per kind (`cpu-curve` and `memory-curve` each have their own
+minute), and at debug for every refusal.
 
 ### Predicted against used: the record of each placement and its report
 The owner asked that what the algorithm said would happen be stored beside what then happened, so that its misses can be
@@ -811,7 +738,7 @@ be laid against what its placements expected.
 (`crates/js-types/src/prediction.rs`) in its commit, on the allocation row (`AllocationRecord.prediction`, tag 17), so it
 costs no row and no write of its own:
 - the walk's time and the mode;
-- the job's CPU: its flat number, and its curve (65 slots, 2 s each then one from 128 s on) when its class passes the four
+- the job's CPU: its flat number, and its curve (65 slots, 2 s each then one from 128 s on, each the largest total of the job's own curve over it) when its class passes the four
   checks, else why it is flat (`named`, `no profile`, `gated` with the checks that failed), and whether its host judged it by
   its curve;
 - the job's memory: its flat booking, and its class's memory curve when it has one, else why not (`named`, `no profile`,

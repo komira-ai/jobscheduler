@@ -88,7 +88,7 @@ pub struct CurveView {
     /// How many classes with a profile pass each of the four checks, which measure their curves
     /// and gate none of them.
     pub checks: ClassChecks,
-    /// The fullest slot of each curve host's booked curve, in millicores, as the last walk
+    /// The largest total of each curve host's sum, in millicores, as the last walk
     /// found it; empty under [`crate::sizes::Curves::Shadow`].
     pub host_peaks: BTreeMap<HostId, u64>,
     /// Classes whose memory profile has kept a run, whose running jobs are charged their remaining

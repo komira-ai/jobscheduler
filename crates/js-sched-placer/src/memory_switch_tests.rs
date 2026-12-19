@@ -376,6 +376,10 @@ fn reserved(shapes: [Shape; 2], used: [u64; 2]) -> ([Option<usize>; 2], BTreeMap
         engine.memory_start(&b, &memory),
     ];
     let held = engine.reservation(&walker, (hosts.into_iter(), false), now);
+    let held = held
+        .into_iter()
+        .map(|(on, start_ms)| (on, usize::try_from(start_ms / 2_000).unwrap_or(usize::MAX)))
+        .collect();
     (starts, held)
 }
 

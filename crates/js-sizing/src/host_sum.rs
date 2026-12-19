@@ -136,6 +136,11 @@ pub struct HostSum {
     terms: Vec<JobTerm>,
     leases: u64,
     host: i64,
+    /// The offsets at which the sum of the terms, the leases and the faded host term changes and
+    /// its value from each, before it is held at 0, from offset 0; the last holds for ever. Adding
+    /// a term adds its steps to these, so a term costs its own steps and not a pass over every
+    /// other term.
+    raw: Vec<(u64, i128)>,
     /// The offsets at which the total changes and its value from each, from offset 0; the last
     /// holds for ever.
     steps: Vec<(u64, u64)>,
@@ -145,20 +150,47 @@ impl HostSum {
     /// The sum of `terms`, `leases` and `host` (the module docs).
     #[must_use]
     pub fn new(terms: Vec<JobTerm>, leases: u64, host: i64) -> Self {
+        let fade_cuts = (0..=FADE_PERMILLE.len() as u64).map(|step| step * FADE_STEP_MS);
+        let mut raw: Vec<(u64, i128)> = Vec::new();
+        for at in fade_cuts {
+            let value = i128::from(leases) + i128::from(faded(host, at));
+            if raw.last().map(|step| step.1) != Some(value) {
+                raw.push((at, value));
+            }
+        }
         let mut sum = Self {
-            terms,
+            terms: Vec::with_capacity(terms.len()),
             leases,
             host,
+            raw,
             steps: Vec::new(),
         };
-        sum.rebuild();
+        sum.set_steps();
+        for term in terms {
+            sum.add(term);
+        }
         sum
     }
 
     /// Adds a job's term, as a job placed in the same walk is.
     pub fn add(&mut self, term: JobTerm) {
+        let mut cuts: BTreeSet<u64> = self.raw.iter().map(|step| step.0).collect();
+        for (from, to, _) in term.curve.steps() {
+            cuts.extend([from, to]);
+        }
+        if term.correction != 0 {
+            cuts.extend((0..=FADE_PERMILLE.len() as u64).map(|step| step * FADE_STEP_MS));
+        }
+        let mut raw: Vec<(u64, i128)> = Vec::with_capacity(cuts.len());
+        for at in cuts {
+            let value = self.raw_at(at) + i128::from(term.at(at));
+            if raw.last().map(|step| step.1) != Some(value) {
+                raw.push((at, value));
+            }
+        }
+        self.raw = raw;
         self.terms.push(term);
-        self.rebuild();
+        self.set_steps();
     }
 
     /// The jobs' terms.
@@ -167,29 +199,22 @@ impl HostSum {
         &self.terms
     }
 
-    /// The total at `s_ms`, computed from the terms.
-    fn total_from_terms(&self, s_ms: u64) -> u64 {
-        let jobs: i128 = self
-            .terms
-            .iter()
-            .map(|term| i128::from(term.at(s_ms)))
-            .sum();
-        let sum = jobs + i128::from(self.leases) + i128::from(faded(self.host, s_ms));
-        u64::try_from(sum.max(0)).unwrap_or(u64::MAX)
+    /// What the scheduler holds on the host beyond its jobs, at every offset.
+    #[must_use]
+    pub fn leases(&self) -> u64 {
+        self.leases
     }
 
-    /// Recomputes the steps: the total at every offset where a curve or the fade changes.
-    fn rebuild(&mut self) {
-        let mut cuts = BTreeSet::from([0]);
-        cuts.extend((0..=FADE_PERMILLE.len() as u64).map(|step| step * FADE_STEP_MS));
-        for term in &self.terms {
-            for (from, to, _) in term.curve.steps() {
-                cuts.extend([from, to]);
-            }
-        }
-        let mut steps: Vec<(u64, u64)> = Vec::new();
-        for at in cuts {
-            let total = self.total_from_terms(at);
+    /// The sum before it is held at 0, `s_ms` ahead.
+    fn raw_at(&self, s_ms: u64) -> i128 {
+        self.raw[self.raw.partition_point(|step| step.0 <= s_ms) - 1].1
+    }
+
+    /// Sets the total's steps from the sum before it is held at 0.
+    fn set_steps(&mut self) {
+        let mut steps: Vec<(u64, u64)> = Vec::with_capacity(self.raw.len());
+        for &(at, sum) in &self.raw {
+            let total = u64::try_from(sum.max(0)).unwrap_or(u64::MAX);
             if steps.last().map(|step| step.1) != Some(total) {
                 steps.push((at, total));
             }
@@ -244,6 +269,25 @@ impl HostSum {
             }
         }
         peak
+    }
+
+    /// The largest total over each of `count` windows of `width_ms` from now, the last one open
+    /// ended: the window `k` covers offsets `k * width_ms` to `(k + 1) * width_ms`, and the last
+    /// covers every offset from `(count - 1) * width_ms` on. No window for a `count` of 0.
+    #[must_use]
+    pub fn peaks(&self, width_ms: u64, count: usize) -> Vec<u64> {
+        let width_ms = width_ms.max(1);
+        (0..count)
+            .map(|window| {
+                let from = (window as u64).saturating_mul(width_ms);
+                let to = if window + 1 == count {
+                    u64::MAX
+                } else {
+                    from.saturating_add(width_ms)
+                };
+                self.max_over(from, to).total
+            })
+            .collect()
     }
 
     /// The largest total over all offsets, and the first offset it is reached at.

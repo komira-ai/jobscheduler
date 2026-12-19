@@ -1,19 +1,20 @@
-//! The kind's curve ([`JobSizes::job_curve`]): runs of the job tables on the in-memory fake,
+//! The kind's curve ([`JobSizes::ahead_of`], [`JobSizes::kind_curve_of`]): runs of the job tables on the in-memory fake,
 //! each of a thin class of its own that names the kind `early` as its fallback, with the series
-//! its host recorded; every clock is the test's. The host has 88 cores, so a curve is held to
-//! 22 of them.
+//! its host recorded; every clock is the test's. The host has 88 cores.
 
 use js_types::sched::FarmTime;
 use js_types::sched::Resources as Capacity;
 
-use super::{JobCurve, KindCurves};
+use js_sizing::JobCurve;
+
+use super::KindCurves;
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{
     burst_at, failed_of, queued_falling_back, series_run_of, spec_falling_back, teach,
     without_series_of,
 };
 use crate::sizes::tests::{GIB, booked};
-use crate::sizes::{Curves, JobSizes, bounds_of};
+use crate::sizes::{CurveCache, Curves, JobSizes, Resource, bounds_of};
 
 /// The farm time every curve is read at.
 fn now() -> FarmTime {
@@ -60,24 +61,44 @@ fn teach_kind_by(
     }
 }
 
-/// The curves of the queued job of `class` that falls back to `kind`, booking 750 m flat.
-fn curves_of(sizes: &JobSizes, tables: &Tables, (class, kind): (&str, &str)) -> JobCurve {
-    let job = queued_falling_back(tables, &format!("next-{class}-{kind}"), (class, kind));
-    let key = JobSizes::key_of(&job);
-    let fallback = JobSizes::fallback_key_of(&job);
-    sizes.job_curve(&key, fallback.as_ref(), 750, now())
+/// The curves a job of a class that falls back to a kind is read by.
+#[derive(Debug, PartialEq)]
+struct Read {
+    /// The curve it is booked by, when it has one.
+    booked: Option<JobCurve>,
+    /// The curve of its kind recorded beside its flat booking, when its class has none of its own
+    /// and its kind has one.
+    kind: Option<JobCurve>,
 }
 
-/// The curve of the class `class`, read by its own key, booking 750 m flat.
-fn class_curve(sizes: &JobSizes, tables: &Tables, class: &str) -> js_sizing::Curve {
+/// The curves of the queued job of `class` that falls back to `kind`.
+fn curves_of(sizes: &JobSizes, tables: &Tables, (class, kind): (&str, &str)) -> Read {
+    let job = queued_falling_back(tables, &format!("next-{class}-{kind}"), (class, kind));
+    let keys = JobSizes::mean_keys_of(&job);
+    let mut cache = CurveCache::default();
+    let ahead = sizes.ahead_of(&keys, Resource::Cpu, (0, now()), &mut cache);
+    Read {
+        booked: ahead.and_then(|ahead| ahead.curve),
+        kind: sizes.kind_curve_of(&keys, now(), &mut cache),
+    }
+}
+
+/// The curve of the class `class` of a job that names no fallback, read by its own key.
+fn own_curve(sizes: &JobSizes, tables: &Tables, class: &str) -> Option<JobCurve> {
     let job = crate::sizes::curve_rig::queued_of(tables, &format!("probe-{class}"), class);
-    let curve = sizes.curve_of(&JobSizes::key_of(&job), 750, now());
-    curve.expect("the class has a curve")
+    let keys = JobSizes::mean_keys_of(&job);
+    let ahead = sizes.ahead_of(&keys, Resource::Cpu, (0, now()), &mut CurveCache::default());
+    ahead.and_then(|ahead| ahead.curve)
+}
+
+/// The curve of the class `class`, which it has.
+fn class_curve(sizes: &JobSizes, tables: &Tables, class: &str) -> JobCurve {
+    own_curve(sizes, tables, class).expect("the class has a curve")
 }
 
 /// Asserts that under `--placement-kind-curves on` the 24 runs of 24 different targets of the
 /// kind `early` teach the kind a curve, and that a job of a class with no run of its own books
-/// that curve: 22 cores at the slots of the burst (seconds 20 to 23), a quarter core elsewhere.
+/// that curve: 22 cores at the points of the burst (seconds 20 to 23), a quarter core elsewhere.
 /// Catches a run taught to its class alone (the kind never learns), and a thin class that books
 /// flat though its kind has a curve.
 #[test]
@@ -89,11 +110,10 @@ fn a_thin_class_with_a_kind_that_has_a_curve_books_the_kinds_curve() {
     let got = curves_of(&sizes, &tables, ("cold", "early"));
     assert_eq!(got.booked.as_ref(), Some(&kind));
     assert_eq!(got.kind.as_ref(), Some(&kind));
-    let slots: Vec<u64> = [9, 10, 11, 12].map(|slot| kind.booking(slot)).to_vec();
-    assert_eq!(slots, [250, 22_000, 22_000, 250]);
-    let thin = JobSizes::key_of(&queued_falling_back(&tables, "own", ("cold", "early")));
+    let points = [19_999, 20_000, 23_999, 24_000].map(|at| kind.value_at(at));
+    assert_eq!(points, [250, 22_000, 22_000, 250]);
     assert_eq!(
-        sizes.curve_of(&thin, 750, now()),
+        own_curve(&sizes, &tables, "cold"),
         None,
         "no curve of its own"
     );
@@ -122,7 +142,7 @@ fn a_thin_class_books_its_kinds_curve_whatever_the_kinds_checks() {
     let spec = spec_falling_back("bare-target", "bare");
     let bare = without_series_of(&tables, "bare-run", spec);
     assert!(sizes.observe(&bare, booked(2000, 4 * GIB)));
-    let flat = JobCurve {
+    let flat = Read {
         booked: None,
         kind: None,
     };
@@ -167,10 +187,7 @@ fn shadow_records_the_kinds_curve_and_off_neither_teaches_nor_reads_it() {
             (booked, recorded),
             "{kinds:?}"
         );
-        let probe = crate::sizes::curve_rig::queued_of(&tables, "probe", "early");
-        let taught = sizes
-            .curve_of(&JobSizes::key_of(&probe), 750, now())
-            .is_some();
+        let taught = own_curve(&sizes, &tables, "early").is_some();
         assert_eq!(taught, recorded, "{kinds:?}: the kind's profile");
     }
 }
@@ -228,4 +245,28 @@ fn the_kind_modes_are_read_by_their_words_and_on_is_the_default() {
     }
     assert_eq!(KindCurves::default(), KindCurves::On);
     assert_eq!(JobSizes::new().kind_curves(), KindCurves::On);
+}
+
+/// Asserts that a history that knows no host reads no kind curve and no term of any class: a
+/// class and a kind taught 24 runs, read before any host's bounds are set, answer none of
+/// [`JobSizes::ahead_of`] and [`JobSizes::kind_curve_of`]; with the bounds set the kind answers its
+/// curve. Catches a curve read with no host to hold it to.
+#[test]
+fn a_history_that_knows_no_host_reads_no_curve_of_a_class_or_its_kind() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(KindCurves::On);
+    teach_kind(&mut sizes, &tables, ("early", 24), &bursting(20));
+    let mut unbounded = JobSizes::new()
+        .with_curves(Curves::On)
+        .with_kind_curves(KindCurves::On);
+    teach_kind(&mut unbounded, &tables, ("late", 24), &bursting(20));
+    let job = queued_falling_back(&tables, "next-cold-late", ("cold", "late"));
+    let keys = JobSizes::mean_keys_of(&job);
+    let mut cache = CurveCache::default();
+    assert_eq!(unbounded.kind_curve_of(&keys, now(), &mut cache), None);
+    let ahead = unbounded.ahead_of(&keys, Resource::Cpu, (0, now()), &mut cache);
+    assert_eq!(ahead, None);
+    let job = queued_falling_back(&tables, "next-cold-early", ("cold", "early"));
+    let keys = JobSizes::mean_keys_of(&job);
+    assert!(sizes.kind_curve_of(&keys, now(), &mut cache).is_some());
 }

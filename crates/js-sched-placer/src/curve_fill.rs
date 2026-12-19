@@ -1,8 +1,8 @@
 //! How full a host would be with a job added, by both curves, and from when a job's memory fits a
 //! host whose memory the walk judges by curve.
 //!
-//! A job's **fill** of a host is the larger of the share of the host's CPU limit its fullest CPU
-//! slot would take with the job ([`HostTable::fullest`]) and the share of its schedulable memory
+//! A job's **fill** of a host is the larger of the share of the host's CPU limit its sum would take
+//! at its fullest with the job ([`HostTable::fullest`]) and the share of its schedulable memory
 //! its fullest memory slot would take, on a host whose memory the walk judges by curve
 //! ([`HostCharge`]); a host whose memory the room judges counts its CPU alone. A job's **memory
 //! start** on such a host is the first slot from now from which its memory charge from age 0 fits
@@ -20,13 +20,13 @@
 
 use std::cmp::Ordering;
 
-use js_sizing::{MEMORY_SLOTS, START_SLOTS, memory_slot, memory_slot_ms};
+use js_sizing::{JobCurve, MEMORY_SLOTS, START_SLOTS, memory_slot, memory_slot_ms};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::super::jobs_walker::Walker;
 use super::super::memory_room::HostCharge;
-use super::{Engine, HostTable, booking_of};
+use super::{Engine, HostTable};
 
 /// `used / limit`, compared exactly; a limit of 0 is taken as 1.
 #[derive(Clone, Copy, Debug)]
@@ -69,9 +69,9 @@ impl PartialEq for Fill {
 impl Eq for Fill {}
 
 impl HostTable {
-    /// The share of the host's limit its fullest slot takes with `booking` added.
-    fn fill(&self, booking: &[u64]) -> Fill {
-        Fill::new(self.fullest(&self.held(booking)), self.limit)
+    /// The share of the host's limit its sum takes at its fullest with `term` added.
+    fn fill(&self, term: &JobCurve) -> Fill {
+        Fill::new(self.fullest(term), self.limit())
     }
 }
 
@@ -151,10 +151,8 @@ impl Engine {
         host: &HostId,
         memory: &[u64],
     ) -> Fill {
-        let flat = walker.request.resources.cpu_millis;
-        let own = walker.curve.as_ref().map(|own| &own.curve);
         let table = self.book.tables.get(host);
-        let cpu = table.map(|table| table.fill(&booking_of(own, flat)));
+        let cpu = table.map(|table| table.fill(&walker.cpu_term()));
         let charge = self.remaining.charges.get(host);
         let charge = charge.filter(|_| self.judges_memory(host));
         let memory = charge.map(|charge| charge.fill(memory));

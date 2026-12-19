@@ -188,3 +188,35 @@ fn corrections_add_up_and_fade_and_a_job_added_is_in_the_total() {
     );
     assert_eq!(wide.correction_at(0), i64::MAX, "saturates");
 }
+
+/// Asserts a sum built by adding one job's term at a time is the sum built from all of them at
+/// once, and that either is, at every offset sampled every 250 ms over 90 s, the total the module
+/// defines: the jobs' terms (each held at 0 on its own, one with a report above its curve, one with
+/// a correction below, one with none, of periods 1 s and 16 s that start inside a point) plus the
+/// leases plus the host's faded term, the whole held at 0, for a host term of -1000 (the sum is
+/// below 0 and held there for a while), 0 and 800. Catches a term added to a sum that is held at 0
+/// as if the hold were part of what is added, and a step of a term's fade missing from a sum it is
+/// added to.
+#[test]
+fn a_sum_built_a_term_at_a_time_is_the_defined_total_at_every_offset() {
+    let up = JobTerm::reported(JobCurve::new(1_000, 0, vec![300, 0, 900, 100]), 700);
+    let down = JobTerm::corrected(JobCurve::new(16_000, 4_000, vec![50, 400]), -200);
+    let plain = JobTerm::new(JobCurve::held(250, 70_000));
+    let terms = [up, down, plain];
+    for host in [-1_000, 0, 800] {
+        let whole = HostSum::new(terms.to_vec(), 100, host);
+        let mut grown = HostSum::new(terms[..1].to_vec(), 100, host);
+        grown.add(terms[1].clone());
+        grown.add(terms[2].clone());
+        assert_eq!(grown, whole, "host term {host}");
+        for s_ms in (0..=90_000).step_by(250) {
+            let jobs: i128 = terms.iter().map(|term| i128::from(term.at(s_ms))).sum();
+            let want = (jobs + 100 + i128::from(faded(host, s_ms))).max(0);
+            assert_eq!(
+                i128::from(grown.total_at(s_ms)),
+                want,
+                "host term {host} at {s_ms} ms"
+            );
+        }
+    }
+}

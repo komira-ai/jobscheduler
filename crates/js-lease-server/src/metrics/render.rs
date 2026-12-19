@@ -319,7 +319,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' slot-by-slot check of the mean memory charge), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' check of their CPU sum over time), memory-curve (the memory hosts' slot-by-slot check of the mean memory charge), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap (the cold leases admitted in this window reach the cap), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);
@@ -625,7 +625,7 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     let name = "js_host_cpu_booked_peak_millicores";
-    let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
+    let help = "The largest total of each curve host's CPU sum (its jobs' curves at their own ages and the reading's correction) at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));

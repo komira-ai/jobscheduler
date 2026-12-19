@@ -192,12 +192,11 @@ pub(super) fn running(
         host: on,
         flat_millis: 1_000,
         memory_bytes: flat,
-        key: None,
-        kind: None,
         memory_key: class.map(JobSizes::key_of),
         memory_class: class.map(class_name),
         mean_keys: class.map(JobSizes::mean_keys_of),
         started_ms: age_ms.map(|age| NOW_MS - age),
+        cpu_keys: None,
     };
     engine.book.live.insert(job, held);
     booked

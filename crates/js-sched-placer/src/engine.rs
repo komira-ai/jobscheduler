@@ -16,10 +16,8 @@
 //!
 //! The scheduler is given no learned curves: each allocation is charged what it books (its flat
 //! number, in every mode), and each host by its load readings when it has fresh ones. Under
-//! `--placement-curves on` the engine itself tests a job against a curve host slot by slot
-//! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
-//! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
-//! (`unread`). Under `shadow` and `on` the
+//! `--placement-curves on` the engine itself tests a job against a curve host's sum over time
+//! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
 //! engine also charges each host with a memory capacity and a fresh reading (on a host whose
 //! memory it judges, its last reading however old) by the mean memory
 //! charge of its jobs and records where that charge would have placed a job differently from the
@@ -93,8 +91,6 @@ pub use jobs_seen::TablesFrom;
 mod open_files_learned;
 #[path = "refusals.rs"]
 pub mod refusals;
-#[path = "unread.rs"]
-mod unread;
 #[path = "whole.rs"]
 pub mod whole;
 #[path = "whole_jobs.rs"]
@@ -188,8 +184,9 @@ pub struct Engine {
     curves: Curves,
     /// Where and how [`Curves::On`] books by curve.
     curve: CurveSettings,
-    /// The CPU slack of the load settings, in thousandths: a curve host holds its booked CPU at
-    /// every slot to its cores times one plus this ([`curve_room`]).
+    /// The CPU slack of the load settings, in thousandths: a host the scheduler's own CPU test
+    /// judges is booked up to its cores times one plus this, which the shadow compares a curve
+    /// host with ([`curve_room`]); a curve host's limit is its cores whatever it is.
     cpu_slack_permille: u32,
     /// What the curve mode keeps beside the scheduler: the live jobs it charges and the tables of
     /// the curve hosts ([`curve_room`]).
@@ -352,7 +349,7 @@ impl Engine {
         self.tainted.remove(host);
         self.at_reading.remove(host);
         self.window_from.remove(host);
-        self.forget_memory_said(&worker);
+        self.forget_terms_said(&worker);
         self.forget_memory_reading(host);
         self.hosts.remove(host);
         self.sizes.host_forgotten(host);

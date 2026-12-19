@@ -12,8 +12,9 @@
 
 use std::collections::BTreeMap;
 
-use js_sizing::{Bounds, ClassCurve, Day, JobCurve, Key, TailSpans};
+use js_sizing::{Bounds, ClassCurve, Day, HostSum, JobCurve, JobTerm, Key, TailSpans};
 use js_types::sched::FarmTime;
+use js_types::{PREDICTION_SLOTS, Slots};
 
 use super::super::{JobSizes, KindCurves, MeanKeys, day_of};
 
@@ -27,6 +28,13 @@ pub(crate) enum Resource {
     /// CPU, in millicores.
     Cpu,
     /// Memory, in bytes.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the memory sum reads a job's memory term next; remove this then"
+        )
+    )]
     Memory,
 }
 
@@ -108,6 +116,27 @@ impl JobSizes {
         })
     }
 
+    /// The curve of the kind of a job of `keys` when the job's class has no CPU curve of its own
+    /// and its kind has one, read at age 0, while kinds are taught ([`KindCurves::Off`] teaches
+    /// none): the curve a job falls back to under [`KindCurves::On`] and the one a placement
+    /// records beside the flat booking under [`KindCurves::Shadow`]. `None` while no host's bounds
+    /// are known.
+    pub(crate) fn kind_curve_of(
+        &self,
+        keys: &MeanKeys,
+        now: FarmTime,
+        cache: &mut CurveCache,
+    ) -> Option<JobCurve> {
+        self.bounds.as_ref()?;
+        let kind = keys.fallback.as_ref().filter(|_| self.teaches_kinds())?;
+        self.load(&keys.own, Resource::Cpu, now, cache);
+        if cache.get(&keys.own, Resource::Cpu).is_some() {
+            return None;
+        }
+        self.load(kind, Resource::Cpu, now, cache);
+        cache.get(kind, Resource::Cpu).and_then(|curve| curve.at(0))
+    }
+
     /// The key whose curve a job of `keys` is read by: its own class's when that has a curve of
     /// `resource`, else `stand_in`'s when that has one; every curve it looked at is in `cache`.
     fn curve_key<'k>(
@@ -172,6 +201,18 @@ impl JobSizes {
             u64::from,
         )
     }
+}
+
+/// The milliseconds one of the first 64 slots of a stored prediction covers.
+pub(crate) const PREDICTION_SLOT_MS: u64 = 2_000;
+
+/// What a stored prediction keeps of `curve`, a job's term from its start: its largest figure in
+/// each of the first 64 windows of 2 s and in the rest of its life ([`Slots`], so a release that
+/// reads the 65 slots of a curve reads this). `None` for a term of fewer or more slots than a
+/// prediction holds, which no figure of this module makes.
+pub(crate) fn prediction_slots(curve: &JobCurve) -> Option<Slots> {
+    let sum = HostSum::new(vec![JobTerm::new(curve.clone())], 0, 0);
+    Slots::new(sum.peaks(PREDICTION_SLOT_MS, PREDICTION_SLOTS))
 }
 
 #[cfg(test)]

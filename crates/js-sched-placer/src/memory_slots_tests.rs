@@ -124,12 +124,11 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
         host: host("a"),
         flat_millis: 1_000,
         memory_bytes: BOOKED,
-        key: None,
-        kind: None,
         memory_key: Some(JobSizes::key_of(&record)),
         memory_class: None,
         mean_keys: Some(JobSizes::mean_keys_of(&record)),
         started_ms: Some(NOW_MS - age_ms),
+        cpu_keys: None,
     };
     engine.book.live.insert(record.id, held);
 }

@@ -4,9 +4,8 @@
 //! its kind and the numbers behind it, so a caller can say why a host is not filled.
 //! The scheduler keeps the refusals of a round in a bounded buffer
 //! ([`crate::Scheduler::take_refusals`]) and counts them by kind in
-//! [`crate::LoadCounters`]. The kinds [`RefusalKind::CpuCurve`] and [`RefusalKind::UnreadCpu`]
-//! are the caller's alone: the scheduler makes no CPU test on a worker whose CPU the caller
-//! judges, and holds no bound on the work no reading shows yet. The same holds for
+//! [`crate::LoadCounters`]. The kind [`RefusalKind::CpuCurve`] is the caller's alone: the
+//! scheduler makes no CPU test on a worker whose CPU the caller judges. The same holds for
 //! [`RefusalKind::MemoryCurve`] on a worker whose memory the caller judges, and for
 //! [`RefusalKind::BookedOpenFiles`] on a host whose open files the caller books.
 
@@ -26,14 +25,9 @@ pub enum RefusalKind {
     BookedMemory,
     /// The cold cap: the cold leases admitted in this window reach the cap.
     ColdCap,
-    /// The slot-by-slot CPU check a caller makes on a worker whose CPU it judges
+    /// The check of a host's CPU sum over time a caller makes on a worker whose CPU it judges
     /// ([`crate::Scheduler::set_cpu_judged`]); the scheduler itself never makes it.
     CpuCurve,
-    /// The bound a caller holds a host to on the work no reading shows yet: the CPU predicted
-    /// for the leases no reading covers ([`crate::LoadView::uncovered_cpu_millis`]), plus the
-    /// request's, is above the caller's bound (`counted` is that CPU, `limit` the bound); the
-    /// scheduler itself never makes it.
-    UnreadCpu,
     /// The caller's check of a host that books its jobs' open files (a Mac): the open files
     /// its allocations are charged plus the request's charge is above the host's open-file
     /// budget; the scheduler never makes it.
@@ -46,13 +40,12 @@ pub enum RefusalKind {
 
 impl RefusalKind {
     /// Every kind, in a fixed order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::Cpu,
         Self::PredictedMemory,
         Self::BookedMemory,
         Self::ColdCap,
         Self::CpuCurve,
-        Self::UnreadCpu,
         Self::BookedOpenFiles,
         Self::MemoryCurve,
     ];
@@ -66,7 +59,6 @@ impl RefusalKind {
             Self::BookedMemory => "booked-memory",
             Self::ColdCap => "cold-cap",
             Self::CpuCurve => "cpu-curve",
-            Self::UnreadCpu => "unread-cpu",
             Self::BookedOpenFiles => "booked-open-files",
             Self::MemoryCurve => "memory-curve",
         }
@@ -93,55 +85,24 @@ pub struct Refusal {
     /// fresh reading: none yet, a dropped one, a stale one or a CPU-limited actions cgroup)
     /// and for the kinds other than CPU.
     pub measured_cpu_millis: Option<u64>,
-    /// For [`RefusalKind::CpuCurve`], what filled the host's CPU table at the slot `counted` was
-    /// read at; `None` for the other kinds. The caller that judges the host by curve sets it.
+    /// For [`RefusalKind::CpuCurve`], where `counted` was read and the readings' correction
+    /// there; `None` for the other kinds. The caller that judges the host by curve sets it.
     pub terms: Option<CurveTerms>,
 }
 
-/// What a host's CPU table held at the first slot a [`RefusalKind::CpuCurve`] refusal found
-/// over the limit, in millicores: `charges + booked + reading` is the refusal's `counted`. The
-/// rest say what the reading is made of (`seen`, `unseen`, `overlap` and `measured`), are not
-/// part of that sum, and decide nothing.
+/// Where a [`RefusalKind::CpuCurve`] refusal found a host's CPU sum over the limit: at the first
+/// of the new job's points whose figure is above 0 and does not fit, the start of the step of the
+/// sum that is largest over the point. The refusal's `counted` is the sum there, its `new` the
+/// new job's figure at the point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CurveTerms {
-    /// The slot, counted from now in steps of 2 s: slot `k` is `2k` seconds ahead.
-    pub slot: usize,
-    /// The running jobs' charges at the slot, as the reading lowers them where it shows less
-    /// than they are charged.
-    pub charges: u64,
-    /// What the scheduler books on the host beyond the jobs (leases and VMs), at every slot.
-    pub booked: u64,
-    /// What the reading added at the slot: what it shows beyond the charges of the jobs it
-    /// holds, faded to the slot, less `booked` (the table takes the larger of the two); 0 when
-    /// `booked` is the larger.
-    pub reading: u64,
-    /// The slot-0 charges of the jobs the newest reading holds (they had started when its window
-    /// opened and their leases ran all of it): the only charges netted from the reading, which
-    /// shows beyond them what `reading` is read from.
-    pub seen: u64,
-    /// The slot-0 charges of the jobs not in `seen` that had started by the time the newest
-    /// reading's window closed: charged in full beside the reading, which holds some of their use.
-    pub unseen: u64,
-    /// Each job of `unseen`'s slot-0 charge times the share of the newest reading's window it ran,
-    /// summed: what of the reading those jobs' charges would be, were each using its charge.
-    pub overlap: u64,
-    /// The demand the host's reading measured, split into its busy and its pressure part; `None`
-    /// when the host had no usable reading.
-    pub measured: Option<MeasuredSplit>,
-}
-
-/// The cores a host's reading measured demanded ([`crate::LoadView::measured_cpu_millis`]), in
-/// millicores, split into what a CPU ran and what waited: `busy + pressure` is the demand. Each is
-/// a `u32`, as the load view's figures are, which keeps a [`Refusal`] small enough to return by
-/// value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MeasuredSplit {
-    /// The cores busy over the window the demand was read from
-    /// ([`crate::LoadView::measured_busy_cpu_millis`]).
-    pub busy: u32,
-    /// The busy cores times the share of that window in which some task of the host waited for a
-    /// CPU: the rest of the demand.
-    pub pressure: u32,
+    /// How far ahead of now that step of the sum starts, in milliseconds: the offset `s` of the
+    /// sum that failed.
+    pub offset_ms: u64,
+    /// What the readings added to the jobs' curves in the sum there, in millicores: the host's
+    /// term and the jobs' own corrections, each faded to the offset; negative where the readings
+    /// show the host below its jobs' curves.
+    pub correction: i128,
 }
 
 impl Refusal {

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-/// The family of the fullest slot of each curve host's booked CPU curve.
+/// The family of the largest total of each curve host's CPU sum.
 pub const BOOKED_PEAK: &str = "js_host_cpu_booked_peak_millicores";
 
 /// The family of the classes with a profile, by how they are booked.

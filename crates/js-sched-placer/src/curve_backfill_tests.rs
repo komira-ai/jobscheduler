@@ -1,10 +1,10 @@
 //! The walk's backfill under `--placement-curves on` (`jobs_backfill`): hosts of 88 cores
-//! (96 800 m under the default slack) busy with jobs of `fill` (4000 m each for 40 s, then done),
+//! (88 000 m, the limit of a curve host) busy with jobs of `fill` (4000 m each for 40 s, then done),
 //! a compile at the front of the queue that fits no host now, and small jobs behind it. Every
 //! clock is the test's: a pass at a farm time first ends the jobs that ran their time, then walks
 //! the queue, and each job it places starts at once. Each job uses, second by second, what its
 //! class was taught; where a test says so, each host reads that use every 5 s, as a host's
-//! heartbeat does, so the readings and the unread bound take part in each placement.
+//! heartbeat does, so the readings take part in each placement.
 //!
 //! The classes, each taught 24 runs:
 //! - `fill` uses 4 cores for 40 s;
@@ -204,12 +204,11 @@ impl Scene {
         uses
     }
 
-    /// The fullest slot each host's table books after the last walk.
+    /// The largest total each host's table reaches after the last walk.
     fn peaks(&self) -> BTreeMap<HostId, u64> {
         let tables = self.engine.book.tables.iter();
-        let peak = |charges: &[u64]| charges.iter().copied().max().unwrap_or(0);
         tables
-            .map(|(on, table)| (on.clone(), peak(&table.charges)))
+            .map(|(on, table)| (on.clone(), table.peak().total))
             .collect()
     }
 }
@@ -292,7 +291,7 @@ fn minute(settings: Settings, queue: &[(&str, usize, &str)], reads: bool) -> Min
 }
 
 /// Asserts the measured shape: a compile at the front of the queue fits no host now (each holds
-/// 76 000 m of jobs that end 10, 20 and 30 s from now, and its 22 000 m would pass the 96 800 m),
+/// 76 000 m of jobs that end 10, 20 and 30 s from now, and its 22 000 m would pass the 88 000 m),
 /// and the six jobs of `pin` and six of `slow` behind it are all placed at once, none of `slow` on
 /// `a`: the compile holds `a`, where its CPU fits first (from the 5th slot), and a job of `slow`
 /// (it ends at the 15th slot) would still use `a` then, while a job of `pin` (it ends at the 3rd)
@@ -334,8 +333,8 @@ fn small_jobs_behind_a_compile_that_fits_no_host_now_are_placed_at_once_and_it_s
 }
 
 /// Asserts the burst when the compile finally places, with each job using what its class was
-/// taught and each host reading that use every 5 s (so the readings and the unread bound judge
-/// each placement, as on the farm): at a slack of 1.0, a queue of the compile, 60 jobs of `pin` and
+/// taught and each host reading that use every 5 s (so the readings judge each placement, as on
+/// the farm): at a slack of 1.0, a queue of the compile, 60 jobs of `pin` and
 /// 30 of `slow` over the measured shape, a pass a second for 60 s. In no second does any host's
 /// jobs use more than its 88 000 m, nor does any host's table book more than that at any slot
 /// after any pass: not in the pass that places the compile, nor in those after it, when the jobs

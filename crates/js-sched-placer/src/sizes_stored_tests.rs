@@ -86,7 +86,15 @@ fn booked_as(placer: &SchedPlacer, job: &JobRecord) -> String {
     let bounds = sizes.bounds.unwrap();
     let (cpu, memory, from) = sizes.size_of(job, day_of(at(NOW_MS)), &bounds);
     let key = JobSizes::key_of(job);
-    let curve = sizes.curve_of(&key, cpu, at(NOW_MS));
+    let keys = JobSizes::mean_keys_of(job);
+    let mut cache = crate::sizes::CurveCache::default();
+    let ahead = sizes.ahead_of(
+        &keys,
+        crate::sizes::Resource::Cpu,
+        (0, at(NOW_MS)),
+        &mut cache,
+    );
+    let curve = ahead.and_then(|ahead| ahead.curve);
     let memory_curve = sizes.memory_curve_of(&key, memory, at(NOW_MS));
     let class = sizes.profiles.as_ref().unwrap().get(&key);
     format!(
@@ -160,7 +168,7 @@ fn a_restarted_server_books_a_class_from_its_first_pass_as_the_last_server_did()
     let job = queued_of(&tables, "next", "burst");
     let (before, after) = (booked_as(&first, &job), booked_as(&second, &job));
     assert!(
-        before.contains("Some(Curve"),
+        before.contains("Some(JobCurve"),
         "the class books its curve: {before}"
     );
     assert!(before.contains("running"), "a job runs: {before}");

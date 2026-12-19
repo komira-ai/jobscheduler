@@ -18,15 +18,15 @@ use crate::engine::Engine;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::curve_rig::{busy_until, queued_of, run_booking, series_run, spec_of_class};
-use crate::sizes::{JobSizes, bounds_of};
+use crate::sizes::{CurveCache, JobSizes, Resource, bounds_of};
 
 const GIB: u64 = 1 << 30;
 
 /// The cores of a host of the tests, in millicores.
 const CORES: u64 = 88_000;
 
-/// The cores of a host of the tests times the default slack: 96 800 m.
-const LIMIT: u64 = 96_800;
+/// The limit of a curve host of the tests: its cores.
+const LIMIT: u64 = CORES;
 
 /// What a job of the class asks while it runs, with room for it, in millicores: 8 cores for
 /// [`RUN_S`] seconds.
@@ -148,53 +148,57 @@ fn teach_squeezed(engine: &mut Engine, tables: &Tables, heard: Heard) -> (Key, A
     (key, agent)
 }
 
+/// The CPU curve of the class `class` that `engine` reads for a job of age 0 at [`NOW_MS`], with
+/// a largest host of `cores` millicores, at the offsets `at_ms` from its start.
+fn curve_at(
+    engine: &mut Engine,
+    tables: &Tables,
+    (class, cores): (&str, u64),
+    at_ms: &[u64],
+) -> Vec<u64> {
+    let keys = JobSizes::mean_keys_of(&queued_of(tables, "probe", class));
+    engine
+        .sizes()
+        .set_bounds(bounds_of([Capacity::new(cores, 256 * GIB)]));
+    let mut cache = CurveCache::default();
+    let at = (0, FarmTime::from_millis(NOW_MS));
+    let ahead = engine
+        .sizes()
+        .ahead_of(&keys, Resource::Cpu, at, &mut cache);
+    let curve = ahead.and_then(|ahead| ahead.curve).expect("a curve");
+    at_ms.iter().map(|ms| curve.value_at(*ms)).collect()
+}
+
 /// Asserts what a class whose every run was recorded on a host over its cores by 1.6 books:
-/// heard over those runs, its CPU curve books what each run asked, 8 cores, at the 15 slots of
-/// its 30 s and no run reaches slot 15; not heard, or heard by a host forgotten before its runs
-/// were learned, it books what each run got, 5 cores, over 48 s (24 slots). Its memory curve is
-/// the same either way: the 1 GiB of each run over its 48 s as recorded. Catches a class taught
-/// the share its host gave its runs, a squeeze read from a host the engine no longer knows, and
-/// a memory profile changed by the CPU's squeeze.
+/// heard over those runs, its CPU curve books what each run asked, 8 cores, for the 30 s
+/// the runs would have lasted with room (nothing after: a job older than that is carried flat by
+/// its class's mean, as any job past its runs is); not heard,
+/// or heard by a host forgotten before its runs were learned, it books what each run got, 5 cores,
+/// over 48 s. Its memory curve is the same either way: the 1 GiB of each run over its 48 s as
+/// recorded. Catches a class taught the share its host gave its runs, a squeeze read from a host
+/// the engine no longer knows, and a memory profile changed by the CPU's squeeze.
 #[test]
 fn a_class_whose_runs_ran_on_a_host_over_its_cores_books_what_they_asked() {
     let now = FarmTime::from_millis(NOW_MS);
+    let offsets = [0, 29_999, 30_000, 47_999, 48_000];
     let curve_of = |heard: Heard| {
         let tables = Tables::new();
         let mut engine = engine_in(slack(100), CurveSettings::default(), &["a"]);
         let (key, _) = teach_squeezed(&mut engine, &tables, heard);
-        let sizes = engine.sizes();
-        sizes.set_bounds(bounds_of([Capacity::new(CORES, 256 * GIB)]));
-        let cpu = sizes.curve_of(&key, 5_000, now).expect("a curve");
-        let memory = sizes.memory_charge_of(&key, 2 * GIB, now).expect("one");
+        let cpu = curve_at(&mut engine, &tables, ("elastic", CORES), &offsets);
+        let memory = engine
+            .sizes()
+            .memory_charge_of(&key, 2 * GIB, now)
+            .expect("one");
         let slots = [0usize, 14, 15, 23, 24];
-        let booked: Vec<(u64, usize)> = slots
-            .iter()
-            .map(|slot| (cpu.booking(*slot), cpu.reach(*slot)))
-            .collect();
         let charged: Vec<u64> = slots.iter().map(|slot| memory.charge(0, *slot)).collect();
-        (booked, charged)
+        (cpu, charged)
     };
     let (asked, memory) = curve_of(Heard::Over);
-    assert_eq!(
-        asked,
-        [
-            (ASKS_MILLIS, TAUGHT),
-            (ASKS_MILLIS, TAUGHT),
-            (5_000, 0),
-            (5_000, 0),
-            (5_000, 0),
-        ]
-    );
-    let got = [
-        (5_000, TAUGHT),
-        (5_000, TAUGHT),
-        (5_000, TAUGHT),
-        (5_000, TAUGHT),
-        (5_000, 0),
-    ];
+    assert_eq!(asked, [ASKS_MILLIS, ASKS_MILLIS, 0, 0, 0]);
     for heard in [Heard::Not, Heard::Gone] {
         let (booked, charged) = curve_of(heard);
-        assert_eq!(booked, got, "{heard:?}");
+        assert_eq!(booked, [5_000, 5_000, 5_000, 5_000, 0], "{heard:?}");
         assert_eq!(charged, memory, "{heard:?}");
     }
     assert_eq!(memory[0], memory[3], "1 GiB over the 48 s recorded");
@@ -231,10 +235,10 @@ fn teach_full(engine: &mut Engine, tables: &Tables) -> (Key, Agent) {
 
 /// Asserts what a class whose every run used all 88 cores of a host twice over its cores learns,
 /// and that its jobs leave room. The runs got every core they could use, so the class learns them
-/// as recorded: with a largest host of 704 cores (so that a slot may book up to its 704 cores and
-/// the curve shows what was learned) its curve peaks at the 88 cores, over the 20 slots of its 40 s,
-/// none reaching slot 20; read at the squeeze with no ceiling it peaked at 176 cores, more than
-/// the host the runs ran on has, over 10 slots. Then, with the farm's hosts of 88 cores, host `a`
+/// as recorded: with a largest host of 704 cores (so that a point may book up to its 704 cores and
+/// the curve shows what was learned) its curve is the 88 cores for its 40 s and nothing after; read
+/// at the squeeze with no ceiling it peaked at 176 cores, more than the host the runs ran on has.
+/// Then, with the farm's hosts of 88 cores, host `a`
 /// holds a job of the class that has just started and host `b` nothing, both read idle: a queued
 /// job of the class and, behind it, a job of 0.1 core are both placed (each slot booked is held to
 /// the host's cores, so this placement holds with or without the ceiling; it guards that a class
@@ -244,17 +248,14 @@ fn a_run_at_all_of_its_hosts_cores_on_a_host_twice_over_is_learned_at_them_and_l
     let tables = Tables::new();
     let mut engine = engine_in(slack(100), CurveSettings::default(), &["a", "b"]);
     let (key, mut agent_a) = teach_full(&mut engine, &tables);
-    let now = FarmTime::from_millis(NOW_MS);
-    let sizes = engine.sizes();
-    sizes.set_bounds(bounds_of([Capacity::new(8 * CORES, 256 * GIB)]));
-    let curve = sizes.curve_of(&key, 2_000, now).expect("a curve");
-    let shape = (
-        curve.peak(),
-        curve.booking(19),
-        curve.reach(19),
-        curve.reach(20),
+    let _ = key;
+    let shape = curve_at(
+        &mut engine,
+        &tables,
+        ("full", 8 * CORES),
+        &[0, 39_999, 40_000],
     );
-    assert_eq!(shape, (CORES, CORES, TAUGHT, 0));
+    assert_eq!(shape, [CORES, CORES, 0]);
 
     let running = queued_of(&tables, "running-full", "full");
     let start_ms = NOW_MS - 10_000;
@@ -301,7 +302,7 @@ const READ_EVERY_S: u64 = 5;
 /// The most seconds the burst is given to place and run every job.
 const HORIZON_S: u64 = 900;
 
-/// What the burst showed: per host, the most its jobs' curves booked at any slot after any pass
+/// What the burst showed: per host, the most its sum reached at any offset after any pass
 /// (the predicted load) and the most its jobs asked in any second (the simulated load), the jobs
 /// placed in all, and the second the last job ended, when all ended.
 #[derive(Debug, Default)]
@@ -385,11 +386,11 @@ fn burst(heard: Heard) -> Burst {
         }
         queue.retain(|job| !running.contains_key(&job.id));
         for on in &hosts {
-            let charges = engine.book.tables[on].charges.iter().copied().max();
+            let charges = engine.book.tables[on].peak().total;
             let jobs = running.values().filter(|(at, _)| at == on).count() as u64;
             let asked = jobs * ASKS_MILLIS;
             let predicted = shown.predicted.entry(on.clone()).or_default();
-            *predicted = (*predicted).max(charges.unwrap_or(0));
+            *predicted = (*predicted).max(charges);
             let simulated = shown.simulated.entry(on.clone()).or_default();
             *simulated = (*simulated).max(asked);
             *window.get_mut(on).unwrap() += asked;
@@ -398,16 +399,14 @@ fn burst(heard: Heard) -> Burst {
     shown
 }
 
-/// Asserts the burst: 200 jobs that each ask 8 cores for 30 s, of a class whose every run was
-/// recorded on a host over its cores (5 cores for 48 s), queued at once over five hosts of 88
-/// cores. With the host's readings heard over those runs, the class books what its runs asked:
-/// no host's jobs' curves book more than its 96 800 m at any slot after any pass (the predicted
-/// load), no host's jobs ask more than that in any second (the simulated load), every job is
-/// placed and has ended, and on every host the prediction is what its jobs asked at its fullest:
-/// 12 jobs, 96 000 m. With the class learned as recorded (no reading heard), its jobs are charged
-/// 5 cores: the readings keep the hosts at the same 12 jobs, 96 000 m asked, while their curves
-/// predict 60 000 m, the prediction near half the use that the farm showed. Catches a class taught
-/// what a full host gave its runs.
+/// Asserts the burst when the class was learned over a host that was heard: 200 jobs that each ask
+/// 8 cores for 30 s, of a class whose every run was recorded on a host over its cores (5 cores for
+/// 48 s), queued at once over five hosts of 88 cores. With the host's readings heard over those
+/// runs, the class books what its runs asked: no host's sum reaches more than its 88 000 m at any
+/// offset after any pass (the predicted load), no host's jobs ask more than that in any second (the
+/// simulated load), every job is placed and has ended, and on every host the prediction is what its
+/// jobs asked at its fullest: 11 jobs, 88 000 m. Catches a class taught what a full host gave
+/// its runs.
 #[test]
 fn a_burst_of_a_class_learned_on_a_host_over_its_cores_keeps_every_host_within_its_cores() {
     let shown = burst(Heard::Over);
@@ -417,13 +416,28 @@ fn a_burst_of_a_class_learned_on_a_host_over_its_cores_keeps_every_host_within_i
         let (predicted, simulated) = (shown.predicted[&on], shown.simulated[&on]);
         assert!(predicted <= LIMIT, "{on}: predicted {predicted}");
         assert!(simulated <= LIMIT, "{on}: simulated {simulated}");
-        assert_eq!((predicted, simulated), (96_000, 96_000), "{on}");
+        assert_eq!((predicted, simulated), (88_000, 88_000), "{on}");
     }
+}
 
+/// Asserts the burst when the class was learned over a host that was never heard (or was forgotten
+/// before its runs were learned): the same 200 jobs, the class learned as recorded, so each job is
+/// booked 5 cores. A host's sum holds what is booked until a reading shows more (the placed and
+/// not yet started jobs are terms at age 0, and no bound of its own holds back a pass that has no
+/// reading), so a pass places 17 of them (85 000 m of the 88 000 m) on each host, and its jobs then
+/// ask 136 000 m, 155 percent of its cores: the first
+/// reading after the placement shows it, 88 000 m busy and 545 thousandths of that waiting, so the
+/// host's sum is 135 960 m, and nothing more is placed on it until it falls. The predicted load is
+/// that figure and the simulated load the 17 x 8000 m, and every job is placed and has ended. This
+/// is the overbooking a class taught by the share its host gave its runs makes before any reading:
+/// the test records it, and what the readings do after it.
+#[test]
+fn a_burst_of_a_class_learned_without_a_reading_overbooks_a_host_until_a_reading_shows_it() {
     let shown = burst(Heard::Not);
+    assert!(shown.done_s.is_some(), "{shown:?}");
     assert_eq!(shown.placed, BURST);
     for on in HOSTS.map(host) {
         let (predicted, simulated) = (shown.predicted[&on], shown.simulated[&on]);
-        assert_eq!((predicted, simulated), (60_000, 96_000), "{on}");
+        assert_eq!((predicted, simulated), (135_960, 136_000), "{on}");
     }
 }

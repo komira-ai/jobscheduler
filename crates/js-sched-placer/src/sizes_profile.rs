@@ -10,11 +10,11 @@
 //! did. The sizes a job books
 //! ([`JobSizes::sized`]) are the same in every mode, and no profile is read by anything that
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
-//! reads a class's CPU profile once it has kept one run ([`JobSizes::curve_of`]), to book the
-//! job's CPU by its curve on the curve hosts (`docs/design/placement-profiles-live.md`),
-//! and its kind's when the class has none and the kind mode says so (`super::kind`); under
-//! [`Curves::Shadow`] it reads the same curve only to log each job the curve would place
-//! differently from the flat placement it makes. The four checks gate nothing: each class's are
+//! reads a class's CPU runs once it has kept one ([`JobSizes::ahead_of`]), to judge the job's CPU
+//! by its curve on the curve hosts (`docs/design/placement-profiles-live.md`), and its kind's when
+//! the class has none and the kind mode says so (`super::kind`); under [`Curves::Shadow`] it reads
+//! the same curve only to log each job the curve would place differently from the flat placement
+//! it makes. The four checks gate nothing: each class's are
 //! logged with its check line and counted on `/metrics` ([`JobSizes::curve_counts`]). Their
 //! state, the window of whether each run carried a usable CPU series (check 4), is kept here
 //! beside the profile and rebuilt with it. Under [`Curves::Shadow`] and [`Curves::On`] a class's
@@ -58,13 +58,13 @@
 //! (the CPU series is the one the profile learns, after the host's squeeze is taken out), so they
 //! keep the same runs. A server keeps both resources' series in a row of its own (`sizes_stored`),
 //! and [`JobSizes::ahead_of`] (in `sizes_profile_ahead.rs`) gives a job's term of either resource
-//! from them; nothing places by it yet.
+//! from them: the host sum of the placer reads it for each job on a curve host.
 //! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
 use js_jobs::{JobRecord, JobResult};
 use js_sizing::{
-    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, CURVE_SLOTS, Checks, Clamp, Curve, HeldOut, HeldOutWindow,
-    Key, MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
+    CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checks, HeldOut, HeldOutWindow, JobCurve, Key,
+    MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
     RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
     in_curve_slots,
 };
@@ -74,17 +74,11 @@ use tracing::info;
 
 use super::kill::Kill;
 use super::stored::Stored;
-use super::{CPU_STEP, JobSizes, class_name, day_of_millis, micros, millis};
+use super::{JobSizes, class_name, day_of_millis, micros, millis};
 use crate::curves::{ClassChecks, MemoryClassChecks};
 use crate::telemetry::CurveChecks;
+use ahead::prediction_slots;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "nothing places by a job's term yet (the host sum reads it next); remove this then"
-    )
-)]
 #[path = "sizes_profile_ahead.rs"]
 pub(super) mod ahead;
 #[path = "sizes_profile_bound.rs"]
@@ -608,40 +602,6 @@ impl Profiles {
 }
 
 impl JobSizes {
-    /// The life of `key`'s class at the flat number `flat_millis` ([`Curve::level`]), which a
-    /// running job of the class that books flat is charged by: `Some` for a class with a profile
-    /// (under [`Curves::Shadow`] and [`Curves::On`]), whatever its checks; `None` otherwise, and
-    /// the job is charged its flat number at every slot.
-    pub(crate) fn life_of(&self, key: &Key, flat_millis: u64) -> Option<Curve> {
-        let profiles = self.profiles.as_ref();
-        let class = profiles.and_then(|profiles| profiles.classes.get(key));
-        class.map(|class| Curve::level(&class.cpu, flat_millis))
-    }
-
-    /// The CPU curve `key`'s class books under [`Curves::On`] for a job whose flat CPU is
-    /// `flat_millis`, at `now` ([`Curve::of`]): `Some` for a class
-    /// with a profile (so under [`Curves::Shadow`] and [`Curves::On`]) that has kept a run, while
-    /// the bounds of the hosts are known, held to a quarter core and to the largest host's cores
-    /// (the placer holds each slot to the cores of the host it judges), whatever its four checks
-    /// say. Its flat number stays held to a quarter of the largest host (`held_cpu` in `sizes.rs`):
-    /// only the curve is booked above it. Under `shadow` the placer only judges by it
-    /// and books the flat number. `key` is a job's own class, or its kind when
-    /// [`JobSizes::job_curve`] falls back to it; never its client's.
-    pub(crate) fn curve_of(&self, key: &Key, flat_millis: u64, now: FarmTime) -> Option<Curve> {
-        let (profiles, bounds) = (self.profiles.as_ref()?, self.bounds.as_ref()?);
-        let class = profiles.classes.get(key)?;
-        // A slot books what the class's runs used there, up to every core of the largest host:
-        // the packing rule tests the job by its own curve at every slot, and a curve held below
-        // what its runs use (a compile of a thread per core held to a quarter of the host) let
-        // four such compiles fit a host on paper and use four times its cores.
-        let clamp = Clamp {
-            least_millis: CPU_STEP,
-            most_millis: u64::from(bounds.node_cpu_millis),
-        };
-        let learned = class.cpu.runs() > 0;
-        learned.then(|| Curve::of(&class.cpu, flat_millis, clamp, now.as_millis()))
-    }
-
     /// The memory curve `key`'s class would hold for a job whose flat memory booking is
     /// `flat_bytes`, at `now` ([`MemoryCurve::of`]): `Some` while profiles are kept (under
     /// [`Curves::Shadow`] and [`Curves::On`]) for a class whose memory profile has scored enough
@@ -702,15 +662,13 @@ impl JobSizes {
     }
 
     /// What `key`'s class predicts of a job's CPU, for a job that left its CPU at 0, given
-    /// `curve`, the curve [`JobSizes::curve_of`] gave the class: that curve when there is one;
-    /// else [`CpuBasis::NoProfile`] while no profiles are kept or the hosts' bounds are not
-    /// known, or for a class with no profile; else (a class whose profile has kept no CPU run)
+    /// `curve`, the job's term at age 0 ([`JobSizes::ahead_of`]) when its class has a curve: that
+    /// curve in the slots of a prediction ([`prediction_slots`]) when there is one; else
+    /// [`CpuBasis::NoProfile`] while no profiles are kept or the hosts' bounds are not known, or for
+    /// a class with no profile; else (a class whose profile has kept no CPU run)
     /// [`CpuBasis::Gated`] with its four checks, as they measure it.
-    pub(crate) fn cpu_basis(&self, key: &Key, curve: Option<&Curve>) -> CpuBasis {
-        let slots = curve.and_then(|curve| {
-            Slots::new((0..CURVE_SLOTS).map(|slot| curve.booking(slot)).collect())
-        });
-        if let Some(slots) = slots {
+    pub(crate) fn cpu_basis(&self, key: &Key, curve: Option<&JobCurve>) -> CpuBasis {
+        if let Some(slots) = curve.and_then(prediction_slots) {
             return CpuBasis::Curve(slots);
         }
         let profiles = self.profiles.as_ref().filter(|_| self.bounds.is_some());

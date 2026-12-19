@@ -1,44 +1,37 @@
 //! What the engine decides under `--placement-curves on` ([`Engine::by_curve`] and the tables
-//! under it): hosts of 88 cores (96 800 m under the default slack) whose live jobs are charged
-//! by the classes' curves, walked at a farm time the test sets. A class `early` bursts to 22
-//! cores (a quarter of the host) from its 20th second, `late` from its 60th, and idles at a
-//! quarter core otherwise; each is taught 24 runs, which is what it takes to pass the checks.
+//! under it): hosts of 88 cores (88 000 m, the limit of a curve host) whose live jobs are summed
+//! by the classes' curves at their own ages, walked at a farm time the test sets. A class `early`
+//! bursts to 22 cores (a quarter of the host) from its 20th second for 4 s, `late` from its 60th,
+//! and idles at a quarter core otherwise, over runs of 140 s read at 2 s a point; each is taught
+//! 24 runs, which is what it takes to pass the checks.
 
 use std::collections::BTreeMap;
 
-use js_jobs::{AllocationId, Booked, JobId, JobRecord, NewJob};
+use js_jobs::{AllocationId, Booked, JobId, JobRecord};
 use js_sched::{LoadConfig, RefusalKind};
-use js_sizing::{CURVE_SLOTS, TAIL_SLOT};
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
-use super::{LiveJob, leaves_cpu, leaves_memory, reading as folded};
+use super::{LiveJob, leaves_cpu, leaves_memory};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
-    burst_at, busy_until, queued_of, run_booking, spec_of_class, teach, without_series,
+    burst_at, busy_until, queued_of, run_booking, teach, without_series,
 };
 
-#[path = "curve_room_fade_tests.rs"]
-mod fade;
-
-#[path = "curve_room_terms_tests.rs"]
-mod terms;
-
-#[path = "curve_unread_tests.rs"]
-mod unread;
-
+#[path = "curve_room_sum_tests.rs"]
+mod sum;
 /// The farm time of the walks, in milliseconds.
 pub(super) const NOW_MS: u64 = 5_000_000;
 
 pub(super) const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// The cores a host of the tests has, times the slack: 96 800 m.
-const LIMIT: u64 = 96_800;
+/// The cores a host of the tests has, the limit of a curve host: 88 000 m.
+pub(super) const LIMIT: u64 = 88_000;
 
 /// A host of 88 cores and 256 GiB.
 pub(super) fn shape() -> Shape {
@@ -103,12 +96,11 @@ pub(super) fn live(
         host: on,
         flat_millis: flat,
         memory_bytes: 64 * MIB,
-        key: class.map(crate::sizes::JobSizes::key_of),
-        kind: None,
         memory_key: None,
         memory_class: None,
         mean_keys: None,
         started_ms: age_ms.map(|age| NOW_MS - age),
+        cpu_keys: class.map(crate::sizes::JobSizes::mean_keys_of),
     };
     engine.book.live.insert(job, held);
 }
@@ -180,12 +172,12 @@ pub(super) fn bursts(
 
 /// Asserts the packing rule: on a host with 60 000 m of jobs and a job of `early` a second old
 /// (whose burst of 22 cores comes at 20 s), a second job of `early` is refused as `cpu-curve`
-/// (its burst would meet the other's at the 10th slot: 82 000 m counted, 22 000 m new, over the
-/// 96 800 m limit) and takes no host, while a job of `late` (whose burst comes at 60 s) is placed;
+/// (its burst would meet the other's at 20 s: 82 000 m counted, 22 000 m new, over the 88 000 m
+/// limit, the offset of the refusal 20 000 ms) and takes no host, while a job of `late` (whose burst comes at 60 s) is placed;
 /// and the flat numbers would take both (the same host in shadow places the job of `early`:
-/// 62 000 m of flat bookings with it). The first slot over is the one the figures name. Catches a
-/// packing that sums flat numbers, a refusal at the wrong slot or with another kind, and bursts
-/// of one class that are not kept apart.
+/// 62 000 m of flat bookings with it). The first point over is the one the figures name, with the
+/// offset at which the sum is largest over it. Catches a packing that sums flat numbers, a refusal
+/// at the wrong point or with another kind, and bursts of one class that are not kept apart.
 #[test]
 fn a_host_refuses_a_second_job_whose_burst_would_meet_the_first_and_takes_one_whose_burst_is_later()
 {
@@ -195,8 +187,14 @@ fn a_host_refuses_a_second_job_whose_burst_would_meet_the_first_and_takes_one_wh
     let (placed, waiting) = walk(&mut engine, &[early], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
     assert_eq!(waiting, vec![(JobId::parse("new-early").unwrap(), true)]);
-    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve).unwrap();
-    assert_eq!(figures, ("new-early".to_owned(), 82_000, 22_000, LIMIT));
+    let refused = engine.take_refused();
+    let (_, figures) = refused.latest(&host("a"), RefusalKind::CpuCurve).unwrap();
+    assert_eq!(
+        (figures.counted, figures.new, figures.limit),
+        (82_000, 22_000, LIMIT)
+    );
+    let terms = figures.terms.as_ref().unwrap();
+    assert_eq!((terms.offset_ms, terms.correction), (20_000, 0));
     assert_eq!(engine.curve_view().unwrap().host_peaks[&host("a")], 82_000);
 
     let late = queued_of(&tables, "new-late", "late");
@@ -285,14 +283,15 @@ pub(super) fn old_steady(engine: &mut Engine, names: &[&str], model: &JobRecord)
 }
 
 /// Asserts that the curve uses what a past burst frees: a host holding 32 jobs of `steady` of 3000
-/// m (96 000 m flat) that are past their first 100 s (a quarter core each now and after) takes
-/// another of 3000 m, whose curve (4000 m for 100 s) fits every slot beside 8000 m, although the
+/// m (96 000 m flat) that are past their first 100 s (a quarter core each from their age 110 s to
+/// the end of their class's runs at 140 s) takes
+/// another of 3000 m, whose curve (4000 m for 100 s) fits at every point beside 8000 m, although the
 /// flat numbers with it are 99 000 m, over the 96 800 m limit; in shadow the same host refuses it
 /// by the scheduler's own `cpu` test, and a host the curve hosts do not name refuses it the same
 /// way though the curve would fit. Catches a rule that keeps the flat sum beside the curve, and
 /// one that judges by curve a host the settings leave out.
 #[test]
-fn a_job_whose_curve_fits_every_slot_is_placed_past_the_flat_sum_on_a_curve_host() {
+fn a_job_whose_curve_fits_every_point_is_placed_past_the_flat_sum_on_a_curve_host() {
     let tables = Tables::new();
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     let model = steady(&mut engine, &tables);
@@ -327,95 +326,6 @@ fn a_job_whose_curve_fits_every_slot_is_placed_past_the_flat_sum_on_a_curve_host
     }
 }
 
-/// Asserts the table of a host job by job: a running job of a class whose runs all end by 40 s
-/// (8 cores for their first 20 s, then a quarter core) that is 10 s old is charged 8000 m for the
-/// 5 slots of the burst left, 250 m for the 10 slots after it that its class's runs reached, and
-/// 0 from the 16th slot on and in the slot from 128 s on, which none reached; a job
-/// allocated and not yet started is charged as one at age 0 (its burst at the 10th slot); one 30
-/// s old, past its class's burst, a quarter core at every slot; a job whose record is not read
-/// (no class) its flat number at every slot, and one whose class fails a check (11 usable series
-/// of 16) its class's curve all the same, the burst at slots 10 and 11. Catches the survival
-/// weight lost (a job charged past the end of its runs), an unstarted job aged, and a curve the
-/// checks still gate.
-#[test]
-fn a_running_job_is_charged_at_its_age_by_how_many_of_its_class_ran_on() {
-    let tables = Tables::new();
-    let mut engine = engine_in(
-        mode(Curves::On),
-        CurveSettings::default(),
-        &["a", "b", "c", "d"],
-    );
-    teach_bursts(&mut engine, &tables);
-    teach(
-        engine.sizes(),
-        &tables,
-        ("short", 24),
-        &busy_until(20, 128, 40),
-    );
-    teach(
-        engine.sizes(),
-        &tables,
-        ("weak", 24),
-        &burst_at(20, 352, 140),
-    );
-    for at in 0..5 {
-        let run = without_series(&tables, &format!("weak-none-{at}"), "weak");
-        assert!(engine.sizes().observe(&run, run_booking()));
-    }
-    let (short, early, weak) = (
-        queued_of(&tables, "m-short", "short"),
-        queued_of(&tables, "m-early", "early"),
-        queued_of(&tables, "m-weak", "weak"),
-    );
-    live(
-        &mut engine,
-        "a",
-        ("short", 8_000),
-        (Some(&short), Some(10_000)),
-    );
-    live(&mut engine, "b", ("unstarted", 1_000), (Some(&early), None));
-    live(
-        &mut engine,
-        "b",
-        ("past", 1_000),
-        (Some(&early), Some(30_000)),
-    );
-    live(&mut engine, "c", ("unread", 1_000), (None, None));
-    live(&mut engine, "d", ("weak", 1_000), (Some(&weak), Some(0)));
-    let bounds = crate::sizes::bounds_of(engine.capacities());
-    engine.sizes().set_bounds(bounds);
-    let charges = |engine: &Engine, on: &str| engine.table_of(&host(on), at(NOW_MS)).charges;
-
-    let short = charges(&engine, "a");
-    assert_eq!(short.len(), CURVE_SLOTS);
-    let ahead = |from: usize, to: usize| short[from..to].to_vec();
-    assert_eq!(ahead(0, 5), vec![8_000; 5], "the 5 slots of its burst left");
-    assert_eq!(
-        ahead(5, 15),
-        vec![250; 10],
-        "the 10 after it, to its class's end"
-    );
-    assert_eq!(
-        ahead(15, CURVE_SLOTS),
-        vec![0; CURVE_SLOTS - 15],
-        "no run went on"
-    );
-    let both = charges(&engine, "b");
-    assert_eq!(
-        both[0],
-        250 + 250,
-        "the unstarted at age 0, the old one past its burst"
-    );
-    assert_eq!(both[10], 22_000 + 250);
-    assert_eq!(both[11], 22_000 + 250);
-    assert_eq!(both[12], 250 + 250);
-    assert_eq!(both[TAIL_SLOT], 250 + 250);
-    assert_eq!(charges(&engine, "c"), vec![1_000; CURVE_SLOTS]);
-    let mut weak = vec![250; CURVE_SLOTS];
-    weak[10..12].fill(22_000);
-    assert_eq!(charges(&engine, "d"), weak);
-}
-
 /// Asserts that check 4 gates nothing in the placer, on its boundary: a class whose last 16 runs
 /// held 12 usable series (the burst class after 4 runs with none) is booked by its curve (a
 /// second job of it is refused beside the running one: the bursts meet), and so is the same
@@ -440,109 +350,6 @@ fn a_class_with_11_usable_series_books_its_curve_as_with_12() {
     }
 }
 
-/// Asserts the pure parts of the reading as `(booked, above, below)`, each term on its own: what
-/// the scheduler books (every lease and the VMs, with no reading in it) beyond the jobs' flat
-/// numbers (`bookings - flat_sum`); the reading and the VMs beyond the charges of the jobs it holds
-/// (`seen`), and below those of them that book a curve (one of the two is 0); with no usable
-/// reading nothing is below and only the VMs can be above; each term saturates at 0 and at the
-/// top; and the jobs no reading covers yet are never lowered: of 20 seen and 6 read, `below`
-/// is 0 with none covered, 4 with 10 covered (10 - 6), 14 with all 20 covered, 0 with 6 covered
-/// (all of it is what is read) and with 5, while `above` (20 seen, 6 read: 0; 100 booked, 40
-/// flat, 30 read and 5 VMs: 15) and `booked` do not move with what is covered. Catches a term
-/// dropped, two merged, a reading that lowers nothing, a missing reading read as 0 cores busy
-/// (which would show every started job as far below its charge), a subtraction that wraps, and
-/// a job no reading covers netted from the reading as if it were read.
-#[test]
-fn the_reading_splits_the_host_into_what_is_booked_above_and_below_the_started_jobs() {
-    assert_eq!(
-        folded(100, 40, (Some(30), 5), (20, 20)),
-        (60, 15, 0),
-        "above"
-    );
-    assert_eq!(
-        folded(100, 90, (Some(80), 10), (20, 20)),
-        (10, 70, 0),
-        "above"
-    );
-    assert_eq!(
-        folded(45, 40, (Some(30), 15), (40, 40)),
-        (5, 5, 0),
-        "both 5"
-    );
-    assert_eq!(
-        folded(10, 40, (Some(3), 3), (20, 20)),
-        (0, 0, 14),
-        "20 seen and covered, 6 read"
-    );
-    assert_eq!(
-        folded(50, 50, (Some(20), 0), (20, 20)),
-        (0, 0, 0),
-        "read = seen"
-    );
-    assert_eq!(
-        folded(100, 40, (None, 5), (20, 20)),
-        (60, 0, 0),
-        "no reading, VMs 5 of 20"
-    );
-    assert_eq!(
-        folded(100, 40, (None, 25), (20, 20)),
-        (60, 5, 0),
-        "no reading, VMs 25 of 20"
-    );
-    let top = u64::MAX;
-    assert_eq!(
-        folded(0, 0, (Some(top), top), (0, 0)),
-        (0, top, 0),
-        "saturating"
-    );
-    assert_eq!(
-        folded(0, top, (Some(0), 0), (5, 5)),
-        (0, 0, 5),
-        "booked below 0"
-    );
-
-    for (covered, below) in [(0, 0), (5, 0), (6, 0), (10, 4), (20, 14)] {
-        assert_eq!(
-            folded(10, 40, (Some(3), 3), (20, covered)),
-            (0, 0, below),
-            "20 seen, {covered} covered, 6 read"
-        );
-    }
-    for covered in [0, 10, 20] {
-        assert_eq!(
-            folded(100, 40, (Some(30), 5), (20, covered)),
-            (60, 15, 0),
-            "above does not move with what is covered ({covered})"
-        );
-    }
-    assert_eq!(
-        folded(100, 40, (None, 5), (20, 3)),
-        (60, 0, 0),
-        "no reading, some covered"
-    );
-    assert_eq!(
-        folded(0, 0, (Some(0), 0), (top, top)),
-        (0, 0, top),
-        "seen at the top, all covered"
-    );
-    assert_eq!(
-        folded(0, 0, (Some(0), 0), (top, 0)),
-        (0, 0, 0),
-        "started at the top, none covered"
-    );
-}
-
-/// A host `a` holding 1000 m of one running job, a reading of `used` busy cores (millicores) over its
-/// last window and one before it that saw none, and the class `early` taught.
-fn read_at(used: u64, tables: &Tables) -> Engine {
-    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
-    teach_bursts(&mut engine, tables);
-    live(&mut engine, "a", ("held", 1_000), (None, Some(60_000)));
-    engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
-    engine.heard(&host("a"), Some(&reading(2, used)), at(NOW_MS));
-    engine
-}
-
 /// The lease `name` of `flat` millicores on `on` that no live job accounts for: what the
 /// scheduler books beyond the jobs.
 pub(super) fn leased(engine: &mut Engine, on: &str, (name, flat): (&str, u64)) {
@@ -550,120 +357,14 @@ pub(super) fn leased(engine: &mut Engine, on: &str, (name, flat): (&str, u64)) {
     engine.book.live.remove(&JobId::parse(name).unwrap());
 }
 
-/// A host `a` with `beyond` millicores leased beyond its live jobs, `early` taught.
-fn leased_beyond(beyond: u64, tables: &Tables) -> Engine {
-    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
-    teach_bursts(&mut engine, tables);
-    leased(&mut engine, "a", ("lease", beyond));
-    engine
-}
-
-/// Asserts that what the scheduler books beyond the jobs is carried at every slot, and a reading
-/// is not. A host with 80 000 m leased beyond its live jobs (and no reading) has 80 000 m booked
-/// at every slot, so a job of `early` (a burst of 22 000 m at the 10th slot) is refused as
-/// `cpu-curve` at the 10th slot with 80 000 m counted (102 000 m of 96 800), and with 60 000 m
-/// leased it is placed (82 000 m at the burst). A host holding one job of 1000 m under a reading
-/// of 80 000 m has nothing booked beyond its job and 79 000 m above its charge: its load is
-/// 80 000 m at slot 0, 61 040 m at slot 1 (1000 m and 79 000 x 760 / 1000), 12 850 m at slot 10,
-/// 2580 m at slot 30 and its 1000 m from slot 31 on, so the same job of `early` is placed (34 850
-/// m at the burst), where a reading carried to every slot, as the code before did, refused it at
-/// the 10th slot with 80 000 m counted. Catches a fade applied to what the scheduler books, a
-/// reading carried to every slot, one dropped, and one added to the jobs' charges twice.
+/// Asserts the limit of a curve host and of a host the scheduler judges: a curve host is held to its
+/// cores (88 000 m) whatever the CPU slack says, at the default 1.1 and at 1.0, and the limit of a
+/// host judged by the scheduler's own test ([`Engine::limit_of`]) is its cores times the slack
+/// (96 800 m and 88 000 m). Catches a curve limit that applies the slack, and a slack setting
+/// that stops reaching the hosts that are not judged by curve.
 #[test]
-fn what_the_scheduler_books_beyond_the_jobs_is_carried_and_a_reading_fades() {
-    for (beyond, placed) in [(80_000, false), (60_000, true)] {
-        let tables = Tables::new();
-        let mut engine = leased_beyond(beyond, &tables);
-        let table = engine.table_of(&host("a"), at(NOW_MS));
-        assert_eq!((table.booked, table.above, table.below), (beyond, 0, 0));
-        assert_eq!(
-            (table.load(0), table.load(40)),
-            (beyond, beyond),
-            "{beyond} m"
-        );
-        let early = queued_of(&tables, "new-early", "early");
-        let (done, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
-        let expected = placed.then(|| (early.id.clone(), host("a")));
-        assert_eq!(done, expected.into_iter().collect(), "{beyond} m");
-        let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-        let counted = (!placed).then(|| ("new-early".to_owned(), 80_000, 22_000, LIMIT));
-        assert_eq!(refused, counted, "{beyond} m");
-    }
-
-    let tables = Tables::new();
-    let mut engine = read_at(80_000, &tables);
-    let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.booked, table.above, table.below), (0, 79_000, 0));
-    assert_eq!((table.charges[0], table.limit), (1_000, LIMIT));
-    let slots = [0usize, 1, 10, 30, 31, 40];
-    let loads: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
-    assert_eq!(loads, [80_000, 61_040, 12_850, 2_580, 1_000, 1_000]);
-    let early = queued_of(&tables, "new-early", "early");
-    let (done, _) = walk(&mut engine, std::slice::from_ref(&early), (&["a"], NOW_MS));
-    assert_eq!(done, BTreeMap::from([(early.id, host("a"))]));
-    assert_eq!(refusal(&mut engine, "a", RefusalKind::CpuCurve), None);
-}
-
-/// A host `a` holding 1000 m of one running job, a window of 87 000 m busy (87 of its 88 cores) in which
-/// some task waited for a CPU `waited` microseconds of the 5 s, and a queued job that names
-/// 2000 m, so it books 2000 m at every slot.
-fn saturated(waited: u64, tables: &Tables) -> (Engine, JobRecord) {
-    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
-    live(&mut engine, "a", ("held", 1_000), (None, Some(60_000)));
-    let pressed = |seq, used, pressure| NodeLoad {
-        cpu_pressure_some_total_usec: pressure,
-        ..reading(seq, used)
-    };
-    let since_boot = 7_000_000_000;
-    let (before, now) = (at(NOW_MS - 5_000), at(NOW_MS));
-    engine.heard(&host("a"), Some(&pressed(1, 0, since_boot)), before);
-    let last = pressed(2, 87_000, since_boot + waited);
-    engine.heard(&host("a"), Some(&last), now);
-    let new = NewJob {
-        id: Some(JobId::parse("named").unwrap()),
-        spec: spec_of_class("named", 2_000, GIB),
-        priority: 0,
-        client: None,
-    };
-    (engine, tables.jobs.insert_queued(new).unwrap().record)
-}
-
-/// Asserts that a curve host at 87 of 88 cores busy with a long run queue (some task waiting
-/// 950 thousandths of the window) is full: it demanded 87 000 m busy and 82 650 m waiting, 169 650
-/// m, so 168 650 m above its 1000 m of jobs and nothing booked beyond them; its load is 169 650 m
-/// at slot 0 and 129 174 m at slot 1, and a job of 2000 m is refused as `cpu-curve` at slot 0 with
-/// 169 650 m counted; the same host where nothing waited has 86 000 m above its job, counts 87 000
-/// m and places it (89 000 m of 96 800). Catches a reading taken from busy cores, which cannot
-/// exceed the host's cores, so that only the flat sum could fill a saturated host.
-#[test]
-fn a_curve_host_at_87_of_88_busy_with_a_long_run_queue_is_full() {
-    let tables = Tables::new();
-    let (mut engine, job) = saturated(4_750_000, &tables);
-    let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.booked, table.above, table.below), (0, 168_650, 0));
-    assert_eq!(table.charges[0], 1_000);
-    assert_eq!((table.load(0), table.load(1)), (169_650, 129_174));
-    let (placed, _) = walk(&mut engine, &[job], (&["a"], NOW_MS));
-    assert_eq!(placed, BTreeMap::new());
-    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-    assert_eq!(figures, Some(("named".to_owned(), 169_650, 2_000, LIMIT)));
-
-    let tables = Tables::new();
-    let (mut engine, job) = saturated(0, &tables);
-    let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!(
-        (table.booked, table.above, table.load(0)),
-        (0, 86_000, 87_000)
-    );
-    let (placed, _) = walk(&mut engine, std::slice::from_ref(&job), (&["a"], NOW_MS));
-    assert_eq!(placed, BTreeMap::from([(job.id, host("a"))]));
-}
-
-/// Asserts the limit of a table: the host's cores times the CPU slack, at the default 1.1 and at
-/// 1.0. Catches a limit that ignores the slack setting.
-#[test]
-fn the_limit_of_a_host_is_its_cores_times_the_cpu_slack() {
-    for (permille, limit) in [(100, 96_800), (0, 88_000)] {
+fn the_limit_of_a_curve_host_is_its_cores_whatever_the_cpu_slack_says() {
+    for (permille, slacked) in [(100, 96_800), (0, 88_000)] {
         let load = LoadConfig {
             s_cpu_permille: permille,
             ..LoadConfig::default()
@@ -672,13 +373,37 @@ fn the_limit_of_a_host_is_its_cores_times_the_cpu_slack() {
             load,
             ..mode(Curves::On)
         };
-        let engine = engine_in(settings, CurveSettings::default(), &["a"]);
-        assert_eq!(engine.table_of(&host("a"), at(NOW_MS)).limit, limit);
+        let mut engine = engine_in(settings, CurveSettings::default(), &["a"]);
+        let table = engine.table_of(&host("a"), at(NOW_MS));
+        assert_eq!(table.limit(), 88_000, "slack {permille}");
+        let worker = crate::map::worker(&host("a"));
+        assert_eq!(
+            engine.limit_of(&worker),
+            (88_000, slacked),
+            "slack {permille}"
+        );
     }
 }
 
-/// A host `a` with 90 000 m of jobs and `early` taught: a job of `early` (1000 m flat) fits flat
-/// (91 000 m of 96 800) and not by curve (112 000 m at its burst).
+/// Asserts the table of a host the scheduler does not know (a name no host registered under): no
+/// cores (limit 0), no leases, a sum of 0 at every offset and no reading to correct it, and the
+/// host's limits (0 and 0). Catches a table of an unknown host that borrows another host's cores or
+/// reading, or one that fails the walk instead of being empty.
+#[test]
+fn the_table_of_a_host_the_scheduler_does_not_know_is_empty() {
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    let ghost = host("ghost");
+    let table = engine.table_of(&ghost, at(NOW_MS));
+    assert_eq!(table.limit(), 0);
+    assert_eq!(table.leases(), 0);
+    assert_eq!(table.peak().total, 0);
+    assert_eq!(table.projected(), vec![0; js_types::PREDICTION_SLOTS]);
+    assert_eq!(engine.limit_of(&crate::map::worker(&ghost)), (0, 0));
+}
+
+/// A host `a` with 69 000 m of jobs placed and not started, each predicted for 62 s, and `early`
+/// taught: a job of `early` (1000 m flat) fits flat (70 000 m of 96 800) and not by curve (91 000 m at
+/// its burst, over the 88 000 m of the host's cores).
 fn packed(tables: &Tables) -> Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     teach_bursts(&mut engine, tables);
@@ -686,7 +411,7 @@ fn packed(tables: &Tables) -> Engine {
         live(
             &mut engine,
             "a",
-            (&format!("fill-{at}"), 30_000),
+            (&format!("fill-{at}"), 23_000),
             (None, None),
         );
     }
@@ -695,10 +420,10 @@ fn packed(tables: &Tables) -> Engine {
 
 /// Asserts that a job whose curve fits no host is tested by its curve at every walk, however long
 /// it has waited: on the packed host, the job of `early` is placed by no walk at once, 29.999 s,
-/// 30 s (the old wait bound), 31 s or an hour later, and each walk refuses it as `cpu-curve` with
-/// its burst of 22 000 m at the 10th slot as its new figure (90 000 m counted), never its flat
-/// 1000 m; a walk after the running jobs left places it. Catches a job tested with its flat number
-/// after a wait.
+/// 30 s, 31 s or an hour later, and each walk refuses it as `cpu-curve` with its burst of 22 000 m
+/// as its new figure (69 000 m counted, the limit the host's 88 000 m), never its flat 1000 m; a
+/// walk after the running jobs left places it. Catches a job tested with its flat number after a
+/// wait.
 #[test]
 fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits() {
     let tables = Tables::new();
@@ -710,7 +435,7 @@ fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits()
         assert_eq!(done, BTreeMap::new(), "after {waited} ms");
         assert_eq!(waiting, [(early.id.clone(), true)], "after {waited} ms");
         let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-        let burst = Some(("new-early".to_owned(), 90_000, 22_000, LIMIT));
+        let burst = Some(("new-early".to_owned(), 69_000, 22_000, LIMIT));
         assert_eq!(figures, burst, "after {waited} ms");
     }
     for at in 0..3 {
@@ -722,7 +447,7 @@ fn a_job_whose_curve_fits_no_host_is_tested_by_its_curve_however_long_it_waits()
     assert_eq!(done, BTreeMap::from([(early.id.clone(), host("a"))]));
 }
 
-/// A host of 16 cores and 64 GiB: 17 600 m under the default slack, below the 22 000 m burst of
+/// A host of 16 cores and 64 GiB: 16 000 m, below the 22 000 m burst of
 /// `early`, which its runs used (22 cores, below the 88 cores of the largest host the engine knows).
 fn small_shape() -> Shape {
     capped_shape(16_000, 64 * GIB)
@@ -741,15 +466,15 @@ fn with_small(held: u64, tables: &Tables) -> Engine {
 
 /// Asserts what a curve whose peak is above a host's cores books there: its own peak held to the
 /// host's cores, never its flat number. The burst of `early` (22 000 m) is above the 16 000 m of
-/// `s`, whose limit is 17 600 m: with `a` packed, the job is placed on an empty `s` (16 000 m at
-/// its burst) and beside a job of 1000 m (17 000 m), and refused beside one of 2000 m as
-/// `cpu-curve` with 2000 m counted and 16 000 m new, the boundary of the held booking; and once
-/// placed, `s`'s table charges it 16 000 m at its burst. Catches a curve that fits no host for
-/// ever because its peak is above every host it can run on, and a held booking that is not its
-/// peak (its flat number, or nothing).
+/// `s`, whose limit is those 16 000 m: with `a` packed, the job is placed on an empty `s` (16 000 m
+/// at its burst) and refused beside a job of 1000 m as `cpu-curve` with 1000 m counted and 16 000 m
+/// new at 20 000 ms, and beside one of 2000 m with 2000 m counted; once placed, `s`'s sum has it at
+/// 16 000 m over its burst and a quarter core elsewhere. Catches a curve that fits no host for
+/// ever because its peak is above every host it can run on, and a held figure that is not its peak
+/// (its flat number, or nothing).
 #[test]
 fn a_curve_above_a_hosts_cores_books_the_hosts_cores_there() {
-    for (held, placed) in [(0, true), (1_000, true), (2_000, false)] {
+    for (held, placed) in [(0, true), (1_000, false), (2_000, false)] {
         let tables = Tables::new();
         let mut engine = with_small(held, &tables);
         let early = queued_of(&tables, "new-early", "early");
@@ -758,23 +483,21 @@ fn a_curve_above_a_hosts_cores_books_the_hosts_cores_there() {
         let expected = placed.then(|| (early.id.clone(), host("s")));
         assert_eq!(done, expected.into_iter().collect(), "beside {held} m");
         let on_s = refusal(&mut engine, "s", RefusalKind::CpuCurve);
-        let refused = (!placed).then(|| ("new-early".to_owned(), held, 16_000, 17_600));
+        let refused = (!placed).then(|| ("new-early".to_owned(), held, 16_000, 16_000));
         assert_eq!(on_s, refused, "beside {held} m");
         let table = engine.book.tables[&host("s")].clone();
         let at_burst = held + if placed { 16_000 } else { 0 };
-        assert_eq!(table.charges[10], at_burst, "beside {held} m");
-        assert_eq!(
-            table.charges[0],
-            held + u64::from(placed) * 250,
-            "beside {held} m"
-        );
+        assert_eq!(table.total_at(20_000), at_burst, "beside {held} m");
+        let before = held + u64::from(placed) * 250;
+        assert_eq!(table.total_at(0), before, "beside {held} m");
     }
 }
 
 /// Asserts that a running job whose curve is above its host's cores is charged the host's cores
-/// at those slots: a job of `early` allocated on `s` and not started is charged 16 000 m at its
-/// burst (the 10th slot) and its quarter core elsewhere. Catches a charge above the host's cores,
-/// which would keep every other job off the host past what the job can use.
+/// at those points: a job of `early` allocated on `s` and not started is 16 000 m at its burst (20
+/// to 24 s) and its quarter core elsewhere, and the sum peaks at 16 000 m at 20 000 ms. Catches a
+/// charge above the host's cores, which would keep every other job off the host past what the job
+/// can use.
 #[test]
 fn a_running_jobs_charge_is_held_to_its_hosts_cores() {
     let tables = Tables::new();
@@ -784,8 +507,13 @@ fn a_running_jobs_charge_is_held_to_its_hosts_cores() {
     // A walk learns the hosts' bounds, which a curve is held to, and builds the tables.
     walk(&mut engine, &[], (&["a", "s"], NOW_MS));
     let table = engine.book.tables[&host("s")].clone();
-    assert_eq!((table.charges[9], table.charges[10]), (250, 16_000));
-    assert_eq!(table.peak(), 16_000);
+    assert_eq!(
+        (table.total_at(19_999), table.total_at(20_000)),
+        (250, 16_000)
+    );
+    assert_eq!(table.total_at(24_000), 250);
+    let peak = table.peak();
+    assert_eq!((peak.total, peak.at_ms), (16_000, 20_000));
 }
 
 /// Asserts which jobs leave their CPU at 0: one that names no CPU (sized from its class), also
@@ -819,12 +547,14 @@ fn a_job_leaves_its_memory_at_0_unless_it_names_it_or_books_the_whole_host() {
     assert!(!leaves_memory(&shape(0, MIB)));
     assert!(!leaves_memory(&tables.whole("whole")));
 }
-
 /// Asserts the view: the classes that book their curve (`early`, `late` and a class of 3 runs,
 /// every one with a kept run) and none flat, how many pass each check (the class of 3 runs is
-/// only calibrated), and the fullest booked slot of each curve host as the last walk ended; and
-/// that it is `None` under `off`. Catches a count that reads the checks for the curve, a check
-/// counted as another, and a peak that includes a reading.
+/// only calibrated), and the largest total of each curve host's sum as the last walk ended; and
+/// that it is `None` under `off`. Host `a` is read at 70 000 m over its newest window: its sum is
+/// its 60 000 m of jobs and the burst of 22 000 m of the one of `early` (82 000 m at 19 000 ms)
+/// with the reading's 9950 m above its jobs faded to 175 thousandths there (1742 m, rounded up),
+/// 83 742 m; `b`, unread, is 82 000 m. Catches a count that reads the checks for the curve, a
+/// check counted as another, and a peak that leaves the reading out.
 #[test]
 fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
     let tables = Tables::new();
@@ -855,7 +585,7 @@ fn the_view_counts_the_classes_and_names_the_peak_of_each_curve_host() {
     assert_eq!(view.checks, checks);
     assert_eq!(
         view.host_peaks.values().copied().collect::<Vec<_>>(),
-        [82_000, 82_000]
+        [83_742, 82_000]
     );
     let off = engine_in(mode(Curves::Off), CurveSettings::default(), &["a"]);
     assert_eq!(off.curve_view(), None);
@@ -886,17 +616,17 @@ fn the_view_under_shadow_counts_the_classes_and_names_no_host_peak() {
     assert!(view.host_peaks.is_empty());
 }
 
-/// Asserts that the pack limit reads the fullest booked slot of a curve host, against a plain host:
+/// Asserts that the pack limit reads the fullest point of a curve host's sum, against a plain host:
 /// with the settings naming the fuller host alone as a curve host, the other booking flat, and the
 /// limit at 44 000 m (half of 88 cores), a curve host holding 21 000 m and a job of `early` (a
-/// burst of 22 000 m at its 10th slot) books 44 000 m at its fullest with a new job of 1000 m,
+/// burst of 22 000 m from 19 s) books 44 000 m at its fullest with a new job of 1000 m,
 /// within the limit, and the job (which names its CPU, so books no curve and is offered both
 /// hosts) goes to it, the fuller by its flat numbers (23 000 m against the 11 000 m of the plain
-/// host); with a new job of 1001 m the host's fullest slot is 44 001 m, past the limit, and the job
+/// host); with a new job of 1001 m the host's fullest point is 44 001 m, past the limit, and the job
 /// goes to the plain host. The same hosts in shadow place both jobs on the fuller one. Catches a
 /// pack limit that reads the sum of the flat numbers, and one off by a millicore.
 #[test]
-fn the_pack_limit_reads_the_fullest_slot_of_a_curve_host() {
+fn the_pack_limit_reads_the_fullest_point_of_a_curve_host() {
     for (full, light) in [("a", "b"), ("b", "a")] {
         for (cpu, goes_to_full) in [(1_000, true), (1_001, false)] {
             let tables = Tables::new();

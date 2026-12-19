@@ -1,9 +1,10 @@
 //! The curve a class books under [`Curves::On`] from its first kept run, and the four checks
-//! that measure it and gate nothing ([`JobSizes::curve_of`], [`JobSizes::curve_counts`]): runs of
+//! that measure it and gate nothing ([`JobSizes::ahead_of`], [`JobSizes::curve_counts`]): runs of
 //! the job tables on the in-memory fake, each with the series its host recorded; every clock is
 //! the test's.
 
-use js_sizing::{TAIL_SLOT, age_slot};
+use js_jobs::JobRecord;
+use js_sizing::JobCurve;
 use js_types::sched::FarmTime;
 use js_types::sched::Resources as Capacity;
 
@@ -12,7 +13,7 @@ use crate::curves::ClassChecks;
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{burst_at, failed, queued_of, series_run, teach, without_series};
 use crate::sizes::tests::{GIB, booked};
-use crate::sizes::{JobSizes, bounds_of};
+use crate::sizes::{CurveCache, JobSizes, Resource, bounds_of};
 
 /// The farm time every curve is read at.
 fn now() -> FarmTime {
@@ -33,86 +34,92 @@ fn bursting() -> Vec<u16> {
     burst_at(20, 352, 140)
 }
 
-/// Asserts the curve a class of 24 runs books under `on`: its mean per
-/// 2 s slot held to a quarter core and to the host's cores (22 cores, as its runs used)
-/// at the two slots the burst is in (the seconds 20 to 23), a quarter core in every other slot
-/// and in the slot from 128 s on, which no run's CPU rises in. Catches a curve read in any other
-/// unit, one not held to the least booking, and one that books the slots of another age.
+/// The CPU curve `sizes` reads for a new job of the class of `job`: `None` before any host is
+/// known, for a class with no profile and for one whose profile has kept no CPU run.
+fn curve_of(sizes: &JobSizes, job: &JobRecord) -> Option<JobCurve> {
+    let keys = JobSizes::mean_keys_of(job);
+    let ahead = sizes.ahead_of(&keys, Resource::Cpu, (0, now()), &mut CurveCache::default());
+    ahead.and_then(|ahead| ahead.curve)
+}
+
+/// The figures of `curve` at `offsets` (milliseconds from its start).
+fn values_at(curve: &JobCurve, offsets: &[u64]) -> Vec<u64> {
+    offsets.iter().map(|at| curve.value_at(*at)).collect()
+}
+
+/// Asserts the curve a class of 24 runs is read as: its mean at each point of 2 s, rounded to the
+/// nearest millicore, with no least booking and no ceiling but the host's: 22 000 m at the two
+/// points the burst is in (the seconds 20 to 23), a quarter core in every other point to the 140
+/// s the runs lasted and nothing after. Catches a curve read in any other unit, one held to a
+/// least booking, and one that books the points of another age.
 #[test]
-fn a_class_of_many_runs_books_its_curve_on_the_slots_of_its_burst() {
+fn a_class_of_many_runs_is_read_at_the_points_of_its_burst() {
     let tables = Tables::new();
     let mut sizes = sizes_in(Curves::On);
     teach(&mut sizes, &tables, ("burst", 24), &bursting());
     let job = queued_of(&tables, "next", "burst");
-    let key = JobSizes::key_of(&job);
-    let curve = sizes.curve_of(&key, 750, now()).expect("it has runs");
-    assert_eq!(age_slot(20_000), 10);
-    let booked: Vec<u64> = [0, 9, 10, 11, 12, 63, TAIL_SLOT]
-        .iter()
-        .map(|slot| curve.booking(*slot))
-        .collect();
-    assert_eq!(booked, [250, 250, 22_000, 22_000, 250, 250, 250]);
-    assert_eq!(curve.peak(), 22_000);
+    let curve = curve_of(&sizes, &job).expect("it has runs");
+    let at = [0, 19_999, 20_000, 23_999, 24_000, 100_000, 139_999, 140_000];
+    assert_eq!(
+        values_at(&curve, &at),
+        [250, 250, 22_000, 22_000, 250, 250, 250, 0]
+    );
 }
 
-/// Asserts that a curve books what its class's runs used at each slot, above a quarter of the
-/// host, and never more than the largest host's cores: a class whose runs burst to 60 cores
-/// books 60 000 m in its burst slots over hosts of 88 cores, and one whose runs burst to all 88
-/// books 88 000 m (the boundary); over hosts of 16 cores at most, the same class books 16 000 m
-/// there. Its slots outside the burst book a quarter core, as its runs used. Catches a curve held
-/// to a quarter of the host (22 000 m at the burst), which let compiles that use every core fit
-/// four to a host and ask for four times its cores, and a curve booked above every host's cores.
+/// Asserts that a curve is what its class's runs used at each point, and a host holds it to its
+/// cores: a class whose runs burst to 60 cores is 60 000 m in its burst, one whose runs burst to
+/// all 88 is 88 000 m (the boundary), whichever host the history knows; held to a host of 16
+/// cores ([`JobCurve::capped`]) the same class is 16 000 m there, and a quarter core outside the
+/// burst. Catches a curve held to a quarter of the host (22 000 m at the burst), which let
+/// compiles that use every core fit four to a host, and one held in the history to the cores of
+/// the largest host, where a smaller host's cores are the limit.
 #[test]
-fn a_curve_books_its_runs_burst_up_to_the_largest_hosts_cores() {
-    for (burst, cores, booked) in [
-        (960, 88_000, 60_000),
-        (1408, 88_000, 88_000),
-        (960, 16_000, 16_000),
-    ] {
+fn a_curve_is_what_its_runs_used_and_a_host_holds_it_to_its_cores() {
+    for (burst, used) in [(960, 60_000), (1408, 88_000)] {
         let tables = Tables::new();
-        let mut sizes = JobSizes::new().with_curves(Curves::On);
-        sizes.set_bounds(bounds_of([Capacity::new(cores, 256 * GIB)]));
+        let mut sizes = sizes_in(Curves::On);
         teach(&mut sizes, &tables, ("wide", 24), &burst_at(20, burst, 140));
         let job = queued_of(&tables, "next", "wide");
-        let key = JobSizes::key_of(&job);
-        let curve = sizes.curve_of(&key, 750, now()).expect("it has runs");
-        let slots = [9, 10, 11, 12].map(|slot| curve.booking(slot));
-        assert_eq!(slots, [250, booked, booked, 250], "{burst} on {cores}");
-        assert_eq!(curve.peak(), booked, "{burst} on {cores}");
+        let curve = curve_of(&sizes, &job).expect("it has runs");
+        assert_eq!(
+            values_at(&curve, &[19_999, 20_000, 24_000]),
+            [250, used, 250]
+        );
+        let small = curve.capped(16_000);
+        assert_eq!(
+            values_at(&small, &[19_999, 20_000, 24_000]),
+            [250, 16_000, 250],
+            "{burst}"
+        );
     }
 }
 
 /// Asserts a class books a curve from its first clean run, not its flat number: the run's burst
-/// of 22 cores at slots 10 and 11 and a quarter core in every other slot and from 128 s on, where
-/// its flat number (750) would book 750 at every slot. Catches a class held to flat until it has
+/// of 22 cores at the points from 20 s to 24 s and a quarter core in every other point, where
+/// its flat number (750) would be 750 throughout. Catches a class held to flat until it has
 /// scored runs.
 #[test]
 fn a_class_with_one_clean_run_books_a_curve_not_its_flat_number() {
     let tables = Tables::new();
     let mut sizes = sizes_in(Curves::On);
     teach(&mut sizes, &tables, ("burst", 1), &bursting());
-    let key = JobSizes::key_of(&queued_of(&tables, "next", "burst"));
-    let curve = sizes
-        .curve_of(&key, 750, now())
-        .expect("a curve from one run");
-    let booked: Vec<u64> = [0, 9, 10, 11, 12, 63, TAIL_SLOT]
-        .iter()
-        .map(|slot| curve.booking(*slot))
-        .collect();
-    assert_eq!(booked, [250, 250, 22_000, 22_000, 250, 250, 250]);
+    let job = queued_of(&tables, "next", "burst");
+    let curve = curve_of(&sizes, &job).expect("a curve from one run");
+    let at = [0, 19_999, 20_000, 23_999, 24_000, 100_000];
+    assert_eq!(values_at(&curve, &at), [250, 250, 22_000, 22_000, 250, 250]);
 }
 
-/// Asserts that adding runs changes the slots, each from the runs that reached it: after a run
-/// bursting at 20 s, one bursting at 60 s makes the slots of both bursts (10 and 30) the decayed
-/// mean of a burst and a quiet second, near (352 + 4) / 2 = 178 sixteenths (11 125 m): the run
-/// that ended later weighs a little more, so slot 10, where the first run burst, books 11 063 m
-/// and slot 30 11 188 m. Catches a curve that keeps its first run, and one that books another
-/// statistic.
+/// Asserts that adding runs changes the points, each from the runs that reached it: after a run
+/// bursting at 20 s, one bursting at 60 s makes the points of both bursts the decayed mean of a
+/// burst and a quiet second, near (22 000 + 250) / 2 = 11 125 m: the run that ended later weighs a
+/// little more, so the point where the first run burst is a little below that and the point where
+/// the second did a little above, the two adding up to 22 250 m. Catches a curve that keeps its
+/// first run, and one that books another statistic.
 #[test]
-fn adding_runs_changes_the_slots_of_a_class() {
+fn adding_runs_changes_the_points_of_a_class() {
     let tables = Tables::new();
     let mut sizes = sizes_in(Curves::On);
-    let key = JobSizes::key_of(&queued_of(&tables, "next", "burst"));
+    let job = queued_of(&tables, "next", "burst");
     let granularity = u32::try_from(crate::sizes::curve_rig::GRANULARITY).unwrap();
     let mut seen = Vec::new();
     for (at, start) in [20, 60].into_iter().enumerate() {
@@ -122,10 +129,13 @@ fn adding_runs_changes_the_slots_of_a_class() {
             (&burst_at(start, 352, 140), granularity),
         );
         assert!(sizes.observe(&run, booked_by()));
-        let curve = sizes.curve_of(&key, 750, now()).expect("a curve");
-        seen.push([10, 30].map(|slot| curve.booking(slot)));
+        let curve = curve_of(&sizes, &job).expect("a curve");
+        seen.push(values_at(&curve, &[20_000, 60_000]));
     }
-    assert_eq!(seen, [[22_000, 250], [11_063, 11_188]]);
+    assert_eq!(seen[0], [22_000, 250]);
+    let [first, second] = [seen[1][0], seen[1][1]];
+    assert!(first < second && first > 11_000, "{seen:?}");
+    assert!((first + second).abs_diff(22_250) <= 1, "{seen:?}");
 }
 
 /// Asserts when a class has a curve: under [`Curves::Shadow`], which only judges by it, and
@@ -139,27 +149,23 @@ fn adding_runs_changes_the_slots_of_a_class() {
 fn a_curve_is_known_outside_off_for_a_class_with_a_run_and_with_bounds_known() {
     let tables = Tables::new();
     let job = queued_of(&tables, "next", "burst");
-    let key = JobSizes::key_of(&job);
     let mut booked = Vec::new();
     for curves in [Curves::Off, Curves::Shadow, Curves::On] {
         let mut sizes = sizes_in(curves);
         teach(&mut sizes, &Tables::new(), ("burst", 1), &bursting());
-        booked.push(sizes.curve_of(&key, 750, now()).is_some());
+        booked.push(curve_of(&sizes, &job).is_some());
     }
     assert_eq!(booked, [false, true, true]);
 
     let mut unbounded = JobSizes::new().with_curves(Curves::On);
     teach(&mut unbounded, &Tables::new(), ("burst", 24), &bursting());
-    assert!(
-        unbounded.curve_of(&key, 750, now()).is_none(),
-        "no host is known"
-    );
+    assert!(curve_of(&unbounded, &job).is_none(), "no host is known");
 
     let mut sizes = sizes_in(Curves::On);
     let bare = without_series(&tables, "bare-0", "bare");
     assert!(sizes.observe(&bare, booked_by()));
-    let bare = JobSizes::key_of(&queued_of(&tables, "n2", "bare"));
-    assert!(sizes.curve_of(&bare, 750, now()).is_none(), "no CPU run");
+    let bare = queued_of(&tables, "n2", "bare");
+    assert!(curve_of(&sizes, &bare).is_none(), "no CPU run");
 
     let flat = [16_u16, 32].map(|level| vec![level; 10]);
     for at in 0..24 {
@@ -168,18 +174,11 @@ fn a_curve_is_known_outside_off_for_a_class_with_a_run_and_with_bounds_known() {
     }
     let flat_job = queued_of(&tables, "n3", "flat");
     assert!(
-        sizes
-            .curve_of(&JobSizes::key_of(&flat_job), 750, now())
-            .is_some(),
+        curve_of(&sizes, &flat_job).is_some(),
         "not shaped, and booked by its curve all the same"
     );
     let unknown = queued_of(&tables, "n4", "unknown");
-    assert!(
-        sizes
-            .curve_of(&JobSizes::key_of(&unknown), 750, now())
-            .is_none(),
-        "no profile"
-    );
+    assert!(curve_of(&sizes, &unknown).is_none(), "no profile");
 }
 
 /// What every run of this module booked.
@@ -195,26 +194,22 @@ fn a_class_with_few_usable_series_keeps_its_curve() {
     let tables = Tables::new();
     let mut sizes = sizes_in(Curves::On);
     teach(&mut sizes, &tables, ("burst", 24), &bursting());
-    let key = JobSizes::key_of(&queued_of(&tables, "next", "burst"));
-    let before = sizes.curve_of(&key, 750, now()).expect("a curve");
+    let next = queued_of(&tables, "next", "burst");
+    let before = curve_of(&sizes, &next).expect("a curve");
     for at in 0..5 {
         let run = without_series(&tables, &format!("none-{at}"), "burst");
         assert!(sizes.observe(&run, booked_by()));
     }
-    assert_eq!(
-        sizes.curve_of(&key, 750, now()),
-        Some(before.clone()),
-        "11 of 16"
-    );
+    assert_eq!(curve_of(&sizes, &next), Some(before.clone()), "11 of 16");
 
     let mut failing = sizes_in(Curves::On);
     teach(&mut failing, &tables, ("burstf", 24), &bursting());
-    let key = JobSizes::key_of(&queued_of(&tables, "nextf", "burstf"));
+    let nextf = queued_of(&tables, "nextf", "burstf");
     for at in 0..5 {
         let run = failed(&tables, &format!("fail-{at}"), "burstf");
         let _ = failing.observe(&run, booked_by());
     }
-    assert_eq!(failing.curve_of(&key, 750, now()), Some(before), "11 of 16");
+    assert_eq!(curve_of(&failing, &nextf), Some(before), "11 of 16");
 }
 
 /// Asserts that a run that is no success starts no class (a failed run of a class never seen

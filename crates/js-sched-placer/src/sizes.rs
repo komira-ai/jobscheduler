@@ -160,7 +160,7 @@
 //! ([`JobSizes::curve_checks`]). The sizes above are the same in all three modes: a
 //! profile never changes what a job books, which is what its allocation records and its agent
 //! weighs. Under [`Curves::On`] the placer reads a class's profile once the class has kept a
-//! CPU run ([`JobSizes::curve_of`]) and tests a job that leaves its CPU at 0 against the
+//! CPU run ([`JobSizes::ahead_of`]) and tests a job that leaves its CPU at 0 against the
 //! hosts by the class's CPU over the job's age, not by its sized number alone
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
@@ -198,6 +198,9 @@ pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
 
 pub(crate) use mean::MeanKeys;
+pub(crate) use profile::ahead::{
+    CurveCache, FLAT_TERM_MS, PREDICTION_SLOT_MS, Resource, prediction_slots,
+};
 
 #[cfg(test)]
 #[path = "sizes_curve_rig.rs"]
@@ -247,7 +250,7 @@ const HELD_PERIODS: u64 = 20;
 /// 88 cores): no class's history books a host's CPU alone by its flat number, and a job that
 /// waits for that much room (the walk holds a host for the first job that waits on it) leaves at
 /// most a quarter of the host unbooked meanwhile. A class's CPU curve is not held to it
-/// (`JobSizes::curve_of`): it books what its runs used, up to the largest host's cores.
+/// (`JobSizes::ahead_of`): it is judged by what its runs used, up to a host's cores.
 const HOST_CPU_SHARE: u64 = 4;
 /// What a class with no estimate books ([`JobSizes::sized`]): the server's `cold_cpu_millis`
 /// and `cold_memory_bytes`, by default ([`ColdSize::default`]) 22 cores and 4 GiB. A CPU above a
@@ -360,7 +363,7 @@ pub struct JobSizes {
     held: Option<Held>,
     /// The CPU and memory profiles learned in shadow and on, a pair for each class; `None` with
     /// [`Curves::Off`]. The sizes book nothing by them; the placer books and judges by them
-    /// ([`JobSizes::curve_of`], [`JobSizes::memory_charge_of`]) under `on` and `shadow`.
+    /// ([`JobSizes::ahead_of`], [`JobSizes::memory_charge_of`]) under `on` and `shadow`.
     profiles: Option<profile::Profiles>,
     /// Whether a class with no curve falls back to its kind's ([`KindCurves`]).
     kind_curves: KindCurves,

@@ -87,12 +87,11 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         host: on,
         flat_millis: 1_000,
         memory_bytes: RUNNING_FLAT,
-        key: None,
-        kind: None,
         memory_key: Some(JobSizes::key_of(class)),
         memory_class: None,
         mean_keys: Some(JobSizes::mean_keys_of(class)),
         started_ms: Some(NOW_MS - age_ms),
+        cpu_keys: None,
     };
     engine.book.live.insert(job, held);
     booked

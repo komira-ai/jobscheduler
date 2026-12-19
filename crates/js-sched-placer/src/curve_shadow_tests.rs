@@ -1,5 +1,5 @@
-//! The decide-in-shadow line ([`Engine::judge_in_shadow`]) on hosts of 88 cores (96 800 m under
-//! the default slack), with the classes and live jobs of the curve room's tests: `early` bursts to
+//! The decide-in-shadow line ([`Engine::judge_in_shadow`]) on hosts of 88 cores (88 000 m, the
+//! limit of a curve host), with the classes and live jobs of the curve room's tests: `early` bursts to
 //! 22 cores from its 20th second, `late` from its 60th, and `steady` uses 4 cores for its first
 //! 100 s and a quarter core after; each flat number is what its class's history books (1000 m
 //! for `early` and `late`, 3000 m for `steady`).
@@ -10,9 +10,7 @@ use js_jobs::{JobId, JobRecord};
 use js_sched::RefusalKind;
 use js_types::HostId;
 
-use super::super::tests::{
-    NOW_MS, engine_in, live, mode, old_steady, reading, steady, teach_bursts, walk,
-};
+use super::super::tests::{NOW_MS, engine_in, live, mode, old_steady, steady, teach_bursts, walk};
 use super::ShadowRound;
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::Engine;
@@ -81,12 +79,13 @@ type Decided = (
 
 /// Asserts that shadow places as off does and logs each job the curve rule would place on another
 /// host: both jobs go to `a` in both modes, with the same jobs waiting and the same refusals; in
-/// shadow the job of `early` is logged with `b` as its curve's host and slot 10 (its burst would
-/// meet the running job's on `a`: 82 000 m with 22 000 m more, over 96 800 m), and the job of
-/// `steady` with `b` and slot 10 as well (the job of `early` placed before it on `a` is charged
-/// there by its curve); off logs no such line. Catches a shadow that acts on the curve (a
-/// placement, a refusal or a queue status that differs from off), a line that lacks one of its
-/// five fields or names the wrong slot, and a table that does not follow the flat placements.
+/// shadow the job of `early` is logged with `b` as its curve's host and offset 20 000 ms (its burst
+/// would meet the running job's on `a`: 82 000 m with 22 000 m more, over 88 000 m), and the job of
+/// `steady` with `b` and offset 20 000 ms as well (the job of `early` placed before it on `a` is
+/// there by its curve, 104 000 m at its burst); off logs no such line. Catches a shadow that acts
+/// on the curve (a placement, a refusal or a queue status that differs from off), a line that lacks
+/// one of its five fields or names the wrong offset, and a table that does not follow the flat
+/// placements.
 #[test]
 fn shadow_places_as_off_and_logs_each_job_the_curve_would_place_on_another_host() {
     let (off, off_lines) = two_hosts(Curves::Off);
@@ -105,17 +104,17 @@ fn shadow_places_as_off_and_logs_each_job_the_curve_would_place_on_another_host(
     assert_eq!(
         lines,
         [
-            line("job=new-early class=early flat_host=a curve_host=b slot=10"),
-            line("job=next class=steady flat_host=a curve_host=b slot=10"),
+            line("job=new-early class=early flat_host=a curve_host=b offset_ms=20000"),
+            line("job=next class=steady flat_host=a curve_host=b offset_ms=20000"),
         ]
     );
 }
 
 /// Asserts the line of a job the flat placement leaves waiting: on `b` alone (96 000 m flat, 8000
 /// m by curve) a job of `steady` waits in shadow as in off, and is logged once with `b` as its
-/// curve's host and neither a flat host nor a slot; a second walk logs nothing more; once the job
+/// curve's host and neither a flat host nor an offset; a second walk logs nothing more; once the job
 /// has left the queue and comes back, it is logged again. Catches a job that waits logged at every
-/// pass, one never logged again once it left the queue, and a line with a flat host or a slot
+/// pass, one never logged again once it left the queue, and a line with a flat host or an offset
 /// where the flat placement placed nothing.
 #[test]
 fn a_job_the_flat_rule_leaves_waiting_is_logged_once_while_it_waits() {
@@ -200,7 +199,7 @@ fn on_a_canary_the_curve_moves_a_job_to_a_host_it_does_not_judge() {
         assert_eq!(placed, BTreeMap::from([(early.id, host("a"))]), "{named}");
         let expected = if logged {
             vec![line(
-                "job=new-early class=early flat_host=a curve_host=b slot=10",
+                "job=new-early class=early flat_host=a curve_host=b offset_ms=20000",
             )]
         } else {
             Vec::new()
@@ -213,7 +212,7 @@ fn on_a_canary_the_curve_moves_a_job_to_a_host_it_does_not_judge() {
 /// `steady` whose curve fits `b` (8000 m by curve) is logged with `b` when the round's only
 /// refusal of `b` is `cpu`, the test the curve replaces, and not logged when it is
 /// `predicted-memory`, which the curve rule keeps. Catches a curve's host that the scheduler
-/// refuses by memory, and one refused for its slot-0 CPU test alone left out.
+/// refuses by memory, and one refused for its CPU test alone left out.
 #[test]
 fn a_curve_host_the_scheduler_refused_for_another_kind_than_cpu_is_not_the_curves_host() {
     let tables = Tables::new();
@@ -240,27 +239,4 @@ fn a_curve_host_the_scheduler_refused_for_another_kind_than_cpu_is_not_the_curve
         engine.judge_in_shadow(&shaped, &ShadowRound::new(&open, &offered, None, &refused));
         assert_eq!(shadow_lines(lines.taken()), expected, "{kind:?}");
     }
-}
-
-/// Asserts that the shadow holds a host to the unread bound as `on` does: under shadow, a host of
-/// 88 cores that reads 2000 m takes 11 of 12 queued jobs of 2000 m in one walk (22 000 m, the
-/// bound), and the 12th, which the flat placement placed nowhere and whose booking the host's
-/// table fits, is logged by no line, since `on` would refuse the host it too. Catches a shadow
-/// that counts a host the unread bound refuses as one the curve rule would place on.
-#[test]
-fn the_shadow_logs_no_host_the_unread_bound_refuses() {
-    let tables = Tables::new();
-    let mut engine = engine_in(mode(Curves::Shadow), CurveSettings::default(), &["a"]);
-    engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
-    engine.heard(&host("a"), Some(&reading(2, 2_000)), at(NOW_MS));
-    let needs = js_jobs::Needs::Shape(js_types::Resources::new(2_000, 1 << 20, 0, None).unwrap());
-    let queued: Vec<JobRecord> = (0..12)
-        .map(|n| tables.submit_with(&format!("new-{n:02}"), needs.clone(), 600))
-        .collect();
-    let (lines, _guard) = capture_targets();
-    let (placed, waiting) = walk(&mut engine, &queued, (&["a"], NOW_MS));
-    assert_eq!((placed.len(), waiting.len()), (11, 1));
-    let refused = engine.take_refused();
-    assert!(refused.latest(&host("a"), RefusalKind::UnreadCpu).is_some());
-    assert_eq!(shadow_lines(lines.taken()), Vec::<String>::new());
 }
