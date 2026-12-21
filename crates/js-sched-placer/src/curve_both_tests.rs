@@ -16,14 +16,14 @@ use js_sizing::{JobCurve, faded};
 use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
 
-use super::tests::NOW_MS;
+use super::tests::{NOW_MS, declaring, forwarding, port_held};
 use crate::curves::CurveSettings;
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::Curves;
-use crate::sizes::curve_rig::{queued_of, teach_both};
+use crate::sizes::curve_rig::{queued_of, queued_spec, teach_both};
 
 const GIB: u64 = 1 << 30;
 const MIB: u64 = 1 << 20;
@@ -179,4 +179,50 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     let table = engine.book.tables[&host("a")].clone();
     let room = table.peak().total + LIGHT_CPU <= LIMIT;
     assert!(room, "CPU has room at every offset: {}", table.total_at(0));
+}
+
+/// The host port the job at the front of the queue declares in the test of a hold at start 0.
+const PORT: u16 = 9_000;
+
+/// Asserts a job held at start 0 on a host whose memory the walk judges by its sum is in that sum
+/// from 0, and a job behind it is placed when its memory curve fits the sum with it and refused as
+/// `memory-curve` when it does not: a job of `mem-heavy` that declares host port 9000, which a job
+/// on `a` holds, has no start the walk can tell on `a` (its curves fit there now), so it holds `a`
+/// at start 0 with its 20 GiB in `a`'s memory sum from 0. Of four jobs of `mem-heavy` behind it,
+/// which all fit `a` with no job held there (the burst of 20 places four), three are placed (the
+/// 1 GiB read in use, the held job and three: 81 GiB), and the fourth is refused as
+/// `memory-curve` with 81 GiB counted at offset 0, 20 GiB new and the 100 GiB `a` is held to,
+/// and as `cpu-curve` none is. Catches a held host whose memory sum leaves the held job out, and
+/// a hold at start 0 that closes the host to every job behind it.
+#[test]
+fn a_job_held_at_start_0_is_in_the_memory_sum_the_jobs_behind_it_are_judged_by() {
+    let (mut engine, tables, mut open) = host_a();
+    let capacity = open[&host("a")].capacity;
+    open.insert(host("a"), forwarding(PORT, capacity));
+    port_held(&mut engine, "a", PORT);
+    let held = queued_of(&tables, "mem-heavy-model", "mem-heavy").spec;
+    let held = declaring(held, PORT);
+    let mut queued = vec![queued_spec(&tables, "mem-heavy-held", held)];
+    let behind = (0..4).map(|at| format!("mem-heavy-q{at:02}"));
+    queued.extend(behind.map(|id| queued_of(&tables, &id, "mem-heavy")));
+    engine.set_room(Room::of(&open, &[]));
+    engine.heard(&host("a"), None, at(NOW_MS));
+    let (decided, waiting) = engine.walk_jobs(&queued, &open, at(NOW_MS));
+    let placed: Vec<String> = decided.iter().map(|(job, ..)| job.to_string()).collect();
+    assert_eq!(placed, ["mem-heavy-q00", "mem-heavy-q01", "mem-heavy-q02"]);
+    let waiting: Vec<String> = waiting.iter().map(|(job, _)| job.to_string()).collect();
+    assert_eq!(waiting, ["mem-heavy-held", "mem-heavy-q03"]);
+    let refused = engine.take_refused();
+    assert_eq!(refused.count(&host("a"), RefusalKind::CpuCurve), 0);
+    let latest = refused.latest(&host("a"), RefusalKind::MemoryCurve);
+    let found = latest.map(|(job, figures)| {
+        let offset = figures.terms.as_ref().map(|terms| terms.offset_ms);
+        (
+            job.to_string(),
+            [figures.counted, figures.new, figures.limit],
+            offset,
+        )
+    });
+    let figures = [81 * GIB, 20 * GIB, ROOM];
+    assert_eq!(found, Some(("mem-heavy-q03".to_owned(), figures, Some(0))));
 }

@@ -1,7 +1,8 @@
 //! A job behind the one a host is held for, on that host (`jobs_backfill`): the held job's CPU curve
 //! is in the host's sum from the start it holds, and a job behind it takes the host when it fits
-//! that sum, whatever the walk can tell of its end; and a walk resumed from where the last one ended
-//! (`jobs_resume`) holds the host again from the start its own sums tell.
+//! that sum, whatever the walk can tell of its end, the held start told or 0; and a walk resumed
+//! from where the last one ended (`jobs_resume`) holds the host again from the start its own sums
+//! tell.
 //!
 //! Host `a`, of 88 cores, runs jobs of `fill` (4000 m each) that end 10 s from now (10.5 s in the
 //! resumed walk's test); the job at the front of the queue, of `huge`, uses 60 cores for 60 s, so
@@ -12,11 +13,13 @@
 //! - `spike` uses a core for 8 s and 50 cores for the 2 s after, and 64 MiB for its 10 s, so the
 //!   walk can tell its end (10 s).
 
+use std::collections::BTreeMap;
+
 use js_jobs::JobId;
 use js_sched::RefusalKind;
 use js_types::HostId;
 
-use super::super::tests::{NOW_MS, live, mode};
+use super::super::tests::{NOW_MS, declaring, forwarding, live, mode, port_held};
 use super::{CORES, FILL_MILLIS, Scene, Walked};
 use crate::engine::Engine;
 use crate::engine::jobs::OpenHost;
@@ -115,6 +118,42 @@ fn a_job_that_ends_before_the_held_start_takes_the_held_host_its_end_told_or_not
     let walked = scene.pass(&mut queue, NOW_MS, None);
     let placed = ["brief-00@a", "pin-00@a"].map(str::to_owned).to_vec();
     assert_eq!(decided(&walked), (placed, vec!["huge-00".to_owned()]));
+}
+
+/// The host port the job at the front of the queue declares in the test of a hold at start 0.
+const PORT: u16 = 9_000;
+
+/// Asserts a job held at start 0 on a curve host takes behind it every job that fits the host's sum
+/// with the held job's curve in it from 0, and refuses the rest as `cpu-curve`: `a` runs five jobs
+/// of `fill` (20 000 m, ending 10 s from now) and a job that holds host port 9000, which the job of
+/// `huge` at the front of the queue, `port-huge-00`, declares, so it (60 000 m for 60 s), whose CPU
+/// fits `a` now (80 000 m), has no start the walk can tell there, and holds `a`, the one curve host
+/// it could run on, at start 0. A job that named 10 000 m behind it, which fits the fills alone
+/// (30 000 m) and fits `huge` from any start of 10 s or later (70 000 m), is refused as `cpu-curve`
+/// with 80 000 m counted at offset 0, 10 000 m new and the 88 000 m of the cores; a job that named
+/// 4000 m, whose end the walk cannot tell, is placed on `a` (84 000 m). Catches a hold at start 0
+/// that closes the host to every job behind it, one that leaves the held job's curve out of the
+/// sum, and one that counts it from a later start.
+#[test]
+fn a_job_held_at_start_0_takes_behind_it_what_fits_the_sum_with_its_term_from_0() {
+    let mut scene = Scene::new(mode(Curves::On), &[("a", 5, 30)]);
+    let (sizes, tables) = (scene.engine.sizes(), &scene.tables);
+    teach(sizes, tables, ("huge", 24), &busy_until(60, 960, 60));
+    port_held(&mut scene.engine, "a", PORT);
+    let huge = declaring(queued_of(&scene.tables, "huge-model", "huge").spec, PORT);
+    let mut queue = vec![queued_spec(&scene.tables, "port-huge-00", huge)];
+    for (name, millis) in [("named-00", 10_000), ("small-00", 4_000)] {
+        let spec = spec_of_class(name, millis, GIB);
+        queue.push(queued_spec(&scene.tables, name, spec));
+    }
+    let open = BTreeMap::from([(host("a"), forwarding(PORT, None))]);
+    let _ = scene.engine.take_refused();
+    let walked = scene.pass(&mut queue, NOW_MS, Some(&open));
+    let waiting = ["port-huge-00", "named-00"].map(str::to_owned).to_vec();
+    assert_eq!(decided(&walked), (vec!["small-00@a".to_owned()], waiting));
+    let refused = cpu_refusal(&mut scene.engine, "a");
+    let named = ("named-00".to_owned(), 80_000, 10_000, CORES, 0);
+    assert_eq!(refused, Some(named));
 }
 
 /// Host `a` with eight jobs of `fill` (32 000 m) 29.5 s old, so they end 10.5 s after [`NOW_MS`].
