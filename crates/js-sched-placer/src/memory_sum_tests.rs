@@ -591,16 +591,15 @@ fn the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_
 }
 
 /// Asserts a mixed class's curve at the placer: nine runs of `mixed` hold 1000 MiB for 10 s and one
-/// holds it for 40 s. A job that started at the walk is the mean with the nine ended runs counted
-/// 0, 1000 MiB for 10 s and 100 MiB to 40 s; a job 20 s old is the long run, 1000 MiB for 20 s. On a
-/// host held to 2200 MiB that runs one of the older job (the reading, 1000 MiB, shows it), the first
-/// queued job is placed (2000 MiB for 10 s, 1100 for 10 and 100 to 40 s: the host's sum after) and
-/// the second is refused as `memory-curve` at offset 0 with 2000 MiB counted and its 1000 MiB new.
-/// The runs all weigh the same, so the long run is exactly a tenth. Catches a young job charged
-/// the long run's 1000 MiB for 40 s (which would refuse the first at 2000 + 1000 over the run's
-/// end).
+/// holds it for 40 s. A job that started at the walk is, at each moment, the mean of the runs still
+/// running then: 1000 MiB for 40 s (the ended runs are left out, not counted 0); a job 20 s old is
+/// the long run, 1000 MiB for 20 s. On a host held to 2200 MiB that runs one of the older job (the
+/// reading, 1000 MiB, shows it), the first queued job is placed (2000 MiB for 20 s, then 1000 to
+/// 40 s: the host's sum after) and the second is refused as `memory-curve` at offset 0 with 2000
+/// MiB counted and its 1000 MiB new. Catches a young job charged a tenth of the long run after the
+/// short runs end (100 MiB), which rises to the long run's 1000 MiB once the job is older than them.
 #[test]
-fn nine_short_runs_and_one_long_run_charge_a_young_job_their_mean_and_an_older_job_the_long_run() {
+fn nine_short_runs_and_one_long_run_charge_a_young_and_an_older_job_the_runs_still_running() {
     let (mut engine, tables) = world(Curves::On);
     let mut series = vec![held(10, 1000); 9];
     series.push(held(40, 1000));
@@ -625,7 +624,7 @@ fn nine_short_runs_and_one_long_run_charge_a_young_job_their_mean_and_an_older_j
     let young = term_of(&held, "q-1", &[0, 9_999, 10_000, 39_999, 40_000]);
     assert_eq!(young[..2], [mib(1000), mib(1000)]);
     assert_eq!(young[4], 0);
-    assert_eq!(young[2..4], [mib(100), mib(100)]);
+    assert_eq!(young[2..4], [mib(1000), mib(1000)]);
     let at = [0, 9_999, 10_000, 19_999, 20_000, 39_999, 40_000];
     let totals = at.map(|ms| held.total_at(ms));
     assert_eq!(totals[..2], [mib(2000), mib(2000)]);

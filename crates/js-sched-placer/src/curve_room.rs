@@ -4,9 +4,11 @@
 //!
 //! A host the settings book by curve ([`crate::curves::CurveHosts::books`]) has, for each walk, a
 //! table ([`HostTable`], over [`js_sizing::HostSum`]): the exact sum, to the millisecond, of its
-//! jobs' step functions. Each of its live jobs is a term: its class's curve conditioned on the job
-//! having reached its age ([`JobSizes::ahead_of`]), read from that age on, so two jobs of a class at
-//! different ages are summed at their own ages; a term ends where the class's runs end. A job
+//! jobs' step functions. Each of its live jobs is a term: its class's curve, each point the
+//! recency-weighted mean of the kept runs still running there ([`JobSizes::ahead_of`]), read from
+//! the job's age on, so two jobs of a class at different ages are summed at their own ages and a
+//! job's charge at a moment of its age does not change as it ages; a term ends where the class's
+//! longest run ends. A job
 //! whose class has no run, or that has outlived every kept run, is its flat figure for the first
 //! 62 s and nothing after; a job placed and not started is a term at age 0. What the scheduler
 //! holds beyond the jobs, `L`, is added at every offset, and the host's reading is one signed host
@@ -443,7 +445,7 @@ impl Engine {
     }
 
     /// What a live job is predicted to use from now, in millicores, not yet held to the host's
-    /// cores: its class's curve conditioned on its age (age 0 for a job placed and not started), its
+    /// cores: its class's curve read from its age (age 0 for a job placed and not started), its
     /// flat figure for the first 62 s when its class has no run or it has outlived every kept run
     /// ([`JobSizes::ahead_of`]), and its booked flat number for its life ([`FOR_LIFE_MS`]) when it
     /// named its CPU or its record is not read (`keys` is `None`), as the memory sum charges a job

@@ -4,8 +4,8 @@
 //! each slot ahead ([`MemoryCurve::ahead`]).
 //!
 //! The job service books no host's memory by it: a curve host's memory is judged by the exact
-//! curve sum ([`crate::HostSum`], a class's runs read at each job's own age, a run that ended
-//! counting 0, `docs/design/curve-sum.md`). The placer reads this curve in two places: the
+//! curve sum ([`crate::HostSum`], a class's curve read at each job's own age, each point the mean of
+//! the runs still running there, `docs/design/curve-sum.md`). The placer reads this curve in two places: the
 //! held-out check of a class's last runs ([`MemoryCurve::misses`], with [`MemoryCurve::age0`] the
 //! peak a run is held against) and a prediction's memory basis ([`MemoryCurve::reach`] says
 //! whether a slot has a run, [`MemoryCurve::booking`] is the row there), and it builds it by

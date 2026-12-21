@@ -6,12 +6,12 @@
 //! As a walk begins, each host with a sum and a reading keeps, for each of [`RECORD_OFFSETS_MS`]
 //! (now, 60 s, 300 s and 900 s ahead), what the sum says the host holds then, with the moment it is
 //! for, the walk's time plus the offset, by two definitions side by side:
-//! - [`RecordDefinition::Ended0`], the total of the sum placement reads ([`js_sizing::HostSum`]):
-//!   each job its class's curve at its own age, a run that has ended counting 0, `L` and the faded
-//!   correction of the reading;
-//! - [`RecordDefinition::Survivor`], the same sum built again with each point of each curve the
-//!   weighted mean over only the runs that reached it ([`js_sizing::ClassCurve::at_survivors`]),
-//!   corrections and `L` read the same way.
+//! - [`RecordDefinition::Survivor`], the total of the sum placement reads ([`js_sizing::HostSum`]):
+//!   each job its class's curve at its own age, each point the weighted mean over only the runs
+//!   that reached it ([`js_sizing::ClassCurve::at`]), `L` and the faded correction of the reading;
+//! - [`RecordDefinition::Ended0`], the same sum built again as placement once read it, each job
+//!   conditioned on its age and a run that has ended counting 0
+//!   ([`js_sizing::ClassCurve::at_ended0`]), corrections and `L` read the same way.
 //!
 //! The CPU of a host is its table's, kept for a host whose newest window is read (a reading the
 //! scheduler took); its memory is its charge's. A walk keeps a prediction at an offset only once
@@ -186,14 +186,14 @@ impl Engine {
         self.record_memory(&on, now);
     }
 
-    /// Keeps the CPU predictions of each curve host whose newest window is read, by its table and
-    /// by the table built again from the survivors of each class.
+    /// Keeps the CPU predictions of each curve host whose newest window is read, by its table
+    /// (the survivors of each class) and by the table built again with ended runs counting 0.
     fn record_cpu(&mut self, on: &BTreeMap<HostId, BTreeSet<JobId>>, now: FarmTime) {
         let tables = self.book.tables.iter();
         let tables: Vec<(HostId, Row)> = tables
             .map(|(host, table)| (host.clone(), row(|offset| table.total_at(offset))))
             .collect();
-        for (host, ended0) in tables {
+        for (host, survivor) in tables {
             let view = self.sched.load_view(&map::worker(&host));
             if view.as_ref().and_then(reading_of).is_none() {
                 continue;
@@ -202,10 +202,10 @@ impl Engine {
             waiting.expire(now.as_millis());
             let due = waiting.due(RecordResource::Cpu, now.as_millis());
             if due.contains(&true) {
-                self.book.curves.survivors(true);
+                self.book.curves.ended0(true);
                 let table = self.table_of(&host, now);
-                self.book.curves.survivors(false);
-                let survivor = row(|offset| table.total_at(offset));
+                self.book.curves.ended0(false);
+                let ended0 = row(|offset| table.total_at(offset));
                 let keep = (now.as_millis(), due);
                 waiting.keep(RecordResource::Cpu, keep, (ended0, survivor));
             }
@@ -213,26 +213,26 @@ impl Engine {
         }
     }
 
-    /// Keeps the memory predictions of each host with a memory sum, by its sum and by the sum
-    /// built again from the survivors of each class.
+    /// Keeps the memory predictions of each host with a memory sum, by its sum (the survivors of
+    /// each class) and by the sum built again with ended runs counting 0.
     fn record_memory(&mut self, on: &BTreeMap<HostId, BTreeSet<JobId>>, now: FarmTime) {
         let charges = self.remaining.charges.iter();
         let charges: Vec<(HostId, Row, u64)> = charges
             .map(|(host, charge)| {
-                let ended0 = row(|offset| charge.total_at(offset));
-                (host.clone(), ended0, charge.limit())
+                let survivor = row(|offset| charge.total_at(offset));
+                (host.clone(), survivor, charge.limit())
             })
             .collect();
-        for (host, ended0, limit) in charges {
+        for (host, survivor, limit) in charges {
             let (knew, mut waiting) = self.waiting_of(&host, on);
             waiting.expire(now.as_millis());
             let due = waiting.due(RecordResource::Memory, now.as_millis());
             if due.contains(&true) {
                 let used = self.memory_reading(&host).map(|(_, used)| used);
-                self.book.curves.survivors(true);
+                self.book.curves.ended0(true);
                 let charge = self.charge_of(&host, (limit, used), now);
-                self.book.curves.survivors(false);
-                let survivor = row(|offset| charge.total_at(offset));
+                self.book.curves.ended0(false);
+                let ended0 = row(|offset| charge.total_at(offset));
                 let keep = (now.as_millis(), due);
                 waiting.keep(RecordResource::Memory, keep, (ended0, survivor));
             }

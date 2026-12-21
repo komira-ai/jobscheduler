@@ -289,16 +289,17 @@ fn a_class_with_no_run_is_read_by_its_kind_for_cpu_and_its_target_for_memory() {
     }
 }
 
-/// Asserts a cache set to the survivors reads each point over only the runs that reached it, and
-/// back again over every run: a class `mixed` of runs of 20 s at a core and runs of 60 s at a core
-/// for 20 s and two cores after, six of each, is a core at 10 s for a new job by either reading (every
-/// run is there), and at 30 s two cores by the survivors (the only runs there are the long ones') and
-/// strictly between 0 and two cores by the reading that counts the 20 s runs, which have ended, as
-/// 0; the same cache then reads the second again after being set back, with its curves kept.
-/// Catches a survivor reading that is the other's, one that leaves the long runs' points mixed
-/// with the ended ones, and a cache that cannot be set back.
+/// Asserts a cache reads each point over only the runs that reached it, and, set to the reading
+/// placement once used, with a run that ended counting 0, and back again: a class `mixed` of runs
+/// of 20 s at a core and runs of 60 s at a core for 20 s and two cores after, six of each, is a
+/// core at 10 s for a new job by either reading (every run is there), and at 30 s two cores (the
+/// only runs there are the long ones') and strictly between 0 and two cores by the ended-0 reading,
+/// which counts the 20 s runs, which have ended, as 0; the same cache then reads the first again
+/// after being set back, with its curves kept. Catches an ended-0 reading that is the other's, a
+/// reading that leaves the long runs' points mixed with the ended ones, and a cache that cannot be
+/// set back.
 #[test]
-fn a_cache_set_to_the_survivors_reads_each_point_over_only_the_runs_that_reached_it() {
+fn a_cache_reads_each_point_over_the_runs_that_reached_it_and_set_to_ended0_counts_ended_runs_0() {
     let tables = Tables::new();
     let mut sizes = sizes_in(Curves::On);
     let long_run: Vec<u16> = [vec![16; 5], vec![32; 10]].concat();
@@ -315,13 +316,13 @@ fn a_cache_set_to_the_survivors_reads_each_point_over_only_the_runs_that_reached
         let curve = curve.unwrap().curve.unwrap();
         (curve.value_at(10_000), curve.value_at(30_000))
     };
+    assert_eq!(at(&mut cache), (1_000, 2_000));
+    cache.ended0(true);
     let (early, mixed) = at(&mut cache);
     assert_eq!(early, 1_000);
     assert!(0 < mixed && mixed < 2_000, "{mixed}");
-    cache.survivors(true);
+    cache.ended0(false);
     assert_eq!(at(&mut cache), (1_000, 2_000));
-    cache.survivors(false);
-    assert_eq!(at(&mut cache), (1_000, mixed));
 }
 
 /// What a job of the class `keys` name, `age_ms` old, is charged of `resource` at each of `moments`

@@ -195,8 +195,8 @@
 //! one period: 128 points of the smallest power-of-two number of seconds that covers the longest
 //! kept run and is no finer than any run's own points, each run brought to it by the same pairing
 //! and never interpolated. [`ClassCurve::at`] gives a job of a given age its [`JobCurve`]: the
-//! recency-weighted mean, at each point from the job's own, of the kept runs at least that long,
-//! a run that ended counting 0, rounded to the nearest once (millicores for CPU, bytes for
+//! recency-weighted mean, at each point from the job's own, of the kept runs still running there
+//! (a run that ended is left out of the points past its end), rounded to the nearest once (millicores for CPU, bytes for
 //! memory), with no floor, margin or percentile; `None` when the job has outlived every kept run.
 //! A class with no series for a run (one stored before series were) is converted from its profile
 //! ([`RunCurves::completed`]).
