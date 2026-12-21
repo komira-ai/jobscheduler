@@ -8,8 +8,9 @@
 //! The class `mixed` keeps four runs, as one second a point of memory in MiB: three short runs
 //! that hold 512 MiB for 4 s (a cache hit, say), and one long run that holds 8192 MiB for 120 s
 //! (the compile itself). The runs end within 4 s of each other just before the first pass, so they
-//! weigh alike. Host `a`, whose agent reports a cap on its jobs and a swap with zswap on, has
-//! 20 GiB bookable and no reading is ever heard of it, so its sum is its jobs' terms alone.
+//! weigh about alike (no assertion rests on their being equal). Host `a`, whose agent reports a
+//! cap on its jobs and a swap with zswap on, has 20 GiB bookable and no reading is ever heard of
+//! it, so its sum is its jobs' terms alone.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +28,7 @@ use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
 
 /// The farm time of the first pass, in milliseconds: two half-lives, so that the runs taught just
-/// before it weigh alike and still do a few minutes on.
+/// before it weigh about alike and still do a few minutes on.
 const NOW_MS: u64 = 2 * HALF_LIFE_MS;
 
 const GIB: u64 = 1 << 30;
