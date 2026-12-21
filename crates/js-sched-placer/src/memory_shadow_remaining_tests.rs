@@ -273,11 +273,11 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
 }
 
 /// Asserts the placement the memory charge would not have made: the host holds a job of nothing
-/// that ran in the reading, and its fresh reading shows 15 GiB in use while the room books nothing, so the flat booking places a job naming 10 GiB,
-/// while the host's charge `H` (15 GiB at every slot) and the job's 10 GiB are over the 20 GiB at
-/// the first slot; it is counted and logged as later, and the host's fullest slot then holds the
-/// 25 GiB. Catches a reading left out of
-/// the charge and a placement counted the same when the charge refuses it.
+/// that ran in the reading, and its fresh reading shows 15 GiB in use while the room books nothing,
+/// so the flat booking places a job naming 10 GiB, while the host's charge `H` (15 GiB at every
+/// slot) and the job's 10 GiB are over the 20 GiB at the first slot; it is counted and logged as
+/// later, and the host's fullest slot then holds the 25 GiB. Catches a reading left out of the
+/// charge and a placement counted the same when the charge refuses it.
 #[test]
 fn a_placement_the_remaining_maximum_would_not_have_made_is_counted_later() {
     let tables = Tables::new();
@@ -361,11 +361,12 @@ fn a_job_the_charge_refuses_too_does_not_start_its_time() {
 }
 
 /// Asserts the record of a host that holds more than its charge: a host with a job of nothing that
-/// ran in the readings and a fresh reading of 5 GiB has the charge 5 GiB at every offset; a reading of 7 GiB 2 s after the walk
-/// meets the prediction for now, a pair of 2 GiB above it by both definitions, and one of 4 GiB 2 s
-/// later meets nothing more (the predictions for 60 s ahead and later are not yet at their moment); the host's record
-/// keeps the last reading and the charge's peak, and no line names the remaining maximum. Catches
-/// a reading compared with the wrong charge, a shortfall not summed, and a reading met twice.
+/// ran in the readings and a fresh reading of 5 GiB has the charge 5 GiB at every offset; a reading
+/// of 7 GiB 2 s after the walk meets the prediction for now, a pair of 2 GiB above it by both
+/// definitions, and one of 4 GiB 2 s later meets nothing more (the predictions for 60 s ahead and
+/// later are not yet at their moment); the host's record keeps the last reading and the charge's
+/// peak, and no line names the remaining maximum. Catches a reading compared with the wrong charge,
+/// a shortfall not summed, and a reading met twice.
 #[test]
 fn a_host_that_holds_more_than_its_charge_is_recorded_above_it() {
     let mut engine = engine_in(Curves::Shadow);

@@ -355,15 +355,16 @@ fn mac(compressor: Option<&str>) -> (Engine, Tables) {
 }
 
 /// Asserts that a Mac whose agent reports an active compressor (`compressor` = `true`) and no
-/// memory cap is judged by curve and sums the jobs it took by their curves: of ten
-/// queued jobs that each book 47 GiB flat on a host of 243 GiB it takes all ten (the flat test
-/// would take 5), each booking 47 GiB; the walk judges its memory and does not refuse it for want
-/// of swap; its sum exists and holds the ten jobs' curves alone (the 1 GiB the host read is its own
-/// use, with no job running, so its host term is 0 and the sum is never above the jobs'): 8400 MiB each for the first 30 s (offsets 0 and 29 999 ms asserted), the
-/// figure of the class's curve at 30 s (the 8400 MiB and the large runs' share of the 31 600 MiB
-/// more) for the 30 s after (30 000 and 59 999 ms asserted), and from the 60th second on nothing
-/// of the jobs, so the growth is charged where the runs made it. Catches a host with no `memory-cap-bytes` kept on the flat test
-/// whatever its agent reports, which left every Mac to book 47 GiB per job against 243 GiB.
+/// memory cap is judged by curve and sums the jobs it took by their curves: of ten queued jobs that
+/// each book 47 GiB flat on a host of 243 GiB it takes all ten (the flat test would take 5), each
+/// booking 47 GiB; the walk judges its memory and does not refuse it for want of swap; its sum
+/// exists and holds the ten jobs' curves alone (the 1 GiB the host read is its own use, with no job
+/// running, so its host term is 0 and the sum is never above the jobs'): 8400 MiB each for the
+/// first 30 s (offsets 0 and 29 999 ms asserted), the figure of the class's curve at 30 s (the 8400
+/// MiB and the large runs' share of the 31 600 MiB more) for the 30 s after (30 000 and 59 999 ms
+/// asserted), and from the 60th second on nothing of the jobs, so the growth is charged where the
+/// runs made it. Catches a host with no `memory-cap-bytes` kept on the flat test whatever its agent
+/// reports, which left every Mac to book 47 GiB per job against 243 GiB.
 #[test]
 fn a_mac_reporting_an_active_compressor_is_judged_and_sums_its_jobs_by_their_curves() {
     let (mut engine, tables) = mac(Some("true"));

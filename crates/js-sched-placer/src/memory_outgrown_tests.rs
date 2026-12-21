@@ -310,10 +310,11 @@ fn a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report() {
 /// whatever the reading, so at each offset the jobs alone hold 30 times what every run held (512
 /// MiB for 8 s), what the runs still running held (4,160 MiB to 56 s, 3,648 MiB to 128 s) and their
 /// 7,194 MiB to the 704th second, and nothing after; and the reading's 145,781 MiB (`a` runs a job
-/// of nothing that the reading saw, so it counts in full) is the host term beside them, 145,781 MiB at offset 0 and none from 62 s. Catches a placement counted by any
-/// curve but the class's, the runs' later peak charged from the first second (7,194 MiB at offset
-/// 0), a long run's growth averaged with the short runs that had ended as if they still ran, and a
-/// sum that drops a placement's curve.
+/// of nothing that the reading saw, so it counts in full) is the host term beside them, 145,781 MiB
+/// at offset 0 and none from 62 s. Catches a placement counted by any curve but the class's, the
+/// runs' later peak charged from the first second (7,194 MiB at offset 0), a long run's growth
+/// averaged with the short runs that had ended as if they still ran, and a sum that drops a
+/// placement's curve.
 #[test]
 fn thirty_jobs_of_the_class_are_placed_each_charged_its_curve_from_age_0() {
     let mut farm = Farm::new(true);

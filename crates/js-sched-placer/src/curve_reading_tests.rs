@@ -94,11 +94,11 @@ fn a_job_is_in_the_reading_by_the_share_of_the_window_it_ran() {
     assert_eq!(in_reading(u64::MAX, Some(6_000), window), u64::MAX / 5 * 4);
 }
 
-/// Asserts the host term of a reading a job ran in is the reading less the jobs it holds less
-/// the leases, signed in both directions and with no floor: 87 000 m read over 60 000 m held and 2000 m leased is +25 000 m;
-/// 10 000 m read over 30 000 m held is -20 000 m; a reading equal to what is held is 0; and the
-/// largest figures do not wrap. Catches a term held at 0 or at the larger of two figures, and
-/// an overflow.
+/// Asserts the host term of a reading a job ran in is the reading less the jobs it holds less the
+/// leases, signed in both directions and with no floor: 87 000 m read over 60 000 m held and 2000 m
+/// leased is +25 000 m; 10 000 m read over 30 000 m held is -20 000 m; a reading equal to what is
+/// held is 0; and the largest figures do not wrap. Catches a term held at 0 or at the larger of two
+/// figures, and an overflow.
 #[test]
 fn the_host_term_is_the_reading_less_what_is_held_signed() {
     assert_eq!(host_term(87_000, 60_000, 2_000, true), 25_000);

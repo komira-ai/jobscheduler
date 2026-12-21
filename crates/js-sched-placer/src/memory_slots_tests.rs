@@ -152,7 +152,7 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
         accelerators: 0,
         open_files: 0,
     };
-    engine.take_job(&job, &host("a"), booked, Vec::new(), false);
+    engine.take_job(&record.id, &host("a"), booked, Vec::new(), false);
     let mut bits = [0u8; 16];
     bits[..name.len()].copy_from_slice(name.as_bytes());
     let held = LiveJob {
@@ -165,7 +165,7 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
         started_ms: Some(NOW_MS - age_ms),
         cpu_keys: None,
     };
-    engine.book.live.insert(job, held);
+    engine.book.live.insert(record.id, held);
 }
 
 /// What one walk of `queued` over `open` showed: the jobs it placed, in order, and the latest

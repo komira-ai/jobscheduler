@@ -110,12 +110,12 @@ fn nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_62_s() {
     assert_eq!(terms, [FLAT, FLAT, 0]);
 }
 
-/// Asserts a running job of a class with no kept run, and no target class, that reports holding
-/// 20 GiB by a fresh report while its flat figure is 2 GiB, is charged 20 GiB now and its flat
-/// 2 GiB plus the 18 GiB faded after, nothing from 62 s; and that the walk then refuses a queued job
-/// of 2 GiB on a host that books 22 GiB, counting 21 GiB (the 20 GiB and the 1 GiB the reading
-/// showed before the job started, which counts in full because a `keeper` job of nothing, started
-/// before the reading, is on the host). Catches the job charged its flat 2 GiB while it holds 20 GiB,
+/// Asserts a running job of a class with no kept run, and no target class, that reports holding 20
+/// GiB by a fresh report while its flat figure is 2 GiB, is charged 20 GiB now and its flat 2 GiB
+/// plus the 18 GiB faded after, nothing from 62 s; and that the walk then refuses a queued job of 2
+/// GiB on a host that books 22 GiB, counting 21 GiB (the 20 GiB and the 1 GiB the reading showed
+/// before the job started, which counts in full because a `keeper` job of nothing, started before
+/// the reading, is on the host). Catches the job charged its flat 2 GiB while it holds 20 GiB,
 /// which counted 3 GiB and placed the queued job beside it.
 #[test]
 fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() {
@@ -212,14 +212,14 @@ fn teach_mixed(engine: &mut Engine, tables: &Tables) {
 }
 
 /// Asserts the walk charges a job it places by the curve it tested it by, so no offset of its
-/// host's sum is over the limit once the jobs are added: on a host that books 17 GiB and shows
-/// 1 GiB, of four queued jobs of `mixed` (2 GiB for 20 s, then 5 GiB to 60 s) the first three are
+/// host's sum is over the limit once the jobs are added: on a host that books 17 GiB and shows 1
+/// GiB, of four queued jobs of `mixed` (2 GiB for 20 s, then 5 GiB to 60 s) the first three are
 /// placed (15 GiB for the last 40 s, and the reading's faded 154 MiB beside it) and the fourth is
-/// refused at offset 20 000 ms with that counted, 5 GiB new and 17 GiB the limit; after the walk the
-/// sum's peak, 15 GiB and the reading's 154 MiB, is within the limit. The host holds a `keeper` job
-/// of nothing that started before the reading, so the reading counts in full. Catches a job charged the
-/// larger of the runs' 10 GiB (the second job would be refused) and a job charged its first
-/// seconds (2 GiB) for its life.
+/// refused at offset 20 000 ms with that counted, 5 GiB new and 17 GiB the limit; after the walk
+/// the sum's peak, 15 GiB and the reading's 154 MiB, is within the limit. The host holds a `keeper`
+/// job of nothing that started before the reading, so the reading counts in full. Catches a job
+/// charged the larger of the runs' 10 GiB (the second job would be refused) and a job charged its
+/// first seconds (2 GiB) for its life.
 #[test]
 fn a_job_admitted_by_the_walk_never_puts_its_host_over_the_limit_once_charged() {
     let (mut engine, tables) = scene();

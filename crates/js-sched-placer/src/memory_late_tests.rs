@@ -69,9 +69,9 @@ fn hear(engine: &mut Engine, on: &str, (seq, used, swapped): (u64, u64, u64), at
 /// (the hour-old one, at 1 400 s).
 const KEEPER_AGE_MS: u64 = 4_000_000;
 
-/// A job `keeper-<on>` on `on` that books and holds no memory and has no class, started before every
-/// reading here, so a reading of `on` has a job in it and counts in full. It adds nothing to the
-/// sum: the figures are those of the host with its readings alone.
+/// A job `keeper-<on>` on `on` that books and holds no memory and has no class, started before
+/// every reading here, so a reading of `on` has a job in it and counts in full. It adds nothing to
+/// the sum: the figures are those of the host with its readings alone.
 fn keep(engine: &mut Engine, on: &str) {
     let name = format!("keeper-{on}");
     running(engine, (on, &name), (None, 0), Some(KEEPER_AGE_MS));

@@ -145,15 +145,15 @@ fn met(reads: &[u64], predicted: u64) -> (Errors, Errors) {
 
 /// Asserts each offset's prediction is met by the first reading at or after its moment, and
 /// recorded only within [`FRESH_MS`] of it: a host whose only job is a [`keeper`] and a reading of
-/// 5 000 000 000 bytes walks at [`NOW_MS`], predicting that now and 100 000 000 (2%) 60 s ahead, and nothing at 300 and
-/// 900 s; a reading of 6 000 000 000 70 s on is 70 s after the moment of the first (dropped,
-/// nothing recorded), 10 s after that of the second (recorded: 5 900 000 000 above, by both
-/// definitions), and before the others; one of 8 000 000 000 at 315 s is 15 s after the moment of
-/// the third and is recorded (8 000 000 000 above 0), the boundary being inclusive; one of 4 000 000
-/// 000 15.001 s after the moment of the fourth is dropped. Each prediction is taken once: a second
-/// reading after the moment meets nothing. Catches a reading compared with a prediction that was
-/// not for its moment, a pair recorded however late the reading, a boundary that is exclusive, and a
-/// prediction that meets two readings.
+/// 5 000 000 000 bytes walks at [`NOW_MS`], predicting that now and 100 000 000 (2%) 60 s ahead,
+/// and nothing at 300 and 900 s; a reading of 6 000 000 000 70 s on is 70 s after the moment of the
+/// first (dropped, nothing recorded), 10 s after that of the second (recorded: 5 900 000 000 above,
+/// by both definitions), and before the others; one of 8 000 000 000 at 315 s is 15 s after the
+/// moment of the third and is recorded (8 000 000 000 above 0), the boundary being inclusive; one
+/// of 4 000 000 000 15.001 s after the moment of the fourth is dropped. Each prediction is taken
+/// once: a second reading after the moment meets nothing. Catches a reading compared with a
+/// prediction that was not for its moment, a pair recorded however late the reading, a boundary
+/// that is exclusive, and a prediction that meets two readings.
 #[test]
 fn a_reading_meets_the_predictions_whose_moment_it_is_at_or_after_within_fifteen_seconds() {
     let mut engine = walked();
@@ -466,10 +466,11 @@ fn the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() {
 }
 
 /// Asserts what `/metrics` is handed of a host's memory is the sum the walk judged it by, and only
-/// when the walk judged it: a host whose only job is a [`keeper`] and a reading of 5 000 000 000 bytes, named for
-/// memory under `on`, is handed the sum 5 000 000 000 now, which is also its largest total, at the
-/// offset 0; under `shadow`, which books nothing by curve, none is handed. Catches a sum handed
-/// for a host whose memory is booked flat, and a sum now that is not the reading's.
+/// when the walk judged it: a host whose only job is a [`keeper`] and a reading of 5 000 000 000
+/// bytes, named for memory under `on`, is handed the sum 5 000 000 000 now, which is also its
+/// largest total, at the offset 0; under `shadow`, which books nothing by curve, none is handed.
+/// Catches a sum handed for a host whose memory is booked flat, and a sum now that is not the
+/// reading's.
 #[test]
 fn the_sum_handed_to_metrics_is_the_one_the_walk_judged_the_host_by() {
     for (curves, expected) in [

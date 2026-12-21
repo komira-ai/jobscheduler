@@ -565,11 +565,11 @@ fn a_queued_job_is_tested_by_its_curve_from_age_0() {
 
 /// Asserts the host's reading is what its actions group held when the agent sends it
 /// ([`NodeLoad::jobs_memory_bytes`], swap and zswap counted once), and the non-file memory with the
-/// swap in use when it does not: a reading of 3 GiB of working set and 2 GiB of swap in use, with
-/// 7 GiB held by the group, makes the host's sum 7 GiB at offset 0 on a host whose one job holds
-/// nothing and ran in the reading (so the reading counts in full, not as the host's own memory
-/// with no job), and with no group figure 5 GiB. Catches a reading that adds the swap to what the group already counts
-/// (9 GiB), and one that ignores the group figure.
+/// swap in use when it does not: a reading of 3 GiB of working set and 2 GiB of swap in use, with 7
+/// GiB held by the group, makes the host's sum 7 GiB at offset 0 on a host whose one job holds
+/// nothing and ran in the reading (so the reading counts in full, not as the host's own memory with
+/// no job), and with no group figure 5 GiB. Catches a reading that adds the swap to what the group
+/// already counts (9 GiB), and one that ignores the group figure.
 #[test]
 fn the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_swap() {
     let walked = |group: Option<u64>| {

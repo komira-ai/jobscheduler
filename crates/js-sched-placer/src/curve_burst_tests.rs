@@ -296,16 +296,16 @@ fn burst(slack_permille: u32) -> Burst {
 
 /// Asserts the burst: 200 jobs of four cores, queued at once over five hosts of 88 cores that each
 /// use 40 000 m beside their jobs, placed pass after pass a second apart while each host reads its
-/// load every 5 s. At either CPU slack (1.0 and the default 1.1, which a curve host does not
-/// apply) no host's sum, with the 40 000 m beside the jobs the reading adds, reaches more than its
-/// 88 000 m at any offset after any pass (the predicted load) and no host uses more than its 88
-/// 000 m in any second (the simulated load); each host holds a job of nothing that ran in every reading
-/// ([`keeper`]), so the 40 000 m beside the jobs counts in full from the first pass. Every job is placed and has ended within the horizon, and the hosts are filled: the
-/// fullest second of the fullest host comes within one job's four cores of the limit. Catches a
-/// pass that does not count the jobs it or the passes before it placed since the newest reading
-/// (each pass between two readings then places jobs into room the reading's excess over the older
-/// jobs holds, and a host takes jobs past its cores), and a rule that keeps hosts well short of
-/// full.
+/// load every 5 s. At either CPU slack (1.0 and the default 1.1, which a curve host does not apply)
+/// no host's sum, with the 40 000 m beside the jobs the reading adds, reaches more than its 88 000
+/// m at any offset after any pass (the predicted load) and no host uses more than its 88 000 m in
+/// any second (the simulated load); each host holds a job of nothing that ran in every reading
+/// ([`keeper`]), so the 40 000 m beside the jobs counts in full from the first pass. Every job is
+/// placed and has ended within the horizon, and the hosts are filled: the fullest second of the
+/// fullest host comes within one job's four cores of the limit. Catches a pass that does not count
+/// the jobs it or the passes before it placed since the newest reading (each pass between two
+/// readings then places jobs into room the reading's excess over the older jobs holds, and a host
+/// takes jobs past its cores), and a rule that keeps hosts well short of full.
 #[test]
 fn a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores() {
     for (slack_permille, limit) in [(0, CORES), (100, CORES)] {
