@@ -1,65 +1,34 @@
 # Booking memory from the learned profiles, without killing a job on a wrong estimate
 
-Status: design for review. Built: the mean charge as the one charge (memory charge steps C and D of
-[memory-host-charge.md](memory-host-charge.md), komira-ai/jobscheduler#1474 and the change after it), step 1a, the retry of a job the kernel ends for host memory (at
+Status: design for review. Built: the charge by the exact curve sum ([curve-sum.md](curve-sum.md); the page before it,
+[memory-host-charge.md](memory-host-charge.md), steps A to H), step 1a, the retry of a job the kernel ends for host memory (at
 once on another host, whatever its policy and however often), the pools' default of 90 for
 `memory_schedulable_percent`, step 1b, what such a run teaches its class
 (komira-ai/jobscheduler#1317), step 1d, the retry with more memory of a job killed at its own
-memory limit, step 2, the memory shadow (komira-ai/jobscheduler#1254), and step 3, the remaining
-maximum with its checks and its own shadow counts (komira-ai/jobscheduler#1319; its charge is replaced, see the
-notes below). The placer reads
-the swap in use the agents report (step 1c, komira-ai/jobscheduler#1315) beside the non-file
-memory, so `R` reads both: what the jobs pushed out to swap is still held.
+memory limit, step 2, the memory shadow (komira-ai/jobscheduler#1254), and step 3, the six checks and the shadow's counts
+(komira-ai/jobscheduler#1319). The placer reads what the jobs hold from the agent's `jobs_memory_bytes`, or from the non-file
+memory and the swap in use it reports (step 1c, komira-ai/jobscheduler#1315).
 
-**Read the notes below as history.** The charge they describe was changed a fourth time, and section 2 says what is
-charged now.
+**The charge, now.** A judged host's memory is the exact sum of its jobs' memory curves, each read at the job's own age, with
+the host's other leases and one signed correction of its reading ([curve-sum.md](curve-sum.md); section 2 here). A class's curve
+is 128 points and a period; a run that ended counts 0; nothing is added to it. The charges this page designed first are
+replaced, in order: one remaining-peak number per job, a 90th-percentile row at each of 65 slots (then 120, the last 56 spans
+of 32 s), the mean charge of recency-weighted remaining rows with the host's residual `R` and a report floor. Where a section
+below still describes one of them it says so; the measurements it carries stand.
 
 **Changed by the owner's ruling for curves (as komira-ai/jobscheduler#1336 did for CPU):** a class
-was charged its remaining maximum from its first kept memory run, with no count of runs to wait
+is charged by its curve from its first kept memory run, with no count of runs to wait
 for; the six checks of section 4 are measured and counted on `/metrics` and gate nothing; and under
-`on` every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory books memory by remaining maximum unless `--memory-curve-hosts` names some
+`on` every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory books memory by curve unless `--memory-curve-hosts` names some
 (section 1, "Only a capped host is judged by curve"); every other host books it flat.
 Where the sections below say a class books flat until a check holds, or that a host must be named,
 read them as the design this ruling replaced.
 
-**Changed again: a running job is charged slot by slot, not by one number.** The remaining maximum
-below was one figure per job, its largest remaining peak, charged from the job's first second.
-Five compiles that will each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host
-while holding far less, and work queued on idle hosts. A running job is now charged, at each of the
-65 slots ahead, a figure by run of what the runs that reached its age held at that slot (then the 90th
-percentile, now the mean: section 2); the host's charge is the sum of its jobs' rows with `L` and `R`, a
-candidate is tested by its own age-0 row, and the first slot over refuses it as `memory-curve` (sections 2, 3 and 5).
-Jobs whose peaks come at different ages share a host, and jobs whose peaks would meet are refused.
-Where the sections below speak of the remaining maximum as the charge, read the row of it at the
-slot in question; the remaining maximum is the largest of the 90th-percentile row's figures, which the held-out
-checks of section 4 still read.
-
-**Changed a third time: from 128 s on the row is cut into spans of 32 s.** The row above had one
-tail slot for every age from 128 s on, so a job 128 s old or more was charged its class's peak
-after 128 s at every slot ahead, whatever its age: a compile past its peak was still charged it,
-and compiles whose peaks came minutes apart were charged all of them at once. Hosts that book
-memory by curve counted about 100 GiB more than their jobs held and refused work. The row now has
-120 slots: 64 of 2 s to 128 s, then 56 spans of 32 s, the last from 1888 s on. For each memory run
-its profile keeps, a class keeps the most the run held in each span (a store row of kind `t` beside
-its class row), and a job is charged at each slot ahead what the runs that reached its age held at
-the ages that slot covers, as the start slots already were (section 2). The CPU table, the
-predictions' 65 slots and the backfill read the memory row's tail as one slot, its most.
-
-**Changed a fourth time: the charge with margins is deleted, and a Mac is judged.** Every judged host is charged by
-the mean charge of [memory-host-charge.md](memory-host-charge.md), section 1: each job its class's recency-weighted
-mean row, no 90th percentile, no x1.2 + 128 MiB margin, no cap at the flat booking, no class floor, no report at every
-slot and no largest of the ages a slot covers. A judged host whose agent reports no swap behind its jobs is refused
-every queued job as `memory-no-swap`, not charged with margins. A Mac is judged through its compressor: its agent's
-hello reports `compressor` (section 1). The memory shadow's per-slot projection with the old terms is deleted with its
-metrics (section 2, "The shadow's counts"). Where the sections below still describe the removed terms, they say so.
-
 A host-memory kill is still retried and taught (step
-1), and the measured floor, the 10% that is never booked and the store's capacity rule of
+1), and the reading's correction, the share of every host that is never booked and the store's capacity rule of
 section 5 still hold. It follows [placement-profiles-live.md](placement-profiles-live.md), whose
-`--placement-curves on` books CPU by curve on named hosts and keeps memory on one flat number in every mode (its
-question 4), and whose section 2, "Memory over time, in shadow", projects memory by curve and books nothing. The
-owner has since asked that placement use the memory profiles too. This page says how, and what keeps a host safe
-when a memory estimate is wrong.
+`--placement-curves on` books CPU by curve; the owner asked that memory be placed by the same curves. This page says how,
+and what keeps a host safe when a memory estimate is wrong.
 Companions: [sizing.md](sizing.md) (today's flat memory booking), [cpu-over-time.md](cpu-over-time.md) (the
 profiles), [placement-by-load.md](placement-by-load.md) (js-sched's load test, whose flat memory guard this page
 skips for jobs on the hosts it names and nowhere else) and
@@ -97,7 +66,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   - 5% of every host is never booked;
   - 32 GiB of swap, with zswap in front, absorbs a miss before the kernel acts;
   - a host stops taking jobs once its measured memory reaches the booked limit;
-  - a class books its curve only after a held-out check of its last 16 runs;
+  - a class's curve is the mean of what its runs held at each age, with the job's own reading correcting it: a
+    run above the mean shows in the next reading, and a held-out check of the class's last 16 runs is measured and gates
+    nothing (section 4);
   - the canary is one host, and the first such kill stops it;
   - the kernel's cap on the jobs' slice (section 3, step 5), which a host must report to be judged by curve at
     all.
@@ -108,21 +79,21 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   bounded, retried and stopped at its first case. Question 8 asks the owner whether that is acceptable.
 
 ### Where things stand (READ, MEASURED)
-- **Memory is booked flat in every mode.** A job books the 95th percentile of its class's last 32 peaks (or the heavy
+- **Memory is booked flat in the store and on every host the walk does not judge.** A job books the 95th percentile of its class's last 32 peaks (or the heavy
   mode that came back in two chunks of 32 of its last 256 to 288 runs, if higher, `sizing.md` 7.7), x1.2 +
   128 MiB, rounded up to 256 MiB, at least 1 GiB. It is never below the class's held samples or its kill floor
   (`Summary::peak_memory` in `crates/js-sizing/src/summary.rs`, [sizing.md](sizing.md)).
-- **The profile is learned, and the mean charge reads it.** Under `shadow` and `on` the service learns a memory
-  profile per class from the runs' memory series. On the hosts whose memory the walk judges under `on`, the placer
-  charges each job its class's recency-weighted remaining row from it, and tests a queued job by the same row from age
-  0 (section 2). Nothing else books or places by it.
+- **The class's runs are learned, and the curve sum reads them.** Under `shadow` and `on` the service learns a memory
+  profile and the series of each kept run per class (`RunCurves`). On the hosts whose memory the walk judges under `on`,
+  the placer charges each job its class's curve conditioned on the job's age, and tests a queued job by the same curve from
+  age 0 (section 2). Nothing else books or places by it.
   - **The 90th-percentile curve remains, and charges no host.** `MemoryCurve::of`
     (`crates/js-sizing/src/memory_curve.rs`) holds, per 2 s slot before 128 s and per 32 s span from then on, the 90th
     percentile by run (each run its decay weight) of what the kept runs held, a run that had ended counting as 0,
     with the flat margin, held to at most flat, and 0 where the percentile is 0. A class has no such curve until it has
-    scored 16 runs. It is the memory a prediction states, the curve the held-out checks of section 4 score against, and
-    backfill's end estimate.
-  - The memory shadow counts each placement `same`, `sooner` or `later` by the mean charge, on every host
+    scored 16 runs. The held-out checks of section 4 score against it, and a placement's stored prediction states the
+    job's own memory by it; backfill's end reads the class's curve ([curve-sum.md](curve-sum.md)).
+  - The memory shadow counts each placement `same`, `sooner` or `later` by the sum, on every host
     (section 2, "The shadow's counts").
 - **The series is a prerequisite.** An agent records a run's memory series only with `--memory-series`, which is off
   by default (`crates/js-agent/src/cli_runtime/settings.rs:253-257`, `:391`). A Mac's native runtime sends it too
@@ -148,8 +119,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
     retries only a start failure or a lost host, and only for a job that asked for retries
     ([job-retry-and-completion-callback.md](job-retry-and-completion-callback.md), decision 3).
   - A lost or failed attempt teaches the class nothing about memory.
-  - The heartbeat carries the host's non-file memory (`crates/js-agent/src/usage/host.rs:62-86`) but not its swap in
-    use. A job's own swap peak is reported at its end.
+  - The heartbeat carries the host's non-file memory, its swap in use (`host_swap_used_bytes`) and what the jobs' group
+    holds (`jobs_memory_bytes`, `NodeLoad`, [agent-wire.md](agent-wire.md)), and the placer reads them in its walk. A job's
+    own swap peak is reported at its end.
   - Nothing in this repository sets up swap on a host.
 - **The farm is full by memory booking (MEASURED, one hour of 10,288 jobs read with `js usage`).**
   - Memory booked was 1.45x the peak used: 3,577,691 GiB-s against 2,473,172.
@@ -186,9 +158,9 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 ### Decisions needed
 | # | Question | Recommend |
 |---|---|---|
-| 1 | What a running job is charged | Its class's recency-weighted remaining row (at each age ahead, what the runs still running at that age held there; `memory-host-charge.md` steps E and F) at each of 120 slots (64 of 2 s, then 56 spans of 32 s), from its age on: an ended run is not counted, its own report is carried ahead by the share of runs still running, and a candidate is tested by its own remaining row from age 0, the row it is charged once placed. A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
+| 1 | What a running job is charged | Its class's curve at the job's own age (the recency-weighted mean of the runs at least as old as the job, a run that ended counting 0), as a step function of the time ahead, summed with the host's other leases and one signed correction of the host's reading; its own fresh report replaces its term now and fades to its curve over 62 s; a candidate is tested by its own curve from age 0, the curve it is charged once placed ([curve-sum.md](curve-sum.md)). A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
 | 2 | The margin, and how it is learned | None. Swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). A class's checks are measured and gate nothing (sections 2, 4) |
-| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading, which `H(0)` is never below. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
+| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading: the sum's total at 0 is the reading plus the terms of the jobs it does not hold (placed and not yet started), never below it, and the host term fades the rest over 62 s. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
 | 4b | A job the kernel kills at its own memory limit | Run again at once with twice the larger of its booking and the most it held, outside the job's retry policy, while its booking can still grow; its class is taught the kill (build step 1d) |
 | 5 | Fallback to flat | Six checks. Any failure books flat at the next pass (section 4) |
@@ -290,10 +262,11 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
        `MemoryLow` for the storage service is set in that service's own unit, outside this repository.
 2. **The memory shadow.** Built (komira-ai/jobscheduler#1254). Its per-slot projection with the margin is deleted
    (memory charge step D); its counts are now of the mean charge (section 2).
-3. **The remaining maximum on named hosts** (since changed to the mean charge of section 2), behind
+3. **The charge by the curve sum on named hosts** (first the remaining maximum, then the mean charge of
+   [memory-host-charge.md](memory-host-charge.md), now the sum of section 2), behind
    `--memory-curve-hosts`, with the checks of section 4 and the tests of section 7. Under `shadow` its `sooner` and
-   `later` counts are those of the mean charge (`js_memory_remaining_max_*`; its too-low counts were replaced by step
-   A of [memory-host-charge.md](memory-host-charge.md)). It runs under `shadow` for at least two working days before
+   `later` counts are those of the sum (`js_memory_remaining_max_*`, the name kept from the first charge; its too-low counts
+   were replaced by the recorder, `js_host_sum_prediction_*`). It runs under `shadow` for at least two working days before
    step 4. Built; no host is named yet.
 4. **Host preparation, then the canary.** Swap on the named host; `memory_schedulable_percent` is already the pools' default, 90. Then one
    host for a working day, three hosts, all six.
@@ -301,75 +274,69 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 ## 2. What a job is charged
 
 ### The charge
-There is one charge: the mean charge of [memory-host-charge.md](memory-host-charge.md), section 1, which that
-page defines (`crates/js-sched-placer/src/memory_room.rs`, `memory_mean.rs`). It is not repeated here.
+There is one charge: the exact sum of [curve-sum.md](curve-sum.md), which that page defines
+(`crates/js-sched-placer/src/memory_sum.rs`, `memory_room.rs`, over `js_sizing::HostSum`). It is not repeated here.
 Which hosts take it:
 - **A judged host whose hello reports a swap behind its jobs** is charged by it. On Linux that is `swap-bytes` above 0
   with `zswap` on. On a Mac it is `compressor` true (section 1, "Only a capped host is judged by curve").
 - **A judged host whose hello reports none** (no swap, zswap off or not reported, the compressor or its swap
   inactive, or an agent of a release that reports neither) is not charged. Every queued job is refused there as
   `memory-no-swap` until a hello says otherwise (below). No margin stands in for the missing swap.
-- **Every other host** (not named, no fresh reading, no cap or compressor fact, or `shadow`) books memory flat.
+- **Every other host** (not named, no reading, no cap or compressor fact, or `shadow`) books memory flat.
 
 The terms, in short:
-- each job is charged its class's recency-weighted remaining row by run (`memory-host-charge.md` steps E and F), from its age on, at each of the 120 slots ahead
-  (64 of 2 s, then 56 spans of 32 s). A run that had ended by an age is not counted there, and 0 is charged where
-  every run had ended. A slot that covers several ages takes the largest (the mean row, which nets the reading, takes
-  their mean, an ended run holding 0);
-- its own report is carried ahead only by the share of its class's runs still running;
-- a job that names its memory is charged what it named at every slot; a job whose class (and target class) has kept
-  no memory run is charged the larger of its class's flat figure, the mean of its last 32 peaks, and its fresh report
-  (`memory-host-charge.md` step H); a job that has outlived every kept run is charged its report, else its flat
-  figure;
-- a queued job is tested by its own remaining row from age 0, the row it is charged once placed, and is booked flat in
-  the store (below);
+- each job is its class's curve conditioned on the job's own age: the recency-weighted mean, over the kept runs at least as
+  old as the job, of what each held at each point of its age (a class's curve is 128 points of a period of 1 s or a power of
+  two of seconds), a run that had ended by a point counting 0 there, as a step function of the time ahead; the term ends
+  where the class's runs end;
+- a job with a fresh report of its own from its host (at most 15 s old) has its term now replaced by the report, and the
+  difference fades to the curve over 62 s; nothing is the larger of the report and the curve, and no class-mate's report is
+  read for it;
+- a job that names its memory, or whose record is not read, is charged its booking for its life; a job whose class (and
+  target class) has kept no memory run, or that has outlived every kept run, is charged its flat figure (the mean of its class's
+  last 32 peaks, never a margin; the cold figure only for a class never seen) for 62 s, corrected by its report like any job;
+- the host's other leases are charged flat at every offset (`L`), and the reading is one signed host term, in full now and
+  faded over 62 s;
+- a queued job is tested by its own curve from age 0, the curve it is charged by once placed, and is booked flat in the
+  store (below);
 - the margin of the earlier charge (90th percentile by run with x1.2 + 128 MiB, held to the flat booking), the class's
-  live floor, the report at every slot and the largest of the ages a slot covers are gone. Swap is the margin.
+  live floor, the report at every slot, the residual `R` held at every slot and the largest of the ages a slot covers are
+  gone. Swap is the margin.
 
 History in one line: the first charge was one remaining-peak number per job (section 8), then a per-slot row of the 90th
-percentile, then the same cut into spans. Those are replaced. The 90th-percentile row remains in `js-sizing` for the held-out checks (section 4) and the prediction.
+percentile, then the same cut into spans, then a mean row of the runs still running at each age. Those are replaced. The
+90th-percentile row remains in `js-sizing` for the held-out checks (section 4) and the prediction.
 
 ### The host's charge
-At each slot `k`, `H(k) = L + R + sum_j b_j(k)`: `b_j(k)` each live job's figure at slot `k`, `L` and `R` held at
-every slot (section 3). A placed job not yet started adds its remaining row from age 0, the row that was tested.
-- `L` is the host's leases that are not jobs, at their flat memory.
-- `R` is the host's reading less what the jobs it saw hold, never below 0. A job the reading saw counts its fresh
-  report, at most its charge now, else its charge now (its slot 0). A job not started, or started after the
-  reading was taken, holds nothing the reading saw and is charged in full beside `R`. So `H(0)` is never below the
-  reading.
+At offset `s` ahead the host's total is `max(0, sum_j term_j(s) + L + fade(s) * h)`, `term_j(s) = max(0, curve_j(s) +
+fade(s) * c_j)` (`c_j`, the job's own correction, is its report less its curve now). `L` is the host's leases that are not
+jobs, at their flat memory. `h` is the host term: what the actions group held (`jobs_memory_bytes` of the heartbeat's load,
+swap and zswap counted once; for an agent that does not send it, the non-file memory with the swap in use) less `L` and less
+what each job the reading saw is predicted to hold now. A job the reading saw is one that had started by the time the reading
+was taken; one placed and not started, or started after it, holds nothing the reading saw and is not subtracted, so its memory
+is not counted as the job's and again in `h`. `fade` is 1 now and 0 from 62 s on (`FADE_PERMILLE`). So the total now is the
+reading, and a reading that falls lowers the sum as one that rises raises it.
 
-**The test.** A candidate is tested by its own remaining row from age 0, `b(k)`, the row it joins `H` by once placed: it fits when `H(k) + b(k)` is at most the
-host's schedulable memory at every slot. The first slot over refuses it as `memory-curve`, naming the memory `H(k)`
-held there, the candidate's `b(k)` and the limit. Jobs whose peaks come at different ages share a host; jobs whose
-peaks would meet are refused. A queued job is booked flat in the store; from the next pass a placed job counts at
-its row.
+**The test.** A candidate is tested by its own curve from age 0, the curve it joins the sum by once placed: it fits when, at
+each point of it above 0, the largest total over the point plus the point's figure is at most the host's schedulable memory.
+A point of 0 is not tested. The first point over refuses it as `memory-curve`. Jobs whose peaks come at different ages share
+a host; jobs whose peaks would meet are refused. A queued job is booked flat in the store; from the next pass a placed job
+counts by its curve.
 
-**What the refusal says filled the charge.** After those figures, the refusal (on the pass's line `a host refused
-queued jobs in this pass`, and on its debug line) says what made up `H(k)` at the slot it names. Both of those are
-debug lines, so the pass also says it at info, on a line of its own for the host (`a host refused queued jobs as
-memory-curve; what filled its memory charge`, with `host=`, `refused=` the count of the pass, `job=` the latest, and
-`detail=` the figures and terms below), at most once a minute of farm time per host
-(`MEMORY_TERMS_EVERY_MS`, `crates/js-sched-placer/src/refusals.rs`):
+**What the refusal says.** The info line of a host (`a host refused queued jobs as memory-curve; what filled its memory sum`,
+with `host=`, `refused=` the count of the pass, `job=` the latest, and `detail=`), at most once a minute of farm time per host,
+and the debug line of each refusal, give the figures at the first point over:
 
 ```text
-memory-curve x1 (latest job c-2: counted 13772MiB + new 12416MiB > limit 20480MiB slot=0 ahead=0s jobs=13772MiB
-leases=0MiB residual=0MiB reading=1356MiB reported=0/2 held=0MiB above_held=0MiB top=[c-1 compile age=-
-charge=12416MiB held=- by=curve; run-1 compile age=30s charge=1356MiB held=- by=curve] classes=[compile n=2
-charge=13772MiB held=0MiB] undercharged=[])
+counted 13772MiB + new 12416MiB > limit 20480MiB s=0.000s correction=+0MiB
 ```
 
-- `slot` and `ahead`: the first slot over, and how far ahead it starts.
-- `jobs`, `leases`, `residual`: `sum_j b_j(k)`, `L` and `R`; they sum to `counted`.
-- `reading`: the host's fresh reading, its non-file memory and its swap in use together. `reported`: how many of the host's jobs have a fresh report of what they hold,
-  of how many. `held`: what those jobs hold. `above_held`: what those jobs are charged at the slot beyond it.
-- `top`: the five jobs charged the most at the slot, each with its class (`-`: it named its memory), its age (`-`:
-  not started, or placed by this walk), its charge there, what it reports holding (`-`: no fresh report) and what set
-  the charge (`by`): `curve` (its class's row, or its target class's), `flat` (its flat figure) or `held` (its own
-  report, carried ahead, above its row).
-- `classes`: the five classes whose jobs on the host are charged the most at the slot, with how many jobs, their
-  charge there and what they hold.
-- `undercharged`: the five jobs charged the furthest below what they report holding at the slot, the furthest first,
-  in the form of `top`; a job with no fresh report, or charged at or above it, is not among them.
+- `counted`: the sum there (the largest total over the point); `new`: the candidate's figure at the point; `limit`: the
+  host's schedulable memory.
+- `s`: the offset at which the sum is largest over the binding point, in seconds to the millisecond; `correction`: what the readings add to the sum there,
+  signed (the host term and the jobs' own corrections, each faded to that offset).
+- The earlier line named the top five jobs and classes by charge, the residual and `undercharged`; those were read from the
+  slot rows and are gone.
 
 A host refused for want of swap says it by one line of the same pass, with the swap facts its hello stated:
 
@@ -388,86 +355,89 @@ that is the long runs from the age the short ones end on, for every young job of
 19 running compiles that held 82,962 MiB were charged 208,101 MiB at 320 s ahead and the host refused about 1,200
 placements a pass, 156 GiB available: two young compiles of a class whose runs that day peaked at 5 to 10 GiB but for 3
 of 71 (34 to 36 GiB, 30 to 48 minutes long) were charged 24,704 MiB each there and 39,860 MiB at 23 minutes ahead. The
-mean charge counts an ended run as 0 and weighs it as any other.
+mean charge counted an ended run as 0 and weighed it as any other. Memory charge steps E and F (komira-ai/jobscheduler#1486,
+komira-ai/jobscheduler#1490) went back to the runs still running at each age; the curve sum reverses them, with the job
+conditioned on its own age ([curve-sum.md](curve-sum.md), section 8).
 
 ### What it covers, and what it does not
 - **It covers a peak still ahead on the clock.** Suppose a job whose class peaks at 20 s is now 10 s old. At the
-  slots around 20 s its row holds that peak, so it counts there; before and after, it counts less.
-- **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report raises its
-  charge to what it holds at slot 0 and carries it ahead by the share of its class's runs still running. `R` takes in
-  the rest of what the host holds beyond its jobs. Where the jobs together hold more than they were charged, the jobs'
-  slice (on a Mac, the whole host) gives their memory to zswap (on a Mac, the compressor and its swap files) and the
-  jobs slow down. Nothing of the scheduler's ends a job for it.
+  points around 20 s its curve holds that peak, so it counts there; before and after, it counts less.
+- **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report replaces its term
+  now and fades to its curve over 62 s, and the host term takes in the rest of what the host holds beyond its jobs. Where
+  the jobs together hold more than they were charged, the jobs' slice (on a Mac, the whole host) gives their memory to zswap
+  (on a Mac, the compressor and its swap files) and the jobs slow down. Nothing of the scheduler's ends a job for it.
 - **It does not cover a slow job.**
   - A job running behind its class has its peak ahead of it in its own work, but behind its age on the clock.
   - Say its class peaks at 20 s and it runs at half speed. At 30 s its peak is still coming at 40 s, but its
-    charge has already dropped to the slots after 30 s.
+    term has already dropped to the points after 30 s.
   - CPU curves on the same hosts make jobs late by design, so this is the case to expect, not a rare one.
   - **What protects a slow job:**
-    - the 5% of each host that is never booked;
+    - the share of each host that is never booked;
     - swap;
-    - the measured reading, which sees the job's memory as it rises;
+    - the reading, which sees the job's memory as it rises and corrects the sum for 62 s;
     - the held-out check, after the fact.
   - The stop table of section 6 watches for late runs.
-- **A burst placed before any of its jobs has grown** is charged each job's remaining row. Swap carries what the jobs then
+- **A burst placed before any of its jobs has grown** is charged each job's curve. Swap carries what the jobs then
   grow past it (`memory-host-charge.md`, section 5).
+- **A job older than every kept run** has no curve and is its flat figure for 62 s, corrected by its report. A job still
+  running past the runs its class kept is the case the correction is for.
 - Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at the
   same age. That is the class learning.
-- **No survival weighting.** A job still running is charged as if it runs on, by the share of runs that did.
 
 What the profile gains for this. It is learning state, kept in the state store with the profile and loaded at
 a start, or rebuilt from the job records when none was kept, as the profile is (`sizing.md`, "Where the history
 lives"). None of it is on the start path.
 - **A window of 16 runs for whether the memory series was whole.** The existing window counts the CPU series.
 - **A window of 16 runs for the held-out check** (section 4, checks 3 and 4).
+- **The series of each kept run** (`RunCurves`, a store row of kind `r`, [curve-sum.md](curve-sum.md), section 6).
 
 **The bound on new state.**
-- Per class: two 16-run windows, for the classes the profiles' 256 MiB holds (`PROFILE_BYTES`; 2048 classes,
-  `MAX_PROFILES`, when this was written).
-- Per curve host and pass: one memory charge of 120 slots, beside the 65-slot CPU table it is computed with.
+- Per class: two 16-run windows and the runs' series, for the classes the profiles' 256 MiB holds (`PROFILE_BYTES`; the
+  series count in it).
+- Per curve host and pass: one memory sum, beside the CPU table it is computed with.
 - Per job: no count of host-memory attempts; each raise of a service-sized job's booking doubles it, up to the largest host.
 
 ### The shadow's counts
-Under `shadow` and `on` the memory shadow (`crates/js-sched-placer/src/memory_shadow.rs`) computes the mean charge
+Under `shadow` and `on` the memory shadow (`crates/js-sched-placer/src/memory_shadow.rs`) computes the sum
 beside the memory test that places each job, on every host the room holds to a memory capacity and whose reading is
 fresh, judged or not.
 - **What it counts.** Each placement is `same`, `sooner` or `later`: `sooner` when an earlier walk placed the job
-  nowhere while its row fitted a host the flat memory booking refused, `later` when its row does not fit the charge
+  nowhere while its curve fitted a host the flat memory booking refused, `later` when its curve does not fit the sum
   of the host it was placed on. They are `js_memory_remaining_max_placements_total` and
-  `js_memory_remaining_max_sooner_milliseconds_total`. `js_host_memory_remaining_max_bytes` is the fullest slot of a
-  host's charge at the last walk. The names keep "remaining_max" from the first charge; they count the mean charge.
+  `js_memory_remaining_max_sooner_milliseconds_total`. `js_host_memory_remaining_max_bytes` is the largest total of a
+  host's sum at the last walk. The names keep "remaining_max" from the first charge; they count the sum.
 - **What it no longer does.** The shadow's per-slot projection of each host by its jobs' curves with the margin, its
   counts against it (`js_memory_curve_placements_total` and its kin) and the count of placements the charge admitted
   and the projection refused are removed with that projection. There is one charge to count.
-- **The records.** Beside them, each host's charge and each running job's row are compared with what was later held
-  (`js_host_memory_held_*`, `js_job_memory_held_*`, step A of memory-host-charge.md); a host's reading there is its
-  non-file memory and its swap in use together. The label `charge="today"` is the
-  charge the walk judged and `charge="mean"` the mean charge computed for every host, judged or not.
-- **The counts are taken while the farm packs by flat bookings** on every host not judged. Packing by the mean
-  charge is denser by design. A miss that is harmless at flat density can cost swap at 95%.
-- **DECIDES:** keep the mean charge on a named host only while the readings above its charge stay under section 6's
+- **The records.** Beside them, each host's sums are compared with what its readings later showed
+  (`js_host_sum_prediction_*`, the recorder of [curve-sum.md](curve-sum.md), section 7), for CPU and memory, at 0, 60, 300 and
+  900 s ahead, by `definition` `ended0` (the sum placement reads) and `survivor`; a host's memory reading there is what
+  its jobs held, or, from an agent that does not report it, its non-file memory and its swap in use together.
+- **The counts are taken while the farm packs by flat bookings** on every host not judged. Packing by the sum
+  is denser by design. A miss that is harmless at flat density can cost swap at 95%.
+- **DECIDES:** keep the sum on a named host only while the readings above it stay under section 6's
   go bar for the whole canary.
 
 ### No margin
 The charge has no margin and its class learns none: swap is the margin (memory-host-charge.md, section 2). What a
 class learns is whether its curve passes section 4's checks, which are measured and gate nothing. The 90th-percentile
-curve with x1.2 + 128 MiB (`MemoryCurve::of`, `crates/js-sizing/src/memory_curve.rs`) stays for the prediction's memory,
-the held-out checks and backfill's end estimate. It charges no host.
+curve with x1.2 + 128 MiB (`MemoryCurve::of`, `crates/js-sizing/src/memory_curve.rs`) stays for the held-out checks and
+the prediction's memory basis. It charges no host.
 
 ## 3. What protects a host when its real memory passes the projection
 From the first defence to the last.
 
 1. **The class's own checks** (section 4). They are measured and counted, and gate nothing.
-2. **The measured floor.** A host's charge is `H = L + R + sum_j b_j` (section 2).
-   - `b_j(k)` is each job's remaining row at slot `k` ahead, so a job past its peak adds less at the slots after it and one before its peak adds it at the slots it reaches it.
-     - A running job is charged at slot 0 at least what it holds now, whatever its flat booking. The
-       heartbeat lists each running job with what it holds (`memory_bytes`, the last point of the memory series
-       its runtime records, its pages in swap included on Linux), and a report counts while at most 15 s old and from the job's own host. A class
-       learns a larger population only when its runs end, which takes a quarter of an hour for the longest, so
-       until then its running jobs are what shows it. The report is carried ahead only by the share of the class's
-       runs still running. A job with no fresh report (an agent from before the field, a runtime that records no
-       memory) is charged its remaining row.
-     - The flat booking holds neither figure: it is learned from the runs that ended, as the row is, so a class
+2. **The reading, as the sum's correction.** A host's total is `max(0, sum_j term_j + L + fade * h)` (section 2).
+   - `term_j(s)` is each job's curve at its own age, so a job past its peak adds less at the offsets after it and one before
+     its peak adds it at the offsets where it reaches it.
+     - A running job's term now is what it reports holding when its report is fresh (at most 15 s old, from its own host;
+       the heartbeat lists each running job with `memory_bytes`, the last point of the memory series its runtime
+       records, its pages in swap included on Linux), and fades to its curve over 62 s. A class learns a larger
+       population only when its runs end, which takes a quarter of an hour for the longest, so until then its running
+       jobs are what shows it. A job with no fresh report (an agent from before the field, a runtime that records no
+       memory) is its curve.
+     - The flat booking holds neither figure: it is learned from the runs that ended, as the curve is, so a class
        whose live jobs outgrow its history shows it in their reports alone. MEASURED on the farm (komira's Mojo
        compiles of one target): the class's 538 ended runs peaked at 10.8 GiB at most and booked 12,800 MiB flat,
        and a group of its compiles that began later grew to 19 to 22 GiB and had not ended 20 minutes in.
@@ -475,28 +445,27 @@ From the first defence to the last.
      - Action leases and VMs can share a host with jobs: the registry's placer places a lease seeing the job
        allocations (`crates/js-sched-placer/src/jobs.rs:107-108`, INFERRED from that).
      - A whole-machine lease or a whole-host job holds the whole host, so it never shares one.
-   - `R` is what the host's non-file memory shows beyond what its jobs hold in it and `L`,
-     never below 0.
-     - What a job holds in it is what the job reports holding by a fresh report (at most its charge now), else its
-       charge now, `b_j(0)`; 0 for a job not yet started, or started since the reading.
-     - A job that holds less than its charge now is netted of what it holds. Netted of its charge, the difference
-       would be taken off `R`, which is held at every slot, and so given out at the slots where the job grows to its
-       row: a compile of the farm's case holds about 512 MiB in its first seconds against a figure of 5.8 GiB, and
-       five of them gave the next walk 27 GiB at every slot ahead.
-     - A job's present figure is its row's slot 0, so `H(0)` is never below the measured non-file use.
-   - A job fits when `H(k) + its age-0 row(k) <= the host's schedulable memory` at every slot `k`; the first slot
-     over refuses it as `memory-curve`.
-   - **There is no class floor.** `R` and `L` are held at every slot: what the host holds beyond its jobs now
-     is assumed to stay. A job's report is carried ahead by the share of its class's runs still running, and swap
-     carries what a burst grows past it.
-   - Swap in use is added to the reading the placer reads, so `R` reads the non-file memory and the swap in use
-     together. Swapped pages have left the non-file figure and are still held: read alone, that figure fell when the
-     jobs' slice sat at its cap and pushed the rest into swap, and the walk filled the host again while its swap was
-     full. Swap in use is held memory, and swap is never room.
-   - A placed job that has not started yet is charged its age-0 row, so it counts before it uses anything.
+   - `h` is what the host's jobs hold (`jobs_memory_bytes`; else its non-file memory with its swap in use) beyond what the
+     jobs the reading saw are predicted to hold and `L`, signed.
+     - What a job holds in it is what the job reports holding by a fresh report, else its curve now; 0 for a job not yet
+       started, or started since the reading.
+     - A job that holds less than its prediction is netted of what it is predicted to hold: the difference is in `h`, and
+       fades with it, so it is not given out for good at the offsets where the job grows to its curve (the earlier
+       residual `R` was held at every slot: a compile holds about 512 MiB in its first seconds against a figure of
+       5.8 GiB, and five of them gave the next walk 27 GiB at every slot ahead).
+     - The total at offset 0 is the reading and what no reading saw.
+   - A job fits when its curve's points above 0 each fit under the host's schedulable memory beside the sum over the point;
+     the first point over refuses it as `memory-curve`.
+   - **There is no class floor.** `L` is held at every offset; the correction of the reading fades by 62 s. A job's
+     report is carried ahead no further than its curve, and swap carries what a burst grows past it.
+   - Swap in use is part of the reading the placer reads (`jobs_memory_bytes` counts it once; the fallback reads the
+     non-file memory and the swap in use together). Swapped pages have left the non-file figure and are still held: read
+     alone, that figure fell when the jobs' slice sat at its cap and pushed the rest into swap, and the walk filled the
+     host again while its swap was full. Swap in use is held memory, and swap is never room.
+   - A placed job that has not started yet is a term at age 0, so it counts before it uses anything.
    - A miss stops new jobs within one heartbeat.
-   - Readings count while at most 15 s old, as for the shadow (`FRESH_MS`,
-     `crates/js-sched-placer/src/memory_shadow.rs:44`). A named host whose last reading is older books flat.
+   - A reading stands until a newer one comes on a judged host; the reports count while at most 15 s old
+     (`FRESH_MS`, `crates/js-sched-placer/src/memory_shadow.rs`). A named host never read since the engine took it up books flat.
 3. **The level where a host stops taking jobs: its schedulable memory.**
    - Once measured use reaches it, nothing fits, flat or curve, until use falls.
    - B14 allows one memory setting, `memory_schedulable_percent`, so the level is that setting.
@@ -542,9 +511,11 @@ From the first defence to the last.
    - zswap keeps the first pages compressed in memory, so a small miss costs CPU, not disk.
    - Encryption is needed because run files on a tmpfs can be swapped (`crates/js-agent/src/cli.rs:221-224`).
    - Swap is never room: nothing books it.
-   - **DECIDES:** the size is at least twice the largest shortfall of a reading above the host's charge
-     (`js_host_memory_held_above_bytes_total`). If that is above 16 GiB, the cushion grows to match. If it is above
-     32 GiB, the step stops.
+   - **DECIDES:** the size is at least twice the mean absolute error of the host's memory sum against its readings,
+     the largest over the offsets (`js_host_sum_prediction_error_abs_sum_total` over `js_host_sum_predictions_total`,
+     resource `memory`, `definition="ended0"`). The counters hold sums, so the largest single shortfall is not
+     recorded; the swap in use of the named host during the stages (section 6) is what shows it. If the mean is above
+     8 GiB, the cushion grows to match. If it is above 16 GiB, the step stops.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
 5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today;
@@ -586,15 +557,15 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 
 ## 4. Fallback to flat
 Since the ruling at the top of this page, the six checks below are measurements: a class is
-charged its mean row from its first kept memory run whatever they say, and `/metrics`
+charged by its curve from its first kept memory run whatever they say, and `/metrics`
 counts the classes that pass each (`js_memory_curve_class_checks`). As designed, a class booked
 flat at the next pass unless all six held. The checks score runs against the 90th-percentile curve, which charges no
-host; they do not measure the mean charge (the records of `js_host_memory_held_*` do).
+host; they do not measure the sum placement reads (the records of `js_host_sum_prediction_*` do).
 1. **Scored:** 16 scored memory runs (`CHECK_RUNS`), as CPU's check 1.
 2. **Shaped:** the memory profile's existing `shaped` test, curve error at most 80% of flat (`FIT_PERMILLE`). A class
    whose memory does not change over its life gains nothing.
 3. **Held out:** each of the last 16 runs was compared, when it was taught, with the charges the class booked before
-   it. At each age `a`, its memory from `a` on was at most its remaining maximum at `a`. The count allowed is zero
+   it. At each age `a`, its memory from `a` on was at most its remaining maximum at `a` (the 90th-percentile curve of the checks). The count allowed is zero
    (CPU allows 3 in 16), because a memory overrun is a kill risk.
    - A run of a class with no curve yet passes, since it was booked flat.
    - A run that outlived every kept run is a miss only if its memory then rose above the charge it had just before.
@@ -624,33 +595,33 @@ Also flat:
 - nothing else: as for CPU, a job whose curve fits no host waits for one, and is never booked flat after a wait
   (the CPU wait bound `server.curve_max_wait_seconds` was removed, and memory has none).
 
-**Compile classes.** Mojo compiles are the likeliest late or spiky runs: a link step near the end. Checks 3, 4 and
-6 are what keep such a class flat until its runs show it safe. The tail booking under-weights a short late spike
-(section 1), so check 4's exact peak matters most for them.
+**Compile classes.** Mojo compiles are the likeliest late or spiky runs: a link step near the end. The checks of
+section 4 measure such a class and gate nothing, so it is charged its curve from its first run. A spike of one run shorter than a
+point is averaged into it, the job's own reading shows it when it comes, and check 4's exact peak is the number to read for them.
 
 The stored booking is the flat number in every mode, as for CPU. It is what the store, the agent and a rollback see.
 
 ## 5. Where it sits, the canary and the off line
 
 ### In the placement pass, not the start path
-- **The charge rows are computed in the pass** that builds the CPU table for each curve host (`curve_room.rs`,
-  `begin_curve_walk`). It reads the live jobs' ages, the class profiles, the host's other leases and the latest
+- **The memory sum is built in the pass** that builds the CPU table for each curve host (`curve_room.rs`,
+  `begin_curve_walk`; `memory_sum.rs`). It reads the live jobs' ages, the class curves, the host's other leases and the latest
   heartbeat. Like the CPU table, it is rebuilt each pass, kept in memory and never stored.
 - **The room and the store lift memory on a judged host, as for CPU on a curve host.** A flat total cannot hold a
-  per-slot rule, so on a judged host (`on`, a memory curve host, a fresh reading) `Room::judge_memory` takes no
+  rule over time, so on a judged host (`on`, a memory curve host, a reading) `Room::judge_memory` takes no
   charge: its line is held to every axis but memory, `Room::fits`, `fits_without_cpu` and `capacity` test no memory
   there, `Room::memory_refusal` reports none, and `commit_capacity` hands the store `u64::MAX` of memory. The
   engine judges memory itself, in `try_job` before the CPU curve test (`Engine::within_memory`): the candidate's
-  age-0 row against the host's per-slot charge, refused as `memory-curve` at the first slot over. A judged host
+  age-0 curve against the host's sum, refused as `memory-curve` at the first point over. A judged host
   whose hello reports no swap is refused every queued job there, as `memory-no-swap` (`Engine::book_no_swap`), before
   the scheduler sees the job. The flat booked-memory figures are still reported by `booked_memory_refusal`.
   - **Two servers are kept apart by `Placement::seen`,** as for CPU curves. A placement carries the live
     allocations of its host the pass decided on, and the store refuses it (`HostMoved`) when the host holds another:
     a job another instance committed since this pass read the store, or one that ended and freed room, is a
     reason to decide again, not a hole in the test.
-  - **This pass's placements** are added to the host's charge by their rows, so a later placement in the same
+  - **This pass's placements** are added to the host's sum by their curves at age 0, so a later placement in the same
     pass is tested against them.
-  - **A host that is not judged** (a reading older than 15 s, a host not named, a Linux host whose agent reports no
+  - **A host that is not judged** (a host never read since the engine took it up, a host not named, a Linux host whose agent reports no
     memory cap at or below its memory, a Mac whose agent reports no compressor fact, or `shadow`) keeps today's flat memory test in the room and the store, and
     js-sched's flat memory guard.
   - Placement is serial on the store's commit head ([multi-instance.md](multi-instance.md)).
@@ -718,8 +689,7 @@ The stored booking is the flat number in every mode, as for CPU. It is what the 
 |---|---|---|
 | Every host's agent records series | the agents' flags (`--memory-series`) | on every host |
 | Placements the mean charge would make sooner, Linux hosts | the `sooner` count of `js_memory_remaining_max_placements_total` in shadow over its three verdicts | at least 5% |
-| Readings above the host's charge | `js_host_memory_held_above_total` over the `js_host_memory_held_over_predicted` count, `charge="today"`, per host and slot | under 1% |
-| Shortfall when above: p99, and the largest | `js_host_memory_held_above_bytes_total` over `js_host_memory_held_above_total`, per host and slot (the mean shortfall; the largest from the per-slot records) | p99 at most 12.6 GiB; largest at most half the swap |
+| Readings above the host's sum | the signed error over the pair count (`js_host_sum_prediction_error_signed_sum` over `js_host_sum_predictions_total`, resource `memory`, `definition="ended0"`), per host and offset: positive when the readings are above the sum. The records the earlier gates (the share of readings above under 1%, the shortfall when above at most 12.6 GiB) read are gone; the counters hold sums, so the gate is on means | the mean signed error at 0 s and 60 s is at most 1% of the host's schedulable memory above 0, and the mean absolute error at 900 s at most 12.6 GiB (`abs_sum_total` over `predictions_total`) |
 | Hosts refused as `memory-no-swap` | `js_placement_refusals_total`, reason `memory-no-swap` | none on a host that has swap; each is a hello that reports none |
 | Refusals by reason, `booked-memory` against `cpu` and `cpu-curve` | `js_placement_refusals_total` | memory refuses at least as often as CPU |
 | Largest memory a job names | `js usage` | below 90% of a host |
@@ -733,7 +703,7 @@ These are measured at flat density (section 2). Only the canary measures a named
 |---|---|---|
 | Host-memory ends | `/metrics` (build step 1) | any one on a named host |
 | Swap in use | `/metrics` | above half the swap at any time |
-| Readings above the host's charge | `js_host_memory_held_above_total` over the `js_host_memory_held_over_predicted` count, `charge="today"`, per host and slot | above 1% |
+| Readings above the host's sum | the mean signed error as in the gate above | on the named host, above 1% of its schedulable memory at 0 s or 60 s |
 | Late runs: runs longer than their class's 90th percentile run time | job records | on the named host, more than twice the flat host's share |
 | Run time per class | job records | p50 more than 5% slower than on the flat host |
 | Queue wait and jobs per hour | `js usage` | no better than the flat host after a working day: memory curves buy nothing there, so turn them off |
@@ -741,57 +711,65 @@ These are measured at flat density (section 2). Only the canary measures a named
 - **A host-memory end is a stop, whoever it ended.** The job is retried and its class is taught (build step 1).
 - **The class that caused the miss may be another one.** That class stays on its curve until one of its completed
   runs fails check 3. Stopping on the first end is what covers that gap.
-- **Late runs** are the case the remaining maximum does not cover (section 2).
+- **Late runs** are the case the sum does not cover (section 2).
 
 The build adds to `/metrics`:
 - per host: host-memory ends, swap in use and the memory charge (build steps 1 and 3);
-- the mean charge's own placement verdicts (`js_memory_remaining_max_*`, step 3; the shadow's own verdicts and
+- the sum's own placement verdicts (`js_memory_remaining_max_*`, step 3; the shadow's own verdicts and
   projection counters are deleted). Its too-low and check counters, which
-  read the largest figure of a host's per-slot charge, were replaced by the per-slot records of
-  [memory-host-charge.md](memory-host-charge.md), section 6, step A (`js_host_memory_held_*`, `js_job_memory_held_*`);
-- a `memory-curve` refusal reason, now the first slot over of a candidate's row, a `memory-no-swap` refusal reason for a
+  read the largest figure of a host's per-slot charge, were replaced by the records of
+  the recorder of [curve-sum.md](curve-sum.md) (`js_host_sum_prediction_*`);
+- a `memory-curve` refusal reason, now the first point over of a candidate's curve, a `memory-no-swap` refusal reason for a
   judged host with no swap behind its jobs, and a count of memory-curve classes against flat.
 
 ## 7. What the build pull requests test
 The minimum, in the repository's simulator and unit tests:
-- **Past its peak:** a job past its class's peak is charged less than flat, and a queued job fits beside it where
-  the flat booking queues. A job before its peak is charged its peak at the slots where its runs held it.
+- **Two jobs at their own ages:** two running jobs of one class at different ages are charged exactly their class's curve at
+  each age (`two_running_jobs_are_charged_exactly_their_curves_at_their_own_ages`); a job past its class's peak is charged
+  less than flat, and a queued job fits beside it where the flat booking queues.
 - **Peaks at different ages:** two jobs whose class peaks come at different ages share a host that one
-  remaining-peak number each would have filled; two whose peaks fall at the same slot are refused as
-  `memory-curve` at that slot, naming the memory held, the candidate's figure and the limit.
-- **The row:** a job's mean row is the recency-weighted mean, by run, of what the runs that reached its age held at
-  each slot, an ended run holding 0, with no margin and no cap at flat; a slot that covers several ages takes their
-  mean; its report is carried ahead only by the share of runs still running (`MemoryCurve::mean_charge`); the reading
-  is netted by it. A job on a host is charged its remaining row, and a queued job is tested by it from age 0: at each
-  age, the mean of what the runs still running at that age held there, a slot over several ages taking the largest
-  (`MemoryCurve::remaining_charge`).
-- **No removed term:** a job is never charged above its remaining row except by its own report; no class floor raises
-  it, and a class-mate's higher report does not raise another job's charge.
+  remaining-peak number each would have filled; two whose peaks fall at the same point are refused as
+  `memory-curve` there, naming the sum, the candidate's figure, the limit and the offset.
+- **The curve:** a job's term is the recency-weighted mean, by run, of what the kept runs at least as old as it held at each
+  point, an ended run holding 0, with no margin and no cap at flat
+  (`a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger`,
+  `an_ended_run_counts_zero_and_a_run_short_of_the_job_s_age_is_left_out`,
+  `nine_short_runs_and_one_long_run_charge_a_young_job_their_mean_and_an_older_job_the_long_run`).
+- **The report corrects, it is no floor:** a job's fresh report replaces its term now and fades to its curve over 62 s, so a
+  report below the curve lowers the sum, and a class-mate's report raises no other job
+  (`a_job_s_report_replaces_its_figure_now_and_fades_over_62_s`, `a_report_is_a_correction_of_the_curve_not_a_floor_under_it`,
+  `a_class_mate_s_higher_report_does_not_raise_another_job_s_term`).
+- **The reading:** the host term is the reading less the jobs it saw and the leases, read from `jobs_memory_bytes` and, from
+  an agent that sends none, from the working set and the swap in use
+  (`the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_swap`); a job started after the reading is not
+  subtracted from it.
+- **No removed term:** no class floor, margin, report at every slot or residual held at every slot raises a charge.
+- **A point of 0 is not tested:** a candidate whose figure is 0 at a point is not refused there, whatever the sum is
+  (`a_point_where_the_new_term_is_zero_does_not_refuse`).
 - **No swap:** a judged host whose hello reports no swap (Linux: no swap or zswap off; Mac: compressor false) is
   refused every queued job as `memory-no-swap` with the facts its hello stated, whatever its reading; one that
   reports a swap (or the compressor) is charged.
 - **Judged host:** the room and the store test no memory on it (capacity `u64::MAX`); `booked_memory_refusal`
   still reports the flat figures; two servers deciding on one host are kept apart by `Placement::seen`.
-- **The sparse end:** in a class where 1 to 3 kept runs reached a slot, a younger job's charge is their weighted
-  mean there, as for any class, not their largest and not flat.
-- **Outlived by one slot:** a job that outlives every kept run is charged its report, else its flat figure. It is a
+- **A class with one run or none:** a class with one kept run is charged that run; a class with none is the mean of its last 32
+  peaks for 62 s, and a key never seen the cold memory
+  (`a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_62_s`, `a_key_never_seen_takes_cold_memory_bytes_for_62_s`).
+- **Outlived every run:** a job that outlives every kept run is its flat figure for 62 s, corrected by its report. It is a
   miss in check 3 only if its memory then rose.
-- **The remaining maximum's own counts:** under `shadow` the `js_memory_remaining_max_*` counts are those of the mean
-  charge (its too-low and check counts were replaced by step A of [memory-host-charge.md](memory-host-charge.md)).
-- **A slow job:** a job at half its class's speed is charged below its coming peak, and the measured floor refuses
-  the next job once its memory rises.
-- **One charge with the shadow's counts:** the shadow's `H(k)` is the placer's, so a host the placer charges
-  has the same `H` in the counts; ten jobs of one class on a host that fits six are placed six.
-- **Above its profile:** a running job above its charge raises `H` at the next heartbeat. The next job is charged what the host
+- **The shadow's counts:** under `shadow` the `js_memory_remaining_max_*` counts are those of the sum (its too-low and check
+  counts were replaced by the recorder, `js_host_sum_prediction_*`).
+- **A slow job:** a job at half its class's speed is charged below its coming peak, and the reading refuses the next job
+  once its memory rises.
+- **One charge with the shadow's counts:** the shadow's sum is the placer's, so a host the placer charges
+  has the same sum in the counts; ten jobs of one class on a host that fits six are placed six.
+- **Above its profile:** a running job above its charge raises the sum at the next heartbeat. The next job is charged what the host
   then holds, and the running job runs to its end.
-- **Too little history:** a class with no kept memory run (nor its target class) is charged its flat figure, raised at
-  every slot to the job's own fresh report.
 - **Each check at its boundary:**
   - one held-out miss in 16;
-  - an exact peak 1 byte over the age-0 charge;
+  - an exact peak 1 byte over the age-0 booking;
   - 11 against 12 whole series;
   - spread 2.0 against 2.01.
-- **Other leases:** an action lease or a VM on a named host counts in `H` at its flat cost. A VM is still refused by
+- **Other leases:** an action lease or a VM on a named host counts in `L` at its flat cost. A VM is still refused by
   the flat guard on a curve-packed host.
 - **Stop level:** measured use at schedulable memory refuses every job, flat or curve.
 - **The store's capacity:** on a judged host the store is handed no memory limit; on a host not judged, two
@@ -825,7 +803,7 @@ The minimum, in the repository's simulator and unit tests:
   left the pool, into an OOM inside the jobs' slice.
 - **One remaining-peak number per job** (the first build of section 2). It charged a job its late peak from its
   first second: five compiles that will each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host
-  while holding far less. The per-slot charge replaced it.
+  while holding far less. The per-slot charge replaced it, and the exact sum of [curve-sum.md](curve-sum.md) that.
 - **A margin, a percentile above the middle or a class floor in the charge.** The owner's ruling (2026-12-12) is that
   swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). They were deleted in memory charge
   step D, and a host with no swap is refused, not charged with them.
@@ -841,7 +819,7 @@ The minimum, in the repository's simulator and unit tests:
 - **A learned margin per class.** It is one more estimate that can be wrong. The held-out check does its job.
 - **Charging a queued job's flat booking in the pass.** The candidate is tested by its own age-0 row; the store
   books it flat.
-- **Keeping the store's flat memory check on a judged host.** A flat total cannot hold the per-slot rule, so the
+- **Keeping the store's flat memory check on a judged host.** A flat total cannot hold a rule over time, so the
   store's memory is lifted as CPU's is, and `Placement::seen` keeps two servers apart.
 - **A new setting, or a per-host percent, for the stop level.** B14 allows only `memory_schedulable_percent`, and it
   is one per server.

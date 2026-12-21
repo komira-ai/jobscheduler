@@ -473,6 +473,20 @@ impl Summaries {
             .map(|summary| summary.cpu(bounds))
     }
 
+    /// What a job of `key` is charged flat by a curve host on `now`, in millicores
+    /// ([`Summary::curve_cpu_millis`]), from the first fresh level (L1, then L2) that holds a CPU
+    /// sample; `None` when no fresh level holds one (the caller charges its own unlearned CPU).
+    #[must_use]
+    pub fn curve_cpu_millis(&self, key: &Key, now: Day, bounds: &Bounds) -> Option<u32> {
+        let now = now.min(Day(MAX_DAY));
+        let l1 = if key.has_cfg() { self.get(key) } else { None };
+        [l1, self.get(&key.l2())]
+            .into_iter()
+            .flatten()
+            .find(|summary| fresh(summary, now) && summary.has_cpu_sample())
+            .map(|summary| summary.curve_cpu_millis(bounds))
+    }
+
     /// The size to book for an action of `key` on `now`, or why there is none.
     ///
     /// The first level with at least [`N_MIN`] samples answers; failing that the first

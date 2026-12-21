@@ -280,7 +280,7 @@ fn records(tables: &Tables, names: &[&str]) -> Vec<JobRecord> {
 /// in order, with shapes behind them, on the same hosts, 1.999 s after it (how many it walked,
 /// with its end); not a queue missing one of them or holding them in another order, not one
 /// with a whole-host job behind them, not on other hosts, and not 2 s after it. It catches a
-/// resumed walk on a queue it never walked, and one a slot or more after it.
+/// resumed walk on a queue it never walked, and one a window or more after it.
 #[test]
 fn a_walk_resumes_only_on_the_queue_it_walked_with_shapes_behind_it() {
     let tables = Tables::new();
@@ -307,14 +307,14 @@ fn a_walk_resumes_only_on_the_queue_it_walked_with_shapes_behind_it() {
     assert!(resume.matching(late, &now).is_none());
 }
 
-/// Asserts that a walk resumes only within the slot of the walk of the whole queue it began
+/// Asserts that a walk resumes only within the window of the walk of the whole queue it began
 /// from, and that a resumed walk keeps that walk's time: a pass that walks the head at 0 s, a
 /// job submitted at 1.5 s (walked alone, from where the head's walk ended), one at 2.5 s (the
-/// whole queue walked again: the slot is over, though the resumed walk ran 1 s before), and one
+/// whole queue walked again: the window is over, though the resumed walk ran 1 s before), and one
 /// at 3 s (walked alone again, from the walk at 2.5 s). It catches resumed walks one after
-/// another that hold the starts of a walk many slots old.
+/// another that hold the starts of a walk many windows old.
 #[test]
-fn a_walk_resumes_only_within_the_slot_of_the_whole_walk_it_began_from() {
+fn a_walk_resumes_only_within_the_window_of_the_whole_walk_it_began_from() {
     let rig = Rig::new();
     rig.submit("head", 8000, 0, false);
     assert_eq!(rig.poked(), Some(Vec::new()));

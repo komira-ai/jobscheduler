@@ -10,7 +10,7 @@ js_queue_oldest_age_seconds 90.064
 # HELP js_queue_oldest_age_seconds_max The longest the oldest queued job had waited since its submit, of what each pass over the queued jobs found before placing since the last scrape and of this scrape's own reading; each scrape sets it back.
 # TYPE js_queue_oldest_age_seconds_max gauge
 js_queue_oldest_age_seconds_max 90.064
-# HELP js_queue_oldest_age_seconds_while_free_cpu The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.
+# HELP js_queue_oldest_age_seconds_while_free_cpu The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had CPU room for that job (on a host the placer books by curve, its sum fits the job's CPU curve from now, as a placement is tested; on any other, its booked CPU leaves the CPU the job asks for); 0 when none found such room. Each scrape sets it back.
 # TYPE js_queue_oldest_age_seconds_while_free_cpu gauge
 js_queue_oldest_age_seconds_while_free_cpu 0
 # HELP js_callback_pending Completion callbacks of ended jobs not yet delivered, abandoned or expired; one past its deadline counts until a try finds it expired.
@@ -289,7 +289,7 @@ js_callback_deliveries_total{result="delivered"} 1
 js_callback_deliveries_total{result="abandoned"} 2
 js_callback_deliveries_total{result="failed"} 3
 js_callback_deliveries_total{result="refused-address"} 4
-# HELP js_placement_refusals_total Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' slot-by-slot check of the mean memory charge), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.
+# HELP js_placement_refusals_total Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' check of their CPU sum over time), memory-curve (the memory hosts' check of their memory sum over time), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap (the cold leases admitted in this window reach the cap), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.
 # TYPE js_placement_refusals_total counter
 js_placement_refusals_total{host="host-a",reason="cpu"} 3
 js_placement_refusals_total{host="host-a",reason="predicted-memory"} 1
@@ -407,7 +407,7 @@ js_placement_pass_jobs_examined_total{pass="if-changed"} 3
 # TYPE js_placement_pass_jobs_placed_total counter
 js_placement_pass_jobs_placed_total{pass="always"} 2
 js_placement_pass_jobs_placed_total{pass="if-changed"} 1
-# HELP js_host_cpu_booked_millicores CPU booked on each host, in thousandths of a core.
+# HELP js_host_cpu_booked_millicores CPU booked on each host, in thousandths of a core: on a host the placer books by curve, its sum now (its jobs' CPU curves at their own ages, the scheduler's other leases and the correction of its reading); on any other, among them a host the last walk did not offer (cordoned, draining or held), the flat bookings of its allocations.
 # TYPE js_host_cpu_booked_millicores gauge
 js_host_cpu_booked_millicores{host="host-a"} 9000
 js_host_cpu_booked_millicores{host="host-b"} 0
@@ -419,7 +419,7 @@ js_host_cpu_free_millicores{host="host-a"} 0
 js_host_cpu_free_millicores{host="host-b"} 8000
 js_host_cpu_free_millicores{host="host-c"} 0
 js_host_cpu_free_millicores{host="host-d"} 8000
-# HELP js_host_memory_booked_bytes Memory booked on each host.
+# HELP js_host_memory_booked_bytes Memory booked on each host: on a host whose memory the placer books by curve, its sum now (its jobs' memory curves at their own ages, the scheduler's other leases and the correction of its reading); on any other, among them a host the last walk did not offer (cordoned, draining or held), the flat bookings of its allocations.
 # TYPE js_host_memory_booked_bytes gauge
 js_host_memory_booked_bytes{host="host-a"} 6442450944
 js_host_memory_booked_bytes{host="host-b"} 0
@@ -431,6 +431,26 @@ js_host_memory_free_bytes{host="host-a"} 10737418240
 js_host_memory_free_bytes{host="host-b"} 17179869184
 js_host_memory_free_bytes{host="host-c"} 0
 js_host_memory_free_bytes{host="host-d"} 17179869184
+# HELP js_host_cpu_booked_flat_millicores CPU booked on each host by the flat bookings of its allocations, in thousandths of a core, whatever the host is booked by.
+# TYPE js_host_cpu_booked_flat_millicores gauge
+js_host_cpu_booked_flat_millicores{host="host-a"} 9000
+js_host_cpu_booked_flat_millicores{host="host-b"} 0
+js_host_cpu_booked_flat_millicores{host="host-c"} 8000
+js_host_cpu_booked_flat_millicores{host="host-d"} 0
+# HELP js_host_memory_booked_flat_bytes Memory booked on each host by the flat bookings of its allocations, whatever the host is booked by.
+# TYPE js_host_memory_booked_flat_bytes gauge
+js_host_memory_booked_flat_bytes{host="host-a"} 6442450944
+js_host_memory_booked_flat_bytes{host="host-b"} 0
+js_host_memory_booked_flat_bytes{host="host-c"} 17179869184
+js_host_memory_booked_flat_bytes{host="host-d"} 0
+# HELP js_host_cpu_booked_max_millicores The largest total of each curve host's CPU sum over every offset ahead, as the last placement walk ended, in thousandths of a core; a host not booked by curve has no line.
+# TYPE js_host_cpu_booked_max_millicores gauge
+# HELP js_host_memory_booked_max_bytes The largest total of each host's memory sum over every offset ahead, as the last placement walk ended; a host whose memory is not booked by curve has no line.
+# TYPE js_host_memory_booked_max_bytes gauge
+# HELP js_host_cpu_booked_max_offset_seconds How far ahead, in seconds, the largest total of each curve host's CPU sum (js_host_cpu_booked_max_millicores) is first reached; a host not booked by curve has no line.
+# TYPE js_host_cpu_booked_max_offset_seconds gauge
+# HELP js_host_memory_booked_max_offset_seconds How far ahead, in seconds, the largest total of each host's memory sum (js_host_memory_booked_max_bytes) is first reached; a host whose memory is not booked by curve has no line.
+# TYPE js_host_memory_booked_max_offset_seconds gauge
 # HELP js_host_whole_mark 1 for each host set aside whole, by its mark: reserved, held, draining or releasing.
 # TYPE js_host_whole_mark gauge
 js_host_whole_mark{host="host-d",state="draining"} 1

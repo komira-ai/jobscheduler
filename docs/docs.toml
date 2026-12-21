@@ -112,6 +112,7 @@ pages = [
     "docs/design/capabilities.md",
     "docs/design/configuration.md",
     "docs/design/cpu-over-time.md",
+    "docs/design/curve-sum.md",
     "docs/design/decisions.md",
     "docs/design/deployment.md",
     "docs/design/estimate-feed.md",

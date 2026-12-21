@@ -1,8 +1,8 @@
 //! Both curves bind under `--placement-curves on`: a job is placed on a curve host only when its
-//! CPU curve fits the host's CPU table at every slot and its memory curve fits the host's memory
-//! charge at every slot. Each pass is one walk over host `a`, 88 cores and 256 GiB held to
+//! CPU curve fits the host's CPU sum at every point and its memory curve fits the host's memory
+//! sum at every point. Each pass is one walk over host `a`, 88 cores and 256 GiB held to
 //! [`ROOM`] of memory, read once 1 s before the walk (a fresh memory reading, and no CPU window
-//! yet, so the CPU is judged by the jobs' curves alone and the unread bound does not apply).
+//! yet, so the CPU is judged by the jobs' curves alone).
 //!
 //! Two classes are taught 24 runs of 60 s that each record both series, flat:
 //! - `cpu-heavy` uses 8 cores and holds 1 GiB;
@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use js_jobs::{Booked, Capacity, JobId, JobRecord};
 use js_sched::RefusalKind;
-use js_sizing::{CURVE_SLOTS, MEMORY_SLOTS};
+use js_sizing::{JobCurve, faded};
 use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
 
@@ -34,8 +34,8 @@ const ROOM: u64 = 100 * GIB;
 /// What host `a` reads in use before the walk: 1 GiB, which no job accounts for.
 const USED: u64 = GIB;
 
-/// The CPU host `a` may be booked: its 88 cores times the default slack.
-const LIMIT: u64 = 96_800;
+/// The CPU host `a` may be summed to: its 88 cores.
+const LIMIT: u64 = 88_000;
 
 /// The CPU a job of `cpu-heavy` books at every slot, and of `mem-heavy`.
 const HEAVY_CPU: u64 = 8_000;
@@ -123,9 +123,9 @@ fn shape_of(booked: Booked) -> (u64, u64) {
 /// keeping room, on the same host, one pass each.
 ///
 /// A burst of 20 jobs of `cpu-heavy` (8000 m and a little memory each) is limited by CPU: the
-/// host's CPU table takes 12 of them (96 000 m at every slot) and refuses the 13th as `cpu-curve`
-/// (104 000 m would pass its 96 800 m); its memory is not what stops it: no job is refused as
-/// `memory-curve`, and the host's memory charge with the 12 placed has room for another job of
+/// host's CPU table takes 11 of them (88 000 m for their 60 s) and refuses the 12th as `cpu-curve`
+/// (96 000 m would pass its 88 000 m); its memory is not what stops it: no job is refused as
+/// `memory-curve`, and the host's memory charge with the 11 placed has room for another job of
 /// the class at every slot. The jobs behind the refused one, the same size, wait without being
 /// offered the host.
 ///
@@ -146,7 +146,7 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     let (mut engine, tables, open) = host_a();
     let cpu = burst(&mut engine, &tables, &open, ("cpu-heavy", 20));
     let fits = usize::try_from(LIMIT / HEAVY_CPU).unwrap();
-    assert_eq!(cpu.placed.len(), fits, "the CPU table takes 12");
+    assert_eq!(cpu.placed.len(), fits, "the CPU table takes 11");
     assert!(
         cpu.placed
             .iter()
@@ -154,10 +154,10 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     );
     assert_eq!((cpu.cpu_refused, cpu.memory_refused), (1, 0));
     let table = engine.book.tables[&host("a")].clone();
-    assert_eq!(table.load(0), HEAVY_CPU * 12);
+    assert_eq!(table.total_at(0), HEAVY_CPU * 11);
     let (_, heavy_memory) = shape_of(cpu.placed[0].1);
     let charge = &engine.remaining.charges[&host("a")];
-    let another = vec![heavy_memory; MEMORY_SLOTS];
+    let another = JobCurve::held(heavy_memory, 60_000);
     assert!(charge.fits(&another), "memory has room: {charge:?}");
 
     let (mut engine, tables, open) = host_a();
@@ -170,11 +170,13 @@ fn a_burst_stops_at_the_cpu_curve_or_the_memory_curve_whichever_the_host_fills_f
     assert_eq!(memory.placed.len(), fits);
     assert_eq!((memory.cpu_refused, memory.memory_refused), (0, 1));
     let charge = &engine.remaining.charges[&host("a")];
-    assert_eq!(charge.held_at(0), USED + 4 * charged);
-    assert_eq!(charge.held_at(29), USED + 4 * charged);
-    assert_eq!(charge.held_at(30), USED);
-    assert_eq!(charge.held_at(MEMORY_SLOTS - 1), USED);
+    let read = i64::try_from(USED).unwrap();
+    let left = |ms: u64| u64::try_from(faded(read, ms)).unwrap();
+    assert_eq!(charge.total_at(0), USED + 4 * charged);
+    assert_eq!(charge.total_at(59_999), 4 * charged + left(59_999));
+    assert_eq!(charge.total_at(60_000), left(60_000));
+    assert_eq!(charge.total_at(62_000), 0);
     let table = engine.book.tables[&host("a")].clone();
-    let room = (0..CURVE_SLOTS).all(|slot| table.load(slot) + LIGHT_CPU <= LIMIT);
-    assert!(room, "CPU has room at every slot: {}", table.load(0));
+    let room = table.peak().total + LIGHT_CPU <= LIMIT;
+    assert!(room, "CPU has room at every offset: {}", table.total_at(0));
 }

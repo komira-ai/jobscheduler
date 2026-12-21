@@ -2,8 +2,14 @@
 //! the doc comment of a test names the rule and the defect it catches.
 
 mod calibration;
+mod class_curve;
+mod class_curve_convert;
 mod cpu;
 mod curve;
+mod flat_cpu;
+mod host_sum;
+mod host_sum_fit;
+mod job_curve;
 mod life;
 mod median;
 mod memory;
@@ -15,13 +21,14 @@ mod memory_mean;
 mod memory_mean_at;
 mod memory_mixed;
 mod memory_remaining;
-mod memory_rest_of_life;
 mod memory_spans;
 mod memory_windows;
 mod profile;
 mod profile_check;
 mod recent_peak;
 mod reference;
+mod run_curves;
+mod run_curves_stored;
 mod safety;
 mod stand_in;
 mod storage;

@@ -12,7 +12,8 @@ use js_jobs::interfere::Interfere;
 use js_jobs::{JobRecord, SizesHead, SizesWrite};
 use js_sizing::{
     Basis, CPU_UNIT, Day, HeldOut, Instance, Key, MEMORY_UNIT, PlatformClass, Profile,
-    SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, Summaries, Summary,
+    SeriesWindow, StoredClass, StoredMemoryChecks, StoredRunCurves, StoredTailSpans, Summaries,
+    Summary,
 };
 use js_state::fake::Fake;
 use js_state::{Cond, Store as _, StoreTime, Txn};
@@ -23,24 +24,24 @@ use super::super::curve_rig::{
 };
 use super::super::tests::{GIB, Quiet, booked, exited, finish_at, pass, runs, submit};
 use super::super::{BRIDGE_PAGES, Curves, JobSizes, Teaching, day_of};
-use super::{CLASS, LoadedSizes, MEMORY_CHECKS, SUMMARY, TAIL_SPANS, row_name};
+use super::{CLASS, LoadedSizes, MEMORY_CHECKS, RUN_CURVES, SUMMARY, TAIL_SPANS, row_name};
 use crate::engine::Settings;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::place::SchedPlacer;
 
 /// The farm time of the placers: after every run the tests record.
-const NOW_MS: u64 = 5_000_000;
+pub(super) const NOW_MS: u64 = 5_000_000;
 
 /// The head's key, as the job store names it.
-const HEAD: &str = "sizes/head";
+pub(super) const HEAD: &str = "sizes/head";
 
 /// The key of the row named `name`, as the job store names it.
-fn row_key(name: &str) -> String {
+pub(super) fn row_key(name: &str) -> String {
     format!("sizes/row/{name}")
 }
 
 /// A placer in mode `curves` over the host `a` of 88 cores and 256 GiB.
-fn placer_in(curves: Curves) -> SchedPlacer {
+pub(super) fn placer_in(curves: Curves) -> SchedPlacer {
     let placer = hostless(curves);
     let shape = capped_shape(88_000, 256 * GIB);
     placer.engine().host_up(&host("a"), &shape, at(NOW_MS));
@@ -60,7 +61,7 @@ fn hostless(curves: Curves) -> SchedPlacer {
 /// A server's start, as the server makes it (`js-lease-server`'s `job_sizes::begin`): the sizes
 /// the store keeps loaded, and else a teaching of the ended jobs begun. Answers the teaching,
 /// `None` when the start loaded the sizes.
-fn start(placer: &SchedPlacer, tables: &Tables) -> Option<Teaching> {
+pub(super) fn start(placer: &SchedPlacer, tables: &Tables) -> Option<Teaching> {
     let loaded = placer.load_sizes(&tables.jobs).unwrap();
     loaded
         .is_none()
@@ -85,7 +86,15 @@ fn booked_as(placer: &SchedPlacer, job: &JobRecord) -> String {
     let bounds = sizes.bounds.unwrap();
     let (cpu, memory, from) = sizes.size_of(job, day_of(at(NOW_MS)), &bounds);
     let key = JobSizes::key_of(job);
-    let curve = sizes.curve_of(&key, cpu, at(NOW_MS));
+    let keys = JobSizes::mean_keys_of(job);
+    let mut cache = crate::sizes::CurveCache::default();
+    let ahead = sizes.ahead_of(
+        &keys,
+        crate::sizes::Resource::Cpu,
+        (0, at(NOW_MS)),
+        &mut cache,
+    );
+    let curve = ahead.and_then(|ahead| ahead.curve);
     let memory_curve = sizes.memory_curve_of(&key, memory, at(NOW_MS));
     let class = sizes.profiles.as_ref().unwrap().get(&key);
     format!(
@@ -96,19 +105,19 @@ fn booked_as(placer: &SchedPlacer, job: &JobRecord) -> String {
 }
 
 /// The store's time `secs` seconds after its origin.
-fn secs(secs: u64) -> StoreTime {
+pub(super) fn secs(secs: u64) -> StoreTime {
     StoreTime::from_duration(Duration::from_secs(secs))
 }
 
 /// Writes `value` under `key` straight to the store under the job tables, as another server's
 /// write would.
-fn put(tables: &Tables, key: &str, value: Vec<u8>) {
+pub(super) fn put(tables: &Tables, key: &str, value: Vec<u8>) {
     let txn = Txn::new().put(key, value, Cond::Any);
     tables.store.inner().txn(txn).unwrap().unwrap();
 }
 
 /// The names of the rows of the sizes the store holds.
-fn row_names(tables: &Tables) -> Vec<String> {
+pub(super) fn row_names(tables: &Tables) -> Vec<String> {
     let page = tables.jobs.sizes_rows(None).unwrap();
     page.rows.into_iter().map(|(name, _)| name).collect()
 }
@@ -159,7 +168,7 @@ fn a_restarted_server_books_a_class_from_its_first_pass_as_the_last_server_did()
     let job = queued_of(&tables, "next", "burst");
     let (before, after) = (booked_as(&first, &job), booked_as(&second, &job));
     assert!(
-        before.contains("Some(Curve"),
+        before.contains("Some(JobCurve"),
         "the class books its curve: {before}"
     );
     assert!(before.contains("running"), "a job runs: {before}");
@@ -345,7 +354,7 @@ fn a_take_over_another_write_moved_is_tried_again_up_to_eight_times() {
 }
 
 /// A summary's row: a class seen once, on day 3.
-fn summary_row(name: &str) -> (Key, Vec<u8>) {
+pub(super) fn summary_row(name: &str) -> (Key, Vec<u8>) {
     let key = Key::new(
         Instance::new("kbf"),
         PlatformClass::new(name),
@@ -357,7 +366,7 @@ fn summary_row(name: &str) -> (Key, Vec<u8>) {
 }
 
 /// A class's row that learned no run.
-fn class_row() -> Vec<u8> {
+pub(super) fn class_row() -> Vec<u8> {
     StoredClass {
         cpu: Profile::new(CPU_UNIT),
         series: SeriesWindow::default(),
@@ -380,7 +389,7 @@ fn memory_checks() -> StoredMemoryChecks {
 }
 
 /// The key of the class `class`, as a job of it is keyed.
-fn key_of_class(class: &str) -> Key {
+pub(super) fn key_of_class(class: &str) -> Key {
     let tables = Tables::new();
     JobSizes::key_of(&queued_of(&tables, "probe", class))
 }
@@ -474,6 +483,7 @@ fn a_memory_checks_row_of_a_class_with_no_class_row_is_unread_and_deleted() {
     let kept = [
         row_name(CLASS, &good),
         row_name(MEMORY_CHECKS, &good),
+        row_name(RUN_CURVES, &good),
         row_name(SUMMARY, &good),
     ];
     assert_eq!(row_names(&tables), kept);
@@ -562,6 +572,7 @@ fn a_spans_row_of_a_class_with_no_class_row_is_unread_and_deleted() {
     pass(&placer, &tables);
     let kept = [
         row_name(CLASS, &good),
+        row_name(RUN_CURVES, &good),
         row_name(SUMMARY, &good),
         row_name(TAIL_SPANS, &good),
     ];
@@ -593,7 +604,13 @@ fn a_class_row_with_no_memory_checks_row_loads_with_empty_windows() {
     assert_eq!((loaded.classes, loaded.unread), (1, 0));
     assert_eq!(memory_of(&placer, &good), StoredMemoryChecks::default());
     pass(&placer, &tables);
-    let kept = [row_name(CLASS, &good), row_name(SUMMARY, &good)];
+    // The class has no series row either, so its first write stores the series made from its
+    // profiles, in the row of that kind alone: it still writes no memory checks row.
+    let kept = [
+        row_name(CLASS, &good),
+        row_name(RUN_CURVES, &good),
+        row_name(SUMMARY, &good),
+    ];
     assert_eq!(row_names(&tables), kept);
 }
 
@@ -637,7 +654,13 @@ fn rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write() {
     };
     assert_eq!(loaded, Some(expected));
     pass(&placer, &tables);
-    let kept = vec![row_name(CLASS, &good), row_name(SUMMARY, &good)];
+    // The class that decoded had no series row: its first write stores the series made from its
+    // profiles.
+    let kept = vec![
+        row_name(CLASS, &good),
+        row_name(RUN_CURVES, &good),
+        row_name(SUMMARY, &good),
+    ];
     assert_eq!(row_names(&tables), kept);
 }
 
@@ -660,6 +683,8 @@ fn a_head_this_build_cannot_read_is_taken_over_and_its_rows_deleted() {
     put(&tables, &row_key(&row_name(MEMORY_CHECKS, &good)), checks);
     let spans = StoredTailSpans::default().encode();
     put(&tables, &row_key(&row_name(TAIL_SPANS, &good)), spans);
+    let curves = StoredRunCurves::default().encode();
+    put(&tables, &row_key(&row_name(RUN_CURVES, &good)), curves);
     put(&tables, &row_key("x"), vec![]);
     // A row of a key the start's teaching also teaches: rewritten, not deleted.
     let build = row_name(SUMMARY, &JobSizes::key_of(&built));
@@ -708,6 +733,10 @@ fn a_server_that_keeps_no_profiles_deletes_their_rows() {
     );
     assert!(
         names.iter().any(|name| name.starts_with(MEMORY_CHECKS)),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|name| name.starts_with(RUN_CURVES)),
         "{names:?}"
     );
     tables.set_ms(600_000);

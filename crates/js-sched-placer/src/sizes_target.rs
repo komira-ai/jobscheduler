@@ -3,7 +3,7 @@
 //! A build farm sends each action's history key as its target, its kind and its output path, and
 //! its `size-class` label as its target and kind, so a job's target class holds the runs of every
 //! action of its target and kind: its sibling actions'. A new action, whose key has kept no run,
-//! is charged by that history (`crate::engine`'s `memory_mean`) before the kind's, which mixes
+//! is charged by that history (`crate::engine`'s `memory_sum`) before the kind's, which mixes
 //! every target. Every run is taught to it, as to the job's class and its fallback class.
 
 use js_jobs::JobRecord;

@@ -238,7 +238,8 @@ runs that used less.
 **Where the history lives.** In the state store, beside the job tables, so that a start changes nothing about how jobs are booked
 (`crates/js-sched-placer/src/sizes_stored.rs`). After each pass that changed them the server writes what its passes size from: a row for
 the summary of each key that changed (its stored form, `crates/js-sizing/src/codec.rs`), a row for the profiles of each class that changed
-(`crates/js-sizing/src/stored.rs`), deletions for the keys and classes an eviction dropped, and one head row with the job allocations live
+(`crates/js-sizing/src/stored.rs`) with three beside it, one for what its memory checks measured, one for what its memory runs held after
+128 s and one for the series its runs recorded, written and deleted with it, deletions for the keys and classes an eviction dropped, and one head row with the job allocations live
 at that pass and the server that writes them, in one transaction at the head's version (`sizes/head` and `sizes/row/`,
 `crates/js-jobs/src/store/sizes.rs`). None of them is a job table: a pass neither reads them nor reads its tables again for them. A start
 takes the head over at the version it read, so the server before it writes no more (a server started earlier never takes it back), reads
@@ -509,3 +510,10 @@ to 66 book 3.75 cores on an 88-core host, with or without their peaks reported) 
 `crates/js-sched-placer/src/sizes_client_tests.rs`: `a_class_books_the_mean_cpu_of_its_runs_whatever_their_peaks`.
 `crates/js-sched-placer/src/sizes_farm_tests.rs`: `a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind` (7.9).
 
+**On a curve host the booking is not what is charged.** Under `--placement-curves on`, a host the placer books by curve charges
+its jobs by their class's curve at the job's own age, summed exactly, with the host's cores as the CPU limit and no slack
+([curve-sum.md](curve-sum.md)). The stored booking above stays what the allocation, the agent's `cpu.weight` and every other host
+use. Only a job with no curve is charged a flat figure there, and for 62 s: for CPU, the median of the class's runs' mean CPU as
+sampled (`Summary::curve_cpu_millis`, with no 250 m step and no ceiling but the host's cores); for memory, the plain mean of the
+class's last 32 peaks, with no margin and no 1 GiB least. A job that named its memory is charged its booking for its life, and a
+job that named its CPU, or whose record the placer has not read, is charged its booking for its life.

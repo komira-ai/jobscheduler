@@ -1,9 +1,9 @@
 //! What the driver reads of the server's `/metrics` (Prometheus text): one sample's value, and
-//! the per-host family of the CPU each curve host is booked at its fullest slot.
+//! the per-host family of the largest total of each curve host's CPU sum.
 
 use std::collections::BTreeMap;
 
-/// The family of the fullest slot of each curve host's booked CPU curve.
+/// The family of the largest total of each curve host's CPU sum.
 pub const BOOKED_PEAK: &str = "js_host_cpu_booked_peak_millicores";
 
 /// The family of the classes with a profile, by how they are booked.
@@ -53,8 +53,10 @@ pub fn declares(text: &str, name: &str) -> bool {
     })
 }
 
-/// The server's own CPU curve bookings held to `limit`: every curve host's fullest booked slot
-/// ([`BOOKED_PEAK`]) is at most `limit` thousandths of a core.
+/// The server's own CPU curve bookings held to `limit`: every curve host's largest CPU sum total
+/// ([`BOOKED_PEAK`]) is at most `limit` thousandths of a core. The server holds the sum to the
+/// host's cores; the bound the test passes is its cores times the slack, which stays looser
+/// because a reading's lag can carry the sum briefly over the cores until the correction lands.
 ///
 /// # Errors
 ///
@@ -71,7 +73,7 @@ pub fn booked_peaks_within(text: &str, limit: u64) -> Result<(), String> {
         .find(|sample| sample.value > limit as f64);
     match over {
         Some(sample) => Err(format!(
-            "the server booked the CPU curve of {} at {} millicores in its fullest slot, above its cores times the slack ({limit})",
+            "the server's CPU sum of {} reached {} millicores, above its cores times the slack ({limit})",
             sample.labels.get("host").map_or("a host", String::as_str),
             sample.value
         )),

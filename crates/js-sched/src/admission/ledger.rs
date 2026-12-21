@@ -555,6 +555,13 @@ impl WorkerLoad {
         r.windows.iter().flatten().copied().max()
     }
 
+    /// Cores demanded, busy and waiting, in millicores, over the newest window alone: a fall is
+    /// believed as soon as it is read, where [`WorkerLoad::measured`] holds the larger of the last
+    /// two windows. `None` before the first window.
+    pub(crate) fn measured_newest(&self) -> Option<u32> {
+        self.readings.as_ref().and_then(|r| r.windows[0])
+    }
+
     /// The cores busy, in millicores, over the window [`WorkerLoad::measured`] reads: the part of
     /// its demand a CPU ran, the rest being the busy cores times the share of the window in which
     /// some task waited for a CPU. Of two windows that demanded the same, the newest. `None`

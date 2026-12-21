@@ -41,9 +41,9 @@ interval: up to 10 s with the defaults (`--tick 5s`, interval 5 s), up to 2 s at
    so a quiet fleet's beats cost no pass; and when all that changed is jobs queued since, which queue
    behind every job the last pass walked, a walk of those jobs alone, from where the last pass's walk
    ended (the hosts it held for the jobs that wait held still), so a submit behind a queue whose head
-   waits costs a walk of its own job, not of the queue. A walk resumes so only within the 2 s slot of the
-   last walk of the whole queue, the unit the held hosts' starts are counted in; past it the whole queue
-   is walked again. A queued job's queue status, which the passes write, is no change: no
+   waits costs a walk of its own job, not of the queue. A walk resumes so only within 2 s of the
+   last walk of the whole queue, the time the held hosts' starts (in milliseconds from that walk) are taken to
+   stand for; past it the whole queue is walked again. A queued job's queue status, which the passes write, is no change: no
    placement reads it. The passes heartbeats bring are spaced, one at least 250 ms after the last began
    on the server's clock; a heartbeat's poke that comes sooner is answered when the 250 ms are over
    (the server in process, whose caller decides when a turn comes, runs it at its next turn). A

@@ -11,9 +11,10 @@ use std::time::Duration;
 use js_jobs::JobState;
 use js_registry::HostMark;
 use js_sched_placer::curves::{
-    CurveView, HELD_SLOTS, HeldCount, HostMemoryShadow, MemoryHeld, MemoryShadowView,
+    CurveView, HostErrors, HostMemoryShadow, MemoryShadowView, RECORD_OFFSETS_MS, RecordDefinition,
+    RecordResource, SumView,
 };
-use js_sched_placer::telemetry::{FIT_BOUNDS_PERMILLE, Telemetry};
+use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
 
 use super::{
@@ -99,10 +100,21 @@ impl Split {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct HostSeen {
     pub(crate) host: HostId,
-    /// In thousandths of a core.
+    /// In thousandths of a core: booked is the host's sum now when the placer books it by curve,
+    /// the sum of its allocations' flat bookings otherwise.
     pub(crate) cpu: Split,
-    /// In bytes.
+    /// In bytes: booked is the host's memory sum now when the placer judges its memory by curve,
+    /// the sum of its allocations' flat bookings otherwise.
     pub(crate) memory: Split,
+    /// The sum of the host's allocations' flat bookings of CPU, in thousandths of a core.
+    pub(crate) cpu_flat: u64,
+    /// The sum of the host's allocations' flat bookings of memory, in bytes.
+    pub(crate) memory_flat: u64,
+    /// The host's CPU sum as the placer's last walk ended, for a host booked by curve.
+    pub(crate) cpu_sum: Option<SumView>,
+    /// The host's memory sum as the placer's last walk ended, for a host whose memory it judges by
+    /// curve.
+    pub(crate) memory_sum: Option<SumView>,
     pub(crate) mark: Option<HostMark>,
     /// Whether the registry lists the host live: it said hello or beat within the grace.
     pub(crate) live: bool,
@@ -213,7 +225,7 @@ pub(crate) fn render(seen: &Snapshot, recorder: &Recorder) -> String {
         let longest = longest.max(jobs.oldest_queued);
         let _ = writeln!(out, "{name} {}", seconds(longest));
         let name = "js_queue_oldest_age_seconds_while_free_cpu";
-        let help = "The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had room on its booked CPU for that job; 0 when none found such room. Each scrape sets it back.";
+        let help = "The longest the oldest queued job had waited since its submit, of what the passes over the queued jobs found since the last scrape while an open host had CPU room for that job (on a host the placer books by curve, its sum fits the job's CPU curve from now, as a placement is tested; on any other, its booked CPU leaves the CPU the job asks for); 0 when none found such room. Each scrape sets it back.";
         family(&mut out, name, "gauge", help);
         let _ = writeln!(out, "{name} {}", seconds(with_room));
         let pending = "js_callback_pending";
@@ -319,7 +331,7 @@ fn callbacks(out: &mut String, recorder: &Recorder) {
 
 fn refusals(out: &mut String, recorder: &Recorder) {
     let name = "js_placement_refusals_total";
-    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' slot-by-slot CPU check), memory-curve (the memory hosts' slot-by-slot check of the mean memory charge), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap or unread-cpu (a quarter of the host's cores of jobs no reading covers yet), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
+    let help = "Refusals of a host to a queued job by the placement, by host and by the predicate that refused: cpu (CPU slack), cpu-curve (the curve hosts' check of their CPU sum over time), memory-curve (the memory hosts' check of their memory sum over time), memory-no-swap (a host whose memory is judged by curve and whose agent reports no swap behind it), predicted-memory (the load predicate's memory side), booked-memory (the flat memory guard), booked-open-files (a Mac's open-file budget), cold-cap (the cold leases admitted in this window reach the cap), or provider-down (the host's agent reports down a mount provider the job names). A job is counted once for each host that refused it, in each pass.";
     family(out, name, "counter", help);
     for ((host, reason), count) in recorder.refusals() {
         let host = label(&host);
@@ -416,11 +428,11 @@ struct PerHost {
     of: fn(&HostSeen) -> u64,
 }
 
-/// The gauges of each host's CPU and memory, booked and free.
-const PER_HOST: [PerHost; 4] = [
+/// The gauges of each host's CPU and memory, booked and free, and booked flat.
+const PER_HOST: [PerHost; 6] = [
     PerHost {
         name: "js_host_cpu_booked_millicores",
-        help: "CPU booked on each host, in thousandths of a core.",
+        help: "CPU booked on each host, in thousandths of a core: on a host the placer books by curve, its sum now (its jobs' CPU curves at their own ages, the scheduler's other leases and the correction of its reading); on any other, among them a host the last walk did not offer (cordoned, draining or held), the flat bookings of its allocations.",
         of: |host| host.cpu.booked,
     },
     PerHost {
@@ -430,13 +442,60 @@ const PER_HOST: [PerHost; 4] = [
     },
     PerHost {
         name: "js_host_memory_booked_bytes",
-        help: "Memory booked on each host.",
+        help: "Memory booked on each host: on a host whose memory the placer books by curve, its sum now (its jobs' memory curves at their own ages, the scheduler's other leases and the correction of its reading); on any other, among them a host the last walk did not offer (cordoned, draining or held), the flat bookings of its allocations.",
         of: |host| host.memory.booked,
     },
     PerHost {
         name: "js_host_memory_free_bytes",
         help: "Memory free on each host, of what it may book.",
         of: |host| host.memory.free,
+    },
+    PerHost {
+        name: "js_host_cpu_booked_flat_millicores",
+        help: "CPU booked on each host by the flat bookings of its allocations, in thousandths of a core, whatever the host is booked by.",
+        of: |host| host.cpu_flat,
+    },
+    PerHost {
+        name: "js_host_memory_booked_flat_bytes",
+        help: "Memory booked on each host by the flat bookings of its allocations, whatever the host is booked by.",
+        of: |host| host.memory_flat,
+    },
+];
+
+/// A gauge of each host that has a sum: its name, its help, and how it is read from a host.
+struct PerSum {
+    name: &'static str,
+    help: &'static str,
+    of: fn(&HostSeen) -> Option<String>,
+}
+
+/// How far ahead a sum first reaches its largest total, in seconds.
+fn offset_of(sum: SumView) -> String {
+    seconds(Duration::from_millis(sum.max_offset_ms))
+}
+
+/// The gauges of the largest total of each host's sum and where it is first reached: a line for
+/// each host the placer books that resource of by curve.
+const PER_SUM: [PerSum; 4] = [
+    PerSum {
+        name: "js_host_cpu_booked_max_millicores",
+        help: "The largest total of each curve host's CPU sum over every offset ahead, as the last placement walk ended, in thousandths of a core; a host not booked by curve has no line.",
+        of: |host| host.cpu_sum.map(|sum| sum.max.to_string()),
+    },
+    PerSum {
+        name: "js_host_memory_booked_max_bytes",
+        help: "The largest total of each host's memory sum over every offset ahead, as the last placement walk ended; a host whose memory is not booked by curve has no line.",
+        of: |host| host.memory_sum.map(|sum| sum.max.to_string()),
+    },
+    PerSum {
+        name: "js_host_cpu_booked_max_offset_seconds",
+        help: "How far ahead, in seconds, the largest total of each curve host's CPU sum (js_host_cpu_booked_max_millicores) is first reached; a host not booked by curve has no line.",
+        of: |host| host.cpu_sum.map(offset_of),
+    },
+    PerSum {
+        name: "js_host_memory_booked_max_offset_seconds",
+        help: "How far ahead, in seconds, the largest total of each host's memory sum (js_host_memory_booked_max_bytes) is first reached; a host whose memory is not booked by curve has no line.",
+        of: |host| host.memory_sum.map(offset_of),
     },
 ];
 
@@ -446,6 +505,15 @@ fn hosts(out: &mut String, seen: &Snapshot) {
         for host in &seen.hosts {
             let host_label = label(host.host.as_str());
             let _ = writeln!(out, "{name}{{host=\"{host_label}\"}} {}", of(host));
+        }
+    }
+    for PerSum { name, help, of } in PER_SUM {
+        family(out, name, "gauge", help);
+        for host in &seen.hosts {
+            if let Some(value) = of(host) {
+                let host_label = label(host.host.as_str());
+                let _ = writeln!(out, "{name}{{host=\"{host_label}\"}} {value}");
+            }
         }
     }
     let name = "js_host_whole_mark";
@@ -463,13 +531,12 @@ fn hosts(out: &mut String, seen: &Snapshot) {
 }
 
 /// The families of the memory shadow, written only while it runs (`--placement-curves shadow`
-/// and `on`): how each placement compared with what the mean memory charge would have placed,
-/// each host's last reading and charge, and what each prediction of a host's or a running job's
-/// memory later met ([`memory_held`]). They count; the mean charge on the hosts whose memory the
+/// and `on`): how each placement compared with what the memory sum would have placed,
+/// each host's last reading and charge. They count; the memory sum on the hosts whose memory the
 /// walk judges under `on` is the placer's.
 fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     let name = "js_memory_remaining_max_placements_total";
-    let help = "Placements of queued jobs by how the mean memory charge (each job its class's recency-weighted remaining row, no margin) would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the job's row did not fit the charge of the host it was placed on).";
+    let help = "Placements of queued jobs by how the memory sum (each job its class's curve read at its own age, corrected by what its host reads, no margin) would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the job's curve did not fit the sum of the host it was placed on).";
     family(out, name, "counter", help);
     let verdicts = [
         ("same", view.remaining_same),
@@ -479,7 +546,7 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
     for (verdict, count) in verdicts {
         let _ = writeln!(out, "{name}{{verdict=\"{verdict}\"}} {count}");
     }
-    let help = "The time, summed over the placements counted sooner by the mean memory charge, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
+    let help = "The time, summed over the placements counted sooner by the memory sum, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds.";
     counter(
         out,
         "js_memory_remaining_max_sooner_milliseconds_total",
@@ -497,7 +564,7 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
         (
             "js_host_memory_remaining_max_bytes",
             "gauge",
-            "The fullest slot of each host's mean memory charge (its jobs' mean rows, its other leases and what its reading showed beyond them), as the last placement walk ended, in bytes; a host with no fresh reading, or one refused for want of swap, has no line.",
+            "The largest total of each host's memory sum (its jobs' curves, its other leases and the correction by what its reading showed), as the last placement walk ended, in bytes; a host with no fresh reading, or one refused for want of swap, has no line.",
             |seen| seen.remaining_bytes,
         ),
     ];
@@ -509,78 +576,56 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             }
         }
     }
-    memory_held(out, &view.held);
 }
 
-/// The families of step A of `docs/design/memory-host-charge.md`, written with the memory
-/// shadow's: for each host, charge and slot ahead, what was held over what was predicted, and
-/// the pairs in which it was above and by how much, for the hosts' charges
-/// (`js_host_memory_held_*`) and for the running jobs' own rows (`js_job_memory_held_*`).
-fn memory_held(out: &mut String, held: &MemoryHeld) {
-    let series = [
-        (
-            "js_host_memory_held",
-            "each host's memory charge H(k) as a placement walk ended, against the host's first reading at or after the moment slot k ahead is for (within 15 s of it), counted only while no job was placed on the host since the prediction",
-            &held.hosts,
-        ),
-        (
-            "js_job_memory_held",
-            "each running job's own row at slot k ahead as a placement walk ended, against the job's first report from its host at or after the moment slot k ahead is for (within 15 s of it), whatever was placed since",
-            &held.jobs,
-        ),
-    ];
-    for (prefix, what, hosts) in series {
-        let mut rows: Vec<(String, &HeldCount)> = Vec::new();
-        for (host, pairs) in hosts {
-            let host = label(host.as_str());
-            for (charge, counts) in [("today", &pairs.today), ("mean", &pairs.mean)] {
-                for (slot, count) in HELD_SLOTS.iter().zip(counts) {
-                    let labels = format!("host=\"{host}\",slot=\"{slot}\",charge=\"{charge}\"");
-                    rows.push((labels, count));
+/// The families of what each host's predictions of its sums later met (`js_host_sum_prediction_*`
+/// and `js_host_sum_predictions_total`): for each host, resource, offset ahead and definition,
+/// what its first reading at or after the moment (within 15 s of it) showed less what its sum
+/// predicted for the moment, summed with its sign and without it, and how many pairs. The
+/// definitions are `ended0` (the sum placement reads, a run that has ended counting 0) and
+/// `survivor` (each point the mean over only the runs that reached it). Nothing is placed by them.
+fn predictions(out: &mut String, predictions: &BTreeMap<HostId, HostErrors>) {
+    let mut rows: Vec<(String, js_sched_placer::curves::Errors)> = Vec::new();
+    for (host, errors) in predictions {
+        let host = label(host.as_str());
+        for resource in RecordResource::ALL {
+            for (offset, ms) in RECORD_OFFSETS_MS.iter().enumerate() {
+                for definition in RecordDefinition::ALL {
+                    let labels = format!(
+                        "host=\"{host}\",resource=\"{}\",offset_seconds=\"{}\",definition=\"{}\"",
+                        resource.label(),
+                        ms / 1000,
+                        definition.label()
+                    );
+                    rows.push((labels, errors.of(resource, offset, definition)));
                 }
             }
         }
-        let name = format!("{prefix}_over_predicted");
-        let help = format!(
-            "What was held over what was predicted, one observation per pair (a prediction of 0 taken as one byte): {what}. charge is today (the memory charge the walk judges) or mean (the recency-weighted mean of the classes' recent runs, with no margin); slot is the memory slot ahead: 0, 8, 32, 64, 90 or 119, that is now, 16 s, 64 s, 128 s, 960 s and from 1888 s on. Nothing is placed by it."
-        );
-        family(out, &name, "histogram", &help);
-        for (labels, count) in &rows {
-            let mut below = 0;
-            for (bound, seen) in FIT_BOUNDS_PERMILLE.iter().zip(&count.ratio.counts) {
-                below += seen;
-                let le = placement::decimal(*bound);
-                let _ = writeln!(out, "{name}_bucket{{{labels},le=\"{le}\"}} {below}");
-            }
-            let total = count.ratio.count();
-            let _ = writeln!(out, "{name}_bucket{{{labels},le=\"+Inf\"}} {total}");
-            let sum = placement::decimal(count.ratio.sum_permille);
-            let _ = writeln!(out, "{name}_sum{{{labels}}} {sum}");
-            let _ = writeln!(out, "{name}_count{{{labels}}} {total}");
-        }
-        let name = format!("{prefix}_above_total");
-        let help = format!(
-            "The pairs of {prefix}_over_predicted in which what was held was above what was predicted."
-        );
-        family(out, &name, "counter", &help);
-        for (labels, count) in &rows {
-            let _ = writeln!(out, "{name}{{{labels}}} {}", count.above);
-        }
-        let name = format!("{prefix}_above_bytes_total");
-        let help = format!(
-            "What was held beyond what was predicted, in bytes, summed over the pairs counted in {prefix}_above_total."
-        );
-        family(out, &name, "counter", &help);
-        for (labels, count) in &rows {
-            let _ = writeln!(out, "{name}{{{labels}}} {}", count.above_bytes);
-        }
+    }
+    let name = "js_host_sum_prediction_error_signed_sum";
+    let help = "What each host's first reading at or after a moment (within 15 s of it) showed less what its sum predicted for the moment, summed over the pairs with its sign, in thousandths of a core for resource cpu and in bytes for memory. offset_seconds is how far ahead the prediction was made (0, 60, 300 or 900); definition is ended0 (the sum placement reads, a run that has ended counting 0) or survivor (each point the mean over only the runs that reached it). A placement on the host since the prediction drops it. Nothing is placed by it.";
+    family(out, name, "gauge", help);
+    for (labels, errors) in &rows {
+        let _ = writeln!(out, "{name}{{{labels}}} {}", errors.signed);
+    }
+    let name = "js_host_sum_prediction_error_abs_sum_total";
+    let help = "The distances between what each host's reading showed and what its sum predicted, summed over the pairs of js_host_sum_prediction_error_signed_sum without their sign, in the same units.";
+    family(out, name, "counter", help);
+    for (labels, errors) in &rows {
+        let _ = writeln!(out, "{name}{{{labels}}} {}", errors.absolute);
+    }
+    let name = "js_host_sum_predictions_total";
+    let help = "The pairs of js_host_sum_prediction_error_signed_sum: predictions a reading met within 15 s of their moment.";
+    family(out, name, "counter", help);
+    for (labels, errors) in &rows {
+        let _ = writeln!(out, "{name}{{{labels}}} {}", errors.pairs);
     }
 }
 
 /// The families of the curve mode, written only when the placer reads curves (`shadow` or
 /// `on`): the classes booking their curve and those booking flat, how many classes pass each of
-/// the four checks, and the fullest booked slot of each curve host (a host of none under
-/// `shadow`, which books no curve).
+/// the four checks, the largest total of each curve host's CPU sum (a host of none under
+/// `shadow`, which books no curve) and what each host's predictions of its sums later met.
 fn curves(out: &mut String, view: &CurveView) {
     let name = "js_curve_classes";
     let help = "Job classes with a profile, by how they are booked: curve (a CPU run kept, booked by their CPU curve under `on`) or flat (no CPU run kept, booked their flat number).";
@@ -624,8 +669,9 @@ fn curves(out: &mut String, view: &CurveView) {
     ] {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
+    predictions(out, &view.predictions);
     let name = "js_host_cpu_booked_peak_millicores";
-    let help = "The fullest slot of each curve host's booked CPU curve at the last placement pass, in thousandths of a core; js_host_cpu_booked_millicores stays the sum of flat bookings.";
+    let help = "The largest total of each curve host's CPU sum (its jobs' curves at their own ages and the reading's correction) at the last placement pass, in thousandths of a core: the figure of js_host_cpu_booked_max_millicores.";
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));

@@ -383,7 +383,6 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
                         16 * GIB,
                         32 * GIB,
                     ),
-                    None,
                 ),
             ),
         ),
@@ -394,7 +393,6 @@ fn a_host_refused_for_two_kinds_says_both_on_one_line() {
                 (
                     job.clone(),
                     refusal(js_sched::RefusalKind::ColdCap, 3, 1, 3),
-                    None,
                 ),
             ),
         ),
@@ -444,7 +442,7 @@ fn a_pass_says_its_refusals_in_one_info_line_with_the_counts() {
             measured_cpu_millis: None,
             terms: None,
         };
-        (kind, (count, (job.clone(), refusal, None)))
+        (kind, (count, (job.clone(), refusal)))
     };
     let tierstore = BTreeSet::from(["tierstore".to_owned()]);
     let refused = super::Refused {
@@ -535,30 +533,20 @@ fn a_cpu_curve_refusal_is_spelled_in_millicores() {
     );
 }
 
-/// Behaviour: a `cpu-curve` refusal that names the slot and what filled the host's table there
-/// says them after its figures, which read as they did without them, and then what the reading
-/// term is made of: `counted 9000m + new 2000m > limit 10000m slot=3 charges=6000m booked=2000m
-/// reading=1000m seen=5000m unseen=1000m overlap=400m busy=5500m pressure=500m`; with no usable
-/// reading on the host, `busy=none pressure=none` in place of the two figures. A refusal of
-/// another kind that carried them (no caller sets them on one) says its own figures alone:
+/// Behaviour: a `cpu-curve` refusal that names the offset at which the sum was largest and the readings'
+/// correction in the sum there says them after its figures, which read as they did without them, the offset to the millisecond:
+/// `counted 9000m + new 2000m > limit 10000m s=6.250s correction=+1500m`, and a correction
+/// below 0 says its sign (`correction=-400m`), and one of 0 says `correction=+0m`. A refusal of
+/// another kind that carried the terms (no caller sets them on one) says its own figures alone:
 /// `counted 9000m + new 2000m > limit 10000m (measured 9500m)` for a measured `cpu` refusal.
-/// Catches terms printed before or among the old figures, a missing unit, a figure said under
-/// another's name, a host with no reading said to have read 0, and terms said on a kind they do
-/// not belong to.
+/// Catches terms printed before or among the figures, a missing unit, a sign dropped from a
+/// negative correction, a millisecond part dropped from the offset, and terms said on a
+/// kind they do not belong to.
 #[test]
-fn a_cpu_curve_refusal_says_its_slot_and_terms_after_its_figures() {
+fn a_cpu_curve_refusal_says_its_offset_and_correction_after_its_figures() {
     let terms = js_sched::CurveTerms {
-        slot: 3,
-        charges: 6_000,
-        booked: 2_000,
-        reading: 1_000,
-        seen: 5_000,
-        unseen: 1_000,
-        overlap: 400,
-        measured: Some(js_sched::MeasuredSplit {
-            busy: 5_500,
-            pressure: 500,
-        }),
+        offset_ms: 6_250,
+        correction: 1_500,
     };
     let curve = Refusal {
         kind: RefusalKind::CpuCurve,
@@ -570,21 +558,21 @@ fn a_cpu_curve_refusal_says_its_slot_and_terms_after_its_figures() {
     };
     assert_eq!(
         super::figures(&curve),
-        "counted 9000m + new 2000m > limit 10000m slot=3 charges=6000m booked=2000m reading=1000m \
-         seen=5000m unseen=1000m overlap=400m busy=5500m pressure=500m"
+        "counted 9000m + new 2000m > limit 10000m s=6.250s correction=+1500m"
     );
-    let unread = Refusal {
-        terms: Some(js_sched::CurveTerms {
-            measured: None,
-            ..terms
-        }),
-        ..curve
-    };
-    assert_eq!(
-        super::figures(&unread),
-        "counted 9000m + new 2000m > limit 10000m slot=3 charges=6000m booked=2000m reading=1000m \
-         seen=5000m unseen=1000m overlap=400m busy=none pressure=none"
-    );
+    for (correction, said) in [(-400, "-400m"), (0, "+0m")] {
+        let moved = Refusal {
+            terms: Some(js_sched::CurveTerms {
+                correction,
+                ..terms
+            }),
+            ..curve
+        };
+        assert_eq!(
+            super::figures(&moved),
+            format!("counted 9000m + new 2000m > limit 10000m s=6.250s correction={said}")
+        );
+    }
     let cpu = Refusal {
         kind: RefusalKind::Cpu,
         measured_cpu_millis: Some(9_500),
@@ -593,6 +581,21 @@ fn a_cpu_curve_refusal_says_its_slot_and_terms_after_its_figures() {
     assert_eq!(
         super::figures(&cpu),
         "counted 9000m + new 2000m > limit 10000m (measured 9500m)"
+    );
+    let memory = Refusal {
+        kind: RefusalKind::MemoryCurve,
+        counted: 9 << 30,
+        new: 2 << 30,
+        limit: 10 << 30,
+        terms: Some(js_sched::CurveTerms {
+            offset_ms: 6_250,
+            correction: -(3 << 30),
+        }),
+        ..curve
+    };
+    assert_eq!(
+        super::figures(&memory),
+        "counted 9216MiB + new 2048MiB > limit 10240MiB s=6.250s correction=-3072MiB"
     );
 }
 

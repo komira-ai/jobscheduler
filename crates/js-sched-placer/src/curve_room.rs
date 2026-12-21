@@ -1,55 +1,46 @@
 //! What a host has room for by CPU curve under `--placement-curves on`
-//! (`docs/design/placement-profiles-live.md`, sections 3 to 5): the host's booked CPU at each
-//! slot of the next 128 s, the packing rule over it, and what `/metrics` reads of it.
+//! (`docs/design/placement-profiles-live.md`, sections 3 to 5): the host's CPU as one sum over the
+//! offsets ahead, the packing rule over it, and what `/metrics` reads of it.
 //!
-//! A host the settings book by curve ([`crate::curves::CurveHosts::books`]) has, for each walk,
-//! a table of 65 slots: `L(k) = sum_j C_j(k) - D(k) + R(k)`, where `C_j(k)` is what its live job
-//! `j` is charged `k` slots ahead at its age ([`js_sizing::Curve::charge`] of the curve it books,
-//! its class's or under `--placement-kind-curves on` its kind's; when it books flat, its flat
-//! number at each slot some run of its class reached and nothing after,
-//! [`js_sizing::Curve::level`], or its flat number at every slot when its class has no
-//! profile), and the reading's correction fades into those predictions over the slots ahead
-//! ([`FADE_PERMILLE`]): `R(k)` is the larger of what the scheduler books beyond the jobs and
-//! what the host's readings show beyond the charges of the jobs they cover, faded to slot `k`,
-//! and `D(k)` what the readings show below those charges, faded the same way and never more than
-//! the charges at `k` of the covered jobs that book a curve ([`reading`]): a job that books flat
-//! is never lowered by a reading. A job
-//! fits the host when, at every slot, `L(k) + B(k)` is within the host's cores times the CPU
-//! slack, `B` being the job's own booking per slot ([`booking_of`]): its curve, or its flat
-//! number at every slot, each slot held to the host's cores ([`HostTable::held`]), which is the
-//! most a job can use there. A charge `C_j(k)` is held to the host's cores the same way. This
-//! replaces the CPU axis of the store's capacity check and the
-//! scheduler's CPU test on that host; memory, disk, GPUs and the rest stay as they are. A host
-//! the settings do not book, and every host under [`Curves::Off`] and [`Curves::Shadow`], is
-//! judged as ever. A job whose curve fits a curve host is offered the curve host it fits best
-//! first (where its fullest slot is the lowest, [`HostTable::fullest`]), and the other hosts only
-//! when that one does not take it ([`Curved::rest`]): elsewhere it books its flat number, which
-//! a host fills more slowly than its curve's burst, so without that a host the settings do not
-//! name would take the jobs the curve hosts are named to pack.
-//! Under [`Curves::Shadow`] the engine keeps the same live jobs and tables, and judges each flat
-//! placement round by them only to log the jobs the curve rule would place
-//! differently ([`shadow`]); nothing it places, books or refuses reads them, and a placement's
-//! commit keeps the projection of its host as a record of what the placer saw ([`predict`]).
+//! A host the settings book by curve ([`crate::curves::CurveHosts::books`]) has, for each walk, a
+//! table ([`HostTable`], over [`js_sizing::HostSum`]): the exact sum, to the millisecond, of its
+//! jobs' step functions. Each of its live jobs is a term: its class's curve conditioned on the job
+//! having reached its age ([`JobSizes::ahead_of`]), read from that age on, so two jobs of a class at
+//! different ages are summed at their own ages; a term ends where the class's runs end. A job
+//! whose class has no run, or that has outlived every kept run, is its flat figure for the first
+//! 62 s and nothing after; a job placed and not started is a term at age 0. What the scheduler
+//! holds beyond the jobs, `L`, is added at every offset, and the host's reading is one signed host
+//! term `h` faded into the sum over the next 62 s ([`js_sizing::FADE_PERMILLE`]): the reading less
+//! what the jobs it holds are predicted to be using and less `L` ([`reading`]). Nothing is a
+//! maximum of two figures and no job is counted in the reading and again as itself.
 //!
-//! A job allocated and not yet started is age 0, and no reading can hold its use yet; nor can the
-//! newest reading hold all of the use of a job that started inside or after its window. So the
-//! residual nets from the readings only the charges of the jobs that had started by the time the
-//! newest reading's window opened ([`Engine::window_opened`]) and whose leases ran that whole
-//! window ([`js_sched::Scheduler::covered_leases`]) ([`reading`]): a job placed and not started,
-//! or started since the window opened, stays booked at its whole charge however far the running
-//! jobs are above their curves, and every pass until a reading covers it counts it. Netted from
-//! the reading as soon as it started, a job a few hundred milliseconds old vanished from slot 0
-//! (the reading held none of its use, and its charge cancelled out of the excess), and each pass
-//! between two readings, seconds apart, filled the host again. The engine learns each live job's
-//! class, kind and start from the job table once a pass ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its
-//! flat number and, its start unknown, is netted from no reading.
+//! A job fits the host when, at every point of its curve above 0, the largest total over the
+//! point plus its figure is within the host's cores ([`HostTable::first_over`]): each term is held
+//! to the host's cores, the most a job can use there, and the limit is the cores, with no slack. A
+//! new job's curve is the one a running job of its class at age 0 is read by. This replaces the
+//! CPU axis of the store's capacity check and the scheduler's CPU test on that host; memory, disk,
+//! GPUs and the rest stay as they are. A host the settings do not book, and every host under
+//! [`Curves::Off`] and [`Curves::Shadow`], is judged as ever. A job whose curve fits a curve host is
+//! offered the curve host it fits best first (where the sum is lowest at its fullest,
+//! [`HostTable::fullest`]), and the other hosts only when that one does not take it
+//! ([`Curved::rest`]): elsewhere it books its flat number, which a host fills more slowly than its
+//! curve's burst, so without that a host the settings do not name would take the jobs the curve
+//! hosts are named to pack. Under [`Curves::Shadow`] the engine keeps the same live jobs and
+//! tables, and judges each flat placement round by them only to log the jobs the curve rule would
+//! place differently ([`shadow`]); nothing it places, books or refuses reads them, and a
+//! placement's commit keeps the projection of its host as a record of what the placer saw
+//! ([`predict`]). The engine learns each live job's class and start from the job table once a pass
+//! ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its flat
+//! number for its life, as one that named its CPU is, and, its start unknown, is in no reading. A
+//! job whose class has no kept run, or that has outlived every kept run, is charged its flat
+//! number for the first 62 s.
 //!
 //! The store holds a placement on a curve host to every axis but its CPU
 //! ([`Engine::commit_capacity`]), which it cannot judge by curve; what keeps two servers (an
-//! update's overlap) from both booking a slot's room is that each placement carries the
-//! host's live allocations it was decided on, and the store refuses it when the host holds
-//! another ([`js_jobs::Placement::seen`]). A curve is booked only here: the booking a job is
-//! stored and committed with, and its agent's `cpu.weight`, are its flat number in every mode.
+//! update's overlap) from both booking the room is that each placement carries the host's live
+//! allocations it was decided on, and the store refuses it when the host holds another
+//! ([`js_jobs::Placement::seen`]). A curve is judged only here: the booking a job is stored and
+//! committed with, and its agent's `cpu.weight`, are its flat number in every mode.
 //!
 //! A job of a curve class that no curve host fits waits, however long, and is never tested with
 //! its flat number instead: its flat number is its class's sustained level, below its bursts.
@@ -57,8 +48,8 @@
 //! earlier submit), and the first job placed nowhere holds the curve host where its curve fits
 //! first, at that start ([`HostTable::earliest`], [`js_sched::walk_in_order`]): a job behind it
 //! takes that host only if all it uses ends by then, so a job submitted later takes none of the
-//! room it waits for there; and since its booking is held to each host's cores, the host it
-//! holds fits it once the host's other bookings and readings leave room.
+//! room it waits for there; and since its curve is held to each host's cores, the host it holds
+//! fits it once the host's other jobs' curves and its reading leave room.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,19 +57,24 @@ use js_jobs::{
     AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, IdSource, JobId, JobRecord,
     JobStore, Needs,
 };
-use js_sched::{CurveTerms, LoadView, MeasuredSplit, Refusal, RefusalKind};
-use js_sizing::{CURVE_SLOTS, Curve, Key, TAIL_SLOT};
+use js_sched::Refusal;
+use js_sizing::{HostSum, JobCurve, JobTerm, Key};
 use js_types::sched::{FarmTime, WorkerId};
 use js_types::{CpuBasis, HostId, Slots};
 use tracing::warn;
 
+use super::curve_oldest::{OldestRoom, OldestWatch};
 use super::jobs::JobHosts;
 use super::jobs_walker::Walker;
+use super::memory_room::FOR_LIFE_MS;
 use super::{Engine, jobs};
-use crate::curves::CurveView;
+use crate::curves::{CurveView, SumView};
 use crate::map;
 use crate::place::SchedPlacer;
-use crate::sizes::{Curves, JobSizes, MeanKeys, SIZE_FALLBACK_LABEL, class_name, millis};
+use crate::sizes::{
+    CurveCache, Curves, FLAT_TERM_MS, JobSizes, MeanKeys, Resource, SIZE_FALLBACK_LABEL,
+    class_name, millis, prediction_slots,
+};
 
 /// A live allocation on a host, as the host's table charges it, and as the memory shadow
 /// projects it.
@@ -92,42 +88,40 @@ pub(super) struct LiveJob {
     pub(super) flat_millis: u64,
     /// What its allocation books of memory, in bytes: its flat memory booking.
     pub(super) memory_bytes: u64,
-    /// Its class, once its record is read, when it books by its class's curve: it left its CPU
-    /// at 0 ([`leaves_cpu`]). A job that named its CPU is charged its flat number, as it was
-    /// booked.
-    pub(super) key: Option<Key>,
-    /// Its kind, once its record is read, when it left its CPU at 0 and names one: under
-    /// `--placement-kind-curves on` it is charged its kind's curve while its class has no
-    /// curve ([`JobSizes::job_curve`]).
-    pub(super) kind: Option<Key>,
+    /// The keys of its class and kind, once its record is read, when it left its CPU at 0
+    /// ([`leaves_cpu`]): it is read by its class's curve at its age, or under
+    /// `--placement-kind-curves on` its kind's while its class has none
+    /// ([`JobSizes::ahead_of`]). A job that named its CPU, or whose record is unread, is charged
+    /// its flat number for its life ([`FOR_LIFE_MS`]), as it was booked.
+    pub(super) cpu_keys: Option<MeanKeys>,
     /// Its class, once its record is read, when it left its memory at 0 ([`leaves_memory`]):
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
     /// projected at its flat memory booking.
     pub(super) memory_key: Option<Key>,
-    /// The name of its class ([`class_name`]), once its record is read, when it left its memory
-    /// at 0: what a `memory-curve` refusal of its host names it by ([`super::memory_terms`]).
-    pub(super) memory_class: Option<String>,
-    /// What its flat memory figure is read from, once its record is read, when it left its memory
-    /// at 0: the memory shadow's mean charge reads it ([`super::memory_mean`]).
+    /// What its memory curve and its flat memory figure are read from, once its record is read,
+    /// when it left its memory at 0: its host's memory sum reads it ([`super::memory_sum`]).
     pub(super) mean_keys: Option<MeanKeys>,
     /// When it started, in milliseconds since the epoch, once it has.
     pub(super) started_ms: Option<u64>,
 }
 
-/// The CPU booking of a queued job that books by its class's curve, or its kind's.
+/// The CPU curve of a queued job whose class has one, or whose kind has one under
+/// `--placement-kind-curves on`.
 #[derive(Debug, Clone)]
 pub(super) struct Shaped {
-    /// What it books at each slot.
-    pub(super) curve: Curve,
+    /// What the job is predicted to use from its start, in millicores, from the curve of its class
+    /// at age 0; not yet held to a host's cores.
+    pub(super) curve: JobCurve,
 }
 
 /// The curve of a queued job's kind, when its class has no curve and its kind has one
-/// (`JobCurve::kind` of `crate::sizes`), for the prediction its placement keeps.
+/// ([`JobSizes::kind_curve_of`]), for the prediction its placement keeps.
 #[derive(Debug, Clone)]
 pub(super) struct KindCurve {
     /// The kind's name, its `size-fallback` label.
     pub(super) name: String,
-    /// What the kind's curve books at each slot, in millicores.
+    /// What the kind's curve predicts at each slot, in millicores, in the slots of a prediction
+    /// ([`prediction_slots`]).
     pub(super) slots: Slots,
 }
 
@@ -138,245 +132,22 @@ pub(super) struct CurveBook {
     /// engine read of their jobs.
     pub(super) live: BTreeMap<JobId, LiveJob>,
     /// The table of each curve host of the walk under way, or of the last walk.
-    tables: BTreeMap<HostId, HostTable>,
-    /// The fullest booked slot of each curve host as the last walk ended.
-    peaks: BTreeMap<HostId, u64>,
+    pub(super) tables: BTreeMap<HostId, HostTable>,
+    /// The curves the walk under way has read, so a class's runs are weighed once at its time.
+    pub(super) curves: CurveCache,
+    /// Each curve host's sum as the last walk ended: its total now, the largest total it reaches
+    /// ahead and where.
+    sums: BTreeMap<HostId, SumView>,
     /// Under [`Curves::Shadow`], the queued jobs logged as placed by their curve while the flat
     /// placement placed them nowhere: logged once while they wait, until placed or gone from the
     /// queue ([`shadow`]).
     shadowed: BTreeSet<JobId>,
+    /// The oldest queued job of the pass and what the walk found of its CPU room on the tables
+    /// ([`super::curve_oldest`]).
+    pub(super) oldest: OldestWatch,
     /// What each job placed in the walk under way was predicted, kept until the walk hands the
     /// placements to their commits ([`predict`]).
     predictions: BTreeMap<JobId, js_types::Prediction>,
-}
-
-/// How much of what a host's reading shows beyond or below the charges of the jobs it covers is
-/// still there `k` slots (2 s each) ahead, in thousandths, for `k` from 0 to 30; nothing from 60 s on.
-/// MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts
-/// (`docs/design/placement-profiles-live.md`, "The packing rule"): the regression on itself of what the jobs on a host used
-/// beyond what they booked, second by second, at lags of 2 to 60 s (0.76 at 2 s, 0.59 at 4 s,
-/// 0.48 at 6 s, 0.39 at 8 s, 0.34 at 10 s, 0.29 at 12 s, 0.20 at 16 s, 0.15 at 20 s, 0.10 at 30
-/// and 40 s, 0.02 at 60 s), joined by straight lines: slot `k` is the lag of `2k` seconds.
-pub(super) const FADE_PERMILLE: [u64; 31] = [
-    1000, 760, 590, 480, 390, 340, 290, 245, 200, 175, 150, 140, 130, 120, 110, 100, 100, 100, 100,
-    100, 100, 92, 84, 76, 68, 60, 52, 44, 36, 28, 20,
-];
-
-/// `value` faded to `slot` ([`FADE_PERMILLE`]), rounded up: 0 from slot 31 on.
-fn faded(value: u64, slot: usize) -> u64 {
-    let permille = FADE_PERMILLE.get(slot).copied().unwrap_or(0);
-    u64::try_from((u128::from(value) * u128::from(permille)).div_ceil(1000)).unwrap_or(u64::MAX)
-}
-
-/// A curve host's booked CPU at each slot.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct HostTable {
-    /// `sum_j C_j(k)` for each slot `k`, the last being the slot from 128 s on.
-    charges: Vec<u64>,
-    /// The part of `charges` of the jobs that had started by the time the newest accepted
-    /// reading's window opened and whose lease that reading covers (it ran the whole window,
-    /// [`js_sched::Scheduler::covered_leases`]): the jobs whose use the reading holds, the only
-    /// charges netted from it.
-    seen: Vec<u64>,
-    /// The part of `seen` of the jobs that book a curve: the only charges a reading below them
-    /// lowers.
-    covered: Vec<u64>,
-    /// What the scheduler books beyond the jobs, at every slot ([`reading`]).
-    booked: u64,
-    /// What the readings show beyond the charges of the jobs they cover now, faded over the slots
-    /// ahead.
-    above: u64,
-    /// What the readings show below the charges of the jobs they cover now, faded over the slots
-    /// ahead.
-    below: u64,
-    /// The slot-0 charges of the jobs not seen that started by the time the newest reading's
-    /// window closed, and of those charges the share of the window each ran ([`split`]): said in a
-    /// refusal, never booked.
-    unseen: (u64, u64),
-    /// The demand the newest reading measured, split into busy and pressure ([`split`]): said in a
-    /// refusal, never booked.
-    measured: Option<MeasuredSplit>,
-    /// The host's cores, in millicores: the most a job can use there at any slot.
-    cores: u64,
-    /// The most the host may be booked: its cores times the CPU slack.
-    limit: u64,
-}
-
-impl HostTable {
-    /// `per_slot` with each slot held to the host's cores: a job uses at most every core the
-    /// host has, so a curve whose peak is above them books the whole host's cores at that slot
-    /// and no more, and fits the host once nothing else is booked or read there.
-    fn held(&self, per_slot: &[u64]) -> Vec<u64> {
-        per_slot
-            .iter()
-            .map(|slot| (*slot).min(self.cores))
-            .collect()
-    }
-
-    /// `R(k)`: the larger of what the scheduler books beyond the jobs and the reading's excess
-    /// faded to slot `k`.
-    fn residual(&self, slot: usize) -> u64 {
-        self.booked.max(faded(self.above, slot))
-    }
-
-    /// `C(k) - D(k)`: the charges of the jobs at slot `k`, lowered by the reading's shortfall
-    /// faded to it, never by more than the charges there of the jobs a reading covers.
-    fn read_charge(&self, slot: usize) -> u64 {
-        let charged = self.charges.get(slot).copied().unwrap_or(0);
-        let covered = self.covered.get(slot).copied().unwrap_or(0);
-        charged.saturating_sub(faded(self.below, slot).min(covered))
-    }
-
-    /// `L(k)`: the charges of the jobs at slot `k` as the readings correct them, and the residual.
-    fn load(&self, slot: usize) -> u64 {
-        self.read_charge(slot).saturating_add(self.residual(slot))
-    }
-
-    /// The table as a prediction records it: at each slot the load beyond what the scheduler
-    /// books at every slot, which the record keeps as its residual.
-    fn projected(&self) -> Vec<u64> {
-        let slots = 0..self.charges.len();
-        slots
-            .map(|slot| self.load(slot).saturating_sub(self.booked))
-            .collect()
-    }
-
-    /// The first slot at which a job booking `booking` does not fit.
-    fn first_slot_over(&self, booking: &[u64]) -> Option<usize> {
-        let over =
-            |(slot, new): &(usize, &u64)| self.load(*slot).saturating_add(**new) > self.limit;
-        booking.iter().enumerate().find(over).map(|(slot, _)| slot)
-    }
-
-    /// What filled the table at `slot`: the jobs' charges as the readings correct them, what the
-    /// scheduler books beyond the jobs, and what the reading's excess faded there adds beyond
-    /// that (the residual is the larger of the two), so the three sum to [`HostTable::load`].
-    fn terms(&self, slot: usize) -> CurveTerms {
-        CurveTerms {
-            slot,
-            charges: self.read_charge(slot),
-            booked: self.booked,
-            reading: faded(self.above, slot).saturating_sub(self.booked),
-            seen: self.seen.first().copied().unwrap_or(0),
-            unseen: self.unseen.0,
-            overlap: self.unseen.1,
-            measured: self.measured,
-        }
-    }
-
-    /// The first slot at which a job booking `booking` does not fit, as a refusal that names the
-    /// slot and what filled the table there ([`HostTable::terms`]).
-    fn first_over(&self, booking: &[u64]) -> Option<Refusal> {
-        self.first_slot_over(booking).map(|slot| Refusal {
-            kind: RefusalKind::CpuCurve,
-            counted: self.load(slot),
-            new: booking.get(slot).copied().unwrap_or(0),
-            limit: self.limit,
-            measured_cpu_millis: None,
-            terms: Some(self.terms(slot)),
-        })
-    }
-
-    /// The first slot from now at which a job booking `booking` from its start fits at every
-    /// slot of its booking, the host's load read at the slot the job would then be at; a slot
-    /// past the last reads the last. [`TAIL_SLOT`] when it fits at none before it: a start the
-    /// table cannot tell is no earlier than that, since the table holds what runs from then on
-    /// at every slot after.
-    pub(super) fn earliest(&self, booking: &[u64]) -> usize {
-        let fits_from = |start: &usize| {
-            let at = |slot: usize| self.load(slot.saturating_add(*start).min(TAIL_SLOT));
-            let fits = |(slot, new): (usize, &u64)| at(slot).saturating_add(*new) <= self.limit;
-            booking.iter().enumerate().all(fits)
-        };
-        (0..TAIL_SLOT).find(fits_from).unwrap_or(TAIL_SLOT)
-    }
-
-    /// The fullest slot of the host's predicted curve with `booking` added: the jobs' charges as
-    /// the reading corrects them near now, in both directions ([`HostTable::read_charge`] and the
-    /// reading's excess faded to each slot), but not what the scheduler books beyond the jobs.
-    /// The walk offers a job first the curve host where this is the lowest
-    /// ([`Engine::by_curve`]), and the pack limit reads it as the host's booked CPU.
-    fn fullest(&self, booking: &[u64]) -> u64 {
-        let slots = booking.iter().enumerate();
-        let at = |(slot, new): (usize, &u64)| {
-            let read = self
-                .read_charge(slot)
-                .saturating_add(faded(self.above, slot));
-            read.saturating_add(*new)
-        };
-        slots.map(at).max().unwrap_or(0)
-    }
-
-    /// The fullest slot of the charges.
-    fn peak(&self) -> u64 {
-        self.charges.iter().copied().max().unwrap_or(0)
-    }
-
-    /// Adds a job's `charges` to the table; to the seen part too when the newest reading `seen`
-    /// it (it had started when the reading's window opened, and the reading covers its lease),
-    /// and to the covered part when it was
-    /// seen and books a `curve`.
-    fn add(&mut self, charges: &[u64], (seen, curve): (bool, bool)) {
-        let parts = [
-            (&mut self.charges, true),
-            (&mut self.seen, seen),
-            (&mut self.covered, seen & curve),
-        ];
-        for (part, adds) in parts {
-            let part = part.iter_mut().filter(|_| adds);
-            for (held, charge) in part.zip(charges) {
-                *held = held.saturating_add(*charge);
-            }
-        }
-    }
-}
-
-/// What a job books at each slot: `curve`'s booking, or `flat_millis` at every slot.
-fn booking_of(curve: Option<&Curve>, flat_millis: u64) -> Vec<u64> {
-    let slots = 0..CURVE_SLOTS;
-    slots
-        .map(|slot| curve.map_or(flat_millis, |curve| curve.booking(slot)))
-        .collect()
-}
-
-/// What a running job `age_ms` old is charged at each slot ahead: `curve`'s charge, or
-/// `flat_millis` at every slot.
-fn charges_of(curve: Option<&Curve>, age_ms: u64, flat_millis: u64) -> Vec<u64> {
-    let slots = 0..CURVE_SLOTS;
-    let charge = |curve: &Curve, slot| curve.charge(age_ms, slot, flat_millis);
-    slots
-        .map(|slot| curve.map_or(flat_millis, |curve| charge(curve, slot)))
-        .collect()
-}
-
-/// What a host's readings and its scheduler charge say beside its jobs' charges, as
-/// `(booked, above, below)`, all saturating: `booked = bookings - flat_sum`, what the scheduler
-/// books beyond the jobs at every slot; `above = measured + vm - seen`, what the readings show
-/// beyond the charges of the jobs they hold now; and `below = covered - measured - vm`, what they
-/// show below them (one of the two is 0). `seen` is the slot-0 charges of the started jobs whose
-/// lease ran the whole newest window, the only jobs whose use the reading holds: a job that
-/// started inside the window, or since, uses CPU no reading shows yet, so netting its charge from
-/// the reading would hide it, and it is charged in full until a reading covers it. `covered` is
-/// the part of `seen` of the jobs that book a curve: a job that books flat is booked at its flat
-/// number, so it is not lowered. `bookings` is what the scheduler books on the
-/// host, every action lease at its flat cost and the VMs, and no reading (a reading in it would
-/// hold the host at the reading at every slot, and nothing would fade), `flat_sum` what the host's
-/// live jobs book, `measured` the cores its readings show demanded, busy and waiting for a CPU
-/// ([`LoadView::measured_cpu_millis`]; 0 with no usable reading, which lowers nothing) and `vm`
-/// the VMs' CPU. The table fades `above` and `below` into the jobs' predictions over
-/// the slots ahead ([`FADE_PERMILLE`]): the reading says what the host uses now, and the
-/// further ahead, the less of it is still there.
-fn reading(
-    bookings: u64,
-    flat_sum: u64,
-    (measured, vm): (Option<u64>, u64),
-    (seen, covered): (u64, u64),
-) -> (u64, u64, u64) {
-    let booked = bookings.saturating_sub(flat_sum);
-    let read = measured.map(|measured| measured.saturating_add(vm));
-    let above = read.map_or(vm.saturating_sub(seen), |read| read.saturating_sub(seen));
-    let below = read.map_or(0, |read| covered.saturating_sub(read));
-    (booked, above, below)
 }
 
 /// `value * num / den`, saturating.
@@ -412,7 +183,7 @@ pub(super) struct Curved<'a> {
     /// curve host, and the curve hosts it fits other than its best fit; tried with them when none
     /// of those takes the job ([`Engine::or_on_the_rest`]). Empty when nothing was held back.
     pub(super) rest: Vec<&'a HostId>,
-    /// For each curve host the job fits, the fullest slot of its predicted curve with the job added
+    /// For each curve host the job fits, the fullest the host's sum gets with the job added
     /// ([`HostTable::fullest`]).
     pub(super) judged: BTreeMap<WorkerId, u64>,
 }
@@ -451,8 +222,8 @@ impl Engine {
     /// The capacity the store holds a placement on `host` to, which `capacity` is: the CPU
     /// lifted off a host that books by curve (rule 1 judged it, on a table of every live
     /// allocation the store holds there, which the placement's [`js_jobs::Placement::seen`]
-    /// holds the store to), the memory lifted off a host whose memory the walk judges slot by
-    /// slot ([`crate::room::Room::judge_memory`], `Engine::within_memory`, held to the store the
+    /// holds the store to), the memory lifted off a host whose memory the walk judges by the sum of
+    /// its jobs' memory curves ([`crate::room::Room::judge_memory`], `Engine::within_memory`, held to the store the
     /// same way), the rest as it is.
     pub(super) fn commit_capacity(
         &self,
@@ -483,15 +254,18 @@ impl Engine {
         let (curve_classes, flat_classes, checks) = self.sizes.curve_counts();
         let (memory_curve_classes, memory_flat_classes, memory_checks) =
             self.sizes.memory_curve_counts();
-        let host_peaks = match self.curves {
-            Curves::On => self.book.peaks.clone(),
+        let host_sums = match self.curves {
+            Curves::On => self.book.sums.clone(),
             Curves::Shadow | Curves::Off => BTreeMap::new(),
         };
+        let host_peaks = host_sums.iter().map(|(host, sum)| (host.clone(), sum.max));
         let view = CurveView {
             curve_classes,
             flat_classes,
             checks,
-            host_peaks,
+            host_peaks: host_peaks.collect(),
+            host_sums,
+            predictions: self.records.view.clone(),
             memory_curve_classes,
             memory_flat_classes,
             memory_checks,
@@ -536,10 +310,8 @@ impl Engine {
                     host: allocation.host.clone(),
                     flat_millis,
                     memory_bytes,
-                    key: None,
-                    kind: None,
+                    cpu_keys: None,
                     memory_key: None,
-                    memory_class: None,
                     mean_keys: None,
                     started_ms: None,
                 });
@@ -552,17 +324,14 @@ impl Engine {
         unstarted.map(|(job, _)| job.clone()).collect()
     }
 
-    /// Records what the record of a live job says: its class, its kind and when it started.
+    /// Records what the record of a live job says: its class and kind, and when it started.
     fn read_live_curve(&mut self, job: &JobRecord) {
         let started = job.started_at.map(|at| millis(at.as_duration()));
         let key = JobSizes::key_of(job);
-        let kind = JobSizes::fallback_key_of(job);
         let held = self.book.live.get_mut(&job.id);
         held.into_iter().for_each(|held| {
-            held.key = leaves_cpu(job).then(|| key.clone());
-            held.kind = leaves_cpu(job).then(|| kind.clone()).flatten();
+            held.cpu_keys = leaves_cpu(job).then(|| JobSizes::mean_keys_of(job));
             held.memory_key = leaves_memory(job).then(|| key.clone());
-            held.memory_class = leaves_memory(job).then(|| class_name(job));
             held.mean_keys = leaves_memory(job).then(|| JobSizes::mean_keys_of(job));
             held.started_ms = started;
         });
@@ -579,17 +348,38 @@ impl Engine {
         now: FarmTime,
     ) {
         let hosts: Vec<&HostId> = hosts.collect();
+        let offered: BTreeSet<HostId> = hosts.iter().map(|host| (*host).clone()).collect();
+        self.book.curves.clear();
         self.begin_memory_walk(&hosts, queued, now);
         let ids: BTreeSet<&JobId> = queued.iter().map(|job| &job.id).collect();
         self.book.shadowed.retain(|job| ids.contains(job));
         self.book.predictions.clear();
-        let curved = hosts.into_iter().filter(|host| self.judges_by_curve(host));
-        let tables = curved.map(|host| (host.clone(), self.table_of(host, now)));
-        self.book.tables = tables.collect();
+        let curved: Vec<&HostId> = hosts
+            .into_iter()
+            .filter(|host| self.judges_by_curve(host))
+            .collect();
+        let mut tables = BTreeMap::new();
+        for host in curved {
+            let table = self.table_of(host, now);
+            tables.insert(host.clone(), table);
+        }
+        self.book.tables = tables;
+        self.record_walk(&offered, now);
     }
 
-    /// The cores of `worker` and the most it may be booked, its cores times the CPU slack (0
-    /// and 0 for a worker the scheduler does not know).
+    /// Whether `term`, a new job's CPU from its start, fits the table of some curve host of the
+    /// walk, and which hosts the walk judges by their tables ([`super::curve_oldest`]).
+    pub(super) fn room_for(&self, term: &JobCurve) -> OldestRoom {
+        let tables = &self.book.tables;
+        OldestRoom {
+            fits: tables.values().any(|table| table.fits(term)),
+            hosts: tables.keys().cloned().collect(),
+        }
+    }
+
+    /// The cores of `worker` and the most a host judged by the scheduler's own CPU test may be
+    /// booked, its cores times the CPU slack (0 and 0 for a worker the scheduler does not know). A
+    /// curve host is held to its cores alone.
     fn limit_of(&self, worker: &WorkerId) -> (u64, u64) {
         let slack = u64::from(self.cpu_slack_permille);
         let cores = self
@@ -599,96 +389,97 @@ impl Engine {
         (cores, scale(cores, 1000 + slack, 1000))
     }
 
-    /// The table of `host` as the walk at `now` finds it.
-    fn table_of(&self, host: &HostId, now: FarmTime) -> HostTable {
+    /// The table of `host` as the walk at `now` finds it: a term for each of its live jobs, held to
+    /// the host's cores, `L` and the host term of its reading ([`reading`]).
+    pub(super) fn table_of(&mut self, host: &HostId, now: FarmTime) -> HostTable {
         let worker = map::worker(host);
-        let (cores, limit) = self.limit_of(&worker);
-        let mut table = HostTable {
-            charges: vec![0; CURVE_SLOTS],
-            seen: vec![0; CURVE_SLOTS],
-            covered: vec![0; CURVE_SLOTS],
-            booked: 0,
-            above: 0,
-            below: 0,
-            unseen: (0, 0),
-            measured: None,
-            cores,
-            limit,
-        };
+        let (cores, _) = self.limit_of(&worker);
+        let live = self.book.live.values().filter(|held| held.host == *host);
+        let live: Vec<(u64, Option<MeanKeys>, Option<u64>)> = live
+            .map(|held| (held.flat_millis, held.cpu_keys.clone(), held.started_ms))
+            .collect();
+        let mut terms = Vec::with_capacity(live.len());
+        let mut started_at = Vec::with_capacity(live.len());
         let mut flat_sum = 0u64;
-        let covered = self.sched.covered_leases(&worker);
-        let opened = self.window_opened(host);
-        let window = self.reading_window(host);
-        let live = self.book.live.iter().filter(|(_, held)| held.host == *host);
-        for (job, held) in live {
-            let age = held.started_ms.map(|at| now.as_millis().saturating_sub(at));
-            let booked = held.key.as_ref().and_then(|key| {
-                let curves = self
-                    .sizes
-                    .job_curve(key, held.kind.as_ref(), held.flat_millis, now);
-                curves.booked
-            });
-            // A job whose start is not read yet is charged its flat number at every slot: its
-            // age is unknown, and from age 0 its class's runs would end its charges ahead.
-            let life = || {
-                let key = held.key.as_ref().filter(|_| age.is_some());
-                key.and_then(|key| self.sizes.life_of(key, held.flat_millis))
-            };
-            let by_curve = booked.is_some();
-            let curve = booked.or_else(life);
-            let charges = charges_of(curve.as_ref(), age.unwrap_or(0), held.flat_millis);
-            let charges = table.held(&charges);
-            // Only a job the newest reading saw is netted from it: its lease ran the reading's
-            // whole window and the job had started when the window opened. One placed or started
-            // since uses CPU the reading does not hold yet, or holds only part of. Only a job
-            // that books a curve is lowered by a reading below the charges: one that books flat
-            // is charged a number the scheduler books it at, which a reading taken while it waits
-            // on I/O or starts up would lower just ahead of its burst.
-            let began = held.started_ms.zip(opened);
-            let seen = began.is_some_and(|(started, opened)| started <= opened)
-                && self
-                    .job_lease(job)
-                    .is_some_and(|lease| covered.contains(&lease));
-            table.add(&charges, (seen, by_curve));
-            table.add_unseen(&charges, held.started_ms.filter(|_| !seen), window);
-            flat_sum = flat_sum.saturating_add(held.flat_millis);
+        for (flat, keys, started) in live {
+            let curve = self.live_curve((flat, keys.as_ref(), started), now);
+            terms.push(JobTerm::new(curve.capped(cores)));
+            started_at.push(started);
+            flat_sum = flat_sum.saturating_add(flat);
         }
-        let seen = table.seen.first().copied().unwrap_or(0);
-        let covered = table.covered.first().copied().unwrap_or(0);
         let view = self.sched.load_view(&worker);
-        table.measured = view.as_ref().and_then(split::measured_of);
-        let read = view.map(|view| reading_of(&view, flat_sum, (seen, covered)));
-        (table.booked, table.above, table.below) = read.unwrap_or((0, 0, 0));
-        table
+        let leases = view
+            .as_ref()
+            .map_or(0, |view| reading::leases_of(view, flat_sum));
+        let read = view.as_ref().and_then(reading::reading_of);
+        let read = read.zip(self.reading_window(host));
+        let host_term = read.map_or(0, |(read, window)| {
+            let held = terms.iter().zip(&started_at);
+            let held = held.map(|(term, started)| {
+                reading::in_reading(term.curve().value_at(0), *started, window)
+            });
+            let held = held.fold(0u64, u64::saturating_add);
+            let signed = reading::host_term(read, held, leases);
+            signed.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+        });
+        HostTable::new(HostSum::new(terms, leases, host_term), cores)
     }
 
-    /// `walker` with the curve it books, when it books one: its job left its CPU at 0 (it is
-    /// `job`'s sized form), the mode is on (or shadow, which only judges by it) and its class
-    /// has a curve (it has kept a CPU run), or (under `--placement-kind-curves on`) its class
-    /// has none and its kind has one ([`JobSizes::job_curve`]), however long the job has waited;
-    /// with its kind's curve when that is the one it has, booked or not; and with its class's
-    /// name unless the mode is off.
-    pub(super) fn shaped(&self, walker: Walker, job: &JobRecord, now: FarmTime) -> Walker {
+    /// What a live job is predicted to use from now, in millicores, not yet held to the host's
+    /// cores: its class's curve conditioned on its age (age 0 for a job placed and not started), its
+    /// flat figure for the first 62 s when its class has no run or it has outlived every kept run
+    /// ([`JobSizes::ahead_of`]), and its booked flat number for its life ([`FOR_LIFE_MS`]) when it
+    /// named its CPU or its record is not read (`keys` is `None`), as the memory sum charges a job
+    /// that named its memory.
+    fn live_curve(
+        &mut self,
+        (flat, keys, started): (u64, Option<&MeanKeys>, Option<u64>),
+        now: FarmTime,
+    ) -> JobCurve {
+        let Some(keys) = keys else {
+            return JobCurve::held(flat, FOR_LIFE_MS);
+        };
+        let held = || JobCurve::held(flat, FLAT_TERM_MS);
+        let age = started.map_or(0, |at| now.as_millis().saturating_sub(at));
+        let curves = &mut self.book.curves;
+        let ahead = self.sizes.ahead_of(keys, Resource::Cpu, (age, now), curves);
+        ahead.map_or_else(held, |ahead| ahead.term())
+    }
+
+    /// `walker` with the CPU curve it is judged by, when it has one: its job left its CPU at 0 (it
+    /// is `job`'s sized form), the mode is on (or shadow, which only judges by it) and its class
+    /// has a curve (it has kept a CPU run), or (under `--placement-kind-curves on`) its class has
+    /// none and its kind has one ([`JobSizes::ahead_of`]), however long the job has waited; with the
+    /// flat figure it is charged for the first 62 s when it has none ([`Walker::cpu_flat`]); with
+    /// its kind's curve when that is the one it has, judged by it or not; and with its class's name
+    /// unless the mode is off.
+    pub(super) fn shaped(&mut self, walker: Walker, job: &JobRecord, now: FarmTime) -> Walker {
         let leaves = leaves_cpu(job);
-        let flat = walker.request.resources.cpu_millis;
-        let key = JobSizes::key_of(job);
-        let kind = JobSizes::fallback_key_of(job);
-        let curves = leaves.then(|| self.sizes.job_curve(&key, kind.as_ref(), flat, now));
-        let (booked, kind) = curves.map_or((None, None), |curves| (curves.booked, curves.kind));
+        let reads = leaves & (self.curves != Curves::Off);
+        let keys = JobSizes::mean_keys_of(job);
+        let curves = &mut self.book.curves;
+        let ahead = reads.then(|| self.sizes.ahead_of(&keys, Resource::Cpu, (0, now), curves));
+        let ahead = ahead.flatten();
+        let kind = reads.then(|| self.sizes.kind_curve_of(&keys, now, curves));
+        let curve = ahead.as_ref().and_then(|ahead| ahead.curve.clone());
+        let cpu_flat = ahead.map_or(walker.cpu_flat, |ahead| ahead.flat);
         let cpu_basis = match (self.curves, leaves) {
             (Curves::Off, _) => CpuBasis::NoProfile,
             (_, false) => CpuBasis::Named,
-            (_, true) => self.sizes.cpu_basis(&key, booked.as_ref()),
+            (_, true) => self.sizes.cpu_basis(&keys.own, curve.as_ref()),
         };
         let name = job.spec.labels.get(SIZE_FALLBACK_LABEL).map(str::to_owned);
-        let slots = kind.and_then(|c| Slots::new((0..CURVE_SLOTS).map(|s| c.booking(s)).collect()));
+        let slots = kind.flatten().as_ref().and_then(prediction_slots);
         let kind_curve = name
             .zip(slots)
             .map(|(name, slots)| KindCurve { name, slots });
-        let curve = booked.map(|curve| Shaped { curve });
         let class = (self.curves != Curves::Off).then(|| class_name(job));
+        let memory = self.queued_memory(job, walker.charge.memory_bytes, now);
         Walker {
-            curve,
+            curve: curve.map(|curve| Shaped { curve }),
+            memory,
+            cpu_flat,
+            cpu_named: !leaves,
             class,
             cpu_basis,
             kind_curve,
@@ -696,19 +487,17 @@ impl Engine {
         }
     }
 
-    /// The hosts of `free` the unread bound ([`Engine::within_unread`]) and then the curve rule
-    /// leave `walker`; under [`Curves::On`] (every host the bound leaves otherwise): those that
-    /// are no curve host of the walk, and the curve hosts it fits
-    /// at every slot, its booking held to each host's cores. A curve host it does not fit is
-    /// refused as `cpu-curve`, with the first slot over the cap. A walker with a curve that fits
-    /// none of the curve hosts is placed on none of them, however long it has waited. Of the
-    /// curve hosts it fits, it is offered first the one whose fullest slot with it added is the
-    /// lowest ([`HostTable::fullest`], the first of them in the walk's order on a tie): the
-    /// best fit, where its predicted peaks overlap least with the running jobs'. The other curve
-    /// hosts it fits are held back with [`Curved::rest`], for when the scheduler refuses that one
-    /// for something else.
+    /// The hosts of `free` the curve rule leaves `walker`; under [`Curves::On`]: those that are no
+    /// curve host of the walk, and the curve hosts it fits at every point of its curve above 0, its
+    /// curve held to each host's cores. A curve host it does not fit is refused as `cpu-curve`,
+    /// with the first point over the cores. A walker with a curve that fits none of the curve hosts
+    /// is placed on none of them, however long it has waited. Of the curve hosts it fits, it is
+    /// offered first the one whose sum is lowest at its fullest with it added
+    /// ([`HostTable::fullest`], the first of them in the walk's order on a tie): the best fit,
+    /// where its predicted peaks overlap least with the running jobs'. The other curve hosts it fits
+    /// are held back with [`Curved::rest`], for when the scheduler refuses that one for something
+    /// else.
     pub(super) fn by_curve<'a>(&mut self, walker: &Walker, free: Vec<&'a HostId>) -> Curved<'a> {
-        let free = self.within_unread(walker, free);
         let on = self.curves == Curves::On;
         let (curved, mut hosts): (Vec<&HostId>, Vec<&HostId>) = free
             .into_iter()
@@ -720,10 +509,8 @@ impl Engine {
                 judged: BTreeMap::new(),
             };
         }
-        let flat = walker.request.resources.cpu_millis;
-        let own = walker.curve.as_ref().map(|own| &own.curve);
-        let fitted = self.fit_tables(&curved, &booking_of(own, flat));
-        let by_own_curve = own.is_some() & !fitted.hosts.is_empty();
+        let fitted = self.fit_tables(&curved, &walker.cpu_term());
+        let by_own_curve = walker.curve.is_some() & !fitted.hosts.is_empty();
         for (host, refusal) in fitted.refused {
             self.book_refusal(&walker.job, map::worker(host), refusal);
         }
@@ -774,10 +561,10 @@ impl Engine {
         (granted, all)
     }
 
-    /// The hosts of `curved` whose table `booking`, held to the host's cores, fits at every slot,
-    /// each with the fullest slot of its charges with that booking added, and the refusal of each
-    /// it does not fit.
-    fn fit_tables<'a>(&self, curved: &[&'a HostId], booking: &[u64]) -> Fitted<'a> {
+    /// The hosts of `curved` whose sum `term`, held to the host's cores, fits at every point of it
+    /// above 0, each with the fullest the sum gets with that term added, and the refusal of each it
+    /// does not fit.
+    fn fit_tables<'a>(&self, curved: &[&'a HostId], term: &JobCurve) -> Fitted<'a> {
         let mut fitted = Fitted {
             hosts: Vec::new(),
             refused: Vec::new(),
@@ -786,36 +573,29 @@ impl Engine {
             .iter()
             .filter_map(|host| self.book.tables.get(*host).map(|table| (*host, table)));
         for (host, table) in tables {
-            let booking = table.held(booking);
-            match table.first_over(&booking) {
+            match table.first_over(term) {
                 Some(refusal) => fitted.refused.push((host, refusal)),
-                None => fitted.hosts.push((host, table.fullest(&booking))),
+                None => fitted.hosts.push((host, table.fullest(term))),
             }
         }
         fitted
     }
 
-    /// The first slot from now at which `walker`'s CPU fits `host` at every slot of its
-    /// booking ([`HostTable::earliest`]), held to the host's cores, when `host` books by curve in
-    /// this walk under [`Curves::On`]; `None` on any other host, whose CPU the walk cannot tell
-    /// ahead.
-    pub(super) fn cpu_start(&self, walker: &Walker, host: &HostId) -> Option<usize> {
+    /// Where, at or after `from_ms` from now, `walker`'s CPU fits `host` ([`HostTable::earliest`]),
+    /// held to the host's cores, when `host` books by curve in this walk under [`Curves::On`];
+    /// [`CpuStart::NotCurved`] on any other host, whose CPU the walk cannot tell ahead.
+    pub(super) fn cpu_start(&self, walker: &Walker, host: &HostId, from_ms: u64) -> CpuStart {
         let table = self.book.tables.get(host);
         let table = table.filter(|_| self.curves == Curves::On);
-        let flat = walker.request.resources.cpu_millis;
-        let own = walker.curve.as_ref().map(|own| &own.curve);
-        table.map(|table| table.earliest(&table.held(&booking_of(own, flat))))
+        table.map_or(CpuStart::NotCurved, |table| {
+            table
+                .earliest(&walker.cpu_term(), from_ms)
+                .map_or(CpuStart::Never, CpuStart::At)
+        })
     }
 
-    /// What `walker` is charged at each slot from its start, as a placement adds it to its
-    /// host's table ([`Engine::placed_by_curve`]).
-    pub(super) fn charges_from_start(walker: &Walker) -> Vec<u64> {
-        let flat = walker.request.resources.cpu_millis;
-        charges_of(walker.curve.as_ref().map(|own| &own.curve), 0, flat)
-    }
-
-    /// Tells `judged`, the fullest booked slot of each curve host the job may be placed on, to
-    /// the scheduler for `operation`: its pack limit reads that figure as the host's booked CPU.
+    /// Tells `judged`, the fullest sum of each curve host the job may be placed on, to the
+    /// scheduler for `operation`: its pack limit reads that figure as the host's booked CPU.
     pub(super) fn judge_cpu(
         &mut self,
         operation: js_types::sched::OperationId,
@@ -827,53 +607,41 @@ impl Engine {
     }
 
     /// Keeps the prediction of `walker`'s placement on `host` at `now` ([`predict`]), then adds
-    /// `walker` to its table, charged at age 0 and held to the host's cores (under
+    /// `walker` to its table, as a term at age 0 held to the host's cores (under
     /// [`Curves::Shadow`] too, where the table follows the flat placements), and forgets whether
     /// the shadow logged it while it waited.
     pub(super) fn placed_by_curve(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
         self.predict(walker, host, now);
+        self.record_placed(host);
         self.book.shadowed.remove(&walker.job);
-        let charges = Self::charges_from_start(walker);
+        let term = walker.cpu_term();
         self.book
             .tables
             .get_mut(host)
             .into_iter()
-            .for_each(|table| {
-                let held = table.held(&charges);
-                table.add(&held, (false, false));
-            });
+            .for_each(|table| table.add(&term));
     }
 
-    /// Keeps the fullest booked slot of each curve host as the walk ended, for `/metrics`, and
-    /// ends the memory shadow's walk at `now`.
-    pub(super) fn end_curve_walk(&mut self, now: FarmTime) {
-        self.end_memory_walk(now);
-        let peaks = self.book.tables.iter();
-        self.book.peaks = peaks
-            .map(|(host, table)| (host.clone(), table.peak()))
+    /// Keeps each curve host's sum as the walk ended (its total now, its largest total and where
+    /// that is first reached), for `/metrics`, and ends the memory shadow's walk.
+    pub(super) fn end_curve_walk(&mut self) {
+        self.end_memory_walk();
+        let sums = self.book.tables.iter();
+        self.book.sums = sums
+            .map(|(host, table)| (host.clone(), table.view()))
             .collect();
     }
 }
 
-/// [`reading`] of the host the scheduler's `view` shows, `seen` the slot-0 charges of its jobs
-/// the newest reading covers and of those of them that book a curve; a host in fallback has no
-/// usable reading.
-fn reading_of(view: &LoadView, flat_sum: u64, seen: (u64, u64)) -> (u64, u64, u64) {
-    let measured = view.measured_cpu_millis.filter(|_| !view.fallback);
-    let bookings = view.predicted_cpu_millis.saturating_add(view.vm_cpu_millis);
-    // A host with no usable reading (none yet, a stale or implausible one) keeps the scheduler's
-    // own charge as the floor of what it books, as the scheduler charges it.
-    let bookings = if view.fallback {
-        bookings.max(view.left_cpu_millis)
-    } else {
-        bookings
-    };
-    reading(
-        bookings,
-        flat_sum,
-        (measured.map(u64::from), view.vm_cpu_millis),
-        seen,
-    )
+/// Where a job's CPU fits a host ([`Engine::cpu_start`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CpuStart {
+    /// The host is no curve host of the walk: nothing tells when its CPU has room.
+    NotCurved,
+    /// A curve host whose sum has no start from which the job fits, even with every job ended.
+    Never,
+    /// The first start, in milliseconds from now, from which the job fits.
+    At(u64),
 }
 
 impl SchedPlacer {
@@ -915,8 +683,13 @@ impl SchedPlacer {
 mod fill;
 pub(super) use fill::Fill;
 
-#[path = "curve_split.rs"]
-mod split;
+#[path = "curve_reading.rs"]
+mod reading;
+pub(super) use reading::reading_of;
+
+#[path = "curve_table.rs"]
+mod table;
+use table::HostTable;
 
 #[path = "curve_shadow.rs"]
 pub(super) mod shadow;

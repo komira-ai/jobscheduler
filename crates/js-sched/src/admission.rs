@@ -555,7 +555,7 @@ impl Admission {
     pub(crate) fn note_refusal(&mut self, worker: &js_types::sched::WorkerId, refusal: Refusal) {
         let c = &mut self.counters;
         match refusal.kind {
-            RefusalKind::Cpu | RefusalKind::CpuCurve | RefusalKind::UnreadCpu => {
+            RefusalKind::Cpu | RefusalKind::CpuCurve => {
                 c.refused_cpu += 1;
             }
             RefusalKind::PredictedMemory | RefusalKind::MemoryCurve => {
@@ -592,6 +592,10 @@ pub struct LoadView {
     /// waited for a CPU (`NodeLoad::demand_millicores_since`), so a saturated host reads above
     /// its cores. `None` before the first window.
     pub measured_cpu_millis: Option<u32>,
+    /// Cores demanded, in millicores, over the newest window alone (the figure
+    /// `measured_cpu_millis` is the larger of with the window before it), for a caller that
+    /// believes a fall at once. `None` before the first window.
+    pub measured_newest_cpu_millis: Option<u32>,
     /// Of `measured_cpu_millis`, the cores busy over the window it was read from, in millicores;
     /// the rest of it is those busy cores times the share of that window in which some task
     /// waited for a CPU. `None` exactly when `measured_cpu_millis` is. Nothing is charged by it.
@@ -640,6 +644,7 @@ impl LoadView {
         Self {
             fallback: left.fallback,
             measured_cpu_millis: load.measured(),
+            measured_newest_cpu_millis: load.measured_newest(),
             measured_busy_cpu_millis: load.measured_busy(),
             working_set_bytes: load.working_set(),
             left_cpu_millis: left.cpu,

@@ -1,14 +1,15 @@
-//! How full a host would be with a job added, by both curves, and from when a job's memory fits a
-//! host whose memory the walk judges by curve.
+//! How full a host would be with a job added, by both sums, and from when a job's memory fits a
+//! host whose memory the walk judges by its sum.
 //!
-//! A job's **fill** of a host is the larger of the share of the host's CPU limit its fullest CPU
-//! slot would take with the job ([`HostTable::fullest`]) and the share of its schedulable memory
-//! its fullest memory slot would take, on a host whose memory the walk judges by curve
-//! ([`HostCharge`]); a host whose memory the room judges counts its CPU alone. A job's **memory
-//! start** on such a host is the first slot from now from which its memory charge from age 0 fits
-//! the running jobs' memory charges at every slot ahead.
+//! A job's **fill** of a host is the larger of the share of the host's CPU limit its sum would take
+//! at its fullest with the job ([`HostTable::fullest`]) and the share of its schedulable memory
+//! its memory sum would take at its fullest with the job, on a host whose memory the walk judges
+//! ([`HostCharge::fullest`]); a host whose memory the room judges counts its CPU alone. A job's
+//! **memory start** on such a host is the first moment from now from which its memory curve fits the
+//! host's memory sum at every point of it above 0 ([`HostCharge::earliest`]); its **start** on a
+//! host is the first moment from which both curves fit their sums ([`Engine::start_on`]).
 //!
-//! A job that waits holds the host where it fits first, its CPU curve and its memory charge both
+//! A job that waits holds the host where it fits first, its CPU curve and its memory curve both
 //! ([`Engine::reservation`]), and of the hosts with that start the one it would fill least; with no
 //! host whose start it can tell, the curve host it would fill least. Held instead at start 0 on the
 //! first curve host in the walk's order, as soon as no host had room for its memory now, each job
@@ -17,16 +18,17 @@
 //! other hosts ran the rest.
 //!
 //! A fill is compared exactly, as a fraction: a replay of the walk ranks the same way every time.
+//!
+//! [`HostCharge::fullest`]: super::super::memory_room::HostCharge::fullest
+//! [`HostCharge::earliest`]: super::super::memory_room::HostCharge::earliest
 
 use std::cmp::Ordering;
 
-use js_sizing::{MEMORY_SLOTS, START_SLOTS, memory_slot, memory_slot_ms};
+use js_sizing::JobCurve;
 use js_types::HostId;
-use js_types::sched::FarmTime;
 
 use super::super::jobs_walker::Walker;
-use super::super::memory_room::HostCharge;
-use super::{Engine, HostTable, booking_of};
+use super::{CpuStart, Engine, HostTable};
 
 /// `used / limit`, compared exactly; a limit of 0 is taken as 1.
 #[derive(Clone, Copy, Debug)]
@@ -69,95 +71,74 @@ impl PartialEq for Fill {
 impl Eq for Fill {}
 
 impl HostTable {
-    /// The share of the host's limit its fullest slot takes with `booking` added.
-    fn fill(&self, booking: &[u64]) -> Fill {
-        Fill::new(self.fullest(&self.held(booking)), self.limit)
-    }
-}
-
-impl HostCharge {
-    /// The share of the host's schedulable memory its fullest slot of `H(k) + B(k)` takes, `B`
-    /// being `booking`; a slot past either reads the last of `H` and nothing of `B`.
-    fn fill(&self, booking: &[u64]) -> Fill {
-        let slots = 0..self.jobs.len().max(booking.len()).max(1);
-        let at = |slot: usize| {
-            let new = booking.get(slot).copied().unwrap_or(0);
-            self.held_at(slot).saturating_add(new)
-        };
-        let fullest = slots.map(at).max().unwrap_or(0);
-        Fill::new(fullest, self.limit)
-    }
-
-    /// The first slot from now, in slots of 2 s, from which a job charged `booking` at each slot
-    /// of its age fits at every slot: `H` read over every slot each slot of `booking` overlaps
-    /// once shifted (a slot past the last reads the last), plus `B` there, within the host's
-    /// schedulable memory. `None` when it fits from no slot of the first 128 s.
-    fn earliest(&self, booking: &[u64]) -> Option<usize> {
-        let fits_from = |start: &usize| {
-            let from_ms = memory_slot_ms(*start).0;
-            let fits = |(slot, new): (usize, &u64)| {
-                let (begin, end) = memory_slot_ms(slot);
-                let first = memory_slot(from_ms.saturating_add(begin));
-                let last = end.map_or(MEMORY_SLOTS - 1, |end| {
-                    memory_slot(from_ms.saturating_add(end).saturating_sub(1))
-                });
-                let held = (first..=last).map(|slot| self.held_at(slot)).max();
-                held.unwrap_or(0).saturating_add(*new) <= self.limit
-            };
-            booking.iter().enumerate().all(fits)
-        };
-        (0..START_SLOTS).find(fits_from)
+    /// The share of the host's limit its sum takes at its fullest with `term` added.
+    fn fill(&self, term: &JobCurve) -> Fill {
+        Fill::new(self.fullest(term), self.limit())
     }
 }
 
 impl Engine {
-    /// What `walker` is charged of memory at each slot from age 0 at `now`, its remaining row
-    /// ([`Engine::remaining_age0`]), when the walk judges the memory of some host of `hosts`; empty
-    /// when it judges none of theirs.
-    pub(in crate::engine) fn memory_booking(
-        &mut self,
+    /// The first start at or after `from_ms`, in milliseconds from now, from which `walker`'s
+    /// memory curve fits `host`, on a host whose memory the walk judges
+    /// ([`HostCharge::earliest`](super::super::memory_room::HostCharge::earliest)); `None` when it
+    /// fits from no start, and on a host the walk refuses for want of swap
+    /// ([`Engine::refuses_unswapped`]). `from_ms` itself on any other host, whose memory the room
+    /// judges.
+    pub(in crate::engine) fn memory_start(
+        &self,
+        host: &HostId,
         walker: &Walker,
-        hosts: &[&HostId],
-        now: FarmTime,
-    ) -> Vec<u64> {
-        if !hosts.iter().any(|host| self.judges_memory(host)) {
-            return Vec::new();
-        }
-        let (row, _) = self.remaining_age0(&walker.job, walker.charge.memory_bytes, now);
-        row
-    }
-
-    /// The first slot from now, in slots of 2 s, from which `memory`, what a job is charged at each
-    /// slot of its age ([`Engine::memory_booking`]), fits `host`, on a host whose memory the walk
-    /// judges ([`HostCharge`]); `None` when it fits from no slot of the first 128 s, and on a host
-    /// the walk refuses for want of swap ([`Engine::refuses_unswapped`]). 0 on any other host,
-    /// whose memory the room judges.
-    pub(in crate::engine) fn memory_start(&self, host: &HostId, memory: &[u64]) -> Option<usize> {
+        from_ms: u64,
+    ) -> Option<u64> {
         if self.refuses_unswapped(host) {
             return None;
         }
         let charge = self.remaining.charges.get(host);
         let charge = charge.filter(|_| self.judges_memory(host));
-        charge.map_or(Some(0), |charge| charge.earliest(memory))
+        charge.map_or(Some(from_ms), |charge| {
+            charge.earliest(&walker.memory, from_ms)
+        })
     }
 
-    /// How full `host` would be with `walker` added (the module's doc), its memory charged
-    /// `memory` at each slot ([`Engine::memory_booking`]): the larger of its CPU fill, on a host
-    /// with a CPU table in this walk, and its memory fill, on a host whose memory the walk judges;
-    /// empty on a host with neither.
-    pub(in crate::engine) fn fill_of(
+    /// Whether `host` books by curve in this walk, and the first start, in milliseconds from now,
+    /// from which `walker` fits it by both curves at once: the CPU curve in the host's CPU sum
+    /// ([`Engine::cpu_start`]) and, on a host whose memory the walk judges, the memory curve in
+    /// its memory sum ([`Engine::memory_start`]). The start is where the fit test would first
+    /// accept the job were it offered the host then, which is neither resource's own earliest
+    /// start alone: when the CPU first fits at 4 s and the memory at 5 s, but the CPU does not fit
+    /// at 5 s and fits again only from 12 s, where the memory fits too, it is 12 s. `None` when the job fits from no start by either, and on a host that
+    /// books no CPU by curve.
+    pub(in crate::engine) fn start_on(
         &self,
         walker: &Walker,
         host: &HostId,
-        memory: &[u64],
-    ) -> Fill {
-        let flat = walker.request.resources.cpu_millis;
-        let own = walker.curve.as_ref().map(|own| &own.curve);
+    ) -> (bool, Option<u64>) {
+        let mut from = 0;
+        loop {
+            let cpu = match self.cpu_start(walker, host, from) {
+                CpuStart::At(at) => at,
+                CpuStart::Never => return (true, None),
+                CpuStart::NotCurved => return (false, None),
+            };
+            let Some(memory) = self.memory_start(host, walker, cpu) else {
+                return (true, None);
+            };
+            if memory == cpu {
+                return (true, Some(cpu));
+            }
+            from = memory;
+        }
+    }
+
+    /// How full `host` would be with `walker` added (the module's doc): the larger of its CPU
+    /// fill, on a host with a CPU table in this walk, and its memory fill, on a host whose memory
+    /// the walk judges; empty on a host with neither.
+    pub(in crate::engine) fn fill_of(&self, walker: &Walker, host: &HostId) -> Fill {
         let table = self.book.tables.get(host);
-        let cpu = table.map(|table| table.fill(&booking_of(own, flat)));
+        let cpu = table.map(|table| table.fill(&walker.cpu_term()));
         let charge = self.remaining.charges.get(host);
         let charge = charge.filter(|_| self.judges_memory(host));
-        let memory = charge.map(|charge| charge.fill(memory));
+        let memory = charge.map(|charge| Fill::new(charge.fullest(&walker.memory), charge.limit()));
         let fills = cpu.into_iter().chain(memory);
         fills.max().unwrap_or(Fill::new(0, 1))
     }

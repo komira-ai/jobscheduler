@@ -16,17 +16,15 @@
 //!
 //! The scheduler is given no learned curves: each allocation is charged what it books (its flat
 //! number, in every mode), and each host by its load readings when it has fresh ones. Under
-//! `--placement-curves on` the engine itself tests a job against a curve host slot by slot
-//! (`curve_room`) and the scheduler makes no CPU test of that host. In every mode the engine
-//! holds a host charged by measurement to a quarter of its cores of jobs no reading covers yet
-//! (`unread`). Under `shadow` and `on` the
-//! engine also charges each host with a memory capacity and a fresh reading (on a host whose
-//! memory it judges, its last reading however old) by the mean memory
-//! charge of its jobs and records where that charge would have placed a job differently from the
-//! flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the hosts
-//! `--memory-curve-hosts` names whose agents report a memory cap on their jobs
+//! `--placement-curves on` the engine itself tests a job against a curve host's sum over time
+//! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
+//! engine also sums the memory of each host with a memory capacity and a fresh reading (on a host
+//! whose memory it judges, its last reading however old) over time by its jobs' memory curves at
+//! their own ages (`memory_sum`) and records where that sum would have placed a job differently
+//! from the flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the
+//! hosts `--memory-curve-hosts` names whose agents report a memory cap on their jobs
 //! (`memory-cap-bytes`) at or below the host's memory, or macOS's compressor (`compressor`), the
-//! engine tests a job's memory against that charge, refuses every job on such a host whose agent
+//! engine tests a job's memory against that sum, refuses every job on such a host whose agent
 //! reports no swap behind it (`memory-no-swap`), and the scheduler makes no memory test of that
 //! host (`memory_room`).
 //!
@@ -58,6 +56,8 @@ use crate::room::Room;
 use crate::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize, Curves, JobSizes};
 use crate::telemetry::{HostLoad, Telemetry};
 
+#[path = "curve_oldest.rs"]
+mod curve_oldest;
 #[path = "curve_room.rs"]
 mod curve_room;
 #[path = "jobs.rs"]
@@ -78,23 +78,19 @@ mod jobs_retry;
 pub(crate) mod jobs_seen;
 #[path = "jobs_walker.rs"]
 mod jobs_walker;
-#[path = "memory_held.rs"]
-mod memory_held;
-#[path = "memory_mean.rs"]
-mod memory_mean;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]
 mod memory_shadow;
-#[path = "memory_terms.rs"]
-mod memory_terms;
+#[path = "memory_sum.rs"]
+mod memory_sum;
 pub use jobs_seen::TablesFrom;
 #[path = "open_files_learned.rs"]
 mod open_files_learned;
+#[path = "recorder.rs"]
+mod recorder;
 #[path = "refusals.rs"]
 pub mod refusals;
-#[path = "unread.rs"]
-mod unread;
 #[path = "whole.rs"]
 pub mod whole;
 #[path = "whole_jobs.rs"]
@@ -188,19 +184,23 @@ pub struct Engine {
     curves: Curves,
     /// Where and how [`Curves::On`] books by curve.
     curve: CurveSettings,
-    /// The CPU slack of the load settings, in thousandths: a curve host holds its booked CPU at
-    /// every slot to its cores times one plus this ([`curve_room`]).
+    /// The CPU slack of the load settings, in thousandths: a host the scheduler's own CPU test
+    /// judges is booked up to its cores times one plus this, which the shadow compares a curve
+    /// host with ([`curve_room`]); a curve host's limit is its cores whatever it is.
     cpu_slack_permille: u32,
     /// What the curve mode keeps beside the scheduler: the live jobs it charges and the tables of
     /// the curve hosts ([`curve_room`]).
     book: curve_room::CurveBook,
     /// What the memory shadow keeps under `shadow` and `on`: each host's last reading, the queued
-    /// jobs the mean charge fitted sooner and its counts (`memory_shadow`).
+    /// jobs the memory sum fitted sooner and its counts (`memory_shadow`).
     memory: memory_shadow::MemoryShadow,
-    /// What the mean memory charge keeps for the walk under way under `shadow` and `on`: each
-    /// host's memory charge, the hosts whose memory the walk judges by it and the judged hosts it
-    /// refuses for want of swap (`memory_room`).
+    /// What the memory sum keeps for the walk under way under `shadow` and `on`: each host's
+    /// memory sum, the hosts whose memory the walk judges by it and the judged hosts it refuses for
+    /// want of swap (`memory_room`).
     remaining: memory_room::RemainingBook,
+    /// What each host's predictions of its sums later met, under `shadow` and `on`
+    /// ([`recorder`]).
+    records: recorder::RecordBook,
     /// How many placement rounds the walks over the queued jobs ran, for the tests that
     /// count them ([`jobs`]).
     #[cfg(any(test, feature = "test-support"))]
@@ -237,6 +237,7 @@ impl Engine {
             book: curve_room::CurveBook::default(),
             memory: memory_shadow::MemoryShadow::default(),
             remaining: memory_room::RemainingBook::default(),
+            records: recorder::RecordBook::default(),
             #[cfg(any(test, feature = "test-support"))]
             job_rounds: 0,
         }
@@ -315,6 +316,7 @@ impl Engine {
     /// Adds `booked`, an allocation the pass committed on `host` outside the walk (a whole-host
     /// job), to the ledger the walk that follows is held to.
     pub(crate) fn room_add(&mut self, host: &HostId, booked: js_jobs::Booked) {
+        self.record_placed(host);
         self.room.add(host, booked);
     }
 
@@ -352,7 +354,7 @@ impl Engine {
         self.tainted.remove(host);
         self.at_reading.remove(host);
         self.window_from.remove(host);
-        self.forget_memory_said(&worker);
+        self.forget_terms_said(&worker);
         self.forget_memory_reading(host);
         self.hosts.remove(host);
         self.sizes.host_forgotten(host);
@@ -444,6 +446,7 @@ impl Engine {
         let after = (self.sched.leases_held(), self.sched.queued_len());
         if load.is_some() {
             if self.sched.load_counters().readings_accepted > accepted {
+                self.cpu_heard(host, now);
                 let earlier = self.at_reading.insert(host.clone(), (now, jobs));
                 // The reading just accepted covers the leases held at the one before it, so its
                 // window opened then; after a first or dropped reading it covers nothing.

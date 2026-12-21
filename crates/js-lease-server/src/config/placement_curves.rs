@@ -57,7 +57,7 @@ pub struct CurveFlags {
     #[arg(long, hide = true, value_name = "SECONDS")]
     pub curve_max_wait_seconds: Option<String>,
     /// The hosts, among those `--curve-hosts` names (any, without it), that book memory by each
-    /// job's memory curve at its age, slot by slot, under `--placement-curves on` (`docs/design/memory-over-time.md`),
+    /// job's memory curve at its age (the sum of their curves, point by point), under `--placement-curves on` (`docs/design/memory-over-time.md`),
     /// as host ids separated by commas (or the flag given again). Without the flag every host that
     /// books by curve does; a list narrows it.
     /// Refused at start are the names `--curve-hosts` refuses, and a host that a given

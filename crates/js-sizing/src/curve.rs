@@ -1,11 +1,16 @@
-//! The booked CPU curve of a class: what a job of the class books at each 2 s slot of its
-//! age, the four checks that measure how well it fits, and what a running job of the class is
-//! still charged at each slot ahead of it.
+//! The CPU curve of a class on the slot layout: what a job of the class books at each 2 s slot of
+//! its age, the four checks that measure how well it fits, and what a running job of the class is
+//! still charged at each slot ahead.
 //!
-//! A class books its curve from its first kept run: each slot from the runs that reached it.
-//! More runs only refine it; nothing turns it flat for want of runs, and nothing widens it. A
-//! curve that is wrong is corrected by the host's reading, not by a margin. The four checks
-//! ([`Checks`]) gate nothing: they are measurements of the fit, for tuning.
+//! The job service no longer places a job by this curve: a curve host's CPU is the exact sum of
+//! its jobs' class curves, 128 points of one period each read at the job's own age
+//! ([`crate::ClassCurve`], [`crate::HostSum`], `docs/design/curve-sum.md`). This slot curve is read
+//! by the four checks ([`Checks`]), which measure the fit of a class's shape and gate nothing, and
+//! by the replay of recorded days (`js-cpu-replay`), whose curve arm books by it.
+//!
+//! A class books its curve from its first kept run: each slot from the runs that reached it. More
+//! runs only refine it; nothing turns it flat for want of runs, and nothing widens it. A curve that
+//! is wrong is corrected by the host's reading, not by a margin.
 //!
 //! The curve is read from a [`Profile`] in sixteenths of a core and booked in millicores.
 //! All arithmetic is integer, so every architecture agrees.

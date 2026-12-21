@@ -1,7 +1,7 @@
 //! What placement predicted for one attempt of a job when it placed it ([`Prediction`]): the
 //! job's own CPU and memory, by its class's curve (or its kind's) or as one flat number and why,
 //! its kind's curve when its class has none, and the host's
-//! CPU and memory as the placer projected them over the next 128 s, beside which a report lays
+//! CPU and memory as the placer projected them over the next 128 s and the rest of its horizon, beside which a report lays
 //! what the job and its host then used.
 //!
 //! A prediction is made under `--placement-curves shadow` and `on` only, when the placer has
@@ -38,7 +38,10 @@ const FIELDS: usize = tag::CPU_KIND_CURVE as usize + 1;
 
 /// One value per slot, exactly [`PREDICTION_SLOTS`] of them: slot `k < 64` covers the two
 /// seconds from `2k` s on, and slot 64 everything from 128 s on. A job's slots count from its
-/// start; a host's from the moment of the prediction.
+/// start; a host's from the moment of the prediction. For a host booked by curve, slot `k < 64`
+/// is the largest total of the host's sum over those two seconds, less what the scheduler holds
+/// beyond its jobs ([`HostProjection::residual`]), and slot 64 the same over the rest of the sum's
+/// horizon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slots(Vec<u64>);
 
@@ -206,12 +209,14 @@ pub struct MemoryPrediction {
 /// rounded up for memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostProjection {
-    /// What the host's live jobs were charged at each slot ahead.
+    /// What the host's live jobs were charged at each slot ahead (on a curve host, the largest
+    /// total of its sum over the slot, readings' corrections included, less the residual).
     pub charged: Slots,
-    /// What the host's readings showed beyond the charges, at every slot.
+    /// What the host's readings showed beyond the charges, at every slot; on a curve host, what
+    /// the scheduler holds beyond the host's jobs (leases and VMs), the same at every slot.
     pub residual: u64,
-    /// The most the host could be booked: its cores times the CPU slack, or its bookable
-    /// memory.
+    /// The most the host could be booked: its cores (a host booked by curve has no CPU slack;
+    /// another has its cores times the CPU slack), or its bookable memory.
     pub limit: u64,
 }
 

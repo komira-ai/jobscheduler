@@ -1,13 +1,13 @@
-//! A host's swap in use in its memory charge, under `--placement-curves on` on a host charged by
-//! the memory charge (`memory_room`, `docs/design/memory-host-charge.md`): what its jobs
-//! pushed out to swap is still held, so the residual `R` reads the reading's non-file memory and
-//! the host's swap in use together, and a queued job fits only beside both.
+//! A host's swap in use in its memory sum, under `--placement-curves on` on a host judged by the
+//! memory sum (`memory_room`, `docs/design/memory-host-charge.md`): what its jobs pushed out to
+//! swap is still held, so the host term reads the reading's non-file memory and the host's swap in
+//! use together (for an agent that does not send the actions group's own figure), and a queued job
+//! fits only beside both.
 //!
 //! The rig is `memory_room_tests`'s: host `a` held to 20 GiB, one job of `compile` 30 s old on it,
-//! charged over the rest of its life 1 GiB for its next 15 slots (`compile` never holds more after
-//! 20 s than 1 GiB, so its remaining row there is its mean row), and a queued job of `compile`,
-//! tested by its mean row, 10 GiB for its first 10 slots (a job placed is charged 10 GiB for those
-//! slots too, the most `compile` holds from each of them to its end). On the farm, a host whose
+//! 1 GiB for its next 30 s (`compile` never holds more after 20 s than 1 GiB), and a queued job of
+//! `compile`, tested by its curve, 10 GiB for its first 20 s (a job placed is added by the same
+//! curve). On the farm, a host whose
 //! jobs' slice sat at its cap had pushed 46 to 64 GiB into swap (MEASURED: the host's swap in use,
 //! read from its own records); once some of its jobs ended, its reading of non-file memory fell,
 //! and the walk filled the host again by that reading alone.
@@ -60,7 +60,8 @@ fn scene() -> (Engine, Tables, Booked) {
 }
 
 /// Walks the queued job `id` of `compile` over host `a` heard at `(used, swapped)`: where it was
-/// placed, the residual of the host's charge and the `memory-curve` refusal, if any.
+/// placed, the readings' correction at offset 0 in the host's sum (the host term) and the
+/// `memory-curve` refusal, if any.
 fn one_walk(
     (engine, tables, booked): &mut (Engine, Tables, Booked),
     id: &str,
@@ -71,22 +72,23 @@ fn one_walk(
     let open = open_of(&[("a", Some(ROOM))]);
     let decided = walk(engine, &queued, &open, &[("a", *booked)], NOW_MS);
     let refused = memory_refusal(engine, "a");
-    let residual = charge(engine, "a").map(|held: HostCharge| held.residual);
-    (placed_on(&decided), residual, refused)
+    let host_term = charge(engine, "a").map(|held: HostCharge| held.correction_at(0));
+    let host_term = host_term.map(|term| u64::try_from(term).unwrap());
+    (placed_on(&decided), host_term, refused)
 }
 
-/// The `memory-curve` refusal of the queued job `id` at slot 0: `counted` bytes counted, its
+/// The `memory-curve` refusal of the queued job `id` at offset 0: `counted` bytes counted, its
 /// 10 GiB new and 20 GiB the limit.
 fn refusal(id: &str, counted: u64) -> Option<Figures> {
     Some((id.to_owned(), counted, 10 * GIB, ROOM))
 }
 
-/// Asserts the farm's refill: host `a` reads 11 GiB in use and no swap, so its residual is 10 GiB
-/// and a job of `compile` (10 GiB new) is refused as `memory-curve` at slot 0 (11 GiB counted, 10
+/// Asserts the farm's refill: host `a` reads 11 GiB in use and no swap, so its host term is 10 GiB
+/// and a job of `compile` (10 GiB new) is refused as `memory-curve` at offset 0 (11 GiB counted, 10
 /// GiB new, 20 GiB the limit). Its jobs then push 8 GiB into swap: the reading falls to 3 GiB
-/// while 8 GiB are in swap, and the next job is refused at the same 11 GiB, the residual still
-/// 10 GiB. Only once the swap is empty again, with 3 GiB in use, is the residual 2 GiB and a job
-/// placed. Catches a charge that reads the host's non-file memory alone and fills the host again
+/// while 8 GiB are in swap, and the next job is refused at the same 11 GiB, the host term still
+/// 10 GiB. Only once the swap is empty again, with 3 GiB in use, is the host term 2 GiB and a job
+/// placed. Catches a sum that reads the host's non-file memory alone and fills the host again
 /// while its swap still holds what its jobs pushed out.
 #[test]
 fn a_host_whose_reading_fell_into_swap_takes_no_job_until_its_swap_empties() {
@@ -100,9 +102,9 @@ fn a_host_whose_reading_fell_into_swap_takes_no_job_until_its_swap_empties() {
 }
 
 /// Asserts the bound beside swap in use: with 3 GiB in use, a job of `compile` (10 GiB new) beside
-/// the running job (1 GiB) is placed with no swap in use (residual 2 GiB) and with 7 GiB of swap
-/// in use (residual 9 GiB: 10 GiB counted, and 20 GiB with the job, the limit exactly), and
-/// refused as `memory-curve` at slot 0 with one byte more in swap (10 GiB and a byte counted).
+/// the running job (1 GiB) is placed with no swap in use (host term 2 GiB) and with 7 GiB of swap
+/// in use (host term 9 GiB: 10 GiB counted, and 20 GiB with the job, the limit exactly), and
+/// refused as `memory-curve` at offset 0 with one byte more in swap (10 GiB and a byte counted).
 /// Catches swap counted with a margin or a multiplier, an off-by-one at the limit, and swap that
 /// does not count at all.
 #[test]

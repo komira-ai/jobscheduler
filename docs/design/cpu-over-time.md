@@ -1,6 +1,9 @@
 # Scheduling on CPU use over time
 
-Status: design for review. Built so far: the replay (`crates/js-cpu-replay`), step 1 (record) and step 2 (learn in shadow, `--placement-curves shadow`); step 4 and the checks of step 3 are built as [placement-profiles-live.md](placement-profiles-live.md) revised them, behind `--placement-curves on`; the decide-in-shadow part of step 3 is built: for CPU under `--placement-curves shadow` (placement-profiles-live.md section 4), and for memory, its shadow under `shadow` and `on` (section 4, and [placement-profiles-live.md](placement-profiles-live.md) section 2). Companion to
+Status: design for review. Built so far: the replay (`crates/js-cpu-replay`), step 1 (record) and step 2 (learn in shadow, `--placement-curves shadow`); step 4 and the checks of step 3 are built as [placement-profiles-live.md](placement-profiles-live.md) revised them, behind `--placement-curves on`; the decide-in-shadow part of step 3 is built: for CPU under `--placement-curves shadow` (placement-profiles-live.md section 4), and for memory, its shadow under `shadow` and `on` (section 4, and [placement-profiles-live.md](placement-profiles-live.md) section 2). **The placement rule built is not the one this page first designed.** The class's curve is 128 points and a period, a job is read
+at its own age, a host's CPU is the exact sum of its jobs' step functions with a faded correction of the newest window, and the
+limit on a curve host is its cores ([curve-sum.md](curve-sum.md)). Where a section below describes 2-second slots, a 65-slot table,
+the slack or a blur, it is the design as first written. Companion to
 [sizing.md](sizing.md) (how a class's CPU is booked) and [placement-by-load.md](placement-by-load.md) (the
 load rule and the time profiles designed for leases, never wired to jobs).
 
@@ -69,19 +72,21 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
 2. The heartbeat reports the WHOLE HOST, per second: busy cores and CPU pressure from host-wide counters, so the
    agent and everything else count (the owner's ruling). A job's series comes from its own cgroup.
 3. For each class the server keeps a decayed distribution of per-second CPU (section 4): a level, a start shape
-   for ages 0 to 128 s in 2-second slots, and a tail. Memory is learned per class the same way (section 4).
+   for ages 0 to 128 s in 2-second slots, and a tail; and, since the exact sum, the series of each kept run, from which the
+   class's curve of 128 points is read ([curve-sum.md](curve-sum.md)). Memory is learned per class the same way (section 4).
 4. Today's median booking stays the flat ceiling beside it (decision 3). Reversed by
    [placement-profiles-live.md](placement-profiles-live.md): under `--placement-curves on`, on a curve host, the
    curve rule replaces the flat CPU checks.
-5. For each host the placer adds up, for every 2-second slot of the next 128 s, what its jobs are expected to use at
-   their current ages.
-6. A job fits a host if, at every slot, that sum plus the job's own profile stays at or under cores x slack (slack
-   default 1.1, the existing setting). With all-flat profiles this is today's rule.
+5. For each host the placer adds up, at every offset ahead (as first designed, for every 2-second slot of the next 128 s), what
+   its jobs are expected to use at their current ages.
+6. A job fits a host if, at every point of its curve above 0, that sum plus the job's own point stays at or under the host's
+   cores (as first designed, cores x slack, slack default 1.1; a curve host has no slack now). With all-flat profiles this
+   is today's rule.
 7. A job that does not fit stays queued and is retried on the existing triggers (heartbeat change, submit, 5-second
    tick). As running jobs age past their bursts, hosts open up. The queue keeps its order with backfill
    ([queue-backfill.md](queue-backfill.md)): the first job that waits holds the host where it fits first.
-8. The measured host CPU enters as a correction that fades in 10 s, so a wrong prediction is noticed within one
-   heartbeat. Nothing is ever killed, throttled or moved because an estimate was wrong: a host that turns out
+8. The measured host CPU enters as a correction that fades (first designed to fade in 10 s, built as a signed correction that
+   fades over 62 s, section 5), so a wrong prediction is noticed within one heartbeat. Nothing is ever killed, throttled or moved because an estimate was wrong: a host that turns out
    overcommitted runs overcommitted until its jobs finish (the owner's ruling; heavy overcommit is an accepted
    fallback, not an emergency). Only a job that has not started is ever held.
 9. A class uses its curve only while the curve predicts its recent runs better than a flat line does; otherwise it
@@ -96,7 +101,7 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
 | Agent | A per-job recorder beside `PeakWindow` (no new file read); host busy and pressure per second; its own run length. New flags, off by default. |
 | Wire | One optional field on the job result (258 B, or 514 B for a job over 128 s if the variant of section 3 is chosen), and per-second host arrays in the heartbeat. Old peers ignore them (precedent: `cpu_peak`). |
 | Store | The job record keeps the series (about 160 MB for 7 days of jobs at 128 a minute, estimate). `GET /v1/usage` returns it. |
-| Placer | A profile per class (about 4.5 KB), a 65-slot table per host, one extra test in the fit check. Memory, disk, GPUs and the queue rules are unchanged. |
+| Placer | A profile per class (about 4.5 KB), a table per host (first a 65-slot table, now the exact sum of step functions), one extra test in the fit check. Memory, disk, GPUs and the queue rules are unchanged. |
 
 ### Build steps, each behind a flag and each useful alone
 1. **Record.** Per-second series, host busy and pressure, agent run length; no placement change. Alone it says
@@ -229,9 +234,10 @@ Class and fallbacks are unchanged (READ: `sizes.rs` `key_under`: class, fallback
   - after 128 s, the decayed mean of its points.
 
 **What placement takes from it, and for what:**
-- **The level:** the decayed mean of the samples (Autopilot's rule for batch CPU). It is the charge of a job beyond
-  its first 128 s, and of a class with no shape. REPLAY: as a whole-run booking it is close to today's median in total
-  time (64.7 s against 65.2 s).
+- **The level:** the decayed mean of the samples (Autopilot's rule for batch CPU). As first designed it was the charge of a
+  job beyond its first 128 s, and of a class with no shape; the placer's flat figure for a job with no curve is now the
+  median of its class's runs' mean CPU, as sampled ([curve-sum.md](curve-sum.md), section 3). REPLAY: as a whole-run booking
+  it is close to today's median in total time (64.7 s against 65.2 s).
 - **The start:** for each 2 s slot of the first 128 s, the load-weighted 90th percentile. This is what a new job is
   checked against at admission, the only moment placement acts, and so the only place a high quantile pays.
   REPLAY: used for a whole run, the load-weighted 90th percentile packs far less (1.9% slowdown, against 14.1%) but
@@ -239,7 +245,8 @@ Class and fallbacks are unchanged (READ: `sizes.rs` `key_under`: class, fallback
   start books each slot's decayed mean: the 90th percentile, booked for every
   class, booked three times what the jobs used (`placement-profiles-live.md` section 2).
 - **The tail:** the decayed mean after 128 s. A burst shorter than a point is averaged away, and the host reading
-  (`B_h`) catches it.
+  (`B_h`, now the host term) catches it. The built curve has no tail: it is 128 points of a period that covers the class's
+  longest kept run.
 - **Today's median stays the flat ceiling** (decision 3, reversed by
   [placement-profiles-live.md](placement-profiles-live.md)). The distribution feeds only the curve rule.
 
@@ -267,18 +274,25 @@ teaches the class: a run slowed by contention may only raise it, as today.
 - **The host's measured memory:** the whole host's non-file memory (`host_nonfile_bytes` of the heartbeat's load,
   from `/proc/meminfo`), the same measure, in place of the jobs' group's working set.
 - **Nothing is ever killed for memory.** A host whose bookings leave no room is refused as `booked-memory`.
-- **Memory over time, in shadow.** Section 14 left memory curves out; the owner has since asked for placement by
-  them. Since a low memory forecast can get a job killed where a low CPU forecast slows it, only the shadow half is
-  built: under `shadow` and `on` the job service computes each host's memory charge (since memory charge step D, the
-  mean charge of [memory-host-charge.md](memory-host-charge.md); the projection by the jobs' curves described here was
-  deleted) and records per placement whether a booking that followed it would have placed the job sooner or not at
-  all. It books nothing ([placement-profiles-live.md](placement-profiles-live.md)
-  section 2, "Memory over time, in shadow", which also has what the recorded peaks say). Booking memory by each job's
-  mean memory row at its own age, slot by slot, on the memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, and every Mac that reports its compressor, unless `--memory-curve-hosts` narrows them), is [memory-over-time.md](memory-over-time.md).
+- **Memory over time.** Section 14 left memory curves out; the owner has since asked for placement by
+  them. Under `shadow` and `on` the job service computes each host's memory sum and records per placement whether a booking
+  that followed it would have placed the job sooner or not at all, and books nothing by it
+  ([placement-profiles-live.md](placement-profiles-live.md) section 2, "Memory over time, in shadow"). On the memory curve hosts
+  (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, and every Mac that reports its
+  compressor, unless `--memory-curve-hosts` narrows them) memory is booked by the exact sum of each job's memory curve at its
+  own age ([memory-over-time.md](memory-over-time.md), [curve-sum.md](curve-sum.md)).
 
 ## 5. The placement rule
 
-Per job j on host h, its age slot `i` = floor(age / 2 s); a job not yet seen running is treated as started. Expected
+**As built** ([curve-sum.md](curve-sum.md), sections 3 to 5; [placement-profiles-live.md](placement-profiles-live.md), section 3).
+Per job `j` on a host at age `t`, its term at offset `s` ms ahead is the point `floor((t + s) / p)` of its class's curve
+conditioned on the job having reached `t`, held to the host's cores. The host's total is
+`max(0, sum_j term_j(s) + L + fade(s) · g)`, with `L` what the scheduler books beyond the jobs and `g` the host term: the newest
+window's mean demand less what the jobs it saw are predicted to use and `L`, signed, `fade` 1 now and 0 from 62 s. A job fits the host when
+at each point of its curve above 0, the largest total over the point plus the point is at most the host's cores. Among the
+hosts where the job fits, the walk offers first the one whose fullest point with the job is lowest.
+
+**As first designed.** Per job j on host h, its age slot `i` = floor(age / 2 s); a job not yet seen running is treated as started. Expected
 CPU at slot k ahead (cores):
 
 ```text
@@ -294,12 +308,13 @@ L_h(k) = sum_j E_j(k) + B_h * max(0, 1 - k/5)
 B_h    = max(0, measured_busy_h - sum over covered jobs of E_j(0))          // 0 when the reading is stale
 fits(n, h)  <=>  for every slot k in 0..64:  L_h(k) + E_n(k) <= cap
 ```
-`measured_busy_h` is the whole host's measured CPU (section 3; the cores demanded, busy plus waiting), the larger of
-the last two windows, stale after 15 s (READ: `WorkerLoad::measured`); work that is no job's shows in `B_h` at every reading. "Covered" means running at the previous reading. At slot 0 this is today's load rule; with all profiles
+`measured_busy_h` is the whole host's measured CPU (section 3; the cores demanded, busy plus waiting), the larger of the
+last two windows, stale after 15 s (READ: `WorkerLoad::measured`); work that is no job's shows in `B_h` at every reading. "Covered" means running at the previous reading. At slot 0 this is today's load rule; with all profiles
 flat every slot holds the same number. That equality is the first test. Among hosts where the job fits, the existing
 scorer ranks them. The two flat checks that exist (`Room::fits`, and `Capacity::has_room` in `place_claimed`) stay,
-so the curve rule can only hold a job that today would be placed. (This section's 30 s hold bound, after which the job
-skipped the curve test, was removed: placement-profiles-live.md section 4.) Memory, disk and GPUs stay flat bookings.
+so the curve rule can only hold a job that today would be placed. (The two flat checks no longer stay on a curve host, and
+this section's 30 s hold bound, after which the job skipped the curve test, was removed: placement-profiles-live.md section 4.)
+Memory, disk and GPUs stay flat bookings (memory on a host judged by curve is [memory-over-time.md](memory-over-time.md)).
 
 ## 6. Worked example (illustrative numbers, not measured)
 An 88-thread host (cap 96.8) runs 20 flat tests at 2 cores (40 cores). Sixteen 30 s compiles arrive in the same
@@ -388,7 +403,7 @@ accepts. What corrects is the next placement:
 - `js-cpu-replay predicted <records>` reads the usage records `js usage --json` prints (one `GetUsage` page or one record
   per line, `.gz` allowed) of jobs placed under `--placement-curves shadow` or `on`, and lays each placement's stored
   prediction (the job's own CPU and memory by its curve or its flat number, and the host's projected CPU and memory
-  over the next 128 s) against the per-second CPU and memory series the agents recorded. It prints, per host, the
+  over the next 128 s and the rest of the sum's horizon) against the per-second CPU and memory series the agents recorded. It prints, per host, the
   2 s slots of the projection that the host's jobs used more than; per class, the CPU used above and below the
   prediction and the memory peak against the prediction; and the `--top N` (default 20) largest misses of job CPU, job
   memory, host CPU and host memory. A "Kind curves" section counts the placements booked by their class's curve, by
@@ -488,12 +503,12 @@ negative and fades; each release reads the other's results.
 - **Mac hosts:** the Mac runtime reports each run's usage and, with `--cpu-series`, its CPU series, from the samples of the
   run's processes (`docs/design/mac-runtime.md`, section 4), so Mac classes learn as Linux's do.
 - **Settings** (flags, each off or at today's value by default): agent `--cpu-series`, `--host-second-samples`;
-  server `--placement-curves off|shadow|on`; the CPU slack stays 1.1. Off equals today's behaviour exactly. The
+  server `--placement-curves off|shadow|on`; the CPU slack stays 1.1 for the hosts the scheduler's own CPU test judges (a curve host is held to its cores). Off equals today's behaviour exactly. The
   live mode's other setting is `--curve-hosts`, the flag of the file key `server.curve_hosts`
   ([placement-profiles-live.md](placement-profiles-live.md) section 5); a job waits for its curve to fit with no wait
   bound (the removed `--curve-max-wait-seconds` and `server.curve_max_wait_seconds` are refused at start); the slot length, horizon, run minimum and fit
-  ratio are the profile's constants, not settings, and the readings residual, carried and not faded here, is faded into the
-  predictions in both directions in [placement-profiles-live.md](placement-profiles-live.md) section 3.
+  ratio are the profile's constants, not settings, and the reading's correction is signed and fades over 62 s, in both directions
+  ([placement-profiles-live.md](placement-profiles-live.md) section 3).
 
 ## 14. Considered and not chosen
 - **A reserve from the classes' spread:** 0.8% less total time than today's rule at the recorded speed, 1.5% more at 4x

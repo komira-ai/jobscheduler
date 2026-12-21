@@ -107,7 +107,7 @@ fn a_job_whose_curve_fits_no_curve_host_goes_to_a_plain_host_at_once() {
     assert_eq!(job.as_str(), "new-early");
     assert_eq!(
         (figures.counted, figures.new, figures.limit),
-        (82_000, 22_000, 96_800)
+        (82_000, 22_000, 88_000)
     );
 }
 

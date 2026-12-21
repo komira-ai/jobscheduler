@@ -115,10 +115,10 @@ fn teach_burst(rig: &Rig) {
 }
 
 /// A server on the command line `--placement-curves on` and `extra`, read as a start reads it,
-/// whose hosts (8 cores and a CPU slack of 1.1: 8800 m) are `host-a`, holding four jobs that
+/// whose hosts (8 cores: 8000 m, the limit of a curve host) are `host-a`, holding four jobs that
 /// name 1500 m each (6000 m at every slot) and then the first job of `burst`, and `host-b`,
 /// empty, which registers after it and takes the second: where the two jobs were placed and the
-/// fullest booked slot of each curve host after the second pass.
+/// largest total of each curve host's sum after the second pass.
 async fn placed_by_flags(name: &str, extra: &[&str]) -> (HostId, HostId, BTreeMap<HostId, u64>) {
     let mut line = vec![
         "js-lease-server",
@@ -154,10 +154,10 @@ async fn placed_by_flags(name: &str, extra: &[&str]) -> (HostId, HostId, BTreeMa
 }
 
 /// Asserts the canary through the flags. With `--curve-hosts host-a`, the job on the listed
-/// `host-a` is booked from its curve (its fullest slot is the 6000 m of the jobs there and the
+/// `host-a` is booked from its curve (its largest total is the 6000 m of the jobs there and the
 /// 1500 m its curve books at its start, where its flat number would make it under 6500 m), and
 /// the second job, which `host-a`'s curves have no room for (7500 m and 1500 m more is over
-/// 8800 m) but whose flat number fits on `host-b`, is placed flat there: `host-b` books no curve
+/// 8000 m) but whose flat number fits on `host-b`, is placed flat there: `host-b` books no curve
 /// and is no curve host. Without `--curve-hosts`, `on` books by curve on every host: the second
 /// job goes to `host-b` by its curve, which `host-b` then books (1500 m). Catches a flag that
 /// does not reach the placer, a list that leaves the listed host flat, and a host off the list

@@ -1,5 +1,5 @@
 //! What a walk predicts of each job it places (`js_types::Prediction`), read from the placements
-//! it decides over host `a` of 88 cores (96 800 m at the default CPU slack) at [`NOW_MS`]. The
+//! it decides over host `a` of 88 cores (88 000 m, the limit of a curve host) at [`NOW_MS`]. The
 //! class `steady` is taught 24 runs of a burst of 64 sixteenths for the first 100 s, which is
 //! what a class needs to pass its four checks (a curve it has from its first run); `short` is
 //! taught a memory series.
@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, NewJob};
+use js_sizing::JobCurve;
 use js_types::sched::usage::NodeLoad;
 use js_types::{
     CpuBasis, CurveMode, HostId, HostProjection, MemoryBasis, Prediction, Shape, Slots,
@@ -23,7 +24,7 @@ use crate::sizes::curve_rig::{
     busy_until, capture_targets, queued_falling_back, queued_of, run_booking, spec_of_class, teach,
     teach_memory, without_series,
 };
-use crate::sizes::{Curves, JobSizes, KindCurves};
+use crate::sizes::{CurveCache, Curves, JobSizes, KindCurves, Resource, prediction_slots};
 
 /// The farm time of the walks, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
@@ -86,12 +87,10 @@ fn live(engine: &mut Engine, name: &str, (flat_millis, memory_bytes): (u64, u64)
         host: host("a"),
         flat_millis,
         memory_bytes,
-        key: None,
-        kind: None,
         memory_key: None,
-        memory_class: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 10_000),
+        cpu_keys: None,
     };
     engine.book.live.insert(JobId::parse(name).unwrap(), held);
 }
@@ -180,16 +179,34 @@ fn named_of(
     tables.jobs.insert_queued(new).unwrap().record
 }
 
-/// The slots of the CPU curve `engine` books `job`'s class by when it books `flat_millis`.
-fn curve_slots(engine: &mut Engine, job: &JobRecord, flat_millis: u64) -> Vec<u64> {
-    let key = JobSizes::key_of(job);
-    let curve = engine
+/// What `engine`'s history says of the CPU of `job`'s class for a job of age `age_ms`: the curve it
+/// reads there (`None` for a class with none or a job past its runs), whether the class has a run
+/// and the flat figure it charges a job it has no curve for.
+fn ahead(engine: &mut Engine, job: &JobRecord, age_ms: u64) -> (Option<JobCurve>, bool, u64) {
+    let bounds = crate::sizes::bounds_of(engine.capacities());
+    engine.sizes().set_bounds(bounds);
+    let keys = JobSizes::mean_keys_of(job);
+    let mut cache = CurveCache::default();
+    let at = (age_ms, at(NOW_MS));
+    let ahead = engine
         .sizes()
-        .curve_of(&key, flat_millis, at(NOW_MS))
+        .ahead_of(&keys, Resource::Cpu, at, &mut cache)
         .unwrap();
-    (0..js_sizing::CURVE_SLOTS)
-        .map(|slot| curve.booking(slot))
-        .collect()
+    (ahead.curve, ahead.has_run, ahead.flat)
+}
+
+/// The slots of a stored prediction of the CPU curve `engine` reads for a new job of `job`'s class:
+/// its largest figure in each of 64 windows of 2 s and in the rest of its life.
+fn curve_slots(engine: &mut Engine, job: &JobRecord) -> Vec<u64> {
+    let curve = ahead(engine, job, 0).0.unwrap();
+    prediction_slots(&curve).unwrap().as_slice().to_vec()
+}
+
+/// The 65 slots of a table of `figure` for the first `windows` windows of 2 s and 0 after.
+fn held_for(figure: u64, windows: usize) -> Vec<u64> {
+    let mut slots = vec![figure; windows];
+    slots.resize(65, 0);
+    slots
 }
 
 /// Teaches `engine` the class `steady` as a class that passes its four checks.
@@ -218,9 +235,10 @@ fn off_predicts_nothing() {
 /// curve host that holds one live job of 3000 m flat and 12 GiB (and 1 byte): the walk's time,
 /// the mode, the job's flat CPU as it books it, its CPU basis the class's curve slot by slot,
 /// booked by curve, and the host's CPU as the table had it before the job
-/// was added (the live job's 3000 m at every slot, no booked excess, 96 800 m of limit). Catches a
-/// prediction that misses the curve, the host's table or the mode, and one made after the job
-/// was added to the table.
+/// was added (the live job's 3000 m, whose record is unread, for its life: all 65 windows of 2 s, no leases beyond it,
+/// 88 000 m of limit). The class's slots are 4000 m for the 50 windows of its first 100 s and 250
+/// m for the 15 that follow. Catches a prediction that misses the curve, the host's table or the
+/// mode, and one made after the job was added to the table.
 #[test]
 fn on_predicts_the_curve_and_the_host_table_before_the_job_is_added() {
     let tables = Tables::new();
@@ -233,16 +251,19 @@ fn on_predicts_the_curve_and_the_host_table_before_the_job_is_added() {
     let flat = decided[&next.id].cpu_millis;
     assert_eq!((got.at_ms, got.mode), (NOW_MS, CurveMode::On));
     assert_eq!(got.cpu.flat_millis, flat);
-    let slots = curve_slots(&mut engine, &next, flat);
+    let slots = curve_slots(&mut engine, &next);
+    let mut steady = vec![4_000; 50];
+    steady.resize(65, 250);
+    assert_eq!(slots, steady);
     let CpuBasis::Curve(curve) = &got.cpu.basis else {
         panic!("{:?}", got.cpu.basis)
     };
     assert_eq!(curve.as_slice(), slots.as_slice());
     assert!(got.cpu.booked_by_curve);
     let table = got.host_cpu.clone().unwrap();
-    assert_eq!(table.charged.as_slice(), [3_000; 65].as_slice());
-    assert_eq!((table.residual, table.limit), (0, 96_800));
-    assert_eq!(got.cpu_at(3), slots[3]);
+    assert_eq!(table.charged.as_slice(), held_for(3_000, 65).as_slice());
+    assert_eq!((table.residual, table.limit), (0, 88_000));
+    assert_eq!(got.cpu_at(3), 4_000);
 }
 
 /// Asserts that under `shadow` the same class and host are predicted as under `on` but judged
@@ -346,7 +367,8 @@ fn a_host_the_settings_do_not_name_has_no_cpu_table_and_books_flat() {
 
 /// Asserts that a job placed after another on the same host in the same walk sees the first's
 /// charges: two jobs naming 2000 m, placed on `a` that holds one live job of 3000 m, are
-/// predicted a host table of 3000 m at every slot for the first and 5000 m for the second.
+/// predicted a host table of 3000 m for its life for the first and 5000 m for the second (a job that
+/// names its CPU is charged it for its life).
 /// Catches a table read after the walk, or one that does not follow the walk's own placements.
 #[test]
 fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
@@ -357,25 +379,25 @@ fn a_second_job_of_a_walk_sees_the_first_ones_charges() {
     let second = named_of(&tables, "second", "any", (2_000, 64 * MIB));
     let decided = walk(&mut engine, &[first, second], false);
     let host_cpu = |job: &str| predicted(&decided, job).host_cpu.unwrap();
-    assert_eq!(host_cpu("first").charged.as_slice(), [3_000; 65].as_slice());
-    assert_eq!(
-        host_cpu("second").charged.as_slice(),
-        [5_000; 65].as_slice()
-    );
+    let first = host_cpu("first");
+    assert_eq!(first.charged.as_slice(), held_for(3_000, 65).as_slice());
+    let second = host_cpu("second");
+    assert_eq!(second.charged.as_slice(), held_for(5_000, 65).as_slice());
 }
 
 /// Asserts the memory of a prediction: a class with a memory curve is predicted by it in MiB
 /// rounded up slot by slot (its runs' 2 GiB with the margin for the ten slots they reached, and
 /// its flat booking at every slot after, which no run reached), and one whose memory profile
 /// scored too few runs is Unscored with its flat booking in MiB rounded up. The host's memory is
-/// the walk's mean charge of it before the job was added, in MiB rounded up: a live job of 12 GiB
-/// and 1 byte (a flat job, charged that at every slot) read by a fresh reading of 14 GiB leaves
-/// 2 GiB less 1 byte beyond it, so the first job reads 12 289 MiB charged at each of the 65
-/// slots, a residual of 2048 MiB and the 20 480 MiB the room holds; the second job, walked after
-/// the first was placed, reads the first's 2 GiB (its class's runs held that for ten slots) added
-/// to the ten first slots, 14 337 MiB there and 12 289 MiB after. Catches a memory curve in bytes,
-/// a rounding down, a slot no run reached predicted at 0, a residual left out of the host's
-/// memory, and a placement not added to the charge the next job's prediction reads.
+/// the walk's memory sum before the job was added, in MiB rounded up, the largest total over each
+/// slot: a live job of 12 GiB and 1 byte (named, so charged that for its life) read by a fresh
+/// reading of 14 GiB leaves 2 GiB less 1 byte beyond it, the host term, which fades over 62 s, so
+/// the first job reads 14 336 MiB at the first slot, falling through the fade to 12 289 MiB from the
+/// slot at 62 s, with no residual (the scheduler's leases are 0) and the 20 480 MiB the room holds;
+/// the second job, walked after the first was placed, reads the first's 2 GiB (its class's runs
+/// held that for ten slots) added to the ten first slots. Catches a memory curve in bytes, a
+/// rounding down, a slot no run reached predicted at 0, a host term left out of the host's memory
+/// or not faded, and a placement not added to the sum the next job's prediction reads.
 #[test]
 fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_up() {
     let tables = Tables::new();
@@ -403,19 +425,33 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     assert_eq!(slots.as_slice(), mib.as_slice());
     assert!(mib[0] > 0);
     let host_memory = got.host_memory.clone().unwrap();
+    let beyond = i64::try_from(2 * GIB - 1).unwrap();
+    let sum: Vec<u64> = (0..65)
+        .map(|slot| {
+            let host_term = u64::try_from(js_sizing::faded(beyond, slot * 2_000)).unwrap();
+            (12 * GIB + 1 + host_term).div_ceil(MIB)
+        })
+        .collect();
+    assert_eq!(
+        (sum[0], sum[1], sum[31], sum[64]),
+        (14_336, 13_845, 12_289, 12_289)
+    );
     let expected = HostProjection {
-        charged: host_memory.charged.clone(),
-        residual: 2_048,
+        charged: Slots::new(sum.clone()).unwrap(),
+        residual: 0,
         limit: 20_480,
     };
     assert_eq!(host_memory, expected);
-    assert_eq!(host_memory.charged.as_slice(), [12_289; 65].as_slice());
     let got = predicted(&decided, "few-next");
     assert_eq!(got.memory.basis, MemoryBasis::Unscored);
     let after = got.host_memory.unwrap();
-    let two = [vec![14_337; 10], vec![12_289; 55]].concat();
+    let two: Vec<u64> = sum
+        .iter()
+        .zip(0..)
+        .map(|(mib, slot)| mib + if slot < 10 { 2_048 } else { 0 })
+        .collect();
     assert_eq!(after.charged.as_slice(), two.as_slice());
-    assert_eq!((after.residual, after.limit), (2_048, 20_480));
+    assert_eq!((after.residual, after.limit), (0, 20_480));
 }
 
 /// Asserts that a host with no memory charge has no host memory in its prediction: a host the
@@ -505,7 +541,7 @@ fn a_thin_class_with_a_passing_kind_is_booked_or_recorded_by_the_kind_mode() {
         let decided = walk(&mut engine, std::slice::from_ref(&cold), true);
         drop(guard);
         let got = predicted(&decided, "next");
-        let kind = curve_slots(&mut engine, &model, got.cpu.flat_millis);
+        let kind = curve_slots(&mut engine, &model);
         let kind = Slots::new(kind).unwrap();
         assert_eq!(got.cpu.booked_by_curve, booked, "{kinds:?}");
         assert_eq!(got.cpu.kind_curve.is_some(), recorded, "{kinds:?}");
@@ -536,46 +572,50 @@ fn a_thin_class_with_a_passing_kind_is_booked_or_recorded_by_the_kind_mode() {
 
 /// Asserts what a live job of the class `cold` whose kind `steady` passes is charged on its curve
 /// host, as the next placement's prediction of the host shows it: its kind's curve at its age
-/// (10 s, so slot 0 of the table is slot 5 of the curve) under `--placement-kind-curves on`, its
-/// flat 3000 m at every slot under `shadow`. Catches a table that charges a job booked by its
-/// kind's curve its flat number, and a shadow that charges by the kind's curve.
+/// (10 s, so 4000 m for the 90 s of the burst left, then 250 m to the 130 s that the kind's runs
+/// reach) under `--placement-kind-curves on`, its class's flat figure (the kind's mean, 2928 m) for
+/// 62 s under `shadow`. Catches a table that charges a job booked by its kind's curve its flat
+/// number, and a shadow that charges by the kind's curve.
 #[test]
 fn a_live_job_of_a_thin_class_is_charged_its_kinds_curve_only_under_on() {
     for (kinds, by_kind) in [(KindCurves::On, true), (KindCurves::Shadow, false)] {
         let tables = Tables::new();
         let cold = queued_falling_back(&tables, "old", ("cold", "steady"));
-        let model = queued_of(&tables, "model", "steady");
         let mut engine = engine_with_kinds(Curves::On, &["a"], kinds);
         teach_steady(&mut engine, &tables);
         live(&mut engine, "old", (3_000, GIB));
         let held = engine.book.live.get_mut(&cold.id).unwrap();
-        held.key = Some(JobSizes::key_of(&cold));
-        held.kind = JobSizes::fallback_key_of(&cold);
+        held.cpu_keys = Some(JobSizes::mean_keys_of(&cold));
         let next = named_of(&tables, "next", "x", (1_000, MIB));
         let decided = walk(&mut engine, std::slice::from_ref(&next), false);
         let got = predicted(&decided, "next");
         let charged = got.host_cpu.unwrap().charged;
-        let key = JobSizes::key_of(&model);
-        let curve = engine.sizes().curve_of(&key, 3_000, at(NOW_MS)).unwrap();
+        let (_, _, flat) = ahead(&mut engine, &cold, 10_000);
         let expected: Vec<u64> = if by_kind {
-            (0..65).map(|k| curve.charge(10_000, k, 3_000)).collect()
+            let mut curve = vec![4_000; 45];
+            curve.resize(65, 250);
+            curve
         } else {
-            vec![3_000; 65]
+            held_for(flat, 31)
         };
         assert_eq!(charged.as_slice(), expected.as_slice(), "{kinds:?}");
+        if !by_kind {
+            assert_eq!(flat, 2_928);
+        }
     }
 }
 
-/// Asserts what a live job that left its CPU to its class's history and books flat is charged by
-/// the table the next placement's prediction records: a class with a profile that has kept no CPU
-/// run (`bare`, 8 runs with no series) charges its job of 3000 m, 10 s old, by its level curve,
-/// which no run reached, so 3000 m at every slot; a class taught 8 runs of 60 s (4 cores for 20 s,
-/// then a quarter core) books its curve: 4000 m for the 5 slots of the burst left, 250 m to the end
-/// of its runs, and 0 m from the 25th slot ahead, which no run reached; a class never taught charges its flat 3000 m at every slot. Catches a flat job
-/// charged by a survival its class has no runs for, a class with runs charged flat, and a class
-/// with no profile charged by a curve.
+/// Asserts what a live job that left its CPU to its class's history is charged by the table the
+/// next placement's prediction records, each job 10 s old: a class with a profile that has kept no
+/// CPU run (`bare`, 8 runs with no series) has no curve, so its job is charged the flat figure its
+/// runs' mean gives for 62 s (31 windows of 2 s); a class taught 8 runs of 60 s (4 cores for 20 s,
+/// then a quarter core) charges its curve from the job's age, 4000 m for the 5 windows of the
+/// burst left, 250 m for the 20 after it to the end of its runs and 0 m from the 25th window, which
+/// no run reached; a job whose record is not read is charged the 3000 m it books for its life. Catches
+/// a job charged by a curve its class has no runs for, a class with runs charged flat, and a job
+/// that is not read charged by a class.
 #[test]
-fn a_live_flat_job_of_a_class_with_a_profile_is_charged_by_how_many_of_its_runs_lasted() {
+fn a_live_job_of_a_class_with_a_profile_is_charged_its_curve_from_its_age() {
     let tables = Tables::new();
     let mut engine = engine_in(Curves::On, &["a"]);
     for at in 0..8 {
@@ -591,10 +631,13 @@ fn a_live_flat_job_of_a_class_with_a_profile_is_charged_by_how_many_of_its_runs_
     let mut young = vec![4_000; 5];
     young.resize(25, 250);
     young.resize(65, 0);
+    let bare = queued_of(&tables, "bare-probe", "bare");
+    let (curve, has_run, flat) = ahead(&mut engine, &bare, 10_000);
+    assert_eq!((curve, has_run), (None, false), "a profile with no CPU run");
     for (class, expected) in [
-        ("bare", vec![3_000; 65]),
+        ("bare", held_for(flat, 31)),
         ("young", young),
-        ("unknown", vec![3_000; 65]),
+        ("unread", held_for(3_000, 65)),
     ] {
         let model = queued_of(&tables, &format!("{class}-model"), class);
         live(&mut engine, "old", (3_000, GIB));
@@ -603,7 +646,7 @@ fn a_live_flat_job_of_a_class_with_a_profile_is_charged_by_how_many_of_its_runs_
             .live
             .get_mut(&JobId::parse("old").unwrap())
             .unwrap();
-        held.key = Some(JobSizes::key_of(&model));
+        held.cpu_keys = (class != "unread").then(|| JobSizes::mean_keys_of(&model));
         let next = named_of(&tables, &format!("{class}-next"), "x", (1_000, MIB));
         let decided = walk(&mut engine, std::slice::from_ref(&next), false);
         let charged = predicted(&decided, &format!("{class}-next"))
@@ -612,25 +655,19 @@ fn a_live_flat_job_of_a_class_with_a_profile_is_charged_by_how_many_of_its_runs_
             .charged;
         assert_eq!(charged.as_slice(), expected.as_slice(), "{class}");
     }
-    let bare = queued_of(&tables, "bare-probe", "bare");
-    let life = engine.sizes().life_of(&JobSizes::key_of(&bare), 3_000);
-    assert_eq!(
-        life.map(|life| life.reach(0)),
-        Some(0),
-        "a profile with no CPU run"
-    );
 }
 
 /// Asserts the host table a prediction records when a reading shows the host above its jobs: a
 /// host with a job booked 1000 m that started a minute ago and one of 30 000 m placed and not
-/// started, read at 40 000 m, has 39 000 m beyond its started job and nothing booked beyond its
-/// jobs (the scheduler books their 31 000 m). The projection records, at each slot, the load
-/// beyond what the scheduler books beyond the jobs, which it keeps as its residual (0 m here): the
-/// 31 000 m of charges plus the reading's 39 000 m faded to the slot, 70 000 m at slot 0, 60 640 m
-/// at slot 1 (39 000 x 760 / 1000), 31 780 m at slot 30 and 31 000 m from slot 31 on. Catches a
-/// projection that carries the reading to every slot, one that takes the reading in the
-/// scheduler's charge for what it books beyond the jobs, and a residual that is not the booked
-/// excess.
+/// started, read at 40 000 m, has 39 000 m beyond its started job (the placed one is in no
+/// reading) and nothing booked beyond its jobs (the scheduler books their 31 000 m). The
+/// projection records, in each window of 2 s, the largest total less what the scheduler books
+/// beyond the jobs, which it keeps as its residual (0 m here): the 31 000 m of the jobs for 62 s
+/// plus the reading's 39 000 m faded to the window, 70 000 m in window 0, 60 640 m in window 1
+/// (39 000 x 760 / 1000), 31 780 m in window 30 and 31 000 m from window 31 on, where the reading is gone and the jobs,
+/// whose records are unread, are held for their life. Catches a projection that carries the reading to every window, one that takes the
+/// reading in the scheduler's charge for what it books beyond the jobs, and a residual that is not
+/// the booked excess.
 #[test]
 fn the_host_table_of_a_prediction_follows_the_reading_as_it_fades() {
     let tables = Tables::new();
@@ -658,12 +695,14 @@ fn the_host_table_of_a_prediction_follows_the_reading_as_it_fades() {
 /// Asserts that the prediction keeps what the scheduler books beyond the jobs as its residual, and
 /// the load beyond it as its charges: a host with a job of 1000 m that started a minute ago and a
 /// lease of 20 000 m that no live job accounts for, read at 40 000 m, has 20 000 m booked beyond
-/// its job and 39 000 m above its charge. The load is the 1000 m of charges plus the larger of the
-/// booked 20 000 m and the reading's 39 000 m faded to the slot (39 000 m, 29 640 m, 23 010 m and
-/// 18 720 m at slots 0 to 3), so the projection records a residual of 20 000 m and charges of
-/// 20 000 m, 10 640 m and 4010 m at slots 0 to 2 and 1000 m from slot 3 on, where the booked
-/// excess is the larger. Catches a residual that is the reading and not the scheduler's booking,
-/// and a projection that counts the booked excess in the charges as well as in the residual.
+/// its job and 19 000 m above what the job and the lease account for. The sum is the job's 1000 m
+/// for 62 s, the 20 000 m booked and the reading's 19 000 m faded to the window (40 000 m, 35 440
+/// m, 32 210 m and 30 120 m in windows 0 to 3), so the projection records a residual of 20 000 m
+/// and charges of 20 000 m, 15 440 m, 12 210 m and 10 120 m in windows 0 to 3, 1380 m in window 30
+/// and 1000 m from window 31 on, where the fade is gone and the job, whose record is unread, is held
+/// for its life. Catches a residual
+/// that is the reading and not the scheduler's booking, and a projection that counts the booked
+/// excess in the charges as well as in the residual.
 #[test]
 fn the_host_table_of_a_prediction_keeps_what_the_scheduler_books_beyond_the_jobs_as_its_residual() {
     let tables = Tables::new();
@@ -679,9 +718,10 @@ fn the_host_table_of_a_prediction_keeps_what_the_scheduler_books_beyond_the_jobs
     assert_eq!(table.residual, 20_000);
     let expected = [
         (0, 20_000),
-        (1, 10_640),
-        (2, 4_010),
-        (3, 1_000),
+        (1, 15_440),
+        (2, 12_210),
+        (3, 10_120),
+        (30, 1_380),
         (31, 1_000),
     ];
     for (slot, charged) in expected {

@@ -31,6 +31,7 @@ pub fn reading(seq: u64, at: u64, minutes: Vec<ClosedMinute>) -> Reading {
             working_set_bytes: 8_000,
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
+            jobs_memory_bytes: None,
             agent_rss_bytes: None,
             active_file_bytes: 9_000,
             cpu_limited: true,
@@ -56,13 +57,15 @@ fn names(minutes: &[ClosedMinute]) -> Vec<(String, u16)> {
 /// field: the sample's counters and gauges, the covered leases, the clocks and the minutes
 /// in the order they were given. It catches two fields swapped (the working set and the
 /// active file cache), a dropped list and a renamed key, and the host's CPU pressure left out
-/// of the beat, and the actions group's OOM count left out of it.
+/// of the beat, the actions group's OOM count left out of it, and the jobs' memory left out
+/// of it.
 #[test]
 fn a_reading_is_sent_field_for_field() {
     let outbox = Outbox::new();
     let mut sent = reading(3, 5_000, vec![minute("1-1", 0, 900)]);
     sent.sample.host_cpu_pressure_some_usec = Some(5_500);
     sent.sample.actions_oom_events = Some(3);
+    sent.sample.jobs_memory_bytes = Some(12_000);
     outbox.publish(sent);
     let load = outbox.take().expect("a reading was published");
     assert_eq!(
@@ -76,6 +79,7 @@ fn a_reading_is_sent_field_for_field() {
             "actions_oom_events": 3,
             "working_set_bytes": 8_000,
             "active_file_bytes": 9_000,
+            "jobs_memory_bytes": 12_000,
             "actions_cpu_limited": true,
             "covered": ["1-1"],
             "clocks": [

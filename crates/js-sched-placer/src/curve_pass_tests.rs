@@ -149,7 +149,7 @@ fn naming(named: &[&str]) -> CurveSettings {
 
 /// Asserts the commit of a placement on a curve host end to end: 32 running jobs of `steady`,
 /// each of 3000 m and 110 s old, fill a host whose store offers 96 800 m of CPU to 96 000 m; a
-/// job of `steady` whose curve fits every slot is placed on it, committed with its 3000 m, and
+/// job of `steady` whose curve fits every point is placed on it, committed with its 3000 m, and
 /// the store's allocation shows 99 000 m booked against the 96 800 m it offers (its CPU not held
 /// to the store's figure); the same pass over a host the settings do not name leaves the job
 /// queued. Catches a commit still held to the store's CPU, and a lift on a host not named.
@@ -216,16 +216,21 @@ fn a_pass_commits_a_job_past_the_stores_cpu_on_a_curve_host_and_not_on_another()
     }
 }
 
-/// A host `a` whose three running jobs of 30 000 m (90 000 m) leave a job of `early` (1000 m
-/// flat) room by its flat number only (its burst of 22 000 m at the 10th slot does not fit), and
-/// that job queued as `next`; with the clock the passes read.
+/// A host `a` whose three running jobs of 28 000 m (84 000 m, predicted for 62 s) leave a job of
+/// `early` (1000 m flat) room by its flat number only (its burst of 22 000 m from 20 s does not
+/// fit the 88 000 m of the host), and that job queued as `next`; with the clock the passes read.
 fn crowded() -> (SchedPlacer, Tables, ManualClock) {
     let tables = Tables::new();
     let (placer, clock) = placer_in(Curves::On, naming(&[]));
     let early = burst_at(20, 352, 140);
     teach(placer.engine().sizes(), &tables, ("early", 24), &early);
     for at in 0..3 {
-        running(&tables, (&format!("fill-{at}"), "fill"), (30_000, true));
+        running_named(
+            &tables,
+            (&format!("fill-{at}"), "fill"),
+            (28_000, 28_000),
+            true,
+        );
     }
     queued_of(&tables, "next", "early");
     (placer, tables, clock)
@@ -264,7 +269,7 @@ fn state_of(tables: &Tables, id: &str) -> JobState {
 /// job of `early` on the crowded host (its flat 1000 m fits, its burst of 22 000 m does not) is
 /// placed by no pass at once, 29.999 s, 30 s (the old wait bound), 31 s, ten minutes or an hour
 /// after it was first refused, and stays queued; the pass right after one of the running jobs is
-/// freed (60 000 m left, 82 000 m at its burst) places it, committed with its flat 1000 m as every
+/// freed (56 000 m left, 78 000 m at its burst) places it, committed with its flat 1000 m as every
 /// stored booking is. Catches a job tested with its flat number after a wait, which would place
 /// it at 30 s where its burst does not fit, and a job never placed once room frees.
 #[test]
@@ -301,8 +306,8 @@ fn a_job_whose_curve_does_not_fit_is_never_placed_by_its_flat_number_and_is_plac
 
 /// Asserts that a job waiting for room by its curve is not starved by smaller jobs submitted
 /// after it: on the crowded host, `next` (of `early`, submitted first) waits, and the jobs
-/// `small-1` to `small-3`, each naming 1000 m (which fits the host's 6800 m left by its flat
-/// number), submitted after it, one before each pass, wait behind it at every pass, since the
+/// `small-1` to `small-3`, each naming 1000 m (which fits the host's 4000 m left by its curve
+/// sum), submitted after it, one before each pass, wait behind it at every pass, since the
 /// job that waits holds the host it could run on and a job that names its CPU has no end the
 /// walk can tell (so it never uses a held host before the held start); once two of the
 /// running jobs are freed, one pass places `next` first and the small jobs after it, in their
@@ -333,9 +338,9 @@ fn a_waiting_curve_job_is_placed_before_the_smaller_jobs_submitted_after_it() {
 }
 
 /// Asserts what a pass reads of the live jobs: a job of `early` that started 30 s ago (past its
-/// burst) is charged a quarter core at every slot and one that is allocated and not started is
-/// charged as at age 0 (its burst of 22 000 m at the 10th slot), so the host's fullest booked
-/// slot is 22 250 m; and once that job has started and 30 s have passed, a pass reads its start
+/// burst) is charged a quarter core to the end of its class's runs and one that is allocated and
+/// not started is charged as at age 0 (its burst of 22 000 m from its 20th second), so the host's
+/// largest total is 22 250 m; and once that job has started and 30 s have passed, a pass reads its start
 /// and both are past their burst (500 m). Catches live jobs all aged 0, all aged by the start of
 /// another, and a start never read.
 #[test]
@@ -375,12 +380,12 @@ fn a_pass_charges_each_live_job_at_the_age_its_record_shows() {
 
 /// Asserts that a running job is charged by its class's curve only when it left its CPU to the
 /// history, as it was booked: a job of `early` that named its 1000 m (and was booked flat) is
-/// charged 1000 m at every slot, so the host's fullest slot is 1000 m; the same job leaving its
+/// charged 1000 m for 62 s, so the host's largest total is 1000 m; the same job leaving its
 /// CPU at 0 is charged its class's burst at age 0 (22 000 m).
 /// Catches a running job that named its CPU charged by its class's curve, which would let the
 /// host take jobs onto the cores the named job uses.
 #[test]
-fn a_running_job_that_named_its_cpu_is_charged_its_flat_number_at_every_slot() {
+fn a_running_job_that_named_its_cpu_is_charged_its_flat_number_for_62_seconds() {
     for (named, peak) in [(1_000, 1_000), (0, 22_000)] {
         let tables = Tables::new();
         let (placer, _) = placer_in(Curves::On, CurveSettings::default());
@@ -479,11 +484,11 @@ fn off_reads_no_live_job() {
 
 /// Asserts what `shadow` keeps of a live job, for the memory shadow to project: its record is
 /// read once, and the engine holds its flat CPU and memory, its class for its CPU (it left its
-/// CPU at 0) and none for its memory (it named 64 MiB, so it is projected at that), and its
+/// CPU at 0) and no key for its memory (it named 64 MiB, so it is projected at that), and its
 /// start. Catches a shadow that projects no live job, one that keeps a job's memory as anything
 /// but what its allocation booked, and one that projects a named memory by its class.
 #[test]
-fn shadow_keeps_each_live_jobs_memory_class_and_start() {
+fn shadow_keeps_each_live_jobs_memory_key_and_start() {
     let tables = Tables::new();
     let (placer, _) = placer_in(Curves::Shadow, CurveSettings::default());
     let row = running(&tables, ("started", "early"), (1_000, true));
@@ -493,21 +498,17 @@ fn shadow_keeps_each_live_jobs_memory_class_and_start() {
     let engine = placer.engine();
     let held = &engine.book.live[&JobId::parse("started").unwrap()];
     assert_eq!((held.flat_millis, held.memory_bytes), (1_000, 64 * MIB));
-    assert!(held.memory_key.is_none() & held.key.is_some());
-    assert_eq!(
-        held.memory_class, None,
-        "a named memory is charged by no class"
-    );
+    assert!(held.memory_key.is_none() & held.cpu_keys.is_some());
     assert!(held.started_ms.is_some());
     drop(engine);
     assert!(placer.memory_shadow_view().is_some());
 }
 
 /// Asserts the decide-in-shadow line through whole passes over the job tables: a host `a` whose
-/// three running jobs of 30 000 m (90 000 m, read from the store) leave a job of `early` room by
-/// its flat 1000 m but not by its burst of 22 000 m at slot 10; under `off` and `shadow` the pass
+/// three running jobs of 28 000 m (84 000 m, read from the store) leave a job of `early` room by
+/// its flat 1000 m but not by its burst of 22 000 m at 20 s; under `off` and `shadow` the pass
 /// commits the job on `a` alike, and only `shadow` logs that its curve would place it on no host,
-/// naming `a` as its flat host and slot 10. Catches a shadow pass that places or commits otherwise
+/// naming `a` as its flat host and the offset 20 000 ms. Catches a shadow pass that places or commits otherwise
 /// than `off`, and one whose tables miss the live jobs the store holds.
 #[test]
 fn a_shadow_pass_commits_as_off_does_and_logs_a_job_its_curve_fits_on_no_host() {
@@ -518,7 +519,12 @@ fn a_shadow_pass_commits_as_off_does_and_logs_a_job_its_curve_fits_on_no_host() 
         let early = burst_at(20, 352, 140);
         teach(placer.engine().sizes(), &tables, ("early", 24), &early);
         for at in 0..3 {
-            running(&tables, (&format!("fill-{at}"), "fill"), (30_000, true));
+            running_named(
+                &tables,
+                (&format!("fill-{at}"), "fill"),
+                (28_000, 28_000),
+                true,
+            );
         }
         queued_of(&tables, "next", "early");
         let (lines, _guard) = capture_targets();
@@ -536,14 +542,14 @@ fn a_shadow_pass_commits_as_off_does_and_logs_a_job_its_curve_fits_on_no_host() 
         (
             next,
             vec![
-                " INFO js_sched_placer::sizes::profile: a job's curve booking would place it differently job=next class=early flat_host=a slot=10".to_owned()
+                " INFO js_sched_placer::sizes::profile: a job's curve booking would place it differently job=next class=early flat_host=a offset_ms=20000".to_owned()
             ]
         )
     );
 }
 
 /// Asserts what a job whose record cannot be read is charged: a read of the store that fails is
-/// logged at warn with the job and the job is charged its flat number at every slot (the class
+/// logged at warn with the job and the job is charged its flat number for its life (the class
 /// and the start stay unknown); a job the store does not hold is charged the same without a line.
 /// Catches a failed read that stops the pass or leaves the job uncharged.
 #[test]
@@ -569,15 +575,18 @@ fn a_live_job_that_cannot_be_read_is_charged_its_flat_number() {
         "{}",
         lines[0]
     );
-    let engine = placer.engine();
+    let mut engine = placer.engine();
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!(table.charges, vec![3_000; js_sizing::CURVE_SLOTS]);
+    assert_eq!(
+        [0, 61_999, 62_000].map(|at_ms| table.total_at(at_ms)),
+        [3_000, 3_000, 3_000]
+    );
     assert!(
         engine
             .book
             .live
             .values()
-            .all(|held| held.key.is_none() & held.started_ms.is_none())
+            .all(|held| held.cpu_keys.is_none() & held.started_ms.is_none())
     );
 }
 

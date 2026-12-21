@@ -1,6 +1,6 @@
 //! Where the walk of the last pass over the queued jobs ended ([`Resume`]), so that a pass that
 //! finds only jobs newly queued since walks those alone, from there, and decides for them what a
-//! walk of the whole queue would, but for what the clock alone moves within a slot (below).
+//! walk of the whole queue would, but for what the clock alone moves within a window (below).
 //!
 //! A walk ([`js_sched::walk_in_order`]) is a prefix computation: what it decides for an entry
 //! depends on the entries before it alone, through the hosts they hold, the entries that waited
@@ -25,14 +25,14 @@
 //!   that aged), on the same open hosts with the same cordons lapsed, and every job behind them
 //!   books a shape, not the whole host ([`Resume::matching`]).
 //!
-//! - the pass runs within the slot ([`js_sizing::SLOT_SECS`]) of the walk of the whole queue the
-//!   last walk resumed from, or was: a held host's start is counted in those slots, so within
-//!   one the starts the last walk held stand as a walk of the whole queue would hold them, and
-//!   past it the whole queue is walked again. A resumed walk's end keeps the time of the walk of
-//!   the whole queue it began from, so resumed walks one after another never stretch past that
-//!   slot.
+//! - the pass runs within a window ([`WINDOW_MS`], 2 s) of the walk of the whole queue the last
+//!   walk resumed from, or was: a held host's start is counted in milliseconds from that walk,
+//!   so within the window the starts the last walk held stand as a walk of the whole queue
+//!   would hold them to within it, and past it the whole queue is walked again. A resumed walk's
+//!   end keeps the time of the walk of the whole queue it began from, so resumed walks one after
+//!   another never stretch past that window.
 //!
-//! What the clock alone moves within that slot is left to the next walk of the whole queue, at
+//! What the clock alone moves within that window is left to the next walk of the whole queue, at
 //! the latest the tick's, as a pass skipped after a heartbeat leaves it: the room the running
 //! jobs' curves leave is judged at the resumed walk's time for its own jobs alone, and the
 //! whole-host jobs are not marked or committed again. A resumed walk writes the queue status of
@@ -44,16 +44,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{JobId, JobRecord, Needs};
 use js_sched::Walked;
-use js_sizing::SLOT_SECS;
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::jobs::OpenHost;
 use super::jobs_walker::Walker;
 
-/// The width of a slot a held host's start is told in, in milliseconds: how long after a walk of
-/// the whole queue a walk may resume from where it ended.
-const SLOT_MS: u64 = SLOT_SECS as u64 * 1000;
+/// How long after a walk of the whole queue a walk may resume from where it ended, in
+/// milliseconds: the most a held host's start, counted from that walk, is taken to be off by.
+const WINDOW_MS: u64 = 2_000;
 
 /// Where one walk of the queued jobs ended: the walk's own state, with each job that waited (one
 /// of each size) as the walk offered it, its index there.
@@ -62,15 +61,15 @@ pub(crate) struct WalkEnd {
     /// When the walk of the whole queue this one began from ran (this one, when it walked the
     /// whole queue).
     at: FarmTime,
-    /// The hosts open and held, each held one with its start in slots from `at`, and the jobs
+    /// The hosts open and held, each held one with its start in milliseconds from `at`, and the jobs
     /// that waited, each the index of its own in `waiters`.
-    walked: Walked<usize, HostId, usize>,
+    walked: Walked<usize, HostId, u64>,
     /// Each job that waited, as the walk offered it, with when it ends ([`super::Engine::job_end`]).
-    waiters: Vec<(Walker, Option<usize>)>,
+    waiters: Vec<(Walker, Option<u64>)>,
 }
 
 /// The walkers of a walk, the hosts each could run on and when each ends, by index.
-type Walking<'h> = (Vec<Walker>, Vec<BTreeSet<&'h HostId>>, Vec<Option<usize>>);
+type Walking<'h> = (Vec<Walker>, Vec<BTreeSet<&'h HostId>>, Vec<Option<u64>>);
 
 impl WalkEnd {
     /// A walk of no job yet on `hosts` at `at`.
@@ -87,10 +86,10 @@ impl WalkEnd {
         self.at
     }
 
-    /// Whether a walk at `now` is within the slot of the walk of the whole queue this one began
+    /// Whether a walk at `now` is within the window of the walk of the whole queue this one began
     /// from, where the starts it holds stand.
-    fn within_slot(&self, now: FarmTime) -> bool {
-        now.as_millis().saturating_sub(self.at.as_millis()) < SLOT_MS
+    fn within_window(&self, now: FarmTime) -> bool {
+        now.as_millis().saturating_sub(self.at.as_millis()) < WINDOW_MS
     }
 
     /// The state a walk of `walking`, the jobs behind those this one walked, goes on from, with
@@ -99,9 +98,9 @@ impl WalkEnd {
     pub(super) fn behind<'h>(
         self,
         (walkers, usable, ends): Walking<'h>,
-    ) -> (Walked<usize, HostId, usize>, Walking<'h>) {
+    ) -> (Walked<usize, HostId, u64>, Walking<'h>) {
         let ahead = self.waiters.len();
-        let (mut all, mut all_ends): (Vec<Walker>, Vec<Option<usize>>) =
+        let (mut all, mut all_ends): (Vec<Walker>, Vec<Option<u64>>) =
             self.waiters.into_iter().unzip();
         all.extend(walkers);
         all_ends.extend(ends);
@@ -116,11 +115,11 @@ impl WalkEnd {
     /// `walkers`, each ending as `ends` says.
     pub(super) fn of(
         at: FarmTime,
-        mut walked: Walked<usize, HostId, usize>,
-        (walkers, ends): (&[Walker], &[Option<usize>]),
+        mut walked: Walked<usize, HostId, u64>,
+        (walkers, ends): (&[Walker], &[Option<u64>]),
     ) -> Self {
         let waited = std::mem::take(&mut walked.waited);
-        let waiters: Vec<(Walker, Option<usize>)> = waited
+        let waiters: Vec<(Walker, Option<u64>)> = waited
             .into_iter()
             .map(|at| (walkers[at].clone(), ends[at]))
             .collect();
@@ -161,7 +160,7 @@ impl Resume {
     /// How many of `ready`, the jobs a walk on `open` at `now` would be given, are the jobs the
     /// last walk was given, with where it ended: when they are the first of `ready`, in its
     /// order, `open` is the hosts it was offered, every job behind them books a shape, and `now`
-    /// is within the slot of the walk of the whole queue it began from (the module's doc).
+    /// is within the window of the walk of the whole queue it began from (the module's doc).
     /// `None` otherwise: the whole queue is walked.
     pub(super) fn matching(
         self,
@@ -174,7 +173,7 @@ impl Resume {
         let shaped = behind
             .iter()
             .all(|job| matches!(job.spec.needs, Needs::Shape(_)));
-        let fresh = self.end.within_slot(now);
+        let fresh = self.end.within_window(now);
         (same & shaped & fresh & (self.open == *open)).then_some((ahead, self.end))
     }
 }

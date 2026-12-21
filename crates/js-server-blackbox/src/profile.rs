@@ -390,7 +390,9 @@ pub fn schedulable_bytes() -> u64 {
     HOST_MEMORY_BYTES * SCHEDULABLE_PERCENT / 100
 }
 
-/// The CPU a host's jobs may be booked: its cores times the slack, in thousandths of a core.
+/// The most the server's CPU sum of a host may reach in the test: its cores times the slack, in
+/// thousandths of a core. The server holds the sum to the cores; the test's bound stays looser
+/// because a reading's lag can carry the sum briefly over the cores until the correction lands.
 #[must_use]
 pub fn cpu_capacity_millis() -> u64 {
     HOST_CPU_MILLIS * CPU_SLACK_PERMILLE / 1000

@@ -50,11 +50,12 @@
 //!    too), each as an [`OpenHost`]:
 //!    the network ceiling its hello advertises, whether it reported that it runs host jobs and
 //!    the machine provider it is of, read again on every pass. Of the hosts that could take a job
-//!    now (capable, within the unread bound, `unread`, with room under the CPU slack and the memory
+//!    now (capable, with room under the CPU slack and the memory
 //!    percent and in the host's [`OpenHost::capacity`] for the summed bookings: [`crate::room`]; on a host that
-//!    books by CPU curve under `--placement-curves on`, with every slot of its booked CPU curve
-//!    within the slack instead of the CPU of both, and a job whose curve fits such a host
-//!    offered first the one where its fullest slot is the lowest, before any other host:
+//!    books by CPU curve under `--placement-curves on`, with the host's sum over time and the
+//!    job's curve within the host's cores instead of the CPU of both, and a job whose curve fits
+//!    such a host offered first the one where the sum is lowest at its fullest, before any other
+//!    host:
 //!    `Engine::by_curve`; under `shadow` the
 //!    round is judged by that rule too, for a log line alone: `Engine::judge_in_shadow`), the
 //!    job goes to one of the first provider in the Default platform's order (pass 1 of design
@@ -208,11 +209,6 @@ impl Engine {
     ) -> impl Iterator<Item = SchedLeaseId> + 'a {
         let here = self.jobs.values().filter(move |hold| hold.host == *host);
         here.map(|hold| hold.placed.lease)
-    }
-
-    /// The engine's lease of the job allocation of `job`, when it holds one.
-    pub(super) fn job_lease(&self, job: &JobId) -> Option<SchedLeaseId> {
-        self.jobs.get(job).map(|hold| hold.placed.lease)
     }
 
     /// Whether the engine holds a job allocation on `host` that holds one of the host ports
@@ -422,13 +418,14 @@ impl Engine {
         self.sizes.set_bounds(bounds_of(self.capacities()));
         let day = day_of(now);
         self.begin_curve_walk(nodes.keys(), queued, now);
-        let sized = queued
-            .iter()
-            .skip(from)
-            .map(|job| (job, self.sized_job(job, day, open)));
-        let walkers: Vec<Walker> = sized
-            .filter_map(|(job, sized)| Some(self.shaped(walker(&sized, now)?, job, now)))
-            .collect();
+        self.note_oldest(queued, open, now);
+        let mut walkers: Vec<Walker> = Vec::new();
+        for job in queued.iter().skip(from) {
+            let sized = self.sized_job(job, day, open);
+            if let Some(walker) = walker(&sized, now) {
+                walkers.push(self.shaped(walker, job, now));
+            }
+        }
         // Each host that could run a job but for a provider it names that is down there.
         let mut down_for = Vec::new();
         let usable: Vec<BTreeSet<&HostId>> = walkers
@@ -463,7 +460,7 @@ impl Engine {
             self.book_provider_down(job, host, named);
         }
         let hosts: BTreeSet<HostId> = nodes.keys().cloned().collect();
-        let ends: Vec<Option<usize>> = walkers.iter().map(|w| self.job_end(w, now)).collect();
+        let ends: Vec<Option<u64>> = walkers.iter().map(|w| self.job_end(w, now)).collect();
         let seed = seed.unwrap_or_else(|| WalkEnd::start(&hosts, now));
         let began = seed.began();
         let (mut walked, (walkers, usable, ends)) = seed.behind((walkers, usable, ends));
@@ -481,7 +478,7 @@ impl Engine {
         let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
         let ends = std::mem::take(&mut walk.ends);
         self.sched.drop_matches();
-        self.end_curve_walk(now);
+        self.end_curve_walk();
         let end = WalkEnd::of(began, walked, (&walkers, &ends));
         let walkers = walkers.into_iter().skip(behind);
         let decided = walkers.zip(placed).zip(usable.iter().skip(behind));
@@ -536,7 +533,7 @@ impl Engine {
                 self.book_refusal(&walker.job, map::worker(host), refusal);
             }
         }
-        let free = self.within_memory(walker, free, now);
+        let free = self.within_memory(walker, free);
         let curved = self.by_curve(walker, free);
         let only: BTreeSet<_> = curved.hosts.into_iter().map(map::worker).collect();
         let rest: BTreeSet<_> = curved.rest.into_iter().map(map::worker).collect();
@@ -705,7 +702,7 @@ impl SchedPlacer {
             ..*hosts
         };
         let (live, queued, marks) = (&tables.live, &tables.queued, &tables.marks);
-        let store_now = super::jobs_oldest::told(jobs, tables, hosts.open, metrics);
+        let (store_now, oldest) = super::jobs_oldest::read(jobs, tables);
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);
@@ -786,7 +783,15 @@ impl SchedPlacer {
             }
         }
         let walk = (&ready[..], behind, seed);
-        let (decided, waiting, end) = self.engine().walk_from(walk, hosts.open, now, true);
+        let (decided, waiting, end, curved) = {
+            let mut engine = self.engine();
+            engine.watch_oldest(oldest.as_ref().map(|oldest| oldest.job().clone()));
+            let (decided, waiting, end) = engine.walk_from(walk, hosts.open, now, true);
+            (decided, waiting, end, engine.take_oldest_room())
+        };
+        if let Some(oldest) = oldest {
+            oldest.told((hosts.open, live.as_slice()), curved, metrics);
+        }
         let next = decided
             .is_empty()
             .then(|| Resume::new(&ready, hosts.open, end));

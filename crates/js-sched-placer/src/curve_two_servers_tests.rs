@@ -13,7 +13,7 @@ use js_registry::Placer;
 use js_sched::RefusalKind;
 use js_types::{HostId, ManualClock, Timestamp};
 
-use super::tests::{NOW_MS, engine_in, live, mode, reading, refusal, walk};
+use super::tests::{NOW_MS, engine_in, live, mode, reading, walk};
 use crate::curves::{CurveHosts, CurveSettings};
 use crate::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
 use crate::engine::rig::{Tables, at, capped_shape, host};
@@ -26,8 +26,12 @@ use crate::sizes::curve_rig::{
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
-/// The cores of the host `a` of the tests (88) times the default CPU slack: 96 800 m.
-const LIMIT: u64 = 96_800;
+/// The CPU the store offers for the host `a` of the tests (88 cores times the default CPU slack,
+/// 96 800 m), which a curve host's commit lifts.
+const STORE_CPU: u64 = 96_800;
+
+/// The limit of the host `a` of the tests judged by curve: its cores, 88 000 m.
+const LIMIT: u64 = 88_000;
 
 /// A sink that ignores whatever a pass tells it.
 struct Silent;
@@ -81,7 +85,7 @@ fn server(runs: &[JobRecord]) -> SchedPlacer {
 fn pass(placer: &SchedPlacer, tables: &Tables, starts: &dyn JobStarts) -> Vec<JobId> {
     placer.heard(&host("a"), None);
     let capacity = Capacity {
-        cpu_millis: LIMIT,
+        cpu_millis: STORE_CPU,
         memory_bytes: 256 * GIB,
         disk_bytes: 0,
         accelerators: 0,
@@ -148,15 +152,15 @@ impl JobStarts for Overlap<'_> {
 }
 
 /// Asserts that two servers placing on one curve host at once never book it past its CPU room.
-/// The host `a` (96 800 m) holds a running job that names 60 000 m. Server B's pass decides two
+/// The host `a` (88 000 m) holds a running job that names 60 000 m. Server B's pass decides two
 /// placements on its table: `tick` (a job that names 1000 m) and `second` (a job of `early`,
-/// whose burst of 22 000 m fits 61 000 m). Between B's two commits, server A runs a pass from
+/// whose burst of 22 000 m fits 61 000 m: 83 000 m). Between B's two commits, server A runs a pass from
 /// its own table: a job of `early` submitted ahead of the queue, `first`, fits (83 000 m at the
 /// burst) and is committed, and `second` no longer fits A's table. B's commit of `second`, decided
 /// on a picture of the host without `first`, is refused by the store, so `second` stays queued
-/// and a later pass of B leaves it queued too; the host's fullest booked slot is then the 83 000 m
-/// of the running job, `tick` and `first`, within the 96 800 m, where the two bursts together
-/// would book 105 000 m. Catches a store that holds a curve host to no CPU while each server
+/// and a later pass of B leaves it queued too; the host's largest total is then the 83 000 m of
+/// the running job, `tick` and `first`, within the 88 000 m, where the two bursts together would
+/// book 105 000 m. Catches a store that holds a curve host to no CPU while each server
 /// judges the host from its own table.
 #[test]
 fn two_servers_placing_on_one_curve_host_at_once_never_book_it_past_its_cpu_room() {
@@ -214,46 +218,49 @@ fn above_its_booking(fresh_age: Option<u64>) -> super::Engine {
     engine
 }
 
-/// Asserts that a job placed and not started is never netted away by the reading. Under a
-/// reading of 40 000 m, a host whose only started job is booked 1000 m has 39 000 m beyond its
-/// started jobs, which the table keeps as 39 000 m at slot 0 beside the 31 000 m of charges (the
-/// job not started being in no reading), fading over the slots ahead (29 640 m at slot 1, the
-/// larger of that and what the scheduler books beyond the jobs, 0 m past slot 30), so a job that
-/// names 30 000 m is refused as `cpu-curve` at slot 0 with 70 000 m counted (it would have been
-/// placed on 9000 m, on top of the start), and one of 26 800 m, which fills the host to its
-/// 96 800 m at slot 0 and fits every slot after, is placed. Started a second ago, inside the
-/// reading's window, the job of 30 000 m is still charged in full beside the 39 000 m (the
-/// reading holds little of it); started 6 s ago, before the window opened, the reading holds it,
-/// and what is beyond both is 9000 m at slot 0. Catches a reading that nets every live job's
-/// charge from it, one that nets a job started inside its window, and one that nets no job's.
+/// Asserts that a job placed and not started is never netted away by the reading, and one started
+/// inside its window is netted by the share of the window it ran. Under a reading of 40 000 m, a
+/// host whose only started job is booked 1000 m has 39 000 m beyond it, which the table keeps as
+/// 39 000 m now beside the 31 000 m of the jobs' terms (the job not started being in no reading),
+/// 70 000 m in all, fading over the next 62 s (60 640 m at 2 s, 31 000 m from 62 s, the jobs, which name no class,
+/// being charged their booking for their life), so a job that names 30 000 m is refused as `cpu-curve` at offset 0 with 70 000 m
+/// counted and the correction of +39 000 m (it would have been placed on 9000 m, on top of the
+/// start), and one of 18 000 m, which fills the host to its 88 000 m, is placed. Started a second
+/// ago, inside the reading's window of 5 s, the job of 30 000 m is in the reading by a fifth,
+/// 6000 m, so what is beyond the jobs is 33 000 m and the sum 64 000 m now; started 6 s ago, before
+/// the window opened, the reading holds it whole, and what is beyond the jobs is 9000 m and the
+/// sum 40 000 m. Catches a reading that nets every live job's term from it, one that nets a job
+/// started inside its window whole, and one that nets no job's.
 #[test]
 fn a_job_placed_and_not_started_is_never_netted_away_by_the_reading() {
     let tables = Tables::new();
     let mut engine = above_its_booking(None);
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.residual(0), table.charges[0]), (39_000, 31_000));
-    assert_eq!((table.above, table.below), (39_000, 0));
-    assert_eq!(table.residual(1), 29_640);
-    assert_eq!(table.residual(31), table.booked);
+    assert_eq!(table.total_at(0), 70_000);
+    assert_eq!(table.correction_at(0), 39_000);
+    assert_eq!(table.total_at(2_000), 60_640);
+    assert_eq!(table.total_at(62_000), 31_000);
     let big = named(&tables, "big", 30_000);
     let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
-    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-    assert_eq!(figures, Some(("big".to_owned(), 70_000, 30_000, LIMIT)));
-    let fits = named(&tables, "fits", 26_800);
+    let refused = engine.take_refused();
+    let (job, figures) = refused.latest(&host("a"), RefusalKind::CpuCurve).unwrap();
+    assert_eq!(job.as_str(), "big");
+    assert_eq!(
+        (figures.counted, figures.new, figures.limit),
+        (70_000, 30_000, LIMIT)
+    );
+    let terms = figures.terms.as_ref().unwrap();
+    assert_eq!((terms.offset_ms, terms.correction), (0, 39_000));
+    let fits = named(&tables, "fits", 18_000);
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&fits), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(fits.id, host("a"))]));
 
-    for (age, above) in [(1_000, 39_000), (6_000, 9_000)] {
-        let engine = above_its_booking(Some(age));
+    for (age, beyond, total) in [(1_000, 33_000, 64_000), (6_000, 9_000, 40_000)] {
+        let mut engine = above_its_booking(Some(age));
         let table = engine.table_of(&host("a"), at(NOW_MS));
-        let read = (table.residual(0), table.charges[0]);
-        assert_eq!(read, (above, 31_000), "started {age} ms ago");
-        assert_eq!(
-            (table.above, table.below),
-            (above, 0),
-            "started {age} ms ago"
-        );
+        assert_eq!(table.correction_at(0), beyond, "started {age} ms ago");
+        assert_eq!(table.total_at(0), total, "started {age} ms ago");
     }
 }
 
@@ -267,28 +274,40 @@ fn below_its_booking() -> super::Engine {
     engine
 }
 
-/// Asserts that a reading below a started job that books flat never lowers it. A host whose only
-/// job (30 000 m, of no class, so booked flat, started a minute ago) is read at 10 000 m has
-/// nothing below its charge: the table charges it 30 000 m at every slot. A job that names
-/// 80 000 m is refused as `cpu-curve` at slot 0 with 30 000 m counted; a job of 66 800 m, which
-/// fills the host to its 96 800 m, is placed. The rule before lowered it by the reading (20 000 m
-/// below, 10 000 m at slot 0) and refused the job of 80 000 m only at slot 2, so a host whose flat
-/// job read low while it waited on I/O took work into the room its burst was about to use.
-/// Catches a reading below the charges that lowers a job booked flat.
+/// Asserts that a reading below a started job lowers the sum now and the sum rises back as the
+/// reading fades. A host whose only job (30 000 m, of no class, started a minute ago) is read at
+/// 10 000 m has 20 000 m less than the job is predicted to use: the sum is 10 000 m now, 14 800 m
+/// at 2 s (30 000 m less 20 000 m at 760 thousandths), 29 600 m at 60 s and 30 000 m from 62 s, where the job is still
+/// charged for its life. A job that names 80 000 m is charged the same, so it is refused as
+/// `cpu-curve` where the sum is largest over its life, at 62 000 ms, with 30 000 m counted and no
+/// correction; one of 58 000 m, which fills the host to its 88 000 m there, is placed, and one of
+/// 58 001 m is refused. Catches a reading below
+/// the jobs that is dropped, and one that lowers the sum for the whole 62 s.
 #[test]
-fn a_reading_below_a_started_job_that_books_flat_never_lowers_it() {
+fn a_reading_below_a_started_job_lowers_the_sum_now_and_it_rises_back_as_the_reading_fades() {
     let tables = Tables::new();
     let mut engine = below_its_booking();
     let table = engine.table_of(&host("a"), at(NOW_MS));
-    assert_eq!((table.above, table.below), (0, 0));
-    let read: Vec<u64> = [0, 1, 2, 31].map(|slot| table.read_charge(slot)).to_vec();
-    assert_eq!(read, [30_000, 30_000, 30_000, 30_000]);
+    let read: Vec<u64> = [0, 2_000, 60_000, 62_000]
+        .map(|at| table.total_at(at))
+        .to_vec();
+    assert_eq!(read, [10_000, 14_800, 29_600, 30_000]);
     let big = named(&tables, "big", 80_000);
     let (placed, _) = walk(&mut engine, &[big], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
-    let figures = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-    assert_eq!(figures, Some(("big".to_owned(), 30_000, 80_000, LIMIT)));
-    let fits = named(&tables, "fits", 66_800);
+    let refused = engine.take_refused();
+    let (_, figures) = refused.latest(&host("a"), RefusalKind::CpuCurve).unwrap();
+    assert_eq!(
+        (figures.counted, figures.new, figures.limit),
+        (30_000, 80_000, LIMIT)
+    );
+    let terms = figures.terms.as_ref().unwrap();
+    assert_eq!((terms.offset_ms, terms.correction), (62_000, 0));
+    let fits = named(&tables, "fits", 58_000);
     let (placed, _) = walk(&mut engine, std::slice::from_ref(&fits), (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::from([(fits.id, host("a"))]));
+    let over = named(&tables, "over", 58_001);
+    let mut engine = below_its_booking();
+    let (placed, _) = walk(&mut engine, &[over], (&["a"], NOW_MS));
+    assert_eq!(placed, BTreeMap::new());
 }

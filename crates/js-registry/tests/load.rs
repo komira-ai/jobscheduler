@@ -22,6 +22,7 @@ fn full() -> Wire {
         active_file_bytes: 250_001,
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
+        jobs_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: vec!["3-7".into(), "0-0".into()],
@@ -72,6 +73,7 @@ fn back(load: &NodeLoad) -> Wire {
         active_file_bytes: load.memory_active_file_bytes,
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
+        jobs_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: load.actions_cpu_limited,
         covered: load.covered.iter().map(text).collect(),
@@ -172,11 +174,13 @@ fn the_hosts_swap_in_use_converts_and_reads_0_when_absent() {
     for sent in [1, 64 << 30, MAX_MEMORY_BYTES] {
         let wire = Wire {
             host_swap_used_bytes: Some(sent),
+            jobs_memory_bytes: None,
             ..full()
         };
         let load = node_load(&wire).unwrap();
         let expected = NodeLoad {
             host_swap_used_bytes: sent,
+            jobs_memory_bytes: None,
             ..plain.clone()
         };
         assert_eq!(load, expected);
@@ -202,6 +206,7 @@ fn the_round_trip_holds_at_the_extremes_and_when_empty() {
         active_file_bytes: MAX_MEMORY_BYTES,
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
+        jobs_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: vec![big.clone()],
@@ -481,4 +486,27 @@ fn the_working_set_is_the_hosts_non_file_memory_when_the_agent_sends_it() {
     assert!(too_much.vet().is_err());
     let mut at_most = widest;
     assert!(at_most.vet().is_ok());
+}
+
+/// Asserts the jobs' memory reaches the scheduler's load as it was sent (up to the largest
+/// memory the wire allows), every other field as without it, and that a load without it reads
+/// `None`, not 0. Catches the figure dropped on the way, a zero invented for an absent one, and
+/// one put in the working set.
+#[test]
+fn the_jobs_memory_converts_and_reads_none_when_absent() {
+    let plain = node_load(&full()).unwrap();
+    assert_eq!(plain.jobs_memory_bytes, None);
+    for sent in [0, 64 << 30, MAX_MEMORY_BYTES] {
+        let wire = Wire {
+            jobs_memory_bytes: Some(sent),
+            ..full()
+        };
+        let load = node_load(&wire).unwrap();
+        let expected = NodeLoad {
+            jobs_memory_bytes: Some(sent),
+            ..plain.clone()
+        };
+        assert_eq!(load, expected);
+        assert_eq!(load.memory_working_set_bytes, 7_000_000_789);
+    }
 }

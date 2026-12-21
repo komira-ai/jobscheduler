@@ -22,13 +22,13 @@ const MIB: u64 = 1 << 20;
 /// The cores of a host of the tests, in millicores.
 const CORES: u64 = 88_000;
 
-/// The cores of a host of the tests times the default slack: 96 800 m.
-const LIMIT: u64 = 96_800;
+/// The limit of a curve host of the tests: its cores.
+const LIMIT: u64 = CORES;
 
 /// A host `a` of three jobs of no class, a minute old, and four that started `fresh_ms` before
-/// [`NOW_MS`], each booked flat at 10 000 m (70 000 m in all, charged at every slot), all held
+/// [`NOW_MS`], each booked flat at 10 000 m (70 000 m in all, predicted for 62 s), all held
 /// since before the reading at `NOW_MS - 5 s` (idle) and the one at `NOW_MS`, which reads 80 000 m
-/// busy: the newest reading covers all seven leases, and its window opened at `NOW_MS - 5 s`.
+/// busy: the newest reading's window opened at `NOW_MS - 5 s`.
 fn read_after_starts(fresh_ms: u64) -> Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     for at in 0..3 {
@@ -44,67 +44,58 @@ fn read_after_starts(fresh_ms: u64) -> Engine {
     engine
 }
 
-/// Asserts that a job that started after the newest reading's window opened is charged in full
-/// beside the reading, not netted from it. Seven jobs booked flat at 10 000 m each (70 000 m)
-/// under a reading of 80 000 m: when four of them started a second before the reading, inside its
-/// window, the reading holds the use of the three that ran it whole (30 000 m) and only part of
-/// theirs, so 50 000 m is above the charges it covers and the load is 120 000 m at slot 0, 108 000
-/// m at slot 1 (70 000 m and 50 000 m faded to 760 thousandths), 94 000 m at slot 3, 77 500 m at
-/// slot 10, 71 000 m at slot 30 and the jobs' 70 000 m from slot 31 on; a job that names 16 800 m
-/// is refused as `cpu-curve` at slot 0 with 120 000 m counted. When the four started when the
-/// window opened (5 s before the reading, the boundary) or before it (6 s), the reading holds all
-/// seven, 10 000 m is above their charges, the load is 80 000 m at slot 0 and the job of 16 800 m
-/// fills the host to its 96 800 m and is placed. The rule before netted every started job from the
-/// reading: four jobs a second old were 40 000 m of it, the load was 80 000 m at slot 0 and the
-/// job of 16 800 m was placed on a host whose newest jobs no reading showed yet. Catches a reading
-/// netted against the charges of jobs that started inside or after its window, which hides them
-/// from every pass until the next reading.
+/// Asserts that a job that started after the newest reading's window opened is subtracted from
+/// the reading by the share of the window it ran. Seven jobs booked flat at 10 000 m each (70 000
+/// m, charged for their life) under a reading of 80 000 m: when four of them started a second before
+/// the reading, inside its 5 s window, the reading holds the use of the three that ran it whole
+/// (30 000 m) and a fifth of each of the four (2000 m each), 38 000 m, so 42 000 m is above what it
+/// holds and the sum is 112 000 m now, 101 920 m at 2 s (70 000 m and 42 000 m faded to 760
+/// thousandths), 90 160 m at 6 s, 76 300 m at 20 s, 70 840 m at 60 s and 70 000 m from 62 s, where the
+/// correction is gone and the jobs are still charged; a job that names 8000 m is refused as `cpu-curve` with 112 000 m counted at offset 0
+/// and the correction of +42 000 m. When the four started when the window opened (5 s before the
+/// reading, the boundary) or before it (6 s), the reading holds all seven, 10 000 m is above their
+/// terms, the sum is 80 000 m now, 77 600 m at 2 s, 74 800 m at 6 s, 71 500 m at 20 s, 70 200 m at 60 s
+/// and 70 000 m from 62 s, and the job of 8000 m fills the host to its 88 000 m and is placed. A reading
+/// that subtracted every started job whole would show the four jobs a second old as 40 000 m of
+/// it, and place the job on a host whose newest jobs no reading showed yet. Catches a reading
+/// netted against the jobs that started inside or after its window as if it held them whole.
 #[test]
-fn jobs_that_started_after_the_newest_window_opened_are_charged_beside_the_reading() {
+fn jobs_that_started_after_the_newest_window_opened_are_subtracted_by_their_share() {
     let cases = [
         (
             1_000,
-            (30_000, 50_000),
-            [120_000, 108_000, 94_000, 77_500, 71_000, 70_000],
+            (42_000, 112_000),
+            [112_000, 101_920, 90_160, 76_300, 70_840, 70_000],
         ),
         (
             5_000,
-            (70_000, 10_000),
+            (10_000, 80_000),
             [80_000, 77_600, 74_800, 71_500, 70_200, 70_000],
         ),
         (
             6_000,
-            (70_000, 10_000),
+            (10_000, 80_000),
             [80_000, 77_600, 74_800, 71_500, 70_200, 70_000],
         ),
     ];
-    for (fresh_ms, (seen, above), loads) in cases {
+    for (fresh_ms, (correction, counted_now), loads) in cases {
         let mut engine = read_after_starts(fresh_ms);
         walk(&mut engine, &[], (&["a"], NOW_MS));
         let table = engine.book.tables[&host("a")].clone();
-        assert_eq!(
-            (table.booked, table.above, table.below),
-            (0, above, 0),
-            "{fresh_ms}"
-        );
-        assert_eq!(
-            (table.seen[0], table.charges[0]),
-            (seen, 70_000),
-            "{fresh_ms}"
-        );
-        let slots = [0usize, 1, 3, 10, 30, 31];
-        let found: Vec<u64> = slots.iter().map(|slot| table.load(*slot)).collect();
+        let offsets = [0, 2_000, 6_000, 20_000, 60_000, 62_000];
+        let found: Vec<u64> = offsets.iter().map(|at| table.total_at(*at)).collect();
         assert_eq!(found, loads, "{fresh_ms}");
+        assert_eq!(table.correction_at(0), correction, "{fresh_ms}");
 
         let tables = Tables::new();
         let mut engine = read_after_starts(fresh_ms);
-        let needs = Needs::Shape(Resources::new(16_800, MIB, 0, None).unwrap());
+        let needs = Needs::Shape(Resources::new(8_000, MIB, 0, None).unwrap());
         let job = tables.submit_with("named", needs, 600);
         let (placed, _) = walk(&mut engine, std::slice::from_ref(&job), (&["a"], NOW_MS));
-        let fits = loads[0] == 80_000;
+        let fits = counted_now == 80_000;
         assert_eq!(placed.contains_key(&job.id), fits, "{fresh_ms}");
         let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
-        let counted = (!fits).then(|| ("named".to_owned(), loads[0], 16_800, LIMIT));
+        let counted = (!fits).then(|| ("named".to_owned(), counted_now, 8_000, LIMIT));
         assert_eq!(refused, counted, "{fresh_ms}");
     }
 }
@@ -132,7 +123,7 @@ const READ_EVERY_S: u64 = 5;
 /// The most seconds the burst is given to place and run every job.
 const HORIZON_S: u64 = 600;
 
-/// What the burst showed: per host, the most its jobs' curves booked at any slot after any pass
+/// What the burst showed: per host, the most its sum reached at any offset after any pass
 /// (the predicted load), the most it used in any second (the simulated load), and the jobs placed
 /// on it; and the second the last job ended, when all ended.
 #[derive(Debug, Default)]
@@ -181,12 +172,10 @@ pub(super) fn started(
         host: on.clone(),
         flat_millis: cpu_millis,
         memory_bytes,
-        key: Some(JobSizes::key_of(record)),
-        kind: None,
         memory_key: None,
-        memory_class: None,
         mean_keys: None,
         started_ms: Some(start_ms),
+        cpu_keys: Some(JobSizes::mean_keys_of(record)),
     };
     engine.book.live.insert(job.clone(), held);
 }
@@ -266,12 +255,7 @@ fn burst(slack_permille: u32) -> Burst {
         }
         queue.retain(|job| !running.contains_key(&job.id));
         for on in &hosts {
-            let charges = engine.book.tables[on]
-                .charges
-                .iter()
-                .copied()
-                .max()
-                .unwrap_or(0);
+            let charges = engine.book.tables[on].peak().total;
             let jobs = running.values().filter(|(at, _)| at == on).count() as u64;
             let uses = BESIDE_MILLIS + jobs * JOB_MILLIS;
             let predicted = shown.predicted.entry(on.clone()).or_default();
@@ -286,10 +270,10 @@ fn burst(slack_permille: u32) -> Burst {
 
 /// Asserts the burst: 200 jobs of four cores, queued at once over five hosts of 88 cores that each
 /// use 40 000 m beside their jobs, placed pass after pass a second apart while each host reads its
-/// load every 5 s. At a slack of 1.0 no host's jobs' curves, with the 40 000 m beside them, book
-/// more than its 88 000 m at any slot after any pass (the predicted load) and no host uses more
-/// than its 88 000 m in any second (the simulated load); at the default 1.1, none more than its
-/// 96 800 m. Every job is placed and has ended within the horizon, and the hosts are filled: the
+/// load every 5 s. At either CPU slack (1.0 and the default 1.1, which a curve host does not
+/// apply) no host's sum, with the 40 000 m beside the jobs the reading adds, reaches more than its
+/// 88 000 m at any offset after any pass (the predicted load) and no host uses more than its 88
+/// 000 m in any second (the simulated load). Every job is placed and has ended within the horizon, and the hosts are filled: the
 /// fullest second of the fullest host comes within one job's four cores of the limit. Catches a
 /// pass that does not count the jobs it or the passes before it placed since the newest reading
 /// (each pass between two readings then places jobs into room the reading's excess over the older
@@ -297,7 +281,7 @@ fn burst(slack_permille: u32) -> Burst {
 /// full.
 #[test]
 fn a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores() {
-    for (slack_permille, limit) in [(0, CORES), (100, LIMIT)] {
+    for (slack_permille, limit) in [(0, CORES), (100, CORES)] {
         let shown = burst(slack_permille);
         assert!(shown.done_s.is_some(), "{slack_permille}: {shown:?}");
         let placed: usize = shown.placed.values().sum();
@@ -306,7 +290,7 @@ fn a_burst_of_short_jobs_over_five_hosts_keeps_every_host_within_its_cores() {
             let predicted = shown.predicted[&on];
             let simulated = shown.simulated[&on];
             assert!(
-                predicted + BESIDE_MILLIS <= limit,
+                predicted <= limit,
                 "{slack_permille} {on}: predicted {predicted}"
             );
             assert!(

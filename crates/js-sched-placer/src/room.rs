@@ -8,8 +8,8 @@
 //! store holds it to. A job that names no disk books the disk its host's agent books for it,
 //! the scratch quota's default ([`OpenHost::quota_disk_bytes`]), so the allocation the store
 //! records books what the agent books. A host that books by CPU curve is held to every axis but
-//! its CPU ([`Room::fits_without_cpu`]): the engine judges that one slot by slot
-//! ([`crate::engine`]). The memory shadow reads the room too: every axis but memory
+//! its CPU ([`Room::fits_without_cpu`]): the engine judges that one against the host's sum over
+//! time ([`crate::engine`]). The memory shadow reads the room too: every axis but memory
 //! ([`Room::fits_without_memory`]), the memory a host can book ([`Room::memory_capacity`]) and
 //! whether its flat bookings refuse a job ([`Room::booked_memory_refusal`]).
 //!
@@ -21,10 +21,10 @@
 //! ([`Room::open_files_refusal`]). A job charged more than one job may be there is never placed
 //! there ([`OpenHost::takes_open_files`]). A host with no table books no open files.
 //!
-//! A host whose memory the walk judges by its jobs' memory charge at each slot ahead
+//! A host whose memory the walk judges by the sum of its jobs' memory curves, point by point
 //! (`docs/design/memory-over-time.md`, section 5) is held to every axis but its memory
 //! ([`Room::judge_memory`]), as a host booked by CPU curve is held to every axis but its CPU: the
-//! engine judges its memory slot by slot (`crate::engine`'s `memory_room`), and the store is
+//! engine judges its memory by that sum (`crate::engine`'s `memory_room`), and the store is
 //! handed its capacity with the memory lifted ([`Room::capacity`]).
 //!
 //! Each placement also carries the live allocations of its host the pass decided on
@@ -151,7 +151,7 @@ struct Line {
     open_files: Option<HostOpenFiles>,
     /// What its live allocations book, and what the pass's placements on it have added.
     booking: HostBooking,
-    /// Whether the walk judges the host's memory itself, slot by slot.
+    /// Whether the walk judges the host's memory itself, by the sum of its jobs' memory curves.
     judged: bool,
 }
 
@@ -251,9 +251,9 @@ impl Room {
             })
     }
 
-    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it slot by slot
-    /// by its jobs' memory charges: from here no memory test of this ledger is made on it
-    /// ([`Room::fits`], [`Room::capacity`], [`Room::memory_refusal`]). A host with no capacity
+    /// Leaves `host`'s memory to the walk for the rest of the pass, which judges it by the
+    /// sum of its jobs' memory curves, point by point: from here no memory test of this ledger is
+    /// made on it ([`Room::fits`], [`Room::capacity`], [`Room::memory_refusal`]). A host with no capacity
     /// is not judged.
     pub(crate) fn judge_memory(&mut self, host: &HostId) {
         if let Some(line) = self.lines.get_mut(host) {
@@ -341,7 +341,13 @@ impl Room {
     /// CPU the share asks for; for the whole host, a host that books nothing. A host with no
     /// capacity is not in the ledger and never has.
     pub(crate) fn cpu_free_for(&self, needs: &Needs) -> bool {
-        self.lines.values().any(|line| match needs {
+        self.cpu_free_among(needs, |_| false)
+    }
+
+    /// [`Room::cpu_free_for`] over the hosts of the ledger that `left_out` does not name.
+    pub(crate) fn cpu_free_among(&self, needs: &Needs, left_out: impl Fn(&HostId) -> bool) -> bool {
+        let lines = self.lines.iter().filter(|(host, _)| !left_out(host));
+        lines.into_iter().any(|(_, line)| match needs {
             Needs::WholeHost => line.booking.allocations == 0,
             Needs::Shape(resources) => {
                 let total = line.booking.cpu_millis.checked_add(resources.cpu_millis());

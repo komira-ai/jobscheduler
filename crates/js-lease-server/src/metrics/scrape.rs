@@ -18,9 +18,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use js_jobs::{AllocationRecord, Booked, JobStoreError, NodeRow};
 use js_registry::HostState;
-use js_sched_placer::curves::{CurveView, MemoryShadowView};
+use js_sched_placer::curves::{CurveView, MemoryShadowView, SumView};
 use js_sched_placer::telemetry::Telemetry;
 use js_state::StoreTime;
+use js_types::HostId;
 use tracing::warn;
 
 use super::Recorder;
@@ -142,7 +143,8 @@ fn combine(
 ) -> Snapshot {
     let (jobs, live) = jobs.map_or((None, Vec::new()), |(seen, live)| (Some(seen), live));
     let hosts = list.hosts.into_iter();
-    let hosts = hosts.map(|entry| host_seen(entry, &live)).collect();
+    let sums = (curves.as_ref(), memory.as_ref());
+    let hosts = hosts.map(|entry| host_seen(entry, &live, sums)).collect();
     Snapshot {
         jobs,
         hosts,
@@ -152,11 +154,29 @@ fn combine(
     }
 }
 
-/// What `entry` has booked, of CPU and memory: its jobs' allocations, one that books the
-/// whole host counted as its whole shape.
-fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
-    let whole = (entry.shape.cpu_millis, entry.shape.memory_bytes);
-    let allocated = live.iter().filter(|allocation| allocation.host == entry.id);
+/// What a scrape shows a host as booked: its CPU and memory booked and free, the flat bookings of
+/// its allocations, and the sums of the placer's walk that booked them.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Bookings {
+    pub(super) cpu: Split,
+    pub(super) memory: Split,
+    pub(super) cpu_flat: u64,
+    pub(super) memory_flat: u64,
+    pub(super) cpu_sum: Option<SumView>,
+    pub(super) memory_sum: Option<SumView>,
+}
+
+/// What `host` of `whole` CPU and memory has booked: its jobs' allocations among `live`, one that
+/// books the whole host counted as its whole shape, and, for a resource the placer books of the
+/// host by curve (`curves` for its CPU, `memory` for its memory judged by curve), the host's sum
+/// now in its place. The flat bookings of the allocations are kept beside.
+pub(super) fn bookings(
+    host: &HostId,
+    whole: (u64, u64),
+    live: &[AllocationRecord],
+    (curves, memory): (Option<&CurveView>, Option<&MemoryShadowView>),
+) -> Bookings {
+    let allocated = live.iter().filter(|allocation| &allocation.host == host);
     let allocated = allocated.map(|allocation| match allocation.booked {
         Booked::Shape {
             cpu_millis,
@@ -171,13 +191,38 @@ fn host_seen(entry: HostEntry, live: &[AllocationRecord]) -> HostSeen {
             memory.saturating_add(more_memory),
         )
     };
-    let (cpu, memory) = allocated.fold((0, 0), add);
+    let (cpu, flat_memory) = allocated.fold((0, 0), add);
+    let cpu_sum = curves.and_then(|view| view.host_sums.get(host)).copied();
+    let memory_sum = memory.and_then(|view| view.hosts.get(host));
+    let memory_sum = memory_sum.and_then(|seen| seen.judged);
+    Bookings {
+        cpu: Split::of(whole.0, cpu_sum.map_or(cpu, |sum| sum.now)),
+        memory: Split::of(whole.1, memory_sum.map_or(flat_memory, |sum| sum.now)),
+        cpu_flat: cpu,
+        memory_flat: flat_memory,
+        cpu_sum,
+        memory_sum,
+    }
+}
+
+/// What `entry` has booked ([`bookings`]), with what else a scrape reads of it.
+fn host_seen(
+    entry: HostEntry,
+    live: &[AllocationRecord],
+    views: (Option<&CurveView>, Option<&MemoryShadowView>),
+) -> HostSeen {
+    let whole = (entry.shape.cpu_millis, entry.shape.memory_bytes);
+    let booked = bookings(&entry.id, whole, live, views);
     // A lost host's agent is not known to be running: what it said of itself is not shown.
     let running = entry.state != Some(HostState::Lost);
     HostSeen {
         host: entry.id,
-        cpu: Split::of(whole.0, cpu),
-        memory: Split::of(whole.1, memory),
+        cpu: booked.cpu,
+        memory: booked.memory,
+        cpu_flat: booked.cpu_flat,
+        memory_flat: booked.memory_flat,
+        cpu_sum: booked.cpu_sum,
+        memory_sum: booked.memory_sum,
         mark: entry.mark,
         live: entry.state == Some(HostState::Live),
         cpu_pressure_some_usec: entry.cpu_pressure_some_usec,

@@ -1,5 +1,5 @@
-//! What the room holds a host whose memory the walk judges slot by slot by its jobs' memory
-//! charges ([`Room::judge_memory`]): its memory is left to the walk, so the room's own memory
+//! What the room holds a host whose memory the walk judges by the sum of its jobs' memory
+//! curves ([`Room::judge_memory`]): its memory is left to the walk, so the room's own memory
 //! tests (`fits`, `fits_without_cpu`, `capacity`, `memory_refusal`) no longer apply to it, while
 //! every other axis does and the flat booked-memory refusal still reports the flat bookings. The
 //! host of these tests offers 8 cores and 16 GiB of memory and books 1 core and 4 GiB flat.

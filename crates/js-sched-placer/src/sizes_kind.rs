@@ -7,15 +7,13 @@
 //! While the kind mode is not [`KindCurves::Off`] and profiles are kept, every run is taught to
 //! its kind's profiles as well as to its class's, so the kind's curve and its four checks measure
 //! the kind itself, every target of it mixed. A job whose class has a curve (it has kept a CPU
-//! run, [`JobSizes::curve_of`]) books its class's curve in every kind mode. One whose class has
-//! none, whose kind has one, has that curve as its kind curve ([`JobCurve::kind`]): under
-//! [`KindCurves::Shadow`] it books flat as before and
-//! the placement records the kind curve beside it (`js_types::CpuPrediction::kind_curve`), for a
-//! report to lay against what the job used; under [`KindCurves::On`] the kind curve is the curve
-//! it books, judged and charged as a class's curve is. Memory curves stay the class's own.
-
-use js_sizing::{Curve, Key};
-use js_types::sched::FarmTime;
+//! run, [`JobSizes::ahead_of`]) is judged by its class's curve in every kind mode. One whose class
+//! has none, whose kind has one, has that curve as its kind curve
+//! ([`JobSizes::kind_curve_of`]): under [`KindCurves::Shadow`] it is judged by its flat figure as
+//! before and the placement records the kind curve beside it
+//! (`js_types::CpuPrediction::kind_curve`), for a report to lay against what the job used; under
+//! [`KindCurves::On`] the kind curve is the curve it is judged by, as a class's curve is. Memory
+//! curves stay the class's own.
 
 use super::JobSizes;
 
@@ -59,17 +57,6 @@ impl KindCurves {
     }
 }
 
-/// The CPU curves of a job that left its CPU at 0 ([`JobSizes::job_curve`]).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct JobCurve {
-    /// The curve it books: its class's when it has one; else, under [`KindCurves::On`], its
-    /// kind's when that has one; else none, and it books flat.
-    pub(crate) booked: Option<Curve>,
-    /// Its kind's curve, when its class has no curve and its kind has one, under
-    /// [`KindCurves::Shadow`] and [`KindCurves::On`]; under `on` it is `booked` too.
-    pub(crate) kind: Option<Curve>,
-}
-
 impl JobSizes {
     /// This history with the kind mode `kinds` ([`KindCurves`]).
     #[must_use]
@@ -87,30 +74,6 @@ impl JobSizes {
     /// [`KindCurves::Off`].
     pub(super) fn teaches_kinds(&self) -> bool {
         self.kind_curves != KindCurves::Off
-    }
-
-    /// The CPU curves of a job of the class `key` whose kind is `kind` (`None` when it names
-    /// none) and whose flat CPU is `flat_millis`, at `now` ([`JobCurve`]): the class's curve
-    /// ([`JobSizes::curve_of`]) when it has one; else its kind's when that has one, booked under
-    /// [`KindCurves::On`] alone.
-    pub(crate) fn job_curve(
-        &self,
-        key: &Key,
-        kind: Option<&Key>,
-        flat_millis: u64,
-        now: FarmTime,
-    ) -> JobCurve {
-        if let Some(class) = self.curve_of(key, flat_millis, now) {
-            return JobCurve {
-                booked: Some(class),
-                kind: None,
-            };
-        }
-        let kind = kind
-            .filter(|_| self.teaches_kinds())
-            .and_then(|kind| self.curve_of(kind, flat_millis, now));
-        let booked = kind.clone().filter(|_| self.kind_curves == KindCurves::On);
-        JobCurve { booked, kind }
     }
 }
 

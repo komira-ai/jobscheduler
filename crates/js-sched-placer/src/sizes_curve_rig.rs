@@ -288,3 +288,39 @@ pub(crate) fn teach_both(
         assert!(sizes.observe(&job, booked(2000, 4 * GIB)), "{}", job.id);
     }
 }
+
+/// Teaches `sizes` `runs` runs of `class` that each last `secs` seconds and record both series at
+/// 4 s a point: a core (16 sixteenths) for the first `cpu_secs` seconds and 64 MiB for the first
+/// `memory_secs`, nothing after, so the class's CPU curve ends at the first and its memory curve
+/// at the second. All three are multiples of 4, and `secs` is at most 512.
+pub(crate) fn teach_ends(
+    sizes: &mut JobSizes,
+    tables: &Tables,
+    (class, runs): (&str, usize),
+    (secs, cpu_secs, memory_secs): (usize, usize, usize),
+) {
+    let wall = u64::try_from(secs).unwrap();
+    let points = secs / 4;
+    let mut cpu = vec![16u16; cpu_secs / 4];
+    cpu.resize(points, 0);
+    let mut memory = vec![64u32; memory_secs / 4];
+    memory.resize(points, 0);
+    let used = Duration::from_micros(u64::from(16u16) * u64::try_from(cpu_secs).unwrap() * 62_500);
+    for at in 0..runs {
+        let id = format!("{class}-{at:02}");
+        let mut output = output(64 * MIB, used);
+        let cpu_series = CpuSeries::new(4, cpu.clone(), wall * 1_000_000, false);
+        output.cpu_series = Some(cpu_series.unwrap());
+        let memory_series = MemorySeries::new(4, memory.clone(), wall * 1_000_000, false);
+        output.memory_series = Some(memory_series.unwrap());
+        output.usage.as_mut().unwrap().cpu_peak = None;
+        let end = JobEnd::Exited {
+            exit_code: 0,
+            output,
+        };
+        let spec = of_class(class, needs(0, 0));
+        let ran = Duration::from_secs(wall);
+        let job = ran_for(tables, (&id, None), spec, booked(2000, 4 * GIB), end, ran);
+        assert!(sizes.observe(&job, booked(2000, 4 * GIB)), "{}", job.id);
+    }
+}

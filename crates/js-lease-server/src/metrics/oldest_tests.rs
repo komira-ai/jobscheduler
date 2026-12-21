@@ -1,7 +1,7 @@
 //! The longest wait of the oldest queued job between two scrapes: what each pass over the
 //! queued jobs found before it placed, kept by the recorder at its largest and set back by each
-//! scrape, of every pass and of the passes that found an open host with booked CPU free for that
-//! job. The registry, the server and the store read one manual clock, so nothing here sleeps.
+//! scrape, of every pass and of the passes that found an open host with room on the CPU for that
+//! job (its CPU curve fits the host's sum, or the host's booked CPU leaves it). The registry, the server and the store read one manual clock, so nothing here sleeps.
 
 use std::time::Duration;
 

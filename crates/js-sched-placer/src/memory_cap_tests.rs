@@ -5,21 +5,20 @@
 //! host keeps the flat memory test of the room and the scheduler's flat memory guard, whatever the
 //! curve mode. A judged host is charged by curve when a swap backs it (swap and zswap on a Linux
 //! host, the compressor on a Mac) and refuses every queued job as `memory-no-swap` when not.
-//! Such a host tests a queued job by the job's mean charge and charges each job it holds, a
-//! placement of the walk included, its remaining charge (the most it still holds from each slot to
-//! its end).
+//! Such a host tests a queued job by the job's memory curve from age 0 and sums each job it holds,
+//! a placement of the walk included, by its curve at its own age.
 //! Every walk is a whole walk over open hosts at a farm time the test sets, as in the tests of the
 //! memory charge.
 //!
 //! The class `compile` is taught 64 runs of 60 s, one build target's compiles: 60 hold 8400 MiB
 //! throughout, and 4 (the 20th, 30th, 40th and 50th) hold 8400 MiB for 30 s and 40 000 MiB for the
 //! 30 s after, so the last 32 runs hold two of them. Its flat booking is sized from the last 32
-//! runs' peaks: 40 000 MiB with the margin, 48 128 MiB (47 GiB). Its mean charge is, at each slot,
-//! the mean of what its 64 kept runs held there, by weight: a new job is charged 8400 MiB at each
-//! of its first 15 slots (every run held it), then 8400 MiB and the 4 large runs' share of the
-//! 31 600 MiB more they held (about 6.3% of it by their weights: a little under 10 400 MiB), at
-//! each of the next 15, and nothing after. Its remaining charge, once the walk has placed it, is
-//! the same row: every run lasts 60 s, so the runs still running at each age are all of them.
+//! runs' peaks: 40 000 MiB with the margin, 48 128 MiB (47 GiB). Its curve is, at each second, the
+//! mean of what its 64 kept runs held there, by weight: a new job is charged 8400 MiB for its first
+//! 30 s (every run held it), then 8400 MiB and the 4 large runs' share of the 31 600 MiB more they
+//! held (about 6.3% of it by their weights: a little under 10 400 MiB), for the 30 s after, and
+//! nothing after. A job placed by the walk is added to its host's sum by the same curve: every run
+//! lasts 60 s, so the runs still running at each age are all of them.
 //! Every host has 88 cores and 243 GiB, the room holds it to all of it, and it is heard 1 s before
 //! the walk to hold 1 GiB.
 
@@ -27,7 +26,6 @@ use std::collections::BTreeMap;
 
 use js_jobs::{Booked, Capacity, JobRecord};
 use js_sched::MemoryPercent;
-use js_sizing::MEMORY_SLOTS;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
@@ -36,8 +34,8 @@ use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
+use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run, queued_of, run_booking};
-use crate::sizes::{Curves, JobSizes};
 
 /// The capability key an agent reports its jobs' memory cap under, in bytes.
 const CAP_KEY: &str = "memory-cap-bytes";
@@ -54,10 +52,10 @@ const HOST: u64 = 243 * GIB;
 /// What a queued job of `compile` books flat: 40 000 MiB with the margin, 47 GiB.
 const FLAT: u64 = 47 * GIB;
 
-/// What a new job of `compile` is charged at each of its first 15 slots: 8400 MiB.
+/// What a new job of `compile` is charged for its first 30 s: 8400 MiB.
 const FIRST: u64 = 8_400 * MIB;
 
-/// The most a new job of `compile` is charged at any slot: a little above the 10 384 MiB or so its
+/// The most a new job of `compile` is charged at any point: a little above the 10 384 MiB or so its
 /// class's four large runs weigh in at (a bound the figure stays under, not the figure).
 const CURVE: u64 = 10_600 * MIB;
 
@@ -207,26 +205,25 @@ fn memory_of(booked: &Booked) -> u64 {
 }
 
 /// Asserts the figures these tests rest on: a job of `compile` books [`FLAT`] (47 GiB) and is
-/// charged by the mean charge 8400 MiB at each of its first 15 slots, one figure above that and at
-/// most [`CURVE`] at each of the 15 after, and nothing from the 30th on, with no margin and not held
-/// to its flat booking, so a host of 243 GiB holds 5 of them by their flat bookings (235 GiB; 6
-/// would be 282 GiB) and more than 10 by their charges.
-/// Catches a class built here whose flat booking or mean charge is not the one the counts below
-/// assume.
+/// charged by its curve 8400 MiB for its first 30 s, one figure above that and at most [`CURVE`]
+/// for the 30 s after, and nothing from the 60th second on, with no margin and not held to its flat
+/// booking, so a host of 243 GiB holds 5 of them by their flat bookings (235 GiB; 6 would be
+/// 282 GiB) and more than 10 by their curves. Catches a class built here whose flat booking or
+/// curve is not the one the counts below assume.
 #[test]
-fn the_class_books_47_gib_flat_and_is_charged_about_10_gib_by_its_mean_charge() {
+fn the_class_books_47_gib_flat_and_is_charged_about_10_gib_by_its_curve() {
     let (mut engine, tables) = world(Curves::On, &[("a", capped())]);
     let probe = queued_of(&tables, "probe", "compile");
-    let keys = JobSizes::mean_keys_of(&probe);
-    let row = engine.mean_row_of(&keys, (0, None), FLAT, at(NOW_MS));
-    assert_eq!(row.len(), MEMORY_SLOTS);
-    assert!(row[..15].iter().all(|&charge| charge == FIRST));
-    let peak = row[15];
-    assert!(peak > FIRST && peak <= CURVE, "{peak}");
-    assert!(row[15..30].iter().all(|&charge| charge == peak));
-    assert!(row[30..].iter().all(|&charge| charge == 0));
-    let (_, booked) = walk(&mut engine, &["a"], (&[probe], 1));
+    let (_, booked) = walk(&mut engine, &["a"], (std::slice::from_ref(&probe), 1));
     assert_eq!(booked.iter().map(memory_of).collect::<Vec<_>>(), [FLAT]);
+    let curve = engine.queued_memory(&probe, FLAT, at(NOW_MS));
+    assert_eq!(curve.value_at(0), FIRST);
+    assert_eq!(curve.value_at(29_999), FIRST);
+    let peak = curve.value_at(30_000);
+    assert!(peak > FIRST && peak <= CURVE, "{peak}");
+    assert_eq!(curve.value_at(59_999), peak);
+    assert_eq!(curve.value_at(60_000), 0);
+    assert_eq!(curve.end_ms(), 60_000);
     assert_eq!(HOST / FLAT, 5);
     const { assert!(10 * CURVE + GIB <= HOST) };
 }
@@ -358,24 +355,20 @@ fn mac(compressor: Option<&str>) -> (Engine, Tables) {
 }
 
 /// Asserts that a Mac whose agent reports an active compressor (`compressor` = `true`) and no
-/// memory cap is judged by curve and charges the jobs it took their remaining charge: of ten
+/// memory cap is judged by curve and sums the jobs it took by their curves: of ten
 /// queued jobs that each book 47 GiB flat on a host of 243 GiB it takes all ten (the flat test
 /// would take 5), each booking 47 GiB; the walk judges its memory and does not refuse it for want
-/// of swap; its charge exists and holds the ten jobs' remaining charge and the 1 GiB the host read:
-/// 8400 MiB each at its first 15 slots (slots 0 and 14 asserted), the figure of the class's slot 15
-/// mean charge (the 8400 MiB and the large runs' share of the 31 600 MiB more) at the 15 after
-/// (slots 15 and 29 asserted), and from the 30th slot on the reading alone, so the growth is
-/// charged where the runs made it. Catches a host with no `memory-cap-bytes` kept on the flat test
+/// of swap; its sum exists and holds the ten jobs' curves and the 1 GiB the host read (the host
+/// term, which fades): 8400 MiB each for the first 30 s (offsets 0 and 29 999 ms asserted), the
+/// figure of the class's curve at 30 s (the 8400 MiB and the large runs' share of the 31 600 MiB
+/// more) for the 30 s after (30 000 and 59 999 ms asserted), and from the 60th second on nothing
+/// of the jobs, so the growth is charged where the runs made it. Catches a host with no `memory-cap-bytes` kept on the flat test
 /// whatever its agent reports, which left every Mac to book 47 GiB per job against 243 GiB.
 #[test]
-fn a_mac_reporting_an_active_compressor_is_judged_and_charges_its_jobs_their_remaining_charge() {
+fn a_mac_reporting_an_active_compressor_is_judged_and_sums_its_jobs_by_their_curves() {
     let (mut engine, tables) = mac(Some("true"));
     let a = host("a");
     let probe = queued_of(&tables, "probe", "compile");
-    let keys = JobSizes::mean_keys_of(&probe);
-    let row = engine.mean_row_of(&keys, (0, None), FLAT, at(NOW_MS));
-    let peak = row[15];
-    assert!(peak > FIRST && peak <= CURVE, "{peak}");
     assert!(engine.reports_compressor(&a));
     assert!(engine.books_memory_by_curve(&a));
     let queued = queue(&tables, 1, 10);
@@ -384,11 +377,15 @@ fn a_mac_reporting_an_active_compressor_is_judged_and_charges_its_jobs_their_rem
     assert_eq!(booked.iter().map(memory_of).collect::<Vec<_>>(), [FLAT; 10]);
     assert!(engine.judges_memory(&a));
     assert!(!engine.refuses_unswapped(&a));
+    let peak = engine
+        .queued_memory(&probe, FLAT, at(NOW_MS))
+        .value_at(30_000);
+    assert!(peak > FIRST && peak <= CURVE, "{peak}");
     let charge = &engine.remaining.charges[&a];
-    let held = [0, 14, 15, 29].map(|slot| charge.held_at(slot));
-    let (first, late) = (10 * FIRST + GIB, 10 * peak + GIB);
-    assert_eq!(held, [first, first, late, late]);
-    assert_eq!(charge.held_at(MEMORY_SLOTS - 1), GIB);
+    let jobs = |ms: u64| charge.total_at(ms) - u64::try_from(charge.correction_at(ms)).unwrap();
+    let held = [0, 29_999, 30_000, 59_999, 60_000].map(jobs);
+    assert_eq!(held, [10 * FIRST, 10 * FIRST, 10 * peak, 10 * peak, 0]);
+    assert_eq!(charge.total_at(0), 10 * FIRST + GIB);
     assert_eq!(engine.take_refused().no_swap(&a), None);
 }
 

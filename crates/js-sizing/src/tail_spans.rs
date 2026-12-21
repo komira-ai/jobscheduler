@@ -1,5 +1,5 @@
 //! What a memory class's kept runs held after their 128th second, span by span, and the slots a
-//! memory charge is judged at (`docs/design/memory-over-time.md`, section 2).
+//! memory curve of the slot layout is judged at ([`crate::MemoryCurve`]).
 //!
 //! A memory profile keeps each run's start slots and only its peak after 128 s, so a curve read
 //! from it alone charges a job of 128 s or more the class's peak after 128 s at every age ahead.
@@ -11,10 +11,14 @@
 //! taken to hold its peak after 128 s in each span it reached, which is what a curve without
 //! spans charges.
 //!
-//! A memory charge is judged at [`MEMORY_SLOTS`] slots ahead: the 64 slots of 2 s of the first
-//! 128 s, then one of [`TAIL_SPAN_SECS`] for each tail span, the last from
-//! [`memory_slot_ms`]'s start on. A job's age falls in the slot [`memory_slot`] names by the same
-//! layout.
+//! The job service's exact sum does not read the spans: a class's runs are kept as their own
+//! series ([`crate::RunCurves`]). The spans stay for the slot curve, and an old class's runs with
+//! no series are converted from them ([`crate::RunCurves::completed`], `docs/design/curve-sum.md`,
+//! section 6).
+//!
+//! A slot curve is judged at [`MEMORY_SLOTS`] slots ahead: the 64 slots of 2 s of the first 128 s,
+//! then one of [`TAIL_SPAN_SECS`] for each tail span, the last from [`memory_slot_ms`]'s start on.
+//! A job's age falls in the slot [`memory_slot`] names by the same layout.
 
 use std::collections::VecDeque;
 

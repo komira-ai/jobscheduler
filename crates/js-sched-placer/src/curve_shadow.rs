@@ -6,34 +6,33 @@
 //!
 //! `a job's curve booking would place it differently`, with `job`, `class`, `flat_host` (absent
 //! when the flat placement placed it nowhere), `curve_host` (absent when no host fits its curve)
-//! and `slot` (the first slot over the cap on `flat_host`, 0 to 63 for the 2 s slots of the next
-//! 128 s and 64 for the slot from 128 s on; absent with `flat_host`), under the log target
+//! and `offset_ms` (how far ahead the host's sum is largest over the first point of the job's curve
+//! that does not fit on `flat_host`; absent with `flat_host`), under the log target
 //! `js_sched_placer::sizes::profile`.
 //!
 //! The curve rule's round, as it is judged here:
 //! - **The tables** are those `on` would build ([`super::CurveBook`]): every host the settings
-//!   name (all when none is named), each live job charged by its class's curve at its age (a
-//!   job that books flat, by its flat number at each slot some run of its class reached and
-//!   nothing after), the host's readings correcting those charges near now and fading into
-//!   them over the slots ahead (`super::FADE_PERMILLE`). Under shadow they follow the flat
-//!   placements, since those are the placements made.
-//! - **The flat host is kept** when the job's curve booking (its curve, or its flat number at
-//!   every slot, held to the host's cores as `on` holds it) fits its table at every slot, or when
-//!   it is no curve host: no line.
+//!   name (all when none is named), each live job a term by its class's curve at its age (a job
+//!   with no curve, by its flat figure for the first 62 s), the host's reading one host term faded
+//!   into the sum over the next 62 s (`js_sizing::FADE_PERMILLE`). Under shadow they follow the
+//!   flat placements, since those are the placements made.
+//! - **The flat host is kept** when the job's CPU curve (or its flat figure for the first 62 s,
+//!   held to the host's cores as `on` holds it) fits its table at every point above 0, or when it
+//!   is no curve host: no line.
 //! - **Otherwise the curve's host** is one of the round's open hosts (capable, allowed, with no
-//!   port of the job held) other than the flat host, the least full at its fullest booked slot with
-//!   the job added (as the pack limit ranks hosts past it), the host id breaking a tie: a curve
-//!   host whose table the booking fits at every slot, which the ledger has room on but for its CPU,
-//!   which the unread bound does not refuse (`on` holds it too, `super::super::unread`) and which
-//!   the scheduler refused in the round for no kind but `cpu` (the test the curve replaces); or, when the flat placement placed the job, a host that is no curve host and that
-//!   the round offered and the scheduler did not refuse.
+//!   port of the job held) other than the flat host, the least full at its fullest with the job
+//!   added (as the pack limit ranks hosts past it), the host id breaking a tie: a curve host whose
+//!   table the curve fits, which the ledger has room on but for its CPU and which the scheduler
+//!   refused in the round for no kind but `cpu` (the test the curve replaces); or, when the flat
+//!   placement placed the job, a host that is no curve host and that the round offered and the
+//!   scheduler did not refuse.
 //! - A job the flat placement placed nowhere and no host fits by curve either is no line, and a
 //!   job logged while it waited is not logged again until the flat placement places it or it
 //!   leaves the queue.
 //!
 //! What this leaves out, so the line is a bound and not a replay: the scheduler's ranking among
 //! the hosts both rules admit (a job whose flat host the curve fits is never logged, though the
-//! pack limit's fullest slot might order the hosts otherwise, nor one the flat placement put on a
+//! pack limit's fullest point might order the hosts otherwise, nor one the flat placement put on a
 //! host the settings do not name while its curve fits a named host, where `on` would place it
 //! first, [`super::Curved::rest`]), its refusals that carry no kind
 //! (a lease cap, a request larger than the host), and how long a job waits: under `on` a job whose
@@ -45,13 +44,14 @@
 use std::collections::BTreeSet;
 
 use js_sched::RefusalKind;
+use js_sizing::JobCurve;
 use js_types::HostId;
 use js_types::sched::WorkerId;
 use tracing::info;
 
 use super::super::Engine;
 use super::super::jobs_walker::Walker;
-use super::{booking_of, scale};
+use super::scale;
 use crate::map;
 use crate::sizes::Curves;
 
@@ -101,56 +101,54 @@ impl Engine {
         if self.curves != Curves::Shadow {
             return;
         }
-        let flat = walker.request.resources.cpu_millis;
-        let booking = booking_of(walker.curve.as_ref().map(|own| &own.curve), flat);
+        let term = walker.cpu_term();
         let table = round.placed.and_then(|host| self.book.tables.get(host));
-        let slot = table.and_then(|table| table.first_slot_over(&table.held(&booking)));
+        let over = table.and_then(|table| table.first_over(&term));
         let differs = match round.placed {
-            Some(_) => slot.is_some(),
+            Some(_) => over.is_some(),
             None => !self.book.shadowed.contains(&walker.job),
         };
         if !differs {
             return;
         }
-        let curve_host = self.curve_host(walker, round, &booking);
+        let curve_host = self.curve_host(walker, round, &term);
         if round.placed.is_none() {
             if curve_host.is_none() {
                 return;
             }
             self.book.shadowed.insert(walker.job.clone());
         }
-        let slot = slot.map(|slot| u64::try_from(slot).unwrap_or(u64::MAX));
+        let offset_ms = over
+            .and_then(|over| over.terms)
+            .map(|terms| terms.offset_ms);
         info!(
             target: "js_sched_placer::sizes::profile",
             job = %walker.job,
             class = %walker.class.as_deref().unwrap_or_default(),
             flat_host = round.placed.map(tracing::field::display),
             curve_host = curve_host.map(tracing::field::display),
-            slot,
+            offset_ms,
             "a job's curve booking would place it differently"
         );
     }
 
-    /// The host the curve rule would place `walker` on in `round`, its booking being `booking`
-    /// at every slot: see the module's head.
+    /// The host the curve rule would place `walker` on in `round`, its CPU curve being `term`:
+    /// see the module's head.
     fn curve_host<'a>(
         &self,
         walker: &Walker,
         round: &ShadowRound<'a>,
-        booking: &[u64],
+        term: &JobCurve,
     ) -> Option<&'a HostId> {
         let flat = walker.request.resources.cpu_millis;
         let fullest = |host: &HostId| -> Option<(u64, u64)> {
             match self.book.tables.get(host) {
                 Some(table) => {
-                    let booking = table.held(booking);
                     let not_cpu = round.kinds(host).any(|kind| kind != RefusalKind::Cpu);
-                    let unread = self.unread_refusal(host, walker.charge.cpu_millis);
                     let fits = !not_cpu
-                        & unread.is_none()
                         & self.room.fits_without_cpu(host, walker.booked)
-                        & table.first_slot_over(&booking).is_none();
-                    fits.then(|| (table.fullest(&booking), table.limit))
+                        & table.fits(term);
+                    fits.then(|| (table.fullest(term), table.limit()))
                 }
                 None => {
                     let worker = map::worker(host);

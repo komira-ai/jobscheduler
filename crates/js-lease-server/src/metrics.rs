@@ -15,7 +15,7 @@
 //!   provider is called included) and each that failed over (a `capacity` or `quota` refusal,
 //!   after which the next pass tries another offer), and each refusal of a host to a queued
 //!   job by the placement, by host and by the predicate that refused (`cpu`,
-//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `unread-cpu`, `memory-curve`,
+//!   `predicted-memory`, `booked-memory`, `cold-cap`, `cpu-curve`, `memory-curve`,
 //!   `memory-no-swap`, `booked-open-files`, `provider-down`),
 //!   and each job start a host's agent refused, by host and refusal code, each change of a
 //!   host's start streak, by host (`js_host_start_streak_total`, [`streak`]), each try of a job's
@@ -50,15 +50,16 @@
 //! - **Snapshots**, read at each scrape from the state `GET /v1/hosts` and the job service
 //!   read ([`scrape`]): the jobs that have not ended by state (a scrape reads no ended job), the age of the oldest queued job, the completion
 //!   callbacks still pending, and for each host
-//!   the CPU and memory booked and free and its whole-host mark, and under
+//!   the CPU and memory booked and free and its whole-host mark (booked is the host's sum now
+//!   when the placer books the resource by curve, the flat bookings otherwise, which have their own
+//!   gauges, `js_host_*_booked_flat_*`, with the largest total of the sum and where it is reached,
+//!   `js_host_*_booked_max_*`), and under
 //!   `--placement-curves shadow` and `on` the classes booking by curve and flat and, under `on`,
-//!   each curve host's fullest booked slot, read from the placer
+//!   each curve host's peak (`js_host_cpu_booked_peak_millicores`, the largest total of its CPU sum), and what each host's predictions of its CPU and memory
+//!   sums later met (`js_host_sum_prediction_*`), read from the placer
 //!   ([`js_sched_placer::place::SchedPlacer::curve_view`]); under `shadow` and `on` the memory
-//!   shadow: the placements by how the mean memory charge would have placed them beside the flat
-//!   booking, each host's last reading and the fullest slot of its charge, and each host's memory
-//!   charge and each running job's row against what was later held, by the walk's charge
-//!   (`charge="today"`) and the mean charge, per slot ahead
-//!   (`js_host_memory_held_*`, `js_job_memory_held_*`)
+//!   shadow: the placements by how the memory sum would have placed them beside the flat
+//!   booking, each host's last reading and the largest total of its memory sum
 //!   ([`js_sched_placer::place::SchedPlacer::memory_shadow_view`]); nothing in it is booked; and
 //!   the placement by load, read from
 //!   the placer with the registry's hosts ([`js_sched_placer::place::SchedPlacer::telemetry`]):
@@ -79,7 +80,8 @@
 //!   ([`js_sched_placer::engine::jobs_oldest`]), kept at its largest and set back by each scrape
 //!   that reads it (`js_queue_oldest_age_seconds_max`, which also takes the scrape's own reading,
 //!   and `js_queue_oldest_age_seconds_while_free_cpu`, of the passes that found an open host
-//!   with room on its booked CPU for that job), so that a wait between two scrapes is not missed.
+//!   with CPU room for that job: its curve fits the host's sum, or the host's booked CPU leaves
+//!   room), so that a wait between two scrapes is not missed.
 //! - **The process's own figures**, read from the host's procfs at each scrape and written
 //!   after the snapshot ([`process`]): the four families of the standard process collector,
 //!   `process_cpu_seconds_total`, `process_open_fds`, `process_resident_memory_bytes` and
@@ -884,7 +886,8 @@ impl MetricsSink for Recorder {
 
 impl Recorder {
     /// The longest wait of the oldest queued job the passes found since this was last taken, of
-    /// every pass and of the passes that found booked CPU free for it, each set back to zero as
+    /// every pass and of the passes that found room on the CPU for it (on a host booked by curve,
+    /// its curve fitting the host's sum; on any other, booked CPU left), each set back to zero as
     /// it is read, so a pass that tells one between the two reads is kept for the next take.
     pub(crate) fn take_oldest_queued(&self) -> [Duration; 2] {
         let take = |micros: &AtomicU64| Duration::from_micros(micros.swap(0, Ordering::Relaxed));
@@ -946,8 +949,12 @@ mod swap_tests;
 mod telemetry_tests;
 
 #[cfg(test)]
-#[path = "metrics/memory_held_route_tests.rs"]
-mod memory_held_route_tests;
+#[path = "metrics/booked_tests.rs"]
+mod booked_tests;
+
+#[cfg(test)]
+#[path = "metrics/prediction_route_tests.rs"]
+mod prediction_route_tests;
 
 #[cfg(test)]
 #[path = "metrics/memory_shadow_tests.rs"]

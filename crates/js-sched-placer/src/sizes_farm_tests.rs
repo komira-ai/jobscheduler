@@ -502,13 +502,14 @@ fn pass_by_load(placer: &SchedPlacer, tables: &Tables) -> Vec<JobId> {
 /// average over 30 seconds and peaked at 20 over five (a new agent's report: no throttled
 /// period, 1% CPU pressure) keeps its peak in its usage, and its class books its mean, 2
 /// cores. A farm host (88 cores) whose agent reports load admission, measured at 10 cores
-/// busy, then takes in one pass every one of twelve such jobs queued that its unread bound (a
-/// quarter of its cores, 22) allows, eleven, where a booking of the peak took four (4 x 20 of
-/// the 96.8-core slack limit); and once it is measured at 95 cores busy, another compile waits
+/// busy, then takes in one pass all twelve such jobs queued (10 + 12 x 2 cores of the 96.8-core
+/// slack limit; no bound on work not yet read holds it back), where a booking of the peak took
+/// four (4 x 20); and once it is measured at 95 cores busy, another compile waits
 /// although the bookings on it sum to 22 cores: the slack bounds the measured load. Catches a class booked its peak, which held each farm host to four Mojo
 /// compiles while it used a tenth of its cores.
 #[test]
-fn a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room_takes_eleven() {
+fn a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room_takes_all_twelve()
+{
     let tables = Tables::new();
     let class = "zig-cc.compile";
     let spec = || step_spec(class, "zig-cc");
@@ -568,8 +569,8 @@ fn a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room
     let placed = pass_by_load(&placer, &tables);
     assert_eq!(
         placed.len(),
-        11,
-        "the unread bound's 22 cores: a peak booking placed four"
+        12,
+        "10 + 12 x 2 cores fit the slack limit: a peak booking placed four"
     );
     for id in &placed {
         let Booked::Shape { cpu_millis, .. } =

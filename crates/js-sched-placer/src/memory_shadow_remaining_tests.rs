@@ -1,7 +1,7 @@
 //! What the memory shadow counts of the mean memory charge (`docs/design/memory-over-time.md`,
 //! section 2): placements the charge would have made at the same walk, sooner, or not at all,
-//! and the fullest slot of each host's charge `H`; what its readings later showed against `H`
-//! slot by slot is recorded by step A (`memory_held.rs`). Walked at farm times the tests set over
+//! and the fullest slot of each host's charge `H`; what its readings later showed against it is
+//! recorded by the recorder (`recorder.rs`). Walked at farm times the tests set over
 //! a host whose room holds it to 20 GiB of memory, under `shadow`, so the walk books it flat and
 //! only counts. A class `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is
 //! taught 24 runs; a class `short` holds 2 GiB throughout its 20 s, so its mean row is 2 GiB for
@@ -18,14 +18,15 @@ use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources, Shape};
 
 use super::super::curve_room::LiveJob;
-use crate::curves::{CurveSettings, HeldCount, HeldPairs, HostMemoryShadow};
+use crate::curves::{
+    CurveSettings, Errors, HostErrors, HostMemoryShadow, RecordDefinition, RecordResource,
+};
 use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::room::Room;
 use crate::sizes::curve_rig::{capture_targets, queued_of, teach_memory};
 use crate::sizes::{Curves, JobSizes, class_name};
-use crate::telemetry::RatioHistogram;
 
 /// The farm time of the first walk, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
@@ -105,12 +106,10 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
         host: on,
         flat_millis: 1_000,
         memory_bytes: RUNNING_FLAT,
-        key: None,
-        kind: None,
         memory_key: Some(JobSizes::key_of(class)),
-        memory_class: None,
         mean_keys: Some(JobSizes::mean_keys_of(class)),
         started_ms: Some(NOW_MS - age_ms),
+        cpu_keys: None,
     };
     engine.book.live.insert(job, held);
     booked
@@ -194,25 +193,28 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     taught(&mut engine, &tables);
     let rise = queued_of(&tables, "rise-model", "rise");
     let short = queued_of(&tables, "short-model", "short");
-    let rise_keys = JobSizes::mean_keys_of(&rise);
-    let short_keys = JobSizes::mean_keys_of(&short);
+    let (rise_key, short_key) = (JobSizes::key_of(&rise), JobSizes::key_of(&short));
     let now = at(NOW_MS);
+    let rise_curve = engine
+        .sizes
+        .memory_charge_of(&rise_key, RUNNING_FLAT, now)
+        .unwrap();
     let young = [
         vec![512 * MIB; 20],
         vec![2 * GIB; 10],
         vec![0; MEMORY_SLOTS - 30],
     ]
     .concat();
-    let row = engine.mean_row_of(&rise_keys, (0, None), RUNNING_FLAT, now);
-    assert_eq!(row, young);
+    assert_eq!(rise_curve.mean_charge(0, None), Some(young));
     let older = [vec![2 * GIB; 5], vec![0; MEMORY_SLOTS - 5]].concat();
-    let row = engine.mean_row_of(&rise_keys, (50_000, None), RUNNING_FLAT, now);
-    assert_eq!(row, older);
+    assert_eq!(rise_curve.mean_charge(50_000, None), Some(older));
+    let short_curve = engine
+        .sizes
+        .memory_charge_of(&short_key, RUNNING_FLAT, now)
+        .unwrap();
     let flat = [vec![2 * GIB; 10], vec![0; MEMORY_SLOTS - 10]].concat();
-    let row = engine.mean_row_of(&short_keys, (0, None), RUNNING_FLAT, now);
-    assert_eq!(row, flat);
-    let row = engine.mean_row_of(&short_keys, (50_000, Some(7 * GIB)), RUNNING_FLAT, now);
-    assert_eq!(row, vec![7 * GIB; MEMORY_SLOTS]);
+    assert_eq!(short_curve.mean_charge(0, None), Some(flat));
+    assert_eq!(short_curve.mean_charge(50_000, Some(7 * GIB)), None);
     let waiting = named(&tables, "named-job");
     let (lines, _guard) = capture_targets();
     let booked = running(&mut engine, "rise-running", &rise, 50_000);
@@ -276,7 +278,7 @@ fn a_placement_the_remaining_maximum_would_not_have_made_is_counted_later() {
 /// reading at all, and with a reading 16 s old (stale), the same 10 GiB job that is later on a
 /// host with a 15 GiB reading is counted the same, with no line; the host has no charge
 /// (`remaining_bytes` is `None`), and a reading heard after the walk meets no prediction of a
-/// charge (step A records nothing for the host), though the reading is kept as the host's measured
+/// charge (the recorder keeps nothing for the host), though the reading is kept as the host's measured
 /// memory. Catches a stale reading kept in the charge, a host with no reading charged 0 and
 /// judged, and a comparison made against no charge.
 #[test]
@@ -295,8 +297,8 @@ fn a_placement_on_a_host_with_no_fresh_reading_is_the_same_never_later() {
         engine.heard(&host("a"), Some(&reading(2, 20 * GIB)), at(NOW_MS + 1_000));
         let seen = engine.memory_shadow_view().unwrap().hosts[&host("a")];
         assert_eq!(seen.remaining_bytes, None);
-        let held = engine.memory_shadow_view().unwrap().held;
-        assert_eq!(held.hosts.get(&host("a")), None);
+        let predictions = engine.curve_view().unwrap().predictions;
+        assert_eq!(predictions.get(&host("a")), None);
         assert_eq!(seen.measured_bytes, Some(20 * GIB));
         assert_eq!(remaining_lines(lines.taken()), Vec::<String>::new());
     }
@@ -333,12 +335,11 @@ fn a_job_the_charge_refuses_too_does_not_start_its_time() {
 }
 
 /// Asserts the record of a host that holds more than its charge: a host with no jobs and a fresh
-/// reading of 5 GiB has the charge 5 GiB at every slot; a reading of 7 GiB 2 s after the walk meets
-/// slot 0, held over predicted 1.4 and above it by 2 GiB, by the charge the walk kept and step A's
-/// own reading of the mean charge alike, and one of 4 GiB 2 s later meets no other slot (slot 8
-/// is 16 s ahead); the host's record keeps the last reading and the charge's peak, and no line
-/// names the remaining maximum. Catches a reading compared with the wrong charge, a shortfall not
-/// summed, and a reading met twice.
+/// reading of 5 GiB has the charge 5 GiB at every offset; a reading of 7 GiB 2 s after the walk
+/// meets the prediction for now, a pair of 2 GiB above it by both definitions, and one of 4 GiB 2 s
+/// later meets nothing more (the predictions for 60 s ahead and later are not yet at their moment); the host's record
+/// keeps the last reading and the charge's peak, and no line names the remaining maximum. Catches
+/// a reading compared with the wrong charge, a shortfall not summed, and a reading met twice.
 #[test]
 fn a_host_that_holds_more_than_its_charge_is_recorded_above_it() {
     let mut engine = engine_in(Curves::Shadow);
@@ -353,20 +354,22 @@ fn a_host_that_holds_more_than_its_charge_is_recorded_above_it() {
     let expected = HostMemoryShadow {
         measured_bytes: Some(4 * GIB),
         remaining_bytes: Some(5 * GIB),
+        judged: None,
     };
     assert_eq!(seen, expected);
-    let mut above = RatioHistogram::default();
-    above.observe(1_400);
-    let count = HeldCount {
-        ratio: above,
-        above: 1,
-        above_bytes: 2 * GIB,
+    let pair = Errors {
+        signed: i128::from(2 * GIB),
+        absolute: u128::from(2 * GIB),
+        pairs: 1,
     };
-    let mut pairs = HeldPairs::default();
-    pairs.today[0] = count.clone();
-    pairs.mean[0] = count;
-    let held = engine.memory_shadow_view().unwrap().held;
-    assert_eq!(held.hosts.get(&host("a")), Some(&pairs));
+    let mut recorded = HostErrors::default();
+    for definition in RecordDefinition::ALL {
+        recorded.add((RecordResource::Memory, 0, definition), (7 * GIB, 5 * GIB));
+    }
+    let predictions = engine.curve_view().unwrap().predictions;
+    assert_eq!(predictions.get(&host("a")), Some(&recorded));
+    let of = |definition| recorded.of(RecordResource::Memory, 0, definition);
+    assert_eq!(of(RecordDefinition::Ended0), pair);
     assert_eq!(remaining_lines(lines.taken()), Vec::<String>::new());
 }
 

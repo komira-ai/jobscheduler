@@ -1,6 +1,6 @@
-//! The flat figure of the mean memory charge (`docs/design/memory-host-charge.md`, section 3.4):
-//! what the memory shadow's mean charge (`crate::engine`'s `memory_mean`) charges a job of a
-//! class that has kept no memory run, at every slot. Nothing books it.
+//! The flat figure of a job's memory term (`docs/design/memory-host-charge.md`, section 3.4): what
+//! a host's memory sum (`crate::engine`'s `memory_sum`) charges for its first 62 s a job of a class
+//! that has kept no memory run, or that has outlived every run it kept.
 
 use js_jobs::JobRecord;
 use js_sizing::{Bounds, Day, Key};
@@ -37,30 +37,29 @@ impl JobSizes {
         }
     }
 
-    /// The flat figure on `day` of a job whose figure `keys` read: the plain mean of its class's
-    /// last 32 memory samples ([`js_sizing::Summaries::mean_memory`]), held at the most memory a
-    /// host has (a figure there books the whole host); else the mean of its target class's, else
-    /// of its fallback class's, else of its client's whole history, each only below that memory;
-    /// else the cold memory set for its operating system, else the server's (`cold_memory_bytes`).
-    /// No margin, step, least booking or kill floor. `None` while no host's bounds are known.
-    pub(crate) fn mean_memory_of(&self, keys: &MeanKeys, day: Day) -> Option<u64> {
-        let bounds = self.bounds.as_ref()?;
+    /// The flat figure on `day` of a job whose figure `keys` read, under `bounds`, which the
+    /// caller holds: the plain mean of its class's last 32 memory samples
+    /// ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has (a figure there
+    /// books the whole host); else the mean of its target class's, else of its fallback class's,
+    /// else of its client's whole history, each only below that memory; else the cold memory set
+    /// for its operating system, else the server's (`cold_memory_bytes`). No margin, step, least
+    /// booking or kill floor.
+    pub(super) fn mean_memory_under(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
         let summaries = self.sizing();
         let mean = |key: &Key| summaries.mean_memory(key, day);
         let stand_in = |key: &Key| mean(key).filter(|memory| *memory < bounds.host_memory);
         let own = mean(&keys.own).map(|memory| memory.min(bounds.host_memory));
-        let figure = own
-            .or_else(|| keys.target.as_ref().and_then(stand_in))
+        own.or_else(|| keys.target.as_ref().and_then(stand_in))
             .or_else(|| keys.fallback.as_ref().and_then(stand_in))
             .or_else(|| stand_in(&keys.client))
-            .unwrap_or_else(|| self.cold_memory_on(&keys.os, bounds));
-        Some(figure)
+            .unwrap_or_else(|| self.cold_memory_on(&keys.os, bounds))
     }
 
     /// The plain mean of the last 32 memory samples of `key`'s class on `day`, in bytes
     /// ([`js_sizing::Summaries::mean_memory`]): the first fresh level, the class's own, then its
-    /// L2; `None` when neither holds a memory sample. Step A records the mean charge with this
-    /// figure beside the walk's charge (`super::super::engine`'s `memory_held`). It books nothing.
+    /// L2; `None` when neither holds a memory sample. The tests read the figure the history keeps
+    /// of a class with it; nothing books by it.
+    #[cfg(test)]
     pub(crate) fn class_mean_memory_of(&self, key: &Key, day: Day) -> Option<u64> {
         self.sizing().mean_memory(key, day)
     }

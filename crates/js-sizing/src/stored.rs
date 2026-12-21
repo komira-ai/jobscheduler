@@ -10,14 +10,19 @@
 //! is exactly the bytes its value encodes to: another version, a record cut short or followed by
 //! more bytes, an integer not in its shortest form or past its type, a flag other than 0 or 1, and
 //! a list longer than the value keeps (more than [`MAX_RUNS`](crate::MAX_RUNS) runs,
-//! [`START_SLOTS`](crate::START_SLOTS) slots or [`CHECK_RUNS`](crate::CHECK_RUNS) checks) all
-//! decode to `None`.
+//! [`START_SLOTS`](crate::START_SLOTS) slots, [`CHECK_RUNS`](crate::CHECK_RUNS) checks or
+//! [`MAX_POINTS`](crate::MAX_POINTS) points) all decode to `None`.
+//!
+//! A class's series of its kept runs ([`StoredRunCurves`]) is such a record: for CPU and then for
+//! memory, the period in seconds and a list of at most [`MAX_RUNS`](crate::MAX_RUNS) runs, each
+//! its end time, granularity in seconds, length in milliseconds and a list of its points.
 
 use crate::Key;
 use crate::curve::SeriesWindow;
 use crate::memory_checks::HeldOutWindow;
 use crate::memory_curve::HeldOut;
 use crate::profile::{CPU_UNIT, MEMORY_UNIT, Profile};
+use crate::run_curves::RunCurves;
 use crate::tail_spans::TailSpans;
 
 /// The version byte of a stored [`Key`].
@@ -31,6 +36,9 @@ const MEMORY_CHECKS_VERSION: u8 = 1;
 
 /// The version byte of a stored [`StoredTailSpans`].
 const TAIL_SPANS_VERSION: u8 = 1;
+
+/// The version byte of a stored [`StoredRunCurves`].
+const RUN_CURVES_VERSION: u8 = 1;
 
 /// The longest text a stored key holds: an instance's or a platform's name.
 const MAX_TEXT: usize = 4096;
@@ -156,6 +164,50 @@ impl StoredTailSpans {
     fn read(input: &mut Reader<'_>) -> Option<Self> {
         Some(Self {
             spans: TailSpans::read(input)?,
+        })
+    }
+}
+
+/// The series of what one class's kept runs used, per resource ([`RunCurves`]), as a server keeps it
+/// beside the class's [`StoredClass`]: what a class's curve is read from. A record of its own and
+/// its own version (1), so a server of a build before it, which reads no such record, keeps the
+/// class's profiles and the spans it reads, and a class with no such record (one a server of such a
+/// build wrote) has its curve converted from its profiles ([`RunCurves::completed`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredRunCurves {
+    /// The CPU runs' series, in sixteenths of a core.
+    pub cpu: RunCurves,
+    /// The memory runs' series, in MiB.
+    pub memory: RunCurves,
+}
+
+impl StoredRunCurves {
+    /// The stored form: a version byte, then for CPU and for memory the period in seconds the runs
+    /// are read at and each kept run's end time, granularity, length in milliseconds and points,
+    /// the oldest run first (the module docs).
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = Writer::new(RUN_CURVES_VERSION);
+        self.cpu.write(&mut out);
+        self.memory.write(&mut out);
+        out.bytes
+    }
+
+    /// The series `bytes` hold; `None` for anything that is not exactly such a record (the module
+    /// docs), of more than [`crate::MAX_RUNS`] runs a resource, a run of no point or of more than
+    /// [`crate::MAX_POINTS`], a granularity that is not a power of two (or past
+    /// 2^15 seconds), a length outside its last point's span, or a period the
+    /// runs do not give.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Option<Self> {
+        decoded(bytes, Self::read, Self::encode)
+    }
+
+    /// The fields after the version byte.
+    fn read(input: &mut Reader<'_>) -> Option<Self> {
+        Some(Self {
+            cpu: RunCurves::read(input)?,
+            memory: RunCurves::read(input)?,
         })
     }
 }

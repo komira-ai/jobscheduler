@@ -6,11 +6,20 @@
 //! by the age of its end (it halves every [`HALF_LIFE_MS`]). The profile checks each new
 //! run against itself before it learns the run, and keeps the last [`CHECK_RUNS`] checks
 //! as its self-check window. All arithmetic is integer, so every architecture agrees.
+//!
+//! The profile is the class's record on the slot layout (2 s slots to 128 s, then the run's sum
+//! and seconds): what the checks measure and the slot curves ([`crate::Curve`],
+//! [`crate::MemoryCurve`]) read. A class's curve as the job service places by it is read from the
+//! runs' own series, kept beside the profile with the same end times ([`crate::RunCurves`],
+//! [`crate::ClassCurve`], `docs/design/curve-sum.md`); a profile with runs and no series is
+//! converted into them ([`crate::RunCurves::completed`]).
 
 use std::collections::VecDeque;
 
 use crate::stored::{Reader, Writer};
 use crate::tail_spans::{TAIL_SPAN_SECS, TAIL_SPANS, TailSpans};
+
+mod curve_runs;
 
 /// A profile slot is this many seconds of a run's age.
 pub const SLOT_SECS: u32 = 2;
@@ -557,7 +566,7 @@ impl Profile {
     }
 
     /// The weight of each kept run at `at_ms`, in Q32.
-    fn weights(&self, at_ms: u64) -> Vec<u64> {
+    pub(crate) fn weights(&self, at_ms: u64) -> Vec<u64> {
         self.runs
             .iter()
             .map(|r| weight(at_ms.saturating_sub(r.ended_ms)))
@@ -670,7 +679,7 @@ pub(crate) fn shaped_by(runs: usize, window: Window) -> bool {
 }
 
 /// `num / den` rounded half up; `None` when `den` is 0.
-fn ratio(num: u128, den: u128) -> Option<u32> {
+pub(crate) fn ratio(num: u128, den: u128) -> Option<u32> {
     (num * 2 + den)
         .checked_div(den * 2)
         .map(|q| u32::try_from(q).unwrap_or(u32::MAX))

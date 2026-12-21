@@ -1,5 +1,5 @@
 //! A host whose jobs' slice sits near its cap with its swap full, under `--placement-curves on` on
-//! a host charged by the memory charge (`memory_room`, `docs/design/memory-host-charge.md`): its
+//! a host judged by the memory sum (`memory_room`, `docs/design/memory-host-charge.md`): its
 //! reading, the non-file memory and the swap in use together, is past the memory it can book, so
 //! the walk sees no room there, whether the reading came with the last heartbeat or a while ago.
 //! The last reading of a host the walk judges stands until a newer one comes: a late heartbeat, a
@@ -9,8 +9,8 @@
 //! The figures are the farm's (MEASURED: an all-in-one Linux node of 251 GiB, read on the node):
 //! the jobs' slice is held to 219,119 MiB (`MemoryMax=85%`), it held 213 GiB, and 63 of the
 //! node's 64 GiB of swap were in use. The rig is `memory_room_tests`'s: one job of `compile` 30 s
-//! old runs on host `a` (charged 1 GiB for its next 15 slots), and each queued job of `compile` is
-//! tested by its mean row, 10 GiB for its first 10 slots, and books 12.25 GiB flat, so the flat
+//! old runs on host `a` (1 GiB for its next 30 s), and each queued job of `compile` is tested by
+//! its curve, 10 GiB for its first 20 s, and books 12.25 GiB flat, so the flat
 //! sum of the host's bookings alone leaves room for a dozen of them. When the first of them is
 //! refused, the jobs behind it, of the same size, are not offered the host.
 
@@ -86,7 +86,7 @@ fn offer(
 }
 
 /// What the walk of [`offer`] says of the full host: no job placed, and the first, `<prefix>-01`,
-/// refused as `memory-curve` at slot 0 with `counted` bytes counted, the job's 10 GiB new and the
+/// refused as `memory-curve` at offset 0 with `counted` bytes counted, the job's 10 GiB new and the
 /// slice's cap the limit.
 fn refused(prefix: &str, counted: u64) -> (Vec<String>, Option<Figures>) {
     let job = format!("{prefix}-01");
@@ -101,16 +101,16 @@ fn refused_full(prefix: &str) -> (Vec<String>, Option<Figures>) {
 
 /// Asserts the farm's case with a heartbeat on time: host `a` heard 1 s before the walk with its
 /// slice at 213 GiB and 63 GiB of swap in use takes none of 20 jobs, the first refused as
-/// `memory-curve` with 276 GiB counted, and its charge's residual is the reading less the running
-/// job's 1 GiB, the swap in it. Catches a host whose reading is past its limit seen to have room,
-/// and a residual that leaves the swap in use out.
+/// `memory-curve` with 276 GiB counted, and the host term of its sum is the reading less the
+/// running job's 1 GiB, the swap in it. Catches a host whose reading is past its limit seen to have
+/// room, and a host term that leaves the swap in use out.
 #[test]
 fn a_host_near_its_limit_with_its_swap_full_takes_no_job() {
     let mut full = scene();
     hear(&mut full.0, "a", (1, SLICE, SWAPPED), NOW_MS - 1_000);
     assert_eq!(offer(&mut full, "c"), refused_full("c"));
-    let residual = charge(&full.0, "a").map(|held| held.residual);
-    assert_eq!(residual, Some(SLICE + SWAPPED - GIB));
+    let host_term = charge(&full.0, "a").map(|held| held.correction_at(0));
+    assert_eq!(host_term, i64::try_from(SLICE + SWAPPED - GIB).ok());
 }
 
 /// Asserts the farm's case with a late heartbeat: host `a`, whose last reading (its slice at 213
@@ -139,7 +139,7 @@ fn a_late_heartbeat_leaves_the_full_reading_standing() {
 
 /// Asserts that the reading which stood gives way to a newer one, and only to one: host `a`, read
 /// full 20 s before the walk, then read 18 s before it with 3 GiB of non-file memory and no swap
-/// (itself late), takes the first job of 20 and is charged by the newer reading (residual 2 GiB:
+/// (itself late), takes the first job of 20 and is charged by the newer reading (host term 2 GiB:
 /// 3 GiB less the running job's 1 GiB). Catches a standing reading that outlives a newer one, and
 /// a newer reading that is not taken because it is itself late.
 #[test]
@@ -149,8 +149,8 @@ fn a_newer_reading_replaces_the_one_that_stood() {
     hear(&mut drained.0, "a", (2, 3 * GIB, 0), NOW_MS - 18_000);
     let (placed, _) = offer(&mut drained, "c");
     assert_eq!(placed.first().map(String::as_str), Some("c-01@a"));
-    let charged = charge(&drained.0, "a").map(|held| held.residual);
-    assert_eq!(charged, Some(2 * GIB));
+    let charged = charge(&drained.0, "a").map(|held| held.correction_at(0));
+    assert_eq!(charged, i64::try_from(2 * GIB).ok());
 }
 
 /// Asserts that a walk which did not hold host `a` does not forget its reading: read full 1 s

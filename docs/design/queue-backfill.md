@@ -29,9 +29,13 @@ and the resources it does not hold are used meanwhile.
 
 - **What a job is offered.** Every host no job ahead of it holds, and each held host whose start the job's use ends by.
 - **What a job that waits holds.** On the hosts it could run on that no job ahead of it holds, the start the walk can tell on
-  each: on a host that books by curve under `--placement-curves on` and has room for the job now on every axis but its CPU (its
-  memory, disk and GPUs, and no host port it declares held there), the first slot from now at which its CPU curve fits at every
-  slot of its booking against the running jobs' curves as the host's table charges them (`HostTable::earliest`). The job holds the
+  each: on a host that books by curve under `--placement-curves on` and has room for the job now on every axis but its CPU and its
+  memory curve (its disk and GPUs, and no host port it declares held there), the first moment from now, to the millisecond and
+  with no cap of 128 s, at which its CPU curve fits at every point of it above 0 against the host's sum of the running jobs' curves
+  at their own ages (`HostTable::earliest`) and, on a host whose memory the walk judges by curve, its memory curve fits the host's
+  memory sum the same way (`HostCharge::earliest`), both at that moment (`Engine::start_on`): the first start the fit test would
+  accept, not the later of the two earliest starts, since one sum can fit again only after the other has stopped fitting. A job
+  that fits from no start, even with every job ended, has none. The job holds the
   host with the earliest start, at that start (the first host in the walk's order on a tie).
   - When no host has a start but some curve host could run it (its memory or a port keeps it off every one now), it holds the
     first of those alone, at start 0, which takes no job behind it: the host drains for it.
@@ -40,27 +44,26 @@ and the resources it does not hold are used meanwhile.
 - **Which jobs hold.** A job with a start holds only when no host it could use is held yet for a job ahead of it; behind one it
   waits its turn and holds nothing. So a few large jobs that wait hold a few hosts, and the small jobs behind them still find the
   others. A job with no start holds what it could use, behind another or not, as before.
-- **When a job ends.** The first slot from its start from which both its CPU charge (its class's curve weighted by how many runs
-  lasted to each slot, as a placement charges it) and its memory charge (its class's remaining maximum's curve from its first kept
-  run) are 0 at every slot: every kept run of its class had ended by then. A job that named its CPU or memory, whose class kept no
-  run of either, or some of whose runs lasted past 128 s, has no end the walk can tell, and never uses a held host.
+- **When a job ends.** The end, in milliseconds from its start, of the last point above 0 of its CPU curve and of its memory
+  curve, whichever is later; the curves are its class's at age 0, the same a placement adds to the host's sums, and so are read as the
+  fit test reads them. Every kept run of its class had ended by then, however long the runs lasted. A job that named its CPU or
+  memory, or whose class kept no run for its CPU curve or none for its memory curve, has no end the walk can tell, and never uses a held host.
 - **Equal sizes keep their order.** A job the same size as one that waited before it in the walk (the same request but for its
   key, booking, network, host ports, isolation, bars, wall limit, CPU curve and end) is offered no host, so it waits without a
   round: it would fit nowhere the other did not. This bounds the look-ahead by construction: a walk runs at most one round per job it places and one per size
   that waits, however long the queue, and holds at most as many hosts as it walks.
 
-Both placement checks still run for every job a walk offers a host, held or not: the CPU curve at every slot and the memory
+Both placement checks still run for every job a walk offers a host, held or not: the CPU curve at every point of it above 0 and the memory
 (`Engine::try_job`). Nothing about how many threads a job runs changes.
 
 ## 4. Where we differ from Slurm, and why
 
 - **Starts and ends come from curves, not time limits.** Slurm reads a running job's end as its time limit. The placer has each
-  class's CPU and memory curves, which say when the class's runs ended, so a start is the slot the curves free room and an end is
-  the slot every run had ended. A curve covers 128 s, then a tail slot that never ends: a start the table cannot tell within 128 s
-  is read as 128 s from now, which is no later than the true start by the curves, so a job that ends by it delays nothing the
-  curves foresee. A start is estimated again at every pass, from the hosts as they are then.
-- **A memory start is not estimated.** The walk cannot tell when a host's memory frees, so a host the job does not fit by memory
-  now has no start (it is held closed when it is the only kind of host left).
+  class's CPU and memory curves, which say when the class's runs ended, so a start is the moment the curves free room and an end is
+  the moment every run had ended, each to the millisecond and however far ahead. A start is estimated again at every pass, from the
+  hosts as they are then.
+- **A memory start is estimated like a CPU start,** on a host whose memory the walk judges by curve. A job whose memory fits no
+  start has none (it is held closed when it is the only kind of host left).
 - **One reservation per set of hosts, not one per job.** Slurm reserves for every pending job it tests, up to
   `bf_max_job_test`. Here a job with a start holds only when nothing it could use is held for a job ahead of it: were every large
   job to hold a host, a few compiles would hold every host again and the small jobs behind them would wait as before. A large job

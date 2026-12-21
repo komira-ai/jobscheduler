@@ -239,8 +239,8 @@ fn a_host_whose_bookings_fill_its_memory_gets_no_job_that_books_memory() {
 
 /// Asserts that jobs that name no disk book the host's quota default: on a host with 10 GiB of
 /// disk and a default of 3 GiB the pass places three and not a fourth, and the allocation the
-/// store records for each books 3 GiB. The engine's host has 16 cores, so its unread bound (4000
-/// m) leaves the disk the limit of the four jobs of 1000 m. Catches a booking of no disk, which
+/// store records for each books 3 GiB. The engine's host has 16 cores, so the CPU of the
+/// four jobs of 1000 m leaves the disk the limit. Catches a booking of no disk, which
 /// lets every job on.
 #[test]
 fn jobs_that_name_no_disk_book_the_quota_default_and_stop_at_the_disk() {
