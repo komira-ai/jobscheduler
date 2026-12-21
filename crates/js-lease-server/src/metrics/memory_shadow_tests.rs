@@ -10,13 +10,13 @@ use super::render::render;
 use super::*;
 
 /// Asserts the memory shadow's families of a scrape that read its view: the placements by
-/// verdict by the mean memory charge (5, 8 and 4, so a swap shows), the milliseconds the sooner
+/// verdict by the memory sum (5, 8 and 4, so a swap shows), the milliseconds the sooner
 /// ones would have gained (9000), and for each host in host order its last reading and the
 /// largest total of its sum, each left out for a host with none (the last family of the scrape,
 /// so a host's absence is asserted by its line, not by the family after it); that the families of the
-/// per-slot projection with margins (its verdicts, its gain, the placements the memory charge
-/// admitted and it refused, each host's projection and its checks against the readings) and the
-/// remaining maximum's reading checks are not written; and that a scrape with no view writes none
+/// deleted per-slot projection (its verdicts, its gain, the placements the memory sum admitted and
+/// it refused, each host's projection and its checks against the readings) and the remaining
+/// maximum's reading checks are not written; and that a scrape with no view writes none
 /// of them. Catches a verdict given another's count, a reading or charge written for a host that
 /// has none, a family of the deleted projection still written, and a family written while the
 /// shadow is off.

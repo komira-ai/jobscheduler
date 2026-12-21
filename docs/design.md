@@ -619,8 +619,9 @@ changed (`JobStore::table_changes`), and reads them in full only where the feed 
 again. It walks the
 queue in that order with backfill (`js_sched::walk_in_order`, [queue-backfill.md](design/queue-backfill.md)): a job that fits no
 host now holds the host where its CPU curve fits first, at that start (every host it could use, when the walk can tell no start, as
-under `--placement-curves off`), and a job behind it takes any other host it fits now, and the held host only if all it uses ends
-by that start, so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
+under `--placement-curves off`), and a job behind it takes any other host it fits now, and the held host only if it fits the host's
+sums with the held job's curves in them from that start (only if all it uses ends by that start, on a held host the walk does not
+judge by its sums), so when a host frees the front job that fits it gets it. Each placement is one store transaction (the job
 placed, its allocation booked) before the host is told; a failed commit books nothing and the job stays queued. The engine counts
 job allocations and lease bookings side by side, so the two never overbook a host, and an allocation is freed only by the host's
 confirmation or the provider's absence (`crates/js-lease-server/src/job_alloc.rs`), which writes its usage history row in the same

@@ -27,7 +27,16 @@ and the resources it does not hold are used meanwhile.
 `js_sched::walk_in_order` walks the queue in its order over the open hosts, with the caller's answers
 (`js_sched::QueueBackfill`) for what only the placer knows.
 
-- **What a job is offered.** Every host no job ahead of it holds, and each held host whose start the job's use ends by.
+- **What a job is offered.** Every host no job ahead of it holds, and each held host it can take without delaying the job held
+  there (`QueueBackfill::takes_held`). On a held host whose CPU the walk judges by its sum under `--placement-curves on`, and
+  whose memory it judges by its sum too (or holds to no memory capacity), the held job's CPU curve, held to the host's cores, is
+  in the host's CPU sum from its start, and its memory curve in the host's memory sum from its start (`Engine::hold_for`), for the
+  rest of the walk: a job behind it is offered the host, and the placement's own fit decides, beside the running jobs and the
+  held job at once. It takes the host when its curves fit those sums at every point above 0, whether it ends before the start or
+  runs past it and leaves the held job room, and whether or not the walk can tell its end; one whose curve meets the held job's
+  over the cores or the memory is refused there as `cpu-curve` or `memory-curve`. On any other held host (one whose memory the
+  room judges by the flat bookings, and the start-0 holds of a walk that cannot tell starts) a job is offered the host only when
+  all it uses ends by the start held there.
 - **What a job that waits holds.** On the hosts it could run on that no job ahead of it holds, the start the walk can tell on
   each: on a host that books by curve under `--placement-curves on` and has room for the job now on every axis but its CPU and its
   memory curve (its disk and GPUs, and no host port it declares held there), the first moment from now, to the millisecond and
@@ -44,10 +53,15 @@ and the resources it does not hold are used meanwhile.
 - **Which jobs hold.** A job with a start holds only when no host it could use is held yet for a job ahead of it; behind one it
   waits its turn and holds nothing. So a few large jobs that wait hold a few hosts, and the small jobs behind them still find the
   others. A job with no start holds what it could use, behind another or not, as before.
-- **When a job ends.** The end, in milliseconds from its start, of the last point above 0 of its CPU curve and of its memory
-  curve, whichever is later; the curves are its class's at age 0, the same a placement adds to the host's sums, and so are read as the
-  fit test reads them. Every kept run of its class had ended by then, however long the runs lasted. A job that named its CPU or
-  memory, or whose class kept no run for its CPU curve or none for its memory curve, has no end the walk can tell, and never uses a held host.
+- **When a job ends,** for a held host the walk does not judge by its sums. The end, in milliseconds from its start, of the last
+  point above 0 of its CPU curve and of its memory curve, whichever is later; the curves are its class's at age 0, the same a
+  placement adds to the host's sums, and so are read as the fit test reads them. Every kept run of its class had ended by then,
+  however long the runs lasted. A job that named its CPU or memory, or whose class kept no run for its CPU curve or none for its
+  memory curve, has no end the walk can tell, and never uses such a held host.
+- **A resumed walk holds again.** A pass that resumes the last walk (`jobs_resume`) builds its hosts' sums again at its own time,
+  so it holds each host the last walk held again for the same job, from the start those sums tell for it there (start 0 on a
+  curve host where they tell none), with its terms in them (`Engine::hold_again`): a job behind is judged beside the held job
+  where it is expected to start now, not where it was expected to start when the last walk ran.
 - **Equal sizes keep their order.** A job the same size as one that waited before it in the walk (the same request but for its
   key, booking, network, host ports, isolation, bars, wall limit, CPU curve and end) is offered no host, so it waits without a
   round: it would fit nowhere the other did not. This bounds the look-ahead by construction: a walk runs at most one round per job it places and one per size
@@ -58,6 +72,10 @@ Both placement checks still run for every job a walk offers a host, held or not:
 
 ## 4. Where we differ from Slurm, and why
 
+- **A job behind a reservation is judged by the sum, not by its end.** Slurm starts a job on held resources only if it ends
+  before the reservation starts. Here the held job's curves are in the host's sums from its start, and a job behind it is placed
+  there when it fits them, as any placement fits a host: one that runs past the start and leaves the held job room at every moment
+  both run takes the host too, so the start held is kept and the room beside it is used.
 - **Starts and ends come from curves, not time limits.** Slurm reads a running job's end as its time limit. The placer has each
   class's CPU and memory curves, which say when the class's runs ended, so a start is the moment the curves free room and an end is
   the moment every run had ended, each to the millisecond and however far ahead. A start is estimated again at every pass, from the
@@ -75,7 +93,8 @@ Both placement checks still run for every job a walk offers a host, held or not:
 ## 5. Compatibility
 
 Nothing stored or sent changes: the holds live for one walk. A server updated beside an older one places the same jobs by the same
-two checks; it only offers more of the queue a host. A job the same size as one that waited is offered no host, as before
+two checks; it only offers more of the queue a host. A held job's terms are in the sums a walk judges by, not in those `/metrics`
+and the stored predictions read. A job the same size as one that waited is offered no host, as before
 backfill, when the waiting job closed every host it could use: it books no refusal, and its operation is numbered as before.
 
 ## 6. What to watch after it rolls

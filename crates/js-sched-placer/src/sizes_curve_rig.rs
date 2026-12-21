@@ -324,3 +324,37 @@ pub(crate) fn teach_ends(
         assert!(sizes.observe(&job, booked(2000, 4 * GIB)), "{}", job.id);
     }
 }
+
+/// Teaches `sizes` `runs` runs of `class` that each record both series: the CPU series `cpu`, in
+/// sixteenths of a core at [`GRANULARITY`] seconds a point, and a memory series of `memory` MiB at
+/// every second it lasts, so the class has the CPU curve `cpu` and a flat memory curve, both
+/// ending where the run does.
+pub(crate) fn teach_shaped(
+    sizes: &mut JobSizes,
+    tables: &Tables,
+    (class, runs): (&str, usize),
+    (cpu, memory): (&[u16], u32),
+) {
+    let granularity = u32::try_from(GRANULARITY).unwrap();
+    let secs = cpu.len() * GRANULARITY;
+    let wall = u64::try_from(secs).unwrap();
+    let sixteenths: u64 = cpu.iter().map(|point| u64::from(*point)).sum();
+    let used = Duration::from_micros(sixteenths * u64::from(granularity) * 62_500);
+    for at in 0..runs {
+        let id = format!("{class}-{at:02}");
+        let mut output = output(u64::from(memory) * MIB, used);
+        let cpu_series = CpuSeries::new(granularity, cpu.to_vec(), wall * 1_000_000, false);
+        output.cpu_series = Some(cpu_series.unwrap());
+        let memory_series = MemorySeries::new(1, vec![memory; secs], wall * 1_000_000, false);
+        output.memory_series = Some(memory_series.unwrap());
+        output.usage.as_mut().unwrap().cpu_peak = None;
+        let end = JobEnd::Exited {
+            exit_code: 0,
+            output,
+        };
+        let spec = of_class(class, needs(0, 0));
+        let ran = Duration::from_secs(wall);
+        let job = ran_for(tables, (&id, None), spec, booked(2000, 4 * GIB), end, ran);
+        assert!(sizes.observe(&job, booked(2000, 4 * GIB)), "{}", job.id);
+    }
+}

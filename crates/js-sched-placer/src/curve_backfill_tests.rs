@@ -305,15 +305,16 @@ fn minute(settings: Settings, queue: &[(&str, usize, &str)], reads: bool) -> Min
 
 /// Asserts the measured shape: a compile at the front of the queue fits no host now (each holds
 /// 76 000 m of jobs that end 10, 20 and 30 s from now, and its 22 000 m would pass the 88 000 m),
-/// and the six jobs of `pin` and six of `slow` behind it are all placed at once, none of `slow` on
-/// `a`: the compile holds `a`, where its CPU fits first (from 10 s), and a job of `slow`
-/// (it ends at 30 s) would still use `a` then, while a job of `pin` (it ends at 6 s) is placed
-/// there too. The compile waits, a host could run it, and it is placed on `a` by the
+/// and the six jobs of `pin` and six of `slow` behind it are all placed at once, two of each on
+/// `a`: the compile holds `a`, where its CPU fits first (from 10 s), with its curve in `a`'s sum
+/// from then, and a job of `pin` (it ends at 6 s) and one of `slow` (1000 m to 30 s, beside the
+/// compile's 22 000 m from 10 s) both fit that sum. The compile waits, a host could run it, and
+/// it is placed on `a` by the
 /// pass 10 s from now, when the jobs on `a` end: the same pass as when no job queues behind it.
 /// Before backfill the compile closed every host to every job behind it, and the twelve small jobs
 /// waited 10 s for it. Catches a walk where one job that fits no host now holds every host it
-/// could use from the jobs behind it, one that lets a job behind it use the held host past the
-/// held start, and one that delays the held job.
+/// could use from the jobs behind it, one that keeps a job that fits beside the held job off the
+/// held host, and one that delays the held job.
 #[test]
 fn small_jobs_behind_a_compile_that_fits_no_host_now_are_placed_at_once_and_it_starts_as_early() {
     let mut scene = Scene::new(mode(Curves::On), &MEASURED);
@@ -323,8 +324,8 @@ fn small_jobs_behind_a_compile_that_fits_no_host_now_are_placed_at_once_and_it_s
     let (placed, waiting) = scene.pass(&mut queue, NOW_MS, None);
     assert_eq!(waiting, vec![(JobId::parse("compile-00").unwrap(), true)]);
     assert_eq!(placed.len(), 12, "{placed:?}");
-    assert_eq!(count_on(&placed, "slow-", "a"), 0, "{placed:?}");
-    assert!(count_on(&placed, "pin-", "a") > 0, "{placed:?}");
+    assert_eq!(count_on(&placed, "slow-", "a"), 2, "{placed:?}");
+    assert_eq!(count_on(&placed, "pin-", "a"), 2, "{placed:?}");
     let a = host("a");
     let refused = scene.engine.take_refused();
     assert_eq!(
@@ -377,9 +378,11 @@ fn the_queue_never_fills_a_host_past_its_cores_when_the_held_compile_places() {
 /// without being offered a host, so only the first is refused on `b`; a `link` behind them, of
 /// another size, fits no host now either and is refused on `b` and `c`, but it holds nothing,
 /// since the host it could start on first is not held and a host it could use is held for the
-/// compile ahead of it; so a job of `slow` behind all three is placed on `b`, the one host with
-/// room for it that the compile does not hold. `a` frees first (10 s), `b` next (20 s); `c` is
-/// full (96 000 m) and refuses all three it is offered: the compile, the link and the job of `slow`.
+/// compile ahead of it; so a job of `slow` behind all three is placed on `a`, held for the
+/// compile from 10 s, where it fits beside it (1000 m to 30 s beside the compile's 22 000 m). `a`
+/// frees first (10 s), `b` next (20 s); `c` is full (96 000 m) and refuses all three it is
+/// offered: the compile, the link and the job of `slow`. `a`, held, refuses the compile and the
+/// link, offered it behind the compile: its 22 000 m now meets the 76 000 m on `a`.
 /// Catches a walk where every job that waits holds a host, which closes the hosts again once
 /// a few large jobs wait, and one that offers a waiting size again.
 #[test]
@@ -390,14 +393,14 @@ fn a_large_job_behind_one_that_holds_holds_nothing_and_one_of_the_same_size_wait
     queue.extend(scene.queue(("link", 1), "link"));
     queue.extend(scene.queue(("slow", 1), "slow"));
     let (placed, waiting) = scene.pass(&mut queue, NOW_MS, None);
-    let slow = (JobId::parse("slow-00").unwrap(), host("b"));
+    let slow = (JobId::parse("slow-00").unwrap(), host("a"));
     assert_eq!(placed, vec![slow]);
     let waits = ["compile-00", "compile-01", "link-00"];
     let waits: Vec<(JobId, bool)> = waits.map(|id| (JobId::parse(id).unwrap(), true)).into();
     assert_eq!(waiting, waits);
     let refused = scene.engine.take_refused();
     let counts = HOSTS.map(|on| refused.count(&host(on), RefusalKind::CpuCurve));
-    assert_eq!(counts, [1, 2, 3]);
+    assert_eq!(counts, [2, 2, 3]);
 }
 
 /// Asserts that a job that fits no curve host by its memory now holds one curve host alone, at a
@@ -459,6 +462,9 @@ fn without_curves_a_job_that_fits_no_host_holds_every_host_it_could_use() {
     assert_eq!(waiting.len(), 7, "{waiting:?}");
     assert!(waiting.iter().all(|(_, capable)| *capable), "{waiting:?}");
 }
+
+#[path = "curve_held_tests.rs"]
+mod held;
 
 #[path = "curve_reserve_tests.rs"]
 mod reserve;

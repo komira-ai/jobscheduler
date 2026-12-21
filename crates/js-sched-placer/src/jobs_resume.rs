@@ -26,11 +26,16 @@
 //!   books a shape, not the whole host ([`Resume::matching`]).
 //!
 //! - the pass runs within a window ([`WINDOW_MS`], 2 s) of the walk of the whole queue the last
-//!   walk resumed from, or was: a held host's start is counted in milliseconds from that walk,
-//!   so within the window the starts the last walk held stand as a walk of the whole queue
-//!   would hold them to within it, and past it the whole queue is walked again. A resumed walk's
-//!   end keeps the time of the walk of the whole queue it began from, so resumed walks one after
+//!   walk resumed from, or was, and past it the whole queue is walked again. A resumed walk's end
+//!   keeps the time of the walk of the whole queue it began from, so resumed walks one after
 //!   another never stretch past that window.
+//!
+//! A resumed walk builds its hosts' sums again at its own time, so it holds each host the last
+//! walk held again for the job it was held for, from the start those sums tell for it there, with
+//! that job's terms in them ([`super::Engine::hold_again`]): a job behind it is judged beside the
+//! held job where it is expected to start by the sums the job is judged on, not where it was
+//! expected to start when the last walk ran. A host that books no CPU by curve keeps the start
+//! it was held at.
 //!
 //! What the clock alone moves within that window is left to the next walk of the whole queue, at
 //! the latest the tick's, as a pass skipped after a heartbeat leaves it: the room the running
@@ -48,6 +53,7 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::jobs::OpenHost;
+use super::jobs_backfill::Holders;
 use super::jobs_walker::Walker;
 
 /// How long after a walk of the whole queue a walk may resume from where it ended, in
@@ -66,6 +72,9 @@ pub(crate) struct WalkEnd {
     walked: Walked<usize, HostId, u64>,
     /// Each job that waited, as the walk offered it, with when it ends ([`super::Engine::job_end`]).
     waiters: Vec<(Walker, Option<u64>)>,
+    /// The job each host of `walked` is held for, so that a walk resumed from here holds it again
+    /// from the start its own sums tell ([`super::Engine::hold_again`]).
+    holders: Holders,
 }
 
 /// The walkers of a walk, the hosts each could run on and when each ends, by index.
@@ -78,6 +87,7 @@ impl WalkEnd {
             at,
             walked: Walked::new(hosts),
             waiters: Vec::new(),
+            holders: Holders::new(),
         }
     }
 
@@ -93,12 +103,13 @@ impl WalkEnd {
     }
 
     /// The state a walk of `walking`, the jobs behind those this one walked, goes on from, with
-    /// the walkers, the hosts each could run on and the ends of the jobs that waited in this one
-    /// first: indices from `walked.waited.len()` on are `walking`'s.
+    /// the job each held host is held for, and the walkers, the hosts each could run on and the
+    /// ends of the jobs that waited in this one first: indices from `walked.waited.len()` on are
+    /// `walking`'s.
     pub(super) fn behind<'h>(
         self,
         (walkers, usable, ends): Walking<'h>,
-    ) -> (Walked<usize, HostId, u64>, Walking<'h>) {
+    ) -> (Walked<usize, HostId, u64>, Holders, Walking<'h>) {
         let ahead = self.waiters.len();
         let (mut all, mut all_ends): (Vec<Walker>, Vec<Option<u64>>) =
             self.waiters.into_iter().unzip();
@@ -107,16 +118,17 @@ impl WalkEnd {
         // A job that waited ahead is only ever compared for its size: no host is offered it.
         let mut all_usable = vec![BTreeSet::new(); ahead];
         all_usable.extend(usable);
-        (self.walked, (all, all_usable, all_ends))
+        (self.walked, self.holders, (all, all_usable, all_ends))
     }
 
     /// Where a walk that began from the walk of the whole queue at `at` and stands at `walked`
-    /// ended, the jobs it names by their index in
-    /// `walkers`, each ending as `ends` says.
+    /// ended, the jobs it names by their index in `walkers`, each ending as `ends` says, and each
+    /// host it holds held for its job of `holders`.
     pub(super) fn of(
         at: FarmTime,
         mut walked: Walked<usize, HostId, u64>,
         (walkers, ends): (&[Walker], &[Option<u64>]),
+        mut holders: Holders,
     ) -> Self {
         let waited = std::mem::take(&mut walked.waited);
         let waiters: Vec<(Walker, Option<u64>)> = waited
@@ -124,10 +136,12 @@ impl WalkEnd {
             .map(|at| (walkers[at].clone(), ends[at]))
             .collect();
         walked.waited = (0..waiters.len()).collect();
+        holders.retain(|host, _| walked.held.contains_key(host));
         Self {
             at,
             walked,
             waiters,
+            holders,
         }
     }
 }

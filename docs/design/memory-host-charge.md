@@ -233,12 +233,11 @@ large runs hold, because under a mean each large run counts only at its weight.
 ### 3.4 The flat figure: the mean of the last 32 peaks
 - **Where a flat figure is used.** It is the charge per job wherever there is no curve:
   - a class with no kept run;
-  - a Mac whose agent predates the `compressor` field (section 3.6);
-  - a judged host never read since the job service took it up. That host falls back to the flat
-    sum test (`booked_memory_refusal`, `crates/js-sched-placer/src/room.rs:296`) until its first
-    reading.
-    A judged host whose reading is older than `FRESH_MS` does not: its last reading stands (decision
-    10).
+  - a Mac whose agent predates the `compressor` field (section 3.6).
+
+  A judged host never read since the job service took it up is not among them: it is judged by its
+  sum with no host term, its jobs' terms and `L` alone, until its first reading. A judged host whose
+  reading is older than `FRESH_MS` keeps its last reading (decision 10).
 - **The figure.** It is the plain mean of the class's ring of its last 32 peaks (`RING`,
   `crates/js-sizing/src/summary.rs:66`). This is the owner's "keep the `n` most recent", with
   `n` = 32.

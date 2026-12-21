@@ -228,8 +228,7 @@ impl Engine {
             waiting.expire(now.as_millis());
             let due = waiting.due(RecordResource::Memory, now.as_millis());
             if due.contains(&true) {
-                // A charge exists only for a host with a reading, so the default is never read.
-                let used = self.memory_reading(&host).map_or(0, |(_, used)| used);
+                let used = self.memory_reading(&host).map(|(_, used)| used);
                 self.book.curves.survivors(true);
                 let charge = self.charge_of(&host, (limit, used), now);
                 self.book.curves.survivors(false);

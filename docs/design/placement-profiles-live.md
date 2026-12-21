@@ -432,8 +432,11 @@ A job `n` fits host `h` when both hold:
   (`HORIZON`, `crates/js-sched/src/load.rs:127`). The job placer feeds them nothing (`life_minutes: 1`,
   `crates/js-sched-placer/src/jobs.rs:532`). Most jobs end within 128 s, so a minute slot would hold a job's whole
   life and book its peak for it. The sum lives in `js-sched-placer` and `js-sizing`.
-- **Memory current use** is unchanged: the larger of the summed bookings and the working set plus the uncovered
-  jobs' bookings, at slot 0 (`horizon.rs:80-84`).
+- **Memory current use** on a host whose memory the placer does not judge by its sum (a host not named for memory, one
+  whose agent reports neither a memory cap nor the compressor, and every host under `off` and `shadow`) is js-sched's, as
+  before: the larger of the summed bookings and the working set plus the uncovered jobs' bookings, at slot 0
+  (`horizon.rs:80-84`). A host whose memory the placer judges is held to its memory sum instead, from before its first
+  reading, when it has no host term ([curve-sum.md](curve-sum.md)).
 
 ### The newest reading corrects a curve host's sum, so no bound on unread work is needed
 - **The rule.** A curve host's sum is its jobs' curves, each read at the job's own age, plus the host term: the
@@ -585,14 +588,14 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   the ones placed flat, and curve placement became flat placement.)
   - **It cannot starve.** The walk takes the queue in its order: the higher priority first, then the earlier submit
     less the job's class credit (`js_jobs::queue_order`, [queue-place.md](queue-place.md)). The first job placed nowhere holds the host
-    where its curve fits first, at that start (`js_sched::walk_in_order`, [queue-backfill.md](queue-backfill.md)), so a job
-    submitted later, of any size, takes none of the room it waits for there: a job behind it uses that host only if all it
-    uses ends by the start. Each point of its curve is held to each host's cores (section 3), so the host it holds fits it
+    where its curve fits first, at that start (`js_sched::walk_in_order`, [queue-backfill.md](queue-backfill.md)), and its
+    curves are in that host's sums from that start for the rest of the walk, so a job submitted later, of any size, takes
+    none of the room it waits for there: a job behind it uses that host only if it fits the sums with the held job in them. Each point of its curve is held to each host's cores (section 3), so the host it holds fits it
     once the host's other bookings and readings leave room. A job of higher priority queued after it is placed in front of
     it, as for any job; and nothing is marked or drained for it beyond the walk, so work that does not walk behind it (a
     lease) can keep a host from ever having room.
-  - **What it costs.** While it waits, the host it holds takes no job behind it that would still run at its start, so it
-    drains toward room for it, and the other hosts keep taking the jobs behind it.
+  - **What it costs.** While it waits, the host it holds takes no job behind it that would leave it no room at its start,
+    so it drains toward room for it, and the other hosts keep taking the jobs behind it.
 
 ### When a memory figure is wrong
 On a host judged by memory curve a wrong figure is corrected by the reading, which the sum carries for 62 s, and carried by
@@ -746,8 +749,10 @@ It reads only the records it is given and changes nothing.
 ### Rollback
 - **Set `server.placement_curves` to `shadow`** and restart. Every class books flat at the next pass. The profiles
   go on learning.
-- **Nothing stored needs undoing.** A job's stored booking is its flat number in every mode. No format changes: the
-  new log line and metric values are additive.
+- **Nothing stored needs undoing.** A job's stored booking is its flat number in every mode. The new log line and metric
+  values are additive. One stored format was added: a class's run series, in a row of kind `r` ([curve-sum.md](curve-sum.md),
+  section 6). The build before reads the rows it wrote as before and deletes an `r` row as one of no kind it writes, so a
+  rollback loses the series and keeps every profile; a later build converts the profiles' records into series again.
 - **A host packed by curves may hold more flat bookings than its cores x 1.1.** After a rollback, the flat checks
   refuse it new jobs until enough of its jobs end. The longest is the longest run on it. No job is moved or stopped.
 - **During a rolling update,** two server tasks may overlap, one at `on` and one at `shadow`. Each places by its own

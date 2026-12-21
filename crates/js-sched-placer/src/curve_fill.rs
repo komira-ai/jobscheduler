@@ -93,7 +93,7 @@ impl Engine {
         if self.refuses_unswapped(host) {
             return None;
         }
-        let charge = self.remaining.charges.get(host);
+        let charge = self.memory_charge(host);
         let charge = charge.filter(|_| self.judges_memory(host));
         charge.map_or(Some(from_ms), |charge| {
             charge.earliest(&walker.memory, from_ms)
@@ -134,9 +134,9 @@ impl Engine {
     /// fill, on a host with a CPU table in this walk, and its memory fill, on a host whose memory
     /// the walk judges; empty on a host with neither.
     pub(in crate::engine) fn fill_of(&self, walker: &Walker, host: &HostId) -> Fill {
-        let table = self.book.tables.get(host);
+        let table = self.cpu_table(host);
         let cpu = table.map(|table| table.fill(&walker.cpu_term()));
-        let charge = self.remaining.charges.get(host);
+        let charge = self.memory_charge(host);
         let charge = charge.filter(|_| self.judges_memory(host));
         let memory = charge.map(|charge| Fill::new(charge.fullest(&walker.memory), charge.limit()));
         let fills = cpu.into_iter().chain(memory);

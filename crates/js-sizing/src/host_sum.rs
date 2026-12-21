@@ -50,11 +50,14 @@ pub fn faded(correction: i64, s_ms: u64) -> i64 {
 }
 
 /// One job's term of the host's total: its curve, and a correction (signed, in the curve's unit)
-/// that fades over the first 62 s.
+/// that fades over the first 62 s. A term starts now, or at a later offset: a job held to start
+/// there, which uses nothing before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobTerm {
     curve: JobCurve,
     correction: i64,
+    /// The offset, from now, at which the curve's first point begins.
+    start_ms: u64,
 }
 
 impl JobTerm {
@@ -67,7 +70,22 @@ impl JobTerm {
     /// A job with the given correction.
     #[must_use]
     pub fn corrected(curve: JobCurve, correction: i64) -> Self {
-        Self { curve, correction }
+        Self {
+            curve,
+            correction,
+            start_ms: 0,
+        }
+    }
+
+    /// A job expected to start `start_ms` from now, with no correction: 0 before then, and its
+    /// curve from then on, read from its first point.
+    #[must_use]
+    pub fn starting(curve: JobCurve, start_ms: u64) -> Self {
+        Self {
+            curve,
+            correction: 0,
+            start_ms,
+        }
     }
 
     /// A job that reports `report` now: its correction is what the report is above its curve now
@@ -91,10 +109,14 @@ impl JobTerm {
         self.correction
     }
 
-    /// The job's term `s_ms` ahead: its curve and its faded correction, never below 0.
+    /// The job's term `s_ms` ahead: its curve from its start and its faded correction, never
+    /// below 0.
     #[must_use]
     pub fn at(&self, s_ms: u64) -> u64 {
-        let held = i128::from(self.curve.value_at(s_ms)) + i128::from(faded(self.correction, s_ms));
+        let curve = s_ms
+            .checked_sub(self.start_ms)
+            .map_or(0, |since| self.curve.value_at(since));
+        let held = i128::from(curve) + i128::from(faded(self.correction, s_ms));
         u64::try_from(held.max(0)).unwrap_or(u64::MAX)
     }
 }
@@ -175,8 +197,9 @@ impl HostSum {
     /// Adds a job's term, as a job placed in the same walk is.
     pub fn add(&mut self, term: JobTerm) {
         let mut cuts: BTreeSet<u64> = self.raw.iter().map(|step| step.0).collect();
+        let start = term.start_ms;
         for (from, to, _) in term.curve.steps() {
-            cuts.extend([from, to]);
+            cuts.extend([from, to].map(|at| at.saturating_add(start)));
         }
         if term.correction != 0 {
             cuts.extend((0..=FADE_PERMILLE.len() as u64).map(|step| step * FADE_STEP_MS));

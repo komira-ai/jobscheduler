@@ -2,8 +2,8 @@
 //! scheduler's other leases one figure and the host's reading one signed term
 //! ([`super::memory_room`] says how the sum judges a host).
 //!
-//! At each walk, each host the room holds to a memory capacity and whose reading is read (a fresh
-//! one, or the last of a host the walk judges) has the sum of:
+//! At each walk, each host the room holds to a memory capacity whose memory the walk judges (with
+//! its last reading, or none yet), and each other such host with a fresh reading, has the sum of:
 //! - each live job's term ([`Engine::live_memory`]): for a job that left its memory at 0, its
 //!   class's curve conditioned on its age ([`JobSizes::ahead_of`]); the curve of its target class
 //!   when its own has kept no memory run; its flat figure for the first 62 s when no kept run of
@@ -17,7 +17,9 @@
 //!   predicted to hold now (its report when it has a fresh one, else its curve now), faded the
 //!   same way. A job seen by the reading is one that had started by the time the reading was
 //!   taken: a job placed and not started, or started after it, is not subtracted, so the
-//!   reading's memory is not counted as the job's and again in the host term.
+//!   reading's memory is not counted as the job's and again in the host term. A judged host not
+//!   read since the engine took it up has no host term: its jobs and leases are its sum, as the
+//!   CPU sum of a host with no reading is.
 //!
 //! A queued job is tested by its own curve from age 0 ([`Engine::queued_memory`]), the curve it is
 //! added to its host's sum by once placed. A host fits it when, at every point of that curve above
@@ -43,12 +45,12 @@ fn host_term(used: u64, in_reading: u64, leases: u64) -> i64 {
 }
 
 impl Engine {
-    /// The sum of `host`, which can book `limit` and whose reading showed `used`, as the walk at
-    /// `now` finds it (the module's doc).
+    /// The sum of `host`, which can book `limit` and whose reading showed `used` (`None`: no
+    /// reading yet, so no host term), as the walk at `now` finds it (the module's doc).
     pub(super) fn charge_of(
         &mut self,
         host: &HostId,
-        (limit, used): (u64, u64),
+        (limit, used): (u64, Option<u64>),
         now: FarmTime,
     ) -> HostCharge {
         let here = self.book.live.iter().filter(|(_, held)| held.host == *host);
@@ -82,7 +84,8 @@ impl Engine {
                 .saturating_add(view.vm_memory_bytes);
             all.saturating_sub(flat)
         });
-        let sum = HostSum::new(terms, leases, host_term(used, seen, leases));
+        let host_term = used.map_or(0, |used| host_term(used, seen, leases));
+        let sum = HostSum::new(terms, leases, host_term);
         HostCharge::new(sum, ids, limit)
     }
 
