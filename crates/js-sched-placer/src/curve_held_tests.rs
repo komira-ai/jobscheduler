@@ -126,22 +126,22 @@ const PORT: u16 = 9_000;
 /// Asserts a job held at start 0 on a curve host takes behind it every job that fits the host's sum
 /// with the held job's curve in it from 0, and refuses the rest as `cpu-curve`: `a` runs five jobs
 /// of `fill` (20 000 m, ending 10 s from now) and a job that holds host port 9000, which the job of
-/// `huge` at the front of the queue declares, so `huge` (60 000 m for 60 s), whose CPU fits `a` now
-/// (80 000 m), has no start the walk can tell there, and holds `a`, the one curve host it could run
-/// on, at start 0. A job that named 10 000 m behind it, which fits the fills alone (30 000 m) and
-/// fits `huge` from any start of 10 s or later (70 000 m), is refused as `cpu-curve` with 80 000 m
-/// counted at offset 0, 10 000 m new and the 88 000 m of the cores; a job that named 4000 m, whose
-/// end the walk cannot tell, is placed on `a` (84 000 m). Catches a hold at start 0 that closes the
-/// host to every job behind it, one that leaves the held job's curve out of the sum, and one that
-/// counts it from a later start.
+/// `huge` at the front of the queue, `port-huge-00`, declares, so it (60 000 m for 60 s), whose CPU
+/// fits `a` now (80 000 m), has no start the walk can tell there, and holds `a`, the one curve host
+/// it could run on, at start 0. A job that named 10 000 m behind it, which fits the fills alone
+/// (30 000 m) and fits `huge` from any start of 10 s or later (70 000 m), is refused as `cpu-curve`
+/// with 80 000 m counted at offset 0, 10 000 m new and the 88 000 m of the cores; a job that named
+/// 4000 m, whose end the walk cannot tell, is placed on `a` (84 000 m). Catches a hold at start 0
+/// that closes the host to every job behind it, one that leaves the held job's curve out of the
+/// sum, and one that counts it from a later start.
 #[test]
 fn a_job_held_at_start_0_takes_behind_it_what_fits_the_sum_with_its_term_from_0() {
     let mut scene = Scene::new(mode(Curves::On), &[("a", 5, 30)]);
     let (sizes, tables) = (scene.engine.sizes(), &scene.tables);
     teach(sizes, tables, ("huge", 24), &busy_until(60, 960, 60));
     port_held(&mut scene.engine, "a", PORT);
-    let huge = queued_of(&scene.tables, "huge-model", "huge").spec;
-    let mut queue = vec![queued_spec(&scene.tables, "huge-00", declaring(huge, PORT))];
+    let huge = declaring(queued_of(&scene.tables, "huge-model", "huge").spec, PORT);
+    let mut queue = vec![queued_spec(&scene.tables, "port-huge-00", huge)];
     for (name, millis) in [("named-00", 10_000), ("small-00", 4_000)] {
         let spec = spec_of_class(name, millis, GIB);
         queue.push(queued_spec(&scene.tables, name, spec));
@@ -149,7 +149,7 @@ fn a_job_held_at_start_0_takes_behind_it_what_fits_the_sum_with_its_term_from_0(
     let open = BTreeMap::from([(host("a"), forwarding(PORT, None))]);
     let _ = scene.engine.take_refused();
     let walked = scene.pass(&mut queue, NOW_MS, Some(&open));
-    let waiting = ["huge-00", "named-00"].map(str::to_owned).to_vec();
+    let waiting = ["port-huge-00", "named-00"].map(str::to_owned).to_vec();
     assert_eq!(decided(&walked), (vec!["small-00@a".to_owned()], waiting));
     let refused = cpu_refusal(&mut scene.engine, "a");
     let named = ("named-00".to_owned(), 80_000, 10_000, CORES, 0);
