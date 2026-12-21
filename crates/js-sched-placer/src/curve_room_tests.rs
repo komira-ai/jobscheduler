@@ -735,10 +735,12 @@ fn the_pack_limit_reads_the_fullest_point_of_a_curve_host() {
 
 /// Asserts what a curve host keeps of the store's capacity check: its CPU is no longer held to
 /// the store's figure (a host offering 1000 m of CPU takes a job of 2000 m that the curve fits)
-/// while its memory still is (a job of 8 GiB is refused as `booked-memory` by a host offering 4
-/// GiB, as on any host), and in shadow the same host refuses the job of 2000 m by CPU (no
-/// `cpu-curve` and no placement). Catches a curve host that skips the whole ledger, and one that
-/// still holds its CPU to the store's.
+/// while its memory still is (a job of 8 GiB is refused by a host offering 4 GiB: as
+/// `memory-curve` under `on`, where the host's memory is judged by its sum from before its first
+/// reading, and as `booked-memory` in shadow), and in shadow the same host refuses the job of
+/// 2000 m by CPU (no `cpu-curve` and no placement). Catches a curve host that skips the whole
+/// ledger, one that still holds its CPU to the store's, and a host not read yet whose memory is
+/// judged by its flat bookings under `on`.
 #[test]
 fn a_curve_host_is_held_to_the_stores_capacity_but_for_its_cpu() {
     let capacity = js_jobs::Capacity {
@@ -772,9 +774,12 @@ fn a_curve_host_is_held_to_the_stores_capacity_but_for_its_cpu() {
                 queued.id
             );
             let refused = engine.take_refused();
-            let by_memory = refused.count(&host("a"), RefusalKind::BookedMemory);
+            let kind = match curves {
+                Curves::On => RefusalKind::MemoryCurve,
+                _ => RefusalKind::BookedMemory,
+            };
             assert_eq!(
-                by_memory,
+                refused.count(&host("a"), kind),
                 u64::from(queued.id.as_str() == "large"),
                 "{curves:?}"
             );

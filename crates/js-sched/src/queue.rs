@@ -24,9 +24,12 @@ pub trait QueueBackfill<J, H> {
     /// one that waited before it in the walk would wait too.
     fn same_size(&self, entry: &J, other: &J) -> bool;
 
-    /// Whether all that `entry` uses (its CPU and its memory) ends by `start` if it starts
-    /// now: then it delays no entry held to start at `start`.
-    fn ends_by(&self, entry: &J, start: &Self::Start) -> bool;
+    /// Whether `entry` may be offered `host`, held for an entry expected to start there at
+    /// `start`: only when placing it there, should it fit, delays no entry held to start at
+    /// `start`. The caller answers this with the test that places: on a host it judges with the
+    /// held entry's own use counted from `start`, any entry it would fit beside it; on any other
+    /// host, an entry all of whose use ends by `start` if it starts now.
+    fn takes_held(&self, entry: &J, host: &H, start: &Self::Start) -> bool;
 
     /// Places `entry` on one of `offered`, the hosts the walk offers it, and answers that
     /// host; `None` when it fits none of them now, as always when `offered` is empty.
@@ -44,12 +47,12 @@ pub trait QueueBackfill<J, H> {
 /// host it was placed on, or `None` for an entry that stays queued.
 ///
 /// **Backfill.** Each entry is offered every host no entry before it holds, and each held
-/// host whose start its use ends by ([`QueueBackfill::ends_by`]); [`QueueBackfill::place`]
-/// places it on one of them or answers `None`. An entry that waits holds hosts for itself
-/// ([`QueueBackfill::reserve`]): the host where it is expected to start first, at that start,
-/// or every host it could use when it can tell no start. An entry behind it then takes any
-/// other host it fits now, and a held host only if its use ends by the start held there, so it
-/// never delays the held entry there. This is the backfill of batch schedulers (Slurm's
+/// host it may take without delaying the entry held there ([`QueueBackfill::takes_held`]);
+/// [`QueueBackfill::place`] places it on one of them or answers `None`. An entry that waits
+/// holds hosts for itself ([`QueueBackfill::reserve`]): the host where it is expected to start
+/// first, at that start, or every host it could use when it can tell no start. An entry behind
+/// it then takes any other host it fits now, and a held host only where the caller says it
+/// leaves the start held there whole, so it never delays the held entry there. This is the backfill of batch schedulers (Slurm's
 /// `sched/backfill`): one waiting entry no longer closes every host it could use to every
 /// entry behind it.
 ///
@@ -126,7 +129,7 @@ pub fn walk_on<J: Clone, H: Ord + Clone, B: QueueBackfill<J, H>>(
             BTreeSet::new()
         } else {
             let held = walked.held.iter();
-            let ends = held.filter(|(_, start)| walk.ends_by(entry, start));
+            let ends = held.filter(|(host, start)| walk.takes_held(entry, host, start));
             let mut offered = walked.open.clone();
             offered.extend(ends.map(|(host, _)| host.clone()));
             offered
@@ -181,6 +184,9 @@ mod tests {
         room: BTreeMap<&'static str, u32>,
         size: BTreeMap<&'static str, u32>,
         frees: BTreeMap<&'static str, Option<u32>>,
+        /// The hosts whose room already counts what the entry held there will use from its
+        /// start: held, each is offered any entry, which it takes when it has room for it.
+        judged: BTreeSet<&'static str>,
         /// Each placement round, as the entry and the hosts it was offered.
         offers: Vec<(Ask, BTreeSet<&'static str>)>,
     }
@@ -191,6 +197,7 @@ mod tests {
                 room: hosts.iter().map(|(name, room, _)| (*name, *room)).collect(),
                 size: hosts.iter().map(|(name, _, size)| (*name, *size)).collect(),
                 frees: hosts.iter().map(|(name, _, _)| (*name, None)).collect(),
+                judged: BTreeSet::new(),
                 offers: Vec::new(),
             }
         }
@@ -224,8 +231,8 @@ mod tests {
             entry == other
         }
 
-        fn ends_by(&self, entry: &Ask, start: &u32) -> bool {
-            entry.ends.is_some_and(|ends| ends <= *start)
+        fn takes_held(&self, entry: &Ask, host: &&'static str, start: &u32) -> bool {
+            self.judged.contains(host) | entry.ends.is_some_and(|ends| ends <= *start)
         }
 
         fn place(&mut self, entry: &Ask, offered: &BTreeSet<&'static str>) -> Option<&'static str> {
@@ -341,6 +348,32 @@ mod tests {
         assert_eq!(
             closed.walk(&[ask(4), ending(1, 1), ending(1, 0)]),
             [None, None, Some("a")]
+        );
+    }
+
+    /// Asserts that the walk asks about each held host on its own: of two hosts held for two
+    /// large entries (host `a` for the entry of 6 at 5, host `b` for the entry of 12 at 7), the
+    /// one whose room already counts its held entry's use is offered the small entries behind
+    /// them whatever their end, and takes the one it has room for, while the other is offered
+    /// only the entry that ends by its start. It catches a walk that asks about a held host
+    /// without naming it, and one that offers a held host the caller judges only what ends by
+    /// its start.
+    #[test]
+    fn a_held_host_the_caller_judges_is_offered_whatever_ends_when() {
+        let mut hosts = Hosts::freeing(&[("a", 2, 8, 5), ("b", 2, 16, 7)]);
+        hosts.judged.insert("a");
+        let walked = hosts.walk(&[ask(6), ask(12), ask(2), ending(2, 7), ask(1)]);
+        assert_eq!(walked, [None, None, Some("a"), Some("b"), None]);
+        let offered: Vec<BTreeSet<&str>> = hosts.offers.iter().map(|(_, o)| o.clone()).collect();
+        assert_eq!(
+            offered,
+            [
+                BTreeSet::from(["a", "b"]),
+                BTreeSet::from(["a", "b"]),
+                BTreeSet::from(["a"]),
+                BTreeSet::from(["a", "b"]),
+                BTreeSet::from(["a"]),
+            ]
         );
     }
 

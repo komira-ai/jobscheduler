@@ -346,10 +346,11 @@ impl Engine {
     /// level and each of its host ports, and no bar of the job keeps it off the host:
     /// [`whole_jobs::barred_hosts`]), the one where its CPU curve fits first, at that start, or
     /// every one when it can tell no start (`jobs_backfill`); a job behind it is offered every
-    /// other host, and a held host only if all it uses ends by the start held there, and a job
-    /// the same size as one that waited waits without a round. A host that holds a port a job
-    /// declares is capable of it but has no room for it until that allocation is freed: the job
-    /// waits, and can tell no start there. A job with host
+    /// other host, and a held host where it would fit the host's sums with the held job in them
+    /// from its start (on a held host the walk does not judge by its sums, only if all it uses
+    /// ends by the start held there), and a job the same size as one that waited waits without a
+    /// round. A host that holds a port a job declares is capable of it but has no room for it
+    /// until that allocation is freed: the job waits, and can tell no start there. A job with host
     /// isolation is capable only of a host that runs host jobs, and the host it is placed on is
     /// left out of the room of every job behind it in the walk. A job that books the
     /// whole host is not walked, nor is one whose constraints are no platform requirements
@@ -463,7 +464,8 @@ impl Engine {
         let ends: Vec<Option<u64>> = walkers.iter().map(|w| self.job_end(w, now)).collect();
         let seed = seed.unwrap_or_else(|| WalkEnd::start(&hosts, now));
         let began = seed.began();
-        let (mut walked, (walkers, usable, ends)) = seed.behind((walkers, usable, ends));
+        let (mut walked, holders, (walkers, usable, ends)) = seed.behind((walkers, usable, ends));
+        self.hold_again(&mut walked, &holders);
         let behind = walked.waited.len();
         let order: Vec<usize> = (behind..walkers.len()).collect();
         let mut walk = JobWalk {
@@ -472,14 +474,16 @@ impl Engine {
             usable: &usable,
             ends,
             tainted: BTreeSet::new(),
+            holders,
             settled: false,
             now,
         };
         let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
         let ends = std::mem::take(&mut walk.ends);
+        let holders = std::mem::take(&mut walk.holders);
         self.sched.drop_matches();
         self.end_curve_walk();
-        let end = WalkEnd::of(began, walked, (&walkers, &ends));
+        let end = WalkEnd::of(began, walked, (&walkers, &ends), holders);
         let walkers = walkers.into_iter().skip(behind);
         let decided = walkers.zip(placed).zip(usable.iter().skip(behind));
         let mut placements = Vec::new();

@@ -282,7 +282,8 @@ Which hosts take it:
 - **A judged host whose hello reports none** (no swap, zswap off or not reported, the compressor or its swap
   inactive, or an agent of a release that reports neither) is not charged. Every queued job is refused there as
   `memory-no-swap` until a hello says otherwise (below). No margin stands in for the missing swap.
-- **Every other host** (not named, no reading, no cap or compressor fact, or `shadow`) books memory flat.
+- **Every other host** (not named, no cap or compressor fact, or `shadow`) books memory flat. A named host with a cap or
+  the compressor and no reading yet is judged by its sum with no host term.
 
 The terms, in short:
 - each job is its class's curve conditioned on the job's own age: the recency-weighted mean, over the kept runs at least as
@@ -465,7 +466,8 @@ From the first defence to the last.
    - A placed job that has not started yet is a term at age 0, so it counts before it uses anything.
    - A miss stops new jobs within one heartbeat.
    - A reading stands until a newer one comes on a judged host; the reports count while at most 15 s old
-     (`FRESH_MS`, `crates/js-sched-placer/src/memory_shadow.rs`). A named host never read since the engine took it up books flat.
+     (`FRESH_MS`, `crates/js-sched-placer/src/memory_shadow.rs`). A named host never read since the engine took it up is
+     judged by its sum with no host term: its jobs' terms and `L` alone, as the CPU sum of a host with no reading is.
 3. **The level where a host stops taking jobs: its schedulable memory.**
    - Once measured use reaches it, nothing fits, flat or curve, until use falls.
    - B14 allows one memory setting, `memory_schedulable_percent`, so the level is that setting.
@@ -582,7 +584,8 @@ host; they do not measure the sum placement reads (the records of `js_host_sum_p
    - The series is sampled about once a second, so a spike shorter than that is missing from it and from check 3.
    - The exact peak includes page cache of files the job read, so it can read high. That only sends a class flat.
 5. **Series whole:** 12 of the last 16 runs recorded a whole memory series. A Mac sends it with `--memory-series`
-   too. Named hosts are Linux.
+   too: a Mac is judged by its memory sum once its agent reports its compressor (section 3, item 4), so named hosts are
+   Linux and Macs.
 6. **Spread not too wide:** the 95th percentile of the kept runs' peaks is at most twice their median.
    **DECIDES:** if the shadow's classes between 1.5 and 2 miss more often than those below 1.5, the bound becomes 1.5.
 

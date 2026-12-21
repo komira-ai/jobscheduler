@@ -120,7 +120,7 @@
 //! - the order of a queue of jobs, with backfill ([`walk_in_order`]): the first entry that
 //!   waits for a set of hosts holds the one where it is expected to start first (every one it
 //!   could use when it can tell no start), and an entry behind it takes any other host it fits
-//!   now, and a held host only if its use ends by the start held there.
+//!   now, and a held host only where the caller says it leaves the start held there whole.
 //! - the order of the machine providers of a platform, pass 1 of design 5.6
 //!   ([`Scheduler::set_provider_rank`], [`ProviderRank`]): of the workers that could take a
 //!   request now, those of the first provider in its platform's order, and the score or the

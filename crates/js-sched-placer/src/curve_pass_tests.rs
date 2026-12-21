@@ -304,37 +304,39 @@ fn a_job_whose_curve_does_not_fit_is_never_placed_by_its_flat_number_and_is_plac
     );
 }
 
-/// Asserts that a job waiting for room by its curve is not starved by smaller jobs submitted
-/// after it: on the crowded host, `next` (of `early`, submitted first) waits, and the jobs
-/// `small-1` to `small-3`, each naming 1000 m (which fits the host's 4000 m left by its curve
-/// sum), submitted after it, one before each pass, wait behind it at every pass, since the
-/// job that waits holds the host it could run on and a job that names its CPU has no end the
-/// walk can tell (so it never uses a held host before the held start); once two of the
-/// running jobs are freed, one pass places `next` first and the small jobs after it, in their
-/// submit order. Catches a walk that lets later small jobs take the room a waiting curve job
-/// needs, which would keep the host from ever having room for its burst.
+/// Asserts that smaller jobs submitted after a job waiting for room by its curve take only the
+/// room its held start leaves: on the crowded host, `next` (of `early`, submitted first) waits and
+/// holds the host from 42 s, where its burst of 22 000 m at its 20th second comes as the running
+/// jobs' 84 000 m (predicted for 62 s from every pass) end. The jobs `small-1` to `small-3`, each
+/// naming 1000 m, submitted after it, one before each pass, are each placed at their pass: beside
+/// the running jobs now and beside `next` from 42 s they take the host to 88 000 m at most, its
+/// cores, with the third. `small-4`, which would take it to 89 000 m from 42 s, waits, and `next`
+/// waits at every pass; once two of the running jobs are freed, one pass places `next` and then
+/// `small-4`. Catches a walk that lets later small jobs take the room a waiting curve job needs at
+/// its start, which would keep the host from ever having room for its burst, and one that keeps
+/// them off the held host whatever room the held start leaves.
 #[test]
-fn a_waiting_curve_job_is_placed_before_the_smaller_jobs_submitted_after_it() {
+fn smaller_jobs_submitted_after_a_waiting_curve_job_take_only_the_room_its_start_leaves() {
     let (placer, tables, clock) = crowded();
     let told = Silent;
-    let mut small = Vec::new();
-    for (at, waited) in [60_000, 120_000, 3_600_000].into_iter().enumerate() {
+    let small = |at: usize| JobId::parse(&format!("small-{at}")).unwrap();
+    let passes = [60_000, 120_000, 3_600_000, 3_660_000];
+    for (at, waited) in passes.into_iter().enumerate() {
         now_at(&tables, &clock, NOW_MS + waited);
-        let name = format!("small-{}", at + 1);
-        queued_named(&tables, &name, 1_000);
-        small.push(JobId::parse(&name).unwrap());
+        queued_named(&tables, small(at + 1).as_str(), 1_000);
         let done = pass(&placer, &tables, offering(96_800), &told);
-        assert_eq!(done, Vec::new(), "after {waited} ms");
-        for job in &small {
-            assert_eq!(state_of(&tables, job.as_str()), JobState::Queued, "{job}");
-        }
+        let placed: Vec<JobId> = (at < 3).then(|| small(at + 1)).into_iter().collect();
+        assert_eq!(done, placed, "after {waited} ms");
+        assert_eq!(
+            state_of(&tables, "next"),
+            JobState::Queued,
+            "after {waited} ms"
+        );
     }
     free(&tables, "fill-0");
     free(&tables, "fill-1");
     let done = pass(&placer, &tables, offering(96_800), &told);
-    let mut expected = vec![JobId::parse("next").unwrap()];
-    expected.extend(small);
-    assert_eq!(done, expected);
+    assert_eq!(done, vec![JobId::parse("next").unwrap(), small(4)]);
 }
 
 /// Asserts what a pass reads of the live jobs: a job of `early` that started 30 s ago (past its

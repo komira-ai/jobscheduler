@@ -331,8 +331,8 @@ accepts. What corrects is the next placement:
   measured busy above the expectations enters `B_h` for 10 s; the profile learns it when the run ends.
 - **A class whose curve misfits:** the self-check turns it flat within about 16 runs.
 - **No oscillation, no starvation** (argued, not shown): only the next job is held; an empty host fits any job;
-  the job that waits holds the host where it fits first, and a job behind it uses that host only if it ends by then
-  (queue-backfill.md). (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
+  the job that waits holds the host where it fits first, and a job behind it uses that host only if it fits the host's sums
+  with the held job in them from its start (queue-backfill.md). (A 30 s bound once skipped the curve test after it; it was removed, and starvation is ruled out by
   that hold and by holding each slot to the host's cores: placement-profiles-live.md section 4.) In the replay every
   arm finishes every job.
 

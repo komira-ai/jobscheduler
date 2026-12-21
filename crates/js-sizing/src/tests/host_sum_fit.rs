@@ -1,5 +1,5 @@
 //! Whether a new job fits a host's total ([`HostSum::fit`]), how full the host gets with it
-//! ([`HostSum::fullest`]) and the earliest start at which it fits ([`HostSum::earliest_start`]).
+//! ([`HostSum::fullest`]) and the earliest start at which it fits ([`HostSum::earliest_start_from`]).
 
 use super::*;
 
@@ -175,10 +175,15 @@ fn the_earliest_start_from_an_offset_is_the_first_fit_at_or_after_it() {
             assert_eq!(by_search, by_trial, "limit {limit} from {from}");
             assert!(by_search.is_none_or(|start| start >= from));
         }
-        assert_eq!(
-            host.earliest_start_from(&new, limit, 0),
-            host.earliest_start_from(&new, limit, 0)
-        );
+        let from_now = host.earliest_start_from(&new, limit, 0);
+        let first_fit = (0..40_000).find(|start| host.fit(&new, *start, limit).is_ok());
+        assert_eq!(from_now, first_fit, "limit {limit}");
+        // From any offset up to the earliest start from now, the start found is that one.
+        let earliest = from_now.unwrap_or(0);
+        for from in [0, earliest / 2, earliest.saturating_sub(1), earliest] {
+            let from_offset = host.earliest_start_from(&new, limit, from);
+            assert_eq!(from_offset, from_now, "limit {limit} from {from}");
+        }
     }
     let full = HostSum::new(vec![JobTerm::new(per_second(&[100, 100]))], 3_000, 0);
     assert_eq!(
@@ -202,7 +207,6 @@ fn the_earliest_start_from_an_offset_is_the_first_fit_at_or_after_it() {
 fn a_host_whose_reading_fades_has_room_early_and_no_start_from_later() {
     let host = HostSum::new(Vec::new(), 1_000, -600);
     let new = per_second(&[450]);
-    assert_eq!(host.earliest_start_from(&new, 1_000, 0), Some(0));
     assert_eq!(host.earliest_start_from(&new, 1_000, 0), Some(0));
     assert_eq!(host.earliest_start_from(&new, 1_000, 10_000), None);
     assert!(host.fit(&new, 10_000, 1_000).is_err());
@@ -330,4 +334,39 @@ fn the_earliest_start_is_the_first_fit_tried_at_every_millisecond_over_bumps_apa
         host.earliest_start_from(&per_second(&[100, 3_001]), 3_000, 0),
         None
     );
+}
+
+/// Asserts a job held to start later is in the total from its start alone, and a fit and a search
+/// read it there: a job of 300 then 900 over points of 1 s held to start at 2.5 s, beside a job of
+/// 1000 for 3 s, makes the total 1000 to 2.5 s, 1300 to 3 s, 300 to 3.5 s, 900 to 4.5 s and 0 after
+/// (the held job is 0 before its start); a job of 400 for 1 s fits under 1500 now and from 1 s, not
+/// at 2 s (it meets the held job's first point beside the running job: 1300 at 2.5 s), and from
+/// 1.6 s on first at 3 s, where it meets the held job's second point and fits (900 + 400). The
+/// search agrees with the fit tried at every millisecond. Catches a held job counted from now, one
+/// left out, and one whose points are shifted by anything but its start.
+#[test]
+fn a_job_held_to_start_later_is_in_the_total_from_its_start_alone() {
+    let held = JobTerm::starting(per_second(&[300, 900]), 2_500);
+    assert_eq!(
+        [0, 2_499, 2_500, 3_499, 3_500, 4_499, 4_500].map(|s_ms| held.at(s_ms)),
+        [0, 0, 300, 300, 900, 900, 0]
+    );
+    let running = JobTerm::new(JobCurve::held(1_000, 3_000));
+    let host = HostSum::new(vec![running, held], 0, 0);
+    let totals = [0, 2_499, 2_500, 2_999, 3_000, 3_499, 3_500, 4_499, 4_500];
+    assert_eq!(
+        totals.map(|s_ms| host.total_at(s_ms)),
+        [1_000, 1_000, 1_300, 1_300, 300, 300, 900, 900, 0]
+    );
+    let new = JobCurve::held(400, 1_000);
+    assert_eq!(host.fit(&new, 0, 1_500), Ok(()));
+    assert_eq!(host.fit(&new, 1_000, 1_500), Ok(()));
+    let refused = host
+        .fit(&new, 2_000, 1_500)
+        .expect_err("1300 + 400 is over");
+    assert_eq!((refused.at_ms, refused.total), (2_500, 1_300));
+    assert_eq!(host.earliest_start_from(&new, 1_500, 0), Some(0));
+    assert_eq!(host.earliest_start_from(&new, 1_500, 1_600), Some(3_000));
+    let by_trial = (1_600..10_000).find(|start| host.fit(&new, *start, 1_500).is_ok());
+    assert_eq!(by_trial, Some(3_000));
 }

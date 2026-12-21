@@ -454,18 +454,18 @@ fn the_memory_is_predicted_by_curve_or_flat_and_the_host_memory_in_mib_rounded_u
     assert_eq!((after.residual, after.limit), (0, 20_480));
 }
 
-/// Asserts that a host with no memory charge has no host memory in its prediction: a host the
-/// room holds to a memory capacity but that has no reading, and a host the room holds to no
-/// capacity though its reading is fresh, each place the job with its memory basis and no host
-/// memory, while the same host with a reading exactly 15 s old, or 16 s old (past the 15 s a
-/// reading is fresh for: the walk judges the host's memory, so its last reading stands), of
-/// 1 GiB, which the job placed beside it fits, has one. Catches a host memory made up from a host
-/// with no reading, a judged host's late reading left out, and a charge kept for a host with no
-/// memory capacity.
+/// Asserts which hosts have host memory in their prediction: a host the room holds to no capacity
+/// though its reading is fresh places the job with its memory basis and no host memory, while a
+/// host the room holds to a memory capacity has one, whether it has no reading yet (its sum is its
+/// jobs' terms, with no host term, so no residual), or a reading exactly 15 s old, or 16 s old
+/// (past the 15 s a reading is fresh for: the walk judges the host's memory, so its last reading
+/// stands), of 1 GiB, which the job placed beside it fits. Catches a judged host left out of the
+/// sum until its first reading, a host term made up for a host with no reading, a judged host's
+/// late reading left out, and a charge kept for a host with no memory capacity.
 #[test]
 fn a_host_with_no_reading_or_no_memory_capacity_predicts_no_host_memory() {
     let cases = [
-        (true, None, false),
+        (true, None, true),
         (true, Some((16_000, GIB)), true),
         (false, Some((1_000, GIB)), false),
         (true, Some((15_000, GIB)), true),
@@ -481,6 +481,9 @@ fn a_host_with_no_reading_or_no_memory_capacity_predicts_no_host_memory() {
         let got = predicted(&decided, "next");
         assert!(matches!(got.memory.basis, MemoryBasis::Curve(_)));
         assert_eq!(got.host_memory.is_some(), has, "{held} {read:?}");
+        if read.is_none() {
+            assert_eq!(got.host_memory.map(|memory| memory.residual), Some(0));
+        }
     }
 }
 

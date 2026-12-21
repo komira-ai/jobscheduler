@@ -24,18 +24,34 @@
 //! it could run on holds every host it could run on at start 0, behind another job or not: the
 //! walk's order before backfill, which `--placement-curves off` and `shadow` keep.
 //!
+//! **A job behind it on a held host** ([`Engine::hold_for`], [`JobWalk::takes_held`]). The job a
+//! host is held for joins the host's sums from its start: its CPU curve, held to the host's cores,
+//! the host's CPU sum, and its memory curve the host's memory sum where the walk judges it, each
+//! from the start it holds, so the sums are what the host is expected to hold with it started
+//! then. A job behind it is offered the host and placed there when it fits those sums, as any
+//! placement fits a host: its curves, from now, beside every running job's and the held job's. So
+//! a job that ends before the start takes the host, and so does one that runs past it but leaves
+//! room for the held job at every moment both run, whether the walk can tell its end or not (its
+//! class has kept no run, or it named its CPU or memory); one whose curve meets the held job's over
+//! the host's cores or memory is refused, as `cpu-curve` or `memory-curve`. The terms stay in the
+//! sums the walk judges by to its end, the placements made beside them added to both; `/metrics`
+//! and the stored predictions read the sums without them. A held host whose memory the room judges
+//! by the flat bookings (no sum of its memory to put the held job in), and every host held with no
+//! CPU sum (the start-0 holds of a walk that cannot tell starts), take only a job that ends by the
+//! start held there.
+//!
 //! A job that waits for memory so holds the host whose memory frees for it first, at that start,
-//! and the jobs behind it that end by then still run there. Held at start 0 on the first curve host
+//! and the jobs behind it that leave it room by then still run there. Held at start 0 on the first curve host
 //! in the walk's order, as it was, each job of much memory that waited drained that same host: its
 //! cores idled while it took the jobs of most memory one after another.
 //!
-//! **When a job ends** ([`Engine::job_end`]). A job ends, in milliseconds from its start, where
-//! the last point of its CPU curve above 0 ends (its class's curve at age 0, as a placement adds
-//! it to its host's sum) and where the last point of its memory curve above 0 ends (its class's
-//! memory curve at age 0, as a placement adds it to its host's memory sum), whichever is later:
-//! every kept run of its class had ended by then. A job whose CPU or memory it named, or whose
-//! class has kept no run for its CPU curve or none for its memory curve, has no end the walk can
-//! tell, and is placed on a held host never.
+//! **When a job ends** ([`Engine::job_end`]), for a held host not judged by its sums. A job ends,
+//! in milliseconds from its start, where the last point of its CPU curve above 0 ends (its class's
+//! curve at age 0, as a placement adds it to its host's sum) and where the last point of its
+//! memory curve above 0 ends (its class's memory curve at age 0, as a placement adds it to its
+//! host's memory sum), whichever is later: every kept run of its class had ended by then. A job
+//! whose CPU or memory it named, or whose class has kept no run for its CPU curve or none for its
+//! memory curve, has no end the walk can tell, and is placed on such a held host never.
 //!
 //! **Same size.** Two jobs are the same size when they ask the same of a host and the walk would
 //! offer and judge them alike: the same request but for its key (each job's own id), the same
@@ -48,10 +64,15 @@ use js_sched::{QueueBackfill, Request};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
+use js_sched::Walked;
+
 use super::Engine;
 use super::curve_room::Fill;
 use super::jobs_walker::Walker;
 use crate::sizes::{Curves, Resource};
+
+/// The job each host of a walk is held for, by host.
+pub(super) type Holders = BTreeMap<HostId, Walker>;
 
 /// One walk of a pass's queued jobs, each named by its index in `walkers`.
 pub(super) struct JobWalk<'a> {
@@ -64,6 +85,9 @@ pub(super) struct JobWalk<'a> {
     /// The hosts a host-isolation job was placed on in this walk: tainted from its commit on, so
     /// open to no job behind it.
     pub(super) tainted: BTreeSet<HostId>,
+    /// The job each held host is held for ([`QueueBackfill::reserve`]), kept with where the walk
+    /// ends so that a walk resumed from there holds the host for it again ([`Engine::hold_again`]).
+    pub(super) holders: Holders,
     /// Whether the scheduler was ticked at `now` after the last change the walk made to it (the
     /// capacity fed before the walk, a placement held): a round with no host to try changes
     /// nothing a tick would not, so it is left out ([`Engine::try_job`]).
@@ -84,8 +108,11 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
         (self.ends[*at] == self.ends[*other]) & same_size(walkers)
     }
 
-    fn ends_by(&self, at: &usize, start: &u64) -> bool {
-        self.ends[*at].is_some_and(|end| end <= *start)
+    /// On a host the walk judges with its held job in its sums ([`Engine::judges_held`]), every
+    /// job: the placement's own fit decides. On any other, a job all it uses ends by `start`.
+    fn takes_held(&self, at: &usize, host: &HostId, start: &u64) -> bool {
+        let ends_by = self.ends[*at].is_some_and(|end| end <= *start);
+        self.engine.judges_held(host) | ends_by
     }
 
     fn place(&mut self, at: &usize, offered: &BTreeSet<HostId>) -> Option<HostId> {
@@ -110,7 +137,12 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
         let hosts = open.iter().filter(|host| usable.contains(host));
         let hosts = hosts.filter(|host| !self.tainted.contains(*host));
         let walker = &self.walkers[*at];
-        self.engine.reservation(walker, (hosts, behind))
+        let held = self.engine.reservation(walker, (hosts, behind));
+        for (host, start) in &held {
+            self.engine.hold_for(walker, host, *start);
+            self.holders.insert(host.clone(), walker.clone());
+        }
+        held
     }
 }
 
@@ -130,11 +162,9 @@ impl Engine {
         let hosts: Vec<&HostId> = hosts.collect();
         let mut starts: Vec<(&HostId, Option<u64>, bool, Fill)> = Vec::new();
         for host in hosts {
-            let (curved, start) = self.start_on(walker, host);
-            let room = self.room_fits(host, walker.booked);
-            let room = room & !self.port_held_on(host, &walker.host_ports);
+            let (curved, start) = self.told_start(walker, host);
             let fill = self.fill_of(walker, host);
-            starts.push((host, start.filter(|_| room), curved, fill));
+            starts.push((host, start, curved, fill));
         }
         let known = starts
             .iter()
@@ -151,6 +181,69 @@ impl Engine {
                 .iter()
                 .map(|(host, ..)| ((*host).clone(), 0))
                 .collect(),
+        }
+    }
+
+    /// Whether `host` books by curve in this walk, and the start `walker` can be told there
+    /// ([`Engine::start_on`]) when the host has room for it now on every other axis and holds no
+    /// host port it declares; no start otherwise.
+    fn told_start(&self, walker: &Walker, host: &HostId) -> (bool, Option<u64>) {
+        let (curved, start) = self.start_on(walker, host);
+        let room = self.room_fits(host, walker.booked);
+        let room = room & !self.port_held_on(host, &walker.host_ports);
+        (curved, start.filter(|_| room))
+    }
+
+    /// Puts `walker`, which waits and holds `host` from `start_ms` from now, into the sums the
+    /// walk judges the host by, to the walk's end (the module's doc): its CPU curve, held to the
+    /// host's cores, into the host's CPU sum when the host books by curve under
+    /// [`Curves::On`], and its memory curve into the host's memory sum when the walk judges the
+    /// host's memory. Nothing on any other host.
+    pub(super) fn hold_for(&mut self, walker: &Walker, host: &HostId, start_ms: u64) {
+        let on = self.curves == Curves::On;
+        let table = self.book.tables.get(host).filter(|_| on);
+        let table = table.map(|table| table.with_waiter(&walker.cpu_term(), start_ms));
+        self.book
+            .held
+            .extend(table.map(|table| (host.clone(), table)));
+        let charge = self.remaining.charges.get(host);
+        let charge = charge.filter(|_| self.judges_memory(host));
+        let job = &walker.job;
+        let charge = charge.map(|charge| charge.with_waiter(job, &walker.memory, start_ms));
+        self.remaining
+            .held
+            .extend(charge.map(|charge| (host.clone(), charge)));
+    }
+
+    /// Whether the walk judges a job behind the one `host` is held for by the host's sums with
+    /// the held job in them ([`Engine::hold_for`]): its CPU sum has it, and its memory sum has it
+    /// too, unless the room holds the host to no memory capacity (nothing tests its memory).
+    pub(super) fn judges_held(&self, host: &HostId) -> bool {
+        let cpu = self.book.held.contains_key(host);
+        let unheld = self.room.memory_capacity(host).is_none();
+        let memory = self.remaining.held.contains_key(host) | unheld;
+        cpu & memory
+    }
+
+    /// Holds again, in a walk that resumes where an earlier one ended (`jobs_resume`), each host of
+    /// `walked` that earlier walk held for a job of `holders`: from the start the sums this walk
+    /// built tell for it there ([`Engine::told_start`], start 0 on a curve host where it has none,
+    /// as [`Engine::reservation`] holds it), which `walked` then holds, and with its terms in
+    /// those sums ([`Engine::hold_for`]). The start the earlier walk held was told from its own
+    /// sums, at its own time: a job behind is judged beside the held job where it is expected to
+    /// start now. A host that books no CPU by curve keeps the start it was held at.
+    pub(super) fn hold_again(
+        &mut self,
+        walked: &mut Walked<usize, HostId, u64>,
+        holders: &Holders,
+    ) {
+        for (host, holder) in holders {
+            let (curved, start) = self.told_start(holder, host);
+            if curved {
+                let start = start.unwrap_or(0);
+                walked.held.insert(host.clone(), start);
+                self.hold_for(holder, host, start);
+            }
         }
     }
 

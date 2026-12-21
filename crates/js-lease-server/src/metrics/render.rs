@@ -432,7 +432,7 @@ struct PerHost {
 const PER_HOST: [PerHost; 6] = [
     PerHost {
         name: "js_host_cpu_booked_millicores",
-        help: "CPU booked on each host, in thousandths of a core: on a host the placer books by curve, its sum now (its jobs' CPU curves at their own ages, the scheduler's other leases and the correction of its reading); on any other, among them a host the last walk did not offer (cordoned, draining or held), the flat bookings of its allocations.",
+        help: "CPU booked on each host, in thousandths of a core: on a host the placer books by curve, its sum now (its jobs' CPU curves at their own ages, the scheduler's other leases and the correction of its reading), a host the last walk did not offer (cordoned, draining or held) among them; on any other, the flat bookings of its allocations.",
         of: |host| host.cpu.booked,
     },
     PerHost {
@@ -442,7 +442,7 @@ const PER_HOST: [PerHost; 6] = [
     },
     PerHost {
         name: "js_host_memory_booked_bytes",
-        help: "Memory booked on each host: on a host whose memory the placer books by curve, its sum now (its jobs' memory curves at their own ages, the scheduler's other leases and the correction of its reading); on any other, among them a host the last walk did not offer (cordoned, draining or held), the flat bookings of its allocations.",
+        help: "Memory booked on each host: on a host whose memory the placer books by curve, its sum now (its jobs' memory curves at their own ages, the scheduler's other leases and the correction of its reading), a host the last walk did not offer (cordoned, draining or held) among them; on any other, the flat bookings of its allocations.",
         of: |host| host.memory.booked,
     },
     PerHost {

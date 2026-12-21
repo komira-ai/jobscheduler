@@ -46,10 +46,11 @@
 //! its flat number instead: its flat number is its class's sustained level, below its bursts.
 //! It cannot starve. The walk takes the queue in its order (the higher priority first, then the
 //! earlier submit), and the first job placed nowhere holds the curve host where its curve fits
-//! first, at that start ([`HostTable::earliest`], [`js_sched::walk_in_order`]): a job behind it
-//! takes that host only if all it uses ends by then, so a job submitted later takes none of the
-//! room it waits for there; and since its curve is held to each host's cores, the host it holds
-//! fits it once the host's other jobs' curves and its reading leave room.
+//! first, at that start ([`HostTable::earliest`], [`js_sched::walk_in_order`]), and its curve
+//! joins that host's sum from that start for the rest of the walk (`jobs_backfill`): a job behind
+//! it takes that host only if it fits the sum with the held job in it, so a job submitted later
+//! takes none of the room it waits for there; and since its curve is held to each host's cores,
+//! the host it holds fits it once the host's other jobs' curves and its reading leave room.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -133,8 +134,14 @@ pub(super) struct CurveBook {
     pub(super) live: BTreeMap<JobId, LiveJob>,
     /// The table of each curve host of the walk under way, or of the last walk.
     pub(super) tables: BTreeMap<HostId, HostTable>,
+    /// Each curve host of the walk under way held for a job that waits, its table with that job's
+    /// CPU curve in it from its expected start ([`Engine::hold_for`]): what a job behind it is
+    /// judged by there. `/metrics` and the predictions read [`CurveBook::tables`].
+    pub(super) held: BTreeMap<HostId, HostTable>,
     /// The curves the walk under way has read, so a class's runs are weighed once at its time.
     pub(super) curves: CurveCache,
+    /// The hosts the walk under way, or the last walk, was offered, and when it ran.
+    walked: (BTreeSet<HostId>, FarmTime),
     /// Each curve host's sum as the last walk ended: its total now, the largest total it reaches
     /// ahead and where.
     sums: BTreeMap<HostId, SumView>,
@@ -350,6 +357,8 @@ impl Engine {
         let hosts: Vec<&HostId> = hosts.collect();
         let offered: BTreeSet<HostId> = hosts.iter().map(|host| (*host).clone()).collect();
         self.book.curves.clear();
+        self.book.held.clear();
+        self.remaining.held.clear();
         self.begin_memory_walk(&hosts, queued, now);
         let ids: BTreeSet<&JobId> = queued.iter().map(|job| &job.id).collect();
         self.book.shadowed.retain(|job| ids.contains(job));
@@ -365,6 +374,7 @@ impl Engine {
         }
         self.book.tables = tables;
         self.record_walk(&offered, now);
+        self.book.walked = (offered, now);
     }
 
     /// Whether `term`, a new job's CPU from its start, fits the table of some curve host of the
@@ -375,6 +385,13 @@ impl Engine {
             fits: tables.values().any(|table| table.fits(term)),
             hosts: tables.keys().cloned().collect(),
         }
+    }
+
+    /// The CPU sum `host` is judged by in this walk: its table with the job it is held for in it
+    /// ([`Engine::hold_for`]), else its table.
+    pub(super) fn cpu_table(&self, host: &HostId) -> Option<&HostTable> {
+        let held = self.book.held.get(host);
+        held.or_else(|| self.book.tables.get(host))
     }
 
     /// The cores of `worker` and the most a host judged by the scheduler's own CPU test may be
@@ -571,7 +588,7 @@ impl Engine {
         };
         let tables = curved
             .iter()
-            .filter_map(|host| self.book.tables.get(*host).map(|table| (*host, table)));
+            .filter_map(|host| self.cpu_table(host).map(|table| (*host, table)));
         for (host, table) in tables {
             match table.first_over(term) {
                 Some(refusal) => fitted.refused.push((host, refusal)),
@@ -585,7 +602,7 @@ impl Engine {
     /// held to the host's cores, when `host` books by curve in this walk under [`Curves::On`];
     /// [`CpuStart::NotCurved`] on any other host, whose CPU the walk cannot tell ahead.
     pub(super) fn cpu_start(&self, walker: &Walker, host: &HostId, from_ms: u64) -> CpuStart {
-        let table = self.book.tables.get(host);
+        let table = self.cpu_table(host);
         let table = table.filter(|_| self.curves == Curves::On);
         table.map_or(CpuStart::NotCurved, |table| {
             table
@@ -615,21 +632,31 @@ impl Engine {
         self.record_placed(host);
         self.book.shadowed.remove(&walker.job);
         let term = walker.cpu_term();
-        self.book
-            .tables
-            .get_mut(host)
-            .into_iter()
-            .for_each(|table| table.add(&term));
+        let table = self.book.tables.get_mut(host).into_iter();
+        let held = self.book.held.get_mut(host);
+        table.chain(held).for_each(|table| table.add(&term));
     }
 
     /// Keeps each curve host's sum as the walk ended (its total now, its largest total and where
-    /// that is first reached), for `/metrics`, and ends the memory shadow's walk.
+    /// that is first reached), for `/metrics`, and ends the memory shadow's walk. A host the walk
+    /// did not offer (cordoned, draining or held) that books by curve has its table built at the
+    /// walk's time all the same ([`Engine::table_of`]): what `/metrics` books of it is its sum, as
+    /// of every curve host, not its flat bookings.
     pub(super) fn end_curve_walk(&mut self) {
-        self.end_memory_walk();
+        let (offered, now) = self.book.walked.clone();
+        self.end_memory_walk(&offered, now);
         let sums = self.book.tables.iter();
-        self.book.sums = sums
+        let mut sums: BTreeMap<HostId, SumView> = sums
             .map(|(host, table)| (host.clone(), table.view()))
             .collect();
+        let unoffered = self.hosts.keys().filter(|host| !offered.contains(*host));
+        let unoffered = unoffered.filter(|host| self.books_by_curve(host));
+        let unoffered: Vec<HostId> = unoffered.cloned().collect();
+        for host in unoffered {
+            let view = self.table_of(&host, now).view();
+            sums.insert(host, view);
+        }
+        self.book.sums = sums;
     }
 }
 

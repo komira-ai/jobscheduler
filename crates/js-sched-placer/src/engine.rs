@@ -19,7 +19,7 @@
 //! `--placement-curves on` the engine itself tests a job against a curve host's sum over time
 //! (`curve_room`) and the scheduler makes no CPU test of that host. Under `shadow` and `on` the
 //! engine also sums the memory of each host with a memory capacity and a fresh reading (on a host
-//! whose memory it judges, its last reading however old) over time by its jobs' memory curves at
+//! whose memory it judges, its last reading however old, or none yet) over time by its jobs' memory curves at
 //! their own ages (`memory_sum`) and records where that sum would have placed a job differently
 //! from the flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the
 //! hosts `--memory-curve-hosts` names whose agents report a memory cap on their jobs

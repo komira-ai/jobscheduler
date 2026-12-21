@@ -116,6 +116,14 @@ impl HostTable {
         }
     }
 
+    /// The table with a job that waits for the host in it: its `term`, held to the host's cores,
+    /// from `start_ms` from now, when it is expected to start ([`JobTerm::starting`]).
+    pub(in crate::engine) fn with_waiter(&self, term: &JobCurve, start_ms: u64) -> Self {
+        let mut with = self.clone();
+        with.sum.add(JobTerm::starting(self.held(term), start_ms));
+        with
+    }
+
     /// Adds a job placed now, its `term` held to the host's cores, with no correction.
     pub(super) fn add(&mut self, term: &JobCurve) {
         self.sum.add(JobTerm::new(self.held(term)));

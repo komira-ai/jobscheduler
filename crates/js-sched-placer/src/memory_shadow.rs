@@ -216,6 +216,8 @@ impl Engine {
             }
             None => false,
         };
+        let held = self.remaining.held.get_mut(host).into_iter();
+        held.for_each(|held| held.add(&walker.job, &walker.memory));
         let class = self.memory.queued.get(&walker.job);
         let class = class.map_or("", |queued| queued.class.as_str());
         let view = &mut self.memory.view;
@@ -254,9 +256,11 @@ impl Engine {
     /// and for a host whose memory the walk judges the sum as it booked it (the total now, the
     /// largest total and where it is first reached). A host the room no longer holds to a memory
     /// capacity leaves the view; its last reading is kept until the engine forgets the host
-    /// ([`Engine::forget_memory_reading`]), so a walk that did not hold the host does not put it
-    /// back on the flat test until its next reading.
-    pub(super) fn end_memory_walk(&mut self) {
+    /// ([`Engine::forget_memory_reading`]). A host the walk did not offer (`offered`; cordoned,
+    /// draining or held) whose memory a walk would judge by its sum has that sum built at `now` all
+    /// the same ([`Engine::unoffered_charges`]), and the view keeps it as for a judged host: what
+    /// `/metrics` books of such a host is its sum, not its flat bookings.
+    pub(super) fn end_memory_walk(&mut self, offered: &BTreeSet<HostId>, now: FarmTime) {
         let hosts = &self.memory.hosts;
         self.memory
             .view
@@ -268,6 +272,11 @@ impl Engine {
             let seen = self.memory.view.hosts.entry(host.clone()).or_default();
             seen.remaining_bytes = charge.map(|charge| charge.peak().total);
             seen.judged = charge.map(HostCharge::view).filter(|_| judged);
+        }
+        for (host, charge) in self.unoffered_charges(offered, now) {
+            let seen = self.memory.view.hosts.entry(host).or_default();
+            seen.remaining_bytes = Some(charge.peak().total);
+            seen.judged = Some(charge.view());
         }
     }
 

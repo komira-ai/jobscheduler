@@ -189,8 +189,9 @@ pub struct HostMemoryShadow {
     /// The memory the host's last reading showed in use, in bytes; `None` before its first.
     pub measured_bytes: Option<u64>,
     /// The largest total of the host's memory sum (`docs/design/memory-over-time.md`), in bytes, as
-    /// the last walk ended; `None` while the host has no sum: no reading, or none fresh on a host
-    /// the walk does not judge (it books flat then). What its readings later showed
+    /// the last walk ended; `None` while the host has no sum: a host the walk does not judge (it
+    /// books flat then) with no reading, or none fresh. A judged host has a sum from before its
+    /// first reading, with no host term until then. What its readings later showed
     /// against it is in [`CurveView::predictions`].
     pub remaining_bytes: Option<u64>,
     /// The host's sum as the last walk ended, when the walk judges the host's memory by it
