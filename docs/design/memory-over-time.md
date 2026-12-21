@@ -160,7 +160,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 |---|---|---|
 | 1 | What a running job is charged | Its class's curve at the job's own age (the recency-weighted mean of the runs at least as old as the job, a run that ended counting 0), as a step function of the time ahead, summed with the host's other leases and one signed correction of the host's reading; its own fresh report replaces its term now and fades to its curve over 62 s; a candidate is tested by its own curve from age 0, the curve it is charged once placed ([curve-sum.md](curve-sum.md)). A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
 | 2 | The margin, and how it is learned | None. Swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). A class's checks are measured and gate nothing (sections 2, 4) |
-| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading: the sum's total at 0 is the reading plus the terms of the jobs it does not hold (placed and not yet started), never below it, and the host term fades the rest over 62 s. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
+| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading: the sum's total at 0 is the reading plus the terms of the jobs it does not hold (placed and not yet started), never below it, once the reading saw a job (a reading that saw none is the host's own memory, and its host term is at most 0), and the host term fades the rest over 62 s. `memory_schedulable_percent` 90, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
 | 4b | A job the kernel kills at its own memory limit | Run again at once with twice the larger of its booking and the most it held, outside the job's retry policy, while its booking can still grow; its class is taught the kill (build step 1d) |
 | 5 | Fallback to flat | Six checks. Any failure books flat at the next pass (section 4) |
@@ -315,8 +315,9 @@ jobs, at their flat memory. `h` is the host term: what the actions group held (`
 swap and zswap counted once; for an agent that does not send it, the non-file memory with the swap in use) less `L` and less
 what each job the reading saw is predicted to hold now. A job the reading saw is one that had started by the time the reading
 was taken; one placed and not started, or started after it, holds nothing the reading saw and is not subtracted, so its memory
-is not counted as the job's and again in `h`. `fade` is 1 now and 0 from 62 s on (`FADE_PERMILLE`). So the total now is the
-reading, and a reading that falls lowers the sum as one that rises raises it.
+is not counted as the job's and again in `h`. A reading that saw no job is the host's own memory and no job's, and `h` is
+then at most 0. `fade` is 1 now and 0 from 62 s on (`FADE_PERMILLE`). So the total now is the reading once it saw a job, and
+a reading that falls lowers the sum as one that rises raises it.
 
 **The test.** A candidate is tested by its own curve from age 0, the curve it joins the sum by once placed: it fits when, at
 each point of it above 0, the largest total over the point plus the point's figure is at most the host's schedulable memory.

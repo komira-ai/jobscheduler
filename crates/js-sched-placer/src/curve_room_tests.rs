@@ -27,6 +27,8 @@ use crate::sizes::curve_rig::{
 
 #[path = "curve_oldest_tests.rs"]
 mod oldest;
+#[path = "curve_own_use_tests.rs"]
+mod own_use;
 #[path = "recorder_cpu_tests.rs"]
 mod recorder;
 #[path = "curve_room_sum_tests.rs"]

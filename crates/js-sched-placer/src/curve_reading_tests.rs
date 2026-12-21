@@ -3,7 +3,7 @@
 
 use js_sched::LoadView;
 
-use super::{host_term, in_reading, leases_of, reading_of};
+use super::{host_term, in_reading, leases_of, ran_in, reading_of};
 
 /// A host charged by its bookings (`predicted` CPU of its leases, `left` the CPU the predicate
 /// charges before a new lease, `vm` of VMs), whose newest window demanded `newest` millicores
@@ -94,16 +94,53 @@ fn a_job_is_in_the_reading_by_the_share_of_the_window_it_ran() {
     assert_eq!(in_reading(u64::MAX, Some(6_000), window), u64::MAX / 5 * 4);
 }
 
-/// Asserts the host term is the reading less the jobs it holds less the leases, signed in both
-/// directions and with no floor: 87 000 m read over 60 000 m held and 2000 m leased is +25 000 m;
-/// 10 000 m read over 30 000 m held is -20 000 m; a reading equal to what is held is 0; and the
-/// largest figures do not wrap. Catches a term held at 0 or at the larger of two figures, and
-/// an overflow.
+/// Asserts the host term of a reading a job ran in is the reading less the jobs it holds less the
+/// leases, signed in both directions and with no floor: 87 000 m read over 60 000 m held and 2000 m
+/// leased is +25 000 m; 10 000 m read over 30 000 m held is -20 000 m; a reading equal to what is
+/// held is 0; and the largest figures do not wrap. Catches a term held at 0 or at the larger of two
+/// figures, and an overflow.
 #[test]
 fn the_host_term_is_the_reading_less_what_is_held_signed() {
-    assert_eq!(host_term(87_000, 60_000, 2_000), 25_000);
-    assert_eq!(host_term(10_000, 30_000, 0), -20_000);
-    assert_eq!(host_term(5_000, 3_000, 2_000), 0);
-    assert_eq!(host_term(0, u64::MAX, u64::MAX), -2 * i128::from(u64::MAX));
-    assert_eq!(host_term(u64::MAX, 0, 0), i128::from(u64::MAX));
+    assert_eq!(host_term(87_000, 60_000, 2_000, true), 25_000);
+    assert_eq!(host_term(10_000, 30_000, 0, true), -20_000);
+    assert_eq!(host_term(5_000, 3_000, 2_000, true), 0);
+    assert_eq!(
+        host_term(0, u64::MAX, u64::MAX, true),
+        -2 * i128::from(u64::MAX)
+    );
+    assert_eq!(host_term(u64::MAX, 0, 0, true), i128::from(u64::MAX));
+}
+
+/// Asserts the host term of a reading no job ran in is never above 0 and still below it: a host
+/// with no job read at 1320 m of its own use has a term of 0, not +1320 m; one read at 500 m under
+/// 2000 m of leases has -1500 m, as with a job in the reading; one read at exactly its leases has
+/// 0; and the largest reading does not wrap. Catches the host's own use counted as a correction
+/// when no job is running, which kept a job held to the host's cores off an idle host, and a
+/// reading below the leases that no longer lowers the sum.
+#[test]
+fn the_host_term_of_a_reading_no_job_ran_in_is_never_above_0() {
+    assert_eq!(host_term(1_320, 0, 0, false), 0);
+    assert_eq!(host_term(500, 0, 2_000, false), -1_500);
+    assert_eq!(host_term(2_000, 0, 2_000, false), 0);
+    assert_eq!(host_term(u64::MAX, 0, 0, false), 0);
+    assert_eq!(host_term(0, 0, u64::MAX, false), -i128::from(u64::MAX));
+}
+
+/// Asserts which jobs ran in the window `(opened, closed)`: one that started before it opened, as
+/// it opened and inside it did; one that started as it closed, after it, or not at all did not;
+/// and in a window that opened as it closed, a job that started then did. Catches a job that
+/// started inside the window taken for none (its host's own use and its use dropped together),
+/// and one that started when the window closed taken for one in it (the host's own use counted
+/// beside it).
+#[test]
+fn a_job_ran_in_the_window_when_it_started_before_the_window_closed() {
+    let window = (5_000, 10_000);
+    assert!(ran_in(Some(0), window));
+    assert!(ran_in(Some(5_000), window), "as the window opened");
+    assert!(ran_in(Some(9_999), window));
+    assert!(!ran_in(Some(10_000), window), "as the window closed");
+    assert!(!ran_in(Some(12_000), window));
+    assert!(!ran_in(None, window));
+    assert!(ran_in(Some(7_000), (7_000, 7_000)), "a window of no length");
+    assert!(!ran_in(Some(7_001), (7_000, 7_000)));
 }
