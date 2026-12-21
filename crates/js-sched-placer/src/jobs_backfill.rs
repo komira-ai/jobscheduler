@@ -18,11 +18,14 @@
 //! there), and whose memory sum, if the walk judges it, frees room for the job at some start. A
 //! start is searched to the end of the host's sums, with no cap of 128 s: the first moment from
 //! which the job's curve fits what the host's jobs are predicted to use then; a job whose curve
-//! fits from no start, even once every job has ended, has none. A job with no
-//! such host but some curve host it could run on holds the one of those it would fill least alone,
-//! at start 0, which takes no job behind it, so the host drains for it. A job with no curve host
-//! it could run on holds every host it could run on at start 0, behind another job or not: the
-//! walk's order before backfill, which `--placement-curves off` and `shadow` keep.
+//! fits from no start, even once every job has ended, has none. A job with no such host but some
+//! curve host it could run on holds the one of those it would fill least alone, at start 0: its
+//! curves join that host's sums from now, and a job behind it takes the host when it fits them,
+//! as behind any held job (below); where the host has no sum of its memory to put the job in and
+//! the room judges its memory by the flat bookings, only a job that ends by start 0 would take it,
+//! which none does, so that host drains for it. A job with no curve host it could run on holds
+//! every host it could run on at start 0, behind another job or not: the walk's order before
+//! backfill, which `--placement-curves off` and `shadow` keep.
 //!
 //! **A job behind it on a held host** ([`Engine::hold_for`], [`JobWalk::takes_held`]). The job a
 //! host is held for joins the host's sums from its start: its CPU curve, held to the host's cores,

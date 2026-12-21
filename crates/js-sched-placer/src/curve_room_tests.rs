@@ -7,10 +7,13 @@
 
 use std::collections::BTreeMap;
 
-use js_jobs::{AllocationId, Booked, JobId, JobRecord};
+use js_agent_wire::{NetworkCeiling, PortRange};
+use js_jobs::{
+    AllocationId, Booked, Capacity, DeclaredPort, JobId, JobRecord, JobSpec, NetworkPolicy,
+};
 use js_sched::{LoadConfig, RefusalKind};
 use js_types::sched::usage::NodeLoad;
-use js_types::{HostId, Resources, Shape};
+use js_types::{HostId, JobNetwork, Resources, Shape};
 
 use super::{LiveJob, leaves_cpu, leaves_memory};
 use crate::curves::{CurveHosts, CurveSettings};
@@ -106,6 +109,44 @@ pub(super) fn live(
         cpu_keys: class.map(crate::sizes::JobSizes::mean_keys_of),
     };
     engine.book.live.insert(job, held);
+}
+
+/// A job on `on` that books nothing and holds host port `port`, so a job that declares the port
+/// has no room on `on` while it runs.
+pub(super) fn port_held(engine: &mut Engine, on: &str, port: u16) {
+    let job = JobId::parse(&format!("port-{port}-{on}")).unwrap();
+    let booked = Booked::Shape {
+        cpu_millis: 0,
+        memory_bytes: 0,
+        disk_bytes: 0,
+        accelerators: 0,
+        open_files: 0,
+    };
+    engine.take_job(&job, &host(on), booked, vec![port], false);
+}
+
+/// `spec`, declaring host port `port` (the open network a host port is forwarded on).
+pub(super) fn declaring(mut spec: JobSpec, port: u16) -> JobSpec {
+    spec.network = NetworkPolicy::Open;
+    spec.ports = vec![DeclaredPort {
+        host: port,
+        container: port,
+    }];
+    spec
+}
+
+/// A host as the walk offers it with `capacity`, whose ceiling forwards host port `port` on the
+/// open network, so a job of [`declaring`] that port may run there.
+pub(super) fn forwarding(port: u16, capacity: Option<Capacity>) -> OpenHost {
+    let ceiling = NetworkCeiling {
+        level: JobNetwork::Open,
+        ports: PortRange::new(port, port).into_iter().collect(),
+    };
+    OpenHost {
+        ceiling,
+        capacity,
+        ..OpenHost::default()
+    }
 }
 
 /// A reading numbered `seq` of a host that has used `used` millicore-windows since its agent

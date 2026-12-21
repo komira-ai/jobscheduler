@@ -52,9 +52,9 @@ pub trait QueueBackfill<J, H> {
 /// holds hosts for itself ([`QueueBackfill::reserve`]): the host where it is expected to start
 /// first, at that start, or every host it could use when it can tell no start. An entry behind
 /// it then takes any other host it fits now, and a held host only where the caller says it
-/// leaves the start held there whole, so it never delays the held entry there. This is the backfill of batch schedulers (Slurm's
-/// `sched/backfill`): one waiting entry no longer closes every host it could use to every
-/// entry behind it.
+/// leaves the start held there whole, so it never delays the held entry there. This is the
+/// backfill of batch schedulers (Slurm's `sched/backfill`): one waiting entry no longer closes
+/// every host it could use to every entry behind it.
 ///
 /// **Which entries hold.** An entry that can tell its start holds a host only when no host is
 /// held yet that it could use ([`QueueBackfill::can_use`]): the first such entry that waits for
