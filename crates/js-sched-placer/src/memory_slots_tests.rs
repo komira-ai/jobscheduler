@@ -1,9 +1,9 @@
 //! The memory sum judged over the offsets ahead under `--placement-curves on`: a job fits a memory
 //! curve host when, at every point of its own curve from age 0, the largest the host's sum is over
-//! the point (each of the host's jobs at its own age: the mean over its class's kept runs that
-//! reached its age of what each held at the age it will be there, 0 once a run ended, no margin;
-//! and the reading, faded over 62 s) and the point's figure are within the host's schedulable
-//! memory. A job the walk places is then in the sum by the curve it was tested by. Each walk is over
+//! the point (each of the host's jobs at its own age: the mean over its class's kept runs still
+//! running at the age it will be there of what each held then, a run that ended left out, no
+//! margin; and the reading, faded over 62 s) and the point's figure are within the host's
+//! schedulable memory. A job the walk places is then in the sum by the curve it was tested by. Each walk is over
 //! host `a`, 88 cores and 256 GiB held to a room the test names, read once 1 s before the walk with
 //! [`USED`] in use (a fresh memory reading, and no CPU window, so the CPU is judged by the jobs'
 //! curves alone).
@@ -335,21 +335,22 @@ fn builds(tables: &Tables, count: usize) -> Vec<JobRecord> {
 }
 
 /// Asserts that jobs of a class whose runs are half short and half long and large are each charged,
-/// once past the short runs' end, the mean of the runs with the short ones counted 0, so a walk
-/// places no more of them on a host than fit if half of them run long. The class `build` keeps five
-/// runs that hold 2 GiB for 20 s and five, the newest, that then hold 50 GiB until their 120th
-/// second. A queued job is tested by the curve it is added by once placed: 2 GiB for 20 s and 25 GiB
-/// (5 x 50 GiB over ten runs) for the 100 s after. Host `a` is held to 101 GiB and reads 1 GiB; of
-/// thirty queued jobs exactly four are placed (the 4th is tested at 20 s against 3 x 25 GiB, the
-/// reading's 0.15 GiB left there and its own 25 GiB, which fit; the 5th against 4 x 25 GiB, which do
-/// not), the 5th is refused as `memory-curve` at offset 20 000 ms with its own 25 GiB there and holds
-/// the host, and the jobs' part of the host's sum is 8 GiB for 20 s, 100 GiB to the 120th second and
-/// nothing after. A job that ends at 20 s, as half in ten do, leaves the host at the next walk with
-/// its curve, so the jobs behind wait the 20 s it takes to tell a short job from a long one. Catches
-/// the short runs that ended counted as holding what they held (each job a tenth of 50 GiB from 20
-/// s too small: 8 jobs placed) and the long runs' peak charged from the first second.
+/// once past the short runs' end, what the runs still running then hold, so a walk places no more
+/// of them on a host than fit if every one of them runs long. The class `build` keeps five runs that
+/// hold 2 GiB for 20 s and five, the newest, that then hold 50 GiB until their 120th second. A
+/// queued job is tested by the curve it is added by once placed: 2 GiB for 20 s and 50 GiB (the
+/// long runs, the only ones still running) for the 100 s after. Host `a` is held to 101 GiB and
+/// reads 1 GiB; of thirty queued jobs exactly two are placed (the 2nd is tested at 20 s against
+/// 50 GiB, the reading's 0.15 GiB left there and its own 50 GiB, which fit; the 3rd against
+/// 2 x 50 GiB, which do not), the 3rd is refused as `memory-curve` at offset 20 000 ms with its own
+/// 50 GiB there and holds the host, and the jobs' part of the host's sum is 4 GiB for 20 s, 100 GiB
+/// to the 120th second and nothing after. A job that ends at 20 s, as half in ten do, leaves the
+/// host at the next walk with its curve, so the jobs behind wait the 20 s it takes to tell a short
+/// job from a long one. Catches the short runs that ended counted 0 (each job 25 GiB from 20 s:
+/// four placed, which count 200 GiB once they outlive the short runs) and the long runs' peak
+/// charged from the first second.
 #[test]
-fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_mean_past_the_short_ones_end() {
+fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_long_runs_past_the_short_ones_end() {
     let room = 101 * GIB;
     let (mut engine, tables, open) = host_a(room, USED);
     teach_build(&mut engine, &[5, 6, 7, 8, 9]);
@@ -357,49 +358,48 @@ fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_mean_past_the_short_o
     let charge = sum(&engine);
     let ms = [0, 19_999, 20_000, 119_999, 120_000];
     let jobs = ms.map(|ms| jobs_at(&charge, ms));
-    assert_eq!(walked.placed.len(), 4);
-    assert_eq!(jobs[..2], [8 * GIB, 8 * GIB]);
+    assert_eq!(walked.placed.len(), 2);
+    assert_eq!(jobs[..2], [4 * GIB, 4 * GIB]);
     assert_eq!(jobs[2..4], [100 * GIB, 100 * GIB]);
     assert_eq!(jobs[4], 0);
-    assert_eq!(charge.total_at(0), 8 * GIB + USED);
+    assert_eq!(charge.total_at(0), 4 * GIB + USED);
     let (job, counted, new, limit) = walked
         .refused
         .expect("the next job is refused as memory-curve");
-    assert_eq!((job.as_str(), limit), ("b04", room));
+    assert_eq!((job.as_str(), limit), ("b02", room));
     assert_eq!(counted, jobs[2] + reading_at(20_000));
-    assert_eq!(new, 25 * GIB);
+    assert_eq!(new, 50 * GIB);
     assert_eq!(walked.at_ms, Some(20_000));
     assert!(counted + new > room);
     assert!(charge.peak().total <= room);
 }
 
-/// Asserts the other side of the line: with nine short runs and one long one taught, a queued job of
-/// the class is tested, as it is added once placed, by 2 GiB for 20 s and a tenth of the long run's
-/// 50 GiB, 5 GiB, for the 100 s after (the nine short runs counted 0). Host `a` is held to 26 GiB and
-/// reads 1 GiB; of fifteen queued jobs five are placed (the 5th is tested at 20 s against 4 x 5 GiB,
-/// the reading's 0.15 GiB and its own 5 GiB, which fit; the 6th against 5 x 5 GiB, which do not) and
-/// the 6th is refused as `memory-curve` at offset 20 000 ms; the jobs' part of the sum is 10 GiB for
-/// 20 s, 25 GiB to the 120th second and nothing after. Catches the long run's figure taken for the
-/// share of the runs still running (50 GiB at every job from 20 s, so one placed), and a long run
-/// ignored (2 GiB for the job's life).
+/// Asserts how many runs are long does not dilute what a job is charged past the short runs' end:
+/// with nine short runs and one long one taught, a queued job of the class is tested, as it is
+/// added once placed, by 2 GiB for 20 s and the long run's 50 GiB for the 100 s after (the one run still
+/// running there), as with five long runs in ten. Host `a` is held to 101 GiB and reads 1 GiB; of
+/// fifteen queued jobs two are placed and the 3rd is refused as `memory-curve` at offset 20 000 ms
+/// with its own 50 GiB; the jobs' part of the sum is 4 GiB for 20 s, 100 GiB to the 120th second
+/// and nothing after. Catches the long run's figure diluted by the nine short runs that ended (a
+/// tenth of it, 5 GiB, so eighteen placed), and a long run ignored (2 GiB for the job's life).
 #[test]
-fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_a_tenth_of_it_past_the_short_ones_end() {
-    let room = 26 * GIB;
+fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_the_long_run_past_the_short_ones_end() {
+    let room = 101 * GIB;
     let (mut engine, tables, open) = host_a(room, USED);
     teach_build(&mut engine, &[0]);
     let walked = walk(&mut engine, &open, &builds(&tables, 15));
     let charge = sum(&engine);
     let ms = [0, 19_999, 20_000, 119_999, 120_000];
     let jobs = ms.map(|ms| jobs_at(&charge, ms));
-    assert_eq!(walked.placed.len(), 5);
-    assert_eq!(jobs[..2], [10 * GIB, 10 * GIB]);
-    assert_eq!(jobs[2..4], [25 * GIB, 25 * GIB]);
+    assert_eq!(walked.placed.len(), 2);
+    assert_eq!(jobs[..2], [4 * GIB, 4 * GIB]);
+    assert_eq!(jobs[2..4], [100 * GIB, 100 * GIB]);
     assert_eq!(jobs[4], 0);
     let (job, counted, new, limit) = walked
         .refused
         .expect("the next job is refused as memory-curve");
-    assert_eq!((job.as_str(), limit), ("b05", room));
+    assert_eq!((job.as_str(), limit), ("b02", room));
     assert_eq!(counted, jobs[2] + reading_at(20_000));
-    assert_eq!(new, 5 * GIB);
+    assert_eq!(new, 50 * GIB);
     assert_eq!(walked.at_ms, Some(20_000));
 }

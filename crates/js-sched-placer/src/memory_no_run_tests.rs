@@ -189,8 +189,8 @@ fn a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_re
 }
 
 /// Teaches `mixed` 24 runs: twelve hold 2 GiB for 20 s and end; twelve hold 2 GiB for 20 s and
-/// then 10 GiB to their 60th second. From its 20th second a job of it is charged 5 GiB, the mean of
-/// the runs with the twelve that ended counted 0.
+/// then 10 GiB to their 60th second. From its 20th second a job of it is charged 10 GiB, the mean
+/// of the runs still running then (the twelve that ended are left out).
 fn teach_mixed(engine: &mut Engine, tables: &Tables) {
     let short = vec![2_048; 20];
     let long = [vec![2_048; 20], vec![10_240; 40]].concat();
@@ -202,36 +202,36 @@ fn teach_mixed(engine: &mut Engine, tables: &Tables) {
 }
 
 /// Asserts the walk charges a job it places by the curve it tested it by, so no offset of its
-/// host's sum is over the limit once the jobs are added: on a host that books 17 GiB and shows
-/// 1 GiB, of four queued jobs of `mixed` (2 GiB for 20 s, then 5 GiB to 60 s) the first three are
-/// placed (15 GiB for the last 40 s, and the reading's faded 154 MiB beside it) and the fourth is
-/// refused at offset 20 000 ms with that counted, 5 GiB new and 17 GiB the limit; after the walk the
-/// sum's peak, 15 GiB and the reading's 154 MiB, is within the limit. Catches a job charged the
-/// larger of the runs' 10 GiB (the second job would be refused) and a job charged its first
-/// seconds (2 GiB) for its life.
+/// host's sum is over the limit once the jobs are added: on a host that books 21 GiB and shows
+/// 1 GiB, of three queued jobs of `mixed` (2 GiB for 20 s, then 10 GiB to 60 s) the first two are
+/// placed (20 GiB for the last 40 s, and the reading's faded 154 MiB beside it) and the third is
+/// refused at offset 20 000 ms with that counted, 10 GiB new and 21 GiB the limit; after the walk
+/// the sum's peak, 20 GiB and the reading's 154 MiB, is within the limit. Catches a job charged
+/// the mean with the ended runs counted 0 (5 GiB: the third would be placed and the jobs would
+/// later count 30 GiB) and a job charged its first seconds (2 GiB) for its life.
 #[test]
 fn a_job_admitted_by_the_walk_never_puts_its_host_over_the_limit_once_charged() {
     let (mut engine, tables) = scene();
     teach_mixed(&mut engine, &tables);
     hear(&mut engine, "a", (1, GIB), NOW_MS - 1_000);
-    let queued: Vec<JobRecord> = ["q-1", "q-2", "q-3", "q-4"]
+    let queued: Vec<JobRecord> = ["q-1", "q-2", "q-3"]
         .iter()
         .map(|id| queued_of(&tables, id, "mixed"))
         .collect();
-    let limit = 17 * GIB;
+    let limit = 21 * GIB;
     let open = open_of(&[("a", Some(limit))]);
     let no_jobs: [(&str, Booked); 0] = [];
     let decided = walk(&mut engine, &queued, &open, &no_jobs, NOW_MS);
-    assert_eq!(placed_on(&decided), ["q-1@a", "q-2@a", "q-3@a"]);
+    assert_eq!(placed_on(&decided), ["q-1@a", "q-2@a"]);
     let after = charge(&engine, "a").unwrap();
     let reading = faded_to(i64::try_from(GIB).unwrap(), 20_000);
-    assert_eq!(after.peak().total, 15 * GIB + reading);
+    assert_eq!(after.peak().total, 20 * GIB + reading);
     assert!(after.peak().total <= limit);
-    assert_eq!(after.total_at(0), 7 * GIB);
+    assert_eq!(after.total_at(0), 5 * GIB);
     let (figures, found) = memory_refusal_at(&mut engine, "a").unwrap();
     assert_eq!(
         figures,
-        ("q-4".to_owned(), 15 * GIB + reading, 5 * GIB, limit)
+        ("q-3".to_owned(), 20 * GIB + reading, 10 * GIB, limit)
     );
     assert_eq!(found, (20_000, i128::from(reading)));
 }

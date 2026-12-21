@@ -5,8 +5,8 @@
 //! a host whose room holds it to 20 GiB of memory, under `shadow`, so the walk books it flat and
 //! only counts. A class `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is
 //! taught 24 runs; a class `short` holds 2 GiB throughout its 20 s. A job on the host is charged
-//! its class's memory curve from its age (what its runs held at each age ahead, a run that ended
-//! counting 0); a queued job is tested by the same curve from age 0. A queued job here names its
+//! its class's memory curve from its age (what its runs still running held at each age ahead, a
+//! run that ended left out); a queued job is tested by the same curve from age 0. A queued job here names its
 //! memory (10 GiB), so its flat booking and its curve at every point from age 0 are the same
 //! figure.
 
