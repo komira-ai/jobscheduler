@@ -372,13 +372,17 @@ fn a_host_with_no_reading_keeps_no_predictions() {
 
 /// Asserts the records are only of a host the engine knows: after the host is gone and a walk,
 /// the view holds nothing of it, and what it recorded before is not kept for a host that comes
-/// back under its name. Catches records of a host that no longer exists in `/metrics`.
+/// back under its name. The [`keeper`] is let go before the host, as a host the engine still holds
+/// a job on is not forgotten. Catches records of a host that no longer exists in `/metrics`.
 #[test]
 fn a_host_the_engine_forgets_leaves_the_records() {
     let mut engine = walked();
     hear(&mut engine, 6_000_000_000, NOW_MS + 2_000);
     let view = engine.curve_view().unwrap();
     assert_eq!(view.predictions.keys().collect::<Vec<_>>(), [&host("a")]);
+    let keeper = JobId::parse("keeper").unwrap();
+    engine.job_failed(&keeper);
+    engine.book.live.remove(&keeper);
     engine.host_gone(&host("a"));
     engine.walk_jobs(&[], &BTreeMap::new(), at(NOW_MS + 20_000));
     let view = engine.curve_view().unwrap();
