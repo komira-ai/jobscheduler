@@ -10,7 +10,8 @@ use super::super::tests::{bk, sizes_with};
 use super::{Ahead, CurveCache, FLAT_TERM_MS, Resource};
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{
-    memory_run_of, queued_of, queued_spec, series_run, series_run_of, spec_of_action, teach_both,
+    memory_run_at, memory_run_of, queued_of, queued_spec, series_run, series_run_of,
+    spec_of_action, teach_both,
 };
 use crate::sizes::tests::GIB;
 use crate::sizes::{Curves, JobSizes, KindCurves, MeanKeys, bounds_of};
@@ -321,4 +322,112 @@ fn a_cache_set_to_the_survivors_reads_each_point_over_only_the_runs_that_reached
     assert_eq!(at(&mut cache), (1_000, 2_000));
     cache.survivors(false);
     assert_eq!(at(&mut cache), (1_000, mixed));
+}
+
+/// What a job of the class `keys` name, `age_ms` old, is charged of `resource` at each of `moments`
+/// (milliseconds of its age, each at least `age_ms`): its term read `moment - age_ms` ahead.
+fn charged_at(
+    sizes: &JobSizes,
+    keys: &MeanKeys,
+    (resource, age_ms): (Resource, u64),
+    moments: &[u64],
+) -> Vec<u64> {
+    let term = read(sizes, keys, (resource, age_ms)).term();
+    moments
+        .iter()
+        .map(|moment| term.value_at(moment - age_ms))
+        .collect()
+}
+
+/// The moments, in milliseconds of a job's age, at which the tests of the class `mixed` read its
+/// charge: every second from `from_ms` to the end of its long runs, 60 s, and one past.
+fn moments_from(from_ms: u64) -> Vec<u64> {
+    (from_ms / 1_000..=60).map(|secs| secs * 1_000).collect()
+}
+
+/// Asserts a job's memory charge at each moment of its age does not change as it outlives its
+/// class's shorter runs: the class `mixed` keeps six runs of 20 s at 1 GiB and six of 60 s at
+/// 1 GiB for 20 s and 4 GiB after (4 s a point). A new job is charged 1 GiB to its 20th second and
+/// 4 GiB from it to its 60th (the runs still running there are the long ones), and a job 12 s,
+/// 20 s, 24 s and 40 s old is charged the same at every moment ahead of it. Catches a new job
+/// charged with the ended short runs counted 0 (2 GiB from 20 s) and the same job charged 4 GiB
+/// once older than them: a charge that rises with no placement and no reading.
+#[test]
+fn a_job_s_memory_charge_at_each_moment_does_not_change_as_it_outlives_the_shorter_runs() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let long_run: Vec<u32> = [vec![1_024; 5], vec![4_096; 10]].concat();
+    for at in 0..6 {
+        let short = memory_run_at(&tables, (&format!("short-{at}"), "mixed"), (4, &[1_024; 5]));
+        assert!(sizes.observe(&short, bk()));
+        let long = memory_run_at(&tables, (&format!("long-{at}"), "mixed"), (4, &long_run));
+        assert!(sizes.observe(&long, bk()));
+    }
+    let keys = JobSizes::mean_keys_of(&queued_of(&tables, "model", "mixed"));
+    let new = charged_at(&sizes, &keys, (Resource::Memory, 0), &moments_from(0));
+    let mut expected = vec![GIB; 20];
+    expected.extend(vec![4 * GIB; 40]);
+    expected.push(0);
+    assert_eq!(new, expected);
+    for age_ms in [12_000, 20_000, 24_000, 40_000] {
+        let moments = moments_from(age_ms);
+        let older = charged_at(&sizes, &keys, (Resource::Memory, age_ms), &moments);
+        let skip = usize::try_from(age_ms / 1_000).unwrap();
+        assert_eq!(older, new[skip..], "a job {age_ms} ms old");
+    }
+}
+
+/// Asserts CPU follows the same rule: the class `mixed` keeps six runs of 20 s at a core and six
+/// of 60 s at a core for 20 s and two cores after (4 s a point). A new job is charged 1,000
+/// millicores to its 20th second and 2,000 from it to its 60th, and a job 12 s, 20 s, 24 s and
+/// 40 s old the same at every moment ahead of it. Catches a CPU charge of a new job with the ended
+/// short runs counted 0 (1,000 from 20 s) that doubles once the job is older than them.
+#[test]
+fn a_job_s_cpu_charge_at_each_moment_does_not_change_as_it_outlives_the_shorter_runs() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let long_run: Vec<u16> = [vec![16; 5], vec![32; 10]].concat();
+    for at in 0..6 {
+        let short = series_run(&tables, (&format!("short-{at}"), "mixed"), (&[16; 5], 4));
+        assert!(sizes.observe(&short, bk()));
+        let long = series_run(&tables, (&format!("long-{at}"), "mixed"), (&long_run, 4));
+        assert!(sizes.observe(&long, bk()));
+    }
+    let keys = JobSizes::mean_keys_of(&queued_of(&tables, "model", "mixed"));
+    let new = charged_at(&sizes, &keys, (Resource::Cpu, 0), &moments_from(0));
+    let mut expected = vec![1_000; 20];
+    expected.extend(vec![2_000; 40]);
+    expected.push(0);
+    assert_eq!(new, expected);
+    for age_ms in [12_000, 20_000, 24_000, 40_000] {
+        let moments = moments_from(age_ms);
+        let older = charged_at(&sizes, &keys, (Resource::Cpu, age_ms), &moments);
+        let skip = usize::try_from(age_ms / 1_000).unwrap();
+        assert_eq!(older, new[skip..], "a job {age_ms} ms old");
+    }
+}
+
+/// Asserts the runs still running at a moment weigh by how recently each ended: the class `mixed`
+/// keeps a long run of 60 s at a core that ended long before the curve is read (its weight below
+/// a whole one), then two short runs of 20 s at a core and a long run of 60 s at three cores that
+/// ended just before it. At 30 s, where only the two long runs are still running, a new job is
+/// charged their mean weighted by recency: above the 2,000 millicores of their plain mean (the
+/// recent run weighs more) and below the recent run's 3,000. Catches a mean whose runs weigh
+/// alike, and one that counts the ended short runs as 0 there (about 1,000).
+#[test]
+fn the_runs_still_running_at_a_moment_weigh_by_how_recently_each_ended() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let old = series_run(&tables, ("old-long", "mixed"), (&[16; 15], 4));
+    assert!(sizes.observe(&old, bk()));
+    tables.set_ms(now().as_millis() - 300_000);
+    for at in 0..2 {
+        let short = series_run(&tables, (&format!("short-{at}"), "mixed"), (&[16; 5], 4));
+        assert!(sizes.observe(&short, bk()));
+    }
+    let recent = series_run(&tables, ("recent-long", "mixed"), (&[48; 15], 4));
+    assert!(sizes.observe(&recent, bk()));
+    let keys = JobSizes::mean_keys_of(&queued_of(&tables, "model", "mixed"));
+    let at_30 = charged_at(&sizes, &keys, (Resource::Cpu, 0), &[30_000])[0];
+    assert!(2_000 < at_30 && at_30 < 3_000, "{at_30}");
 }
