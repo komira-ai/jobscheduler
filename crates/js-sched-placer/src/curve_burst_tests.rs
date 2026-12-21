@@ -180,13 +180,36 @@ pub(super) fn started(
     engine.book.live.insert(job.clone(), held);
 }
 
+/// Holds on `on` a job of nothing that started a minute before [`NOW_MS`]: it books no CPU or
+/// memory and has no class, so it is charged 0 for its life, and it ran in every reading of the
+/// host after it, which therefore counts in full as the host's use beyond its jobs.
+pub(super) fn keeper(engine: &mut Engine, on: &str) {
+    let name = format!("keeper-{on}");
+    let mut bits = [0u8; 16];
+    let bytes = name.as_bytes();
+    bits[..bytes.len().min(16)].copy_from_slice(&bytes[..bytes.len().min(16)]);
+    let held = LiveJob {
+        allocation: AllocationId::from_bits(bits),
+        host: host(on),
+        flat_millis: 0,
+        memory_bytes: 0,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(NOW_MS - 60_000),
+        cpu_keys: None,
+    };
+    engine.book.live.insert(JobId::parse(&name).unwrap(), held);
+}
+
 /// Places a burst of [`BURST`] jobs of a class that uses four cores for [`RUN_S`] seconds (taught
 /// so: its curve is what its jobs use) over the [`HOSTS`], at a CPU slack of `slack_permille` above 1.0,
 /// second by second from [`NOW_MS`]: each second the jobs that ran their time end, every
 /// [`READ_EVERY_S`] seconds each host reads what it demanded over the window before (as the demand
 /// figure counts it, busy cores and the CPU that waited for them, so above the cores when the
 /// host is), then one pass walks the queue and each job it places starts at once, and each host
-/// uses its jobs' CPU and [`BESIDE_MILLIS`] beside them, from before the burst on.
+/// uses its jobs' CPU and [`BESIDE_MILLIS`] beside them, from before the burst on. Each host holds
+/// a job of nothing from before the first reading ([`keeper`]), so a job ran in every reading and
+/// the use beside the jobs counts in full, as it does on a host that has been running jobs.
 fn burst(slack_permille: u32) -> Burst {
     let tables = Tables::new();
     let mut engine = engine_in(slack(slack_permille), CurveSettings::default(), &HOSTS);
@@ -214,6 +237,9 @@ fn burst(slack_permille: u32) -> Burst {
     let beside = BESIDE_MILLIS * READ_EVERY_S;
     let mut window: BTreeMap<HostId, u64> = hosts.iter().map(|on| (on.clone(), beside)).collect();
     let mut shown = Burst::default();
+    for on in HOSTS {
+        keeper(&mut engine, on);
+    }
     let first_s = NOW_MS / 1000;
     let mut seq = 1;
     for on in &hosts {
@@ -273,7 +299,8 @@ fn burst(slack_permille: u32) -> Burst {
 /// load every 5 s. At either CPU slack (1.0 and the default 1.1, which a curve host does not
 /// apply) no host's sum, with the 40 000 m beside the jobs the reading adds, reaches more than its
 /// 88 000 m at any offset after any pass (the predicted load) and no host uses more than its 88
-/// 000 m in any second (the simulated load). Every job is placed and has ended within the horizon, and the hosts are filled: the
+/// 000 m in any second (the simulated load); each host holds a job of nothing that ran in every reading
+/// ([`keeper`]), so the 40 000 m beside the jobs counts in full from the first pass. Every job is placed and has ended within the horizon, and the hosts are filled: the
 /// fullest second of the fullest host comes within one job's four cores of the limit. Catches a
 /// pass that does not count the jobs it or the passes before it placed since the newest reading
 /// (each pass between two readings then places jobs into room the reading's excess over the older

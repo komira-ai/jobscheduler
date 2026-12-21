@@ -1,7 +1,9 @@
 //! What the recorder keeps of a host's memory sum and what its readings later show
 //! ([`super`]): a host of 256 GiB held to 20 GiB by the room, walked in mode `shadow` at farm
-//! times the tests set, and read as its agent reports its memory. A host with no job holds what its
-//! reading shows at every offset, so a prediction is exactly the reading it was made from. A
+//! times the tests set, and read as its agent reports its memory. A host whose only job books
+//! nothing and ran in the reading (see [`keeper`]) holds what its reading shows at every offset, so
+//! a prediction is exactly the reading it was made from (a host with no job running holds none of
+//! its own use: the reading is no job's). A
 //! reading is heard at the moment it is for plus a delay; a prediction met by a reading at most
 //! [`FRESH_MS`] after its moment is recorded, a later one is dropped.
 
@@ -112,15 +114,16 @@ fn recorded(engine: &Engine) -> HostErrors {
 /// The memory a reading shows in most tests, in bytes (a figure whose fade is exact).
 const READ: u64 = 5_000_000_000;
 
-/// What a host with no job and a reading of [`READ`] is predicted to hold at each of
+/// What a host holding only a [`keeper`] and a reading of [`READ`] is predicted to hold at each of
 /// [`RECORD_OFFSETS_MS`]: the reading now, 20 thousandths of it at 60 s (the host term fades to 2%
 /// by then, [`js_sizing::FADE_PERMILLE`]) and nothing from 62 s on.
 const PREDICTED: [u64; 4] = [READ, 100_000_000, 0, 0];
 
 /// An engine that has walked at [`NOW_MS`] over host `a`, heard 1 s before at a reading of
-/// [`READ`], with no job.
+/// [`READ`], holding only a [`keeper`].
 fn walked() -> Engine {
     let mut engine = engine_in(Curves::Shadow);
+    keeper(&mut engine);
     hear(&mut engine, READ, NOW_MS - 1_000);
     walk(&mut engine, &[], NOW_MS);
     engine
@@ -141,8 +144,8 @@ fn met(reads: &[u64], predicted: u64) -> (Errors, Errors) {
 }
 
 /// Asserts each offset's prediction is met by the first reading at or after its moment, and
-/// recorded only within [`FRESH_MS`] of it: a host with no job and a reading of 5 000 000 000 bytes
-/// walks at [`NOW_MS`], predicting that now and 100 000 000 (2%) 60 s ahead, and nothing at 300 and
+/// recorded only within [`FRESH_MS`] of it: a host whose only job is a [`keeper`] and a reading of
+/// 5 000 000 000 bytes walks at [`NOW_MS`], predicting that now and 100 000 000 (2%) 60 s ahead, and nothing at 300 and
 /// 900 s; a reading of 6 000 000 000 70 s on is 70 s after the moment of the first (dropped,
 /// nothing recorded), 10 s after that of the second (recorded: 5 900 000 000 above, by both
 /// definitions), and before the others; one of 8 000 000 000 at 315 s is 15 s after the moment of
@@ -243,6 +246,33 @@ fn a_placement_on_the_host_drops_its_waiting_predictions() {
     let one = met(&[6_000_000_000], READ);
     assert_eq!(pairs_of(&recorded(&control), 0), one);
     assert_eq!(one.0.signed, 1_000_000_000);
+}
+
+/// A job `keeper` on `a` that books nothing of memory, has no class, and started 60 s before
+/// [`NOW_MS`], before any reading of the tests: it holds 0 bytes, and it ran in every reading, so a
+/// reading counts in full as the host's use beyond the jobs, as the reading of a host with a job
+/// running does.
+fn keeper(engine: &mut Engine) {
+    let (job, on) = (JobId::parse("keeper").unwrap(), host("a"));
+    let booked = Booked::Shape {
+        cpu_millis: 1_000,
+        memory_bytes: 0,
+        disk_bytes: 0,
+        accelerators: 0,
+        open_files: 0,
+    };
+    engine.take_job(&job, &on, booked, Vec::new(), false);
+    let held = LiveJob {
+        allocation: AllocationId::from_bits([8; 16]),
+        host: on,
+        flat_millis: 1_000,
+        memory_bytes: 0,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(NOW_MS - 60_000),
+        cpu_keys: None,
+    };
+    engine.book.live.insert(job, held);
 }
 
 /// A job `name` of `class` that another server placed on `a`, `age_ms` old at [`NOW_MS`], booked 1
@@ -436,7 +466,7 @@ fn the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() {
 }
 
 /// Asserts what `/metrics` is handed of a host's memory is the sum the walk judged it by, and only
-/// when the walk judged it: a host with no job and a reading of 5 000 000 000 bytes, named for
+/// when the walk judged it: a host whose only job is a [`keeper`] and a reading of 5 000 000 000 bytes, named for
 /// memory under `on`, is handed the sum 5 000 000 000 now, which is also its largest total, at the
 /// offset 0; under `shadow`, which books nothing by curve, none is handed. Catches a sum handed
 /// for a host whose memory is booked flat, and a sum now that is not the reading's.
@@ -454,6 +484,7 @@ fn the_sum_handed_to_metrics_is_the_one_the_walk_judged_the_host_by() {
         (Curves::Shadow, None),
     ] {
         let mut engine = judged_engine(curves);
+        keeper(&mut engine);
         hear(&mut engine, READ, NOW_MS - 1_000);
         walk(&mut engine, &[], NOW_MS);
         let seen = engine.memory_shadow_view().unwrap().hosts[&host("a")];

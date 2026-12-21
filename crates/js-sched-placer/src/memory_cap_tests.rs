@@ -358,8 +358,8 @@ fn mac(compressor: Option<&str>) -> (Engine, Tables) {
 /// memory cap is judged by curve and sums the jobs it took by their curves: of ten
 /// queued jobs that each book 47 GiB flat on a host of 243 GiB it takes all ten (the flat test
 /// would take 5), each booking 47 GiB; the walk judges its memory and does not refuse it for want
-/// of swap; its sum exists and holds the ten jobs' curves and the 1 GiB the host read (the host
-/// term, which fades): 8400 MiB each for the first 30 s (offsets 0 and 29 999 ms asserted), the
+/// of swap; its sum exists and holds the ten jobs' curves alone (the 1 GiB the host read is its own
+/// use, with no job running, so its host term is 0 and the sum is never above the jobs'): 8400 MiB each for the first 30 s (offsets 0 and 29 999 ms asserted), the
 /// figure of the class's curve at 30 s (the 8400 MiB and the large runs' share of the 31 600 MiB
 /// more) for the 30 s after (30 000 and 59 999 ms asserted), and from the 60th second on nothing
 /// of the jobs, so the growth is charged where the runs made it. Catches a host with no `memory-cap-bytes` kept on the flat test
@@ -385,7 +385,8 @@ fn a_mac_reporting_an_active_compressor_is_judged_and_sums_its_jobs_by_their_cur
     let jobs = |ms: u64| charge.total_at(ms) - u64::try_from(charge.correction_at(ms)).unwrap();
     let held = [0, 29_999, 30_000, 59_999, 60_000].map(jobs);
     assert_eq!(held, [10 * FIRST, 10 * FIRST, 10 * peak, 10 * peak, 0]);
-    assert_eq!(charge.total_at(0), 10 * FIRST + GIB);
+    assert_eq!(charge.total_at(0), 10 * FIRST);
+    assert_eq!(charge.correction_at(0), 0);
     assert_eq!(engine.take_refused().no_swap(&a), None);
 }
 

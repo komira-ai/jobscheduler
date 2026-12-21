@@ -18,6 +18,14 @@
 //!   use of them is not counted a second time as theirs and again in `h`, and `h` does not
 //!   count what they have not used yet.
 //!
+//! The sum is over jobs: a reading in which no job ran (every job of the host started when the
+//! window closed or after, is not started, or has no known start; or the host has none) is the
+//! host's own use, its system and services, and no job's. Its host term is never above 0: it
+//! lowers the sum when the reading is below what the scheduler holds beyond the jobs, and adds
+//! nothing above it, so an idle host's own use does not keep a job whose curve is its whole cores
+//! off it. Once a job is in the reading, the reading cannot tell the host's own use from what the
+//! jobs use beyond their curves, and `h` is all of it.
+//!
 //! A host with no usable reading, or whose newest window is not known, has no host term.
 
 use js_sched::LoadView;
@@ -61,10 +69,21 @@ pub(super) fn in_reading(predicted: u64, started: Option<u64>, window: (u64, u64
     u64::try_from(held).unwrap_or(u64::MAX)
 }
 
+/// Whether a job that started at `started` (milliseconds of farm time) ran in the window
+/// `(opened, closed)`: it had started by the time the window opened, or started before it closed
+/// ([`in_reading`] holds some of it). A job not started, or whose start is not known, did not.
+pub(super) fn ran_in(started: Option<u64>, window: (u64, u64)) -> bool {
+    let (opened, closed) = window;
+    started.is_some_and(|started| started <= opened || started < closed)
+}
+
 /// The host term `h`, in millicores, signed: what the `reading` shows beyond what the jobs it
-/// holds (`in_reading`) and the scheduler's other leases `leases` are predicted to use.
-pub(super) fn host_term(reading: u64, in_reading: u64, leases: u64) -> i128 {
-    i128::from(reading) - i128::from(in_reading) - i128::from(leases)
+/// holds (`in_reading`) and the scheduler's other leases `leases` are predicted to use; when no
+/// job ran in the reading (`jobs_ran` false) that is the host's own use, and the term is never
+/// above 0 (the module's doc).
+pub(super) fn host_term(reading: u64, in_reading: u64, leases: u64, jobs_ran: bool) -> i128 {
+    let term = i128::from(reading) - i128::from(in_reading) - i128::from(leases);
+    if jobs_ran { term } else { term.min(0) }
 }
 
 #[cfg(test)]

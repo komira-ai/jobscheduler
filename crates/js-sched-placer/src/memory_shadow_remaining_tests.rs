@@ -115,6 +115,27 @@ fn running(engine: &mut Engine, name: &str, class: &JobRecord, age_ms: u64) -> B
     booked
 }
 
+/// A job of nothing on `a` that started long before any reading of these tests: it books no
+/// CPU and no memory and has no class, so the sum charges it 0, and it ran in every reading, so a
+/// reading counts in the host term in full (a reading no job ran in is the host's own use and
+/// never raises the sum). It is no lease of the room.
+fn keeper(engine: &mut Engine) {
+    let held = LiveJob {
+        allocation: AllocationId::from_bits([8; 16]),
+        host: host("a"),
+        flat_millis: 0,
+        memory_bytes: 0,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(0),
+        cpu_keys: None,
+    };
+    engine
+        .book
+        .live
+        .insert(JobId::parse("keeper-job").unwrap(), held);
+}
+
 /// The queued job `id` that names [`NAMED`] of memory.
 fn named(tables: &Tables, id: &str) -> JobRecord {
     let needs = Needs::Shape(Resources::new(1_000, NAMED, 0, None).unwrap());
@@ -177,7 +198,8 @@ fn verdicts(engine: &Engine) -> ((u64, u64, u64), u64) {
 /// is the 3 GiB its fresh reading shows at those slots (the 1 GiB beyond what the job holds now,
 /// by its mean row, stays at every slot) and 3 + 10 GiB fits at every slot: the first walk places
 /// nothing and counts nothing, but starts the job's time. Ten seconds on, the running job has
-/// ended and the placement is counted sooner by 10 000 ms and logged with the job, its class and
+/// ended (a job of nothing that ran in the reading takes its place, so the reading still counts in
+/// full) and the placement is counted sooner by 10 000 ms and logged with the job, its class and
 /// its host, and the host's charge then includes the new job's remaining row from age 0 (its
 /// 10 GiB at every slot). A queued job's mean row from age 0 is what it is tested by: `rise` is
 /// 512 MiB for its first 20 slots, 2 GiB for the next 10 and nothing after (its remaining row
@@ -231,6 +253,7 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     assert_eq!(seen.remaining_bytes, Some(3 * GIB));
     engine.job_failed(&JobId::parse("rise-running").unwrap());
     engine.book.live.clear();
+    keeper(&mut engine);
     let second = walk(
         &mut engine,
         std::slice::from_ref(&waiting),
@@ -249,8 +272,8 @@ fn a_job_the_remaining_maximum_fits_while_the_flat_booking_refuses_is_counted_so
     assert_eq!(remaining_lines(lines.taken()), [line]);
 }
 
-/// Asserts the placement the memory charge would not have made: the host's fresh reading shows
-/// 15 GiB in use while the room books nothing, so the flat booking places a job naming 10 GiB,
+/// Asserts the placement the memory charge would not have made: the host holds a job of nothing
+/// that ran in the reading, and its fresh reading shows 15 GiB in use while the room books nothing, so the flat booking places a job naming 10 GiB,
 /// while the host's charge `H` (15 GiB at every slot) and the job's 10 GiB are over the 20 GiB at
 /// the first slot; it is counted and logged as later, and the host's fullest slot then holds the
 /// 25 GiB. Catches a reading left out of
@@ -260,6 +283,7 @@ fn a_placement_the_remaining_maximum_would_not_have_made_is_counted_later() {
     let tables = Tables::new();
     let mut engine = engine_in(Curves::Shadow);
     let waiting = named(&tables, "named-job");
+    keeper(&mut engine);
     engine.heard(&host("a"), Some(&reading(1, 15 * GIB)), at(NOW_MS - 1_000));
     let (lines, _guard) = capture_targets();
     let placed = walk(&mut engine, std::slice::from_ref(&waiting), &[], NOW_MS);
@@ -305,7 +329,8 @@ fn a_placement_on_a_host_with_no_fresh_reading_is_the_same_never_later() {
 }
 
 /// Asserts that a job the remaining maximum would not have fitted either earns no time: the room
-/// books 12 GiB (no job of the engine's) and the host's reading shows 15 GiB, so a 10 GiB job is
+/// books 12 GiB (no job of the engine's but a job of nothing that ran in the reading, so the
+/// reading counts in full) and the host's reading shows 15 GiB, so a 10 GiB job is
 /// refused by the flat booking and by the charge (25 GiB); the first walk counts nothing. Ten
 /// seconds on the room is empty, the flat booking places the job, and the charge still refuses it,
 /// so it is counted later, not sooner, with no sooner milliseconds. Catches a job whose first
@@ -315,6 +340,7 @@ fn a_job_the_charge_refuses_too_does_not_start_its_time() {
     let tables = Tables::new();
     let mut engine = engine_in(Curves::Shadow);
     let waiting = named(&tables, "named-job");
+    keeper(&mut engine);
     engine.heard(&host("a"), Some(&reading(1, 15 * GIB)), at(NOW_MS - 1_000));
     let first = walk(
         &mut engine,
@@ -334,8 +360,8 @@ fn a_job_the_charge_refuses_too_does_not_start_its_time() {
     assert_eq!(verdicts(&engine), ((0, 0, 1), 0));
 }
 
-/// Asserts the record of a host that holds more than its charge: a host with no jobs and a fresh
-/// reading of 5 GiB has the charge 5 GiB at every offset; a reading of 7 GiB 2 s after the walk
+/// Asserts the record of a host that holds more than its charge: a host with a job of nothing that
+/// ran in the readings and a fresh reading of 5 GiB has the charge 5 GiB at every offset; a reading of 7 GiB 2 s after the walk
 /// meets the prediction for now, a pair of 2 GiB above it by both definitions, and one of 4 GiB 2 s
 /// later meets nothing more (the predictions for 60 s ahead and later are not yet at their moment); the host's record
 /// keeps the last reading and the charge's peak, and no line names the remaining maximum. Catches
@@ -343,6 +369,7 @@ fn a_job_the_charge_refuses_too_does_not_start_its_time() {
 #[test]
 fn a_host_that_holds_more_than_its_charge_is_recorded_above_it() {
     let mut engine = engine_in(Curves::Shadow);
+    keeper(&mut engine);
     engine.heard(&host("a"), Some(&reading(1, 5 * GIB)), at(NOW_MS - 1_000));
     let (lines, _guard) = capture_targets();
     walk(&mut engine, &[], &[], NOW_MS);

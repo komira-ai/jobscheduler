@@ -156,6 +156,13 @@ impl Farm {
         self.engine.jobs_memory_heard(&host(on), &memory, at(at_ms));
     }
 
+    /// Host `a` runs a job of nothing (no class, no memory booked) that started 10 s before the
+    /// walk, so its reading saw a job and counts in full: with no job in it, the reading would be
+    /// the host's own memory and never raise the sum.
+    fn keep_a_job_of_nothing(&mut self) {
+        running(&mut self.engine, ("a", "keeper"), (None, 0), Some(10_000));
+    }
+
     /// The queued jobs `new-<from>` to `new-<to - 1>` of the class.
     fn queue(&self, from: usize, to: usize) -> Vec<JobRecord> {
         let id = |n| job_id("new", n);
@@ -228,12 +235,14 @@ fn the_class_is_charged_and_booked_as_on_the_farm() {
 /// [`NOW_MS`] beside the reading of [`USED`], the second, with the jobs the first placed started
 /// 9 s before it and reporting 512 MiB each (what a compile of the class holds in its first
 /// seconds) and `a`'s reading risen by as much, queuing the jobs the first did not place: the jobs
-/// each walk placed, and the refusal of each.
+/// each walk placed, and the refusal of each. In the first, `a` runs a job of nothing that the
+/// reading saw, so the reading counts in full beside the burst.
 type Burst = (Walked, Walked);
 
 /// [`Burst`] for a farm whose large jobs on `b` report holding [`LARGE`] when `reported`.
 fn burst(reported: bool) -> Burst {
     let mut farm = Farm::new(reported);
+    farm.keep_a_job_of_nothing();
     hear(&mut farm.engine, "a", (1, USED), NOW_MS - 1_000);
     let first = farm.walk(&farm.queue(0, BURST), &[]);
 
@@ -300,14 +309,15 @@ fn a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report() {
 /// Asserts the sum the burst leaves on `a`: the 30 jobs, each counted by its curve from age 0
 /// whatever the reading, so at each offset the jobs alone hold 30 times what every run held (512
 /// MiB for 8 s), what the runs still running held (4,160 MiB to 56 s, 3,648 MiB to 128 s) and their
-/// 7,194 MiB to the 704th second, and nothing after; and the reading's 145,781 MiB is the host term
-/// beside them, 145,781 MiB at offset 0 and none from 62 s. Catches a placement counted by any
+/// 7,194 MiB to the 704th second, and nothing after; and the reading's 145,781 MiB (`a` runs a job
+/// of nothing that the reading saw, so it counts in full) is the host term beside them, 145,781 MiB at offset 0 and none from 62 s. Catches a placement counted by any
 /// curve but the class's, the runs' later peak charged from the first second (7,194 MiB at offset
 /// 0), a long run's growth averaged with the short runs that had ended as if they still ran, and a
 /// sum that drops a placement's curve.
 #[test]
 fn thirty_jobs_of_the_class_are_placed_each_charged_its_curve_from_age_0() {
     let mut farm = Farm::new(true);
+    farm.keep_a_job_of_nothing();
     hear(&mut farm.engine, "a", (1, USED), NOW_MS - 1_000);
     let (placed, refused) = farm.walk(&farm.queue(0, BURST), &[]);
     assert_eq!(placed.len(), TAKEN);

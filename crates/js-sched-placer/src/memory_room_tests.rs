@@ -707,7 +707,8 @@ fn a_fresh_report_from_the_jobs_own_host_corrects_its_term_and_nothing_else_does
 /// started 2 s before the walk (before the reading) is netted of its figure now (10 GiB, above the
 /// reading), so the host term is -8 GiB and the sum starts at the reading, 2 GiB. Catches a job
 /// started after the reading netted from it, which would hide the memory the reading shows, and a
-/// job the reading saw not netted.
+/// job the reading saw not netted. `a` also runs a job of nothing, started before the reading, so
+/// the reading saw a job and counts in full.
 #[test]
 fn a_job_started_after_the_reading_is_not_netted_from_it() {
     for (age_ms, correction, total) in [
@@ -715,6 +716,7 @@ fn a_job_started_after_the_reading_is_not_netted_from_it() {
         (2_000, -8 * i64::try_from(GIB).unwrap(), 2 * GIB),
     ] {
         let mut scene = Scene::new(Curves::On, ("compile", age_ms), 2 * GIB);
+        running(&mut scene.engine, ("a", "keeper"), (None, 0), Some(10_000));
         assert!(scene.walk(&[], NOW_MS).is_empty());
         let held = charge(&scene.engine, "a").unwrap();
         assert_eq!(held.correction_at(0), correction, "{age_ms}");

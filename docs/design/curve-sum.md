@@ -79,6 +79,11 @@ total(s)  = max(0, sum_n term_n(s) + L + fade(s) * h)   the host's sum
   its swap in use. A job in the reading is subtracted once, not also left in `h`. A job placed and not started, or started
   after the reading, is not in it and is not subtracted; for CPU a job that started inside the window is subtracted by its
   share (`closed - started` over `closed - opened`). With no usable reading `h` is 0.
+- **A reading no job is in** (the host holds no job, or only jobs placed and not started, started after the reading, or whose
+  start is not known) is the host's own use, its system and services, and no job's: the sum is over jobs, so `h` is then at
+  most 0. It still lowers the sum where the reading is below `L`, and adds nothing above it, so a job whose curve is held to
+  the host's cores fits a host with no job running. Once a job is in the reading, the reading cannot tell the host's own use
+  from what the jobs use beyond their curves, and `h` holds both.
 - **`fade(s)`** is the share of a correction still there `s` ahead: `FADE_PERMILLE[floor(s / 2 s)]` (1000, 760, 590, 480, ... 20
   per mille at 60 s), 0 from 62 s on, a faded figure rounded up for both signs. It was measured, before the curves, as the regression of what
   a host's jobs used beyond what they were booked on itself, second by second.

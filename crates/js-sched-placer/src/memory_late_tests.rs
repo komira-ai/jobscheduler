@@ -13,8 +13,14 @@
 //! its curve, 10 GiB for its first 20 s, and books 12.25 GiB flat, so the flat
 //! sum of the host's bookings alone leaves room for a dozen of them. When the first of them is
 //! refused, the jobs behind it, of the same size, are not offered the host.
+//!
+//! A reading no job ran in is the host's own use and no job's, and never raises the sum
+//! (`docs/design/memory-host-charge.md`), so each host the readings here must count in full also
+//! holds a `keeper`, a job of no memory, no class and an age well before the first reading: it
+//! had started by every reading, so the readings count in full and the figures are as they would
+//! be with the farm's real jobs beside.
 
-use js_jobs::Booked;
+use js_jobs::{Booked, JobId};
 use js_types::sched::usage::NodeLoad;
 
 use super::tests::{
@@ -59,14 +65,27 @@ fn hear(engine: &mut Engine, on: &str, (seq, used, swapped): (u64, u64, u64), at
     engine.heard(&host(on), Some(&load), at(at_ms));
 }
 
-/// Hosts `a` and `b`, named for memory, with one job of `compile` 30 s old running on `a`: the
-/// engine, its tables and what the job books.
+/// How old the `keeper` is at [`NOW_MS`]: it started at 1 000 s, before the earliest reading here
+/// (the hour-old one, at 1 400 s).
+const KEEPER_AGE_MS: u64 = 4_000_000;
+
+/// A job `keeper-<on>` on `on` that books and holds no memory and has no class, started before every
+/// reading here, so a reading of `on` has a job in it and counts in full. It adds nothing to the
+/// sum: the figures are those of the host with its readings alone.
+fn keep(engine: &mut Engine, on: &str) {
+    let name = format!("keeper-{on}");
+    running(engine, (on, &name), (None, 0), Some(KEEPER_AGE_MS));
+}
+
+/// Hosts `a` and `b`, named for memory, with one job of `compile` 30 s old running on `a`, and
+/// the `keeper` on `a`: the engine, its tables and what the job books.
 fn scene() -> (Engine, Tables, Booked) {
     let (mut engine, tables) = world((Curves::On, naming(&["a", "b"])), &["a", "b"], HOST);
     let flat = flat_of("compile", HOST);
     let model = queued_of(&tables, "model", "compile");
     let held = (Some(&model), flat);
     let booked = running(&mut engine, ("a", "run-1"), held, Some(30_000));
+    keep(&mut engine, "a");
     (engine, tables, booked)
 }
 
@@ -174,8 +193,11 @@ fn a_walk_without_the_host_keeps_its_reading() {
 /// Asserts that a host the engine forgets leaves its reading behind: host `b`, with no job, read
 /// full (its slice at 213 GiB, 63 GiB of swap in use) 1 s before the walk, is refused the first
 /// job as `memory-curve` with 276 GiB counted; gone and taken up again with no reading since, it
-/// is never read, so it keeps the flat test and is placed the job (its flat sum is empty). Catches
-/// a reading of a host before it went away charged to the host that comes back under its name.
+/// is never read, so it keeps the flat test and is placed the job (its flat sum is empty). The host
+/// holds a `keeper` while it is read, so the reading counts in full (a reading no job ran in never
+/// raises the sum); in the second half the keeper is let go before the host is, as a host the
+/// engine still holds a job on is not forgotten. Catches a reading of a host before it went away
+/// charged to the host that comes back under its name.
 #[test]
 fn a_host_the_engine_forgets_leaves_its_reading_behind() {
     let walk_b = |engine: &mut Engine, tables: &Tables| {
@@ -185,12 +207,17 @@ fn a_host_the_engine_forgets_leaves_its_reading_behind() {
         (placed_on(&placed), memory_refusal(engine, "b"))
     };
     let (mut engine, tables, _) = scene();
+    keep(&mut engine, "b");
     hear(&mut engine, "b", (1, SLICE, SWAPPED), NOW_MS - 1_000);
     let full = Some(("c-01".to_owned(), SLICE + SWAPPED, 10 * GIB, ROOM));
     assert_eq!(walk_b(&mut engine, &tables), (Vec::new(), full));
 
     let (mut engine, tables, _) = scene();
+    keep(&mut engine, "b");
     hear(&mut engine, "b", (1, SLICE, SWAPPED), NOW_MS - 1_000);
+    let keeper = JobId::parse("keeper-b").unwrap();
+    engine.job_failed(&keeper);
+    engine.book.live.remove(&keeper);
     engine.host_gone(&host("b"));
     engine.host_up(&host("b"), &capped_shape(88_000, HOST), at(NOW_MS - 500));
     let placed = (vec!["c-01@b".to_owned()], None);

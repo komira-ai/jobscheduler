@@ -315,8 +315,9 @@ jobs, at their flat memory. `h` is the host term: what the actions group held (`
 swap and zswap counted once; for an agent that does not send it, the non-file memory with the swap in use) less `L` and less
 what each job the reading saw is predicted to hold now. A job the reading saw is one that had started by the time the reading
 was taken; one placed and not started, or started after it, holds nothing the reading saw and is not subtracted, so its memory
-is not counted as the job's and again in `h`. `fade` is 1 now and 0 from 62 s on (`FADE_PERMILLE`). So the total now is the
-reading, and a reading that falls lowers the sum as one that rises raises it.
+is not counted as the job's and again in `h`. A reading that saw no job is the host's own memory and no job's, and `h` is
+then at most 0. `fade` is 1 now and 0 from 62 s on (`FADE_PERMILLE`). So the total now is the reading once it saw a job, and
+a reading that falls lowers the sum as one that rises raises it.
 
 **The test.** A candidate is tested by its own curve from age 0, the curve it joins the sum by once placed: it fits when, at
 each point of it above 0, the largest total over the point plus the point's figure is at most the host's schedulable memory.

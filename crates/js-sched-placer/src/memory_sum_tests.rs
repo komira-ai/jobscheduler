@@ -566,13 +566,15 @@ fn a_queued_job_is_tested_by_its_curve_from_age_0() {
 /// Asserts the host's reading is what its actions group held when the agent sends it
 /// ([`NodeLoad::jobs_memory_bytes`], swap and zswap counted once), and the non-file memory with the
 /// swap in use when it does not: a reading of 3 GiB of working set and 2 GiB of swap in use, with
-/// 7 GiB held by the group, makes the host's sum 7 GiB at offset 0 on a host with no jobs, and with
-/// no group figure 5 GiB. Catches a reading that adds the swap to what the group already counts
+/// 7 GiB held by the group, makes the host's sum 7 GiB at offset 0 on a host whose one job holds
+/// nothing and ran in the reading (so the reading counts in full, not as the host's own memory
+/// with no job), and with no group figure 5 GiB. Catches a reading that adds the swap to what the group already counts
 /// (9 GiB), and one that ignores the group figure.
 #[test]
 fn the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_swap() {
     let walked = |group: Option<u64>| {
         let (mut engine, _) = world(Curves::Shadow);
+        live(&mut engine, ("a", "keeper"), (None, 0), 10_000);
         let reading = NodeLoad {
             seq: 1,
             mono_usec: 1_000,
@@ -709,11 +711,13 @@ fn before_the_hosts_bounds_are_known_a_job_is_its_booking_for_62_s() {
 /// Asserts a job that names its memory on a judged host: a queued job that names 2 GiB is placed
 /// on `a`, whose reading shows 1 GiB in use, and adds those 2 GiB to the host's sum for its life
 /// (it has no class to charge it by, so its curve from age 0 is its booking, flat), beside the
-/// host term, which fades over 62 s. Catches a named memory charged by the class its job belongs
+/// host term, which fades over 62 s; `a` holds a job of nothing that ran in the reading, so the
+/// reading counts in full. Catches a named memory charged by the class its job belongs
 /// to, and one that ends with a curve.
 #[test]
 fn a_job_that_names_its_memory_is_counted_at_what_it_names_for_its_life() {
     let (mut engine, tables) = world(Curves::On);
+    live(&mut engine, ("a", "keeper"), (None, 0), 10_000);
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     let queued = [named(&tables, "n-1", 2 * GIB)];
     assert_eq!(place(&mut engine, &queued, ROOM), ["n-1@a"]);
@@ -744,7 +748,11 @@ fn a_job_that_names_all_the_room_is_placed_on_a_host_whose_reading_saw_no_job() 
     let queued = [named(&tables, "all", ROOM)];
     assert_eq!(place(&mut engine, &queued, ROOM), ["all@a"]);
     let refused = engine.take_refused();
-    assert!(refused.latest(&host("a"), RefusalKind::MemoryCurve).is_none());
+    assert!(
+        refused
+            .latest(&host("a"), RefusalKind::MemoryCurve)
+            .is_none()
+    );
 }
 
 /// Asserts a job's own report still corrects its term when the host's reading saw no job: on `a`,

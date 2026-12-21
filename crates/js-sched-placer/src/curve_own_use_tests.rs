@@ -75,8 +75,16 @@ fn a_job_whose_curve_is_the_hosts_cores_is_placed_on_a_host_with_no_job_running(
     assert_eq!(refused(&mut engine), None);
     let table = engine.book.tables[&host("m")].clone();
     assert_eq!(table.correction_at(0), 0);
-    assert_eq!(table.total_at(0), CORES, "the job alone, at the host's cores");
-    assert_eq!(table.total_at(40_000), 250, "the job's quarter core after its 40 s");
+    assert_eq!(
+        table.total_at(0),
+        CORES,
+        "the job alone, at the host's cores"
+    );
+    assert_eq!(
+        table.total_at(40_000),
+        250,
+        "the job's quarter core after its 40 s"
+    );
 }
 
 /// Asserts that beside a running job the whole-host job waits, and is placed once that job ends
