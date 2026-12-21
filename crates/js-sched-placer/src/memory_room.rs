@@ -539,6 +539,10 @@ impl Engine {
 }
 
 #[cfg(test)]
+#[path = "memory_aging_tests.rs"]
+mod aging_tests;
+
+#[cfg(test)]
 #[path = "memory_cap_tests.rs"]
 mod cap_tests;
 
