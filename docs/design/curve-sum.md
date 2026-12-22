@@ -42,8 +42,8 @@ of the runs that reached a point sum to 0 they weigh alike. Point `j` of a class
 runs that reached `j`, of the run's point `j` at the period. A run that ended before `j` is left out of that point and never
 counts 0 there. A point no kept run reached is 0 and ends the term. A run that reached point `j` was at least `j` periods long,
 so the figure at a point is the same whatever the age of the job it is read for (`ClassCurve::at`): a job's charge at a
-moment of its age does not change as the job outlives the class's shorter runs. CPU and memory are read alike. CPU leaves in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one rounding
-to the nearest at the end. There is no floor, no margin, no 90th percentile, no cap at the flat booking and no cold figure
+moment of its age does not change as the job outlives the class's shorter runs. CPU and memory are read alike. CPU leaves
+in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one rounding to the nearest at the end. There is no floor, no margin, no 90th percentile, no cap at the flat booking and no cold figure
 for a class that has a run.
 
 The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
@@ -52,12 +52,14 @@ summed at their own ages, and a term ends where the class's runs end. A new job 
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its kind's runs (`--placement-kind-curves`,
 on by default), for memory, as its target class's. A job that **has no curve** has its flat figure for the first 62 s and nothing
-after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, a job that has outlived
-every kept run (no kept run reached its age; this is unchanged by the survivor reading). The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, or a job older than
+every kept run (`ClassCurve::at` gives `None`; this is unchanged by the survivor reading). A job exactly as old as the
+longest kept run, at a whole number of periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the
+flat figure. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
 runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its kind's, its client's, and the cold CPU (22 cores by default,
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
-target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its CPU or its memory,
-or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
+target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
+CPU or its memory, or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
 
 ## 4. The host sum
 
@@ -138,8 +140,8 @@ memory is the 90th-percentile curve of its profile, which no host is charged by.
 - The recorder (`js_host_sum_prediction_*`) keeps, as a walk begins, what each host's CPU and memory sums predict now and 60,
   300 and 900 s ahead, by the sum placement reads (`survivor`: each point the mean of only the runs that reached it,
   `ClassCurve::at`) and by the earlier reading (`ended0`: a run that ended counts 0, conditioned on the job's own age,
-  `ClassCurve::at_ended0`), kept only so the recorder can measure the cost of the change, and compares them with the host's first reading at or after the moment (within 15 s). It places and
-  refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
+  `ClassCurve::at_ended0`), kept only so the recorder can measure the cost of the change, and compares them with the
+  host's first reading at or after the moment (within 15 s). It places and refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
 
 ## 8. The decisions: how an ended run counts, and no margin is added
 

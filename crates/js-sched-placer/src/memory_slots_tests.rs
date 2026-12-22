@@ -411,12 +411,12 @@ fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_long_runs_past_the_sh
 /// Asserts how many runs are long does not dilute what a job is charged past the short runs' end:
 /// with nine short runs and one long one taught, a queued job of the class is tested, as it is
 /// added once placed, by 2 GiB for 20 s and the long run's 50 GiB for the 100 s after (the one run
-/// still running there), as with five long runs in ten. Host `a` is held to 101 GiB and reads 1
-/// GiB; of fifteen queued jobs two are placed and the 3rd is refused as `memory-curve` at offset 20
-/// 000 ms with its own 50 GiB; the jobs' part of the sum is 4 GiB for 20 s, 100 GiB to the 120th
+/// still running there), as with five long runs in ten. Host `a` is held to 101 GiB and reads
+/// 1 GiB; of fifteen queued jobs two are placed and the 3rd is refused as `memory-curve` at offset
+/// 20 000 ms with its own 50 GiB; the jobs' part of the sum is 4 GiB for 20 s, 100 GiB to the 120th
 /// second and nothing after. Catches the long run's figure diluted by the nine short runs that
-/// ended (a tenth of it, 5 GiB, so eighteen placed), and a long run ignored (2 GiB for the job's
-/// life).
+/// ended (a tenth of it, 5 GiB, so all fifteen placed and none refused), and a long run ignored
+/// (2 GiB for the job's life).
 #[test]
 fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_the_long_run_past_the_short_ones_end() {
     let room = 101 * GIB;

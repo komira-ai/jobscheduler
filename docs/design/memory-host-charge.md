@@ -385,7 +385,8 @@ and the percentile in `remaining_max`.
 - **Size:** not measured. Under this page, one to three runs give their weighted mean, by the same
   function as any class.
 
-**The class live floor**
+**The class live floor** (superseded: deleted in step D; the class curve no longer reads runs by the job's age either,
+[curve-sum.md](curve-sum.md), section 3)
 - **Where (READ):** `memory_room.rs:270-282` (`tail_at_least`) and `:407` (`class_floor`).
 - **What it does:** from 128 s on, charges every job of a class at least the most that any live job
   of the class, at least as old, holds now.

@@ -743,11 +743,11 @@ The minimum, in the repository's simulator and unit tests:
 - **Peaks at different ages:** two jobs whose class peaks come at different ages share a host that one
   remaining-peak number each would have filled; two whose peaks fall at the same point are refused as
   `memory-curve` there, naming the sum, the candidate's figure, the limit and the offset.
-- **The curve:** a job's term is the recency-weighted mean, by run, of what the kept runs at least as old as it held at each
-  point, an ended run holding 0, with no margin and no cap at flat
-  (`a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger`,
-  `an_ended_run_counts_zero_and_a_run_short_of_the_job_s_age_is_left_out`,
-  `nine_short_runs_and_one_long_run_charge_a_young_job_their_mean_and_an_older_job_the_long_run`).
+- **The curve:** a job's term is, at each point, the recency-weighted mean, by run, of what the kept runs that reached that
+  point held there; a run that ended is left out of the points past its end and never counts 0; with no margin and no cap
+  at flat (`a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger`,
+  `an_ended_run_is_left_out_of_the_points_past_its_end`,
+  `nine_short_runs_and_one_long_run_charge_a_young_and_an_older_job_the_runs_still_running`).
 - **The report corrects, it is no floor:** a job's fresh report replaces its term now and fades to its curve over 62 s, so a
   report below the curve lowers the sum, and a class-mate's report raises no other job
   (`a_job_s_report_replaces_its_figure_now_and_fades_over_62_s`, `a_report_is_a_correction_of_the_curve_not_a_floor_under_it`,
