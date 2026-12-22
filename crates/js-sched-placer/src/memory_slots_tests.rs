@@ -3,12 +3,12 @@
 //! the point (each of the host's jobs at its own age: the mean over its class's kept runs still
 //! running at the age it will be there of what each held then, a run that ended left out, no
 //! margin; and the reading, faded over 62 s) and the point's figure are within the host's
-//! schedulable memory. A job the walk places is then in the sum by the curve it was tested by. Each walk is over
-//! host `a`, 88 cores and 256 GiB held to a room the test names, read once 1 s before the walk with
-//! [`USED`] in use (a fresh memory reading, and no CPU window, so the CPU is judged by the jobs'
-//! curves alone). The host also holds [`KEEPER`], a job of nothing that started long before the
-//! reading, so the reading saw a job and counts in full as the host's own memory beside the jobs
-//! (a reading no job ran in is no job's and is never above 0 in the sum).
+//! schedulable memory. A job the walk places is then in the sum by the curve it was tested by. Each
+//! walk is over host `a`, 88 cores and 256 GiB held to a room the test names, read once 1 s before
+//! the walk with [`USED`] in use (a fresh memory reading, and no CPU window, so the CPU is judged
+//! by the jobs' curves alone). The host also holds [`KEEPER`], a job of nothing that started long
+//! before the reading, so the reading saw a job and counts in full as the host's own memory beside
+//! the jobs (a reading no job ran in is no job's and is never above 0 in the sum).
 //!
 //! The classes are taught 24 runs each, memory only:
 //! - `compile` holds 1 GiB for 40 s, then 15 GiB for 20 s: its peak comes late;
@@ -370,19 +370,19 @@ fn builds(tables: &Tables, count: usize) -> Vec<JobRecord> {
 
 /// Asserts that jobs of a class whose runs are half short and half long and large are each charged,
 /// once past the short runs' end, what the runs still running then hold, so a walk places no more
-/// of them on a host than fit if every one of them runs long. The class `build` keeps five runs that
-/// hold 2 GiB for 20 s and five, the newest, that then hold 50 GiB until their 120th second. A
+/// of them on a host than fit if every one of them runs long. The class `build` keeps five runs
+/// that hold 2 GiB for 20 s and five, the newest, that then hold 50 GiB until their 120th second. A
 /// queued job is tested by the curve it is added by once placed: 2 GiB for 20 s and 50 GiB (the
 /// long runs, the only ones still running) for the 100 s after. Host `a` is held to 101 GiB and
 /// reads 1 GiB; of thirty queued jobs exactly two are placed (the 2nd is tested at 20 s against
 /// 50 GiB, the reading's 0.15 GiB left there and its own 50 GiB, which fit; the 3rd against
-/// 2 x 50 GiB, which do not), the 3rd is refused as `memory-curve` at offset 20 000 ms with its own
-/// 50 GiB there and holds the host, and the jobs' part of the host's sum is 4 GiB for 20 s, 100 GiB
-/// to the 120th second and nothing after. A job that ends at 20 s, as half in ten do, leaves the
-/// host at the next walk with its curve, so the jobs behind wait the 20 s it takes to tell a short
-/// job from a long one. Catches the short runs that ended counted 0 (each job 25 GiB from 20 s:
-/// four placed, which count 200 GiB once they outlive the short runs) and the long runs' peak
-/// charged from the first second.
+/// 2 x 50 GiB, which do not), the 3rd is refused as `memory-curve` at offset 20 000 ms with its own 50 GiB
+/// there and holds the host, and the jobs' part of the host's sum is 4 GiB for 20 s, 100 GiB to the
+/// 120th second and nothing after. A job that ends at 20 s, as half in ten do, leaves the host at
+/// the next walk with its curve, so the jobs behind wait the 20 s it takes to tell a short job from
+/// a long one. Catches the short runs that ended counted 0 (each job 25 GiB from 20 s: four placed,
+/// which count 200 GiB once they outlive the short runs) and the long runs' peak charged from the
+/// first second.
 #[test]
 fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_long_runs_past_the_short_ones_end() {
     let room = 101 * GIB;
@@ -410,12 +410,13 @@ fn jobs_of_a_class_with_half_its_runs_long_are_charged_the_long_runs_past_the_sh
 
 /// Asserts how many runs are long does not dilute what a job is charged past the short runs' end:
 /// with nine short runs and one long one taught, a queued job of the class is tested, as it is
-/// added once placed, by 2 GiB for 20 s and the long run's 50 GiB for the 100 s after (the one run still
-/// running there), as with five long runs in ten. Host `a` is held to 101 GiB and reads 1 GiB; of
-/// fifteen queued jobs two are placed and the 3rd is refused as `memory-curve` at offset 20 000 ms
-/// with its own 50 GiB; the jobs' part of the sum is 4 GiB for 20 s, 100 GiB to the 120th second
-/// and nothing after. Catches the long run's figure diluted by the nine short runs that ended (a
-/// tenth of it, 5 GiB, so eighteen placed), and a long run ignored (2 GiB for the job's life).
+/// added once placed, by 2 GiB for 20 s and the long run's 50 GiB for the 100 s after (the one run
+/// still running there), as with five long runs in ten. Host `a` is held to 101 GiB and reads 1
+/// GiB; of fifteen queued jobs two are placed and the 3rd is refused as `memory-curve` at offset 20
+/// 000 ms with its own 50 GiB; the jobs' part of the sum is 4 GiB for 20 s, 100 GiB to the 120th
+/// second and nothing after. Catches the long run's figure diluted by the nine short runs that
+/// ended (a tenth of it, 5 GiB, so eighteen placed), and a long run ignored (2 GiB for the job's
+/// life).
 #[test]
 fn a_job_of_a_class_with_one_long_run_in_ten_is_charged_the_long_run_past_the_short_ones_end() {
     let room = 101 * GIB;

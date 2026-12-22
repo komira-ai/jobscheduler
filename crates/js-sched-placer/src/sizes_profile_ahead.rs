@@ -4,12 +4,13 @@
 //! The term is the class's curve read from the job's age ([`js_sizing::ClassCurve::at`]): at each
 //! moment, the mean of the kept runs still running then, weighted by how recently each ended, so
 //! what a job is charged at a moment of its age does not change as it ages. CPU in millicores,
-//! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling. A job whose class has kept no run of the resource, or that
-//! has outlived every run the class kept, has no curve: it is charged its flat figure, which this
-//! reads from the history beside the curve (the CPU of the first of its class, its kind and its
-//! client that has a CPU sample, the cold CPU of the server when none has, never more than the cores
-//! of a host; the memory of its class's last 32 samples, [`JobSizes::mean_memory_under`], the cold
-//! memory of the server when no history has one) and holds for [`FLAT_TERM_MS`] ([`Ahead::term`]).
+//! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling. A job whose
+//! class has kept no run of the resource, or that has outlived every run the class kept, has no
+//! curve: it is charged its flat figure, which this reads from the history beside the curve (the
+//! CPU of the first of its class, its kind and its client that has a CPU sample, the cold CPU of
+//! the server when none has, never more than the cores of a host; the memory of its class's last 32
+//! samples, [`JobSizes::mean_memory_under`], the cold memory of the server when no history has one)
+//! and holds for [`FLAT_TERM_MS`] ([`Ahead::term`]).
 
 use std::collections::BTreeMap;
 

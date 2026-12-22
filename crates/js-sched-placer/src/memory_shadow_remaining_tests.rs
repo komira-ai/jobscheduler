@@ -1,14 +1,13 @@
 //! What the memory shadow counts of the host's memory sum (`docs/design/memory-over-time.md`,
-//! section 2): placements the sum would have made at the same walk, sooner, or not at all,
-//! and the fullest point of each host's sum `H`; what its readings later showed against it is
-//! recorded by the recorder (`recorder.rs`). Walked at farm times the tests set over
-//! a host whose room holds it to 20 GiB of memory, under `shadow`, so the walk books it flat and
-//! only counts. A class `rise` holds 512 MiB for 40 s and then 2 GiB until its 60th second and is
-//! taught 24 runs; a class `short` holds 2 GiB throughout its 20 s. A job on the host is charged
-//! its class's memory curve from its age (what its runs still running held at each age ahead, a
-//! run that ended left out); a queued job is tested by the same curve from age 0. A queued job here names its
-//! memory (10 GiB), so its flat booking and its curve at every point from age 0 are the same
-//! figure.
+//! section 2): placements the sum would have made at the same walk, sooner, or not at all, and the
+//! fullest point of each host's sum `H`; what its readings later showed against it is recorded by
+//! the recorder (`recorder.rs`). Walked at farm times the tests set over a host whose room holds it
+//! to 20 GiB of memory, under `shadow`, so the walk books it flat and only counts. A class `rise`
+//! holds 512 MiB for 40 s and then 2 GiB until its 60th second and is taught 24 runs; a class
+//! `short` holds 2 GiB throughout its 20 s. A job on the host is charged its class's memory curve
+//! from its age (what its runs still running held at each age ahead, a run that ended left out); a
+//! queued job is tested by the same curve from age 0. A queued job here names its memory (10 GiB),
+//! so its flat booking and its curve at every point from age 0 are the same figure.
 
 use std::collections::BTreeMap;
 

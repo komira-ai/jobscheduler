@@ -18,11 +18,12 @@
 //! - each live job's term: its class's memory curve read from the job's age on, each point the
 //!   recency-weighted mean of the kept runs still running there (a run that ended is left out of
 //!   the points past its end, never counted 0, so what a job is charged at a moment of its age does
-//!   not change as it outlives the shorter runs; a term ends where the class's longest run ends); a job whose class has kept no run, or that has outlived every kept run, is its
-//!   flat figure for the first 62 s and nothing after; a job that named its memory is its booking
-//!   for its life. A job with a fresh report of its own from its host (at most [`FRESH_MS`] old)
-//!   is corrected by it: the report less its curve now, fading over 62 s. There is no 90th
-//!   percentile, margin, cap at the flat booking or floor;
+//!   not change as it outlives the shorter runs; a term ends where the class's longest run ends); a
+//!   job whose class has kept no run, or that has outlived every kept run, is its flat figure for
+//!   the first 62 s and nothing after; a job that named its memory is its booking for its life. A
+//!   job with a fresh report of its own from its host (at most [`FRESH_MS`] old) is corrected by
+//!   it: the report less its curve now, fading over 62 s. There is no 90th percentile, margin, cap
+//!   at the flat booking or floor;
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;

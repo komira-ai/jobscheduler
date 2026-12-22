@@ -596,9 +596,10 @@ fn the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_
 /// running then: 1000 MiB for 40 s (the ended runs are left out, not counted 0); a job 20 s old is
 /// the long run, 1000 MiB for 20 s. On a host held to 2200 MiB that runs one of the older job (the
 /// reading, 1000 MiB, shows it), the first queued job is placed (2000 MiB for 20 s, then 1000 to
-/// 40 s: the host's sum after) and the second is refused as `memory-curve` at offset 0 with 2000
-/// MiB counted and its 1000 MiB new. Catches a young job charged a tenth of the long run after the
-/// short runs end (100 MiB), which rises to the long run's 1000 MiB once the job is older than them.
+/// 40 s: the host's sum after) and the second is refused as `memory-curve` at offset 0 with 2000 MiB
+/// counted and its 1000 MiB new. Catches a young job charged a tenth of the long run after the
+/// short runs end (100 MiB), which rises to the long run's 1000 MiB once the job is older than
+/// them.
 #[test]
 fn nine_short_runs_and_one_long_run_charge_a_young_and_an_older_job_the_runs_still_running() {
     let (mut engine, tables) = world(Curves::On);

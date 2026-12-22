@@ -271,19 +271,19 @@ fn burst(reported: bool) -> Burst {
 }
 
 /// Asserts the burst is tested by its class's curve against jobs charged their curves: the first
-/// walk places 22 jobs and refuses the 23rd, `new-22`, at offset 128 000 ms (its 128th second, where
-/// the class grows to 9,592 MiB: counted 211,024 MiB, which is 22 times 9,592 MiB with the reading
-/// faded out of the sum there, and new 9,592 MiB, so 220,616 MiB is above the 219,119 MiB `a`
-/// books; it then holds `a`, so the jobs behind it are not tried there); the second walk, with the
-/// 22 started 9 s before and reporting 512 MiB each (their report replacing their figure now, the
-/// reading netted of it, so nothing is counted twice), places none: the job tried fits its 56th to
-/// 128th second beside the 22 (4,864 MiB beside 211,024 MiB) and is refused at its 128th, at offset
-/// 128 000 ms, with the same figures as in the first walk: the 22 are counted at the same 9,592 MiB
-/// whatever their age. The large jobs of the class on `b`, reporting 16 GiB, change none of it: no
-/// class-mate raises another job. Catches a class floor or a margin kept in the sum, the short runs
-/// that had ended counted as 0 beside the long runs still running (30 placed, which count
-/// 287,760 MiB once past the short runs' end), a job charged what a class-mate on another host
-/// reports, and a reading netted of figures its jobs do not hold.
+/// walk places 22 jobs and refuses the 23rd, `new-22`, at offset 128 000 ms (its 128th second,
+/// where the class grows to 9,592 MiB: counted 211,024 MiB, which is 22 times 9,592 MiB with the
+/// reading faded out of the sum there, and new 9,592 MiB, so 220,616 MiB is above the 219,119 MiB
+/// `a` books; it then holds `a`, so the jobs behind it are not tried there); the second walk, with
+/// the 22 started 9 s before and reporting 512 MiB each (their report replacing their figure now,
+/// the reading netted of it, so nothing is counted twice), places none: the job tried fits its 56th
+/// to 128th second beside the 22 (4,864 MiB beside 211,024 MiB) and is refused at its 128th, at
+/// offset 128 000 ms, with the same figures as in the first walk: the 22 are counted at the same
+/// 9,592 MiB whatever their age. The large jobs of the class on `b`, reporting 16 GiB, change none
+/// of it: no class-mate raises another job. Catches a class floor or a margin kept in the sum, the
+/// short runs that had ended counted as 0 beside the long runs still running (30 placed, which
+/// count 287,760 MiB once past the short runs' end), a job charged what a class-mate on another
+/// host reports, and a reading netted of figures its jobs do not hold.
 #[test]
 fn a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_curve() {
     let (first, second) = burst(true);
