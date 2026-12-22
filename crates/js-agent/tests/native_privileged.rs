@@ -6,7 +6,8 @@
 //! account a removal deletes. What a hosted runner cannot do (change users) is done here.
 //!
 //! Every test is `#[ignore]`: each needs root and creates accounts on the machine it runs
-//! on. Build the binary on a Mac as an ordinary user (`cargo test -p js-agent --test
+//! on (the tests of `native_privileged/ipc.rs`, which read a fixed text, are the exception and
+//! run in the ordinary test run). Build the binary on a Mac as an ordinary user (`cargo test -p js-agent --test
 //! native_privileged --no-run`) and run it as root, from the machine that built it (the
 //! supervisor is the `js-agent` binary cargo built beside it, named at build time), with
 //! `--ignored --test-threads=1 --nocapture`. The tests work in a new directory they make,
@@ -669,8 +670,7 @@ const SYSV_SHM: &str =
 /// The first run makes a System V shared memory segment and leaves it: the profile does not
 /// deny System V IPC, so the segment is made, and the test requires that once the account
 /// is retired `ipcs` lists no IPC object its uid owns or created (`ipc::owned_by`), its home
-/// and record are gone, and no file
-/// below the fixture's directory belongs to it. It fails, and says so, when the removal
+/// and record are gone, and no file below the fixture's directory belongs to it. It fails, and says so, when the removal
 /// leaves the segment: that is the open risk, measured here. It catches a run that finds
 /// what an earlier run on its uid left.
 #[test]

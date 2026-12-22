@@ -21,8 +21,8 @@ pub(super) fn owned_by(listing: &str, uid: u32) -> Vec<&str> {
         .collect()
 }
 
-/// A listing as a Mac printed it: a shared memory segment of `runner` that process 4304
-/// made and last used, and semaphores of `runner`.
+/// A listing as a Mac printed it: two shared memory segments of `runner`, one that process
+/// 4304 made and last used, and a semaphore of `runner`.
 const LISTING: &str = "\
 IPC status from <running system> as of Tue Dec 22 00:27:24 UTC 2026
 T     ID     KEY        MODE       OWNER    GROUP  CREATOR   CGROUP CBYTES  QNUM QBYTES LSPID LRPID   STIME    RTIME    CTIME
