@@ -1,5 +1,5 @@
 //! A class's curve ([`ClassCurve`]): the kept runs' own series at one period, read for a job of
-//! any age as the weighted mean of the runs that reached its age, a run that ended counting 0.
+//! any age as, at each point, the weighted mean of the runs still running there.
 
 use super::*;
 
@@ -137,28 +137,27 @@ fn the_period_is_the_smallest_power_of_two_that_holds_the_longest_run_and_its_co
     assert!(ClassCurve::of(&profile, &curves, &TailSpans::default(), E).is_none());
 }
 
-/// Asserts a job of age 0 is the mean over all kept runs with a run that ended counting 0, and
-/// older jobs are conditioned on having reached their age: of a 10 s run of 100 MiB and a 30 s run
-/// of 200 MiB, a new job is 150 MiB for 10 s then 100 MiB (half of the long run) for 20 s; a job
-/// at exactly 10 s still counts the short run, which then contributes 0; a job 1 ms past it is only
-/// the long run, 200 MiB for the rest; a job exactly 30 s old is conditioned on the long run
-/// alone, which has no point left, so its curve is empty; a job past it has outlived every run and
-/// has no curve. Catches the mean over only the runs still going (which would charge a new job 200
-/// MiB after 10 s), a job's own age ignored, and an outlived job given a curve.
+/// Asserts each point of a job's curve is the mean of the runs still running there, whatever the
+/// job's age: of a 10 s run of 100 MiB and a 30 s run of 200 MiB, a new job is 150 MiB for 10 s
+/// then 200 MiB (the long run, the only one still running) for 20 s; a job at exactly 10 s and one
+/// 1 ms past it are 200 MiB for the rest, as the new job is at the same moments; a job exactly 30 s
+/// old has no point left, so its curve is empty; a job past it has outlived every run and has no
+/// curve. Catches a short run counted 0 after its end (100 MiB after 10 s), a job's own age
+/// ignored, and an outlived job given a curve.
 #[test]
-fn a_job_curve_is_the_mean_of_the_runs_that_reached_its_age_with_ended_runs_counting_0() {
+fn a_job_curve_is_at_each_point_the_mean_of_the_runs_still_running_there() {
     let (short, long) = (vec![100u32; 10], vec![200u32; 30]);
     let runs = [(whole(&short, 1), E), (whole(&long, 1), E)];
     let curve = curve_of(MEMORY_UNIT, &runs, E);
     let at_zero = curve.at(0).expect("a curve");
     let expected: Vec<u64> = (0..30)
-        .map(|s| if s < 10 { mib(150) } else { mib(100) })
+        .map(|s| if s < 10 { mib(150) } else { mib(200) })
         .collect();
     assert_eq!(at_zero.values(), expected.as_slice());
     assert_eq!(at_zero.period_ms(), 1_000);
     assert_eq!(at_zero.into_first_ms(), 0);
     let at_ten = curve.at(10_000).expect("the short run is 10 s long");
-    assert_eq!(at_ten.values(), vec![mib(100); 20].as_slice());
+    assert_eq!(at_ten.values(), vec![mib(200); 20].as_slice());
     assert_eq!(at_ten.into_first_ms(), 0);
     let past_short = curve.at(10_001).expect("the long run");
     assert_eq!(past_short.values(), vec![mib(200); 20].as_slice());
@@ -170,12 +169,14 @@ fn a_job_curve_is_the_mean_of_the_runs_that_reached_its_age_with_ended_runs_coun
 }
 
 /// Asserts a class of nine runs of 20 s at 100 MiB and one of 100 s at 1000 MiB charges a new job
-/// the mean with the ended runs counting 0 (190 MiB over the first 20 s, then a tenth of the long
-/// run, 100 MiB), and a job older than every short run only the long run (1000 MiB), neither a
-/// survivor mean over the long run alone (1000 MiB at every age) nor the nine short runs alone.
-/// Catches a class dominated by its one long run at young ages.
+/// 190 MiB over the first 20 s (the ten runs' mean) and the long run's 1000 MiB from 20 s on (the
+/// only run still running), and a job older than every short run the same 1000 MiB at the same
+/// moments of its age; the reading placement once used ([`ClassCurve::at_ended0`]) charges the
+/// new job a tenth of the long run from 20 s on (the nine ended runs counted 0) and the older job
+/// the long run. Catches a new job's charge diluted by the ended runs, which then rises as the
+/// job outlives them, and an ended-0 reading that no longer measures the old one.
 #[test]
-fn a_young_job_of_a_mixed_class_sees_the_mean_with_ended_runs_and_an_older_job_the_long_run() {
+fn a_young_and_an_older_job_of_a_mixed_class_are_charged_the_same_at_each_moment_of_their_age() {
     let (short, long) = (vec![100u32; 20], vec![1_000u32; 100]);
     let mut runs: Vec<(RunSeries<'_>, u64)> = (0..9).map(|n| (whole(&short, 1), E + n)).collect();
     runs.push((whole(&long, 1), E + 9));
@@ -183,16 +184,19 @@ fn a_young_job_of_a_mixed_class_sees_the_mean_with_ended_runs_and_an_older_job_t
     let young = curve.at(0).expect("a curve");
     assert_eq!(young.value_at(0), mib(190));
     assert_eq!(young.value_at(19_999), mib(190));
-    assert_eq!(young.value_at(20_000), mib(100));
-    assert_eq!(young.value_at(99_999), mib(100));
+    assert_eq!(young.value_at(20_000), mib(1_000));
+    assert_eq!(young.value_at(99_999), mib(1_000));
     assert_eq!(young.end_ms(), 100_000);
     let older = curve.at(30_000).expect("the long run is 100 s");
     assert_eq!(older.value_at(0), mib(1_000));
     assert_eq!(older.value_at(69_999), mib(1_000));
     assert_eq!(older.value_at(70_000), 0);
-    let survivors = curve.at_survivors(0).expect("a curve");
-    assert_eq!(survivors.value_at(0), mib(190));
-    assert_eq!(survivors.value_at(20_000), mib(1_000));
+    let diluted = curve.at_ended0(0).expect("a curve");
+    assert_eq!(diluted.value_at(0), mib(190));
+    assert_eq!(diluted.value_at(20_000), mib(100));
+    let ended0_older = curve.at_ended0(30_000).expect("the long run is 100 s");
+    assert_eq!(ended0_older.value_at(0), mib(1_000));
+    assert!(curve.at_ended0(100_001).is_none());
 }
 
 /// Asserts runs weigh by the age of their end (the profile's weights, halving every six hours):
@@ -221,29 +225,29 @@ fn runs_too_old_to_weigh_weigh_alike_only_when_every_run_is() {
     assert_eq!(curve.at(0).expect("a curve").values(), &[mib(300); 4]);
 }
 
-/// Asserts the survivor mean (for measuring) is over the runs that reached each point, leaving the
-/// ended ones out, and weighs the survivors alike when none of them has a weight: of a stale run
-/// of 30 s at 100 MiB and a fresh one of 10 s at 200 MiB, the mean counts only the fresh run (200
-/// MiB) while it lasts and 0 after, and the survivor mean is 200 MiB, then the stale run alone at
-/// 100 MiB. Catches a survivor mean divided by no weight.
+/// Asserts the runs still running at a point weigh alike when none of them has a weight, and that
+/// the reading placement once used counts an ended run 0: of a stale run of 30 s at 100 MiB and a
+/// fresh one of 10 s at 200 MiB, a new job is 200 MiB while the fresh run lasts (the stale one has
+/// no weight beside it), then the stale run alone at 100 MiB; the ended-0 reading is 0 from 10 s
+/// on (the fresh run ended, the stale run has no weight). Catches a mean divided by no weight.
 #[test]
-fn the_survivor_mean_leaves_the_ended_runs_out_and_weighs_stale_survivors_alike() {
+fn runs_still_running_weigh_alike_when_none_has_a_weight() {
     let (stale, fresh) = (vec![100u32; 30], vec![200u32; 10]);
     let late = 33 * HALF_LIFE_MS;
     let runs = [(whole(&stale, 1), 0), (whole(&fresh, 1), late)];
     let curve = curve_of(MEMORY_UNIT, &runs, late);
-    let mean = curve.at(0).expect("a curve");
-    assert_eq!(mean.value_at(0), mib(200));
+    let job = curve.at(0).expect("a curve");
+    assert_eq!(job.value_at(0), mib(200));
+    assert_eq!(job.value_at(10_000), mib(100));
+    assert_eq!(job.value_at(29_999), mib(100));
+    assert!(curve.at(30_001).is_none());
+    let ended0 = curve.at_ended0(0).expect("a curve");
+    assert_eq!(ended0.value_at(0), mib(200));
     assert_eq!(
-        mean.value_at(10_000),
+        ended0.value_at(10_000),
         0,
         "the fresh run ended, the stale run has no weight"
     );
-    let survivors = curve.at_survivors(0).expect("a curve");
-    assert_eq!(survivors.value_at(0), mib(200));
-    assert_eq!(survivors.value_at(10_000), mib(100));
-    assert_eq!(survivors.value_at(29_999), mib(100));
-    assert!(curve.at_survivors(30_001).is_none());
 }
 
 /// Asserts CPU points are combined to the class period as the agent does: in pairs, the mean of the
@@ -252,7 +256,8 @@ fn the_survivor_mean_leaves_the_ended_runs_out_and_weighs_stale_survivors_alike(
 /// a 4 s period (a second run of one 4 s point makes it) has 3 sixteenths (187.5 m) for its first 4 s
 /// and (6 x 2 s + 12 x 1 s) / 3 s = 8 sixteenths (500 m) for the last 3 s, not the mean of the
 /// points (9 sixteenths) and not the last point over a whole 4 s; with the other run at 2000 m
-/// the class reads (187.5 + 2000) / 2 = 1094 m (rounded half up) and 500 / 2 = 250 m. Catches a pair
+/// the class reads (187.5 + 2000) / 2 = 1094 m (rounded half up), then 500 m (the other run has
+/// ended). Catches a pair
 /// averaged without the time each covers and a last point stretched past the run.
 #[test]
 fn cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point() {
@@ -264,7 +269,7 @@ fn cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point(
     let curve = curve_of(CPU_UNIT, &runs, E);
     assert_eq!(curve.period_secs(), 4);
     let job = curve.at(0).expect("a curve");
-    assert_eq!(job.values(), &[1_094, 250]);
+    assert_eq!(job.values(), &[1_094, 500]);
     assert_eq!(job.period_ms(), 4_000);
 }
 
@@ -272,8 +277,8 @@ fn cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point(
 /// a run of 149 s in 75 points of 2 s (the last covers 1 s), at (n % 5 + 1) sixteenths, and a run
 /// of 400 s in 100 points of 4 s at 1 core, read at a 4 s period, gives for each 4 s the mean of the
 /// run's seconds in it with the last point (point 37, second 148 only, 5 sixteenths = 312.5 m) read
-/// over the 1 s it covers, and 0 for the points after the run ended. Catches a last point averaged
-/// over time the run did not live.
+/// over the 1 s it covers, and the other run alone for the points after the run ended. Catches a
+/// last point averaged over time the run did not live.
 #[test]
 fn cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived() {
     let points: Vec<u32> = (0..75).map(|n| n % 5 + 1).collect();
@@ -292,10 +297,10 @@ fn cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived
     assert_eq!(job.values()[37], 656, "(312.5 + 1000) / 2, rounded half up");
     assert_eq!(
         job.values()[38],
-        500,
-        "the 149 s run ended: 0 and the other run"
+        1_000,
+        "the 149 s run ended: the other run alone"
     );
-    assert_eq!(job.values()[99], 500);
+    assert_eq!(job.values()[99], 1_000);
     assert_eq!(job.values().len(), 100);
 }
 
@@ -365,8 +370,9 @@ fn jobs_of_a_class_at_different_ages_are_summed_at_their_own_ages_in_cpu_and_in_
 
 /// Asserts memory points are combined to the period by their maximum: a run of 6 s at 10, 50, 30,
 /// 20, 40 and 5 MiB read at a 4 s period (a second run of one 4 s point makes it) has 50 MiB and
-/// 40 MiB (the last two points; the 5 MiB point is not averaged in), which the second run of 8 MiB
-/// halves with its own and 0. Catches a mean over a pair of memory points.
+/// 40 MiB (the last two points; the 5 MiB point is not averaged in): with the second run of 8 MiB
+/// the class reads (50 + 8) / 2 MiB, then 40 MiB (the second run has ended). Catches a mean over a
+/// pair of memory points.
 #[test]
 fn memory_points_combine_to_the_period_by_their_maximum() {
     let (first, second) = ([10, 50, 30, 20, 40, 5], [8]);
@@ -374,7 +380,7 @@ fn memory_points_combine_to_the_period_by_their_maximum() {
     let curve = curve_of(MEMORY_UNIT, &runs, E);
     assert_eq!(curve.period_secs(), 4);
     let job = curve.at(0).expect("a curve");
-    assert_eq!(job.values(), &[mib(29), mib(20)]);
+    assert_eq!(job.values(), &[mib(29), mib(40)]);
 }
 
 /// Asserts there is no floor, margin or step on a figure: a CPU point of 1 sixteenth (62.5 m) reads

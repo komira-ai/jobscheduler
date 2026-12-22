@@ -131,7 +131,8 @@ fn a_short_old_run_keeps_its_slots_and_its_partial_last_slot() {
 /// Asserts a run a series is kept for is read from the series, a run with none from the profile's
 /// record, side by side, each by the end time it ended at: of two runs ended together and one
 /// series kept for that time, the first run reads it (300 MiB for its 6 s) and the second is
-/// converted from the profile (200 MiB), so a series is read for one run only. A series kept for
+/// converted from the profile (200 MiB, alone once the first has ended), so a series is read for
+/// one run only. A series kept for
 /// a run the profile no longer keeps is not read and completing drops it. Catches a series matched
 /// to the wrong run, or one run's series read for two.
 #[test]
@@ -149,7 +150,11 @@ fn a_kept_series_is_read_for_its_own_run_and_the_others_are_converted() {
     let job = curve.at(0).expect("a curve");
     // The first run ended at E reads its series (300 MiB), the second is converted (200 MiB).
     assert_eq!(job.value_at(0), mib(250));
-    assert_eq!(job.value_at(6_000), mib(100));
+    assert_eq!(
+        job.value_at(6_000),
+        mib(200),
+        "the 6 s run ended: the 40 s run alone"
+    );
     assert_eq!(job.end_ms(), 40_000);
     // A series kept for a run the profile no longer keeps is not read, and completed drops it.
     let mut stale = RunCurves::default();
@@ -176,7 +181,7 @@ fn a_kept_series_is_read_for_its_own_run_and_the_others_are_converted() {
 /// Asserts two series kept for runs that ended together are taken in the order they were learned,
 /// each by one run: a class of a 6 s and a 40 s run ended together, with series of 300 MiB for 6 s
 /// and 400 MiB for 40 s, reads 350 MiB at the start (the mean of the two), then the 40 s run's 400
-/// MiB over 2 (the 6 s run ended) and the curve ends at 40 s. Catches the second run reading the
+/// MiB alone (the 6 s run ended) and the curve ends at 40 s. Catches the second run reading the
 /// first's series.
 #[test]
 fn two_series_of_runs_that_ended_together_are_read_each_for_one_run_in_learning_order() {
@@ -197,7 +202,7 @@ fn two_series_of_runs_that_ended_together_are_read_each_for_one_run_in_learning_
         .at(0)
         .expect("a curve");
     assert_eq!(job.value_at(0), mib(350));
-    assert_eq!(job.value_at(6_000), mib(200));
+    assert_eq!(job.value_at(6_000), mib(400));
     assert_eq!(job.end_ms(), 40_000);
 }
 

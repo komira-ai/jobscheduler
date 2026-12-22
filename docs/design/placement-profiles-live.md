@@ -64,8 +64,9 @@ what it books until then, and how the mode is turned on and back off.
 ### The design, in eleven lines
 1. **Every class books its curve from its first clean run.** The curve is 128 points and a period (a power of two
    of seconds, the smallest that makes 128 periods cover the class's longest kept run); a point is the weighted mean,
-   over the class's recent runs, of what each used in that stretch of its life, a run that had ended counting 0. A job
-   is read at its own age: the mean over the runs still running at that age. Each point is held to the
+   over the class's recent runs that reached it, of what each used in that stretch of its life; a run that had ended is
+   left out of the points past its end, never counted 0. A point reads the same whatever the age of the job, so a job's
+   charge at a moment of its age does not change as it outlives shorter runs. Each point is held to the
    cores of the host it is judged on, never more (section 2, "Why held to the host's cores, not a quarter of it").
 2. **A class with no kept run is its flat number**, its sustained level, for the first 62 s of a job and nothing after. This
    covers classes whose runs carry no usable series, evicted classes, and new classes. There is no margin per job, and on a
@@ -125,9 +126,9 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
    Since replaced for a curve host, which has no slack and no margin: the reading corrects what is wrong (section 2, question 1).
 2. On curve hosts, the rule on the host's sum over time replaces the check of summed flat CPU numbers: yes.
 3. A curve slot books the 90th percentile of the class's runs at that age, held to a quarter of the host: yes.
-   Since replaced: with a curve for every class from its first run, a point is the decayed mean of the class's runs of at
-   least the job's age, a run that had ended counting 0 (section 2, [curve-sum.md](curve-sum.md)), held to the host's cores
-   rather than a quarter of them.
+   Since replaced: with a curve for every class from its first run, a point is the decayed mean of the class's runs that
+   reached it, a run that had ended left out of the points past its end (section 2, [curve-sum.md](curve-sum.md)), held
+   to the host's cores rather than a quarter of them.
 4. Memory stays on today's rule: yes. Since decided otherwise: the owner asked for memory placement by the same curves on the
    hosts that report a cap and a swap ([memory-over-time.md](memory-over-time.md)).
 5. The four per-class checks and their thresholds: yes, as starting values.
@@ -165,7 +166,7 @@ More runs only refine it: each point is the weighted mean of the runs, by the sa
 number. Nothing turns a class flat for want of runs, and nothing widens a curve for having few: a curve that is wrong
 is corrected by the host's reading (section 3), not by a margin, and no rule is tuned to one kind of job. The curve is
 128 points of a period, each point the recency-weighted mean of what the kept runs used there, a run that had ended
-counting 0, read for a job at its own age over the runs at least as old as the job, rounded to the nearest millicore, with
+left out of the points past its end rather than counted 0, rounded to the nearest millicore, with
 no floor (the 250 m step and the clamp of the earlier slot curve are gone), and held to the host's cores per point where a
 host judges it ([curve-sum.md](curve-sum.md), sections 2 and 3). A job whose class has no kept run, or that has outlived every
 kept run, is its flat number for 62 s.
@@ -314,7 +315,7 @@ learned less with every full host, the opposite of what the reading corrects.
 - **A judged host books memory by the sum of its jobs' memory curves** under `on`: every curve host whose agent reports a
   memory cap (`memory-cap-bytes`) at or below its memory and swap behind its jobs, unless `--memory-curve-hosts` narrows
   them, and a Mac that reports its compressor. The curve is a class's memory runs as 128 points and a period, a job read at its
-  own age, a run that ended counting 0, the host's reading one signed correction fading over 62 s, and no margin
+  age, a run that ended left out of the points past its end (never counted 0), the host's reading one signed correction fading over 62 s, and no margin
   ([curve-sum.md](curve-sum.md); [memory-over-time.md](memory-over-time.md) for what protects a host when it is wrong).
 
 ### Memory over time, in shadow
@@ -353,8 +354,9 @@ L_h(0) = max( measured, max(before, F_covered) + U_seen ) + U_unseen + V_cpu
 A curve host's CPU is the exact sum of its jobs' step functions (`js_sizing::HostSum`,
 `crates/js-sizing/src/host_sum.rs`; the placer's table over it is `crates/js-sched-placer/src/curve_table.rs`).
 A class's curve is 128 points and a period (section 2). A job of age `t` contributes, at `s` milliseconds from now,
-the point `floor((t + s) / period)` of its class's curve conditioned on age `t` (the mean over the kept runs still
-running at `t`; a run that ended before the point counts 0), and nothing once every run it is read from has ended. Two
+the point `floor((t + s) / period)` of its class's curve (the recency-weighted mean over the kept runs that reached
+the point; a run that ended before it is left out, never counted 0), and nothing once every kept run has ended. The
+figure at a point is the same whatever the job's age, so a job's term does not change as it outlives shorter runs. Two
 jobs of different periods each change at their own offsets, and the sum changes at all of them: it is held as a list of
 steps, and a maximum over any interval, a fit and a search for a start are exact to the millisecond.
 ```text
@@ -674,7 +676,8 @@ so its fallback is today's:
   `js_host_memory_remaining_max_bytes`, of the memory sum. The metrics of the earlier per-slot projection
   were removed in memory charge step D. Nothing is booked from them.
 - **`js_host_sum_prediction_*`:** what each host's sums predicted against what its readings later showed, at 0, 60, 300 and
-  900 s, by `ended0` and `survivor` ([curve-sum.md](curve-sum.md), section 7).
+  900 s, by `ended0` (the earlier reading, a run that ended counting 0, kept for this measurement alone) and `survivor`
+  (what placement reads) ([curve-sum.md](curve-sum.md), section 7).
 - **Watched alongside, already present:**
   - `js_queue_wait_seconds`;
   - `js_host_cpu_booked_millicores` against the hosts' busy cores (the gap that started this);

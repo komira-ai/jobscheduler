@@ -9,10 +9,19 @@
 //! run lived), a memory point their maximum. A run has a point at the period for each period it
 //! reached, and none after: it reaches point `j` when `j` periods are less than its length.
 //!
-//! A job of age `t` is conditioned on having reached it: of the kept runs, those at least `t` long
-//! (every run for a new job) count, each by the decay weight its profile gives it, and a run that
-//! ended before a point counts 0 there. When no run counts with a weight, they weigh alike. When
-//! no kept run is `t` long the job has outlived all of them and has no curve.
+//! Each point of the curve is the mean of the kept runs still running there, each by the decay
+//! weight its profile gives it (the most recent run weighs most): a run counts at point `j` when it
+//! reached it, and a run that ended before a point is left out of it, never counted 0. When none
+//! of the runs at a point has a weight, they weigh alike. A run that reached point `j` was at least
+//! `j` periods long, so a point's figure is the same whatever the age of the job it is read for: a
+//! job of age `t` reads the curve from the point it is in, and what it is charged at a moment of
+//! its age does not change as it outlives the shorter runs. When no kept run is `t` long the job
+//! has outlived all of them and has no curve.
+//!
+//! [`ClassCurve::at_ended0`] reads the curve as placement once did: a job of age `t` is the mean
+//! over the kept runs at least `t` long, a run that ended counting 0 at each point past its end.
+//! Nothing places by it; the record of what a host's sum predicted measures it beside the curve
+//! placement reads.
 //!
 //! A CPU figure leaves in millicores and a memory figure in bytes, rounded to the nearest (half
 //! up) once, from the weighted mean; there is no floor, margin or percentile. A run's CPU point
@@ -89,31 +98,33 @@ impl ClassCurve {
         self.runs.len()
     }
 
-    /// The curve of a job `age_ms` old (the module docs): the weighted mean, at each point from
-    /// the job's own on, of the kept runs at least that long, a run that ended counting 0. It
-    /// ends where the longest of those runs ends. `None` when no kept run is that long.
+    /// The curve of a job `age_ms` old (the module docs): from the point the job is in on, each
+    /// point the weighted mean of the kept runs that reached it, the runs that had ended left out.
+    /// It ends where the longest run ends. `None` when no kept run is `age_ms` long: the job has
+    /// outlived every one.
     #[must_use]
     pub fn at(&self, age_ms: u64) -> Option<JobCurve> {
         self.mean_at(age_ms, false)
     }
 
-    /// [`ClassCurve::at`] taking each point's mean over only the runs that reached it, which
-    /// leaves out the runs that ended: what a job that has not ended is conditioned on. For
-    /// measuring against [`ClassCurve::at`], not for placing.
+    /// The curve of a job `age_ms` old as placement once read it (the module docs): each point the
+    /// weighted mean of the kept runs at least `age_ms` long, a run that ended before the point
+    /// counting 0 there. For measuring against [`ClassCurve::at`], not for placing. `None` when no
+    /// kept run is that long.
     #[must_use]
-    pub fn at_survivors(&self, age_ms: u64) -> Option<JobCurve> {
+    pub fn at_ended0(&self, age_ms: u64) -> Option<JobCurve> {
         self.mean_at(age_ms, true)
     }
 
-    /// The curve of a job `age_ms` old, its points' means over every run that counts, or over
-    /// those of them that reached the point when `survivors` is set.
-    fn mean_at(&self, age_ms: u64, survivors: bool) -> Option<JobCurve> {
+    /// The curve of a job `age_ms` old: each point's mean over the kept runs that reached it, or,
+    /// when `ended0` is set, over the runs at least `age_ms` long, a run that ended counting 0.
+    fn mean_at(&self, age_ms: u64, ended0: bool) -> Option<JobCurve> {
         let counted: Vec<&CurveRun> = self
             .runs
             .iter()
-            .filter(|run| run.length_ms >= age_ms)
+            .filter(|run| !ended0 | (run.length_ms >= age_ms))
             .collect();
-        if counted.is_empty() {
+        if self.runs.iter().all(|run| run.length_ms < age_ms) {
             return None;
         }
         let period_ms = u64::from(self.period_secs) * 1_000;
@@ -124,7 +135,7 @@ impl ClassCurve {
             .max()
             .unwrap_or(0);
         let values = (first..last)
-            .map(|point| self.mean_of(&counted, point, survivors))
+            .map(|point| self.mean_of(&counted, point, !ended0))
             .collect();
         Some(JobCurve::new(period_ms, age_ms % period_ms, values))
     }

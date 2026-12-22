@@ -1,9 +1,9 @@
 //! A host's jobs summed over the rest of their lives, under `--placement-curves on`
 //! (`memory_room`, `docs/design/memory-host-charge.md`, section 1): each job on a host is, at each
-//! offset ahead, the mean over its class's kept runs that reached its age, each counted at the age
-//! it will be there (0 once it has ended), so the growth a compile has still to make is in the sum
-//! at the offset it makes it at, and a queued job is placed only when that sum and its own curve
-//! fit the host together at every point. The tests model the class in the test itself (the
+//! offset ahead, the mean of what its class's kept runs still running at the age it will be there
+//! held then (a run that has ended is left out), so the growth a compile has still to make is in
+//! the sum at the offset it makes it at, and a queued job is placed only when that sum and its own
+//! curve fit the host together at every point. The tests model the class in the test itself (the
 //! functions [`full`], [`short`] and [`curve_half_mib`]) and compare the sum with it second by
 //! second, so the sum is exact.
 //!
@@ -16,9 +16,9 @@
 //!
 //! Compiles of the class run on the host, placed two minutes apart (2 minutes old and older), and
 //! each is a full one: each reports what a full compile holds at its age, so the reading shows
-//! their sum and the residual. A job whose age the short runs reached (under 1,216 s) is the mean
-//! of all 64 runs with the short runs counted 0 from their end, which is half a full compile; one
-//! they did not reach is the full runs alone.
+//! their sum and the residual. At a moment of its age the short runs reached (under 1,216 s) a job
+//! is the mean of all 64 runs; from the short runs' end on it is the full runs alone, whatever its
+//! age.
 
 use std::collections::BTreeMap;
 
@@ -171,11 +171,11 @@ fn short(j: u64) -> u64 {
 }
 
 /// What a job of the class `age_s` seconds old is, `t_s` seconds on, in half MiB: the mean of the
-/// class's runs that reached its age (all 64 when it is younger than the short runs' 1,216 s, the
-/// 32 full ones after), each counted 0 once it ended.
+/// class's runs still running at the point its age is in then (all 64 before the short runs' 38th
+/// point ends at 1,216 s, the 32 full ones after), whatever the job's age now.
 fn curve_half_mib(age_s: u64, t_s: u64) -> u64 {
     let point = (age_s + t_s) / u64::from(EVERY);
-    if age_s < 1_216 {
+    if point < 38 {
         full(point) + short(point)
     } else {
         2 * full(point)
@@ -192,8 +192,8 @@ fn modelled(ages: &[u64], t_s: u64) -> u64 {
 /// (the last of which the short runs did not reach), are the model's curves at each of the
 /// seconds a point of 32 s starts at, a point before and a point after, to the end of the runs; the
 /// full compiles' 20,480 MiB at the 3,008th second is the last point. Catches a curve that counts a
-/// run that had ended as holding what it held, one that counts a run that did not reach the job's
-/// age, and a point read at the wrong age.
+/// run that had ended as holding what it held, or as holding 0 (half a full compile after the short
+/// runs' end for a job younger than them), and a point read at the wrong age.
 #[test]
 fn the_model_of_the_class_is_the_sum_s_curve() {
     let mut a = Host::new(&[120, 1_200, 1_320]);
@@ -231,7 +231,7 @@ fn first_over(ages: &[u64]) -> Option<(u64, u64, u64)> {
 
 /// Asserts a compile is refused on a host whose compiles, each over the rest of its life, will fill
 /// it: the host's sum is the model's, second by second from the 62nd to the end of the runs (the 20
-/// compiles, each the mean of the runs that reached its age with the ended counted 0), and the
+/// compiles, each the mean of the runs still running at each point, the ended left out), and the
 /// twenty-first is refused as `memory-curve` at the first point of its own curve where that sum and its
 /// figure do not fit 219,119 MiB, with the model's figures there. Catches a running job charged
 /// the most its class held from an age to its end at every offset, the growth still to come after

@@ -325,13 +325,12 @@ fn a_job_s_report_replaces_its_figure_now_and_fades_over_62_s() {
     assert_eq!(total, 2 * GIB);
 }
 
-/// Asserts a report is not carried by the share of the class's runs still running: two runs of
-/// `mixed` hold 1 GiB for 20 s and two for 60 s, and a job of it 10 s old reports 3 GiB. Its term
-/// is the 3 GiB now, then its curve (1 GiB until the runs of 20 s end at its age 20 s, 512 MiB, the
-/// mean with the ended runs counted 0, to the last run's end at 60 s) plus the 2 GiB faded, and
-/// nothing from 62 s. Catches a report charged as the larger of the report and the curve, or the
-/// report by the share of the runs still running (1.5 GiB while half of them run), and a report
-/// charged at every offset.
+/// Asserts a report is a correction of the curve: two runs of `mixed` hold 1 GiB for 20 s and two
+/// for 60 s, and a job of it 10 s old reports 3 GiB. Its term is the 3 GiB now, then its curve
+/// (1 GiB to the last run's end at its age 60 s: the runs still running hold 1 GiB at every point)
+/// plus the 2 GiB faded, and nothing from 62 s. Catches a report charged as the larger of the
+/// report and the curve, a curve diluted by the ended runs once the 20 s runs end (512 MiB), and a
+/// report charged at every offset.
 #[test]
 fn a_report_is_a_correction_of_the_curve_not_a_floor_under_it() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -355,8 +354,8 @@ fn a_report_is_a_correction_of_the_curve_not_a_floor_under_it() {
     let expected = [
         3 * GIB,
         after(9_999, GIB),
-        after(10_000, GIB / 2),
-        after(49_999, GIB / 2),
+        after(10_000, GIB),
+        after(49_999, GIB),
         after(50_000, 0),
         0,
     ];
@@ -387,14 +386,14 @@ fn a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger() {
 }
 
 /// Asserts the population of a job's curve: two runs of `ends` hold 1200 MiB for 10 s and two for
-/// 40 s. A job that started at the walk (on `a`) is charged the mean of the four runs with the two
-/// that ended counted 0: 1200 MiB for 10 s, 600 MiB to 40 s and nothing after; a job 20 s old (on
-/// `b`), which the short runs did not reach, is charged the long runs' 1200 MiB until they end,
-/// 20 s on, and nothing after. Catches an ended run left out of the mean beside the runs still
-/// running (1200 MiB from 10 s on `a`), a charge kept after the runs ended, and a run short of the
-/// job's age counted in its curve (600 MiB at the start on `b`).
+/// 40 s. A job that started at the walk (on `a`) is charged, at each moment, the mean of the runs
+/// still running then: 1200 MiB for 10 s, then the long runs' 1200 MiB to 40 s (the two that ended
+/// are left out, not counted 0) and nothing after; a job 20 s old (on `b`) is charged the long
+/// runs' 1200 MiB until they end, 20 s on, and nothing after. Catches an ended run counted 0 (600
+/// MiB from 10 s on `a`), a charge kept after the runs ended, and a run short of the job's age
+/// counted 0 in its curve (600 MiB at the start on `b`).
 #[test]
-fn an_ended_run_counts_zero_and_a_run_short_of_the_job_s_age_is_left_out() {
+fn an_ended_run_is_left_out_of_the_points_past_its_end() {
     let (mut engine, tables) = world(Curves::Shadow);
     let (short, long) = (held(10, 1200), held(40, 1200));
     let series = [short.clone(), long.clone(), short, long];
@@ -413,7 +412,7 @@ fn an_ended_run_counts_zero_and_a_run_short_of_the_job_s_age_is_left_out() {
     let at = [0, 9_999, 10_000, 39_999, 40_000];
     assert_eq!(
         term_of(&young, "ends-new", &at),
-        [1200, 1200, 600, 600, 0].map(mib)
+        [1200, 1200, 1200, 1200, 0].map(mib)
     );
     let older = sum_of(&mut engine, "b");
     let at = [0, 19_999, 20_000];
@@ -593,16 +592,16 @@ fn the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_
 }
 
 /// Asserts a mixed class's curve at the placer: nine runs of `mixed` hold 1000 MiB for 10 s and one
-/// holds it for 40 s. A job that started at the walk is the mean with the nine ended runs counted
-/// 0, 1000 MiB for 10 s and 100 MiB to 40 s; a job 20 s old is the long run, 1000 MiB for 20 s. On a
-/// host held to 2200 MiB that runs one of the older job (the reading, 1000 MiB, shows it), the first
-/// queued job is placed (2000 MiB for 10 s, 1100 for 10 and 100 to 40 s: the host's sum after) and
-/// the second is refused as `memory-curve` at offset 0 with 2000 MiB counted and its 1000 MiB new.
-/// The runs all weigh the same, so the long run is exactly a tenth. Catches a young job charged
-/// the long run's 1000 MiB for 40 s (which would refuse the first at 2000 + 1000 over the run's
-/// end).
+/// holds it for 40 s. A job that started at the walk is, at each moment, the mean of the runs still
+/// running then: 1000 MiB for 40 s (the ended runs are left out, not counted 0); a job 20 s old is
+/// the long run, 1000 MiB for 20 s. On a host held to 2200 MiB that runs one of the older job (the
+/// reading, 1000 MiB, shows it), the first queued job is placed (2000 MiB for 20 s, then 1000 to
+/// 40 s: the host's sum after) and the second is refused as `memory-curve` at offset 0 with 2000 MiB
+/// counted and its 1000 MiB new. Catches a young job charged a tenth of the long run after the
+/// short runs end (100 MiB), which rises to the long run's 1000 MiB once the job is older than
+/// them.
 #[test]
-fn nine_short_runs_and_one_long_run_charge_a_young_job_their_mean_and_an_older_job_the_long_run() {
+fn nine_short_runs_and_one_long_run_charge_a_young_and_an_older_job_the_runs_still_running() {
     let (mut engine, tables) = world(Curves::On);
     let mut series = vec![held(10, 1000); 9];
     series.push(held(40, 1000));
@@ -627,7 +626,7 @@ fn nine_short_runs_and_one_long_run_charge_a_young_job_their_mean_and_an_older_j
     let young = term_of(&held, "q-1", &[0, 9_999, 10_000, 39_999, 40_000]);
     assert_eq!(young[..2], [mib(1000), mib(1000)]);
     assert_eq!(young[4], 0);
-    assert_eq!(young[2..4], [mib(100), mib(100)]);
+    assert_eq!(young[2..4], [mib(1000), mib(1000)]);
     let at = [0, 9_999, 10_000, 19_999, 20_000, 39_999, 40_000];
     let totals = at.map(|ms| held.total_at(ms));
     assert_eq!(totals[..2], [mib(2000), mib(2000)]);

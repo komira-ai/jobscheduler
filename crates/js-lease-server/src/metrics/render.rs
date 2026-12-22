@@ -582,8 +582,9 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
 /// and `js_host_sum_predictions_total`): for each host, resource, offset ahead and definition,
 /// what its first reading at or after the moment (within 15 s of it) showed less what its sum
 /// predicted for the moment, summed with its sign and without it, and how many pairs. The
-/// definitions are `ended0` (the sum placement reads, a run that has ended counting 0) and
-/// `survivor` (each point the mean over only the runs that reached it). Nothing is placed by them.
+/// definitions are `survivor` (the sum placement reads, each point the mean over only the runs
+/// that reached it) and `ended0` (the sum as placement once read it, a run that has ended counting
+/// 0). Nothing is placed by them.
 fn predictions(out: &mut String, predictions: &BTreeMap<HostId, HostErrors>) {
     let mut rows: Vec<(String, js_sched_placer::curves::Errors)> = Vec::new();
     for (host, errors) in predictions {
@@ -603,7 +604,7 @@ fn predictions(out: &mut String, predictions: &BTreeMap<HostId, HostErrors>) {
         }
     }
     let name = "js_host_sum_prediction_error_signed_sum";
-    let help = "What each host's first reading at or after a moment (within 15 s of it) showed less what its sum predicted for the moment, summed over the pairs with its sign, in thousandths of a core for resource cpu and in bytes for memory. offset_seconds is how far ahead the prediction was made (0, 60, 300 or 900); definition is ended0 (the sum placement reads, a run that has ended counting 0) or survivor (each point the mean over only the runs that reached it). A placement on the host since the prediction drops it. Nothing is placed by it.";
+    let help = "What each host's first reading at or after a moment (within 15 s of it) showed less what its sum predicted for the moment, summed over the pairs with its sign, in thousandths of a core for resource cpu and in bytes for memory. offset_seconds is how far ahead the prediction was made (0, 60, 300 or 900); definition is survivor (the sum placement reads, each point the mean over only the runs that reached it) or ended0 (the sum as placement once read it, a run that has ended counting 0). A placement on the host since the prediction drops it. Nothing is placed by it.";
     family(out, name, "gauge", help);
     for (labels, errors) in &rows {
         let _ = writeln!(out, "{name}{{{labels}}} {}", errors.signed);

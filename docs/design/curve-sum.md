@@ -30,32 +30,36 @@ A class's curve is 128 points and `period_secs`: the smallest power of two `p` o
 kept run's length (rounded up to a second), and never below the largest granularity among the kept runs. Each kept run is
 brought to the period by combining its points in pairs exactly as the agent does, and never by interpolation: a CPU point is the
 mean of the points it replaces, weighted by the time each covers, a memory point their maximum. A run reaches point `j` when
-`j * p` is less than its length; a point past a run's end is 0 for that run.
+`j * p` is less than its length. A run has no figure at a point past its end, and the class's curve does not count it there.
 
 So a class whose runs last twenty minutes has a period of 16 s (128 x 16 = 2,048 s), and a class of 3 s runs has a period of
 1 s and three points above 0, which a 2 s layout would have smeared.
 
-## 3. A job's term: the curve at the job's own age
+## 3. A job's term: the mean of the runs still running at each point
 
-A job of age `t` is conditioned on having reached it. Of the class's kept runs, those at least `t` long count (every run for a
-new job), each by the recency weight of the profile (`2^(-age / 6 h)` from the run's end). If their weights sum to 0 they weigh
-alike. Point `j` of the job's curve is the weighted mean, over those runs, of the run's point `j` at the period, a run that did
-not reach `j` counting 0. CPU leaves in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one rounding
-to the nearest at the end. There is no floor, no margin, no 90th percentile, no cap at the flat booking and no cold figure
+Each kept run counts by the recency weight of the profile (`2^(-age / 6 h)` from the run's end, newest 64 runs). If the weights
+of the runs that reached a point sum to 0 they weigh alike. Point `j` of a class's curve is the weighted mean, over the kept
+runs that reached `j`, of the run's point `j` at the period. A run that ended before `j` is left out of that point and never
+counts 0 there. A point no kept run reached is 0 and ends the term. A run that reached point `j` was at least `j` periods long,
+so the figure at a point is the same whatever the age of the job it is read for (`ClassCurve::at`): a job's charge at a
+moment of its age does not change as the job outlives the class's shorter runs. CPU and memory are read alike. CPU leaves
+in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one rounding to the nearest at the end. There is no floor, no margin, no 90th percentile, no cap at the flat booking and no cold figure
 for a class that has a run.
 
 The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
-past the last point any counted run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
+past the last point any kept run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
 summed at their own ages, and a term ends where the class's runs end. A new job is a job of age 0.
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its kind's runs (`--placement-kind-curves`,
 on by default), for memory, as its target class's. A job that **has no curve** has its flat figure for the first 62 s and nothing
-after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, a job that has outlived
-every kept run (no run is `t` long). The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, or a job older than
+every kept run (`ClassCurve::at` gives `None`; this is unchanged by the survivor reading). A job exactly as old as the
+longest kept run, at a whole number of periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the
+flat figure. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
 runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its kind's, its client's, and the cold CPU (22 cores by default,
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
-target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its CPU or its memory,
-or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
+target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
+CPU or its memory, or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
 
 ## 4. The host sum
 
@@ -134,11 +138,12 @@ memory is the 90th-percentile curve of its profile, which no host is charged by.
   curve; the flat bookings stay as `..._flat_...`, and `..._max_...` and `..._max_offset_seconds` give the largest total and
   where it is first reached ([configuration.md](configuration.md), "The metrics port").
 - The recorder (`js_host_sum_prediction_*`) keeps, as a walk begins, what each host's CPU and memory sums predict now and 60,
-  300 and 900 s ahead, by the sum placement reads (`ended0`) and by the same sum with each point the mean of only the runs that
-  reached it (`survivor`), and compares them with the host's first reading at or after the moment (within 15 s). It places and
-  refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
+  300 and 900 s ahead, by the sum placement reads (`survivor`: each point the mean of only the runs that reached it,
+  `ClassCurve::at`) and by the earlier reading (`ended0`: a run that ended counts 0, conditioned on the job's own age,
+  `ClassCurve::at_ended0`), kept only so the recorder can measure the cost of the change, and compares them with the
+  host's first reading at or after the moment (within 15 s). It places and refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
 
-## 8. The decision: ended runs count 0, at the job's own age, and no margin is added
+## 8. The decisions: how an ended run counts, and no margin is added
 
 Memory charge steps E and F (komira-ai/jobscheduler#1486 and komira-ai/jobscheduler#1490) charged a job, at each age ahead,
 the mean of only the runs still running there (the remaining row, a survivor mean), and the CPU curve's slot mean read only the
@@ -147,13 +152,34 @@ short ones end on, for every young job of the class at once. A case measured und
 komira-ai/jobscheduler#1377, which steps E and F restored: 19 running compiles that held 82,962 MiB were charged 208,101 MiB
 at 320 s ahead ([memory-over-time.md](memory-over-time.md), section 2, "Why ended runs count as 0").
 
-This page reverses it. A run that has ended counts **0** at every point past its end, so the curve is the class's expected use
+The page then reversed it. A run that has ended counts **0** at every point past its end, so the curve is the class's expected use
 at each age, and a job is **conditioned on its own age** by dropping the runs shorter than it. A young job is the mean with the
 short runs counted 0; a job older than the short runs is what the long ones held, since a job still running then is one of
-them. The survivor mean is no longer what placement reads: the recorder computes it beside the sum (`survivor`) to measure it.
+them. The recorder computed the survivor mean beside the sum (`survivor`) to measure it.
 No margin is added anywhere: no 90th percentile, no 1.2x and 128 MiB, no floor, no cold figure for a class with a run, no
 250 m step. A prediction that is too low is corrected by the reading, which lowers and raises the sum and fades over 62 s, and,
 for memory, by swap.
+
+**The reading placement has now.** The ended-0 reading was reversed in turn. A class whose kept runs mixed short runs (cache
+hits) with long, large compiles charged a new job the diluted mean. Once the jobs outlived the short runs, each was charged the
+long runs alone, and a host's sum rose about threefold with no new placement: about 31 compiles per host had been admitted, the
+sum of the same jobs a minute later stood about 240 GiB above the reading it was checked against, and swap was full. The owner
+decided that placement reads each class's curve as the recency-weighted mean of the runs still running at each point, for CPU
+and memory, and that a run that ended never counts 0 after its end. The placement rule is kept literal:
+
+```text
+a job fits iff for every s >= 0:  sum_n curve_n(t_n + s) + curve_new(s) <= capacity
+```
+
+for CPU and for memory, with no margin; swap and zswap are the margin, and nothing kills a job for memory. Because a point's
+figure no longer depends on the job's age, the sum a placement is checked against is what the same jobs are counted at later,
+unless a reading or a new job raises it. A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not
+learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
+that is fixed where the run is killed, not here.
+
+The cost is known and is measured by the recorder: the case above (19 compiles that held 82,962 MiB, charged 208,101 MiB at 320 s
+ahead) is again charged as the survivor mean charges it, and the `ended0` definition of `js_host_sum_prediction_*` measures
+the difference. A job older than every kept run is unchanged: it has no curve and is charged its flat figure for 62 s.
 
 ## 9. Known limits
 

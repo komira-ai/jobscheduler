@@ -15,13 +15,15 @@
 //! newer one comes, so a host whose agent is late (a thrashing host's agent samples and sends
 //! slowly), or whose heartbeats bring no reading, is judged by what it last showed and never reads
 //! as room. The sum's total `s` ahead is ([`super::memory_sum`] says how each term is read):
-//! - each live job's term: its class's memory curve conditioned on the job having reached its age,
-//!   read from that age on (a term ends where the class's runs end, and a run that ended counts 0
-//!   from its end); a job whose class has kept no run, or that has outlived every kept run, is its
-//!   flat figure for the first 62 s and nothing after; a job that named its memory is its booking
-//!   for its life. A job with a fresh report of its own from its host (at most [`FRESH_MS`] old)
-//!   is corrected by it: the report less its curve now, fading over 62 s. There is no 90th
-//!   percentile, margin, cap at the flat booking or floor;
+//! - each live job's term: its class's memory curve read from the job's age on, each point the
+//!   recency-weighted mean of the kept runs still running there (a run that ended is left out of
+//!   the points past its end, never counted 0, so what a job is charged at a moment of its age does
+//!   not change as it outlives the shorter runs; a term ends where the class's longest run ends); a
+//!   job whose class has kept no run, or that has outlived every kept run, is its flat figure for
+//!   the first 62 s and nothing after; a job that named its memory is its booking for its life. A
+//!   job with a fresh report of its own from its host (at most [`FRESH_MS`] old) is corrected by
+//!   it: the report less its curve now, fading over 62 s. There is no 90th percentile, margin, cap
+//!   at the flat booking or floor;
 //! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
 //!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
 //!   the flat bookings of the host's jobs;
@@ -539,6 +541,10 @@ impl Engine {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "memory_aging_tests.rs"]
+mod aging_tests;
 
 #[cfg(test)]
 #[path = "memory_cap_tests.rs"]

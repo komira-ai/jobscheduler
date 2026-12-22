@@ -5,7 +5,8 @@
 //! At each walk, each host the room holds to a memory capacity whose memory the walk judges (with
 //! its last reading, or none yet), and each other such host with a fresh reading, has the sum of:
 //! - each live job's term ([`Engine::live_memory`]): for a job that left its memory at 0, its
-//!   class's curve conditioned on its age ([`JobSizes::ahead_of`]); the curve of its target class
+//!   class's curve read from its age, each point the recency-weighted mean of the kept runs still
+//!   running there ([`JobSizes::ahead_of`]); the curve of its target class
 //!   when its own has kept no memory run; its flat figure for the first 62 s when no kept run of
 //!   either remains, with the class's last 32 peaks' mean as the figure and no margin; a job that
 //!   named its memory, or whose record is not read, is its booking for its life. A job with a
@@ -96,7 +97,7 @@ impl Engine {
     }
 
     /// What a live job `age_ms` old at `now` is predicted to hold from now, in bytes, before its
-    /// own report corrects it (the module's doc): its class's curve conditioned on its age, its
+    /// own report corrects it (the module's doc): its class's curve read from its age, its
     /// flat figure for [`FLAT_TERM_MS`] when its class has none or it has outlived every kept run
     /// ([`JobSizes::ahead_of`]), its booking for its life when it named its memory or its record is
     /// not read, and its booking for [`FLAT_TERM_MS`] while no host's bounds are known.

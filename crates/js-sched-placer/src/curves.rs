@@ -230,11 +230,11 @@ impl RecordResource {
 /// How a prediction of a host's total at an offset is read from the jobs' classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RecordDefinition {
-    /// The sum placement reads: each point the weighted mean over every kept run of the class that
-    /// lasted as long as the job has, a run that ended counting 0.
+    /// The sum as placement once read it, for measuring: each point the weighted mean over every
+    /// kept run of the class that lasted as long as the job has, a run that ended counting 0.
     Ended0,
-    /// Each point the weighted mean over only the runs that reached it, which leaves out the runs
-    /// that ended.
+    /// The sum placement reads: each point the weighted mean over only the runs that reached it,
+    /// which leaves out the runs that ended.
     Survivor,
 }
 

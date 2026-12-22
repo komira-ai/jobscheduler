@@ -1,14 +1,16 @@
 //! What a job's class says of the job, read as the placer's host sum reads it: for a job of a class
 //! at an age, its term of one resource at each moment ahead of it ([`JobSizes::ahead_of`]).
 //!
-//! The term is the class's curve conditioned on the job having reached its age
-//! ([`js_sizing::ClassCurve::at`]), CPU in millicores, memory in bytes, with nothing added to it and
-//! nothing held to a floor or a ceiling. A job whose class has kept no run of the resource, or that
-//! has outlived every run the class kept, has no curve: it is charged its flat figure, which this
-//! reads from the history beside the curve (the CPU of the first of its class, its kind and its
-//! client that has a CPU sample, the cold CPU of the server when none has, never more than the cores
-//! of a host; the memory of its class's last 32 samples, [`JobSizes::mean_memory_under`], the cold
-//! memory of the server when no history has one) and holds for [`FLAT_TERM_MS`] ([`Ahead::term`]).
+//! The term is the class's curve read from the job's age ([`js_sizing::ClassCurve::at`]): at each
+//! moment, the mean of the kept runs still running then, weighted by how recently each ended, so
+//! what a job is charged at a moment of its age does not change as it ages. CPU in millicores,
+//! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling. A job whose
+//! class has kept no run of the resource, or that has outlived every run the class kept, has no
+//! curve: it is charged its flat figure, which this reads from the history beside the curve (the
+//! CPU of the first of its class, its kind and its client that has a CPU sample, the cold CPU of
+//! the server when none has, never more than the cores of a host; the memory of its class's last 32
+//! samples, [`JobSizes::mean_memory_under`], the cold memory of the server when no history has one)
+//! and holds for [`FLAT_TERM_MS`] ([`Ahead::term`]).
 
 use std::collections::BTreeMap;
 
@@ -59,7 +61,7 @@ impl Ahead {
 #[derive(Debug, Default)]
 pub(crate) struct CurveCache {
     curves: BTreeMap<(Key, Resource), Option<ClassCurve>>,
-    survivors: bool,
+    ended0: bool,
 }
 
 impl CurveCache {
@@ -68,12 +70,12 @@ impl CurveCache {
         self.curves.clear();
     }
 
-    /// Reads the curves from now on by only the runs that reached each point when `on`
-    /// ([`js_sizing::ClassCurve::at_survivors`]), by every run that counts otherwise
-    /// ([`js_sizing::ClassCurve::at`]): the recorder measures the first against the second, and
-    /// nothing is placed by it. The curves read so far are kept.
-    pub(crate) fn survivors(&mut self, on: bool) {
-        self.survivors = on;
+    /// Reads the curves from now on as placement once read them when `on`, with a run that ended
+    /// counting 0 ([`js_sizing::ClassCurve::at_ended0`]), and by the runs still running at each
+    /// point otherwise ([`js_sizing::ClassCurve::at`]): the recorder measures the first against the
+    /// second, and nothing is placed by the first. The curves read so far are kept.
+    pub(crate) fn ended0(&mut self, on: bool) {
+        self.ended0 = on;
     }
 
     /// The curve of `resource` read for the class `key`, when one was read and the class has it.
@@ -113,10 +115,10 @@ impl JobSizes {
             Resource::Cpu => self.flat_cpu_of(keys, day_of(now), bounds),
             Resource::Memory => self.mean_memory_under(keys, day_of(now), bounds),
         };
-        let survivors = cache.survivors;
+        let ended0 = cache.ended0;
         let at = |curve: &ClassCurve| {
-            if survivors {
-                curve.at_survivors(age_ms)
+            if ended0 {
+                curve.at_ended0(age_ms)
             } else {
                 curve.at(age_ms)
             }
