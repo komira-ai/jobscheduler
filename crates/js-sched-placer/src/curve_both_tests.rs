@@ -2,7 +2,10 @@
 //! CPU curve fits the host's CPU sum at every point and its memory curve fits the host's memory
 //! sum at every point. Each pass is one walk over host `a`, 88 cores and 256 GiB held to
 //! [`ROOM`] of memory, read once 1 s before the walk (a fresh memory reading, and no CPU window
-//! yet, so the CPU is judged by the jobs' curves alone).
+//! yet, so the CPU is judged by the jobs' curves alone). The host holds one job of nothing that
+//! started before the reading ([`keeper`]: no CPU, no memory, no class), so the reading has a job
+//! in it and its [`USED`] counts in full as the host term; with no job running a reading is the
+//! host's own use and never raises the sum.
 //!
 //! Two classes are taught 24 runs of 60 s that each record both series, flat:
 //! - `cpu-heavy` uses 8 cores and holds 1 GiB;
@@ -10,12 +13,13 @@
 
 use std::collections::BTreeMap;
 
-use js_jobs::{Booked, Capacity, JobId, JobRecord};
+use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord};
 use js_sched::RefusalKind;
 use js_sizing::{JobCurve, faded};
 use js_types::HostId;
 use js_types::sched::usage::NodeLoad;
 
+use super::LiveJob;
 use super::tests::{NOW_MS, declaring, forwarding, port_held};
 use crate::curves::CurveSettings;
 use crate::engine::jobs::OpenHost;
@@ -31,7 +35,8 @@ const MIB: u64 = 1 << 20;
 /// The memory the room holds host `a` to: its schedulable memory.
 const ROOM: u64 = 100 * GIB;
 
-/// What host `a` reads in use before the walk: 1 GiB, which no job accounts for.
+/// What host `a` reads in use before the walk: 1 GiB, which no job accounts for (its one job,
+/// [`keeper`], holds nothing).
 const USED: u64 = GIB;
 
 /// The CPU host `a` may be summed to: its 88 cores.
@@ -41,8 +46,34 @@ const LIMIT: u64 = 88_000;
 const HEAVY_CPU: u64 = 8_000;
 const LIGHT_CPU: u64 = 250;
 
-/// Host `a` under `--placement-curves on`, taught both classes and read once: the engine, its
-/// job tables and the host as the walk offers it.
+/// A live job on `a` that books and holds nothing and has no class, started 10 s before
+/// [`NOW_MS`] (before the reading, 1 s before it): its curves are 0 at every point, and it is a job
+/// that ran when the host was read, so the host's reading counts in full beyond the jobs.
+fn keeper(engine: &mut Engine) {
+    let (job, on) = (JobId::parse("keeper").unwrap(), host("a"));
+    let booked = Booked::Shape {
+        cpu_millis: 0,
+        memory_bytes: 0,
+        disk_bytes: 0,
+        accelerators: 0,
+        open_files: 0,
+    };
+    engine.take_job(&job, &on, booked, Vec::new(), false);
+    let held = LiveJob {
+        allocation: AllocationId::from_bits([7; 16]),
+        host: on,
+        flat_millis: 0,
+        memory_bytes: 0,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(NOW_MS - 10_000),
+        cpu_keys: None,
+    };
+    engine.book.live.insert(job, held);
+}
+
+/// Host `a` under `--placement-curves on`, taught both classes, holding [`keeper`] and read once:
+/// the engine, its job tables and the host as the walk offers it.
 fn host_a() -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
     let settings = Settings {
         curves: Curves::On,
@@ -61,6 +92,7 @@ fn host_a() -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
         ..NodeLoad::default()
     };
     engine.heard(&host("a"), Some(&reading), at(NOW_MS - 1_000));
+    keeper(&mut engine);
     let capacity = Capacity {
         cpu_millis: 88_000,
         memory_bytes: ROOM,

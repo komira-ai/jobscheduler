@@ -6,7 +6,9 @@
 //! schedulable memory. A job the walk places is then in the sum by the curve it was tested by. Each walk is over
 //! host `a`, 88 cores and 256 GiB held to a room the test names, read once 1 s before the walk with
 //! [`USED`] in use (a fresh memory reading, and no CPU window, so the CPU is judged by the jobs'
-//! curves alone).
+//! curves alone). The host also holds [`KEEPER`], a job of nothing that started long before the
+//! reading, so the reading saw a job and counts in full as the host's own memory beside the jobs
+//! (a reading no job ran in is no job's and is never above 0 in the sum).
 //!
 //! The classes are taught 24 runs each, memory only:
 //! - `compile` holds 1 GiB for 40 s, then 15 GiB for 20 s: its peak comes late;
@@ -50,6 +52,10 @@ const PEAK: u64 = 15 * GIB;
 /// What a job of `short` or `long` is charged while its runs held memory.
 const EIGHT: u64 = 8 * GIB;
 
+/// The job of nothing host `a` holds: it books no memory and no cores, has no class, and started
+/// 100 s before [`NOW_MS`], so the reading saw it and counts in full beside the jobs.
+const KEEPER: &str = "keeper";
+
 /// What a running job books flat: the mean charge does not read it.
 const BOOKED: u64 = 16 * GIB;
 
@@ -62,7 +68,8 @@ fn series(parts: &[(usize, u32)]) -> Vec<u32> {
 }
 
 /// Host `a` under `--placement-curves on`, held to `room` of memory, taught the three classes and
-/// read once with `used` in use: the engine, its job tables and the host as the walk offers it.
+/// read once with `used` in use, and holding [`KEEPER`]: the engine, its job tables and the host as
+/// the walk offers it.
 fn host_a(room: u64, used: u64) -> (Engine, Tables, BTreeMap<HostId, OpenHost>) {
     let settings = Settings {
         curves: Curves::On,
@@ -93,6 +100,7 @@ fn host_a(room: u64, used: u64) -> (Engine, Tables, BTreeMap<HostId, OpenHost>) 
         ..NodeLoad::default()
     };
     engine.heard(&host("a"), Some(&reading), at(NOW_MS - 1_000));
+    keeper(&mut engine);
     let capacity = Capacity {
         cpu_millis: 88_000,
         memory_bytes: room,
@@ -105,6 +113,32 @@ fn host_a(room: u64, used: u64) -> (Engine, Tables, BTreeMap<HostId, OpenHost>) 
         ..OpenHost::default()
     };
     (engine, tables, BTreeMap::from([(host("a"), offer)]))
+}
+
+/// [`KEEPER`] on host `a`: a live job booking nothing, charged 0, started before the reading.
+fn keeper(engine: &mut Engine) {
+    let job = JobId::parse(KEEPER).unwrap();
+    let booked = Booked::Shape {
+        cpu_millis: 0,
+        memory_bytes: 0,
+        disk_bytes: 0,
+        accelerators: 0,
+        open_files: 0,
+    };
+    engine.take_job(&job, &host("a"), booked, Vec::new(), false);
+    let mut bits = [0u8; 16];
+    bits[..KEEPER.len()].copy_from_slice(KEEPER.as_bytes());
+    let held = LiveJob {
+        allocation: AllocationId::from_bits(bits),
+        host: host("a"),
+        flat_millis: 0,
+        memory_bytes: 0,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(NOW_MS - 100_000),
+        cpu_keys: None,
+    };
+    engine.book.live.insert(job, held);
 }
 
 /// A job of `class` on host `a`, started `age_ms` before [`NOW_MS`] and booking [`BOOKED`] flat, as

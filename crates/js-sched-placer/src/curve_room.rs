@@ -13,7 +13,8 @@
 //! 62 s and nothing after; a job placed and not started is a term at age 0. What the scheduler
 //! holds beyond the jobs, `L`, is added at every offset, and the host's reading is one signed host
 //! term `h` faded into the sum over the next 62 s ([`js_sizing::FADE_PERMILLE`]): the reading less
-//! what the jobs it holds are predicted to be using and less `L` ([`reading`]). Nothing is a
+//! what the jobs it holds are predicted to be using and less `L` ([`reading`]), never above 0 when
+//! no job ran in the reading, which is then the host's own use and no job's. Nothing is a
 //! maximum of two figures and no job is counted in the reading and again as itself.
 //!
 //! A job fits the host when, at every point of its curve above 0, the largest total over the
@@ -52,7 +53,9 @@
 //! joins that host's sum from that start for the rest of the walk (`jobs_backfill`): a job behind
 //! it takes that host only if it fits the sum with the held job in it, so a job submitted later
 //! takes none of the room it waits for there; and since its curve is held to each host's cores,
-//! the host it holds fits it once the host's other jobs' curves and its reading leave room.
+//! the host it holds fits it once the host's other jobs' curves and its reading leave room: a
+//! host with no job running leaves all its cores but what the scheduler holds there beyond its
+//! jobs, whatever its own use.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -433,12 +436,15 @@ impl Engine {
         let read = view.as_ref().and_then(reading::reading_of);
         let read = read.zip(self.reading_window(host));
         let host_term = read.map_or(0, |(read, window)| {
+            let ran = started_at
+                .iter()
+                .any(|started| reading::ran_in(*started, window));
             let held = terms.iter().zip(&started_at);
             let held = held.map(|(term, started)| {
                 reading::in_reading(term.curve().value_at(0), *started, window)
             });
             let held = held.fold(0u64, u64::saturating_add);
-            let signed = reading::host_term(read, held, leases);
+            let signed = reading::host_term(read, held, leases, ran);
             signed.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
         });
         HostTable::new(HostSum::new(terms, leases, host_term), cores)

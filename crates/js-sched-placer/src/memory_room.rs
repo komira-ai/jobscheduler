@@ -31,9 +31,11 @@
 //!   actions group held ([`js_types::sched::usage::NodeLoad::jobs_memory_bytes`], the parent of
 //!   every lease's group, swap and zswap counted once); an agent that does not send it is read by
 //!   the host's non-file memory with its swap in use
-//!   ([`js_types::sched::usage::NodeLoad::host_swap_used_bytes`]).
+//!   ([`js_types::sched::usage::NodeLoad::host_swap_used_bytes`]). A reading that saw no job is
+//!   the host's own memory and no job's: its host term is never above 0 (`memory_sum`).
 //!
-//! So the total now is the reading, and a reading that falls lowers the sum as it rises raise it.
+//! So the total now is the reading once it saw a job, and a reading that falls lowers the sum as
+//! it rises raise it.
 //! A queued job fits such a host when, at every point of its memory curve above 0, the largest
 //! total over the point plus the point's figure is within the host's schedulable memory
 //! ([`Engine::within_memory`]): jobs whose peaks come at different times share the host, and one

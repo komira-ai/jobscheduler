@@ -371,7 +371,8 @@ total(s)  = max(0, sum_j term_j(s) + L + fade(s) x h)        the host's sum
   the jobs that were in the reading, less `L`. A job placed and not started, or started after the window closed, is not
   in the reading and is not subtracted; one that started inside the window is subtracted by the share of the window it
   ran. With no usable reading `h` is 0. The reading is the newest window alone, not the larger of the last two, so a fall
-  lowers the sum at once.
+  lowers the sum at once. A reading no job ran in is the host's own use and no job's: `h` is then at most 0
+  ([curve-sum.md](curve-sum.md), section 4).
 - `fade(s)` is the share of a correction still there `s` ahead (`FADE_PERMILLE` in `crates/js-sizing/src/host_sum.rs`,
   steps of 2 s): 1 now, 0.76 at 2 s, 0.48 at 6 s, 0.20 at 16 s, 0.10 at 30 and 40 s, 0 from 62 s on; a faded figure is
   rounded up for both signs. MEASURED over three hours of the farm's ended jobs on its five 88-core Linux hosts: the

@@ -18,7 +18,10 @@
 //!   predicted to hold now (its report when it has a fresh one, else its curve now), faded the
 //!   same way. A job seen by the reading is one that had started by the time the reading was
 //!   taken: a job placed and not started, or started after it, is not subtracted, so the
-//!   reading's memory is not counted as the job's and again in the host term. A judged host not
+//!   reading's memory is not counted as the job's and again in the host term. A reading that saw
+//!   no job is the host's own memory and no job's: its host term is never above 0, so an idle
+//!   host's own memory (where the reading is the whole host's, as a Mac's agent sends it) does not
+//!   keep a job off it, as the CPU sum does not count an idle host's own use. A judged host not
 //!   read since the engine took it up has no host term: its jobs and leases are its sum, as the
 //!   CPU sum of a host with no reading is.
 //!
@@ -39,9 +42,11 @@ use crate::sizes::{Curves, FLAT_TERM_MS, JobSizes, Resource};
 
 /// The host term, signed: what the reading `used` shows beyond what the jobs it saw are predicted
 /// to hold (`in_reading`) and the scheduler's other leases `leases`, held to the 64 bits the sum
-/// reads.
-fn host_term(used: u64, in_reading: u64, leases: u64) -> i64 {
+/// reads; never above 0 when the reading saw no job (`saw_jobs` false), whose memory is then the
+/// host's own and no job's (the module's doc).
+fn host_term(used: u64, in_reading: u64, leases: u64, saw_jobs: bool) -> i64 {
     let signed = i128::from(used) - i128::from(in_reading) - i128::from(leases);
+    let signed = if saw_jobs { signed } else { signed.min(0) };
     signed.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
@@ -61,7 +66,7 @@ impl Engine {
         let read_ms = self.memory_reading(host).map(|(at, _)| at.as_millis());
         let mut ids = Vec::with_capacity(jobs.len());
         let mut terms = Vec::with_capacity(jobs.len());
-        let (mut flat, mut seen) = (0u64, 0u64);
+        let (mut flat, mut seen, mut saw_jobs) = (0u64, 0u64, false);
         for (job, held, report) in jobs {
             let age = held
                 .started_ms
@@ -74,6 +79,7 @@ impl Engine {
             let in_reading = held.started_ms.zip(read_ms);
             if in_reading.is_some_and(|(started, read)| started <= read) {
                 seen = seen.saturating_add(term.at(0));
+                saw_jobs = true;
             }
             flat = flat.saturating_add(held.memory_bytes);
             ids.push(job);
@@ -85,7 +91,7 @@ impl Engine {
                 .saturating_add(view.vm_memory_bytes);
             all.saturating_sub(flat)
         });
-        let host_term = used.map_or(0, |used| host_term(used, seen, leases));
+        let host_term = used.map_or(0, |used| host_term(used, seen, leases, saw_jobs));
         let sum = HostSum::new(terms, leases, host_term);
         HostCharge::new(sum, ids, limit)
     }

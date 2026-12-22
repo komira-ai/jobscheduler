@@ -564,14 +564,16 @@ fn a_queued_job_is_tested_by_its_curve_from_age_0() {
 
 /// Asserts the host's reading is what its actions group held when the agent sends it
 /// ([`NodeLoad::jobs_memory_bytes`], swap and zswap counted once), and the non-file memory with the
-/// swap in use when it does not: a reading of 3 GiB of working set and 2 GiB of swap in use, with
-/// 7 GiB held by the group, makes the host's sum 7 GiB at offset 0 on a host with no jobs, and with
-/// no group figure 5 GiB. Catches a reading that adds the swap to what the group already counts
-/// (9 GiB), and one that ignores the group figure.
+/// swap in use when it does not: a reading of 3 GiB of working set and 2 GiB of swap in use, with 7
+/// GiB held by the group, makes the host's sum 7 GiB at offset 0 on a host whose one job holds
+/// nothing and ran in the reading (so the reading counts in full, not as the host's own memory with
+/// no job), and with no group figure 5 GiB. Catches a reading that adds the swap to what the group
+/// already counts (9 GiB), and one that ignores the group figure.
 #[test]
 fn the_reading_is_what_the_actions_group_held_and_falls_back_to_working_set_and_swap() {
     let walked = |group: Option<u64>| {
         let (mut engine, _) = world(Curves::Shadow);
+        live(&mut engine, ("a", "keeper"), (None, 0), 10_000);
         let reading = NodeLoad {
             seq: 1,
             mono_usec: 1_000,
@@ -707,11 +709,13 @@ fn before_the_hosts_bounds_are_known_a_job_is_its_booking_for_62_s() {
 /// Asserts a job that names its memory on a judged host: a queued job that names 2 GiB is placed
 /// on `a`, whose reading shows 1 GiB in use, and adds those 2 GiB to the host's sum for its life
 /// (it has no class to charge it by, so its curve from age 0 is its booking, flat), beside the
-/// host term, which fades over 62 s. Catches a named memory charged by the class its job belongs
+/// host term, which fades over 62 s; `a` holds a job of nothing that ran in the reading, so the
+/// reading counts in full. Catches a named memory charged by the class its job belongs
 /// to, and one that ends with a curve.
 #[test]
 fn a_job_that_names_its_memory_is_counted_at_what_it_names_for_its_life() {
     let (mut engine, tables) = world(Curves::On);
+    live(&mut engine, ("a", "keeper"), (None, 0), 10_000);
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     let queued = [named(&tables, "n-1", 2 * GIB)];
     assert_eq!(place(&mut engine, &queued, ROOM), ["n-1@a"]);
@@ -725,4 +729,68 @@ fn a_job_that_names_its_memory_is_counted_at_what_it_names_for_its_life() {
     );
     assert_eq!(totals[2..], [2 * GIB, 2 * GIB]);
     assert_eq!(term_of(&held, "n-1", &at), [2 * GIB; 4]);
+}
+
+/// Asserts a job whose memory is all a host's room is placed on a host with no job running whose
+/// reading shows only the host's own memory: `a`, held to 20 GiB, is read at 4 GiB of the whole
+/// host's non-file memory (no figure of its jobs' group, as a Mac's agent sends it) with nothing
+/// on it; its sum is 0 now, with no correction, and a job that names the 20 GiB is placed there
+/// with no `memory-curve` refusal. Catches an idle host's own memory counted in its sum as a
+/// reading correction, which refused the job with 4 GiB counted on every pass.
+#[test]
+fn a_job_that_names_all_the_room_is_placed_on_a_host_whose_reading_saw_no_job() {
+    let (mut engine, tables) = world(Curves::On);
+    hear(&mut engine, "a", 4 * GIB, NOW_MS - 1_000);
+    let idle = sum_of(&mut engine, "a");
+    assert_eq!((idle.total_at(0), idle.correction_at(0)), (0, 0));
+    let queued = [named(&tables, "all", ROOM)];
+    assert_eq!(place(&mut engine, &queued, ROOM), ["all@a"]);
+    let refused = engine.take_refused();
+    assert!(
+        refused
+            .latest(&host("a"), RefusalKind::MemoryCurve)
+            .is_none()
+    );
+}
+
+/// Asserts a job's own report still corrects its term when the host's reading saw no job: on `a`,
+/// read at 4 GiB a second before the walk, a job that names 1 GiB started at the walk (after the
+/// reading) and its agent reports it holding 3 GiB. Its term now is the report, 3 GiB, the
+/// correction now is its +2 GiB, and the sum now is those 3 GiB: the reading, which saw no job,
+/// adds nothing. Catches a reading that saw no job counted on top of the jobs (7 GiB), and a
+/// report dropped with the host term (1 GiB).
+#[test]
+fn a_job_s_report_corrects_its_term_when_the_reading_saw_no_job() {
+    let (mut engine, _) = world(Curves::On);
+    live(&mut engine, ("a", "late"), (None, GIB), 0);
+    report(&mut engine, "a", &[("late", 3 * GIB)]);
+    hear(&mut engine, "a", 4 * GIB, NOW_MS - 1_000);
+    let held = sum_of(&mut engine, "a");
+    assert_eq!(term_of(&held, "late", &[0]), [3 * GIB]);
+    let plus = i64::try_from(2 * GIB).unwrap();
+    assert_eq!(held.correction_at(0), plus);
+    assert_eq!(held.total_at(0), 3 * GIB);
+}
+
+/// Asserts a reading that saw a job keeps all it shows beyond the jobs: on `a`, a job that names
+/// 1 GiB, started 10 s before the walk, is in the reading of 5 GiB a second before it, so the
+/// host term is +4 GiB and the sum now is 5 GiB, and a job that names 16 GiB is refused as
+/// `memory-curve` with 5 GiB counted against the room of 20 GiB, while one of 15 GiB is placed.
+/// Catches the host term dropped once a job is in the reading, which would take away the sum's
+/// cover for jobs that use more than they are charged.
+#[test]
+fn a_reading_that_saw_a_job_keeps_all_it_shows_beyond_the_jobs() {
+    for (gib, fits) in [(15, true), (16, false)] {
+        let (mut engine, tables) = world(Curves::On);
+        live(&mut engine, ("a", "seen"), (None, GIB), 10_000);
+        hear(&mut engine, "a", 5 * GIB, NOW_MS - 1_000);
+        let queued = [named(&tables, "next", gib * GIB)];
+        let placed = place(&mut engine, &queued, ROOM);
+        assert_eq!(placed.len() == 1, fits, "{gib} GiB");
+        let refused = engine.take_refused();
+        let figures = refused.latest(&host("a"), RefusalKind::MemoryCurve);
+        let figures = figures.map(|(_, figures)| (figures.counted, figures.new, figures.limit));
+        let expected = (!fits).then_some((5 * GIB, gib * GIB, ROOM));
+        assert_eq!(figures, expected, "{gib} GiB");
+    }
 }

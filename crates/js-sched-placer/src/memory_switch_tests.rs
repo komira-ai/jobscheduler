@@ -101,16 +101,26 @@ fn compile_new() -> Vec<u64> {
     [10, 10, 1, 1, 0, 0].map(|gib| gib * GIB).to_vec()
 }
 
+/// Host `on` runs `keeper-<on>`, a job of nothing (it names no class and books 0 bytes) that
+/// started 100 s before [`NOW_MS`], so before any reading the tests take: a job that ran in the
+/// reading, so the reading counts in full as the host's term (a reading that saw no job is the
+/// host's own memory and no job's, and never raises the sum).
+fn keeper(engine: &mut Engine, on: &str) {
+    let name = format!("keeper-{on}");
+    running(engine, (on, &name), (None, 0), Some(100_000));
+}
+
 /// An engine in mode `curves` over hosts `a` and `b`, both named for memory, saying hello as
-/// `shapes` (`a`'s, `b`'s), each running a job of `compile` that started at [`NOW_MS`] and one
-/// that named 3 GiB, and each read 1 s before [`NOW_MS`] at 1 GiB in use. The sums of `a` and
-/// `b` as a walk at [`NOW_MS`] that places nothing finds them.
+/// `shapes` (`a`'s, `b`'s), each running a job of `compile` that started at [`NOW_MS`], one that
+/// named 3 GiB and a [`keeper`], and each read 1 s before [`NOW_MS`] at 1 GiB in use. The sums of
+/// `a` and `b` as a walk at [`NOW_MS`] that places nothing finds them.
 fn charges_of(curves: Curves, shapes: [Shape; 2]) -> (Option<Held>, Option<Held>) {
     let (mut engine, tables) = world((curves, naming(&["a", "b"])), &["a", "b"], BIG);
     let model = queued_of(&tables, "model", "compile");
     let flat = flat_of("compile", BIG);
     for (on, shape) in ["a", "b"].into_iter().zip(shapes) {
         engine.host_up(&host(on), &shape, at(0));
+        keeper(&mut engine, on);
         let new = format!("new-{on}");
         running(&mut engine, (on, &new), (Some(&model), flat), Some(0));
         let named = format!("named-{on}");
@@ -132,18 +142,20 @@ fn charges(
 }
 
 /// What `a` or `b` of [`charges_of`] holds when it takes the sum: a job of `compile` that just
-/// started (10 GiB for 20 s, 1 GiB to 60 s), a job that named 3 GiB for its life, and the reading's
-/// 1 GiB, none of it seen, as the readings' correction at offset 0.
+/// started (10 GiB for 20 s, 1 GiB to 60 s), a job that named 3 GiB for its life, a job of nothing
+/// that ran in the reading, and the reading's 1 GiB, none of it any job's figure, as the readings'
+/// correction at offset 0.
 fn mean_charged() -> Held {
     let jobs = [13, 13, 4, 4, 3, 3].map(|gib| gib * GIB);
     (jobs.to_vec(), i64::try_from(GIB).unwrap())
 }
 
-/// Asserts a judged host whose agent reports a 64 GiB swap file and zswap on has the memory sum:
-/// on `a` and on `b` alike, a `compile` job that just started adds its curve, 10 GiB for 20 s and
-/// 1 GiB for 40 with no margin, and a job that named 3 GiB adds 3 GiB for its life, each compared
-/// whole. Catches a host that reports both facts charged by anything but its curves, or kept out of
-/// the walk's sums.
+/// Asserts a judged host whose agent reports a 64 GiB swap file and zswap on has the memory sum: on
+/// `a` and on `b` alike, a `compile` job that just started adds its curve, 10 GiB for 20 s and 1
+/// GiB for 40 with no margin, and a job that named 3 GiB adds 3 GiB for its life, each compared
+/// whole, beside a job of nothing that ran in the reading, so the reading's 1 GiB counts in full.
+/// Catches a host that reports both facts charged by anything but its curves, or kept out of the
+/// walk's sums.
 #[test]
 fn a_judged_host_reporting_swap_and_zswap_takes_the_memory_sum() {
     let (a, b) = charges(Curves::On, (&swapped(), &swapped()));
@@ -151,8 +163,9 @@ fn a_judged_host_reporting_swap_and_zswap_takes_the_memory_sum() {
     assert_eq!(b, Some(mean_charged()));
 }
 
-/// The jobs of `queued` a walk over host `a` alone, saying hello as `shape` and read 9 GiB in
-/// use, places under `curves`, the `memory-curve` refusal of `a` and its refusal for want of swap.
+/// The jobs of `queued` a walk over host `a` alone, saying hello as `shape`, running a [`keeper`]
+/// and read 9 GiB in use, places under `curves`, the `memory-curve` refusal of `a` and its refusal
+/// for want of swap.
 fn placed_as(
     curves: Curves,
     shape: &Shape,
@@ -160,6 +173,7 @@ fn placed_as(
 ) -> (Vec<String>, Option<Figures>, Option<NoSwap>) {
     let (mut engine, tables) = world((curves, naming(&["a"])), &["a"], BIG);
     engine.host_up(&host("a"), shape, at(0));
+    keeper(&mut engine, "a");
     let queued: Vec<_> = queued
         .iter()
         .map(|id| queued_of(&tables, id, "compile"))
@@ -341,16 +355,17 @@ fn a_host_that_takes_the_sum_charges_no_class_floor() {
     assert_eq!(on_b.job_at(&old, 0), Some(50 * GIB));
 }
 
-/// What a queued job of `compile` holds when it waits for hosts `a` and `b`, both named for
-/// memory and held to 20 GiB, `a` and `b` saying hello as `shapes` and read at `used` GiB: the
-/// starts of its memory there, in milliseconds from now, and the host and start it holds
-/// ([`Engine::reservation`]), as the walk's backfill asks at [`NOW_MS`] of the job in the form the
-/// walk offers it.
+/// What a queued job of `compile` holds when it waits for hosts `a` and `b`, both named for memory
+/// and held to 20 GiB, `a` and `b` saying hello as `shapes` and read at `used` GiB: the starts of
+/// its memory there, in milliseconds from now, and the host and start it holds
+/// ([`Engine::reservation`]), each host running a [`keeper`] so its reading counts in full, as the
+/// walk's backfill asks at [`NOW_MS`] of the job in the form the walk offers it.
 fn reserved(shapes: [Shape; 2], used: [u64; 2]) -> ([Option<u64>; 2], BTreeMap<HostId, u64>) {
     let (mut engine, tables) = world((Curves::On, naming(&["a", "b"])), &["a", "b"], BIG);
     let job = queued_of(&tables, "c-1", "compile");
     for ((on, shape), used) in ["a", "b"].into_iter().zip(shapes).zip(used) {
         engine.host_up(&host(on), &shape, at(0));
+        keeper(&mut engine, on);
         hear(&mut engine, on, (1, used * GIB), NOW_MS - 1_000);
     }
     let open = open_of(&[("a", Some(ROOM)), ("b", Some(ROOM))]);

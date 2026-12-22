@@ -3,11 +3,13 @@
 //!
 //! A host the settings book by curve has, for each walk, a table whose total at offset `s` is what
 //! its live jobs are predicted to use `s` from now, each at its own age, plus what the scheduler
-//! holds on it beyond them, plus the reading's correction faded in ([`HostSum`]). A job's term,
-//! and a new job's, is held to the host's cores at every point: a job uses at most every core the
-//! host has, so a curve whose peak is above them is the host's cores there and no more, and fits
-//! the host once nothing else is predicted there. The limit is the host's cores: the CPU slack
-//! (`--cpu-slack`) is the setting of a host judged by the scheduler's own test.
+//! holds on it beyond them, plus the reading's correction faded in ([`HostSum`]). A job's term, and
+//! a new job's, is held to the host's cores at every point: a job uses at most every core the host
+//! has, so a curve whose peak is above them is the host's cores there and no more, and fits the
+//! host once nothing else is predicted there. The host's own use with no job running is in no sum:
+//! a reading no job ran in adds nothing above 0 (`curve_reading.rs`). The limit is the host's
+//! cores: the CPU slack (`--cpu-slack`) is the setting of a host judged by the scheduler's own
+//! test.
 
 use js_sched::{CurveTerms, Refusal, RefusalKind};
 use js_sizing::{HostSum, JobCurve, JobTerm, Peak};

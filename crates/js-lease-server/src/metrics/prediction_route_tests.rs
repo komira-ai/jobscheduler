@@ -30,11 +30,12 @@ fn load(seq: u64, used: u64) -> NodeLoad {
 }
 
 /// Asserts the records through the mounted route, over a server whose placer is at `on` with two
-/// hosts. `host-b`, holding no job, reads 2 GiB at the pass, so its memory sum predicts 2 GiB at
-/// each offset by both definitions; `host-a` has no reading and so no sum. Two seconds after the
-/// pass `host-b` reads 3 GiB: GET /metrics answers, for `host-b`'s memory at offset 0 and by each
-/// definition, one pair with the reading 1 GiB above the prediction (the signed and the absolute
-/// sum 1073741824), the pair counts at the later offsets are 0, and no line names `host-a`.
+/// hosts. `host-b`, holding no job, reads 2 GiB at the pass, which is its own memory and no job's,
+/// so its memory sum predicts 0 at each offset by both definitions; `host-a` has no reading and so
+/// no sum. Two seconds after the pass `host-b` reads 3 GiB: GET /metrics answers, for `host-b`'s
+/// memory at offset 0 and by each definition, one pair with the reading 3 GiB above the prediction
+/// (the signed and the absolute sum 3221225472), the pair counts at the later offsets are 0, and no
+/// line names `host-a`.
 /// Catches a route whose scrape leaves out the placer's records, and readings that reach the
 /// placer from the server and never fill them.
 #[tokio::test]
@@ -83,8 +84,8 @@ async fn get_metrics_answers_each_hosts_pairs_by_resource_offset_and_definition(
             let found = lines(&format!("{name}{{"), labels);
             assert_eq!(found, [format!("{name}{{{labels}}} {value}")], "{body}");
         };
-        one(signed, &now, "1073741824");
-        one(absolute, &now, "1073741824");
+        one(signed, &now, "3221225472");
+        one(absolute, &now, "3221225472");
         one(pairs, &now, "1");
         one(pairs, &later, "0");
     }

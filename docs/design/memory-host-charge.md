@@ -74,7 +74,8 @@ The terms:
   saw is predicted to hold now (its report when it has a fresh one, else its curve at 0). A job the reading saw is one that
   had started by the time it was taken; a job placed and not started, or started after it, is not subtracted. That is the
   memory of the storage daemons, the agent and the kernel, and what the jobs hold beyond their curves, in full now and
-  faded over 62 s; it is not held at every offset (an earlier residual `R` was).
+  faded over 62 s; it is not held at every offset (an earlier residual `R` was). A reading that saw no job is the host's
+  own memory and no job's: `h` is then at most 0 ([curve-sum.md](curve-sum.md), section 4).
   - The reading is what the actions group held (`jobs_memory_bytes` of the heartbeat's load: the actions cgroup, the parent
     of every lease's group, swap and zswap counted once). An agent that does not send it is read as before: the host's
     non-file memory and its swap in use together (`host_swap_used_bytes`; 0 from an agent that does not send it). Pages in
