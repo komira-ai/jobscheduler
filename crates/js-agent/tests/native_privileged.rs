@@ -6,7 +6,8 @@
 //! account a removal deletes. What a hosted runner cannot do (change users) is done here.
 //!
 //! Every test is `#[ignore]`: each needs root and creates accounts on the machine it runs
-//! on. Build the binary on a Mac as an ordinary user (`cargo test -p js-agent --test
+//! on (the tests of `native_privileged/ipc.rs`, which read a fixed text, are the exception and
+//! run in the ordinary test run). Build the binary on a Mac as an ordinary user (`cargo test -p js-agent --test
 //! native_privileged --no-run`) and run it as root, from the machine that built it (the
 //! supervisor is the `js-agent` binary cargo built beside it, named at build time), with
 //! `--ignored --test-threads=1 --nocapture`. The tests work in a new directory they make,
@@ -51,7 +52,9 @@ use serde_json::json;
 const ROOT: &str = "JS_NATIVE_PRIV_ROOT";
 
 // For real: a job on loopback, a job that uses Metal, a job's mounts, the nice a job runs at, a
-// run's output put, and the VM runtime.
+// run's output put, and the VM runtime; and the reading of `ipcs` by owner and creator.
+#[path = "native_privileged/ipc.rs"]
+mod ipc;
 #[path = "native_privileged/loopback.rs"]
 mod loopback;
 #[path = "native_privileged/metal.rs"]
@@ -666,8 +669,8 @@ const SYSV_SHM: &str =
 /// wrapping, so with ten slots the eleventh run gets the first run's uid, as a new account.
 /// The first run makes a System V shared memory segment and leaves it: the profile does not
 /// deny System V IPC, so the segment is made, and the test requires that once the account
-/// is retired no IPC object belongs to its uid, its home and record are gone, and no file
-/// below the fixture's directory belongs to it. It fails, and says so, when the removal
+/// is retired `ipcs` lists no IPC object its uid owns or created (`ipc::owned_by`), its home
+/// and record are gone, and no file below the fixture's directory belongs to it. It fails, and says so, when the removal
 /// leaves the segment: that is the open risk, measured here. It catches a run that finds
 /// what an earlier run on its uid left.
 #[test]
@@ -697,11 +700,11 @@ fn a_reused_uid_sees_nothing_of_the_previous_run() {
         assert!(!has_record(&name), "the record of {name} is left");
         let ipcs = Command::new("/usr/bin/ipcs").arg("-a").output().unwrap();
         let listing = String::from_utf8_lossy(&ipcs.stdout);
-        let uid = uids[n].to_string();
-        let left = listing.split_whitespace().any(|word| word == uid);
+        let uid = uids[n];
+        let left = ipc::owned_by(&listing, uid);
         assert!(
-            !left,
-            "an IPC object of uid {uid} is left after run {n}: {listing}"
+            left.is_empty(),
+            "an IPC object of uid {uid} is left after run {n}: {left:?} in {listing}"
         );
     }
     assert_eq!(
