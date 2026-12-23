@@ -5,8 +5,8 @@
 //! The tests are `#[ignore]`d; the crun-runtime workflow runs them in their own step. The module
 //! `unit` holds the test of the packaged unit's kill settings, which starts units of its own,
 //! `gpu_unit` the test of the GPU oneshot that writes the unit's `--gpu-*` drop-in before it
-//! starts, and `slice_dropin` the test of the limits the package's `jobscheduler.slice` drop-in
-//! sets.
+//! starts, and `slice_dropin` the test of the floor the package's `jobscheduler.slice` drop-in
+//! sets, and of the upgrade clearing the limit an older drop-in set.
 #![cfg(target_os = "linux")]
 
 mod gpu_unit;

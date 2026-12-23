@@ -92,7 +92,7 @@ fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
         text(&unit.join("actions"), "memory.max"),
         (8u64 << 30).to_string()
     );
-    assert_eq!(text(&unit.join("actions"), "memory.zswap.writeback"), "0");
+    assert_eq!(text(&unit.join("actions"), "memory.zswap.writeback"), "1");
 }
 
 /// Catches `delegate` on a directory that is not cgroup v2 (no `cgroup.controllers` at

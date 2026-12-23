@@ -7,6 +7,8 @@
 #![cfg(target_os = "linux")]
 
 mod crun_host;
+#[path = "js_agent_postinst/slice.rs"]
+mod slice;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
