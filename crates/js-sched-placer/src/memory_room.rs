@@ -547,6 +547,10 @@ impl Engine {
 mod aging_tests;
 
 #[cfg(test)]
+#[path = "memory_burst_tests.rs"]
+mod burst_tests;
+
+#[cfg(test)]
 #[path = "memory_cap_tests.rs"]
 mod cap_tests;
 
