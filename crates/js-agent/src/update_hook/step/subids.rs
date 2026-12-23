@@ -122,7 +122,7 @@ fn append(path: &Path, text: &str, start: u64) -> Result<(), SubidError> {
 
 /// The lines of `text` as the shell's `read` loop sees them: each piece ended by a newline, and
 /// a last piece without one when `keep_last` takes it.
-fn lines<'a>(text: &'a str, keep_last: fn(&str) -> bool) -> impl Iterator<Item = &'a str> {
+fn lines(text: &str, keep_last: fn(&str) -> bool) -> impl Iterator<Item = &str> {
     let ended = text.ends_with('\n');
     let mut pieces: Vec<&str> = text.split('\n').collect();
     // The piece after the last newline: empty when the text ends with one.

@@ -285,9 +285,18 @@ fn the_block_overlaps_no_range_uid_or_gid_of_the_host() {
     );
 }
 
-/// The hosts the postinst and the update hook's copy of its rules are run on: a name, the
-/// lines after a clean image's passwd and group, and the subid files (`None`: not there).
-const SAME_HOSTS: &[(&str, &str, &str, Option<&str>, Option<&str>)] = &[
+/// A host of [`SAME_HOSTS`]: a name, the lines after a clean image's passwd and group, and the
+/// subid files (`None`: not there).
+type SameHost = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// The hosts the postinst and the update hook's copy of its rules are run on.
+const SAME_HOSTS: &[SameHost] = &[
     ("clean", JSJOB, "", None, None),
     (
         "kept-copied",
