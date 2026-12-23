@@ -445,7 +445,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     }
 
     /// The places the tick's sweeps go on from.
-    fn sweeps(&self) -> std::sync::MutexGuard<'_, Sweeps> {
+    pub(super) fn sweeps(&self) -> std::sync::MutexGuard<'_, Sweeps> {
         self.sweeps.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
