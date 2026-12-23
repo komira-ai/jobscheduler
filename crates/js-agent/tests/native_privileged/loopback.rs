@@ -1,14 +1,12 @@
 //! A native job on loopback, for real, as root: a job of the level `none` on an agent whose
 //! ceiling is `loopback` runs as a pool account under its Seatbelt profile, started by the real
-//! supervisor; it listens on `127.0.0.1` and `::1` (port 0 and a fixed port) and reaches its own
-//! listener, and reaches no address off loopback.
+//! supervisor; it listens on `127.0.0.1` and `::1` (port 0, and a port it names) and reaches its
+//! own listener, and reaches no address off loopback.
 //!
 //! A job here makes eight tries of each step and prints how many worked and the errno of each
 //! that did not. As in js-mac-pool's runner tests, the sandbox answers about one allowed
 //! loopback connect in 400 with `EPERM` on a hosted runner, so an allowed step needs seven of
 //! eight with every failure `EPERM`, and a refused step needs all eight refused with `EPERM`.
-
-use std::net::TcpListener;
 
 use js_agent::lifecycle::{Body, Runtime};
 use js_agent::native::{Ceiling, NativeRuntime};
@@ -17,7 +15,9 @@ use js_agent_wire::NetworkLevel;
 use super::{exited, fixture, runtime_with, settle, spec};
 
 /// The job: `WANT WHAT HOST [PORT]`. `WHAT` is `own` (listen on `HOST:0`, connect to that
-/// listener and accept), `listen` (listen on `HOST:PORT`) or `connect` (to `HOST:PORT`).
+/// listener and accept), `named` (listen on `HOST:0`, then listen again on that listener's port,
+/// named, beside it: both with `SO_REUSEPORT`, so the port is never free in between and no other
+/// program can take it) or `connect` (to `HOST:PORT`).
 /// `WANT` is `allowed` (exit 0 when seven of eight tries work and every failure is `EPERM`) or
 /// `refused` (exit 0 when all eight fail with `EPERM`). It prints the count and the errnos.
 const PROBE: &str = r#"use IO::Socket::IP;
@@ -29,8 +29,9 @@ sub once {
         $l->accept or return $! + 0;
         return 0;
     }
-    if ($what eq "listen") {
-        IO::Socket::IP->new(Listen => 1, LocalHost => $host, LocalPort => $port, ReuseAddr => 1) or return $! + 0;
+    if ($what eq "named") {
+        my $l = IO::Socket::IP->new(Listen => 1, LocalHost => $host, LocalPort => 0, ReusePort => 1) or return $! + 0;
+        IO::Socket::IP->new(Listen => 1, LocalHost => $host, LocalPort => $l->sockport, ReuseAddr => 1, ReusePort => 1) or return $! + 0;
         return 0;
     }
     IO::Socket::IP->new(PeerHost => $host, PeerPort => $port, Timeout => 5) or return $! + 0;
@@ -69,21 +70,14 @@ fn probe(rt: &mut NativeRuntime, run_id: &str, level: NetworkLevel, args: &[&str
     assert_eq!(status, exited(0), "{said}");
 }
 
-/// A port nothing listens on: one the system gave a listener that is closed again.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-}
-
 /// Asserts that a job of the level `none` under the ceiling `loopback` listens on
-/// 127.0.0.1:0 and ::1:0 and reaches its own listener on each, and listens on a fixed free
-/// port of each. Before jobs of the level `none` had loopback, every one of these steps was
+/// 127.0.0.1:0 and ::1:0 and reaches its own listener on each, and listens on a port it names
+/// of each. Before jobs of the level `none` had loopback, every one of these steps was
 /// refused. Catches a Mac build job that cannot run the loopback tests a Linux job runs.
 #[test]
 #[ignore = "needs root and creates users"]
 fn a_none_job_listens_on_both_loopbacks_and_reaches_itself() {
     let mut rt = loopback_runtime();
-    let fixed = free_port().to_string();
     for (n, host) in ["127.0.0.1", "::1"].into_iter().enumerate() {
         probe(
             &mut rt,
@@ -93,9 +87,9 @@ fn a_none_job_listens_on_both_loopbacks_and_reaches_itself() {
         );
         probe(
             &mut rt,
-            &format!("lo-fixed{n}"),
+            &format!("lo-named{n}"),
             NetworkLevel::Off,
-            &["allowed", "listen", host, &fixed],
+            &["allowed", "named", host],
         );
     }
 }
