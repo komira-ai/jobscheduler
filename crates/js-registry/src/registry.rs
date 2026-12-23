@@ -398,7 +398,9 @@ impl Registry {
     /// bounds only silent squatters. A caller can say hello for `max_machines` made-up ids
     /// and keep them live with the sessions it was issued, or refill the pool every grace
     /// plus retention, and every real new host then gets pool-full. The transport
-    /// rate-limits hellos per credential; there is no per-credential cap here.
+    /// rate-limits hellos per credential; there is no per-credential cap here. A pool with no
+    /// machine cap ([`PoolConfig::uncapped`]) refuses no hello `pool-full`: it admits every
+    /// host whose credential passes.
     ///
     /// A pool that names `scratch-quota` also refuses (`shape-not-accepted`) a host whose
     /// quota default does not count (see `quota_default`) or is more than the disk the host

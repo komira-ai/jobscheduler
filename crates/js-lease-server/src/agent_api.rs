@@ -688,6 +688,10 @@ pub(crate) mod pool_tests;
 mod retire_tests;
 
 #[cfg(test)]
+#[path = "agent_api_uncapped_tests.rs"]
+mod uncapped_tests;
+
+#[cfg(test)]
 #[path = "agent_api_job_cases.rs"]
 mod job_cases;
 

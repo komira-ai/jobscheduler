@@ -42,10 +42,11 @@ impl Registry {
     }
 
     /// The machine cap of the pool named `pool`, or `None` for a pool this registry does not
-    /// serve.
+    /// serve and for a pool with no machine cap ([`PoolConfig::uncapped`]): either way no count
+    /// of hosts refuses a hello into it.
     pub fn pool_cap(&self, pool: &str) -> Option<usize> {
         let at = self.pool_named(pool)?;
-        Some(self.pool_at(at).max_machines())
+        self.pool_at(at).max_machines()
     }
 
     /// Forgets `host` now, binding included, as the housekeeping forgets a host lost past its
