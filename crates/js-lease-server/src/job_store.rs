@@ -29,12 +29,21 @@
 //! Over a Postgres store other servers may write the tables while this one opens them: the
 //! old instance of a start-first update keeps serving until the new one is up, and on a busy
 //! farm it changes a job every few milliseconds. The open is one pass that always finishes:
-//! the index backfill and the boot's raise read the tables once and commit each row in a
-//! transaction of its own at the version read ([`JobStore::backfill_indexes`],
+//! the index backfill and the boot's raise read what they read once and commit each row in a
+//! transaction of its own at the version read ([`JobStore::new`],
 //! [`JobStore::raise_at_boot`]), so a write of another server in between loses that row
 //! alone, which is read again and decided again; nothing starts over and nothing waits. Its
-//! cost is set by the size of the tables, not by how fast the jobs change, and its writes are
-//! one row each, as the serving server's own are. Any error of the open refuses the start.
+//! writes are one row each, as the serving server's own are. Any error of the open refuses
+//! the start.
+//!
+//! What the open reads is set by the live rows, not by the history the windows keep: the
+//! entries of the live spaces of the indexes and the rows they name (queued, placed, starting
+//! and running jobs, booked and releasing allocations), the ended jobs whose retention end the
+//! boot raises (those that came due while no server ran), the marks, and the pending
+//! callbacks with their jobs' rows. No open reads every job, allocation or index row: over a
+//! store no build of this index layout has passed over, the full index backfill and the digest
+//! of the files' contents an ended row of an old build still holds run in the ticks after the
+//! start, four pages of 500 rows a tick, never at the open (`js_jobs` `store/indexing.rs`).
 
 use std::fs::{OpenOptions, Permissions};
 use std::io;
@@ -52,8 +61,10 @@ use crate::config::FeedRetention;
 use crate::error::StartupError;
 
 mod feed_trim;
+mod history_trim;
 
 pub(crate) use feed_trim::FeedTrim;
+pub(crate) use history_trim::HistoryTrim;
 
 /// The job store the server runs on: the tables over whichever state store the service
 /// opened, with allocation ids from the source of its [`JobSources`] (the system's random
@@ -178,8 +189,8 @@ pub(crate) fn open(
 /// deadlines raised for a boot at the store's reading now ([`JobStore::raise_at_boot`]),
 /// with how many rows the raise wrote. Before the first tick: an outage longer than a queue
 /// wait, a start timeout or a retention window fails, ends or deletes nothing at that tick
-/// (design 6.7, step 7). An ended job's row that still holds its files' contents is
-/// digested in the same put as its raise.
+/// (design 6.7, step 7). An ended job's row that the raise reads and that still holds its
+/// files' contents is digested in the same put as its raise.
 fn booted(
     store: &Arc<dyn Store>,
     sources: &JobSources,
@@ -399,7 +410,8 @@ mod tests {
 
     /// Asserts that a boot raise whose commit another server's writes beat nine times in a row
     /// reads that row again each time and then holds, in the same open: the open succeeds, the
-    /// queued job has its floor, the store serves a new job, the job table was scanned once,
+    /// queued job has its floor, the store serves a new job, the job table was not scanned (a
+    /// job store of this build's index layout opened the store before),
     /// and the open logged exactly two lines: one saying the raise read rows again, with the
     /// count, and the line that it is open. It catches a lost race that refuses the start (a
     /// start-first update that rolls back), one that starts the open over from its scans (on
@@ -413,8 +425,8 @@ mod tests {
         let jobs = opened.unwrap().jobs;
         assert_eq!(
             table_scans(&store),
-            1,
-            "the open read the job table more than once"
+            0,
+            "the open of a store this build's layout indexed read the whole job table"
         );
         let wanted = format!(
             " INFO js_jobs::store::ending: the boot's raise read again the rows another server \
@@ -435,8 +447,9 @@ mod tests {
 
     /// Asserts that an index backfill whose commit another server's write beat reads the row
     /// again in the same open: the open succeeds, logs exactly the backfill's line with the
-    /// count of rows read again and the line that it is open, scans the job table once, and
-    /// the index entries the backfill was to write back are there. It catches the backfill's
+    /// count of rows read again and the line that it is open, does not scan the job table (the
+    /// backfill of an open after the first is that of the live spaces), and the index entries
+    /// the backfill was to write back are there. It catches the backfill's
     /// lost race refusing the start or starting the open over.
     #[test]
     fn an_index_backfill_that_another_server_beat_reads_the_row_again() {
@@ -455,8 +468,8 @@ mod tests {
         opened.unwrap();
         assert_eq!(
             table_scans(&store),
-            1,
-            "the open read the job table more than once"
+            0,
+            "the open of a store this build's layout indexed read the whole job table"
         );
         let wanted = format!(
             " INFO js_jobs::store::index: the index backfill read again the rows another server \
@@ -474,8 +487,9 @@ mod tests {
         assert_eq!(back, before);
     }
 
-    /// Asserts that an open nothing races raises the queued job, scans the job table once and
-    /// logs one line, that it is open. It catches a read-again line logged with nothing read
+    /// Asserts that an open nothing races raises the queued job, does not scan the job table
+    /// (a job store of this build's index layout opened the store before) and logs one line,
+    /// that it is open. It catches a read-again line logged with nothing read
     /// again.
     #[test]
     fn an_open_no_other_server_races_reads_once_and_logs_one_line() {
@@ -483,7 +497,7 @@ mod tests {
         store.take_reads();
         let (opened, said) = open_kept(&store);
         let jobs = opened.unwrap().jobs;
-        assert_eq!(table_scans(&store), 1);
+        assert_eq!(table_scans(&store), 0);
         assert_eq!(said, open_line(1));
         assert!(job(&jobs, "job-q").deadline_floor.is_some());
     }

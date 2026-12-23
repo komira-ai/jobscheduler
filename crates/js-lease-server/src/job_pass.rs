@@ -35,9 +35,12 @@
 //!    `host-silent` and no retry, their allocations moved to releasing, not freed. It comes
 //!    after the second step, so a host both absent and silent is settled as absent.
 //!
-//! After the passes, whether they succeeded or not, the tick trims the job store's change feed to its newest
-//! `--job-feed-retention` changes ([`crate::job_store::FeedTrim`]); a failed trim is logged
-//! and never fails the pass.
+//! After a pass that succeeded, the same server deletes the usage history rows the frees wrote
+//! in the job store's database that ended more than `--history-retention-days` ago, a few
+//! pages a pass ([`crate::job_store::HistoryTrim`]). After the passes, whether they succeeded
+//! or not, the tick trims the job store's change feed to its newest `--job-feed-retention`
+//! changes ([`crate::job_store::FeedTrim`]). A failed prune or trim is logged and never fails
+//! the pass.
 //!
 //! Presence and marks (`registry.advance()`) and placement follow in the tick
 //! ([`crate::api::Shared::tick`]). Every state change is one store transaction carrying the
@@ -60,8 +63,8 @@
 //! 120 s in one transaction when the server opens the job store, before its first tick
 //! ([`crate::job_store::open`]): an outage longer than a queue wait, a start timeout or a
 //! retention window fails no queued job, ends no start and deletes no result at the first
-//! tick. The same transaction replaces by their digests the files' contents that a row of an
-//! ended job still holds.
+//! tick. At the first boot over a store, the same transaction replaces by their digests the
+//! files' contents that a row of an ended job still holds.
 
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -259,6 +262,7 @@ impl Agents {
                     );
                 }
                 self.forget_silent_rows(jobs);
+                self.trim_history(now);
                 Some(Pass::Ran(ran))
             }
             Err(error) => {
@@ -287,6 +291,17 @@ impl Agents {
             Err(error) => {
                 warn!(%error, "silent hosts' rows could not be forgotten; the next period tries again")
             }
+        }
+    }
+
+    /// Deletes the usage history rows of the job store's database that ended more than
+    /// `--history-retention-days` before `now`, the pass's reading of the store's clock, a few
+    /// pages at a time ([`crate::job_store::HistoryTrim`]), in the period this server's pass
+    /// claimed, and logs how many went. A store that fails is logged; the next pass deletes
+    /// them.
+    fn trim_history(&self, now: StoreTime) {
+        if let Some(history) = &self.job_history {
+            history.trim(now);
         }
     }
 
@@ -324,6 +339,10 @@ mod clock_tests;
 #[cfg(test)]
 #[path = "job_pass_forget_tests.rs"]
 mod forget_tests;
+
+#[cfg(test)]
+#[path = "job_pass_growth_tests.rs"]
+mod growth_tests;
 
 #[cfg(test)]
 #[path = "job_pass_silence_tests.rs"]

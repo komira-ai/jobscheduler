@@ -115,13 +115,15 @@
 //! is made and applied when a job ends: changing it affects only the jobs that end
 //! afterwards. The same transaction replaces the contents of the job's files, which are
 //! secret, by their SHA-256 ([`JobFiles`]): an ended job's row, kept for the window, holds
-//! the file names and no contents, and [`JobStore::raise_at_boot`] does the same to a row of
-//! an ended job that a build before this one left holding them. [`sweep`] lists the jobs past
-//! their retention end at a given time and reads no clock; [`JobStore::tick`] runs it over the
-//! table and deletes those jobs' rows,
-//! [`SWEEP_BATCH`] rows to a transaction; [`JobStore::raise_deadlines_at_boot`] raises every
-//! stored retention end to at least the boot plus [`BOOT_GRACE`] before the first tick, so an
-//! outage longer than the window deletes no result before a client could read it.
+//! the file names and no contents, and the tick's pass over the tables of a store no build of
+//! this index layout passed over does the same to a row of an ended job that an old build
+//! left holding them. [`sweep`]
+//! lists the jobs past their retention end at a given time and reads no clock;
+//! [`JobStore::tick`] deletes the rows of the jobs past their retention end,
+//! [`SWEEP_BATCH`] rows to a transaction and four such batches a tick at most;
+//! [`JobStore::raise_deadlines_at_boot`] raises every stored retention end to at least the
+//! boot plus [`BOOT_GRACE`] before the first tick, so an outage longer than the window deletes
+//! no result before a client could read it.
 //! [`JobStore::raise_at_boot`] commits that raise, and gives every queued, placed or starting
 //! job a deadline floor ([`JobRecord::deadline_floor`]) of at least the boot plus
 //! [`BOOT_GRACE`]: the earliest instant the server's queue wait or start timeout may end it, so
@@ -143,12 +145,13 @@
 //! | `pool/<pool>` | empty: the admission row of a pool, written at the version read by the hello of a host new to the pool, beside its `node/` row ([`JobStore::hello_node_in_pool`]), so two such hellos are serialized; a store written before it has none |
 //! | `hosts/binding/<host>` | the server's binding of `<host>` (its own JSON, not this crate's): read by the placement's transaction for its `taint_reason` and checked at the version read |
 //! | `cordon/<host>` | the cordon of `<host>`: the holder it names, if any (the time it lapses is the row's expiry, so a lapsed cordon is an absent row); written by [`JobStore::cordon_host`] and [`JobStore::restore_cordon`], deleted by [`JobStore::uncordon_host`] or by its expiry, listed whole by [`JobStore::cordons`]; checked absent by every placement's transaction; a store written before cordons has none and opens unchanged |
-//! | `hostbook/<host>` | the reservation row of `<host>`: the allocation id of the last placement made with [`JobStore::place_reserving`], whose version is what a placement's picture of the host is checked against; an earlier build has none, and a host with none is placed on as one whose row is absent |
+//! | `hostbook/<host>` | the reservation row of `<host>`: the allocation id of the last placement made with [`JobStore::place_reserving`], whose version is what a placement's picture of the host is checked against; an earlier build has none, and a host with none is placed on as one whose row is absent; deleted with `node/<host>` when the host is forgotten or retired |
 //! | `node/<host>` | the [`NodeRecord`] of `<host>`: its session (the epoch of its last hello and the digest of that hello's secret), what the hello announced, its phase, load and listing flags, the epoch and sequence of the last applied beat and `heard_at`, the store's clock at the last hello or applied beat; written by [`JobStore::hello_node`] and [`JobStore::beat_node`], deleted by [`JobStore::forget_node`], [`JobStore::forget_silent_nodes`] and [`JobStore::retire_node`]; a store written before nodes has none and opens unchanged |
 //! | `attempt/<id>/<n>` | the [`AttemptRow`] of attempt `<n>` (ten digits) of the job `<id>`, an attempt that ran: written in the commit that ends or retries it, read by [`JobStore::attempt_row`], deleted by the retention sweep before the job's row and, when the job's row is gone without it (an older build's sweep), by the tick's search ([`JobStore::tick`]); a store written before attempts has none and opens unchanged |
 //! | `sizes/head` | the [`SizesHead`] of the learned job sizes a server keeps: the server that writes them (a later one takes them over at the version it read) and the job allocations live at its last pass; written with the rows, last, at the version its writer read or last wrote ([`JobStore::write_sizes`]); not a job table; a store written before it has none, and its server teaches the sizes from the ended jobs |
 //! | `sizes/row/<name>` | one row of the learned job sizes, named and encoded by the placer: written and deleted only with the head; not a job table |
 //! | `meta/cordons/restored` | empty: the cordons an earlier release kept only in a server's host bindings were carried into `cordon/` ([`JobStore::restore_cordons`]); no later start carries any again |
+//! | `meta/jobs/indexes` | the index layout, as text, of the build whose pass over the tables last ended: the full index backfill and the digest of old ended rows, which [`JobStore::tick`] runs four pages a tick on a store whose row names another layout or none, and then writes its own; the first job store to open a store with no table row writes it with the schema row, and no open reads every row |
 //! | `meta/jobs/schema` | the schema version, four bytes big-endian, written once with `Cond::Absent` by the first store to open; a higher one is accepted |
 //! | `idx/job/active/<id>` | empty: the job has not ended |
 //! | `idx/job/queued/<id>` | empty: the job is queued (it is under `idx/job/active/` too); a store an earlier build wrote has none until a build that names them opens it |
@@ -220,7 +223,7 @@
 //! | [`JobStore::end_and_free`] | put `job/<id>` at its version (ended as [`JobStore::end_job`] ends it) unless it has ended, and put `alloc/<id>` at its version (to freed) unless it is freed; nothing when both are so |
 //! | [`JobStore::end_and_free_with`] | as [`JobStore::end_and_free`], with the caller's rows put beside the free when it frees |
 //! | [`JobStore::delete_swept`] | delete each `job/<id>` past its retention end at its version, with its `attempt/<id>/` rows (a job with more than a page of [`SWEEP_BATCH`] of them has each full page deleted first in a transaction of its own that checks `job/<id>` at its version), or nothing when none is |
-//! | [`JobStore::tick`] | per batch of [`SWEEP_BATCH`] rows, delete each `job/<id>` past its retention end at its version, with its `attempt/<id>/` rows as [`JobStore::delete_swept`] deletes them; then delete up to [`SWEEP_BATCH`] freed `alloc/<id>` rows past the allocation retention, at their versions, in one transaction; then delete, at their versions, the `attempt/` rows of the next page of the search whose `job/<id>` is absent, checking it absent, in one transaction |
+//! | [`JobStore::tick`] | per batch of [`SWEEP_BATCH`] rows, up to four batches a tick going on where the last tick stopped, delete each `job/<id>` past its retention end at its version, with its `attempt/<id>/` rows as [`JobStore::delete_swept`] deletes them; then, up to four batches of [`SWEEP_BATCH`] a tick going on where the last tick stopped, delete the freed `alloc/<id>` rows past the allocation retention, at their versions, one transaction a batch; then delete, at their versions, the `attempt/` rows of the next page of the search whose `job/<id>` is absent, checking it absent, in one transaction |
 //! | [`JobStore::raise_deadlines_at_boot`] | adds to the caller's transaction a put of each `job/<id>` whose retention end it raises, at its version |
 //! | [`JobStore::raise_at_boot`] | put each `job/<id>` whose retention end or deadline floor it raises, and each `mark/<id>` whose deadline it raises, at its version, each in a transaction of its own, or nothing when none is |
 //! | [`JobStore::put_mark`] | check `job/<id>` at its version (queued, whole host), put `mark/<id>` if absent or at its version |

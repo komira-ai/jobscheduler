@@ -15,8 +15,9 @@
 //! - **Answered** by the claim that holds it ([`JobStore::answer_callback`]): delivered,
 //!   abandoned, or due again after a doubling wait. A final state erases the key.
 //! - **Raised** at boot ([`JobStore::raise_at_boot`]): a pending row's deadline is raised to at
-//!   least the boot plus [`BOOT_GRACE`](crate::BOOT_GRACE), and a row whose job row is gone,
-//!   which only an older build's sweep leaves, is deleted.
+//!   least the boot plus [`BOOT_GRACE`](crate::BOOT_GRACE), and a pending row whose job row is
+//!   gone, which only an older build's sweep leaves, is deleted. The boot finds the pending rows
+//!   by their due entries and reads no other.
 //! - **Deleted** with its job's row by the retention sweep.
 
 use std::collections::BTreeSet;
@@ -400,21 +401,43 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     }
 
     /// The boot's raise of the callback rows (the module docs), each in a transaction of its own
-    /// at the version read: a pending row's deadline is raised to at least `boot` plus
-    /// [`BOOT_GRACE`], and a row whose job is not among `jobs` (the keys of every job row the
-    /// boot read) is deleted on its job row still being absent. A row another writer changed in
-    /// between is read again, with its job row, and decided again. A row a later build wrote is
-    /// left as it is. Returns how many rows it wrote, and how many it read again.
+    /// at the version read: the pending rows, found by their due entries and read by key with
+    /// their jobs' rows, so a boot reads no callback of a job whose delivery is over. A pending
+    /// row's deadline is raised to at least `boot` plus [`BOOT_GRACE`], and a pending row whose
+    /// job row is gone is deleted on that row still being absent. A row another writer changed
+    /// in between is read again, with its job row, and decided again. A row a later build wrote
+    /// is left as it is. Returns how many rows it wrote, and how many it read again.
     pub(super) fn raise_callbacks_at_boot(
         &self,
         boot: StoreTime,
-        jobs: &BTreeSet<String>,
     ) -> Result<(usize, usize), JobStoreError> {
         let floor = boot.saturating_add(BOOT_GRACE);
+        let pending = Span {
+            prefix: keys::CALLBACK_DUE,
+            below: None,
+        };
+        let entries = self.entries(&pending)?;
+        let named: BTreeSet<String> = entries
+            .iter()
+            .map(String::as_str)
+            .filter_map(row_of)
+            .collect();
+        let named: Vec<String> = named.into_iter().collect();
+        let rows = self.rows_at(&named)?;
+        // In key order, as the callback keys they are made from are.
+        let jobs: Vec<String> = rows
+            .iter()
+            .map(|(key, _)| key.replacen(keys::CALLBACK, keys::JOB, 1))
+            .collect();
+        let held: BTreeSet<String> = self
+            .rows_at(&jobs)?
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
         let mut due = Vec::new();
-        for (key, row) in self.store.scan_prefix(keys::CALLBACK)? {
+        for (key, row) in rows {
             let job = key.replacen(keys::CALLBACK, keys::JOB, 1);
-            due.extend(raised_callback(key, &row, floor, jobs.contains(&job))?);
+            due.extend(raised_callback(key, &row, floor, held.contains(&job))?);
         }
         let (mut written, mut again) = (0, 0);
         while !due.is_empty() {

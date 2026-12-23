@@ -1,7 +1,8 @@
 //! The tick's collection of freed allocations (design section 6.1): a freed allocation's row is
-//! deleted once the store's allocation retention has passed since its free, at most one batch
-//! of rows a tick and one transaction a batch; a booked or releasing row, a row freed inside
-//! the window, a row this build cannot read and the usage history beside a free are kept.
+//! deleted once the store's allocation retention has passed since its free, at most
+//! [`SWEEP_PAGES`] batches of rows a tick and one transaction a batch; a booked or releasing
+//! row, a row freed inside the window, a row this build cannot read and the usage history
+//! beside a free are kept.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +12,7 @@ use js_state::{Cond, Store, Txn};
 
 use super::{exited, host, job_id, rig, whole_host_spec};
 use crate::codec::{LATER_FORMAT, encode_allocation};
+use crate::store::SWEEP_PAGES;
 use crate::{
     AllocationRecord, AllocationStep, Booked, EndReason, JobId, JobStore, RandomIds, Retention,
     SWEEP_BATCH,
@@ -144,8 +146,9 @@ pub fn the_tick_deletes_only_freed_allocations_past_their_window<B: Backend>(bac
     );
 }
 
-/// A backlog of more freed rows than a batch is cleared over several ticks, each tick deleting
-/// at most [`SWEEP_BATCH`] rows in one commit, and a tick with nothing to collect commits
+/// A backlog of more freed rows than a tick's [`SWEEP_PAGES`] batches is cleared over several
+/// ticks, each tick deleting at most that many batches of [`SWEEP_BATCH`] rows, one commit a
+/// batch, and the next tick going on with the rest; and a tick with nothing to collect commits
 /// nothing.
 pub fn a_backlog_of_freed_allocations_clears_over_several_ticks<B: Backend>(backend: &B) {
     let name = "a_backlog_of_freed_allocations_clears_over_several_ticks";
@@ -155,7 +158,7 @@ pub fn a_backlog_of_freed_allocations_clears_over_several_ticks<B: Backend>(back
     rig.jobs.end_job(&id, exited(0)).expect("ends");
     let template = jobs.free(&id, EndReason::Exited).expect("frees");
     let batch = SWEEP_BATCH.get();
-    let backlog = batch * 2 + 1;
+    let backlog = batch * SWEEP_PAGES + 1;
     let mut bulk = Txn::new();
     for n in 0..backlog {
         let job: JobId = job_id(&format!("bl-{n:04}"));
@@ -184,23 +187,19 @@ pub fn a_backlog_of_freed_allocations_clears_over_several_ticks<B: Backend>(back
         let commits = rig.store.commit_stats().txns;
         jobs.tick().expect("the tick runs");
         let now_left = allocations(&*rig.store).len();
+        let deleted = left - now_left;
         assert_eq!(
-            rig.store.commit_stats().txns,
-            commits + 1,
-            "{name}: a tick's collection was not one commit"
+            rig.store.commit_stats().txns - commits,
+            u64::try_from(deleted.div_ceil(batch)).expect("fits"),
+            "{name}: a tick's collection was not one commit a batch"
         );
-        assert!(
-            left - now_left <= batch,
-            "{name}: a tick deleted {} rows, more than a batch",
-            left - now_left
-        );
-        cleared.push(left - now_left);
+        cleared.push(deleted);
         left = now_left;
     }
     assert_eq!(
         cleared,
-        [batch, batch, 2],
-        "{name}: the backlog did not clear a full batch a tick"
+        [batch * SWEEP_PAGES, 2],
+        "{name}: the backlog did not clear the tick's full batches, then the rest"
     );
     let commits = rig.store.commit_stats().txns;
     jobs.tick().expect("the tick runs");

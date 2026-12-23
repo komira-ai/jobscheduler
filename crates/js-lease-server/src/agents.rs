@@ -42,7 +42,7 @@ use crate::held_beat::{self, Wakes};
 use crate::host_keys::Writes;
 use crate::job_expiry::JobLimits;
 use crate::job_sizes::Sizes;
-use crate::job_store::{self, FeedTrim, ServerJobs};
+use crate::job_store::{self, FeedTrim, HistoryTrim, ServerJobs};
 use crate::logs::{self, LogGrants};
 use crate::metrics::Meter;
 use crate::poller::Poller;
@@ -88,6 +88,10 @@ pub(crate) struct Agents {
     /// The job store's change feed, trimmed on each tick ([`Agents::job_pass`]); held with
     /// the job tables.
     pub(crate) job_feed: Option<FeedTrim>,
+    /// The usage history the frees of jobs' allocations write in the job store's database,
+    /// pruned to `--history-retention-days` by each job pass ([`Agents::job_pass`]); held with
+    /// the job tables.
+    pub(crate) job_history: Option<HistoryTrim>,
     /// The state store under the job tables, held with them: `GetUsage` reads the
     /// `usage/ended/` row each free of a job's allocation writes there.
     pub(crate) job_state: Option<Arc<dyn js_state::Store>>,
@@ -296,15 +300,17 @@ fn placed_in(
     let kept_store = kept.map(ServerStore::store);
     // The sizes' teaching is begun, not read: the server listens before its read of the ended
     // jobs (`crate::job_sizes`).
-    let (jobs, job_feed, job_state, sizes) = match jobs {
+    let history_days = usage.history_retention_days;
+    let (jobs, job_feed, job_history, job_state, sizes) = match jobs {
         Some(setup) => {
             let opened = job_store::open((state_file, kept_store.clone()), setup, &job_sources)?;
             restore_job_taints(&opened.jobs, &store, &mut bindings, setup.flag)?;
             let sizes = crate::job_sizes::begin(&placer, &opened.jobs);
+            let history = HistoryTrim::new(Arc::clone(&opened.store), history_days);
             let (jobs, feed, state) = (opened.jobs, opened.feed, opened.store);
-            (Some(jobs), Some(feed), Some(state), sizes)
+            (Some(jobs), Some(feed), Some(history), Some(state), sizes)
         }
-        None => (None, None, None, Sizes::default()),
+        None => (None, None, None, None, Sizes::default()),
     };
     // After the job store: with the usage rows in its store, the prune's deletes are claimed.
     let (usage, in_store) = usage.build(clock, limits, (kept_store, jobs.as_ref()))?;
@@ -328,6 +334,7 @@ fn placed_in(
         usage,
         jobs: jobs.map(|jobs| crate::metrics::counting_ends(jobs, &meter)),
         job_feed,
+        job_history,
         job_state,
         usage_in_job_store: in_store,
         placer: Some(placer.clone()),
@@ -394,6 +401,7 @@ impl Agents {
             usage: None,
             jobs: None,
             job_feed: None,
+            job_history: None,
             job_state: None,
             usage_in_job_store: false,
             placer: None,
@@ -446,6 +454,23 @@ impl Agents {
         Self {
             job_feed: Some(feed),
             ..self
+        }
+    }
+
+    /// This agent side holding the job tables `jobs` over `store` ([`Agents::with_jobs`]), and
+    /// pruning their usage history on each job pass at the default window, as a server with
+    /// the job tables started without `--history-retention-days` does.
+    #[cfg(test)]
+    pub(crate) fn with_jobs_over<S: js_state::Store + 'static>(
+        self,
+        jobs: Arc<ServerJobs>,
+        store: &Arc<S>,
+    ) -> Self {
+        let state: Arc<dyn js_state::Store> = Arc::clone(store) as Arc<dyn js_state::Store>;
+        let days = crate::usage_setup::DEFAULT_HISTORY_RETENTION_DAYS;
+        Self {
+            job_history: Some(HistoryTrim::new(state, days)),
+            ..self.with_jobs(jobs)
         }
     }
 

@@ -7,11 +7,12 @@
 //! booked allocation in the transaction that ends its job, the only allocation rows written
 //! here are the freed ones [`JobStore::tick`] deletes: a freed row is kept for the store's
 //! allocation retention after its free ([`JobStore::with_allocation_retention`]) and then
-//! deleted, at most [`SWEEP_BATCH`] rows a tick. The usage history of an allocation is the
-//! `usage/ended` row written beside its free, which no retention here touches; a booked or
-//! releasing row is never deleted.
+//! deleted, at most [`SWEEP_PAGES`] batches of [`SWEEP_BATCH`] rows a tick, as the jobs past
+//! their retention end are. The usage history of an allocation is the `usage/ended` row its
+//! free's writer puts beside the free, which no retention here touches (the server's job pass
+//! prunes it to its own window); a booked or releasing row is never deleted.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::PoisonError;
 use std::time::Duration;
@@ -35,6 +36,26 @@ use crate::result::{
 /// gone: the search goes on from where the last tick stopped, so it walks every row over the
 /// ticks that follow at a small cost to each.
 pub(crate) const ORPHAN_PAGE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(31);
+
+/// The most pages of [`SWEEP_BATCH`] entries one [`JobStore::tick`] reads of each of its two
+/// sweeps (the jobs past their retention end and the freed allocations past theirs), one
+/// transaction a page: so a tick deletes at most this many batches of each, and a backlog
+/// larger than that is deleted over the ticks that follow, each tick going on from where the
+/// last stopped ([`Sweeps`]). At the server's tick of five seconds that is 2000 rows of each a
+/// tick, 1.44 million an hour, against a farm's tens of thousands of jobs an hour.
+pub(crate) const SWEEP_PAGES: usize = 4;
+
+/// Where each of the tick's two sweeps goes on from in its index space: past the last entry
+/// the last tick read, or from the start when that tick reached the end of what was due.
+#[derive(Debug, Default)]
+pub(crate) struct Sweeps {
+    /// The retention sweep's place in `idx/job/due/`.
+    due: Option<ResumeToken>,
+    /// The collection's place in `idx/alloc/freed/`.
+    freed: Option<ResumeToken>,
+    /// The place of the pass over the tables (`store/indexing.rs`).
+    pub(super) pass: super::indexing::Pass,
+}
 
 /// Whether `allocation` is freed and its free is at least `retention` before `now`, so the
 /// tick may delete its row. A freed row that holds no free time (none this build writes)
@@ -156,21 +177,31 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         self.delete_due(read, self.store.now()?)
     }
 
-    /// One pass of the retention sweep (design section 6.1, step 1): walks the job table in
-    /// key order, [`SWEEP_BATCH`](crate::SWEEP_BATCH) rows at a time, and deletes the jobs
-    /// of each batch that are past their retention end by the store's clock, read once at
-    /// the start of the pass, one transaction per batch, with their dispatch messages and their
-    /// attempt rows (as [`JobStore::delete_swept`] deletes them, so a job's row goes last and a
-    /// pass that stops part way leaves no attempt row without its job). It reads
+    /// First, on a store no build of this index layout has passed over, up to
+    /// four pages of [`SWEEP_BATCH`](crate::SWEEP_BATCH) rows of the pass over the tables
+    /// (`store/indexing.rs`): the full index backfill and the digest of old ended rows, a few
+    /// pages a tick, so no start reads them.
+    ///
+    /// Then one pass of the retention sweep (design section 6.1, step 1): reads the ended jobs by
+    /// their retention ends (`idx/job/due/`), [`SWEEP_BATCH`](crate::SWEEP_BATCH) at a time,
+    /// and deletes the jobs of each batch that are past their retention end by the store's
+    /// clock, read once at the start of the pass, one transaction per batch, with their dispatch
+    /// messages and their attempt rows (as [`JobStore::delete_swept`] deletes them, so a job's
+    /// row goes last and a pass that stops part way leaves no attempt row without its job). It
+    /// reads at most [`SWEEP_PAGES`] batches, from where the last tick of this job store or of a
+    /// view of it stopped, and from the start once a tick reached the last job due: a backlog
+    /// is deleted over the ticks that follow, and an entry the sweep keeps (a job whose end
+    /// was raised since its entry was read) does not hold back the ones after it. It reads
     /// no system time: the time is the store's [`Clock`](js_state::Clock). A row a later build
     /// wrote is left as it is and logged. It returns the ids it deleted.
     ///
-    /// Then it deletes at most one batch of freed allocation rows whose free is the store's
-    /// allocation retention or more before that time ([`JobStore::with_allocation_retention`]),
-    /// in one transaction, each at the version read, so a row placed again since is kept; a
-    /// backlog larger than a batch is cleared over the ticks that follow. A batch that loses to
-    /// such a change deletes nothing and the next tick reads again. A booked or releasing row,
-    /// and a row this build cannot read, is never deleted.
+    /// Then it deletes freed allocation rows whose free is the store's allocation retention or
+    /// more before that time ([`JobStore::with_allocation_retention`]), at most [`SWEEP_PAGES`]
+    /// batches of them, one transaction a batch, going on from where the last tick stopped as
+    /// the retention sweep does; each row at the version read, so a row placed again since is
+    /// kept. A batch that loses to such a change deletes nothing, and the tick goes on to the
+    /// next; the rows it kept are read again once the collection comes round to them. A booked
+    /// or releasing row, and a row this build cannot read, is never deleted.
     ///
     /// Last it searches the next [`ORPHAN_PAGE`] attempt rows, from where the last tick of
     /// this job store or of a view of it stopped, for rows whose job's row is gone (an older
@@ -184,6 +215,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::Store`].
     pub fn tick(&self) -> Result<Vec<JobId>, JobStoreError> {
         let now = self.store.now()?;
+        self.index_pass()?;
         let deleted = self.sweep_jobs(now)?;
         let collected = self.collect_allocations(now)?;
         if !collected.is_empty() {
@@ -196,22 +228,25 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         Ok(deleted)
     }
 
-    /// The job half of [`JobStore::tick`]: every job past its retention end at `now`, deleted
-    /// one transaction per batch.
+    /// The job half of [`JobStore::tick`]: the jobs past their retention end at `now` in the
+    /// next [`SWEEP_PAGES`] batches of the due entries, deleted one transaction per batch.
     fn sweep_jobs(&self, now: StoreTime) -> Result<Vec<JobId>, JobStoreError> {
         let due = Span {
             prefix: keys::DUE,
             below: Some(keys::due_below(now.saturating_add(Duration::from_nanos(1)))),
         };
         let mut deleted = Vec::new();
-        let mut resume: Option<ResumeToken> = None;
-        loop {
+        let mut resume = self.sweeps().due.clone();
+        for _ in 0..SWEEP_PAGES {
             let (entries, next) = self.entry_page(&due, resume.as_ref(), SWEEP_BATCH)?;
             let read = self.sweepable(self.rows_of(entries)?)?;
             deleted.extend(self.delete_due(read, now)?);
-            match next {
-                Some(token) => resume = Some(token),
-                None => break,
+            resume = next;
+            // The batch is deleted: the next tick goes on past it, or from the start once the
+            // last job due was read.
+            self.sweeps().due.clone_from(&resume);
+            if resume.is_none() {
+                break;
             }
         }
         // The rows this build cannot read, judged as a scan of the table would judge them.
@@ -355,10 +390,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         Ok(gone)
     }
 
-    /// The allocation half of [`JobStore::tick`]: deletes, in one transaction at the versions
-    /// read, up to [`SWEEP_BATCH`] freed allocations collectable at `now` ([`collectable`]),
-    /// and returns their jobs' ids. With none, or when the transaction loses to a change of one
-    /// of its rows, it commits nothing and returns none.
+    /// The allocation half of [`JobStore::tick`]: the freed allocations collectable at `now`
+    /// ([`collectable`]) in the next [`SWEEP_PAGES`] batches of the freed entries, deleted one
+    /// transaction per batch at the versions read, and their jobs' ids. A batch with none, or
+    /// whose transaction loses to a change of one of its rows, commits nothing.
     fn collect_allocations(&self, now: StoreTime) -> Result<Vec<JobId>, JobStoreError> {
         let window = self.allocation_retention.window();
         let Some(oldest) = now.as_duration().checked_sub(window) else {
@@ -369,7 +404,28 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             prefix: keys::FREED,
             below: Some(keys::freed_below(oldest)),
         };
-        let (entries, _) = self.entry_page(&freed, None, SWEEP_BATCH)?;
+        let mut collected = Vec::new();
+        let mut resume = self.sweeps().freed.clone();
+        for _ in 0..SWEEP_PAGES {
+            let (entries, next) = self.entry_page(&freed, resume.as_ref(), SWEEP_BATCH)?;
+            collected.extend(self.collect_batch(entries, now)?);
+            resume = next;
+            self.sweeps().freed.clone_from(&resume);
+            if resume.is_none() {
+                break;
+            }
+        }
+        Ok(collected)
+    }
+
+    /// Deletes, in one transaction at the versions read, the allocations `entries` point at
+    /// that are collectable at `now`, and returns their jobs' ids; with none, or when the
+    /// transaction loses to a change of one of its rows, it commits nothing and returns none.
+    fn collect_batch(
+        &self,
+        entries: Vec<String>,
+        now: StoreTime,
+    ) -> Result<Vec<JobId>, JobStoreError> {
         let mut due = Vec::new();
         let mut txn = Txn::new();
         for (key, row) in self.rows_of(entries)? {
@@ -386,6 +442,11 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             return Ok(Vec::new());
         }
         Ok(due)
+    }
+
+    /// The places the tick's sweeps go on from.
+    pub(super) fn sweeps(&self) -> std::sync::MutexGuard<'_, Sweeps> {
+        self.sweeps.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `txn` with every stored retention end raised to at least `boot` plus
@@ -425,16 +486,25 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// that waits to be placed or to start (queued, placed or starting) gets a deadline floor of
     /// at least `boot` plus [`BOOT_GRACE`](crate::BOOT_GRACE), the earliest instant its queue
     /// wait or its start timeout may end it. A floor is raised to that instant, never by it, so
-    /// boots in a loop do not stretch a wait, and a later floor is kept. An ended job whose row
-    /// still holds its files' contents (one ended by a build that kept them) has them replaced
-    /// by their digests ([`crate::JobFiles`]), in the same put as its raised retention end when
-    /// it has one. Only an ended job has a retention end or contents to replace and only a
-    /// waiting one gets a floor, so no row is put twice. Each mark's deadline is raised to at
-    /// least `boot` plus [`BOOT_GRACE`](crate::BOOT_GRACE), so an outage longer than a hold
-    /// gives up no hold at the first round; its exclusions keep their ends. Each pending
-    /// callback's delivery deadline is raised the same way, and a callback row whose job row is
-    /// gone (which only an older build's sweep leaves) is deleted on that job row being absent
-    /// still. A row a later build wrote is left as it is.
+    /// boots in a loop do not stretch a wait, and a later floor is kept. An ended job whose
+    /// retention end is raised and whose row still holds its files' contents (one ended by a
+    /// build that kept them) has them replaced by their digests ([`crate::JobFiles`]) in the same
+    /// put. Only an ended job has a retention end or contents to replace and only a waiting one
+    /// gets a floor, so no row is put twice. Each mark's deadline is raised to at least `boot`
+    /// plus [`BOOT_GRACE`](crate::BOOT_GRACE), so an outage longer than a hold gives up no hold
+    /// at the first round; its exclusions keep their ends. Each pending callback's delivery
+    /// deadline is raised the same way, and a pending callback row whose job row is gone (which
+    /// only an older build's sweep leaves) is deleted on that job row being absent still. A row
+    /// a later build wrote is left as it is.
+    ///
+    /// It reads the live jobs (by `idx/job/active/`), the ended jobs whose retention end is
+    /// before the raise (by `idx/job/due/`, up to the raise's instant), the rows this build
+    /// cannot read, the marks, and the pending callbacks with their jobs' rows: no ended job
+    /// whose end is past the raise, and no callback whose delivery is over, so what a boot reads
+    /// is set by the live rows and by the jobs whose window ended while no server ran, not by
+    /// how many ended jobs the window keeps. (An ended job of an old build whose row holds its
+    /// files' contents and whose end is past the raise has them digested by the tick's pass over
+    /// the tables, on a store no build of this index layout passed over: `store/indexing.rs`.)
     ///
     /// Each row is raised in a transaction of its own, at the version read, many rows to a
     /// store batch: every raise is a maximum of that row alone, and nothing ties one row's to
@@ -450,21 +520,15 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::Corrupt`] when a row does not parse; [`JobStoreError::TooLarge`];
     /// [`JobStoreError::Store`]. The rows raised before the error stay raised.
     pub fn raise_at_boot(&self, boot: StoreTime) -> Result<usize, JobStoreError> {
-        // Every ended job, not only those whose end is raised: any of them may still hold its
-        // files' contents to replace. Every ended job has a retention end, so a due entry.
-        let spans = [
-            Span::all(keys::DUE),
-            Span::all(keys::ACTIVE),
-            Span::all(keys::UNREAD_JOB),
-        ];
+        // The live jobs and, of the ended ones, those whose retention end the raise moves: the
+        // boot reads no job whose end is past the raise, however many the window keeps.
+        let ended = Span {
+            prefix: keys::DUE,
+            below: Some(keys::due_below(boot.saturating_add(BOOT_GRACE))),
+        };
+        let spans = [ended, Span::all(keys::ACTIVE), Span::all(keys::UNREAD_JOB)];
         let mut rows = self.indexed_rows(&spans)?;
         rows.extend(self.store.scan_prefix(keys::MARK)?);
-        let jobs: BTreeSet<String> = rows
-            .iter()
-            .map(|(key, _)| key)
-            .filter(|key| key.starts_with(keys::JOB))
-            .cloned()
-            .collect();
         let mut due = Vec::new();
         for (key, row) in rows {
             due.extend(raised_row(key, &row, boot)?);
@@ -489,7 +553,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 }
             }
         }
-        let (raised, read_again) = self.raise_callbacks_at_boot(boot, &jobs)?;
+        let (raised, read_again) = self.raise_callbacks_at_boot(boot)?;
         raise_said_again(again + read_again);
         Ok(written + raised)
     }

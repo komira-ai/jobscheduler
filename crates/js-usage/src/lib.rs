@@ -99,7 +99,7 @@ pub use history::{
     AllocationId, AllocationLog, BadAllocationId, Booked, DrainOutcome, ENDED_ID_PREFIX,
     ENDED_PREFIX, ENDED_ROW_VERSION, EndedHistory, EndedKey, EndedPage, EndedQuery, EndedRead,
     EndedReason, EndedRow, EndedRowError, JobOutcome, MAX_ALLOCATION_ID_LEN, NoLog, OutcomeReason,
-    OutcomeState, Used, ended_id_key, ended_key, ended_writes,
+    OutcomeState, Pruned, Used, ended_id_key, ended_key, ended_writes,
 };
 pub use hub::{
     AcceptedResult, Beat, BeatLoad, DroppedReadings, FLUSH_EVERY_MINUTES, Finish, Flushed,

@@ -191,8 +191,10 @@ where
                 .expect("reachable")
                 .expect("commits");
         });
-        // The open's first read passes; its second, after the lost commit, fails or not.
-        store.fail_read_after(if fail_the_readback { 1 } else { usize::MAX });
+        // The open's reads before its commit pass: the schema row, and one key of each of the
+        // job, allocation and index tables (whether the store holds a row to pass over); its
+        // next, after the lost commit, fails or not.
+        store.fail_read_after(if fail_the_readback { 4 } else { usize::MAX });
         let opened = JobStore::new(Arc::clone(&store), RandomIds).map(|jobs| jobs.stored_schema());
         let want = if fail_the_readback {
             Err(injected())

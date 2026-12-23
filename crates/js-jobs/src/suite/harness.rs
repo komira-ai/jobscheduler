@@ -95,8 +95,8 @@ impl<S: Store> Rig<S> {
     }
 
     /// Writes `value` under `key` as it is, past the job store, and then indexes the tables
-    /// as a job store's open does ([`Rig::reindex`]): the row is what a later build, an earlier
-    /// release or a hand left in the tables, which the backfill indexes at every start.
+    /// as the tick's pass over the tables does ([`Rig::reindex`]): the row is what a later
+    /// build, an earlier release or a hand left in the tables, which that pass indexes.
     pub(crate) fn put_raw(&self, key: &str, value: Vec<u8>) {
         self.store
             .inner()
@@ -117,10 +117,11 @@ impl<S: Store> Rig<S> {
         self.reindex();
     }
 
-    /// Runs the index backfill a job store's open runs, past the interference, over rows
-    /// written past the job store.
+    /// Runs the full index backfill ([`JobStore::backfill_indexes`]),
+    /// past the interference, over rows written past the job store.
     pub(crate) fn reindex(&self) {
-        JobStore::new(self.store.inner(), RandomIds).expect("the job store opens and backfills");
+        let jobs = JobStore::new(self.store.inner(), RandomIds).expect("the job store opens");
+        jobs.backfill_indexes().expect("the backfill runs");
     }
 
     /// A second writer over the wrapped store: its commits pass the interference by, so a

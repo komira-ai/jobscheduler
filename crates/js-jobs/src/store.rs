@@ -35,6 +35,7 @@ mod held;
 mod host_rows;
 mod hosts;
 mod index;
+mod indexing;
 mod live;
 mod marks;
 mod nodes;
@@ -48,10 +49,14 @@ mod whole;
 mod written;
 
 pub use cordons::{CordonWrite, UncordonWrite};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use ending::SWEEP_PAGES;
 pub use ends::EndTold;
 pub use freed::FreedPage;
 pub use held::{HeldRequeue, RequeuedFor};
 pub use hosts::JobRows;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use indexing::PASS_PAGES;
 
 pub use index::Backfill;
 pub use live::LiveFilter;
@@ -157,6 +162,9 @@ pub struct JobStore<S, I = RandomIds> {
     /// Where the tick's search for attempt rows whose job's row is gone goes on from: shared
     /// with the guarded views.
     orphans: Arc<std::sync::Mutex<Option<ResumeToken>>>,
+    /// Where the tick's retention sweep and its collection of freed allocations go on from in
+    /// their index spaces ([`JobStore::tick`]): shared with the guarded views.
+    sweeps: Arc<std::sync::Mutex<ending::Sweeps>>,
     /// Whom each end a commit makes is told ([`JobStore::tell_ends`]): shared with the guarded
     /// views.
     ends: Arc<OnceLock<Arc<EndTold>>>,
@@ -287,13 +295,16 @@ fn allocation_at(key: &str, value: &[u8]) -> Result<AllocationRecord, JobStoreEr
 
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// The job store over `store`, minting ids from `ids`. The schema row is read; when there
-    /// is none, this build's version is written with `Cond::Absent`, and when another store
+    /// is none, this build's version is written with `Cond::Absent`, with this build's index
+    /// layout in `meta/jobs/indexes` beside it when the store has no job, allocation or index
+    /// row to pass over (one key of each is read), and when another store
     /// wrote one first, that one is read. A version above this build's is accepted, since rows
-    /// change only by adding fields. Then the index backfill runs
-    /// ([`JobStore::backfill_indexes`]), so the store opened reads indexes that agree with its
-    /// tables, whatever another server writes meanwhile. An error of the schema step means
-    /// nothing was written; one of the backfill may follow committed rows of it, which the
-    /// next open completes.
+    /// change only by adding fields. Then the backfill of the live spaces runs, which reads
+    /// the entries and rows of live jobs and allocations and no others; the full backfill
+    /// ([`JobStore::backfill_indexes`]) of a store no build of this index layout has passed
+    /// over is the tick's, a few pages a tick, never the open's (`store/indexing.rs`). An
+    /// error of the schema step means nothing was written; one of the backfill may follow
+    /// committed rows of it.
     ///
     /// # Errors
     /// [`JobStoreError::Store`] when the store fails; [`JobStoreError::Corrupt`] when the
@@ -302,11 +313,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let schema = match store.get(keys::SCHEMA)? {
             Some(row) => schema_of(Some(row))?,
             None => {
-                let mark = Txn::new().put(
-                    keys::SCHEMA,
-                    SCHEMA_VERSION.to_be_bytes().to_vec(),
-                    Cond::Absent,
-                );
+                let mark = indexing::first_open(&*store, SCHEMA_VERSION)?;
                 match store.txn(mark)? {
                     Ok(_) => SCHEMA_VERSION,
                     // Another store wrote the row between the read and the commit.
@@ -326,9 +333,10 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             retention: Retention::DEFAULT,
             allocation_retention: Retention::ALLOCATION_DEFAULT,
             orphans: Arc::default(),
+            sweeps: Arc::default(),
             ends: Arc::default(),
         };
-        jobs.backfill_indexes()?;
+        jobs.open_indexes()?;
         Ok(jobs)
     }
 

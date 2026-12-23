@@ -55,6 +55,9 @@ pub struct Interfere<S> {
     /// The calls made on this store while a decision ran, by name, in order, since the last
     /// [`Interfere::take_calls_while_deciding`].
     while_deciding: Mutex<Vec<&'static str>>,
+    /// The most puts and deletes one store batch sent since the last
+    /// [`Interfere::take_widest_batch`].
+    widest: Mutex<u64>,
 }
 
 /// The reads of a claimed decision, logged as they are made; a get fails instead when
@@ -112,6 +115,7 @@ impl<S: Store> Interfere<S> {
             fail_decision_get: AtomicBool::new(false),
             deciding: AtomicBool::new(false),
             while_deciding: Mutex::new(Vec::new()),
+            widest: Mutex::new(0),
         }
     }
 
@@ -194,6 +198,13 @@ impl<S: Store> Interfere<S> {
         std::mem::take(&mut *lock(&self.reads))
     }
 
+    /// The most puts and deletes one store batch ([`Store::apply_batch`], which a single
+    /// transaction goes through too) sent to the wrapped store since the last call, taken: what
+    /// bounds the rows one commit of the backend locks and writes, so how long it runs.
+    pub fn take_widest_batch(&self) -> u64 {
+        std::mem::take(&mut *lock(&self.widest))
+    }
+
     /// What the decisions of claimed commits read since the last call, in order.
     pub fn take_claim_reads(&self) -> Vec<Read> {
         std::mem::take(&mut *lock(&self.claim_reads))
@@ -264,6 +275,10 @@ impl<S: Store> Store for Interfere<S> {
             hook();
         }
         self.countdown(&self.fail_at)?;
+        let changes = batch.iter().map(Txn::change_count).sum();
+        let mut widest = lock(&self.widest);
+        *widest = (*widest).max(changes);
+        drop(widest);
         self.inner.apply_batch(batch)
     }
 

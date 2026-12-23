@@ -386,7 +386,7 @@ pub(crate) fn rig_on(
     let (store, jobs) = extra.tables.unwrap_or_else(fresh);
     let agents = Agents::over(registry, &shared, dir.path()).with_job_limits(limits);
     let agents = match with_jobs {
-        true => agents.with_jobs(Arc::clone(&jobs)),
+        true => agents.with_jobs_over(Arc::clone(&jobs), &store),
         false => agents,
     };
     let agents = match placer {

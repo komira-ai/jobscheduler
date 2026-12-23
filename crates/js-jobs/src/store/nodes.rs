@@ -289,7 +289,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// no live allocation, no `taint/<host>` row, no binding that holds a taint, no cordon and
     /// no scale-down mark, as the registry forgets a host lost past its retention. Each host is
     /// decided in a transaction of its own that claims its row and reads the others; the row is
-    /// deleted at the version the scan read, so a hello or beat that lands in between keeps it.
+    /// deleted at the version the scan read, so a hello or beat that lands in between keeps it,
+    /// and the host's reservation row (`hostbook/<host>`) is deleted with it.
     /// Returns the hosts whose rows were deleted, in host order. A host whose decision reads a
     /// row this build cannot read (its binding, or an allocation row) is logged and its row is
     /// kept, and the other hosts are decided as usual.
@@ -312,9 +313,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 .claim_decide(
                     &claim,
                     &mut |read| match holds_nothing(read, &host, row.version) {
-                        Ok(true) => {
-                            Some(Txn::new().delete(keys::node(&host), Cond::Version(row.version)))
-                        }
+                        Ok(true) => Some(forget_txn(&host, row.version)),
                         Ok(false) => None,
                         Err(error) => {
                             failed = Some(error);
@@ -399,14 +398,14 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     }
 
     /// Deletes the row of `host` if it is still at `at`, whatever it holds (a row this build
-    /// cannot read included): `true` when it was deleted, `false` when the row is absent or
-    /// was written since (a hello or a beat landed), and nothing was deleted.
+    /// cannot read included), with the host's reservation row (`hostbook/<host>`): `true` when
+    /// it was deleted, `false` when the row is absent or was written since (a hello or a beat
+    /// landed), and nothing was deleted.
     ///
     /// # Errors
     /// [`JobStoreError::Store`].
     pub fn forget_node(&self, host: &HostId, at: Version) -> Result<bool, JobStoreError> {
-        let txn = Txn::new().delete(keys::node(host), Cond::Version(at));
-        let deleted = self.write_node(txn)?.is_ok();
+        let deleted = self.write_node(forget_txn(host, at))?.is_ok();
         if deleted {
             self.note_node(host, None);
         }
@@ -423,7 +422,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// (lost to the host's silence, say), or whose job's row is gone, is a stop the host never
     /// confirmed, which the operator gives up on by retiring the host: it keeps no row, and
     /// stays releasing for the caller to free once the row is gone.
-    /// The host's row is claimed and deleted at the version read; a hello or beat that lands
+    /// The host's row is claimed and deleted at the version read, with its reservation row
+    /// (`hostbook/<host>`); a hello or beat that lands
     /// between the read and the delete moves the row, and the row is read and judged again (so
     /// a host that came back is [`Kept::Live`]), as is a row another server deleted first
     /// ([`Retire::Absent`]).
@@ -446,7 +446,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             let outcome = self
                 .store
                 .claim_decide(&claim, &mut |read| match kept_by(read, host).transpose() {
-                    None => Some(Txn::new().delete(keys::node(host), Cond::Version(row.version))),
+                    None => Some(forget_txn(host, row.version)),
                     Some(kept) => {
                         refused = Some(kept);
                         None
@@ -534,6 +534,18 @@ fn hello_record(
             .map(|before| before.carried.clone())
             .unwrap_or_default(),
     }
+}
+
+/// The transaction that forgets `host`: its `node/` row deleted at `at`, and its reservation row
+/// (`hostbook/<host>`) with it, whatever version that holds. The reservation row means nothing
+/// but the version a placement on the host serializes on (the allocation rows decide what is
+/// booked), so a placement that read it before this delete loses and is read again, and the
+/// next placement on the host writes it anew; deleted with the host's row, it is kept no longer
+/// than the host is known, whatever hosts come and go.
+fn forget_txn(host: &HostId, at: Version) -> Txn {
+    Txn::new()
+        .delete(keys::node(host), Cond::Version(at))
+        .delete(keys::hostbook(host), Cond::Any)
 }
 
 /// Whether the rows `read` shows let the row of `host`, read at `version`, be forgotten: it is
