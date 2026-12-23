@@ -50,6 +50,10 @@ pub enum ConfigError {
     /// A dedicated pool that allows more whole hosts than it has machines.
     #[error("max_whole_node must not exceed max_machines")]
     WholeAboveMachines,
+    /// Whole-node settings on a pool with no machine cap ([`PoolConfig::uncapped`]): their
+    /// ceiling is counted against `max_machines`, which such a pool does not have.
+    #[error("whole-node settings need a pool with max_machines")]
+    WholeWithoutMachines,
     /// A pool whose capabilities name `scratch-quota` books no disk: the quota every run is
     /// held to would be booked against a shape of zero bytes, and every run refused.
     #[error("a pool that names scratch-quota must set a disk_bytes above zero")]
@@ -72,7 +76,9 @@ pub struct PoolConfig {
     memory_percent: MemoryPercent,
     /// The book takes the whole memory of each host; the percent is the placer's rule.
     whole_memory: bool,
-    max_machines: usize,
+    /// The most hosts the pool holds, or `None` for a pool bounded only by what its hosts
+    /// report ([`PoolConfig::uncapped`]).
+    max_machines: Option<usize>,
     heartbeat_interval_ms: u64,
     grace_ms: u64,
     lost_retention_ms: u64,
@@ -97,6 +103,23 @@ impl PoolConfig {
     /// to. Timing starts at the wire defaults, and a lost host that holds no booking is kept
     /// for [`DEFAULT_LOST_RETENTION_MS`].
     pub fn new(name: ProviderId, class: ResourceClass, shape: Shape, max_machines: usize) -> Self {
+        Self::built(name, class, shape, Some(max_machines))
+    }
+
+    /// A pool as [`PoolConfig::new`] makes it, but with no cap on its machines: a hello of a
+    /// host new to the pool is never refused for the number of hosts the pool holds, and the
+    /// pool is bounded by what its hosts report (each is booked at its own hello's shape). It
+    /// takes no whole-node settings ([`ConfigError::WholeWithoutMachines`]).
+    pub fn uncapped(name: ProviderId, class: ResourceClass, shape: Shape) -> Self {
+        Self::built(name, class, shape, None)
+    }
+
+    fn built(
+        name: ProviderId,
+        class: ResourceClass,
+        shape: Shape,
+        max_machines: Option<usize>,
+    ) -> Self {
         Self {
             name,
             class,
@@ -335,7 +358,8 @@ impl PoolConfig {
     /// class must be `Whole` (a dedicated pool) or `Book` (a mixed one); every maximum,
     /// count and time except `drain_after_ms` is at least 1; a dedicated pool keeps no
     /// host for ordinary work and has `max_whole_node <= max_machines`; a mixed pool has
-    /// `max_whole_node + keep_for_ordinary <= max_machines`.
+    /// `max_whole_node + keep_for_ordinary <= max_machines`. A pool with no machine cap
+    /// ([`PoolConfig::uncapped`]) takes none.
     pub fn with_whole_node(mut self, whole: WholeNodeConfig) -> Result<Self, ConfigError> {
         let mixed = match self.class.admission() {
             Admission::Whole => false,
@@ -345,12 +369,15 @@ impl PoolConfig {
         if let Some(key) = whole.zero_key() {
             return Err(ConfigError::WholeZero(key));
         }
+        let Some(machines) = self.max_machines else {
+            return Err(ConfigError::WholeWithoutMachines);
+        };
         match (mixed, whole.keep_for_ordinary) {
             (false, 1..) => return Err(ConfigError::DedicatedKeep),
-            (false, _) if whole.max_whole_node > self.max_machines => {
+            (false, _) if whole.max_whole_node > machines => {
                 return Err(ConfigError::WholeAboveMachines);
             }
-            (true, _) if whole.max_whole_node + whole.keep_for_ordinary > self.max_machines => {
+            (true, _) if whole.max_whole_node + whole.keep_for_ordinary > machines => {
                 return Err(ConfigError::WholeCeiling);
             }
             _ => {}
@@ -386,10 +413,13 @@ impl PoolConfig {
     }
 
     /// How many hosts of a dedicated pool can never be whole because `max_whole_node`
-    /// is below `max_machines`; they serve nothing. Zero for a pool without settings.
+    /// is below `max_machines`; they serve nothing. Zero for a pool without settings (a pool
+    /// with no machine cap has none).
     pub fn whole_surplus(&self) -> usize {
-        let whole = self.whole_node.as_ref();
-        whole.map_or(0, |w| self.max_machines.saturating_sub(w.max_whole_node))
+        match (&self.whole_node, self.max_machines) {
+            (Some(whole), Some(machines)) => machines.saturating_sub(whole.max_whole_node),
+            _ => 0,
+        }
     }
 
     /// The pool's name: what a hello names to join it, and the provider the bindings of the
@@ -457,7 +487,8 @@ impl PoolConfig {
         placement_shape(&booked, claim, self.by_hello)
     }
 
-    pub(crate) fn max_machines(&self) -> usize {
+    /// The most hosts the pool holds, or `None` for a pool with no machine cap.
+    pub(crate) fn max_machines(&self) -> Option<usize> {
         self.max_machines
     }
 

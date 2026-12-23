@@ -653,7 +653,8 @@ them: any other client is answered `PERMISSION_DENIED` `operator-only` (403). Th
   whose id changed (a host-certificate join after a token join with another `--host-id`), or a
   host that is gone, leaves a row in the job store, a stored binding and the server's record,
   and each keeps counting toward the pool's `max_machines`, so a pool sized to its machines
-  refuses the new id `pool-full`. The call deletes the row at the version it read, then
+  refuses the new id `pool-full` (a pool whose file leaves `max_machines` out counts nothing and
+  refuses no new id; the call still deletes what the lost host left). The call deletes the row at the version it read, then
   forgets the server's record and deletes the stored binding (in file mode, saves the bindings
   file without it), under the lock a hello takes. It is refused, with nothing written, while
   the host is live (heard within the grace): `FAILED_PRECONDITION` `host-live`; while it holds

@@ -53,6 +53,7 @@ mod host_certs_agent;
 mod host_certs_hosts;
 mod host_certs_start;
 mod host_certs_support;
+mod host_certs_uncapped;
 mod host_taints;
 mod hosts_store;
 mod job_hosts;

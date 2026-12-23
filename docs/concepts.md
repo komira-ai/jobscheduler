@@ -47,8 +47,10 @@ and [`docs/http-gateway.md`](http-gateway.md) (the roles).
 
 ## Hosts and pools
 
-Capacity comes in pools. A pool has a name, a class, a shape and `max_machines`. The shape names `cpu_millis` and `memory_bytes`,
-and optionally `gpus`, `gpu_class` and `disk_bytes`. A host is booked at the capacity it reports, less or more than the shape: the
+Capacity comes in pools. A pool has a name, a class, a shape and, usually, `max_machines`. The shape names `cpu_millis` and
+`memory_bytes`, and optionally `gpus`, `gpu_class` and `disk_bytes`. The pool file of agents that join (`--agent-pool-config`) may
+leave `max_machines` out: the pool then has no machine cap and is bounded by what its hosts report, so every host whose certificate
+the server trusts is admitted, whatever the number of hosts; a pool of class `whole-node` still needs it. A host is booked at the capacity it reports, less or more than the shape: the
 shape is what the pool books for a host that has not reported its own capacity yet. Hosts reach a pool in these ways:
 
 - **A joined pool**: a `[[pool]]` of `kind = "joined"` is the pool of hosts that run `js-agent` and are started by hand. Only the

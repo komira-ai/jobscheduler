@@ -165,7 +165,8 @@ impl Registry {
         let in_pool = held
             .filter(|record| record.pool.unwrap_or(0) == pool)
             .count();
-        let room = in_pool < config.max_machines();
+        // A pool with no machine cap has room for every host its credentials admit.
+        let room = config.max_machines().is_none_or(|cap| in_pool < cap);
         if ![kept.prior_epoch.is_some(), room].into_iter().any(|ok| ok) {
             return Err(Refusal::PoolFull);
         }
