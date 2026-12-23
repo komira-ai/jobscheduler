@@ -701,6 +701,8 @@ impl<'a> Spy<'a> {
             look: &*self.look_fn,
             fstab_leftover: &self.fstab_leftover,
             retired_helper_plist: &self.retired_plist,
+            neighbours: None,
+            host_root: rig.tmp.path(),
         }
     }
 

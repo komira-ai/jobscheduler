@@ -208,18 +208,49 @@ pub struct Request<'a> {
 /// Checks the host for `request`, naming every piece that is missing.
 #[must_use]
 pub fn check(request: &Request<'_>, host: &CrunHost, commands: &dyn CommandRunner) -> Report {
-    let mut report = Report::default();
-    // The programs run as the job user, so what that user can reach decides them.
-    let ids = std::fs::read_to_string(&host.ids.passwd)
-        .ok()
-        .and_then(|text| passwd_ids(&text, request.job_user));
-    crun(request.crun, ids, commands, &mut report);
-    id_tools(host, ids, &mut report);
+    let ids = job_ids(host, request.job_user);
+    let mut report = programs_of(request.crun, ids, host, commands);
     job_user(request.job_user, host, &mut report);
     state_root(request.state_root, host.owner_uid, &mut report);
     scratch_root(request.scratch_root, host.owner_uid, ids, &mut report);
     cgroups(host, &mut report);
     apparmor(request.crun, host, &mut report);
+    report
+}
+
+/// The programs alone of [`check`], in its order: `crun` at `crun` (which must run and be
+/// [`MIN_CRUN`] or newer), then `newuidmap` and `newgidmap` in `host.id_tool_dirs`, each as the
+/// account `job_user` of `host.ids.passwd` reaches it. The update hook's first install of the
+/// package waits for them (see its `prepare`); nothing else of the host is looked at.
+#[must_use]
+pub fn programs(
+    crun: &Path,
+    job_user: &str,
+    host: &CrunHost,
+    commands: &dyn CommandRunner,
+) -> Report {
+    programs_of(crun, job_ids(host, job_user), host, commands)
+}
+
+/// The `(uid, gid)` of the account `job_user` in `host`'s passwd file, `None` when it has none
+/// or cannot be read.
+fn job_ids(host: &CrunHost, job_user: &str) -> Option<(u32, u32)> {
+    std::fs::read_to_string(&host.ids.passwd)
+        .ok()
+        .and_then(|text| passwd_ids(&text, job_user))
+}
+
+/// [`programs`] for the job user `ids`: the programs run as the job user, so what that user can
+/// reach decides them.
+fn programs_of(
+    crun_path: &Path,
+    ids: Option<(u32, u32)>,
+    host: &CrunHost,
+    commands: &dyn CommandRunner,
+) -> Report {
+    let mut report = Report::default();
+    crun(crun_path, ids, commands, &mut report);
+    id_tools(host, ids, &mut report);
     report
 }
 

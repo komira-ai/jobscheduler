@@ -181,6 +181,7 @@ fn fake_step(setup: &Setup, invocation: &Invocation, params: &Params) -> Done {
     let clock: &dyn Clock = if hang { &frozen } else { &world };
     let guard = Guard::new(clock, Guard::budget_of(step_now), &hung);
     let identity = HostIdentity::new("/run/hostkeeper/host.crt", "/run/hostkeeper/host.key");
+    let host_root = setup.world.join("host");
     let env = Env {
         ports: Ports {
             units: &ports,
@@ -213,6 +214,10 @@ fn fake_step(setup: &Setup, invocation: &Invocation, params: &Params) -> Done {
         look: Machine::system().look,
         fstab_leftover: Machine::system().fstab_leftover,
         retired_helper_plist: Machine::system().retired_helper_plist,
+        neighbours: None,
+        // The world's, never the machine's: the fakes stage archive releases, which the first
+        // install's package setup is not for, and it would work below this root if it were.
+        host_root: &host_root,
     };
     let done = match step_now {
         Step::Prepare => step::prepare(&env, params),

@@ -94,6 +94,8 @@ pub struct Machine<'a> {
     pub fstab_leftover: &'a Path,
     /// The plist of the retired root helper job, which a Mac's cutover removes.
     pub retired_helper_plist: &'a Path,
+    /// The root the first install's package setup works below (see `Env::host_root`): `/`.
+    pub host_root: &'a Path,
 }
 
 fn system_stat(_: &Path, fd: BorrowedFd<'_>) -> io::Result<DirStat> {
@@ -153,6 +155,7 @@ impl Machine<'static> {
             look: &system_look,
             fstab_leftover: Path::new(FSTAB_LEFTOVER),
             retired_helper_plist: Path::new(RETIRED_HELPER_PLIST),
+            host_root: Path::new("/"),
         }
     }
 }
@@ -537,13 +540,12 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
     // A flags file that cannot be read names no host certificate: a first install then defers,
     // and a step that asks the lease server ends with the reason.
     let flags = read_flags(&params.flags_file, machine);
-    // Before `prepare` looks at anything else: a path or user of the host's neighbours that the
-    // agent's start would refuse defers the update with nothing changed (see `prepare`).
-    if invocation.step == Step::Prepare
-        && let Some(problem) = flags.as_ref().ok().and_then(neighbours_problem)
-    {
-        return step::neighbours_missing(params, &problem);
-    }
+    // For `prepare` alone: a path or user of the host's neighbours that the agent's start would
+    // refuse defers it (see `prepare`, items 0 and 4).
+    let neighbours = match invocation.step {
+        Step::Prepare => flags.as_ref().ok().and_then(neighbours_problem),
+        _ => None,
+    };
     let host_identity = flags.as_ref().ok().and_then(identity_of);
     // A flags file that cannot be read says nothing of the egress: it counts as one, and the
     // update hands over only between agents that both keep egress wiring.
@@ -576,6 +578,8 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
         look: machine.look,
         fstab_leftover: machine.fstab_leftover,
         retired_helper_plist: machine.retired_helper_plist,
+        neighbours: neighbours.as_deref(),
+        host_root: machine.host_root,
     };
     match invocation.step {
         Step::Prepare => step::prepare(&env, params),

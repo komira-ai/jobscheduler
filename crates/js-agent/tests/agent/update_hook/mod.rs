@@ -67,6 +67,7 @@ mod steps_pf;
 mod steps_prepare;
 mod steps_prepare_cordon;
 mod steps_prepare_first_dirs;
+mod steps_prepare_package;
 mod steps_prepare_supersede;
 mod steps_resume;
 mod steps_resume_xcode;

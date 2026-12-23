@@ -6,15 +6,14 @@
 //! deferred.
 //!
 //! In this order, each before anything is written unless it says so:
-//! 0. on a machine, before the step itself: the checks of the agent's start that read what the
-//!    host's neighbours provide, run on the host's flags file ([`crate::platform::neighbours`]:
+//! 0. the checks of the agent's start that read what the host's neighbours provide, which the
+//!    machine runs on the host's flags file (`Env::neighbours`, [`crate::platform::neighbours`]:
 //!    the mount roots, each mount provider's directory and user, and on a Mac the trees root and
-//!    the put root and its user, which are tierstore's mount, socket, put directory and account
-//!    on the farm). A refusal defers (75, `host_setup_missing`, see [`neighbours_missing`]), naming
-//!    the flag, with nothing read or written: the agent the cutover would start refuses to start
-//!    without it, and so does the agent of the release it replaces, so a cutover would leave the
-//!    host with no agent. A flags file that cannot be read is not judged here (items 4 and 7 and
-//!    the lease say why it is needed);
+//!    the put root and its user: tierstore's mount, socket, put directory and account on the
+//!    farm). A refusal defers (75, `host_setup_missing`), naming the flag, with nothing read or
+//!    written: the agent the cutover would start refuses to start without it, and so does the
+//!    agent of the release it replaces. A flags file that cannot be read is not judged here. A
+//!    first install the package setup is for leaves the check to that setup (item 4);
 //! 1. the lock, the record (if there is one) and the params agree; a record that breaks a rule
 //!    is `state_invalid` (1), except a record of another target that never took the host, which
 //!    is superseded, one of an update whose rollback is complete in effect, which is
@@ -38,7 +37,11 @@
 //! 3. the staged release's agent (`bin/js-agent`, or `tree/usr/bin/js-agent` in a native package
 //!    release, see [`agent_in`]) `--version` names the target version (1), and the staged release
 //!    carries the unit the hook manages (`bad_artifact` otherwise);
-//! 4. a first install needs a way to authenticate: the host's flags file names the host's
+//! 4. a first install of the `.deb` tree on systemd with the crun runtime sets the package up
+//!    (see [`package_setup`](super::package_setup)): it makes the accounts and `jsjob`'s
+//!    subordinate ids, then defers (75, `host_setup_missing`) naming the first piece the host
+//!    lacks: `crun`, `uidmap`, then a neighbour of item 0. Then a first install needs a way to
+//!    authenticate: the host's flags file names the host's
 //!    certificate and key (`--host-cert` and `--host-key`), both files must be there and the
 //!    key must pass the rule the agent holds it to (a regular file owned by root or the hook's
 //!    user, no access for others, not writable by its group). Otherwise (the flags file names
@@ -134,10 +137,10 @@ use crate::update_hook::{
     Record, Report, SYSTEMCTL, UnitRestart, UpdateInfo, agent_in,
 };
 
-use super::bounded;
 use super::host_setup::set_up;
 use super::supersede::{judge, noted, set_aside};
 use super::{Env, OnLease, check, failure, open_unchecked, save, success};
+use super::{bounded, package_setup};
 
 /// The agent's name, the first word of its `--version`.
 const AGENT_NAME: &str = "js-agent";
@@ -173,6 +176,10 @@ pub fn prepare(env: &Env<'_>, params: &Params) -> Done {
 }
 
 fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Result<Done, Done> {
+    let package = package_setup::package(env, params);
+    if package.is_none() {
+        package_setup::neighbours_first(env, params)?;
+    }
     let (held, loaded) = open_unchecked(env, params)?;
     let stale = match &loaded {
         Some(record) => judge(env, params, record)?,
@@ -218,6 +225,9 @@ fn run(env: &Env<'_>, params: &Params, superseded: &mut Option<String>) -> Resul
         refuse_owed(env)?;
     } else if !handover {
         owed(env)?;
+    }
+    if let Some(sysusers) = &package {
+        package_setup::set_up(env, params, sysusers)?;
     }
     if params.previous_version.is_none() {
         host_certificate(env, params)?;
@@ -616,8 +626,9 @@ fn host_files_problem(env: &Env<'_>, identity: &HostIdentity) -> Option<String> 
 }
 
 /// The deferral of a host that cannot take the release yet, for `reason`: a first install that
-/// cannot authenticate (`join_token_missing`, a shipped wire value, with nothing changed), or a Mac whose host setup is
-/// not complete (`host_setup_missing`). The coordinator retries after `defer_retry_secs`.
+/// cannot authenticate (`join_token_missing`, a shipped wire value, with nothing changed), or a
+/// host whose setup is not complete (`host_setup_missing`). The coordinator retries after
+/// `defer_retry_secs`.
 pub(super) fn deferred(params: &Params, reason: Reason, detail: String) -> Done {
     Done {
         outcome: Outcome::Deferred,
@@ -629,26 +640,6 @@ pub(super) fn deferred(params: &Params, reason: Reason, detail: String) -> Done 
             ..Report::default()
         },
     }
-}
-
-/// The deferral of a `prepare` on a host that lacks a path or a user of its neighbours that the
-/// host's flags name (`problem`, the refusal of the agent's own start check,
-/// [`crate::platform::neighbours`]): exit 75, `host_setup_missing`, an environment matter, with
-/// the retry hint. The machine runs the check before the step (`update_hook::machine::run_step`),
-/// so nothing is read or written here: the agent this update would start would refuse to start,
-/// and so would the agent of the release it replaces, on the same flags, which a `cutover`
-/// would have stopped. hostkeeper rolls the deferral back (a rollback with no record has nothing
-/// to undo) and orders the host again, and the update goes on once the neighbour is there.
-pub(crate) fn neighbours_missing(params: &Params, problem: &str) -> Done {
-    deferred(
-        params,
-        Reason::HostSetupMissing,
-        format!(
-            "{problem}: the agent does not start on the flags of {} without it, so the update \
-             waits for it and nothing is stopped",
-            params.flags_file.display()
-        ),
-    )
 }
 
 /// The record of an update that is just beginning: nothing done, no cordon. The digest is the
