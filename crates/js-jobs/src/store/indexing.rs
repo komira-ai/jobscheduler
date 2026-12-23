@@ -174,26 +174,34 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         Ok(next)
     }
 
-    /// Replaces by their digests the files' contents each ended job of `rows` still holds (a
-    /// row an old build ended), each row in a transaction of its own at the version read; a
-    /// row another writer changed in between is left to that writer, which writes no
-    /// contents of an ended job. A row this build cannot read is left as it is.
+    /// Replaces by their digests the files' contents each ended job of `rows` still holds
+    /// ([`digest_puts`]), each row in a transaction of its own.
     fn digest_rows(&self, rows: &[(String, Versioned)]) -> Result<(), JobStoreError> {
-        let mut txns = Vec::new();
-        for (key, row) in rows {
-            let Ok(job) = super::job_at(key, &row.value) else {
-                continue;
-            };
-            if let Some(digested) = digested_at_boot(&job) {
-                let put = Txn::new().put(
-                    key.as_str(),
-                    encode_job(&digested)?,
-                    Cond::Version(row.version),
-                );
-                txns.push(put);
-            }
-        }
+        let txns = digest_puts(rows)?;
         self.write_each(txns)?;
         Ok(())
     }
+}
+
+/// The puts that replace by their digests the files' contents each ended job of `rows` still
+/// holds (a row an old build ended), each at the version read: a row another writer changed
+/// in between is left to that writer, which writes no contents of an ended job. A row this
+/// build cannot read is left as it is. Not generic over the store, so each of its arms is one
+/// piece of code whichever store the job store runs over.
+fn digest_puts(rows: &[(String, Versioned)]) -> Result<Vec<Txn>, JobStoreError> {
+    let mut txns = Vec::new();
+    for (key, row) in rows {
+        let Ok(job) = super::job_at(key, &row.value) else {
+            continue;
+        };
+        if let Some(digested) = digested_at_boot(&job) {
+            let put = Txn::new().put(
+                key.as_str(),
+                encode_job(&digested)?,
+                Cond::Version(row.version),
+            );
+            txns.push(put);
+        }
+    }
+    Ok(txns)
 }
