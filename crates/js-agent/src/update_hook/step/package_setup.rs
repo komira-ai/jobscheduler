@@ -39,9 +39,12 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
 use js_contain::subids::IdFiles;
 
+#[cfg(target_os = "linux")]
 use crate::crun_host::{self, CrunHost, DISTRO_CRUN};
+use crate::facts::CommandRunner;
 use crate::update_hook::unit_files::sysusers_in;
 use crate::update_hook::{Done, Manager, Params, Reason};
 
@@ -101,10 +104,8 @@ pub(super) fn set_up(env: &Env<'_>, params: &Params, sysusers: &Path) -> Result<
     })?;
     give_ranges(env.host_root, &|| env.ports.point())
         .map_err(|why| missing(params, why.to_string()))?;
-    let crun = under(env.host_root, Path::new(DISTRO_CRUN));
-    let report = crun_host::programs(&crun, JOB_USER, &ids_and_tools(env.host_root), env.runner);
-    if let Some(piece) = report.missing.first() {
-        return Err(waits(params, &piece.to_string()));
+    if let Some(piece) = first_lacking(env.host_root, env.runner) {
+        return Err(waits(params, &piece));
     }
     match env.neighbours {
         Some(problem) => Err(waits(params, problem)),
@@ -122,13 +123,31 @@ fn sysusers_args(root: &Path, sysusers: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The first of `crun` and the id tools that the host below `root` lacks for the agent's start,
+/// in the words of the start's own check (`crun_host::programs`), run for the job user.
+#[cfg(target_os = "linux")]
+fn first_lacking(root: &Path, runner: &dyn CommandRunner) -> Option<String> {
+    let crun = under(root, Path::new(DISTRO_CRUN));
+    let report = crun_host::programs(&crun, JOB_USER, &ids_and_tools(root), runner);
+    report.missing.first().map(ToString::to_string)
+}
+
+/// Off Linux there is no crun runtime: the host lacks it. (A systemd host is a Linux host, so
+/// the setup does not run here.)
+#[cfg(not(target_os = "linux"))]
+fn first_lacking(_: &Path, _: &dyn CommandRunner) -> Option<String> {
+    Some("crun: the crun runtime runs on Linux alone".to_owned())
+}
+
 /// `path`, an absolute path of the host, below `root`.
+#[cfg(target_os = "linux")]
 fn under(root: &Path, path: &Path) -> PathBuf {
     root.join(path.strip_prefix("/").unwrap_or(path))
 }
 
 /// Where the crun check looks below `root`: its passwd and subordinate id files, and the system
 /// program directories for the id tools.
+#[cfg(target_os = "linux")]
 fn ids_and_tools(root: &Path) -> CrunHost {
     let system = CrunHost::system();
     CrunHost {
@@ -182,7 +201,9 @@ fn neighbours_missing(params: &Params, problem: &str) -> Done {
 mod tests {
     use std::path::Path;
 
-    use super::{sysusers_args, under};
+    use super::sysusers_args;
+    #[cfg(target_os = "linux")]
+    use super::under;
 
     /// Asserts the arguments of `systemd-sysusers`: the file alone on the host's own root, as
     /// the postinst runs it without `DPKG_ROOT`, and `--root` first below any other root.
@@ -201,6 +222,14 @@ mod tests {
                 "/r/tree/usr/lib/sysusers.d/js-agent.conf"
             ]
         );
+    }
+
+    /// Asserts that a host path is taken below the root it is set up under, and is itself on
+    /// the host's own root. Catches a crun check that looks at the machine's `/usr/bin/crun`
+    /// below a test's root.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_host_path_is_taken_below_the_root() {
         assert_eq!(
             under(Path::new("/scratch/host"), Path::new("/usr/bin/crun")),
             Path::new("/scratch/host/usr/bin/crun")
