@@ -20,9 +20,11 @@
 //!   `.and_then(..)` or `.map(..)` on it with a closure that calls `.local_addr()`: the socket is
 //!   a temporary, gone at the end of the statement; or
 //! - `let name = <a bind to port 0>` in a block where the rest of the block uses `name` only to
-//!   call `name.local_addr()` (at least once) and `drop(name)`, and either drops it or reads its
-//!   address in the block's last expression: the socket is gone before anything is given its
-//!   port. Any other use of `name` is a use, so a socket that is held, accepted on or moved is
+//!   call `name.local_addr()` (at least once) and `drop(name)`, and either drops it before the
+//!   block's last statement or reads its address in the block's last expression: the socket is
+//!   gone before anything is given its port. A drop in the last statement lets the socket go
+//!   once the block has used its port, so it holds the port like the end of the block. Any other
+//!   use of `name` is a use, so a socket that is held, accepted on or moved is
 //!   not a probe. A macro's arguments are read as code when they are expressions separated by
 //!   commas (`format!("{}", name.local_addr()?)`), and a `{name}` or `{name:..}` its strings
 //!   capture is a use; in a macro whose arguments are not, any mention of `name` is a use.
@@ -181,11 +183,17 @@ impl<'ast> Visit<'ast> for Finder {
             for later in rest {
                 uses.visit_stmt(later);
             }
-            let mut last = Uses::of(&name.ident);
-            if let Some(Stmt::Expr(tail, None)) = rest.last() {
-                last.visit_expr(tail);
+            // The drops before the last statement, and the reads of the last expression.
+            let (mut before, mut last) = (Uses::of(&name.ident), Uses::of(&name.ident));
+            if let Some((end, body)) = rest.split_last() {
+                for earlier in body {
+                    before.visit_stmt(earlier);
+                }
+                if let Stmt::Expr(tail, None) = end {
+                    last.visit_expr(tail);
+                }
             }
-            if uses.other == 0 && uses.reads > 0 && (uses.drops > 0 || last.reads > 0) {
+            if uses.other == 0 && uses.reads > 0 && (before.drops > 0 || last.reads > 0) {
                 self.lines.push(local.let_token.span.start().line);
             }
         }

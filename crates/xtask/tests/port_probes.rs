@@ -119,8 +119,9 @@ fn dropped_in_a_macro() -> String {
     assert_eq!(lines(source), vec![3, 9, 13, 19]);
 }
 
-/// Variables bound to port 0 that are held, served on, named in a macro, never read, or let go
-/// in a way the check does not take for a drop. Catches a check that fails a socket a test
+/// Variables bound to port 0 that are held, served on, named in a macro, never read, dropped
+/// only once the block has used the port (its last statement), or let go in a way the check
+/// does not take for a drop. Catches a check that fails a socket a test
 /// holds for as long as the port must stay its own.
 #[test]
 fn a_variable_held_or_used_is_no_probe() {
@@ -141,6 +142,7 @@ fn served() {
     let addr = listener.local_addr()?;
     listener.accept()?;
     drop(listener);
+    done();
 }
 fn in_a_macro() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -148,38 +150,54 @@ fn in_a_macro() {
     println!("{}", (addr + 1));
     assert!(listener.ttl().is_ok());
     drop(listener);
+    done();
 }
 fn captured() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     println!("{listener}");
     drop(listener);
+    done();
 }
 fn captured_with_a_format() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     println!("{listener:?}");
     drop(listener);
+    done();
 }
 fn in_a_macro_that_is_not_arguments() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     let all = vec![listener; 2];
     drop(listener);
+    done();
+}
+fn dropped_at_the_end() {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    serve(port);
+    drop(listener);
+}
+fn bound_last() {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
 }
 fn never_read() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     drop(listener);
+    done();
 }
 fn not_a_drop() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     drop(listener, 1);
+    done();
 }
 fn not_the_drop() {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let addr = listener.local_addr()?;
     std::mem::drop(listener);
+    done();
 }
 fn other_lets() {
     let (a, b) = TcpListener::bind("127.0.0.1:0")?;
@@ -187,6 +205,7 @@ fn other_lets() {
     let d = TcpListener::bind(addr)?;
     let e = d.local_addr()?;
     drop(d);
+    done();
 }
 "#;
     assert_eq!(lines(source), Vec::<usize>::new());

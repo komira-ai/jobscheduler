@@ -184,10 +184,7 @@ fn live_mode_records_failures_when_the_server_is_down() {
     let token = files.dir.path().join("token");
     fs::write(&token, "secret\n").unwrap();
     fs::set_permissions(&token, fs::Permissions::from_mode(0o600)).unwrap();
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    let closed = format!("http://{}", js_testkit::port::dead_addr());
     let token = token.display().to_string();
     let (result, _) = files.run(&[
         "--live",

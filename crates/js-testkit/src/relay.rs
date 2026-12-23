@@ -241,6 +241,22 @@ mod tests {
         assert_eq!(tagged(&relay).1, "c:");
     }
 
+    /// Catches a relay that keeps only its last connection, or forgets the ones held beside a
+    /// connection that ended: with one connection closed by its client and two still open, a
+    /// cut ends both open ones.
+    #[test]
+    fn a_cut_ends_every_connection_held_at_once() {
+        let relay = Relay::start();
+        relay.to(server("a:"));
+        let (closed, _) = tagged(&relay);
+        drop(closed);
+        let (mut first, _) = tagged(&relay);
+        let (mut second, _) = tagged(&relay);
+        relay.cut();
+        assert!(ended(&mut first), "a cut kept the first connection");
+        assert!(ended(&mut second), "a cut kept the second connection");
+    }
+
     /// Catches a relay that holds a connection its target refused: the connection ends.
     #[test]
     fn a_target_that_refuses_ends_the_connection() {
