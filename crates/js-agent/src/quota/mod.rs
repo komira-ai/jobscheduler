@@ -34,7 +34,7 @@ use std::sync::Arc;
 mod fake;
 mod ids;
 #[cfg(target_os = "linux")]
-mod mountinfo;
+pub(crate) mod mountinfo;
 #[cfg(target_os = "linux")]
 mod sys;
 #[cfg(target_os = "linux")]

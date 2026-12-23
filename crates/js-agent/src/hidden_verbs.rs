@@ -11,6 +11,9 @@
 //! - `__pf-anchor`: loads the pf anchor the agent's flags file names, unless it is in force
 //!   already. The package's `js-agent.pf-pool` LaunchDaemon runs it as root at load and every
 //!   30 seconds ([`pf_anchor`]).
+//! - `crun-scratch` (Linux): the scratch filesystem of the crun runtime, made and mounted or
+//!   taken as it is, which the package's `js-agent-crun-scratch.service` runs as root before the
+//!   agent's unit starts ([`crate::crun_scratch`]).
 //! - `__image-fetch` (Linux): the registry fetch of one image, which the image store of the
 //!   crun runtime and of `image-pull` starts as the job user ([`crate::image::fetch`]). It
 //!   reads its request on standard input.
@@ -46,6 +49,10 @@ pub(crate) fn dispatch(
     }
     if verb == pf_anchor::VERB {
         return Some(pf_anchor::run(args, out, err));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(code) = crate::crun_scratch::dispatch(args, out, err) {
+        return Some(code);
     }
     #[cfg(target_os = "linux")]
     if verb == crate::image::fetch::VERB {

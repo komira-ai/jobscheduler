@@ -17,6 +17,7 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `js-agent` (the release binary) | `/usr/bin/js-agent` | static, byte for byte what the release builds |
 | `js-agent-crun.service` | `/usr/lib/systemd/system/js-agent-crun.service` | the agent, run with crun; the one unit hostkeeper starts, stops and enables |
 | `js-agent-crun-gpu.service` | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | the oneshot that writes the GPU drop-in; pulled in by the agent's unit |
+| `js-agent-crun-scratch.service` | `/usr/lib/systemd/system/js-agent-crun-scratch.service` | the oneshot that makes and mounts the scratch filesystem, or takes the one there (below, "The scratch filesystem"); the agent's unit requires it and starts after it |
 | `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMax=85%` on the jobs together, `MemoryMin=512M` for the agent (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | the directories of the unit; the package's one tmpfiles.d file |
 | `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges), and the VM user `jsvm` that every Firecracker VM runs as (no subordinate ranges, no login) |
@@ -128,7 +129,7 @@ anything, on a mount root or mount provider the agent's start would refuse.
 | `crun`, `crun version` | the distribution's `crun` package, 1.14 or newer, at `/usr/bin/crun` | not a `Depends`: hostkeeper's install must find nothing to install but the package, and the program must be the distribution's file, which its AppArmor profile attaches to |
 | `newuidmap`, `newgidmap` | the `uidmap` package | not a `Depends`, as for `crun` |
 | `apparmor profile` | where `kernel.apparmor_restrict_unprivileged_userns` is 1, the distribution's profile for `/usr/bin/crun` loaded (`apparmor`) | the profile is the distribution's |
-| `scratch root`, `path permissions` | the scratch filesystem mounted at `/var/lib/js-agent/scratch` (the unit starts only on a mount point there), XFS with project quotas (`prjquota`): each job's `/tmp` and `/var/tmp` is a directory there bounded by a project quota (`--job-tmp-gib`), and an agent whose scratch filesystem has no `prjquota` starts no job (each start is refused `quota-unavailable`, and the finding `quota-unhealthy` says why) | the disk is the host's |
+| `scratch root`, `path permissions` | the scratch filesystem mounted at `/var/lib/js-agent/scratch` (the unit starts only on a mount point there), XFS with project quotas (`prjquota`): each job's `/tmp` and `/var/tmp` is a directory there bounded by a project quota (`--job-tmp-gib`), and an agent whose scratch filesystem has no `prjquota` starts no job (each start is refused `quota-unavailable`, and the finding `quota-unhealthy` says why) | the package's oneshot makes and mounts it when the flags file sets a scratch image, and takes the host's own mount when it sets a scratch device (below, "The scratch filesystem"); a host whose flags set neither provides the mount itself, as before |
 | `cgroup v2 delegation` | cgroup v2 and systemd 254 or newer | the unit asks for it (`Delegate=yes`, `DelegateSubgroup=supervisor`) |
 
 The directories are the package's tmpfiles file's, applied at boot: `/etc/js-agent` and the
@@ -159,6 +160,89 @@ pins the units against the farm unit and the hook's params.
 The unit is in `/usr/lib/systemd/system`, so an operator's override is a drop-in in
 `/etc/systemd/system/js-agent-crun.service.d` (`systemctl edit js-agent-crun`), and the GPU oneshot
 reads that directory for the `ExecStart=` it extends (`--dropin-dir`).
+
+## The scratch filesystem
+
+`js-agent-crun-scratch.service` is a oneshot (`RemainAfterExit=yes`) that runs
+`js-agent crun-scratch` as root. `js-agent-crun.service` has `Requires=` and `After=` on it, so it
+runs before the agent at every boot, and at the first start of the agent's unit after an install,
+whatever installed the package (hostkeeper or a forced install). A restart of the agent's unit
+does not run it again. It mounts the scratch itself (`mount -t xfs -o loop,prjquota`); the package
+carries no mount unit, since a mount unit is a static file that cannot name the image path a host's
+setting names.
+
+Its setting is the host's agent flags, `/etc/js-agent/flags`, which the group's config package
+places, read as the agent reads them (the agent takes the flags and does nothing with them; with
+`--no-jobs` it refuses them, as every flag of a runtime):
+
+| flags | the scratch |
+|---|---|
+| `--scratch-image <path>` and `--scratch-image-gib <n>` | an image file of `<n>` GiB: made (sparse, `mkfs.xfs`) when no file is at `<path>`, and mounted `loop,prjquota` at `/var/lib/js-agent/scratch` |
+| `--scratch-device <path>` | the host's own partition, which it mounts at `/var/lib/js-agent/scratch` itself (its fstab, such as a network install's extra partition with `prjquota` in its options): never mounted or formatted |
+| neither | nothing is done; the agent's unit starts only on a mount at `/var/lib/js-agent/scratch` (the old nodes and the machine image) |
+
+`--scratch-image` needs `--scratch-image-gib` and the size needs the image; neither goes with
+`--scratch-device`; each path is absolute and plain, and the size is from 1. The config hook parses
+the flags file the package places as the agent does, so its `cutover` ends `bad_config`, with
+nothing restarted, for a flags file with an image and no size.
+
+At every start, with an image setting, in this order:
+
+1. A hand-made scratch is taken over. When the scratch is mounted from
+   `/var/lib/js-agent-scratch-q.img` (the unit's `--hand-image`, the image of a build server's
+   hand-made scratch), or the hand mount unit `/etc/systemd/system/var-lib-js\x2dagent-scratch.mount`
+   holds the known text for that image, the scratch is unmounted, the image renamed to the
+   configured path, the hand unit and its link in `local-fs.target.wants` removed, and
+   `systemctl daemon-reload` run; rule 3 then mounts the configured image. It fails, with nothing
+   changed, when the hand unit holds other bytes (naming the file and its SHA-256), when a file is
+   at the configured path already, or when the hand image is not the setting's size. While the
+   agent's unit still holds processes (runs left after a crash), nothing is unmounted, and the
+   takeover waits for a later boot.
+2. A mount at `/var/lib/js-agent/scratch` that is XFS with `prjquota` is taken as it is. An XFS
+   mount without `prjquota`, or a mount that is not XFS, fails the unit: nothing is mounted again
+   under jobs that may run on it. A hand mount unit that holds the known text for the configured
+   image (an old node's) is then removed with its link, and systemd reloaded; the mount stays. One
+   that holds other bytes is left, and its SHA-256 named.
+3. With nothing mounted, the image is made when no file is at its path: a sparse file of the size
+   at `<path>.new`, formatted with `/usr/sbin/mkfs.xfs -q` (xfsprogs, a hostkeeper prerequisite;
+   the unit fails naming it when it is missing), then renamed into place. An existing image of
+   another size fails the unit. A `<path>.new` left by an earlier start fails it too. The image is
+   mounted `loop,prjquota`, the mount point made (0711) when it is missing, and the mount the
+   kernel then shows must be XFS with `prjquota`. A hand unit of other bytes at the mount point
+   fails the unit here, since nothing is mounted beside a unit it does not know.
+
+No file that exists is resized, formatted again or deleted; only a hand unit that holds a known
+text, and its link, are removed. The known text, for an image `<path>`, is the unit that
+`crun_host_setup.sh` leaves when it adds `prjquota` to a scratch mount unit's `Options=loop`
+(`js_agent::crun_scratch::HAND_UNIT`; `crates/xtask/tests/crun_host_setup.rs` holds the script's
+output to it):
+
+```ini
+[Unit]
+Description=js-agent scratch
+
+[Mount]
+What=<path>
+Where=/var/lib/js-agent/scratch
+Type=xfs
+Options=loop,prjquota
+
+[Install]
+WantedBy=local-fs.target
+```
+
+With `--scratch-device`, the mount at `/var/lib/js-agent/scratch` must be of that device (links
+followed) and XFS with `prjquota`, or the unit fails. One line on standard output
+(`journalctl -u js-agent-crun-scratch`) says what was found or done, and a failure is one line on
+standard error; the agent's unit then does not start.
+
+A machine image (`docs/runbooks/machine-images.md`) has its own scratch mount unit,
+`/etc/systemd/system/var-lib-js\x2dagent-scratch.mount` mounting `/var/lib/js-agent-scratch.xfs`,
+and no scratch setting. The package installs no unit of that name, so nothing overrides another,
+and with no setting the oneshot changes nothing: the image's unit is never removed and never fails
+the oneshot. Where the setup script installed its crun unit, at
+`/etc/systemd/system/js-agent-crun.service`, that unit overrides the package's and does not require
+the oneshot.
 
 ## What the operator places
 

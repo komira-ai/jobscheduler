@@ -635,6 +635,13 @@ nothing is made on the root filesystem under the mount point.
 Where the scratch filesystem is not mounted at the moment, only the unit is edited and the option
 applies at its next mount.
 
+The unit the script leaves for a unit it started as `Options=loop` is the text the js-agent deb's
+scratch oneshot (`js-agent-crun-scratch.service`) knows as a hand-made unit: on a host whose flags
+file sets a scratch image, the oneshot removes that unit when it holds the text for the configured
+image (the mount stays), and moves a scratch mounted from the image of a build server's hand-made
+scratch to the configured image ("The scratch filesystem" in `packaging/js-agent/deb/README.md`).
+A unit of any other text is left, and named by its SHA-256.
+
 ## What it records
 
 `/var/lib/js-crun-host-setup/manifest` (root, 0600) has one tab-separated line for each thing an

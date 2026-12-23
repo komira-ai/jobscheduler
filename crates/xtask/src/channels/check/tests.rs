@@ -208,6 +208,7 @@ fn a_package_missing_any_of_its_files_is_named() {
         "usr/bin/js-agent",
         "usr/lib/systemd/system/js-agent-crun.service",
         "usr/lib/systemd/system/js-agent-crun-gpu.service",
+        "usr/lib/systemd/system/js-agent-crun-scratch.service",
         "usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
         "usr/lib/tmpfiles.d/js-agent-crun.conf",
         "usr/lib/sysusers.d/js-agent.conf",

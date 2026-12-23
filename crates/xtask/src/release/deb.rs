@@ -99,7 +99,7 @@ pub struct PackagedFile {
 
 /// The files of the package; `release deb` writes them and `channels check-apt` looks for them
 /// under its root.
-pub const FILES: [PackagedFile; 10] = [
+pub const FILES: &[PackagedFile] = &[
     PackagedFile {
         path: "/usr/bin/js-agent",
         mode: 0o755,
@@ -117,6 +117,15 @@ pub const FILES: [PackagedFile; 10] = [
         mode: 0o644,
         text: Some(include_str!(
             "../../../../packaging/js-agent/deb/js-agent-crun-gpu.service"
+        )),
+    },
+    // The oneshot that makes and mounts the scratch filesystem, or takes the one there, before
+    // the crun unit starts (it requires it).
+    PackagedFile {
+        path: "/usr/lib/systemd/system/js-agent-crun-scratch.service",
+        mode: 0o644,
+        text: Some(include_str!(
+            "../../../../packaging/js-agent/deb/js-agent-crun-scratch.service"
         )),
     },
     // The memory settings of the slice the crun unit runs in: a cap on the jobs together and the

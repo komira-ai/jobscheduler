@@ -46,9 +46,10 @@ pub fn files(arch: &str) -> Vec<String> {
 }
 
 /// The units of the package: the package enables none of them.
-pub const UNITS: [&str; 3] = [
+pub const UNITS: &[&str] = &[
     "js-agent-crun.service",
     "js-agent-crun-gpu.service",
+    "js-agent-crun-scratch.service",
     "js-agent.service",
 ];
 

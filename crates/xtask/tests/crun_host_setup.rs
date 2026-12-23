@@ -143,6 +143,12 @@ fn an_apply_on_a_fresh_root_sets_the_host_up() {
         mount_unit("loop,prjquota"),
         "the existing option is kept and prjquota added"
     );
+    assert_eq!(
+        rig.text(&format!("etc/systemd/system/{MOUNT}")),
+        js_agent::crun_scratch::hand_unit(std::path::Path::new("/var/lib/js-agent-scratch.img")),
+        "the unit the script leaves is the text the scratch oneshot of the package takes over"
+    );
+    assert_eq!(MOUNT, js_agent::crun_scratch::MOUNT_UNIT);
     let calls = rig.calls();
     assert!(
         !calls.iter().any(|c| c.starts_with("UNCONFIGURED")),

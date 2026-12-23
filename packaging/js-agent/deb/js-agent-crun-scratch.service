@@ -1,0 +1,45 @@
+# The scratch filesystem of js-agent's crun unit, as the unit of the js-agent .deb
+# (packaging/js-agent/deb), installed as /usr/lib/systemd/system/js-agent-crun-scratch.service.
+# js-agent-crun.service requires it and starts after it (Requires=, After=), so it runs before the
+# agent at every boot, and at the first start of the agent's unit after an install, whatever
+# installed the package. RemainAfterExit=yes: a restart of the agent's unit (Restart=always after
+# a crash, or an update that restarts it) does not run it again, so it runs once per boot and never
+# beside running jobs. The package enables nothing; the agent's unit pulls it in.
+#
+# `js-agent crun-scratch` (crates/js-agent/src/crun_scratch.rs) reads the scratch volume from the
+# host's agent flags (--flags-file, which the group's config package places):
+#   --scratch-image PATH --scratch-image-gib N
+#                         an image: a mount at /var/lib/js-agent/scratch that is XFS with prjquota
+#                         is taken as it is; with nothing mounted, the image is made when no file
+#                         is at PATH (sparse, mkfs.xfs) and mounted loop,prjquota. An existing
+#                         image of another size, an XFS mount without prjquota and a mount that is
+#                         not XFS fail the unit; nothing that exists is resized, formatted again,
+#                         removed or mounted again
+#   --scratch-device PATH the host's own partition, which it mounts there itself (fstab): the mount
+#                         there must be of it, XFS with prjquota; it is never mounted or formatted
+#   neither               nothing is done (the old nodes and the machine image): the agent's unit
+#                         starts only on a mount at /var/lib/js-agent/scratch
+# Before those rules, with an image setting, it takes over a hand-made scratch:
+#   --hand-image          the image a build server's hand-made scratch is mounted from. When the
+#                         scratch is mounted from it, or the hand mount unit
+#                         /etc/systemd/system/var-lib-js\x2dagent-scratch.mount holds the known
+#                         text for it, the scratch is unmounted, the image renamed to the
+#                         configured path (never over a file there), the hand unit removed and
+#                         systemd reloaded, and the configured image mounted. A hand unit of other
+#                         bytes fails the unit, naming its SHA-256, with nothing changed. An old
+#                         node's hand unit holding the known text for the configured image is
+#                         removed (its mount stays, taken as it is); one of other bytes, the
+#                         machine image's own unit among them, is left and named
+#   --agent-cgroup        the agent's unit's cgroup: while it holds processes (runs left after a
+#                         crash), nothing is unmounted and the takeover waits for a later boot
+# The unit runs as root with no sandboxing: it mounts, and renames and makes files under /var/lib.
+[Unit]
+Description=jobscheduler agent (crun runtime): the scratch filesystem
+Documentation=https://github.com/komira-ai/jobscheduler
+Before=js-agent-crun.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/js-agent crun-scratch --flags-file /etc/js-agent/flags --hand-image /var/lib/js-agent-scratch-q.img --agent-cgroup /sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service

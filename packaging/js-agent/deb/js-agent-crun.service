@@ -5,6 +5,7 @@
 #   /usr/lib/tmpfiles.d/js-agent-crun.conf        (the package's tmpfiles.conf)
 #   /usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf   (its slice's memory settings,
 #                                                 the package's jobscheduler-slice.conf)
+#   /usr/lib/systemd/system/js-agent-crun-scratch.service   (the oneshot of its scratch mount, below)
 # and the agent as /usr/bin/js-agent. hostkeeper installs the package (apt) at its `activate`
 # step, before `cutover` restarts the unit, so one install replaces the program the next start
 # runs. crates/xtask/tests/js_agent_deb_units.rs pins the settings described here. The package is
@@ -140,6 +141,17 @@
 #                         flags for the host's NVIDIA nodes, and reloads systemd (see that unit).
 #                         On a host without a GPU node it writes none; when it fails the agent
 #                         starts without GPUs. Flags listed here by hand take its place
+#   Requires=/After=js-agent-crun-scratch.service
+#                         a oneshot (RemainAfterExit=yes, so once per boot) that makes and mounts
+#                         the scratch filesystem, or takes the one there, as the flags file's
+#                         --scratch-image or --scratch-device says (see that unit); with neither it
+#                         does nothing. When it fails (a mount without prjquota, an image of
+#                         another size, a hand-made mount unit it does not know) the agent does not
+#                         start. The farm unit of the setup script has neither line: the setup
+#                         script installs no such oneshot
+#   RequiresMountsFor=, ConditionPathIsMountPoint=/var/lib/js-agent/scratch
+#                         the agent starts only on a mount there, whoever made it: a host with no
+#                         scratch setting and no mount is skipped, as before the oneshot
 # No container engine is in After= and none is pulled in.
 #
 # Like js-agent.service, the unit runs as root with no sandboxing (the agent reads /proc/1/ns and
@@ -148,8 +160,9 @@
 [Unit]
 Description=jobscheduler agent (crun runtime)
 Documentation=https://github.com/komira-ai/jobscheduler
-After=network-online.target js-agent-crun-gpu.service
+After=network-online.target js-agent-crun-gpu.service js-agent-crun-scratch.service
 Wants=network-online.target js-agent-crun-gpu.service
+Requires=js-agent-crun-scratch.service
 Conflicts=js-agent.service
 RequiresMountsFor=/var/lib/js-agent/scratch
 ConditionPathIsMountPoint=/var/lib/js-agent/scratch
