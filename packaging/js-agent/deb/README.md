@@ -71,6 +71,18 @@ steps that put a configured package back):
    `configure` only, it checks every store file against it, with `sha256sum --check --strict --quiet`
    run in `/var/lib/js-vm`. A difference fails the install and names the file.
 
+A first install through hostkeeper also makes the same accounts and ranges in the update
+hook's `prepare` (`crates/js-agent/src/update_hook/step/package_setup.rs`), with the same rules:
+`systemd-sysusers` on the staged package's own sysusers file
+(`tree/usr/lib/sysusers.d/js-agent.conf` in the staged release, the file the package installs at
+`/usr/lib/sysusers.d/js-agent.conf`), then step 2 in Rust (`step/subids.rs`), which
+`crates/xtask/tests/js_agent_postinst.rs` holds to the postinst on the same hosts, byte for byte.
+The postinst keeps its own copy, since a forced install runs it and no `prepare`. Where no
+block is free below 2^32, `prepare` defers (`host_setup_missing`) with the postinst's warning as
+its detail, where the postinst only warns. Only the `.deb`'s tree is set up this way (an
+archive release carries no sysusers file). A host group's list can then install tierstore, whose first install reads
+`jsjob`'s ranges, while js-agent's install still waits for tierstore's mount root (below).
+
 Its
 `Depends`, `systemd | systemd-standalone-sysusers`, is what provides `systemd-sysusers`; every
 host that runs the package's units has `systemd`, so it adds nothing to install there. The amd64
@@ -86,8 +98,19 @@ install changes nothing a running agent reads until hostkeeper restarts the unit
 The agent's start check of the crun runtime (`js-agent-crun.service` exits 2 and
 `journalctl -u js-agent-crun` lists each missing piece) needs more than the package carries. The
 package makes the job user and its subordinate ranges; the rest is the host's, and is placed before hostkeeper starts the
-unit, by `crun_host_setup.sh` (`docs/runbooks/crun-host-setup.md`), by the machine image, or by
-hand:
+unit, by `crun_host_setup.sh` (`docs/runbooks/crun-host-setup.md`), by the machine image, by
+hostkeeper's prerequisites (the distribution's packages), or by hand.
+
+A first install through hostkeeper waits for the first two rows: after making the accounts and
+the ranges, its `prepare` defers (exit 75, `host_setup_missing`, no record written and no cordon,
+hostkeeper orders the host again) and names the first missing piece, in this order: `crun` (at
+`/usr/bin/crun`, 1.14 or newer), then `newuidmap` and `newgidmap` (`uidmap`), each as the start
+check judges it for `jsjob`, then a mount root or mount provider the flags file names that the
+agent's start would refuse (tierstore's mount on the farm). It installs no package itself. It does
+not wait for the other rows: the scratch filesystem and the cgroup delegation come with the
+package's own install and its unit, and the AppArmor profile with the distribution's packages. An update does
+not make the accounts or look for these programs; it still defers, before it reads or writes
+anything, on a mount root or mount provider the agent's start would refuse.
 
 | piece the check names | what the host needs | why the package does not provide it |
 |---|---|---|
@@ -165,7 +188,7 @@ not writable by group or others, at most 64 KiB, JSON with `"schema":1` and a `h
 accepts; a file that is missing or refused stops the agent (it never falls back to the machine
 id).
 
-The first install of a host defers (the hook reports `join_token_missing`, a reason name kept
+After the package setup above, the first install of a host defers (the hook reports `join_token_missing`, a reason name kept
 from the time a host joined with a token, and hostkeeper retries) until the host has its
 certificate and key, which are its only identity. hostkeeper keeps them at fixed paths
 (`/var/lib/hostkeeper/identity/host.crt` and `host.key`), renews both in place before the

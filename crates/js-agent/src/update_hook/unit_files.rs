@@ -86,9 +86,20 @@ const NATIVE_SYSTEMD_DIR: &str = "tree/usr/lib/systemd/system";
 /// The directory of a native package release that holds a launchd job.
 const NATIVE_LAUNCHD_DIR: &str = "tree/Library/LaunchDaemons";
 
+/// The package's sysusers file in a native package release of a systemd host, at the path the
+/// `.deb` installs it (`/usr/lib/sysusers.d/js-agent.conf`).
+const NATIVE_SYSUSERS: &str = "tree/usr/lib/sysusers.d/js-agent.conf";
+
 /// Whether `release` is a native package release (it holds `tree/`).
 fn is_native(release: &Path) -> bool {
     release.join(TREE_DIR).is_dir()
+}
+
+/// Where the package's sysusers file lies in the release directory `release` when it is a
+/// native package release (whether the file is there is not looked at); `None` for an archive
+/// release, which carries none.
+pub(crate) fn sysusers_in(release: &Path) -> Option<PathBuf> {
+    is_native(release).then(|| release.join(NATIVE_SYSUSERS))
 }
 
 /// The agent's file in the release directory `release` of a host under `manager`, in the layout

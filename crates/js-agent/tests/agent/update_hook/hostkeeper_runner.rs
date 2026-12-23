@@ -212,7 +212,12 @@ impl Host {
             .join("var/lib/hostkeeper/packages/js-agent")
             .join(VERSION);
         let tree = dir.join("tree");
-        for sub in ["usr/bin", "usr/lib/systemd/system", "usr/lib/tmpfiles.d"] {
+        for sub in [
+            "usr/bin",
+            "usr/lib/systemd/system",
+            "usr/lib/sysusers.d",
+            "usr/lib/tmpfiles.d",
+        ] {
             fs::create_dir_all(tree.join(sub)).unwrap();
         }
         for (from, to) in [
@@ -224,6 +229,7 @@ impl Host {
                 "js-agent-crun-gpu.service",
                 "usr/lib/systemd/system/js-agent-crun-gpu.service",
             ),
+            ("sysusers.conf", "usr/lib/sysusers.d/js-agent.conf"),
             ("tmpfiles.conf", "usr/lib/tmpfiles.d/js-agent-crun.conf"),
         ] {
             fs::copy(package().join(from), tree.join(to)).unwrap();

@@ -11,6 +11,7 @@ use js_agent::update_hook::{
 };
 
 use super::step_rig::{DRAINS_NO_HANDOVER, Rig, START, Spy, UNIT, killable};
+use super::steps_prepare_package::{Host, HostRunner, prepare, stage_sysusers};
 
 /// The older target the left record is of.
 const OLD: &str = "0.1.214";
@@ -95,10 +96,13 @@ fn a_never_installed_first_install_of_an_older_target_is_superseded_by_the_nativ
         staged.join("tree/usr/bin/js-agent"),
     )
     .unwrap();
+    stage_sysusers(&rig);
     rig.put_record(&left_record(&rig));
     let before = rig.record_bytes().unwrap();
     let spy = Spy::new(&rig);
-    let done = spy.prepare(&rig);
+    // The first install of the `.deb` tree sets the package up on a host that has what it needs.
+    let host = Host::ready(&rig);
+    let done = prepare(&rig, &spy, &HostRunner::new(&spy, &host), None);
 
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
     assert_eq!(done.report.reason, None);

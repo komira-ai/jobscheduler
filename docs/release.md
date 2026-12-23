@@ -339,7 +339,8 @@ The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its
 `systemd | systemd-standalone-sysusers` (the binary is static), provides the `systemd-sysusers` its
 one maintainer script, `postinst` (`packaging/js-agent/deb/postinst`), runs to make the job user
 from the package's sysusers file and to give it a subordinate uid and gid range where it has none
-(`packaging/js-agent/deb/README.md`); nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
+(`packaging/js-agent/deb/README.md`), which the update hook's `prepare` of a first install also makes,
+with the same rules; nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
 (the last six rows), also depends on `e2fsprogs` (`mkfs.ext4` makes each run's disks), and conflicts with and
 replaces `js-vm-payload`, the separate package it supersedes; its `postinst` checks, on `configure`, the SHA-256 of every
 store file against `/usr/share/js-agent/vm/SHA256SUMS` and fails the install naming a file that differs. After writing the package

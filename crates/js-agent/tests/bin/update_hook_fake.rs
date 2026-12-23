@@ -181,6 +181,7 @@ fn fake_step(setup: &Setup, invocation: &Invocation, params: &Params) -> Done {
     let clock: &dyn Clock = if hang { &frozen } else { &world };
     let guard = Guard::new(clock, Guard::budget_of(step_now), &hung);
     let identity = HostIdentity::new("/run/hostkeeper/host.crt", "/run/hostkeeper/host.key");
+    let host_root = host_of(&setup.world, &params.staged_release);
     let env = Env {
         ports: Ports {
             units: &ports,
@@ -213,6 +214,9 @@ fn fake_step(setup: &Setup, invocation: &Invocation, params: &Params) -> Done {
         look: Machine::system().look,
         fstab_leftover: Machine::system().fstab_leftover,
         retired_helper_plist: Machine::system().retired_helper_plist,
+        neighbours: None,
+        // The world's, never the machine's.
+        host_root: &host_root,
     };
     let done = match step_now {
         Step::Prepare => step::prepare(&env, params),
@@ -234,6 +238,42 @@ fn fake_step(setup: &Setup, invocation: &Invocation, params: &Params) -> Done {
     // The step's last change to the record is after its last kill point.
     mirror_ownership(&setup.world, &setup.state_dir);
     done
+}
+
+/// The host below the world that the first install's package setup works on, which only a
+/// native staged tree gets (hostkeeper's runner stages one; the conformance harness stages
+/// archive releases, and their world is left as it is): the job user in its passwd (the fake's
+/// `systemd-sysusers` makes nothing), the distribution's `crun` and the set-uid id tools, made
+/// when they are not there. The setup gives the job user its ranges there.
+#[cfg(target_os = "linux")]
+fn host_of(world: &Path, staged: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let host = world.join("host");
+    let bin = host.join("usr/bin");
+    let passwd = host.join("etc/passwd");
+    if staged.join("tree").is_dir() && !passwd.exists() {
+        std::fs::create_dir_all(host.join("etc")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        for (program, mode) in [
+            ("crun", 0o755),
+            ("newuidmap", 0o4755),
+            ("newgidmap", 0o4755),
+        ] {
+            std::fs::write(bin.join(program), program).unwrap();
+            std::fs::set_permissions(bin.join(program), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+        }
+        let (uid, gid) = (
+            rustix::process::geteuid().as_raw(),
+            rustix::process::getegid().as_raw(),
+        );
+        std::fs::write(
+            &passwd,
+            format!("jsjob:x:{uid}:{gid}:jobscheduler job user:/nonexistent:/usr/sbin/nologin\n"),
+        )
+        .unwrap();
+    }
+    host
 }
 
 /// Runs `drain` or `resume` over the fakes: the lease server, the unit manager and the host

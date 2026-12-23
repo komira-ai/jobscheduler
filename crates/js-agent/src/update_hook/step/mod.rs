@@ -22,10 +22,12 @@ mod held;
 mod helper;
 mod host_setup;
 mod in_place;
+mod package_setup;
 mod pf;
 mod prepare;
 mod resume;
 mod rollback;
+mod subids;
 mod supersede;
 mod verify;
 
@@ -53,11 +55,10 @@ pub use host_setup::{
     DATA_VOLUME, DISKUTIL, FSTAB_LEFTOVER, MOUNT_POINT_MODE, QUOTA_TENTHS, SCRATCH_VOLUME,
 };
 pub use prepare::prepare;
-pub(crate) use prepare::{
-    EGRESS_WORD, HANDOVER_WORD, IN_PLACE_WORD, neighbours_missing, stops_words,
-};
+pub(crate) use prepare::{EGRESS_WORD, HANDOVER_WORD, IN_PLACE_WORD, stops_words};
 pub use resume::{RESTART_HELLO_SECS, RESTART_STOP_SECS, resume};
 pub use rollback::rollback;
+pub use subids::{SubidError, give_ranges};
 pub use verify::verify;
 
 /// What the hook finds when it looks at a secret file: a file of the host's certificate and
@@ -126,6 +127,15 @@ pub struct Env<'a> {
     /// The plist of the retired root helper job in the system's launch daemons directory, which
     /// the cutover of a Mac removes: [`RETIRED_HELPER_PLIST`] on a Mac.
     pub retired_helper_plist: &'a Path,
+    /// The first refusal of the agent's start check of what the host's neighbours provide, on
+    /// the host's flags file ([`crate::platform::neighbours`]), which `prepare` defers on;
+    /// `None` when the start would take them, the flags file cannot be read, or the step is not
+    /// `prepare`.
+    pub neighbours: Option<&'a str>,
+    /// The root the first install's package setup of `prepare` works below (the id files it
+    /// reads and writes, `crun` and the id tools it looks for, the `--root` of
+    /// `systemd-sysusers`): `/` on a machine.
+    pub host_root: &'a Path,
 }
 
 /// Everything `drain` and `resume` touch: the lease server's own-host routes, the hold file

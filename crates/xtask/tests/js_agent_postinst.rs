@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crun_host::{SHIM, esc, install_program, profile_env, real, repo, rule};
+use js_agent::update_hook::step::give_ranges;
 use xtask::channels::check::job_user_refusals;
 
 const POSTINST: &str = "packaging/js-agent/deb/postinst";
@@ -282,6 +283,131 @@ fn the_block_overlaps_no_range_uid_or_gid_of_the_host() {
         rig.text("etc/subgid").as_deref(),
         Some("jsjob:200000:65536\n")
     );
+}
+
+/// A host of [`SAME_HOSTS`]: a name, the lines after a clean image's passwd and group, and the
+/// subid files (`None`: not there).
+type SameHost = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// The hosts the postinst and the update hook's copy of its rules are run on.
+const SAME_HOSTS: &[SameHost] = &[
+    ("clean", JSJOB, "", None, None),
+    (
+        "kept-copied",
+        JSJOB,
+        "",
+        Some("jsjob:296608:65536\n"),
+        Some("jsjob:296608:65536\n"),
+    ),
+    (
+        "kept-by-uid",
+        JSJOB,
+        "",
+        Some("998:300000:65536\n"),
+        Some("998:300000:65536\n"),
+    ),
+    (
+        "one-file",
+        JSJOB,
+        "",
+        Some(""),
+        Some("jsjob:200000:65536\n"),
+    ),
+    (
+        "refused",
+        JSJOB,
+        "",
+        Some(
+            "jsjob:200000:65535\njsjob:0:65536\njsjob:4294967295:65536\njsjob:x:y\njsjob:100000:65536:extra\njsjob:100000:65536:\nalice:300000:65536\n",
+        ),
+        None,
+    ),
+    (
+        "clear",
+        "jsjob:x:998:998:jobscheduler job user:/nonexistent:/usr/sbin/nologin\ncarol:x:331100:331100::/home/carol:/bin/bash\n",
+        "dave:x:396600:\n",
+        Some("bob:265536:65536\n"),
+        Some("alice:0200000:065536\n"),
+    ),
+    (
+        "touching",
+        "carol:x:265536:265536::/home/carol:/bin/bash\n",
+        "",
+        Some("bob:100000:100000\n"),
+        Some(""),
+    ),
+    ("last-block", JSJOB, "", Some("big:1:4294901759\n"), None),
+    ("no-room", JSJOB, "", Some("big:1:4294901760\n"), Some("")),
+    ("open-end", JSJOB, "", Some("alice:100000:65536"), None),
+    (
+        "passwd-open-end",
+        "jsjob:x:998:998:jobscheduler job user:/nonexistent:/usr/sbin/nologin",
+        "",
+        Some("998:300000:65536\n"),
+        None,
+    ),
+    ("open-end-no-owner", JSJOB, "", Some(":200000:65536"), None),
+    ("ended-no-owner", JSJOB, "", Some(":200000:65536\n"), None),
+    (
+        "long-numbers",
+        JSJOB,
+        "",
+        Some("a:00000000000200000:65536\nb:12345678901:1\n"),
+        None,
+    ),
+    (
+        "carriage-returns",
+        JSJOB,
+        "",
+        Some("jsjob:200000:65536\r\n"),
+        Some("jsjob:200000:65536\r\n"),
+    ),
+];
+
+/// Asserts that the update hook's copy of the postinst's range rules (`prepare` of a first
+/// install gives the job user its ranges with them, `give_ranges`) leaves every subid file as
+/// the postinst does, byte for byte, on the same hosts: a clean one, ranges kept by name and
+/// by uid, ranges the agent refuses, blocks moved past ranges, uids and gids, the block at
+/// 2^32 and none left, last lines without a newline (one with no first field, which the shell
+/// skips), numbers with leading zeros or too many digits, and lines ending in a carriage
+/// return.
+///
+/// Catches the two copies drifting apart: a first install whose ranges differ from those a
+/// forced install's postinst would give the same host.
+#[test]
+fn the_hooks_ranges_are_the_postinsts_on_the_same_hosts() {
+    for &(name, passwd, group, subuid, subgid) in SAME_HOSTS {
+        let rig = Rig::new(&format!("same-{name}"), subuid, subgid, 0, "");
+        rig.write("etc/passwd", &format!("{PASSWD}{passwd}"));
+        rig.write("etc/group", &format!("{GROUP}{group}"));
+        let hook = js_testkit::dir::TestDir::under(
+            std::env::temp_dir(),
+            &format!("xtask-hook-ranges-{name}"),
+        );
+        let etc = hook.join("etc");
+        std::fs::create_dir_all(&etc).expect("etc");
+        for file in ["passwd", "group", "subuid", "subgid"] {
+            if let Some(text) = rig.text(&format!("etc/{file}")) {
+                std::fs::write(etc.join(file), text).expect("write");
+            }
+        }
+        assert_eq!(rig.run("configure").code, 0, "{name}");
+        let given = give_ranges(hook.path(), &|| {});
+        assert_eq!(given.is_ok(), name != "no-room", "{name}: {given:?}");
+        for file in ["etc/subuid", "etc/subgid"] {
+            assert_eq!(
+                std::fs::read_to_string(hook.join(file)).ok(),
+                rig.text(file),
+                "{name}: {file}"
+            );
+        }
+    }
 }
 
 /// Asserts the boundary at 2^32: a block that ends exactly there is taken, and when none fits

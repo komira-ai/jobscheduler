@@ -478,8 +478,10 @@ impl Clock for Frozen<'_> {
 }
 
 /// The staged agent's `--version`: the version the updater installs, on the crun runtime, or
-/// (a `prepare` fault) another version; and the unit manager's `systemctl show`, which reports
-/// a stopped unit whose cgroup is empty.
+/// (a `prepare` fault) another version; the unit manager's `systemctl show`, which reports a
+/// stopped unit whose cgroup is empty; and, for the first install's package setup of a native
+/// tree, `systemd-sysusers`, which makes nothing, and the host's `crun --version`, a version the
+/// agent takes.
 pub struct StagedAgent {
     /// What the first line names.
     pub version: String,
@@ -488,10 +490,16 @@ pub struct StagedAgent {
 impl CommandRunner for StagedAgent {
     fn run(&self, program: &str, args: &[&str]) -> Result<String, String> {
         match args {
+            // The first install's package setup of a native tree: the accounts are the host's
+            // already (see the fake's host), and the host's `crun` is new enough.
+            _ if program == "systemd-sysusers" => Ok(String::new()),
+            ["--version"] if program.ends_with("/usr/bin/crun") => {
+                Ok("crun version 1.14.4\n".to_owned())
+            }
             ["--version"] => Ok(format!("js-agent {}\nruntimes: crun\n", self.version)),
             ["show", "--property=TasksCurrent", "--value", _] => Ok("0\n".to_owned()),
             _ => Err(format!(
-                "{program}: the fake runs --version and systemctl show only, not {args:?}"
+                "{program}: the fake runs --version, systemctl show and systemd-sysusers only, not {args:?}"
             )),
         }
     }
