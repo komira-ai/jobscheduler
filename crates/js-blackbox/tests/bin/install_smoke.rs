@@ -129,7 +129,7 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
 
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-install-smoke");
     let (program, version) = agent::program(root);
-    let (agent_port, job_port) = (host::free_port(), host::free_port());
+    let [agent_port, job_port] = host::free_ports();
     let etc = scratch.join("etc");
     host::directory(&etc, 0o700);
     let client_token = etc.join("client-token");

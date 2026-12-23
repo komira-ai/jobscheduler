@@ -327,7 +327,7 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-install-page");
     let etc = scratch.join("etc");
     host::directory(&etc, 0o700);
-    let (agent_port, job_port) = (host::free_port(), host::free_port());
+    let [agent_port, job_port] = host::free_ports();
     let text = |p: &Path| format!("{}/", p.display());
     let (etc_dir, server_dir, agent_dir) = (
         text(&etc),

@@ -1,5 +1,5 @@
 //! What a driver does in its job: write a file with its mode, ask a plain-HTTP route on the
-//! loopback, pick a free port and a random token, wait on the system's clock. Each failure says what it was doing. Nothing here needs root: the job is an
+//! loopback, pick free ports and a random token, wait on the system's clock. Each failure says what it was doing. Nothing here needs root: the job is an
 //! ordinary user, and every file is the job's own.
 
 use std::fs;
@@ -77,10 +77,20 @@ pub fn random_hex() -> String {
 
 /// A port no one listens on, on the loopback, picked by the kernel.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a free port")
-        .port()
+    let [port] = free_ports();
+    port
+}
+
+/// `N` ports no one listens on, on the loopback, picked by the kernel and all different. Each
+/// port's listener is kept until the last port is picked, so the kernel cannot give out one
+/// number twice. Ports picked one at a time, each listener dropped before the next pick, can
+/// repeat, and a server given two equal ports binds the first and fails the second with
+/// "Address already in use".
+pub fn free_ports<const N: usize>() -> [u16; N] {
+    let held: [std::net::TcpListener; N] =
+        std::array::from_fn(|_| std::net::TcpListener::bind("127.0.0.1:0").expect("a free port"));
+    held.each_ref()
+        .map(|listener| listener.local_addr().expect("a free port's address").port())
 }
 
 /// Runs `body` with a watch on the system's monotonic clock, probing every
@@ -90,4 +100,19 @@ pub fn watch<R>(body: impl FnOnce(&mut js_blackbox::Watch<'_>) -> R) -> R {
     let mut pause = std::thread::sleep;
     let mut watch = js_blackbox::Watch::new(&clock, &mut pause, js_blackbox::PROBE_EVERY);
     body(&mut watch)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    /// Asks for 512 ports at once, more than ports picked one at a time get without a repeat
+    /// from the kernel's range: every port differs from the others, and none is 0.
+    #[test]
+    fn free_ports_are_all_different() {
+        let ports: [u16; 512] = super::free_ports();
+        let different: BTreeSet<u16> = ports.into_iter().collect();
+        assert_eq!(different.len(), ports.len(), "a port repeats: {ports:?}");
+        assert!(!different.contains(&0), "port 0 among {ports:?}");
+    }
 }

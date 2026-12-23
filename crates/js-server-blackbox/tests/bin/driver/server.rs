@@ -16,7 +16,7 @@ use js_server_blackbox::stall::tail;
 use js_testkit::reaped::{Reaped, spawn};
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::host::{directory, free_port, http_get, put, random_hex, watch};
+use crate::host::{directory, free_ports, http_get, put, random_hex, watch};
 
 /// Where the server's package puts its program, below the root.
 const PROGRAM: &str = "opt/js-server-blackbox/server/js-lease-server";
@@ -78,7 +78,7 @@ impl Files {
             "the package put no js-lease-server at {}",
             program.display()
         );
-        let ports = [free_port(), free_port(), free_port(), free_port()];
+        let ports: [u16; 4] = free_ports();
         let private_files = dir.join("server-private");
         let etc = dir.join("server-etc");
         let state = dir.join("server-state");
