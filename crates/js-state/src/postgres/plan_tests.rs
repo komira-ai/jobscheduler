@@ -22,9 +22,9 @@ const FILLERS: [&str; 4] = ["aa/", "alloc.", "alloc0", "job/"];
 /// prefix with an upper bound runs.
 fn under_prefix(st: &Statements) -> [(&'static str, &Statement); 3] {
     [
-        ("scan", &st.scan),
-        ("claim", &st.claim),
-        ("claim_waiting", &st.claim_waiting),
+        ("scan", &st.scan.bounded),
+        ("claim", &st.claim.bounded),
+        ("claim_waiting", &st.claim_waiting.bounded),
     ]
 }
 
