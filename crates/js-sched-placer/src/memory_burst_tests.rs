@@ -398,3 +398,105 @@ fn under_kind_shadow_a_job_with_no_curve_is_charged_its_flat_figure_while_it_run
     let at = [0, 62_000, 3_600_000];
     assert_eq!(at.map(|ms| held.job_at(&job, ms).unwrap()), [FLAT; 3]);
 }
+
+/// The sizes, in GiB, of the burst's compiles, each its class's fullest: one target class each.
+const SIZES_GIB: [u64; 4] = [15, 20, 30, 50];
+
+/// The `size-fallback` label of the burst's compiles: a kind of their own, so the runs taught to
+/// them leave the flat figure of `so`'s compiles, the mean of [`KIND`]'s last 32 peaks, as it is.
+const SIZED_KIND: &str = "mojo-compile.sized.build.kind";
+
+/// The `size-class` label of the coverage compiles of a target whose compiles grow to `gib` GiB.
+fn sized_class(gib: u64) -> String {
+    format!("lib{gib}.mojo-compile.cov.build")
+}
+
+/// The memory series of a compile that grows to `gib` GiB as [`ramp`] grows to 20 GiB: by a 38th
+/// of it a point of 8 s to its 296th second, then held to its end at 1,024 s.
+fn ramp_to(gib: u64) -> Vec<u32> {
+    let full = u32::try_from(gib * 1_024).unwrap();
+    (0..128u32).map(|k| full * (k + 1).min(38) / 38).collect()
+}
+
+/// What a compile that grows to `gib` GiB holds at `age_ms`, in bytes (0 before its start and
+/// from its end).
+fn ramp_to_at(gib: u64, age_ms: i64) -> u64 {
+    let Ok(age_ms) = u64::try_from(age_ms) else {
+        return 0;
+    };
+    let point = usize::try_from(age_ms / (u64::from(EVERY) * 1_000)).unwrap();
+    ramp_to(gib)
+        .get(point)
+        .map_or(0, |mib| u64::from(*mib) * MIB)
+}
+
+/// Asserts a burst of 34 compiles of 15 to 50 GiB each (955 GiB at their fullest together, more
+/// than four times the host), on the host that books 228,646,187,008 B and runs three compiles
+/// whose classes have no history left at their age (1,100 s old, each its flat figure,
+/// 6,272 MiB, for as long as it runs), is admitted only while the sum of every job's curve at its
+/// own age, time-aligned, stays within the host at every second ahead; and that admission stops
+/// there: each compile left queued would put that sum past the host at some second. The
+/// compiles' classes have kept runs: each grows to its size over 296 s and holds it to 1,024 s.
+/// Catches a running job of no history dropped from the sum 62 s ahead (its 18 GiB taken again
+/// by the burst) and a burst judged by its first minute alone.
+#[test]
+fn a_burst_of_compiles_of_15_to_50_gib_stops_where_their_sum_passes_the_host() {
+    let (mut engine, tables) = farm(KindCurves::On);
+    for gib in SIZES_GIB {
+        for n in 0..8 {
+            let key = format!("komira//src/lib{gib}:lib{gib} mojo_compile cov/tests/old{n}/t");
+            let spec = spec_of_action(&key, (&sized_class(gib), SIZED_KIND));
+            teach_run(
+                &mut engine,
+                &tables,
+                (&format!("lib{gib}-old-{n}"), spec),
+                &ramp_to(gib),
+            );
+        }
+    }
+    let booked = live_on_a(&mut engine, &tables, 3, 1_100_000);
+    hear(&mut engine, "a", (1, 3 * FLAT), NOW_MS - 1_000);
+    let sizes: Vec<u64> = (0..34).map(|n| SIZES_GIB[n % SIZES_GIB.len()]).collect();
+    let flat_gib: u64 = sizes.iter().sum();
+    assert_eq!(flat_gib, 955);
+    let queue: Vec<JobRecord> = sizes
+        .iter()
+        .enumerate()
+        .map(|(n, gib)| {
+            let key = format!("komira//src/lib{gib}:lib{gib} mojo_compile cov/tests/b{n}/t");
+            queued_spec(
+                &tables,
+                &format!("burst-{n}"),
+                spec_of_action(&key, (&sized_class(*gib), SIZED_KIND)),
+            )
+        })
+        .collect();
+    let open = open_of(&[("a", Some(ROOM))]);
+    let decided = walk(&mut engine, &queue, &open, &booked, NOW_MS);
+    let size_of = |job: &JobId| {
+        let n: usize = job.as_str().trim_start_matches("burst-").parse().unwrap();
+        sizes[n]
+    };
+    let placed: Vec<u64> = decided.iter().map(|(job, _, _)| size_of(job)).collect();
+    // The sum, second by second over the next 1,100 s, of the jobs placed (each at its age from
+    // now, its class's curve) and the three of no history (their flat figure while they run).
+    let sum_at = |extra: Option<u64>, s: i64| -> u64 {
+        let burst = placed.iter().chain(extra.as_ref());
+        3 * FLAT + burst.map(|gib| ramp_to_at(*gib, s * 1_000)).sum::<u64>()
+    };
+    let fullest = |extra: Option<u64>| (0..1_100).map(|s| sum_at(extra, s)).max().unwrap();
+    assert!(!placed.is_empty());
+    assert!(fullest(None) <= ROOM, "{} > {ROOM}", fullest(None));
+    let left: Vec<u64> = queue
+        .iter()
+        .filter(|job| !decided.iter().any(|(placed, _, _)| *placed == job.id))
+        .map(|job| size_of(&job.id))
+        .collect();
+    assert!(!left.is_empty());
+    for gib in left {
+        assert!(
+            fullest(Some(gib)) > ROOM,
+            "a {gib} GiB compile was left with room for it"
+        );
+    }
+}
