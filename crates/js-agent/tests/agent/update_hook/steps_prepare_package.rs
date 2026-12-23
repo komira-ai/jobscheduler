@@ -44,7 +44,7 @@ fn ids() -> (u32, u32) {
 }
 
 /// The host the package is set up on: a directory of the rig's tree.
-struct Host {
+pub(super) struct Host {
     root: PathBuf,
 }
 
@@ -62,7 +62,7 @@ impl Host {
     }
 
     /// A clean image with the distribution's `crun` and `uidmap` installed.
-    fn ready(rig: &Rig) -> Host {
+    pub(super) fn ready(rig: &Rig) -> Host {
         let host = Host::clean(rig);
         host.install_crun();
         host.install_uidmap();
@@ -109,7 +109,7 @@ impl Host {
 /// The runner of the hook: `systemd-sysusers` adds `jsjob` and `jsvm` to the host's passwd and
 /// group when they are not there (as the real one keeps an account that exists), `crun
 /// --version` prints what `crun` holds, and everything else goes to the spy.
-struct HostRunner<'s, 'r> {
+pub(super) struct HostRunner<'s, 'r> {
     spy: &'s Spy<'r>,
     host: &'s Host,
     /// What `crun --version` prints, or how it fails.
@@ -121,7 +121,7 @@ struct HostRunner<'s, 'r> {
 }
 
 impl<'s, 'r> HostRunner<'s, 'r> {
-    fn new(spy: &'s Spy<'r>, host: &'s Host) -> HostRunner<'s, 'r> {
+    pub(super) fn new(spy: &'s Spy<'r>, host: &'s Host) -> HostRunner<'s, 'r> {
         HostRunner {
             spy,
             host,
@@ -179,6 +179,14 @@ impl CommandRunner for HostRunner<'_, '_> {
     }
 }
 
+/// Puts the package's sysusers file in the rig's staged native tree, where the `.deb` installs
+/// it.
+pub(super) fn stage_sysusers(rig: &Rig) {
+    let path = rig.params.staged_release.join(SYSUSERS_FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, SYSUSERS_TEXT).unwrap();
+}
+
 /// Makes the rig's staged release a native package tree of a `.deb`: the agent, the unit and
 /// the sysusers file at the paths the package installs them.
 fn stage_tree(rig: &Rig) {
@@ -189,15 +197,12 @@ fn stage_tree(rig: &Rig) {
             UNIT_TEXT.as_bytes(),
         ),
         ("usr/bin/js-agent".to_owned(), BINARY),
-        (
-            "usr/lib/sysusers.d/js-agent.conf".to_owned(),
-            SYSUSERS_TEXT.as_bytes(),
-        ),
     ] {
         let path = tree.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
+    stage_sysusers(rig);
 }
 
 /// A first install of the `.deb` tree on systemd with the crun runtime.
@@ -209,7 +214,7 @@ fn first_install(name: &str) -> Rig {
 
 /// Runs `prepare` on `host` through `runner`, the machine having read `neighbours` from the
 /// flags file.
-fn prepare(
+pub(super) fn prepare(
     rig: &Rig,
     spy: &Spy<'_>,
     runner: &HostRunner<'_, '_>,

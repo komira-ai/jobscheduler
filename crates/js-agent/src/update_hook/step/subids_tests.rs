@@ -225,25 +225,49 @@ fn no_free_block_is_refused_and_nothing_is_written() {
     assert_eq!(text(root.path(), "etc/subgid"), None);
 }
 
-/// Asserts that a file that cannot be read (each of the four, a directory in its place) is
-/// refused naming it, before anything is written. Catches a reader that takes an unreadable
-/// file for an empty one and writes a range that may overlap what it could not see.
+/// Asserts that a file that is not a regular file (a directory in place of the passwd and the
+/// group) is read as one that is not there, as the postinst's `[ -f ]` skips it: the ranges are
+/// given. Catches a port that refuses a host the postinst sets up.
+#[test]
+fn a_file_that_is_not_regular_is_read_as_missing() {
+    let root = root_with("subids-not-regular", &[]);
+    fs::create_dir(root.path().join("etc/passwd")).unwrap();
+    fs::create_dir(root.path().join("etc/group")).unwrap();
+    assert_eq!(give_ranges(root.path(), &|| {}).unwrap(), Some(FIRST_ID));
+    assert_eq!(
+        text(root.path(), "etc/subgid").as_deref(),
+        Some("jsjob:200000:65536\n")
+    );
+}
+
+/// Asserts that a file that cannot be looked at (below an `etc` that is a regular file) is
+/// refused naming it, before anything is written, and that a subordinate id file that is a
+/// directory is refused when it is to be written. Catches a reader that takes a file it could
+/// not see for an empty one and writes a range that may overlap what is in it.
 #[test]
 fn a_file_that_cannot_be_read_is_named_and_nothing_is_written() {
-    for file in ["etc/passwd", "etc/subuid", "etc/subgid", "etc/group"] {
-        let root = root_with("subids-unreadable", &[]);
-        fs::create_dir(root.path().join(file)).unwrap();
-        let why = give_ranges(root.path(), &|| panic!("nothing is written")).unwrap_err();
-        let path = root.path().join(file);
-        assert!(
-            matches!(&why, SubidError::Io { path: named, .. } if named == &path),
-            "{why}"
-        );
-        assert!(
-            why.to_string()
-                .starts_with(&format!("{}: ", path.display()))
-        );
-    }
+    let root = root_with("subids-unreadable", &[]);
+    fs::remove_dir(root.path().join("etc")).unwrap();
+    fs::write(root.path().join("etc"), "a file").unwrap();
+    let why = give_ranges(root.path(), &|| panic!("nothing is written")).unwrap_err();
+    let path = root.path().join("etc/passwd");
+    assert!(
+        matches!(&why, SubidError::Io { path: named, .. } if named == &path),
+        "{why}"
+    );
+    assert!(
+        why.to_string()
+            .starts_with(&format!("{}: ", path.display()))
+    );
+
+    let root = root_with("subids-subuid-dir", &[]);
+    fs::create_dir(root.path().join("etc/subuid")).unwrap();
+    let why = give_ranges(root.path(), &|| {}).unwrap_err();
+    let path = root.path().join("etc/subuid");
+    assert!(
+        matches!(&why, SubidError::Io { path: named, .. } if named == &path),
+        "{why}"
+    );
 }
 
 /// Asserts that a file that cannot be written (a link into a directory that is not there) is

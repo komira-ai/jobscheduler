@@ -13,9 +13,10 @@
 //! first id from 200000 that starts 65536 ids overlapping no range of either file
 //! and holding no uid of `etc/passwd` and no gid of `etc/group`, the same in both files. A file
 //! that has a range is left as it is. A number is what the postinst takes for one: decimal
-//! digits only, at most 10 of them after the leading zeros. A file is read as lines split at
-//! each newline; a last line without one counts when its first field is not empty, as the
-//! shell's `read ... || [ -n "$first_field" ]` has it.
+//! digits only, at most 10 of them after the leading zeros. A file is read only when it is a
+//! regular file (links followed), as the postinst's `[ -f ]` has it, and as lines split at
+//! each newline; a last line without one counts when it is not empty (when its first field is
+//! not, for the loops that split fields), as the shell's `read ... || [ -n "$var" ]` has it.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -88,11 +89,16 @@ pub fn give_ranges(root: &Path, before_write: &dyn Fn()) -> Result<Option<u64>, 
 }
 
 /// The text of `file` below `root`, as UTF-8 with each invalid byte replaced (no digit and no
-/// `:` is lost); empty when it is not there.
+/// `:` is lost); empty when it is not there or, links followed, is not a regular file, as the
+/// postinst reads a file only when `[ -f ]` holds.
 fn read(root: &Path, file: &str) -> Result<String, SubidError> {
     let path = root.join(file);
-    match fs::read(&path) {
-        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+    let looked = fs::metadata(&path).and_then(|meta| match meta.is_file() {
+        true => fs::read(&path).map(Some),
+        false => Ok(None),
+    });
+    match looked {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()),
         Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         Err(source) => Err(SubidError::Io { path, source }),
     }
