@@ -9,8 +9,8 @@ pub const MEMORY_PERCENT_KEY: &str = "memory_schedulable_percent";
 ///
 /// It applies to the memory an operator configures for a pool or a host, never to a
 /// figure an agent reports about itself. The default is [`MemoryPercent::POOL_DEFAULT`], 100:
-/// a pool that sets none books all of each host's memory, and a value below 100 leaves that
-/// share of each host unbooked.
+/// a pool that sets none books all of each host's memory. A value below 100 books that percent
+/// and leaves the rest, 100 less the value, of each host unbooked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MemoryPercent(u8);
 
@@ -28,7 +28,8 @@ impl MemoryPercent {
     /// A job's booking is no limit of its own, and the host's agent, its storage service and the
     /// kernel hold memory no booking counts. Placement charges the host's measured non-job memory
     /// (the heartbeat's `nonjob_memory_bytes`) in its memory sum, so no share is kept unbooked
-    /// for it. A value below 100 is a margin: that share of each host is left unbooked.
+    /// for it. A value below 100 is a margin: the rest of each host, 100 less the value, is left
+    /// unbooked.
     pub const POOL_DEFAULT: Self = Self::FULL;
 
     /// `percent`, when it is from 1 to 100.

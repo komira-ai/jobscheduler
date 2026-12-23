@@ -506,8 +506,8 @@ From the first defence to the last.
      - In the measured hour the Linux hosts could book 1,435 of 1,510 GiB, against a peak minute of 1,472 booked.
        INFERRED: about 37 GiB of jobs wait longer in peak minutes.
      - The Macs ran 36 jobs in that hour, so their cost is small (INFERRED).
-     - 90 cost the Linux hosts 113 GiB in that minute (the same hour's figures). It is the default all the same,
-       for the room above: more jobs wait longer in peak minutes, and a host is less often killed for its memory.
+     - 90, the former default, cost the Linux hosts 113 GiB in that minute (the same hour's figures). It bought the
+       room above: more jobs waited longer in peak minutes, and a host was less often killed for its memory.
    - **At a value below 100, a job that names more than that share of a host's memory cannot be placed (INFERRED from the fit test against
      the cut capacity).** It waits with no host. Before the
      change the lead reads the largest named memory in `js usage`. Today's largest common booking is 16 GiB.

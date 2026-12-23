@@ -256,14 +256,13 @@ fn wanting(id: &str, memory_bytes: u64) -> Value {
 /// Asserts that a joined pool with `memory_schedulable_percent = 80` books
 /// floor(16 GiB x 80 / 100) for a host: a job for one byte more fits nothing (422 `no-capable-host`) and exactly
 /// that is accepted (201), and `GET /v1/hosts` shows the listed memory, the percent and the
-/// bookable memory. A pool without the key books floor(16 GiB x 90 / 100): one byte more fits nothing and
+/// bookable memory. A pool without the key books all 16 GiB: one byte more fits nothing and
 /// exactly that is accepted. A host's hello still has to claim the whole listed memory. It catches
 /// a joined pool that books the full memory whatever the key says.
 #[tokio::test]
 async fn a_joined_pool_books_the_memory_percent_it_is_given() {
     const LISTED: u64 = 17_179_869_184;
     const EIGHTY: u64 = LISTED * 80 / 100;
-    const NINETY: u64 = LISTED * 90 / 100;
     let cut = serving("joined_mempct_80", |_| {
         joined().set("memory_schedulable_percent", "80")
     })
@@ -294,10 +293,10 @@ async fn a_joined_pool_books_the_memory_percent_it_is_given() {
     let said = hello("node-1", Some("node-1"));
     let welcome = agent_call(&full, "/v1/agent/hello", &said).await;
     session(&welcome, "node-1");
-    let ask = wanting("over", NINETY + 1);
+    let ask = wanting("over", LISTED + 1);
     let over = submit_body(&full, &ask).await;
     assert_eq!(over.status, 422, "{}", over.body);
-    let ask = wanting("all", NINETY);
+    let ask = wanting("all", LISTED);
     let all = submit_body(&full, &ask).await;
     assert_eq!(all.status, 201, "{}", all.body);
 }
