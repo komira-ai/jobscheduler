@@ -125,11 +125,7 @@ mod tests {
     /// so the client still sees the connection close.
     #[tokio::test]
     async fn a_dead_target_drops_the_connection() {
-        let dead = {
-            let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-            listener.local_addr().expect("address")
-        };
-        let switch = Switch::start(dead).await;
+        let switch = Switch::start(crate::port::dead_addr()).await;
         let mut stream = TcpStream::connect(switch.addr).await.expect("connect");
         assert!(round_trip(&mut stream).await.is_err());
     }
