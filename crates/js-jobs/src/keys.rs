@@ -111,12 +111,14 @@ pub const CORDONS_RESTORED: &str = "meta/cordons/restored";
 /// big-endian, written once by the first store to open.
 pub const SCHEMA: &str = "meta/jobs/schema";
 
-/// `meta/jobs/indexes`: the index layout ([`index_layout`]) of the build whose pass over the
-/// tables last ended (the full index backfill and the digest of old ended rows, which the tick
-/// runs a few pages at a time: `store/indexing.rs`), as text, written when that pass ends, or
-/// with the schema row by the first job store to open a store with no row of the tables. A tick runs the pass only on a
-/// store whose row does not hold its own build's layout, and no open reads every row.
-pub(crate) const INDEXED: &str = "meta/jobs/indexes";
+/// `meta/jobs/indexes`: the index layout (the version of the layout and the prefix of each
+/// index space, one to a line) of the build whose pass over the tables last ended (the full
+/// index backfill and the digest of old ended rows, which the tick runs a few pages at a time),
+/// as text. It is written when that pass ends, or with the schema row by the first job store
+/// to open a store with no row of the tables, and the cutover copies it with the index rows.
+/// A tick runs the pass only on a store whose row does not hold its own build's layout, and
+/// no open reads every row.
+pub const INDEXED: &str = "meta/jobs/indexes";
 
 /// The version of [`index_layout`]: raised by a build that changes which entries a job or
 /// allocation row calls for without adding a space.

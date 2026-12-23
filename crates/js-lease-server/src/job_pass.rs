@@ -300,13 +300,8 @@ impl Agents {
     /// claimed, and logs how many went. A store that fails is logged; the next pass deletes
     /// them.
     fn trim_history(&self, now: StoreTime) {
-        let Some(history) = &self.job_history else {
-            return;
-        };
-        match history.pass(now) {
-            Ok(0) => {}
-            Ok(pruned) => info!(pruned, "usage history past its retention deleted"),
-            Err(error) => warn!(%error, "deleting usage history past its retention failed"),
+        if let Some(history) = &self.job_history {
+            history.trim(now);
         }
     }
 

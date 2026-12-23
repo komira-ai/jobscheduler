@@ -85,15 +85,18 @@ impl Stage {
     }
 }
 
-/// Whether `store` has no job, allocation or index row: one key of each is read.
-pub(super) fn holds_no_table_row<S: Store + ?Sized>(store: &S) -> Result<bool, JobStoreError> {
+/// The commit of the first job store to open `store` (one with no schema row): the schema row
+/// at `schema` on its absence, and, when the store has no job, allocation or index row to pass
+/// over (one key of each is read), this build's layout row beside it.
+pub(super) fn first_open(store: &dyn Store, schema: u32) -> Result<Txn, JobStoreError> {
+    let mark = Txn::new().put(keys::SCHEMA, schema.to_be_bytes().to_vec(), Cond::Absent);
     for prefix in [keys::JOB, keys::ALLOCATION, keys::INDEX] {
         let page = store.scan_range(ScanRange::new(prefix, NonZeroUsize::MIN))?;
         if !page.rows.is_empty() {
-            return Ok(false);
+            return Ok(mark);
         }
     }
-    Ok(true)
+    Ok(mark.put(keys::INDEXED, keys::index_layout().into_bytes(), Cond::Any))
 }
 
 impl<S: Store, I: IdSource> JobStore<S, I> {

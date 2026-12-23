@@ -65,6 +65,19 @@ impl HistoryTrim {
         }
         Ok(deleted)
     }
+
+    /// One [`HistoryTrim::pass`] at `now`, and a line saying how many rows it deleted when
+    /// it deleted some, or a warning with the store's error when it failed: the next pass
+    /// deletes what this one left.
+    pub(crate) fn trim(&self, now: StoreTime) {
+        match self.pass(now) {
+            Ok(0) => {}
+            Ok(pruned) => tracing::info!(pruned, "usage history past its retention deleted"),
+            Err(error) => {
+                tracing::warn!(%error, "deleting usage history past its retention failed");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

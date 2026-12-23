@@ -580,6 +580,7 @@ fn every_key_space_of_the_job_store_is_exported_with_the_job_rows() {
         keys::NODE,
         keys::ATTEMPT,
         keys::CORDONS_RESTORED,
+        keys::INDEXED,
         keys::SCHEMA,
         "idx/job/active/",
         js_usage::ENDED_PREFIX,

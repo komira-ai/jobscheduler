@@ -313,19 +313,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let schema = match store.get(keys::SCHEMA)? {
             Some(row) => schema_of(Some(row))?,
             None => {
-                // The first job store to open the store: with no row of the tables there to
-                // pass over, the layout row is this build's from the start.
-                let mark = Txn::new().put(
-                    keys::SCHEMA,
-                    SCHEMA_VERSION.to_be_bytes().to_vec(),
-                    Cond::Absent,
-                );
-                let layout = keys::index_layout().into_bytes();
-                let mark = if indexing::holds_no_table_row(&*store)? {
-                    mark.put(keys::INDEXED, layout, Cond::Any)
-                } else {
-                    mark
-                };
+                let mark = indexing::first_open(&*store, SCHEMA_VERSION)?;
                 match store.txn(mark)? {
                     Ok(_) => SCHEMA_VERSION,
                     // Another store wrote the row between the read and the commit.

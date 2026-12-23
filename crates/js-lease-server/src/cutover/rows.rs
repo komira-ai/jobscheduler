@@ -35,6 +35,7 @@ pub(crate) const JOB_ROWS: &[&str] = &[
     js_jobs::keys::JOB,
     js_jobs::keys::MARK,
     js_jobs::keys::CORDONS_RESTORED,
+    js_jobs::keys::INDEXED,
     js_jobs::keys::SCHEMA,
     js_jobs::keys::NODE,
     js_jobs::keys::PERIODIC,

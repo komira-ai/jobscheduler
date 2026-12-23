@@ -355,10 +355,12 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     pub(crate) fn backfill_live(&self) -> Result<Backfill, JobStoreError> {
         let mut stored: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for space in LIVE {
-            for entry in self.entries(&Span::all(space))? {
-                if let Some(row) = row_of(&entry) {
-                    stored.entry(row).or_default().insert(entry);
-                }
+            let entries = self.entries(&Span::all(space))?;
+            let named = entries
+                .into_iter()
+                .filter_map(|entry| row_of(&entry).map(|row| (row, entry)));
+            for (row, entry) in named {
+                stored.entry(row).or_default().insert(entry);
             }
         }
         let named: Vec<String> = stored.keys().cloned().collect();

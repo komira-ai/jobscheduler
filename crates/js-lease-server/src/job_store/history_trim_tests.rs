@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use js_jobs::interfere::Interfere;
+use js_jobs::interfere::{INJECTED, Interfere};
 use js_state::fake::{Fake, Flaw};
 use js_state::{Cond, ManualClock, Store, StoreTime, Txn};
 use js_types::HostId;
@@ -13,6 +13,7 @@ use js_usage::{
 };
 
 use super::{HISTORY_PAGE, HISTORY_PAGES, HistoryTrim};
+use crate::api::rig::{Lines, process_sink};
 
 /// Milliseconds in a day.
 const DAY_MS: u64 = 86_400_000;
@@ -137,4 +138,56 @@ fn a_pass_that_fails_part_way_keeps_its_first_pages() {
     assert_eq!(kept(&store).len(), HISTORY_PAGE.get() + 2);
     assert_eq!(trim.pass(at(NOW_MS)), Ok(HISTORY_PAGE.get() as u64));
     assert_eq!(kept(&store), ["edge", "recent"]);
+}
+
+/// Log lines go to `lines` from this thread until the guard drops, without the time or the
+/// module path; the process-wide sink is installed first ([`process_sink`]).
+fn capture(lines: &Lines) -> tracing::subscriber::DefaultGuard {
+    process_sink();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .finish();
+    tracing::subscriber::set_default(subscriber)
+}
+
+/// Asserts what the job pass's trim logs: nothing when nothing is past the window, one line
+/// with the count when it deleted records, and a warning that carries the store's error when
+/// the store failed, after which the next trim still deletes the rest. Catches a failure the
+/// trim swallows without a word, and a line on every pass of an idle store.
+#[test]
+fn a_trim_logs_the_records_it_deleted_and_warns_when_the_store_fails() {
+    let lines = Lines::default();
+    let _guard = capture(&lines);
+    let store = store_with(2 * HISTORY_PAGE.get());
+    let trim = HistoryTrim::new(Arc::clone(&store) as Arc<dyn Store>, DAYS);
+    store.fail_after(0);
+    trim.trim(at(NOW_MS));
+    let failed = lines.take();
+    assert_eq!(failed.lines().count(), 1, "{failed}");
+    assert!(failed.contains("WARN"), "{failed}");
+    assert!(
+        failed.contains("deleting usage history past its retention failed"),
+        "{failed}"
+    );
+    assert!(failed.contains(INJECTED), "{failed}");
+    assert_eq!(kept(&store).len(), 2 * HISTORY_PAGE.get() + 2);
+
+    trim.trim(at(NOW_MS));
+    let deleted = lines.take();
+    let pruned = 2 * HISTORY_PAGE.get();
+    assert_eq!(deleted.lines().count(), 1, "{deleted}");
+    assert!(deleted.contains("INFO"), "{deleted}");
+    assert!(
+        deleted
+            .trim_end()
+            .ends_with(&format!("usage history past its retention deleted pruned={pruned}")),
+        "{deleted}"
+    );
+    assert_eq!(kept(&store), ["edge", "recent"]);
+
+    trim.trim(at(NOW_MS));
+    assert_eq!(lines.take(), "", "a trim with nothing past the window");
 }

@@ -128,11 +128,12 @@ impl Clock for Busy {
 /// server changes a job before every call the open makes (a writer that never pauses, bounded
 /// by [`STEPS`]): the open finishes with changes still left to the writer, so it did not need
 /// the writer to stop; every change of the serving server committed at its first try, one per
-/// call of the open, so its pass kept its pace and lost nothing to the open; the open scanned
-/// the job table once; and every job that was waiting before the boot and still waits has its
-/// deadline floor of the boot plus the grace. It catches an open that starts over each time a
-/// job changes under it (the second server never turns ready on a busy farm, and reads the
-/// whole store again every few seconds beside the serving one).
+/// call of the open, so its pass kept its pace and lost nothing to the open; the open never
+/// scanned the whole job table (it reads the live rows by their entries); and every job that
+/// was waiting before the boot and still waits has its deadline floor of the boot plus the
+/// grace. It catches an open that starts over each time a job changes under it (the second
+/// server never turns ready on a busy farm, and reads the whole store again every few seconds
+/// beside the serving one).
 #[test]
 fn a_server_opens_its_job_store_while_another_changes_jobs_without_a_pause() {
     let database = test_database();
@@ -209,7 +210,8 @@ fn a_server_opens_its_job_store_while_another_changes_jobs_without_a_pause() {
     let whole = Read::Scan(js_jobs::keys::JOB.to_owned());
     let reads = opener.take_reads();
     let scans = reads.iter().filter(|read| **read == whole).count();
-    assert_eq!(scans, 1, "the open scanned the job table {scans} times");
+    // The open reads the live rows by their entries, never the whole job table.
+    assert_eq!(scans, 0, "the open scanned the job table {scans} times");
 
     // Each job waiting at the boot that waits still has the boot's floor, and each job ended at
     // the boot has its retention end raised to the same instant.
