@@ -232,11 +232,10 @@ mod tests {
         let why = lease_of(&params, &Machine::system())
             .err()
             .expect("the flags file is refused");
-        assert!(
-            why.starts_with(
-                "flags_file: error: the following required arguments were not provided:"
-            ) && why.ends_with("--scratch-image-gib <GIB>"),
-            "{why}"
+        assert_eq!(
+            why,
+            "flags_file: error: the following required arguments were not provided:   \
+             --scratch-image-gib <GIB>"
         );
     }
 }

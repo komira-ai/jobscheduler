@@ -69,9 +69,9 @@ fn the_flags_file_sets_a_scratch_image_only_with_its_size() {
     let no_size = TestDir::under(std::env::temp_dir(), "hook-linux-flags-scratch-unsized");
     let file = flags_file(&no_size, "--scratch-image=/var/lib/js-agent-scratch.img\n");
     let why = read_flags(&file, &Machine::system()).unwrap_err();
-    assert!(
-        why.starts_with("flags_file: error: the following required arguments were not provided:")
-            && why.ends_with("--scratch-image-gib <GIB>"),
-        "{why}"
+    assert_eq!(
+        why,
+        "flags_file: error: the following required arguments were not provided:   \
+         --scratch-image-gib <GIB>"
     );
 }

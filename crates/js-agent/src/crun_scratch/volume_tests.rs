@@ -628,6 +628,10 @@ fn a_mount_that_does_not_show_prjquota_fails() {
     );
 }
 
+/// A case of [`a_failing_port_stops_the_start_naming_it`]: the port that fails, the host it
+/// fails on, and the refusal.
+type Case<'a> = (String, &'a dyn Fn(&Fake), String);
+
 /// Each port that fails stops the start where it failed, naming the path or program and what
 /// the system said, with nothing after it done.
 #[test]
@@ -640,7 +644,7 @@ fn a_failing_port_stops_the_start_naming_it() {
         fake.mounted(Fake::loop_mount(HAND, "rw,prjquota"));
     };
     let nothing = |_: &Fake| {};
-    let cases: Vec<(String, &dyn Fn(&Fake), String)> = vec![
+    let cases: Vec<Case<'_>> = vec![
         (
             "read /proc/self/mountinfo".to_owned(),
             &nothing,
