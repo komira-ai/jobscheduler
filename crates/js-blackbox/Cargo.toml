@@ -129,8 +129,8 @@ workspace = true
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the drivers are run by the blackbox_test targets, and
 # ci.yml runs tests/fuse.rs, tests/jobs_mode.rs, tests/judge.rs, tests/host_contract.rs,
-# tests/standin.rs and tests/vm.rs with the workspace, its coverage job measuring the library, and
-# tests/install_page.rs in its `agent-privilege` job.
+# tests/port_race.rs, tests/said.rs, tests/standin.rs and tests/vm.rs with the workspace, its
+# coverage job measuring the library, and tests/install_page.rs in its `agent-privilege` job.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]

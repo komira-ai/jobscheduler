@@ -102,8 +102,21 @@ fn pick_port() -> u16 {
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
     listener.local_addr().unwrap().port()
 }
+fn formatted() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    drop(listener);
+    url
+}
+fn dropped_in_a_macro() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let _ = vec![port; 2];
+    println!("{:?}", drop(listener));
+    port
+}
 "#;
-    assert_eq!(lines(source), vec![3, 9]);
+    assert_eq!(lines(source), vec![3, 9, 13, 19]);
 }
 
 /// Variables bound to port 0 that are held, served on, named in a macro, never read, or let go
@@ -134,6 +147,24 @@ fn in_a_macro() {
     let addr = listener.local_addr()?;
     println!("{}", (addr + 1));
     assert!(listener.ttl().is_ok());
+    drop(listener);
+}
+fn captured() {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    println!("{listener}");
+    drop(listener);
+}
+fn captured_with_a_format() {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    println!("{listener:?}");
+    drop(listener);
+}
+fn in_a_macro_that_is_not_arguments() {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let addr = listener.local_addr()?;
+    let all = vec![listener; 2];
     drop(listener);
 }
 fn never_read() {

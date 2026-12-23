@@ -25,7 +25,7 @@ const HEALTH_ROUTE: &str = "js-agent: health route: http://";
 pub fn health_route(output: &str) -> Option<SocketAddr> {
     output.lines().find_map(|line| {
         let rest = line.strip_prefix(HEALTH_ROUTE)?;
-        rest.split('/').next()?.parse().ok()
+        rest.split('/').next().and_then(|addr| addr.parse().ok())
     })
 }
 

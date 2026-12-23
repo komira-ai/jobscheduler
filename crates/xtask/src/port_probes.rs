@@ -22,8 +22,10 @@
 //! - `let name = <a bind to port 0>` in a block where the rest of the block uses `name` only to
 //!   call `name.local_addr()` (at least once) and `drop(name)`, and either drops it or reads its
 //!   address in the block's last expression: the socket is gone before anything is given its
-//!   port. A use of `name` inside a macro's tokens, or in any other way, is a use, so a socket
-//!   that is held, accepted on or moved is not a probe.
+//!   port. Any other use of `name` is a use, so a socket that is held, accepted on or moved is
+//!   not a probe. A macro's arguments are read as code when they are expressions separated by
+//!   commas (`format!("{}", name.local_addr()?)`), and a `{name}` or `{name:..}` its strings
+//!   capture is a use; in a macro whose arguments are not, any mention of `name` is a use.
 //!
 //! **What it does not see.** A bind by another name (`TcpListener::bind` brought in as
 //! `use ... as listen`), a port 0 the bind's argument does not show (a variable that holds it),
@@ -35,8 +37,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use proc_macro2::{TokenStream, TokenTree};
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
-use syn::{Block, Expr, Pat, Stmt};
+use syn::{Block, Expr, Pat, Stmt, Token};
 
 /// A probe: where a socket bound to port 0 is let go once its port is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,17 +305,32 @@ impl<'ast> Visit<'ast> for Uses<'_> {
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if mentions(mac.tokens.clone(), self.name) {
-            self.other += 1;
+        match mac.parse_body_with(Punctuated::<Expr, Token![,]>::parse_terminated) {
+            Ok(args) => {
+                let mut inner = Uses::of(self.name);
+                for arg in &args {
+                    inner.visit_expr(arg);
+                }
+                let captured = usize::from(mentions(mac.tokens.clone(), self.name, false));
+                self.reads += inner.reads;
+                self.drops += inner.drops;
+                self.other += inner.other + captured;
+            }
+            Err(_) => self.other += usize::from(mentions(mac.tokens.clone(), self.name, true)),
         }
     }
 }
 
-/// Whether `tokens`, groups included, hold the identifier `name`.
-fn mentions(tokens: TokenStream, name: &syn::Ident) -> bool {
+/// Whether `tokens`, groups included, capture `name` in a string (`{name}`, `{name:..}`), or,
+/// with `idents`, hold the identifier `name`.
+fn mentions(tokens: TokenStream, name: &syn::Ident, idents: bool) -> bool {
     tokens.into_iter().any(|token| match token {
-        TokenTree::Ident(ident) => ident == *name,
-        TokenTree::Group(group) => mentions(group.stream(), name),
-        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+        TokenTree::Ident(ident) => idents && ident == *name,
+        TokenTree::Group(group) => mentions(group.stream(), name, idents),
+        TokenTree::Literal(literal) => {
+            let text = literal.to_string();
+            text.contains(&format!("{{{name}}}")) || text.contains(&format!("{{{name}:"))
+        }
+        TokenTree::Punct(_) => false,
     })
 }
