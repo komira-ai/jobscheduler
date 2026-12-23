@@ -313,7 +313,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 .claim_decide(
                     &claim,
                     &mut |read| match holds_nothing(read, &host, row.version) {
-                        Ok(true) => Some(forgotten(&host, row.version)),
+                        Ok(true) => Some(forget_txn(&host, row.version)),
                         Ok(false) => None,
                         Err(error) => {
                             failed = Some(error);
@@ -405,7 +405,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// # Errors
     /// [`JobStoreError::Store`].
     pub fn forget_node(&self, host: &HostId, at: Version) -> Result<bool, JobStoreError> {
-        let deleted = self.write_node(forgotten(host, at))?.is_ok();
+        let deleted = self.write_node(forget_txn(host, at))?.is_ok();
         if deleted {
             self.note_node(host, None);
         }
@@ -446,7 +446,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             let outcome = self
                 .store
                 .claim_decide(&claim, &mut |read| match kept_by(read, host).transpose() {
-                    None => Some(forgotten(host, row.version)),
+                    None => Some(forget_txn(host, row.version)),
                     Some(kept) => {
                         refused = Some(kept);
                         None
@@ -542,7 +542,7 @@ fn hello_record(
 /// booked), so a placement that read it before this delete loses and is read again, and the
 /// next placement on the host writes it anew; deleted with the host's row, it is kept no longer
 /// than the host is known, whatever hosts come and go.
-fn forgotten(host: &HostId, at: Version) -> Txn {
+fn forget_txn(host: &HostId, at: Version) -> Txn {
     Txn::new()
         .delete(keys::node(host), Cond::Version(at))
         .delete(keys::hostbook(host), Cond::Any)
