@@ -207,6 +207,7 @@ fn only_compiled_files_of_shipped_crates_and_the_root_inputs_ship() {
         // The files the js-agent .deb is made of are compiled into xtask.
         "packaging/js-agent/deb/js-agent-crun.service",
         "packaging/js-agent/deb/js-agent-crun-gpu.service",
+        "packaging/js-agent/deb/js-agent-crun-scratch.service",
         "packaging/js-agent/deb/tmpfiles.conf",
         "packaging/js-agent/js-agent.service",
         "packaging/js-agent/tmpfiles.conf",

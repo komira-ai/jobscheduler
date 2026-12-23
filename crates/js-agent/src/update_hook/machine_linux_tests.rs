@@ -46,3 +46,32 @@ fn the_flags_file_turns_the_vm_backend_on_only_with_vm_driver() {
     let flags = read_flags(&file, &Machine::system()).unwrap();
     assert!(vms_of(&flags), "the flags file is read and turns VMs on");
 }
+
+/// The hook reads a scratch volume the flags file sets as the agent does: an image with its size
+/// is taken, and one without its size is refused, naming the params key and the missing flag.
+/// Catches a hook that lets a host get a scratch setting the oneshot cannot act on.
+#[test]
+fn the_flags_file_sets_a_scratch_image_only_with_its_size() {
+    let sized = TestDir::under(std::env::temp_dir(), "hook-linux-flags-scratch");
+    let file = flags_file(
+        &sized,
+        "--scratch-image=/var/lib/js-agent-scratch.img\n--scratch-image-gib=100\n",
+    );
+    let flags = read_flags(&file, &Machine::system()).unwrap();
+    assert_eq!(
+        flags.os.scratch.volume(),
+        Some(crate::crun_scratch::Volume::Image {
+            path: "/var/lib/js-agent-scratch.img".into(),
+            gib: 100
+        })
+    );
+
+    let no_size = TestDir::under(std::env::temp_dir(), "hook-linux-flags-scratch-unsized");
+    let file = flags_file(&no_size, "--scratch-image=/var/lib/js-agent-scratch.img\n");
+    let why = read_flags(&file, &Machine::system()).unwrap_err();
+    assert_eq!(
+        why,
+        "flags_file: error: the following required arguments were not provided:   \
+         --scratch-image-gib <GIB>"
+    );
+}

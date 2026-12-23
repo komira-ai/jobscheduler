@@ -305,6 +305,10 @@ fn the_data_archive_holds_the_packaged_files_and_their_directories() {
                 0o644
             ),
             ("./usr/lib/systemd/system/js-agent-crun-gpu.service", 0o644),
+            (
+                "./usr/lib/systemd/system/js-agent-crun-scratch.service",
+                0o644
+            ),
             ("./usr/lib/systemd/system/js-agent-crun.service", 0o644),
             ("./usr/lib/systemd/system/js-agent.service", 0o644),
             ("./usr/lib/sysusers.d/", 0o755),
@@ -504,6 +508,10 @@ fn the_files_table_names_the_packaged_files_and_their_sources() {
         (
             "/usr/lib/systemd/system/js-agent-crun-gpu.service",
             "packaging/js-agent/deb/js-agent-crun-gpu.service",
+        ),
+        (
+            "/usr/lib/systemd/system/js-agent-crun-scratch.service",
+            "packaging/js-agent/deb/js-agent-crun-scratch.service",
         ),
         (
             "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",

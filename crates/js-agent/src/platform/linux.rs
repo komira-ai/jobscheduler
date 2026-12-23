@@ -368,6 +368,11 @@ pub struct Flags {
     /// with `--no-jobs`.
     #[arg(long, value_name = "MILLISECONDS")]
     pub taint_recheck_ms: Option<u64>,
+    /// The scratch volume (`--scratch-image`, `--scratch-image-gib`, `--scratch-device`), which
+    /// `js-agent crun-scratch` reads from the flags file; the agent does nothing with it, and
+    /// refuses it with `--no-jobs` as it refuses every flag of this set.
+    #[command(flatten)]
+    pub scratch: crate::crun_scratch::VolumeFlags,
     /// The VM backend's flags (`--vm-driver`, `--vm-store`).
     #[command(flatten)]
     pub vm: vm::VmFlags,
@@ -442,6 +447,12 @@ impl Flags {
             ("--allow-fuse-device", self.allow_fuse_device),
             ("--cpu-ceiling", self.cpu_ceiling.is_some()),
             ("--watch-dir", !self.watch_dirs.is_empty()),
+            ("--scratch-device", self.scratch.scratch_device.is_some()),
+            ("--scratch-image", self.scratch.scratch_image.is_some()),
+            (
+                "--scratch-image-gib",
+                self.scratch.scratch_image_gib.is_some(),
+            ),
             ("--settle-ms", self.settle_ms.is_some()),
             ("--taint-recheck-ms", self.taint_recheck_ms.is_some()),
             ("--egress", self.egress.is_some()),

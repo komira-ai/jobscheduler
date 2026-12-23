@@ -11,6 +11,9 @@
 //! - `__pf-anchor`: loads the pf anchor the agent's flags file names, unless it is in force
 //!   already. The package's `js-agent.pf-pool` LaunchDaemon runs it as root at load and every
 //!   30 seconds ([`pf_anchor`]).
+//! - `crun-scratch` (Linux): the scratch filesystem of the crun runtime, made and mounted or
+//!   taken as it is, which the package's `js-agent-crun-scratch.service` runs as root before the
+//!   agent's unit starts ([`crate::crun_scratch`]).
 //! - `__image-fetch` (Linux): the registry fetch of one image, which the image store of the
 //!   crun runtime and of `image-pull` starts as the job user ([`crate::image::fetch`]). It
 //!   reads its request on standard input.
@@ -46,6 +49,10 @@ pub(crate) fn dispatch(
     }
     if verb == pf_anchor::VERB {
         return Some(pf_anchor::run(args, out, err));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(code) = crate::crun_scratch::dispatch(args, out, err) {
+        return Some(code);
     }
     #[cfg(target_os = "linux")]
     if verb == crate::image::fetch::VERB {
@@ -209,5 +216,33 @@ mod tests {
              allow-list\n"
         );
         assert!(out.is_empty());
+    }
+
+    /// The scratch verb is answered here, on this machine: a flags file that is not there sets
+    /// no volume, so it changes nothing and says so.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_scratch_verb_is_answered_here() {
+        let dir = js_testkit::dir::TestDir::under(std::env::temp_dir(), "hidden-crun-scratch");
+        let absent = dir.path().join("flags");
+        let absent = absent.to_str().unwrap();
+        let args = words(&[
+            "js-agent",
+            crate::crun_scratch::VERB,
+            "--flags-file",
+            absent,
+            "--hand-image",
+            "/var/lib/js-agent-scratch-q.img",
+            "--agent-cgroup",
+            "/sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service",
+        ]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = dispatch(&args, &mut &b""[..], &mut out, &mut err);
+        assert_eq!(code, Some(ExitCode::SUCCESS));
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("crun-scratch: {absent} sets no scratch volume: nothing is changed\n")
+        );
+        assert!(err.is_empty());
     }
 }

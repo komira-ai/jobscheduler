@@ -14,6 +14,7 @@ use js_agent::Cli;
 const DEB: &str = "packaging/js-agent/deb";
 const UNIT: &str = "packaging/js-agent/deb/js-agent-crun.service";
 const GPU_UNIT: &str = "packaging/js-agent/deb/js-agent-crun-gpu.service";
+const SCRATCH_UNIT: &str = "packaging/js-agent/deb/js-agent-crun-scratch.service";
 const TMPFILES: &str = "packaging/js-agent/deb/tmpfiles.conf";
 const SYSUSERS: &str = "packaging/js-agent/deb/sysusers.conf";
 const FARM_UNIT: &str = "packaging/js-agent/js-agent-crun.service";
@@ -32,6 +33,8 @@ const FLAGS: &str = "/etc/js-agent/flags";
 const HEALTH: &str = "127.0.0.1:7311";
 /// Where the package installs the unit.
 const INSTALLED_UNIT: &str = "/usr/lib/systemd/system/js-agent-crun.service";
+/// The scratch oneshot's name, which the unit requires and starts after.
+const SCRATCH_NAME: &str = "js-agent-crun-scratch.service";
 /// The cutover bound of the hook manifest (`cargo xtask release desired`, `timeoutSecs.cutover`).
 const CUTOVER_SECS: u64 = 4320;
 /// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host the slice's
@@ -100,11 +103,22 @@ fn unit_value(unit: &str, section: &str, key: &str) -> String {
     found[0].clone()
 }
 
-/// The assignments of `unit` other than `ExecStart` and `ExecStopPost`.
+/// The assignments of `unit` other than `ExecStart` and `ExecStopPost`, with the package's scratch
+/// oneshot taken out of `After=` and its `Requires=` left out (the farm unit has neither: the
+/// setup script installs no such oneshot).
 fn rest(unit: &str) -> Vec<(String, String, String)> {
+    let after_scratch = format!(" {SCRATCH_NAME}");
     assignments(unit)
         .into_iter()
-        .filter(|(_, key, _)| key != "ExecStart" && key != "ExecStopPost")
+        .filter(|(_, key, value)| {
+            key != "ExecStart"
+                && key != "ExecStopPost"
+                && !(key == "Requires" && value == SCRATCH_NAME)
+        })
+        .map(|(section, key, value)| match key.as_str() {
+            "After" => (section, key, value.replace(&after_scratch, "")),
+            _ => (section, key, value),
+        })
         .collect()
 }
 
@@ -141,6 +155,7 @@ fn the_deb_directory_holds_the_packaged_files_and_the_readme() {
             "README.md",
             "jobscheduler-slice.conf",
             "js-agent-crun-gpu.service",
+            "js-agent-crun-scratch.service",
             "js-agent-crun.service",
             "postinst",
             "sysusers.conf",
@@ -210,7 +225,14 @@ fn the_unit_expands_with_a_flags_file_to_a_command_line_the_agent_parses() {
 /// token written into the package.
 #[test]
 fn no_file_of_the_package_sets_the_environment_or_holds_token_text() {
-    for path in [UNIT, GPU_UNIT, SLICE_DROPIN, TMPFILES, SYSUSERS] {
+    for path in [
+        UNIT,
+        GPU_UNIT,
+        SCRATCH_UNIT,
+        SLICE_DROPIN,
+        TMPFILES,
+        SYSUSERS,
+    ] {
         let body = read(path);
         for line in body.lines().map(str::trim) {
             assert!(
@@ -320,6 +342,135 @@ fn the_stop_post_command_line_is_one_the_agents_verb_accepts() {
     assert_eq!(
         js_agent::start_refused::result_word(&words),
         Ok("resources".to_owned())
+    );
+}
+
+/// The agent's unit requires the scratch oneshot and starts after it, and the oneshot runs once
+/// per boot before the agent (`RemainAfterExit=yes`, `Before=`), is enabled by nothing (the agent's
+/// unit pulls it in), and runs the package's program with a command line the verb accepts: the
+/// operator's flags file, the hand image of a build server and the agent unit's cgroup in its
+/// slice. The package installs it at its unit path.
+///
+/// Catches an agent that starts before (or without) its scratch, a oneshot that runs again beside
+/// the runs a restart leaves, one enabled by the package, and a flag the verb does not take.
+#[test]
+fn the_unit_requires_and_starts_after_the_scratch_oneshot() {
+    let unit = read(UNIT);
+    assert_eq!(unit_value(&unit, "[Unit]", "Requires"), SCRATCH_NAME);
+    let after = unit_value(&unit, "[Unit]", "After");
+    assert_eq!(
+        after,
+        format!("network-online.target js-agent-crun-gpu.service {SCRATCH_NAME}")
+    );
+    assert!(
+        !unit_value(&unit, "[Unit]", "Wants").contains(SCRATCH_NAME),
+        "required, not only wanted"
+    );
+    let farm = read(FARM_UNIT);
+    assert!(
+        !farm.contains(SCRATCH_NAME),
+        "the farm unit has no oneshot to require"
+    );
+
+    let scratch = read(SCRATCH_UNIT);
+    assert_eq!(
+        rest(&scratch),
+        [
+            (
+                "[Unit]".to_owned(),
+                "Description".to_owned(),
+                "jobscheduler agent (crun runtime): the scratch filesystem".to_owned()
+            ),
+            (
+                "[Unit]".to_owned(),
+                "Documentation".to_owned(),
+                "https://github.com/komira-ai/jobscheduler".to_owned()
+            ),
+            (
+                "[Unit]".to_owned(),
+                "Before".to_owned(),
+                "js-agent-crun.service".to_owned()
+            ),
+            (
+                "[Unit]".to_owned(),
+                "After".to_owned(),
+                "local-fs.target".to_owned()
+            ),
+            (
+                "[Service]".to_owned(),
+                "Type".to_owned(),
+                "oneshot".to_owned()
+            ),
+            (
+                "[Service]".to_owned(),
+                "RemainAfterExit".to_owned(),
+                "yes".to_owned()
+            ),
+        ]
+    );
+    let exec = unit_value(&scratch, "[Service]", "ExecStart");
+    let words: Vec<std::ffi::OsString> = exec.split_whitespace().map(Into::into).collect();
+    assert_eq!(words[0], PROGRAM);
+    assert_eq!(words[1], js_agent::crun_scratch::VERB);
+    let args = js_agent::crun_scratch::parse(&words).expect("the verb takes the line");
+    assert_eq!(args.flags_file, Path::new(FLAGS));
+    assert_eq!(
+        args.hand_image,
+        Path::new("/var/lib/js-agent-scratch-q.img")
+    );
+    let slice = unit_value(&unit, "[Service]", "Slice");
+    assert_eq!(
+        args.agent_cgroup,
+        Path::new("/sys/fs/cgroup")
+            .join(slice)
+            .join("js-agent-crun.service")
+    );
+    let packaged = xtask::release::deb::FILES
+        .iter()
+        .find(|file| file.path == "/usr/lib/systemd/system/js-agent-crun-scratch.service")
+        .expect("the package installs the oneshot");
+    assert_eq!(
+        (packaged.text, packaged.mode),
+        (Some(scratch.as_str()), 0o644)
+    );
+}
+
+/// The agent's parser takes the scratch volume in the flags file the unit expands, and gives it
+/// as the oneshot reads it; an image without its size makes the whole command line one the agent
+/// (and so the config hook, which parses the flags file as the agent does) refuses.
+///
+/// Catches a scratch setting that the agent's start would refuse, and one the hook would let
+/// through without its size.
+#[test]
+fn the_flags_file_sets_the_scratch_volume_the_agent_parses() {
+    let unit = read(UNIT);
+    let exec = unit_value(&unit, "[Service]", "ExecStart");
+    let words: Vec<&str> = exec.split_whitespace().collect();
+    let with = |extra: &str| expand(&words, &format!("{SAMPLE_FLAGS}{extra}"));
+    let cli = Cli::try_parse_from(with(
+        "--scratch-image=/var/lib/js-agent-scratch.img\n--scratch-image-gib=100\n",
+    ))
+    .expect("a command line");
+    assert_eq!(
+        cli.os.scratch.volume(),
+        Some(js_agent::crun_scratch::Volume::Image {
+            path: "/var/lib/js-agent-scratch.img".into(),
+            gib: 100
+        })
+    );
+    assert_eq!(
+        Cli::try_parse_from(with(""))
+            .expect("a command line")
+            .os
+            .scratch
+            .volume(),
+        None
+    );
+    let refused =
+        Cli::try_parse_from(with("--scratch-image=/var/lib/js-agent-scratch.img\n")).unwrap_err();
+    assert_eq!(
+        refused.kind(),
+        clap::error::ErrorKind::MissingRequiredArgument
     );
 }
 

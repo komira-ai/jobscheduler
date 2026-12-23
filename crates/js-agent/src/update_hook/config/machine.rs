@@ -194,3 +194,48 @@ pub fn run_step(
     };
     run_on(step, artifact, params, machine, &tools)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use js_testkit::dir::TestDir;
+
+    use super::{Machine, Params, lease_of};
+
+    /// The config hook refuses a flags file whose scratch volume is an image without its size,
+    /// before it reaches the lease server, naming the params key and the missing flag (the error
+    /// `cutover` ends `bad_config` with). Catches a setting with no size that reaches a host, where
+    /// the scratch oneshot could not make the image.
+    #[test]
+    fn the_hook_refuses_a_scratch_image_without_its_size() {
+        let dir = TestDir::under(std::env::temp_dir(), "config-hook-scratch-size");
+        let flags = dir.path().join("flags");
+        fs::write(
+            &flags,
+            "--server=http://127.0.0.1:1\n--pool=farm\n--host-id=linux-1\n\
+             --scratch-image=/var/lib/js-agent-scratch.img\n",
+        )
+        .unwrap();
+        fs::set_permissions(&flags, fs::Permissions::from_mode(0o600)).unwrap();
+        let params = Params {
+            unit: "js-agent-crun.service".to_owned(),
+            flags_file: flags,
+            state_root: dir.path().join("state"),
+            state_dir: dir.path().join("hook"),
+            cutover_secs: 4320,
+            verify_secs: 600,
+            rollback_secs: 4320,
+            previous_version: None,
+        };
+        let why = lease_of(&params, &Machine::system())
+            .err()
+            .expect("the flags file is refused");
+        assert_eq!(
+            why,
+            "flags_file: error: the following required arguments were not provided:   \
+             --scratch-image-gib <GIB>"
+        );
+    }
+}

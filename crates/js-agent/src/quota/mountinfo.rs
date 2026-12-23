@@ -1,4 +1,6 @@
-//! The mount a path lives on, read from `/proc/self/mountinfo`.
+//! The mount a path lives on, read from `/proc/self/mountinfo`: for the quota of the scratch
+//! root, and for `js-agent crun-scratch`, which looks at what is mounted at the scratch mount
+//! point.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
@@ -6,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 /// One line of `/proc/self/mountinfo`, as far as the quota needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Mount {
+pub(crate) struct Mount {
     /// The device number (`st_dev` of a file on it), in the kernel's `dev_t` encoding.
     pub dev: u64,
     /// Where the file system is mounted.
@@ -16,11 +18,14 @@ pub(super) struct Mount {
     /// What was mounted: for a block device the node under `/dev` (a loop device for a
     /// loop-backed volume).
     pub source: String,
+    /// The file system's own options, comma separated (the last field: XFS lists `prjquota`
+    /// there when it enforces project quota).
+    pub options: String,
 }
 
 /// The mount that holds `path`: of the mounts whose mount point is a prefix of the path,
 /// the deepest, and of two at the same place the one listed last (it is on top).
-pub(super) fn find(text: &str, path: &Path) -> Option<Mount> {
+pub(crate) fn find(text: &str, path: &Path) -> Option<Mount> {
     text.lines()
         .filter_map(parse)
         .filter(|mount| path.starts_with(&mount.point))
@@ -36,11 +41,13 @@ fn parse(line: &str) -> Option<Mount> {
     let mut rest = fields.skip_while(|field| *field != "-").skip(1);
     let fstype = rest.next()?.to_owned();
     let source = String::from_utf8_lossy(&unescape(rest.next()?)).into_owned();
+    let options = rest.next()?.to_owned();
     Some(Mount {
         dev,
         point: PathBuf::from(OsStr::from_bytes(&point)),
         fstype,
         source,
+        options,
     })
 }
 
@@ -106,6 +113,7 @@ mod tests {
         assert_eq!(find("", Path::new("/x")), None);
         let m = find(TEXT, Path::new("/scratch")).unwrap();
         assert_eq!(m.dev, makedev(259, 3));
+        assert_eq!(m.options, "rw,prjquota");
     }
 
     /// Of two mounts at one place the later is the one on top.
@@ -126,6 +134,7 @@ mod tests {
             "1 2 3:4 /",
             "1 2 3:4 / /m rw",
             "1 2 3:4 / /m rw - xfs",
+            "1 2 3:4 / /m rw - xfs /dev/x",
         ] {
             assert_eq!(parse(line), None, "{line:?}");
         }

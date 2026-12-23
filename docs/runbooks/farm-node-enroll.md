@@ -26,7 +26,9 @@ Examples use `js.example.com`, `node-5` and `farm`. Replace them.
 - Root on the node.
 - What the agent's start check needs and the package does not carry: `crun` and `uidmap` from
   the distribution, the scratch mount (XFS with `prjquota`: see "No job starts" in section 7)
-  and, where user namespaces are restricted, crun's AppArmor
+  unless the flags file sets a scratch image (`--scratch-image` and `--scratch-image-gib`, which
+  the package's oneshot `js-agent-crun-scratch.service` makes and mounts: "The scratch
+  filesystem" in `packaging/js-agent/deb/README.md`), and, where user namespaces are restricted, crun's AppArmor
   profile ("What the host provides" in `packaging/js-agent/deb/README.md`). The package makes
   the job user `jsjob` and its subuid and subgid ranges itself, and keeps ranges a host has.
 - The node's repository entry of the stable suite, `komira-stable` (section 8), which
@@ -302,8 +304,15 @@ bounds each job's /tmp and /var/tmp (...)` at start, reports the finding `quota-
 minute, and refuses every start `quota-unavailable`. It probes again every minute, and takes jobs
 once a probe passes.
 
-The fix is the mount option, set once per node. The scratch filesystem is the host's: no package
-and no hostkeeper config carries its mount. The file is the scratch mount's unit,
+A host whose flags file sets a scratch image gets its scratch from the package's oneshot,
+`js-agent-crun-scratch.service`, which mounts the image with `prjquota` itself, and which fails (so
+the agent does not start, and `journalctl -u js-agent-crun-scratch` says why) when it finds an XFS
+scratch mounted without `prjquota`: it never mounts one again under jobs. A host whose flags file
+sets `--scratch-device` mounts its own partition, and its fstab options must carry `prjquota`
+("The scratch filesystem" in `packaging/js-agent/deb/README.md`).
+
+On a host whose flags file sets neither, and on a host the oneshot refused for want of the option,
+the fix is the mount option, set once per node. The file is the scratch mount's unit,
 `/etc/systemd/system/var-lib-js\x2dagent-scratch.mount`, and the change is `prjquota` added to the
 `Options=` of its `[Mount]` section, keeping the options it has (for example
 `Options=noatime` becomes `Options=noatime,prjquota`). XFS takes a quota option only at mount time,
