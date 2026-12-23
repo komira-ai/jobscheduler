@@ -30,18 +30,20 @@
 # below (komira-ai/hostkeeper/.github/workflows/set-desired.yml@<that commit>). Moving the pin
 # moves the `job_workflow_ref`, so the entry moves with it.
 #
-# The call names the service and the host group all-in-one (the six Linux build nodes): one deployment
+# The call names the service and the host group all-in-one (the first Linux build nodes): one deployment
 # to that group (hostkeeper docs/design/hostgroups.md, section 2.1). Which hosts are ordered the package is
 # the group's: the coordinator's host group lists js-agent, and the allow-list entry must admit the group.
-# A second call names the host group mac-build (the Macs) with the same version and targets, when the
-# release has a macOS package: the entry for `macos-arm64` (installer `macos-pkg`) is in the targets
-# beside the Linux ones, and a Linux host is never ordered it. The allow-list entry must admit mac-build
-# too.
+# A second call names the host group linux-build (the Linux build servers, which run the Linux jobs)
+# with the same version and targets, for every release. A third names the host group mac-build (the
+# Macs) with the same version and targets, when the release has a macOS package: the entry for
+# `macos-arm64` (installer `macos-pkg`) is in the targets beside the Linux ones, and a Linux host is
+# never ordered it. The allow-list entry must admit linux-build and mac-build too: an entry without
+# `host_groups` admits every group that lists js-agent, and one with it must list both.
 #
 # The VM files (the driver helper, Firecracker and the guest image) ship in js-agent's amd64
 # package, so js-agent's `linux-x86_64` target carries them and there is no VM service.
 #
-# Three jobs:
+# The jobs:
 #  - check        holds no token that writes. `cargo xtask release desired` (crates/xtask,
 #                 src/release/desired.rs) is given the release (`--version`, from the input)
 #                 and refuses it unless
@@ -69,6 +71,9 @@
 #                 coordinator's update plan rolls the version out stage by stage, longer than a
 #                 job should hold this workflow's group. The job ends once the coordinator stored
 #                 the version (`reason` `not_waited`).
+#  - set-desired-linux-build  needs check and set-desired, runs whenever set-desired succeeded, and
+#                 is the same reusable workflow at the same pin, for the host group linux-build with
+#                 the same version and targets. It does not wait for that group's rollout either.
 #  - set-desired-mac  needs check and set-desired, runs only when `check` said `set-mac=true`, and
 #                 is the same reusable workflow at the same pin, for the host group mac-build with
 #                 the same version and targets (a version set again with other targets is refused
@@ -137,6 +142,30 @@ jobs:
     with:
       service: js-agent
       host_group: all-in-one
+      version: ${{ needs.check.outputs.package-version }}
+      targets: ${{ needs.check.outputs.targets }}
+      hostkeeper_version: 0.1.317
+      hostkeeper_commit: 30141591c292d8881ce5bc16c9d0b3ba7fcfdca1
+      coordinator_url: ${{ vars.HOSTKEEPER_COORDINATOR_URL }}
+      coordinator_ca: ${{ vars.HOSTKEEPER_COORDINATOR_CA }}
+      audience: jobscheduler-hostkeeper-desired
+      wait: false
+      join_tailnet: ${{ vars.HOSTKEEPER_TAILNET_CLIENT_ID != '' }}
+      tailnet_client_id: ${{ vars.HOSTKEEPER_TAILNET_CLIENT_ID }}
+      tailnet_audience: ${{ vars.HOSTKEEPER_TAILNET_AUDIENCE }}
+      tailnet_coordinator: ${{ vars.HOSTKEEPER_TAILNET_COORDINATOR }}
+      tailnet_tag: ${{ vars.HOSTKEEPER_TAILNET_TAG }}
+
+  set-desired-linux-build:
+    needs: [check, set-desired]
+    if: ${{ github.ref == 'refs/heads/main' && vars.JS_AGENT_SETS_DESIRED == 'true' && needs.check.outputs.set == 'true' }}
+    permissions:
+      contents: read
+      id-token: write
+    uses: komira-ai/hostkeeper/.github/workflows/set-desired.yml@30141591c292d8881ce5bc16c9d0b3ba7fcfdca1 # v0.1.317
+    with:
+      service: js-agent
+      host_group: linux-build
       version: ${{ needs.check.outputs.package-version }}
       targets: ${{ needs.check.outputs.targets }}
       hostkeeper_version: 0.1.317

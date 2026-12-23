@@ -4,8 +4,8 @@
 
 use super::desired::{
     AUDIENCE, CHECK, CLIENT_COMMIT, CLIENT_RELEASE, COORDINATOR_VARS, DESIRED_IF, FILE, HOST_GROUP,
-    HOST_GROUP_MAC, OUTPUTS, PKG_URL, SET_DESIRED, SET_IF, SET_MAC_IF, caller_problems,
-    coordinator_problems, desired_problems, with_wanted,
+    HOST_GROUP_LINUX_BUILD, HOST_GROUP_MAC, JOBS, OUTPUTS, PKG_URL, SET_DESIRED, SET_IF,
+    SET_MAC_IF, caller_problems, coordinator_problems, desired_problems, with_wanted,
 };
 use super::support::{in_job, text_of, workflows};
 
@@ -52,18 +52,15 @@ fn the_variable_gate_is_the_job_level_if_of_every_job() {
             "check without {part:?}"
         );
     }
-    let spoiled = in_job(
-        &text,
-        "set-desired",
-        " && needs.check.outputs.set == 'true'",
-        "",
-    );
-    assert!(
-        desired_problems(&spoiled)
-            .iter()
-            .any(|p| p.starts_with("set-desired: `if` is")),
-        "set-desired whatever check said"
-    );
+    for name in ["set-desired", "set-desired-linux-build"] {
+        let spoiled = in_job(&text, name, " && needs.check.outputs.set == 'true'", "");
+        assert!(
+            desired_problems(&spoiled)
+                .iter()
+                .any(|p| p.starts_with(&format!("{name}: `if` is"))),
+            "{name} whatever check said"
+        );
+    }
     // The Macs are set only for a release that has a package, and only when `check` chose it.
     for (part, with) in [
         (" && needs.check.outputs.set-mac == 'true'", ""),
@@ -81,6 +78,7 @@ fn the_variable_gate_is_the_job_level_if_of_every_job() {
     for (job, condition) in [
         ("check", DESIRED_IF),
         ("set-desired", SET_IF),
+        ("set-desired-linux-build", SET_IF),
         ("set-desired-mac", SET_MAC_IF),
     ] {
         let spoiled = in_job(&text, job, &format!("    if: {condition}\n"), "");
@@ -283,6 +281,86 @@ const DEFECTS: &[(&str, &str, &str, &str)] = &[
         "      wait: false\n      max_polls: 180\n",
         "set-desired: with.max_polls is not an input it gives",
     ),
+    // The Linux build servers: after all-in-one, their own group, the same version and targets,
+    // the same pin.
+    (
+        "set-desired-linux-build",
+        "needs: [check, set-desired]",
+        "needs: [check]",
+        "set-desired-linux-build: needs are [\"check\"], not [\"check\", \"set-desired\"]",
+    ),
+    (
+        "set-desired-linux-build",
+        "needs: [check, set-desired]",
+        "needs: [check, set-desired, set-desired-mac]",
+        "set-desired-linux-build: needs are [\"check\", \"set-desired\", \"set-desired-mac\"], not [\"check\", \"set-desired\"]",
+    ),
+    (
+        "set-desired-linux-build",
+        "host_group: linux-build",
+        "host_group: all-in-one",
+        "set-desired-linux-build: with.host_group is Some(\"all-in-one\"), not \"linux-build\"",
+    ),
+    (
+        "set-desired-linux-build",
+        "      host_group: linux-build\n",
+        "",
+        "set-desired-linux-build: with.host_group is None, not \"linux-build\"",
+    ),
+    (
+        "set-desired-linux-build",
+        "service: js-agent",
+        "service: js-lease-server",
+        "set-desired-linux-build: with.service",
+    ),
+    (
+        "set-desired-linux-build",
+        "targets: ${{ needs.check.outputs.targets }}",
+        "targets: '{}'",
+        "set-desired-linux-build: with.targets is",
+    ),
+    (
+        "set-desired-linux-build",
+        "version: ${{ needs.check.outputs.package-version }}",
+        "version: ${{ inputs.version }}",
+        "set-desired-linux-build: with.version",
+    ),
+    (
+        "set-desired-linux-build",
+        "set-desired.yml@30141591c292d8881ce5bc16c9d0b3ba7fcfdca1",
+        "set-desired.yml@32a9cc6f8242d0efbc3476391302062ff444dd47",
+        "set-desired-linux-build: `uses` is not",
+    ),
+    (
+        "set-desired-linux-build",
+        " # v0.1.317",
+        "",
+        "set-desired-linux-build: the pin's comment names None, not v0.1.317",
+    ),
+    (
+        "set-desired-linux-build",
+        "      contents: read\n",
+        "",
+        "set-desired-linux-build: permissions are [\"id-token: write\"], not contents: read and id-token: write",
+    ),
+    (
+        "set-desired-linux-build",
+        "audience: jobscheduler-hostkeeper-desired",
+        "audience: jobscheduler",
+        "set-desired-linux-build: with.audience",
+    ),
+    (
+        "set-desired-linux-build",
+        "      wait: false\n",
+        "      wait: false\n      max_polls: 180\n",
+        "set-desired-linux-build: with.max_polls is not an input it gives",
+    ),
+    (
+        "set-desired-linux-build",
+        "wait: false",
+        "wait: true",
+        "set-desired-linux-build: with.wait is Some(\"true\"), not \"false\"",
+    ),
     // The Macs: after the Linux nodes, their own group, the same version and targets, the same pin.
     (
         "set-desired-mac",
@@ -443,6 +521,54 @@ fn each_defect_in_hostkeeper_desired_yml_is_named_by_the_lint() {
 }
 
 #[test]
+fn every_release_sets_the_linux_build_group_after_all_in_one() {
+    // Catches: a release that never reaches the Linux build servers, because the workflow calls
+    // hostkeeper's set-desired for all-in-one and the Macs alone (the file before the job
+    // `set-desired-linux-build`), and a linux-build call that runs only for a release with a
+    // macOS package.
+    assert_eq!(
+        JOBS,
+        [
+            "check",
+            "set-desired",
+            "set-desired-linux-build",
+            "set-desired-mac"
+        ]
+    );
+    let text = text_of(FILE);
+    let start = text
+        .find("\n  set-desired-linux-build:\n")
+        .expect("the job set-desired-linux-build");
+    let end = text
+        .find("\n  set-desired-mac:\n")
+        .expect("the job set-desired-mac");
+    let without = format!("{}{}", &text[..start], &text[end..]);
+    let problems = desired_problems(&without);
+    for says in [
+        "jobs are [\"check\", \"set-desired\", \"set-desired-mac\"], not [\"check\", \"set-desired\", \"set-desired-linux-build\", \"set-desired-mac\"]".to_owned(),
+        format!("set-desired-linux-build: `if` is None, not {SET_IF}"),
+        "set-desired-linux-build: needs are [], not [\"check\", \"set-desired\"]".to_owned(),
+        "set-desired-linux-build: with.host_group is None, not \"linux-build\"".to_owned(),
+    ] {
+        assert!(problems.contains(&says), "{says:?} not in {problems:?}");
+    }
+    // The Macs' condition on the linux-build call: a release without a macOS package would skip
+    // the group that runs the Linux jobs.
+    let mac_only = in_job(
+        &text,
+        "set-desired-linux-build",
+        " && needs.check.outputs.set == 'true' }}",
+        " && needs.check.outputs.set == 'true' && needs.check.outputs.set-mac == 'true' }}",
+    );
+    assert_eq!(
+        desired_problems(&mac_only),
+        vec![format!(
+            "set-desired-linux-build: `if` is Some({SET_MAC_IF:?}), not {SET_IF}"
+        )]
+    );
+}
+
+#[test]
 fn the_check_hands_on_exactly_the_outputs_of_its_step() {
     // Catches: an output of the step `desired` that `check` hands on without the lint pinning it
     // (the output list and the count the lint states agree), and an output no step produces.
@@ -466,7 +592,7 @@ fn a_trigger_an_input_or_a_job_other_than_the_dispatch_is_named() {
     // `workflow_run` trigger of release or of ci: release.yml's `desired` starts the run, in
     // release order), the dispatch dropped (no rollback by hand), a group that splits the runs or
     // a run cancelled, a second input or none, an input that is not a required string, a job
-    // beside the four, a top level that grants something, and a document that does not parse
+    // beside its own, a top level that grants something, and a document that does not parse
     // being read as clean.
     let text = text_of(FILE);
     for (replace, with, says) in [
@@ -524,13 +650,13 @@ fn a_trigger_an_input_or_a_job_other_than_the_dispatch_is_named() {
         (
             "jobs:\n  check:\n",
             "jobs:\n  publish:\n    runs-on: ubuntu-24.04\n  check:\n",
-            "jobs are [\"check\", \"publish\", \"set-desired\", \"set-desired-mac\"], not check, set-desired and set-desired-mac",
+            "jobs are [\"check\", \"publish\", \"set-desired\", \"set-desired-linux-build\", \"set-desired-mac\"], not [\"check\", \"set-desired\", \"set-desired-linux-build\", \"set-desired-mac\"]",
         ),
         // A fourth job that sets another service, js-vm-payload: the list of jobs refuses it.
         (
             "jobs:\n  check:\n",
             "jobs:\n  second:\n    uses: ./.github/workflows/other.yml\n    with:\n      service: js-vm-payload\n  check:\n",
-            "jobs are [\"check\", \"second\", \"set-desired\", \"set-desired-mac\"], not check, set-desired and set-desired-mac",
+            "jobs are [\"check\", \"second\", \"set-desired\", \"set-desired-linux-build\", \"set-desired-mac\"], not [\"check\", \"set-desired\", \"set-desired-linux-build\", \"set-desired-mac\"]",
         ),
     ] {
         assert!(text.contains(replace), "{replace:?} is not in {FILE}");
@@ -557,6 +683,8 @@ fn the_check_runs_the_verb_and_the_call_pins_the_client_hostkeeper_releases_with
     assert!(text.contains(&format!("      audience: {AUDIENCE}\n")));
     let wanted = with_wanted(HOST_GROUP);
     assert!(text.contains(&format!("      host_group: {HOST_GROUP_MAC}\n")));
+    assert!(text.contains(&format!("      host_group: {HOST_GROUP_LINUX_BUILD}\n")));
+    assert!(with_wanted(HOST_GROUP_LINUX_BUILD).contains(&("host_group", HOST_GROUP_LINUX_BUILD)));
     assert!(text.contains(&format!("          PKG_URL: {PKG_URL}\n")));
     assert!(with_wanted(HOST_GROUP_MAC).contains(&("host_group", HOST_GROUP_MAC)));
     assert!(wanted.contains(&("hostkeeper_commit", CLIENT_COMMIT)));
