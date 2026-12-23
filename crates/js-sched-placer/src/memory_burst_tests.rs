@@ -240,6 +240,10 @@ fn ten_compiles_fit_the_host_at_their_fullest_and_eleven_do_not() {
     let probe = queued(&tables, "probe");
     let keys = JobSizes::mean_keys_of(&probe);
     let now = at(START_MS);
+    // A walk tells the history the hosts' bounds, which it reads a flat figure under.
+    let open = open_of(&[("a", Some(ROOM))]);
+    let no_jobs: [(&str, Booked); 0] = [];
+    walk(&mut engine, &[], &open, &no_jobs, START_MS);
     let sizes = engine.sizes();
     let target = keys.target.as_ref().unwrap();
     let kind = keys.fallback.as_ref().unwrap();
