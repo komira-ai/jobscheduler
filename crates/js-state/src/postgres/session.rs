@@ -9,10 +9,12 @@ use std::time::Duration;
 
 use postgres::Statement;
 use postgres::error::Severity;
+use postgres::types::ToSql;
 
 use super::Fail;
 use super::conn::{Conn, Dial};
 use super::schema::{SchemaError, Supported, check_conn, require_durable};
+use crate::store::successor;
 
 /// The time of the store's clock in microseconds since the Unix epoch, as SQL: the value
 /// of parameter `$n` when it is not NULL (a test's injected clock), else the database's
@@ -32,8 +34,9 @@ pub(super) struct Statements {
     /// `$1` keys, `$2` clock override: `key, value, version, expires_us` of each of those keys
     /// that is live, in key order.
     pub get_many: Statement,
-    /// `$1` prefix, `$2` clock override: `key, value, version, expires_us`, in key order.
-    pub scan: Statement,
+    /// `$1` prefix, `$2` clock override (and `$3` the prefix's successor): `key, value,
+    /// version, expires_us` of the live keys under the prefix, in key order.
+    pub scan: UnderPrefix,
     /// C8, one statement per [`RangeShape`] at [`RangeShape::index`]: `$1` clock override,
     /// `$2` limit, `$3` the lower key, `$4` the upper key when that side is bounded: `key,
     /// value, version, expires_us` of the live keys in the span, in the shape's direction.
@@ -72,11 +75,11 @@ pub(super) struct Statements {
     pub trim: Statement,
     /// The feed's floor: one below its oldest row, or the head when it has none.
     pub floor: Statement,
-    /// `$1` prefix, `$2` now, `$3` limit: live rows under a prefix, locked, skipping rows
-    /// another transaction holds.
-    pub claim: Statement,
+    /// `$1` prefix, `$2` now, `$3` limit (and `$4` the prefix's successor): live rows under
+    /// a prefix, locked, skipping rows another transaction holds.
+    pub claim: UnderPrefix,
     /// The same without `SKIP LOCKED` (the claim flaw).
-    pub claim_waiting: Statement,
+    pub claim_waiting: UnderPrefix,
     /// `$1` keys, `$2` now: the live rows of those keys, locked, skipping rows another
     /// transaction holds.
     pub claim_keys: Statement,
@@ -85,13 +88,14 @@ pub(super) struct Statements {
 impl Statements {
     fn prepare(client: &mut Conn) -> Result<Statements, postgres::Error> {
         let now = now_sql(2);
-        let claim = |tail: &str| {
-            format!(
-                "SELECT key, value, version, expires_us FROM kv \
-                 WHERE key >= $1 AND starts_with(key, $1) \
-                 AND (expires_us IS NULL OR expires_us > $2) \
-                 ORDER BY key LIMIT $3 FOR UPDATE{tail}"
-            )
+        let claim = |tail: &'static str| {
+            move |under: &str| {
+                format!(
+                    "SELECT key, value, version, expires_us FROM kv WHERE {under} \
+                     AND (expires_us IS NULL OR expires_us > $2) \
+                     ORDER BY key LIMIT $3 FOR UPDATE{tail}"
+                )
+            }
         };
         let ranges = RangeShape::ALL
             .iter()
@@ -106,11 +110,12 @@ impl Statements {
                 "SELECT key, value, version, expires_us FROM kv WHERE key = ANY($1::text[]) \
                  AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
             ))?,
-            scan: client.prepare(&format!(
-                "SELECT key, value, version, expires_us FROM kv \
-                 WHERE key >= $1 AND starts_with(key, $1) \
-                 AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
-            ))?,
+            scan: UnderPrefix::prepare(client, 3, |under| {
+                format!(
+                    "SELECT key, value, version, expires_us FROM kv WHERE {under} \
+                     AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
+                )
+            })?,
             ranges,
             now: client.prepare(&format!("SELECT {}", now_sql(1)))?,
             head_read: client.prepare("SELECT rev FROM head")?,
@@ -155,8 +160,8 @@ impl Statements {
             floor: client.prepare(
                 "SELECT coalesce((SELECT min(rev) FROM feed) - 1, (SELECT rev FROM head))",
             )?,
-            claim: client.prepare(&claim(" SKIP LOCKED"))?,
-            claim_waiting: client.prepare(&claim(""))?,
+            claim: UnderPrefix::prepare(client, 4, claim(" SKIP LOCKED"))?,
+            claim_waiting: UnderPrefix::prepare(client, 4, claim(""))?,
             claim_keys: client.prepare(
                 "SELECT key, value, version, expires_us FROM kv \
                  WHERE key = ANY($1::text[]) \
@@ -164,6 +169,63 @@ impl Statements {
                  ORDER BY key FOR UPDATE SKIP LOCKED",
             )?,
         })
+    }
+}
+
+/// A statement over the keys under a prefix, prepared in the two forms the prefix's span
+/// takes in the key column's `"C"` (byte) order, which on UTF-8 is code point order:
+/// `key >= prefix AND key < successor`, where the successor is the least string past every
+/// key under the prefix ([`successor`]), and `key >= prefix` alone for a prefix with none
+/// (the empty prefix, or one of only `char::MAX`). The conditions bound the primary key's
+/// index on each side the span has, so the server walks only the prefix's keys, in a
+/// generic plan too. A condition the index cannot bound, such as `starts_with(key,
+/// prefix)`, would leave it every key past the prefix to read, and none is needed: the
+/// successor is the prefix cut after a character `c`, with `c` replaced by the next
+/// character and only `char::MAX` dropped after it, so a key in `[prefix, successor)` has
+/// the prefix's characters before `c`, then `c` (no character lies between `c` and the
+/// next), then, being at or past the prefix, the dropped `char::MAX`s; and when the prefix
+/// has no successor, every key at or past it starts with it for the same reason.
+pub(super) struct UnderPrefix {
+    /// The prefix's successor is the last parameter.
+    pub bounded: Statement,
+    /// The same statement without the upper bound and its parameter.
+    pub open: Statement,
+}
+
+impl UnderPrefix {
+    /// Prepares both forms. `sql` makes the statement from its condition on the key: the
+    /// prefix is `$1` and, in the bounded form, its successor the parameter numbered
+    /// `upper`, one past the statement's other parameters.
+    fn prepare(
+        client: &mut Conn,
+        upper: u8,
+        sql: impl Fn(&str) -> String,
+    ) -> Result<UnderPrefix, postgres::Error> {
+        Ok(UnderPrefix {
+            bounded: client.prepare(&sql(&format!("key >= $1 AND key < ${upper}")))?,
+            open: client.prepare(&sql("key >= $1"))?,
+        })
+    }
+
+    /// Runs the form `prefix` needs with the parameters `$1` the prefix, then `rest`, then
+    /// the prefix's successor when it has one.
+    pub(super) fn query(
+        &self,
+        client: &mut Conn,
+        prefix: &str,
+        rest: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<postgres::Row>, postgres::Error> {
+        let upper = successor(prefix);
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![&prefix];
+        params.extend_from_slice(rest);
+        let statement = match &upper {
+            Some(upper) => {
+                params.push(upper);
+                &self.bounded
+            }
+            None => &self.open,
+        };
+        client.query(statement, &params)
     }
 }
 

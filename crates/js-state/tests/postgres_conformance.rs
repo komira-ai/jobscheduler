@@ -12,9 +12,9 @@ use std::thread;
 use std::time::Duration;
 
 use js_state::conformance::{
-    c1_linearizable_cas, c2_atomic_txn, c3_monotonic_counter, c4_store_clock_expiry, c5_feed_trim,
-    c5_ordered_feed, c6_durable_ack, c7_group_commit, c8_bounded_range_scan,
-    get_many_reads_each_live_key_once_in_key_order,
+    C5_PREFIX_EDGES, C5_PREFIX_KEYS, c1_linearizable_cas, c2_atomic_txn, c3_monotonic_counter,
+    c4_store_clock_expiry, c5_feed_trim, c5_ordered_feed, c5_prefix_edges, c6_durable_ack,
+    c7_group_commit, c8_bounded_range_scan, get_many_reads_each_live_key_once_in_key_order,
 };
 use js_state::postgres::{
     ConfigError, Flaw, PostgresBackend, PostgresConfig, PostgresStore, TlsMode,
@@ -62,6 +62,11 @@ fn c4_expiry_follows_the_store_clock() {
 #[test]
 fn c5_the_feed_skips_no_row() {
     c5_ordered_feed(&backend(Flaw::None));
+}
+
+#[test]
+fn c5_a_prefix_scan_returns_the_keys_under_it_at_the_byte_order_edges() {
+    c5_prefix_edges(&backend(Flaw::None));
 }
 
 #[test]
@@ -341,6 +346,47 @@ fn a_lost_version_or_a_declined_row_is_not_claimed() {
         .map(|(k, _)| k)
         .collect();
     assert_eq!(left, ["q/000", "q/001"], "the other two stay queued");
+}
+
+// Catches a claim whose statement bounds the keys of its prefix wrongly at an edge of the
+// byte order: a prefix ending in `char::MAX`, one of only `char::MAX`, one whose last
+// character's successor lies past the surrogates, prefixes of two to four bytes a character,
+// and the empty prefix. With and without `SKIP LOCKED` (the claim flaw), a claim of each is
+// offered exactly the keys under it, in key order, and the empty prefix every key.
+#[test]
+fn a_claim_is_offered_exactly_the_keys_under_its_prefix_at_the_byte_order_edges() {
+    for flaw in [Flaw::None, Flaw::ClaimBlocks] {
+        let store = PostgresStore::open(&backend(flaw).fresh_config())
+            .expect("opens")
+            .with_flaw(flaw);
+        let seed = C5_PREFIX_KEYS
+            .iter()
+            .fold(Txn::new(), |seed, key| seed.put(*key, "job", Cond::Absent));
+        store
+            .txn(seed)
+            .expect("reachable")
+            .expect("the keys commit");
+        let offered = |prefix: &str| {
+            let mut seen = Vec::new();
+            let claimed = store
+                .claim(prefix, C5_PREFIX_KEYS.len() + 1, |key, _| {
+                    seen.push(key.to_owned());
+                    None
+                })
+                .expect("claims");
+            assert!(claimed.is_empty(), "every row offered was passed over");
+            seen
+        };
+        for &(prefix, under) in C5_PREFIX_EDGES {
+            assert_eq!(offered(prefix), under, "{flaw:?}: a claim of {prefix:?}");
+        }
+        let every: BTreeSet<&str> = C5_PREFIX_KEYS.iter().copied().collect();
+        assert_eq!(
+            offered(""),
+            every.into_iter().collect::<Vec<_>>(),
+            "{flaw:?}: a claim of the empty prefix"
+        );
+    }
 }
 
 // ---- configuration (no server) ------------------------------------------------------------

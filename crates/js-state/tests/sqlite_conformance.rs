@@ -5,7 +5,7 @@ mod common;
 use common::SqliteBackend;
 use js_state::conformance::{
     c1_linearizable_cas, c2_atomic_txn, c3_monotonic_counter, c4_store_clock_expiry, c5_feed_trim,
-    c5_ordered_feed, c6_durable_ack, c7_group_commit, c8_bounded_range_scan,
+    c5_ordered_feed, c5_prefix_edges, c6_durable_ack, c7_group_commit, c8_bounded_range_scan,
     get_many_reads_each_live_key_once_in_key_order,
 };
 
@@ -32,6 +32,11 @@ fn c4_expiry_follows_the_store_clock() {
 #[test]
 fn c5_the_feed_resumes_without_skipping() {
     c5_ordered_feed(&SqliteBackend::new("c5"));
+}
+
+#[test]
+fn c5_a_prefix_scan_returns_the_keys_under_it_at_the_byte_order_edges() {
+    c5_prefix_edges(&SqliteBackend::new("c5prefix"));
 }
 
 #[test]

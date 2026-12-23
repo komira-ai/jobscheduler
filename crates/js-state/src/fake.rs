@@ -53,6 +53,10 @@ pub enum Flaw {
     InclusiveExpiry,
     /// C5: the feed returns rows past a revision that has not committed yet.
     FeedPastPending,
+    /// C5 prefix edges: a prefix scan of a prefix that ends in `char::MAX` reads every key
+    /// at or past the prefix, as a scan that takes a last character with no successor for a
+    /// prefix with no upper bound would.
+    PrefixScanOpenPastMax,
     /// C6: a write is acknowledged without the sync, so a crash loses it.
     AckBeforeSync,
     /// C7: every transaction pays its own sync, even inside a batch.
@@ -616,11 +620,13 @@ impl Store for Fake {
     fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
         let now = self.clock_now();
         let inner = lock(&self.inner);
+        let open = self.flaw == Flaw::PrefixScanOpenPastMax && prefix.ends_with(char::MAX);
         Ok(inner
             .live
             .rows
-            .iter()
-            .filter(|(key, row)| key.starts_with(prefix) && row.alive(now))
+            .range::<str, _>(prefix..)
+            .take_while(|(key, _)| open || key.starts_with(prefix))
+            .filter(|(_, row)| row.alive(now))
             .map(|(key, row)| (key.clone(), row.versioned()))
             .collect())
     }

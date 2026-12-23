@@ -5,7 +5,8 @@
 
 use js_state::conformance::{
     c1_linearizable_cas, c2_atomic_txn, c3_monotonic_counter, c4_store_clock_expiry, c5_feed_trim,
-    c5_ordered_feed, c6_durable_ack, c7_group_commit, c8_bounded_range_scan, run_all,
+    c5_ordered_feed, c5_prefix_edges, c6_durable_ack, c7_group_commit, c8_bounded_range_scan,
+    run_all,
 };
 use js_state::fake::{FakeBackend, Flaw};
 
@@ -64,6 +65,14 @@ fn a_key_live_at_its_exact_expiry_fails_c4() {
 #[should_panic(expected = "C5 interleaved")]
 fn feed_past_an_uncommitted_revision_fails_c5() {
     c5_ordered_feed(&FakeBackend::new(Flaw::FeedPastPending));
+}
+
+// Catches a prefix scan that takes a prefix ending in a character with no successor for a
+// prefix with no upper bound: it returns every key past the prefix, not only those under it.
+#[test]
+#[should_panic(expected = "C5 prefix edges: a scan of \"q/\\u{10ffff}\" returns the keys under it")]
+fn a_prefix_scan_open_past_a_last_char_max_fails_c5_prefix_edges() {
+    c5_prefix_edges(&FakeBackend::new(Flaw::PrefixScanOpenPastMax));
 }
 
 // Catches a feed that serves a read below its trimmed floor from the rows that remain,
