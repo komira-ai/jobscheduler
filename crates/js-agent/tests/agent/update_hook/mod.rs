@@ -70,6 +70,7 @@ mod steps_prepare_first_dirs;
 mod steps_prepare_package;
 mod steps_prepare_supersede;
 mod steps_resume;
+mod steps_resume_swap;
 mod steps_resume_xcode;
 mod steps_rollback;
 mod steps_rollback_first;

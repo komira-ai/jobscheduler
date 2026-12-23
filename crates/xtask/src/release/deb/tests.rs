@@ -215,11 +215,14 @@ fn the_control_archive_holds_control_md5sums_and_the_postinst_only() {
 }
 
 /// Asserts the postinst names the package's own `sysusers.d` file and does nothing a package
-/// promises not to: it starts, enables and removes nothing. What it does to a system is
-/// asserted by running it (`tests/js_agent_postinst.rs`).
+/// promises not to: it starts and enables nothing, its one `systemctl` call is
+/// `systemctl daemon-reload`, and its one `rm` removes the old ordering drop-in's path and
+/// nothing else. What it does to a system is asserted by running it
+/// (`tests/js_agent_postinst.rs`).
 ///
 /// Catches a postinst that names another file than the one the package installs (sysusers would
-/// find no such file and fail the install), and one that touches a unit.
+/// find no such file and fail the install), one that starts, stops or enables a unit, and one
+/// that removes any other file.
 #[test]
 fn the_postinst_runs_sysusers_on_the_packages_own_file() {
     let sysusers = FILES
@@ -233,9 +236,34 @@ fn the_postinst_runs_sysusers_on_the_packages_own_file() {
         POSTINST.lines().any(|line| line.trim()
             == "systemd-sysusers ${DPKG_ROOT:+--root=\"$DPKG_ROOT\"} js-agent.conf")
     );
-    for word in ["systemctl", "deb-systemd", "useradd", "usermod", "rm "] {
+    for word in ["deb-systemd", "useradd", "usermod"] {
         assert!(!POSTINST.contains(word), "{word}");
     }
+    // The lines that run a program: neither a comment, nor a message, nor the drop-in's text.
+    let code: Vec<&str> = POSTINST
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') && !line.contains("echo "))
+        .collect();
+    let calls = |word: &str| -> Vec<&str> {
+        code.iter()
+            .copied()
+            .filter(|line| line.split_whitespace().any(|w| w == word))
+            .collect()
+    };
+    assert_eq!(
+        calls("systemctl"),
+        [
+            "if ! command -v systemctl >/dev/null; then",
+            "elif ! systemctl daemon-reload; then"
+        ]
+    );
+    assert_eq!(calls("rm"), ["if ! rm -f -- \"$file\"; then"]);
+    assert!(
+        POSTINST.lines().any(|line| line
+            == "DROPIN=/etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf")
+    );
+    assert!(POSTINST.lines().any(|line| line == "\tfile=$1$DROPIN"));
 }
 
 /// Asserts the md5sums file: one line per file, in path order, `md5sum`'s `<hex>  <path>`.

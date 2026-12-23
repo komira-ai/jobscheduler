@@ -626,3 +626,277 @@ fn the_postinst_run_here_is_the_one_the_package_carries() {
     );
     assert!(Path::new(SHIM).is_file());
 }
+
+/// Where an old node holds the ordering drop-in of the agent's unit, below the root.
+const DROPIN: &str = "etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf";
+
+/// The text of the old ordering drop-in written by a held operator step: the one text the
+/// postinst removes.
+const OLD_DROPIN: &str = "# /etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf, written by one_service_window --step finish
+# (tools/held/tierstore/one_service_window) after the node's switch to tierstore as one service. js-agent opens each --mount-root when
+# it starts and exits 2 when the directory is missing, so the unit starts after the node's tierstore, which serves the mount at
+# /run/tierstore/fs. Both instances are named: only the one whose marker /var/lib/tierstore/run-<x> exists starts. Wants=, not
+# Requires=: Requires= would stop or restart the agent whenever tierstore stops or restarts, and an agent stop drains its jobs.
+[Unit]
+After=tierstore@a.service tierstore@b.service
+Wants=tierstore@a.service tierstore@b.service
+";
+
+/// What `systemctl` is on the postinst's `PATH`.
+#[derive(Clone, Copy)]
+enum Systemctl {
+    /// None: a host without systemd's tools.
+    Absent,
+    /// A stand-in that answers `daemon-reload` with this exit code.
+    Exits(u8),
+}
+
+impl Rig {
+    /// The root's drop-in directory of the agent's unit, holding `text` at [`DROPIN`] and a
+    /// drop-in of another writer beside it; the host's `sha256sum` and `rm` where the postinst
+    /// finds them, and `systemctl` as `systemctl` says.
+    fn with_dropin(&self, text: &str, systemctl: Systemctl) {
+        let dir = self.root.join(DROPIN).parent().expect("dir").to_owned();
+        std::fs::create_dir_all(&dir).expect("drop-in dir");
+        self.write(DROPIN, text);
+        std::fs::write(dir.join("10-other.conf"), OTHER_DROPIN).expect("other");
+        self.with_tools(systemctl);
+    }
+
+    /// The host's `sha256sum` and `rm` on the postinst's `PATH`, and `systemctl` as `systemctl`
+    /// says.
+    fn with_tools(&self, systemctl: Systemctl) {
+        install_program(&real("sha256sum"), &self.shim.join("sha256sum"));
+        install_program(&real("rm"), &self.shim.join("rm"));
+        if let Systemctl::Exits(code) = systemctl {
+            install_program(Path::new(SHIM), &self.shim.join("systemctl"));
+            let answers = std::fs::read_to_string(self.shim.join("answers")).expect("answers");
+            let reload = rule("systemctl", "daemon-reload", code, "", &[]);
+            std::fs::write(self.shim.join("answers"), format!("{answers}{reload}\n"))
+                .expect("answers");
+        }
+    }
+
+    /// The drop-in's full path, as the postinst names it.
+    fn dropin_path(&self) -> String {
+        self.root.join(DROPIN).display().to_string()
+    }
+
+    /// Forgets the calls of the runs so far.
+    fn forget_calls(&self) {
+        let _ = std::fs::remove_file(self.shim.join("calls"));
+    }
+
+    /// The text of the other writer's drop-in beside [`DROPIN`].
+    fn other_dropin(&self) -> Option<String> {
+        self.text("etc/systemd/system/js-agent-crun.service.d/10-other.conf")
+    }
+
+    /// What the postinst says when it removes the old drop-in.
+    fn removed(&self) -> String {
+        format!(
+            "js-agent: removed {}, the old ordering drop-in written by a held operator step\n",
+            self.dropin_path()
+        )
+    }
+
+    /// What the postinst says when it leaves the drop-in because its text is `text`.
+    fn left(&self, text: &str) -> String {
+        format!(
+            "js-agent: left {} in place: its text is not the old ordering drop-in's (sha256 {})\n",
+            self.dropin_path(),
+            crun_host::sha(text)
+        )
+    }
+}
+
+/// A drop-in of the agent's unit that another writer placed beside the old one.
+const OTHER_DROPIN: &str = "[Service]\nEnvironment=OTHER=1\n";
+
+/// Asserts that `configure` removes the drop-in when it holds exactly the old ordering
+/// drop-in's bytes, says so on standard error, then runs `systemctl daemon-reload` once and
+/// exits 0; that it leaves the drop-in's directory and the other drop-in in it; and that a second
+/// run finds nothing, says nothing and runs no `systemctl`.
+///
+/// Catches a postinst that leaves the old ordering on a host it should take over, removes more
+/// than that one file, or reloads systemd at every install.
+#[test]
+fn configure_removes_the_old_ordering_drop_in_and_reloads_systemd_once() {
+    let rig = Rig::clean("dropin-removed");
+    rig.with_dropin(OLD_DROPIN, Systemctl::Exits(0));
+    assert_eq!(
+        rig.run("configure"),
+        Run {
+            code: 0,
+            stderr: rig.removed(),
+            calls: vec![rig.sysusers_call(), "systemctl daemon-reload".to_owned()],
+        }
+    );
+    assert_eq!(rig.text(DROPIN), None);
+    assert!(rig.root.join(DROPIN).parent().expect("dir").is_dir());
+    assert_eq!(rig.other_dropin().as_deref(), Some(OTHER_DROPIN));
+
+    rig.forget_calls();
+    rig.write("etc/passwd", &format!("{PASSWD}{JSJOB}"));
+    assert_eq!(rig.run("configure"), rig.ok());
+    assert_eq!(rig.text(DROPIN), None);
+    assert_eq!(rig.other_dropin().as_deref(), Some(OTHER_DROPIN));
+}
+
+/// Asserts that a drop-in at that path with any other text (the old text with one byte more or
+/// less, another line, an edited line, an empty file) is left byte for byte, that the postinst
+/// names it by its SHA-256 on standard error, runs no `systemctl` and exits 0, and that a second
+/// run does the same.
+///
+/// Catches a postinst that removes a file it did not write (an operator's edit), or matches the
+/// old text loosely (without its last newline, or by its first lines), and one that fails the
+/// install over a file it leaves.
+#[test]
+fn a_drop_in_with_any_other_text_is_left_and_named_by_its_digest() {
+    let edited = OLD_DROPIN.replace("Wants=", "Requires=");
+    let cases = [
+        ("short", OLD_DROPIN.trim_end().to_owned()),
+        ("longer", format!("{OLD_DROPIN}\n")),
+        ("more", format!("{OLD_DROPIN}After=network.target\n")),
+        ("edited", edited),
+        ("empty", String::new()),
+    ];
+    for (name, text) in cases {
+        let rig = Rig::clean(&format!("dropin-left-{name}"));
+        rig.with_dropin(&text, Systemctl::Exits(0));
+        for run in 1..=2 {
+            rig.forget_calls();
+            rig.write("etc/passwd", PASSWD);
+            assert_eq!(
+                rig.run("configure"),
+                Run {
+                    code: 0,
+                    stderr: rig.left(&text),
+                    calls: vec![rig.sysusers_call()],
+                },
+                "{name}, run {run}"
+            );
+            assert_eq!(rig.text(DROPIN).as_deref(), Some(text.as_str()), "{name}");
+            assert_eq!(rig.other_dropin().as_deref(), Some(OTHER_DROPIN), "{name}");
+        }
+    }
+}
+
+/// Asserts that a host with no drop-in at that path (no drop-in directory, or one without the
+/// file) changes nothing there, says nothing, runs no `systemctl` and exits 0.
+///
+/// Catches a postinst that fails, or reloads systemd, on every host that never had the old
+/// ordering.
+#[test]
+fn no_drop_in_changes_nothing_and_runs_no_systemctl() {
+    let rig = Rig::clean("dropin-no-dir");
+    rig.with_tools(Systemctl::Exits(0));
+    assert_eq!(rig.run("configure"), rig.ok());
+    assert!(!rig.root.join("etc/systemd").exists());
+
+    let rig = Rig::clean("dropin-no-file");
+    rig.with_dropin(OLD_DROPIN, Systemctl::Exits(0));
+    std::fs::remove_file(rig.root.join(DROPIN)).expect("remove");
+    assert_eq!(rig.run("configure"), rig.ok());
+    assert_eq!(rig.other_dropin().as_deref(), Some(OTHER_DROPIN));
+}
+
+/// Asserts that a link or a directory at the drop-in's path is left, named as no regular file,
+/// even when the link points at a file with the old text, and that the postinst runs no
+/// `systemctl` and exits 0.
+///
+/// Catches a postinst that removes a link an operator placed (the old step wrote a file), or
+/// fails the install over a path it cannot hash.
+#[test]
+fn a_link_or_a_directory_at_the_drop_ins_path_is_left() {
+    let rig = Rig::clean("dropin-link");
+    rig.with_dropin(OLD_DROPIN, Systemctl::Exits(0));
+    let target = rig.root.join("etc/old-ordering.conf");
+    std::fs::write(&target, OLD_DROPIN).expect("target");
+    std::fs::remove_file(rig.root.join(DROPIN)).expect("remove");
+    std::os::unix::fs::symlink(&target, rig.root.join(DROPIN)).expect("link");
+    assert_eq!(
+        rig.run("configure"),
+        Run {
+            code: 0,
+            stderr: not_regular_of(&rig),
+            calls: vec![rig.sysusers_call()],
+        }
+    );
+    assert!(rig.root.join(DROPIN).is_symlink());
+    assert_eq!(
+        rig.text("etc/old-ordering.conf").as_deref(),
+        Some(OLD_DROPIN)
+    );
+
+    let rig = Rig::clean("dropin-dir");
+    rig.with_tools(Systemctl::Exits(0));
+    std::fs::create_dir_all(rig.root.join(DROPIN)).expect("dir");
+    let run = rig.run("configure");
+    assert_eq!(
+        (run.code, run.stderr.as_str()),
+        (0, not_regular_of(&rig).as_str())
+    );
+    assert!(rig.root.join(DROPIN).is_dir());
+}
+
+/// What the postinst says of a path at the drop-in's place that is no regular file.
+fn not_regular_of(rig: &Rig) -> String {
+    format!(
+        "js-agent: left {} in place: it is not a regular file\n",
+        rig.dropin_path()
+    )
+}
+
+/// Asserts that once the old drop-in is removed, a `systemctl daemon-reload` that fails, or no
+/// `systemctl` at all, leaves the install going on: the file is gone, standard error says what
+/// was not done, and the postinst exits 0.
+///
+/// Catches an install that fails over a reload, which restarts nothing and which systemd does at
+/// its next reload anyway.
+#[test]
+fn a_failed_or_absent_systemctl_leaves_the_install_going_on() {
+    let rig = Rig::clean("dropin-reload-fails");
+    rig.with_dropin(OLD_DROPIN, Systemctl::Exits(1));
+    assert_eq!(
+        rig.run("configure"),
+        Run {
+            code: 0,
+            stderr: format!(
+                "{}js-agent: systemctl daemon-reload failed; systemd reads the units again at its next reload\n",
+                rig.removed()
+            ),
+            calls: vec![rig.sysusers_call(), "systemctl daemon-reload".to_owned()],
+        }
+    );
+    assert_eq!(rig.text(DROPIN), None);
+
+    let rig = Rig::clean("dropin-no-systemctl");
+    rig.with_dropin(OLD_DROPIN, Systemctl::Absent);
+    assert_eq!(
+        rig.run("configure"),
+        Run {
+            code: 0,
+            stderr: format!(
+                "{}js-agent: no systemctl to reload systemd's units\n",
+                rig.removed()
+            ),
+            calls: vec![rig.sysusers_call()],
+        }
+    );
+    assert_eq!(rig.text(DROPIN), None);
+}
+
+/// Asserts that the abort steps, which put a configured package back, leave the old drop-in: only
+/// `configure` takes it over.
+///
+/// Catches a postinst that changes the agent's ordering while dpkg undoes a failed upgrade.
+#[test]
+fn only_configure_removes_the_old_drop_in() {
+    for arg in ["abort-upgrade", "abort-deconfigure", "abort-remove"] {
+        let rig = Rig::clean(&format!("dropin-{arg}"));
+        rig.with_dropin(OLD_DROPIN, Systemctl::Exits(0));
+        assert_eq!(rig.run(arg), rig.ok(), "{arg}");
+        assert_eq!(rig.text(DROPIN).as_deref(), Some(OLD_DROPIN), "{arg}");
+    }
+}
