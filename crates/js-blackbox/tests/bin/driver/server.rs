@@ -81,12 +81,7 @@ impl Files {
         (pem, key_pem): (&str, &str),
         linux_pool: &str,
     ) -> Files {
-        let (agent_port, job_port, ready_port, metrics_port) = (
-            crate::host::free_port(),
-            crate::host::free_port(),
-            crate::host::free_port(),
-            crate::host::free_port(),
-        );
+        let [agent_port, job_port, ready_port, metrics_port] = crate::host::free_ports();
         let private_files = dir.join("server-private");
         let etc = dir.join("server-etc");
         let state = dir.join("server-state");
