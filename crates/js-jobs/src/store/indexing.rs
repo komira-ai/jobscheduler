@@ -85,7 +85,7 @@ impl Stage {
     }
 
     /// The scan of this stage's page: from its start, or past `resume`.
-    fn page(self, resume: Option<&ResumeToken>) -> ScanRange {
+    fn page(self, resume: Option<&ResumeToken>) -> ScanRange<'_> {
         let scan = ScanRange::new(self.prefix(), SWEEP_BATCH);
         match resume {
             Some(token) => scan.resume(token),
