@@ -32,6 +32,7 @@ pub fn reading(seq: u64, at: u64, minutes: Vec<ClosedMinute>) -> Reading {
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
             jobs_memory_bytes: None,
+            nonjob_memory_bytes: None,
             agent_rss_bytes: None,
             active_file_bytes: 9_000,
             cpu_limited: true,

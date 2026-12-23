@@ -192,6 +192,7 @@ pub(super) fn full_load() -> NodeLoad {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: (0..MAX_LOAD_LEASES).map(id).collect(),

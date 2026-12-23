@@ -21,6 +21,7 @@ fn wire(seq: u64, resident: Option<u64>) -> Wire {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: resident,
         actions_cpu_limited: false,
         covered: Vec::new(),

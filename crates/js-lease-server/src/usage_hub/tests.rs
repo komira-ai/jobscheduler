@@ -195,6 +195,7 @@ fn load(seq: u64, minutes: &[(&str, u16, u32, u64)]) -> NodeLoad {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: Vec::new(),

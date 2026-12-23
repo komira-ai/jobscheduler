@@ -39,10 +39,10 @@ const MEMORY: u64 = 251 * GIB;
 /// How long the oldest job has waited when the new server starts.
 const WAITED: Duration = Duration::from_secs(700);
 
-/// The agent pool of up to `machines` hosts of [`CORES`] and [`MEMORY`], which sets no
-/// `memory_schedulable_percent`.
+/// The agent pool of up to `machines` hosts of [`CORES`] and [`MEMORY`], which sets
+/// `memory_schedulable_percent = 90`.
 fn pool(machines: usize) -> String {
-    pool_at(machines, "")
+    pool_at(machines, "memory_schedulable_percent = 90")
 }
 
 /// [`pool`] with `percent`, a `memory_schedulable_percent` line or nothing.
@@ -278,10 +278,9 @@ fn a_host_of_sub_core_jobs_is_closed_to_a_restarted_server_until_its_first_readi
     assert_eq!(state(&stopped.jobs, &stopped.oldest), JobState::Placed);
 }
 
-/// What 90 percent of [`MEMORY`] books, the share a pool that sets no
-/// `memory_schedulable_percent` (or sets 90) books.
+/// What 90 percent of [`MEMORY`] books, the share a pool that sets 90 books.
 fn ninety() -> u64 {
-    js_types::MemoryPercent::POOL_DEFAULT.of(MEMORY)
+    js_types::MemoryPercent::new(90).unwrap().of(MEMORY)
 }
 
 impl Server {
@@ -343,7 +342,7 @@ fn a_start_at_100_percent_books_all_a_host_reports() {
 #[test]
 fn a_restart_at_100_percent_books_all_of_a_host_whose_row_a_server_at_90_wrote() {
     let (clock, jobs) = empty_tables();
-    let before = Server::start_over("share_before", &pool_at(1, ""), &clock, &jobs);
+    let before = Server::start_over("share_before", &pool(1), &clock, &jobs);
     before.hello("host-000");
     assert_eq!(
         before.memory_limits(&jobs, "host-000"),
@@ -369,7 +368,7 @@ fn a_restart_at_100_percent_books_all_of_a_host_whose_row_a_server_at_90_wrote()
 #[tokio::test]
 async fn a_host_adopted_from_a_row_written_at_90_is_booked_at_100() {
     let (clock, jobs) = empty_tables();
-    let before = Server::start_over("share_adopt_before", &pool_at(1, ""), &clock, &jobs);
+    let before = Server::start_over("share_adopt_before", &pool(1), &clock, &jobs);
     before.hello("host-000");
     drop(before);
     clock.advance(Duration::from_secs(1));
@@ -414,9 +413,10 @@ fn share_logged(name: &str, pool: &str) -> Vec<String> {
 }
 
 /// Asserts that a server's start logs, once, the share of each host's memory its placement
-/// engine books, as the pool sets it: 100 for a pool at `memory_schedulable_percent = 100`, and
-/// 90 for a pool that sets none. It catches a start that does not say the share, and one that
-/// says another share than the engine is given (the default where the pool sets 100).
+/// engine books, as the pool sets it: 100 for a pool at `memory_schedulable_percent = 100`, 90
+/// for a pool at 90, and 100 for a pool that sets none. It catches a start that does not say the
+/// share, and one that says another share than the engine is given (90 where the pool sets 100,
+/// or the other way round).
 #[test]
 fn a_start_logs_the_share_the_engine_books() {
     let message = "the placement engine books this share of the memory each host reports";
@@ -426,7 +426,11 @@ fn a_start_logs_the_share_the_engine_books() {
         [format!("{message} memory_schedulable_percent=100")]
     );
     assert_eq!(
-        share_logged("share_logged_default", &pool_at(1, "")),
+        share_logged("share_logged_ninety", &pool(1)),
         [format!("{message} memory_schedulable_percent=90")]
+    );
+    assert_eq!(
+        share_logged("share_logged_default", &pool_at(1, "")),
+        [format!("{message} memory_schedulable_percent=100")]
     );
 }

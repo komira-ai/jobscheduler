@@ -91,6 +91,7 @@ fn a_sample_reads_every_field() {
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
             jobs_memory_bytes: None,
+            nonjob_memory_bytes: None,
             agent_rss_bytes: None,
             active_file_bytes: 300,
             cpu_limited: false,
@@ -451,4 +452,95 @@ fn a_sample_carries_the_jobs_memory_with_zswap_counted_once() {
     let plain = sample(node(1000, 5000, 700, 300, "max 100000\n"), &[]).unwrap();
     assert_eq!(plain.jobs_memory_bytes, None);
     assert_eq!(plain.cpu_usage_usec, held.cpu_usage_usec);
+}
+
+/// A `/proc/meminfo` whose host non-file memory is 630000 KiB: 1000000 total less 200000 free,
+/// less 140000 of cache (10000 buffers and 150000 cached, less 20000 shared) and less 30000
+/// of reclaimable slab; swap of 8 GiB with 2 GiB free.
+const MEMINFO: &str = "MemTotal:       1000000 kB\nMemFree:         200000 kB\nBuffers:          10000 kB\n\
+Cached:          150000 kB\nShmem:            20000 kB\nSReclaimable:     30000 kB\n\
+SwapTotal:      8388608 kB\nSwapFree:       2097152 kB\n";
+
+const KIB: u64 = 1024;
+
+/// The actions group's `memory.stat` of the host above: non-file memory of 390000 KiB
+/// (`memory.current` 500000 less 90000 of file beyond shared memory and 20000 of reclaimable
+/// slab), 30000 compressed in zswap, and `extra` lines after.
+fn group_stat(extra: &str) -> String {
+    let k = KIB;
+    format!(
+        "anon 1\nfile {}\nshmem {}\nslab_reclaimable {}\nzswap {}\ninactive_file 700\n\
+         active_file 300\n{extra}",
+        100_000 * k,
+        10_000 * k,
+        20_000 * k,
+        30_000 * k
+    )
+}
+
+/// The node's files with the host's meminfo, the group's `memory.current` of 500000 KiB, its
+/// `stat` and a `memory.swap.current` of `swap`.
+fn outside_files(stat: &str, swap: u64) -> FakeFiles {
+    node(1000, 500_000 * KIB, 700, 300, "max 100000\n")
+        .with("/proc/meminfo", MEMINFO)
+        .with(&format!("{ACTIONS}/memory.stat"), stat)
+        .with(
+            &format!("{ACTIONS}/memory.swap.current"),
+            &format!("{swap}\n"),
+        )
+}
+
+/// Asserts the sample's memory outside the jobs is the host's non-file memory (630000 KiB) less
+/// the group's non-file memory with its zswap copies (390000 KiB) less its swap cache (5000
+/// KiB), 235000 KiB exactly, and that it stays the same when the group's pages in swap grow from
+/// 1 GiB to 6 GiB while the jobs' memory grows with them. Catches swapped pages taken off the
+/// host figure, the swap cache or the zswap copies left in, and the figure lost.
+#[test]
+fn a_sample_carries_the_memory_outside_the_jobs_and_ignores_swapped_pages() {
+    let stat = group_stat(&format!("swapcached {}\n", 5_000 * KIB));
+    let gib = 1_u64 << 30;
+    let small = sample(outside_files(&stat, gib), &[]).unwrap();
+    let large = sample(outside_files(&stat, 6 * gib), &[]).unwrap();
+    assert_eq!(small.nonjob_memory_bytes, Some(235_000 * KIB));
+    assert_eq!(large.nonjob_memory_bytes, Some(235_000 * KIB));
+    assert_eq!(small.host_nonfile_bytes, Some(630_000 * KIB));
+    assert_eq!(
+        small.jobs_memory_bytes,
+        Some(360_000 * KIB + gib),
+        "non-file less zswap, plus swap"
+    );
+    assert_eq!(large.jobs_memory_bytes, Some(360_000 * KIB + 6 * gib));
+}
+
+/// Asserts a group holding more than the host's non-file memory clamps the figure to 0, and a
+/// `memory.stat` without `swapcached` (or with a garbled one) takes nothing off for it. Catches
+/// an underflow and a missing key that loses the sample's figure.
+#[test]
+fn the_memory_outside_the_jobs_clamps_at_zero_and_counts_a_missing_swap_cache_as_nothing() {
+    let stat = group_stat("");
+    let got = sample(outside_files(&stat, 0), &[]).unwrap();
+    assert_eq!(got.nonjob_memory_bytes, Some(240_000 * KIB));
+    let garbled = group_stat("swapcached many\n");
+    let got = sample(outside_files(&garbled, 0), &[]).unwrap();
+    assert_eq!(got.nonjob_memory_bytes, Some(240_000 * KIB));
+    let huge = group_stat(&format!("swapcached {}\n", 900_000 * KIB));
+    let got = sample(outside_files(&huge, 0), &[]).unwrap();
+    assert_eq!(got.nonjob_memory_bytes, Some(0));
+}
+
+/// Asserts an unreadable `/proc/meminfo` gives no figure outside the jobs while the jobs'
+/// memory stays, and a `memory.stat` without `file` gives neither. Catches a zero invented for
+/// a missing host figure and one missing input costing the other series.
+#[test]
+fn the_memory_outside_the_jobs_is_none_without_its_inputs() {
+    let stat = group_stat("");
+    let no_meminfo = node(1000, 500_000 * KIB, 700, 300, "max 100000\n")
+        .with(&format!("{ACTIONS}/memory.stat"), &stat);
+    let got = sample(no_meminfo, &[]).unwrap();
+    assert_eq!(got.nonjob_memory_bytes, None);
+    assert_eq!(got.jobs_memory_bytes, Some(390_000 * KIB));
+    let no_file = outside_files("inactive_file 700\nactive_file 300\nshmem 1\n", 0);
+    let got = sample(no_file, &[]).unwrap();
+    assert_eq!(got.nonjob_memory_bytes, None);
+    assert_eq!(got.jobs_memory_bytes, None);
 }

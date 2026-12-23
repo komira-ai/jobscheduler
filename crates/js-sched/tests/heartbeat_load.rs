@@ -44,6 +44,7 @@ fn a_load_changes_nothing_the_scheduler_does() {
         memory_active_file_bytes: 2,
         host_swap_used_bytes: 5,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         covered: vec![LeaseId::new(1, 1)],
         lease_clocks: vec![],
         minutes: vec![],

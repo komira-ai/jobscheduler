@@ -198,6 +198,7 @@ pub(super) fn reading(seq: u64, cores: u64, working_set: u64) -> Wire {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: Vec::new(),

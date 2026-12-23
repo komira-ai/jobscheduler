@@ -28,6 +28,7 @@ fn sample(mono: u64, leases: Vec<LeaseSample>) -> Sample {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         active_file_bytes: 0,
         cpu_limited: false,

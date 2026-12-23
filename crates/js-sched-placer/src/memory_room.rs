@@ -577,6 +577,10 @@ mod new_key_tests;
 mod no_run_tests;
 
 #[cfg(test)]
+#[path = "memory_nonjob_tests.rs"]
+mod nonjob_tests;
+
+#[cfg(test)]
 #[path = "memory_outgrown_tests.rs"]
 mod outgrown_tests;
 

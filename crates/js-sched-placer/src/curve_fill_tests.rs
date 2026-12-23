@@ -24,7 +24,7 @@ fn sum_of(terms: Vec<JobCurve>, leases: u64, host: i64) -> HostCharge {
         .map(|at| JobId::parse(&format!("job-{at}")).unwrap())
         .collect();
     let terms = terms.into_iter().map(JobTerm::new).collect();
-    HostCharge::new(HostSum::new(terms, leases, host), jobs, 100 * GIB)
+    HostCharge::new(HostSum::new(terms, leases, host), jobs, 100 * GIB, 0)
 }
 
 /// A host of 100 GiB whose running jobs hold `held` GiB for the first `secs` seconds ahead and
