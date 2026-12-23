@@ -18,7 +18,7 @@ use js_jobs::{Booked, JobId, JobRecord};
 
 use super::super::Engine;
 use super::tests::{
-    Figures, charge, hear, memory_of, memory_refusal_at, naming, open_of, placed_on, running, walk,
+    Refused, charge, hear, memory_of, memory_refusal_at, naming, open_of, placed_on, running, walk,
     world,
 };
 use crate::engine::rig::{Tables, at};
@@ -234,8 +234,8 @@ fn ten_compiles_fit_the_host_at_their_fullest_and_eleven_do_not() {
     assert_eq!(ramp()[36], 19_941);
     assert_eq!(ramp_at(296_000), FULL_MIB * MIB);
     assert_eq!(ramp_at(1_024_000), 0);
-    assert!(10 * FULL_MIB * MIB <= ROOM);
-    assert!(11 * FULL_MIB * MIB > ROOM);
+    const { assert!(10 * FULL_MIB * MIB <= ROOM) };
+    const { assert!(11 * FULL_MIB * MIB > ROOM) };
     let (mut engine, tables) = farm(KindCurves::On);
     let probe = queued(&tables, "probe");
     let keys = JobSizes::mean_keys_of(&probe);
@@ -319,7 +319,7 @@ fn live_on_a(
 /// Walks one queued compile of `so` over `a`, which books [`ROOM`] and runs `count` compiles of
 /// `so` 1,100 s old (past the kind's every run, which end at 1,024 s): where it is placed and
 /// `a`'s refusal of it.
-fn beside_outlived(count: usize) -> (Vec<String>, Option<(Figures, (u64, i128))>, Engine) {
+fn beside_outlived(count: usize) -> (Vec<String>, Refused, Engine) {
     let (mut engine, tables) = farm(KindCurves::On);
     let booked = live_on_a(&mut engine, &tables, count, 1_100_000);
     let queued = [queued(&tables, "new")];
