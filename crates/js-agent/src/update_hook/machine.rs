@@ -31,7 +31,8 @@
 //! hold file there: one that is not private ends either `state_invalid`. One that is not there
 //! ends `drain` `state_invalid` (no agent runs to be drained) and `resume` with success and
 //! nothing changed (no agent ever ran, so none was held). Their host facts are read on the
-//! machine as the agent reads them when it starts ([`host_facts`]).
+//! machine as the agent reads them when it starts ([`host_facts`]): the CPUs, the memory, the
+//! swap and zswap, the GPUs, and on a Mac its major version and its Xcodes.
 
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -591,11 +592,16 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
 }
 
 /// The host facts that work on the host besides an update can change, as the agent reads them
-/// when it starts (the CPUs, the memory, the GPUs, and on a Mac the major version of macOS and
-/// the builds of the installed Xcodes, `xcode=16C5032a,16F6`, as [`crate::xcode::probe`] finds
-/// them: every Xcode found, ready or not), as one line: equal facts give equal lines, and a
-/// Mac that gains an Xcode gives a different line. Off a Mac the line has no `xcode` part and
-/// nothing is listed. Whether an Xcode is ready, and its simulator runtimes
+/// when it starts (the CPUs, the memory, the swap and whether zswap is on, the GPUs, and on a Mac
+/// the major version of macOS and the builds of the installed Xcodes, `xcode=16C5032a,16F6`, as
+/// [`crate::xcode::probe`] finds them: every Xcode found, ready or not), as one line: equal facts
+/// give equal lines, and a host that gains swap, turns zswap off or gains an Xcode gives a
+/// different line. The swap size in bytes (`swap_bytes=68719476736`, `swap_bytes=0` for none)
+/// and the zswap state (`zswap=true`, `zswap=false`) follow the memory, each only when the agent
+/// reads it ([`crate::usage::host_swap_bytes`], [`crate::usage::host_zswap`]): a part that is
+/// read and one that is not give different lines, and a host that reads neither (a Mac, which
+/// reads no swap here) gives the line the previous release gave. Off a Mac the line has no
+/// `xcode` part and nothing is listed. Whether an Xcode is ready, and its simulator runtimes
 /// ([`crate::xcode::survey`]), are not part of the line: a change in those is advertised when
 /// the agent next starts. `metal` lists a Mac's Metal devices, as for the agent ([`detect`]).
 ///
@@ -621,12 +627,21 @@ pub fn host_facts(
         })
         .collect();
     let mut line = format!(
-        "os={} arch={} os_version={} cpu_millis={} memory_bytes={} gpus={} gpu_class={} gpu_devices={}",
+        "os={} arch={} os_version={} cpu_millis={} memory_bytes={}",
         platform.os,
         platform.arch,
         os_version.unwrap_or_default(),
         detected.cpu_millis,
         detected.memory_bytes,
+    );
+    if let Some(swap) = detected.swap_bytes {
+        line = format!("{line} swap_bytes={swap}");
+    }
+    if let Some(zswap) = detected.zswap {
+        line = format!("{line} zswap={zswap}");
+    }
+    line = format!(
+        "{line} gpus={} gpu_class={} gpu_devices={}",
         detected.gpus.count,
         detected.gpus.class.unwrap_or_default(),
         devices.join(",")
