@@ -65,6 +65,10 @@ pub(super) struct MemoryShadow {
     /// Each host's last reading: its time and the memory it showed held, its non-file memory and
     /// its swap in use together ([`Engine::memory_heard`]).
     readings: BTreeMap<HostId, (FarmTime, u64)>,
+    /// What each host held outside its jobs at its last reading
+    /// ([`NodeLoad::nonjob_memory_bytes`]), for a host whose last reading carried it with what
+    /// its jobs held ([`Engine::memory_heard`]); a host whose last reading did not is absent.
+    nonjob: BTreeMap<HostId, u64>,
     /// Each queued job placed nowhere while its memory charge fitted a host the flat memory
     /// booking refused, with the walk time of the first such round.
     remaining_since: BTreeMap<JobId, FarmTime>,
@@ -285,9 +289,12 @@ impl Engine {
     /// the agent sends it, else the host's non-file memory and its swap in use together, is kept for
     /// the next walk's host term and taken by the recorder's predictions ([`super::recorder`]). What
     /// the jobs pushed out to swap has left the non-file memory and is still held, so a reading
-    /// that fell into swap leaves the host term where it was. `/metrics` shows the non-file memory
-    /// alone, as the host's swap in use has its own line. Nothing under [`Curves::Off`], or without
-    /// a reading.
+    /// that fell into swap leaves the host term where it was. What the host held outside its jobs
+    /// ([`NodeLoad::nonjob_memory_bytes`]) is kept beside it when the load carries it with what the
+    /// jobs held, for the sum's term `N` ([`super::memory_sum`]); a load that carries either alone
+    /// drops the host's last one, as a reading of the whole host already holds what it held outside
+    /// its jobs. `/metrics` shows the non-file memory alone, as the host's swap in use has its own
+    /// line. Nothing under [`Curves::Off`], or without a reading.
     pub(super) fn memory_heard(&mut self, host: &HostId, load: Option<&NodeLoad>, now: FarmTime) {
         let Some(load) = load.filter(|_| self.shadows_memory()) else {
             return;
@@ -297,6 +304,10 @@ impl Engine {
             .jobs_memory_bytes
             .unwrap_or_else(|| used.saturating_add(load.host_swap_used_bytes));
         self.memory.readings.insert(host.clone(), (now, held));
+        match load.jobs_memory_bytes.and(load.nonjob_memory_bytes) {
+            Some(nonjob) => self.memory.nonjob.insert(host.clone(), nonjob),
+            None => self.memory.nonjob.remove(host),
+        };
         self.record_heard(host, RecordResource::Memory, held, now);
         let seen = self.memory.view.hosts.entry(host.clone()).or_default();
         seen.measured_bytes = Some(used);
@@ -306,6 +317,14 @@ impl Engine {
     /// its name is unread until its first reading.
     pub(super) fn forget_memory_reading(&mut self, host: &HostId) {
         self.memory.readings.remove(host);
+        self.memory.nonjob.remove(host);
+    }
+
+    /// What `host` held outside its jobs at its last reading, however old, when that reading
+    /// carried it with what its jobs held ([`Engine::memory_heard`]); `None` for a host whose last
+    /// reading did not, and for a host not read since the engine took it up.
+    pub(super) fn nonjob_reading(&self, host: &HostId) -> Option<u64> {
+        self.memory.nonjob.get(host).copied()
     }
 
     /// What `/metrics` reads of the memory shadow; `None` under [`Curves::Off`].

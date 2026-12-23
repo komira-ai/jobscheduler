@@ -17,6 +17,9 @@
 //! which `swapcached` is part of), so the non-file memory has it off already and it counts
 //! once, through swap. A group without `memory.swap.current` (a kernel that does not account a
 //! group's swap) counts its non-file memory alone, its compressed copies included.
+//!
+//! [`outside`] is the other side: what the host holds that the group does not, the host's
+//! non-file memory less the group's resident non-file memory and its swap cache.
 
 use super::cgroup::parse_stat_key;
 
@@ -49,4 +52,18 @@ pub(crate) fn nonfile(current: u64, stat: &str) -> Option<u64> {
 pub(crate) fn with_swap(held: u64, swap: u64, stat: &str) -> u64 {
     let zswap = parse_stat_key(stat, "zswap").unwrap_or(0);
     held.saturating_sub(zswap).saturating_add(swap)
+}
+
+/// What the host holds outside the jobs: `host_nonfile`, the host's non-file memory
+/// (`/proc/meminfo`), less the group's resident non-file memory ([`nonfile`] of `current` and
+/// the `memory.stat` text `stat`) and less its `swapcached`, never below 0. The group's
+/// compressed zswap copies are in `current`, so they come off once, as the group's; the host's
+/// `Cached` leaves out the swap cache while the group counts it among its file pages, so it
+/// comes off the host figure once more; a page of the group in swap is in neither figure, so
+/// nothing of it is taken off. A `swapcached` the text lacks counts 0. `None` when `stat` lacks
+/// `file` or `shmem`.
+pub(crate) fn outside(host_nonfile: u64, current: u64, stat: &str) -> Option<u64> {
+    let resident = nonfile(current, stat)?;
+    let cached = parse_stat_key(stat, "swapcached").unwrap_or(0);
+    Some(host_nonfile.saturating_sub(resident.saturating_add(cached)))
 }

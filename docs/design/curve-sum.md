@@ -69,11 +69,16 @@ For a host, at offset `s`:
 
 ```text
 term_n(s) = max(0, curve_n(s) + fade(s) * c_n)          a job's curve and its own correction
-total(s)  = max(0, sum_n term_n(s) + L + fade(s) * h)   the host's sum
+total(s)  = max(0, sum_n term_n(s) + L + N + fade(s) * h)   the host's sum
 ```
 
 - **`L`** is what the scheduler holds on the host beyond its jobs (action leases and VMs, at the flat figure the scheduler
   charges them), constant in `s`.
+- **`N`** exists for memory only: what the host holds outside its jobs (the storage service, the agent, the system's services
+  and the kernel), its last non-job reading (`NodeLoad.nonjob_memory_bytes`, [agent-wire.md](agent-wire.md)), held flat at every
+  offset and never faded, standing until a newer reading. It is charged only when the last reading carried it with
+  `jobs_memory_bytes`, and not on a host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, whose
+  memory is then the jobs' slice, which `N` is outside of. CPU has no `N`.
 - **`c_n`**, a job's own correction, exists for memory only: a job with a fresh report of its own (at most 15 s old, from its
   host) has `c_n = report - curve_n(0)`, so its term now is its report and fades to its curve. Nothing is the maximum of the
   report and the curve. CPU has no per-job report.
@@ -82,14 +87,15 @@ total(s)  = max(0, sum_n term_n(s) + L + fade(s) * h)   the host's sum
   mean demand (busy cores plus busy cores times the share of the window some task waited for a CPU), not the larger of the last
   two, so a fall lowers the sum at once; for memory it is what the actions group held (`NodeLoad.jobs_memory_bytes`, swap and
   zswap counted once, [agent-wire.md](agent-wire.md)), or, from an agent that does not send it, the host's non-file memory with
-  its swap in use. A job in the reading is subtracted once, not also left in `h`. A job placed and not started, or started
+  its swap in use (which holds the non-job memory, so that host has no `N`). The actions group holds nothing outside the jobs,
+  so `h` never holds `N`: each is counted once. A job in the reading is subtracted once, not also left in `h`. A job placed and not started, or started
   after the reading, is not in it and is not subtracted; for CPU a job that started inside the window is subtracted by its
   share (`closed - started` over `closed - opened`). With no usable reading `h` is 0.
 - **A reading no job is in** (the host holds no job, or only jobs placed and not started, started after the reading, or whose
   start is not known) is the host's own use, its system and services, and no job's: the sum is over jobs, so `h` is then at
   most 0. It still lowers the sum where the reading is below `L`, and adds nothing above it, so a job whose curve is held to
-  the host's cores fits a host with no job running. Once a job is in the reading, the reading cannot tell the host's own use
-  from what the jobs use beyond their curves, and `h` holds both.
+  the host's cores fits a host with no job running. Once a job is in the reading, `h` is what the jobs (and leases) hold beyond
+  their predictions; the host's own use is `N`, for memory.
 - **`fade(s)`** is the share of a correction still there `s` ahead: `FADE_PERMILLE[floor(s / 2 s)]` (1000, 760, 590, 480, ... 20
   per mille at 60 s), 0 from 62 s on, a faded figure rounded up for both signs. It was measured, before the curves, as the regression of what
   a host's jobs used beyond what they were booked on itself, second by second.
@@ -102,14 +108,16 @@ interval, a fit and a search for a start are exact to the millisecond (`js_sizin
 
 - **The limit.** CPU: the host's cores on a curve host, with no slack; each point of a term is held to the host's cores, the
   most a job can use there. (`--cpu-slack` still sets the cap of a host the scheduler's own CPU test judges.) Memory:
-  `memory_schedulable_percent` of the host's memory, the one memory setting; the jobs' group cap
-  (`MemoryMax=` of the package) is the host-level backstop, not a booking input.
+  `memory_schedulable_percent` of the host's memory, the one memory setting (default 100; a value below 100 is a margin). Swap is not booked: it only absorbs what the jobs hold
+  beyond their predictions. The jobs' group cap
+  (`MemoryMax=` of the package) is the host-level backstop, not a booking input. For memory the test is, for every `s`, the
+  jobs' terms at `s`, the new job's curve at `s`, `L`, `fade(s) * h` and `N` together within the limit.
 - **The fit.** A new job with points `v_i` of period `p` fits when, for each of its points with `v_i > 0`, the largest total over
   `[i * p, (i + 1) * p)` plus `v_i` is within the limit. A point of 0 is not tested, whatever the sum is there.
 - **The pack share and the rank.** A host's fullest figure is the largest total over the new job's span plus the job; the walk
   offers a job first the curve host where that is lowest.
 - **The refusal.** `cpu-curve` and `memory-curve` log, at info once a minute per host and kind, the sum at the first point that
-  does not fit, the job's figure there, the limit, the offset at which the sum is largest over the binding point and the corrections there (the host term and
+  does not fit (for memory, `N` included), the job's figure there, the limit, the offset at which the sum is largest over the binding point and the corrections there (the host term and
   the jobs', each faded to that offset), CPU in millicores and memory in MiB:
 
   ```text
@@ -131,7 +139,7 @@ start slots become points of 2 s; what follows 128 s is, for memory, the run's t
 and for CPU its mean after 128 s, each held over the points it covers; the run lasts the seconds the profile kept; and points are
 combined in pairs until at most 128 remain. The conversion is stored on the next write and replaced as the class learns runs.
 The stored `Prediction` of a placement keeps its 65 slots (B8): in the host's projection, slot `k < 64` is the largest total of
-the sum over `[2k, 2k + 2)` s, less `L`, which the projection keeps as its residual, and slot 64 the same from 128 s on; a job's own CPU is its largest figure in each slot, and its
+the sum over `[2k, 2k + 2)` s, less `L`, which the projection keeps as its residual, and, for memory, less `N`, which it leaves out (its held slots are the total less `L` and `N`), and slot 64 the same from 128 s on; a job's own CPU is its largest figure in each slot, and its
 memory is the 90th-percentile curve of its profile, which no host is charged by.
 
 ## 7. What is recorded, and what `/metrics` says
@@ -143,7 +151,7 @@ memory is the 90th-percentile curve of its profile, which no host is charged by.
   300 and 900 s ahead, by the sum placement reads (`survivor`: each point the mean of only the runs that reached it,
   `ClassCurve::at`) and by the earlier reading (`ended0`: a run that ended counts 0, conditioned on the job's own age,
   `ClassCurve::at_ended0`), kept only so the recorder can measure the cost of the change, and compares them with the
-  host's first reading at or after the moment (within 15 s). It places and refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
+  host's first reading at or after the moment (within 15 s). A memory prediction leaves `N` out (held = total less `N`): the jobs' readings do not hold it. `/metrics`' booked, max and sum views include `N`. It places and refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
 
 ## 8. The decisions: how an ended run counts, and no margin is added
 

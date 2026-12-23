@@ -36,7 +36,7 @@ struct RawPool {
     // trusts is admitted whatever the number of hosts. A whole-node class needs it.
     max_machines: Option<usize>,
     shape: RawShape,
-    // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, 90
+    // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, 100
     // (`MemoryPercent::POOL_DEFAULT`).
     memory_schedulable_percent: Option<u64>,
     #[serde(default)]

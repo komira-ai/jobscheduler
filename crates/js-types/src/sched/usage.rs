@@ -104,6 +104,14 @@ pub struct NodeLoad {
     /// jobs' memory capacity. `None` when not measured (an agent that does not send it, one
     /// that could not read the group's files, a Mac's agent), never a zero in its place.
     pub jobs_memory_bytes: Option<u64>,
+    /// What the host holds outside the jobs, in bytes: the whole host's non-file memory (the
+    /// figure an agent sends as `memory_working_set_bytes`) less what the actions cgroup holds
+    /// of it (its non-file memory, the compressed copies of its pages in zswap included, and its
+    /// pages in the swap cache), never below 0: the storage service, the agent, the system's
+    /// services and the kernel. A job's page in swap is in neither figure, so nothing of it is
+    /// taken off. A reading, not a margin. `None` when not measured (an agent that does not
+    /// send it, one that could not read the files, a Mac's agent), never a zero in its place.
+    pub nonjob_memory_bytes: Option<u64>,
     /// The leases that ran for the whole window since the previous reading, by the
     /// agent's own start.
     pub covered: Vec<LeaseId>,

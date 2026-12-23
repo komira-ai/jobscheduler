@@ -97,6 +97,15 @@ pub struct NodeLoad {
     /// before it ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs_memory_bytes: Option<u64>,
+    /// What the host holds outside the jobs, in bytes: `host_nonfile_bytes` less the actions
+    /// cgroup's non-file memory (the compressed copies of its pages in zswap included) and its
+    /// pages in the swap cache, never below 0: the storage service, the agent, the system's
+    /// services and the kernel. A job's page in swap is in neither figure, so nothing of it is
+    /// taken off. A reading, not a margin. At most [`limits::MAX_MEMORY_BYTES`]. Optional: an
+    /// agent of an earlier release does not send it, nor one that could not read the files,
+    /// nor a Mac's agent; a server from before it ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonjob_memory_bytes: Option<u64>,
     /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`, read
     /// with the rest of the sample. At most [`limits::MAX_MEMORY_BYTES`]. Optional: an agent of
     /// an earlier release does not send it, nor one that could not read the file, nor a Mac's
@@ -259,7 +268,8 @@ impl NodeLoad {
     /// Drops the records that break a rule and counts them in [`NodeLoad::dropped`].
     ///
     /// Fails only for a scalar out of range (`working_set_bytes`, `active_file_bytes`,
-    /// `host_nonfile_bytes`, `host_swap_used_bytes`, `jobs_memory_bytes`, `agent_rss_bytes`);
+    /// `host_nonfile_bytes`, `host_swap_used_bytes`, `jobs_memory_bytes`, `nonjob_memory_bytes`,
+    /// `agent_rss_bytes`);
     /// the receiver then discards the load and keeps the heartbeat. Counters (`seq`,
     /// `mono_usec`, `cpu_usage_usec`, `host_cpu_usec`, `host_cpu_pressure_some_usec`, `actions_oom_events`) are
     /// unbounded here: whether one goes
@@ -293,6 +303,9 @@ impl NodeLoad {
         }
         if let Some(held) = self.jobs_memory_bytes {
             check::range(at.field("heartbeat.load.jobs_memory_bytes"), held, 0, max)?;
+        }
+        if let Some(held) = self.nonjob_memory_bytes {
+            check::range(at.field("heartbeat.load.nonjob_memory_bytes"), held, 0, max)?;
         }
         if let Some(resident) = self.agent_rss_bytes {
             check::range(at.field("heartbeat.load.agent_rss_bytes"), resident, 0, max)?;
@@ -432,6 +445,7 @@ impl NodeLoad {
             host_nonfile_bytes: number(object, "host_nonfile_bytes"),
             host_swap_used_bytes: number(object, "host_swap_used_bytes"),
             jobs_memory_bytes: number(object, "jobs_memory_bytes"),
+            nonjob_memory_bytes: number(object, "nonjob_memory_bytes"),
             agent_rss_bytes: number(object, "agent_rss_bytes"),
             actions_cpu_limited: object
                 .get("actions_cpu_limited")

@@ -613,10 +613,10 @@ fn memory_bytes(value: &str, total: u64) -> Option<u64> {
 /// `MemoryMin=` of at least that much (the kernel protects the leaf no further than its
 /// ancestors), and the slice, through the drop-in the package installs for it, has a
 /// `MemoryMax=` that leaves the rest of a farm node at least [`SYSTEM_RESERVE`]. The bookings
-/// stay below that limit by construction, so nothing here checks them: the agent offers the
-/// lowest `memory.max` on its path (this one) as the host's memory and reports it as
-/// `memory-cap-bytes`, and the scheduler books `memory_schedulable_percent` (90% by default) of
-/// that. The unit itself has no memory limit, and the slice none but
+/// stay at or below that limit by construction, so nothing here checks them: the agent offers
+/// the lowest `memory.max` on its path (this one) as the host's memory and reports it as
+/// `memory-cap-bytes`, and the scheduler books `memory_schedulable_percent` (all of it by
+/// default) of that. The unit itself has no memory limit, and the slice none but
 /// `MemoryMax=` (no `MemoryHigh=`, no CPU setting): the limit is bytes, on all the jobs
 /// together.
 ///
