@@ -110,7 +110,7 @@ impl Statements {
                 "SELECT key, value, version, expires_us FROM kv WHERE key = ANY($1::text[]) \
                  AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
             ))?,
-            scan: UnderPrefix::prepare(client, 3, |under| {
+            scan: UnderPrefix::prepare(client, 3, &|under| {
                 format!(
                     "SELECT key, value, version, expires_us FROM kv WHERE {under} \
                      AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
@@ -160,8 +160,8 @@ impl Statements {
             floor: client.prepare(
                 "SELECT coalesce((SELECT min(rev) FROM feed) - 1, (SELECT rev FROM head))",
             )?,
-            claim: UnderPrefix::prepare(client, 4, claim(" SKIP LOCKED"))?,
-            claim_waiting: UnderPrefix::prepare(client, 4, claim(""))?,
+            claim: UnderPrefix::prepare(client, 4, &claim(" SKIP LOCKED"))?,
+            claim_waiting: UnderPrefix::prepare(client, 4, &claim(""))?,
             claim_keys: client.prepare(
                 "SELECT key, value, version, expires_us FROM kv \
                  WHERE key = ANY($1::text[]) \
@@ -193,13 +193,14 @@ pub(super) struct UnderPrefix {
 }
 
 impl UnderPrefix {
-    /// Prepares both forms. `sql` makes the statement from its condition on the key: the
+    /// Prepares both forms. `sql` makes the statement from its condition on the key (a
+    /// trait object, so the function has one instance whatever closure it is given): the
     /// prefix is `$1` and, in the bounded form, its successor the parameter numbered
     /// `upper`, one past the statement's other parameters.
     fn prepare(
         client: &mut Conn,
         upper: u8,
-        sql: impl Fn(&str) -> String,
+        sql: &dyn Fn(&str) -> String,
     ) -> Result<UnderPrefix, postgres::Error> {
         Ok(UnderPrefix {
             bounded: client.prepare(&sql(&format!("key >= $1 AND key < ${upper}")))?,
