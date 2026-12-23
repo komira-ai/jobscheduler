@@ -23,7 +23,7 @@ use super::tests::{
 };
 use crate::engine::rig::{Tables, at};
 use crate::sizes::curve_rig::{memory_run_of, queued_spec, run_booking, spec_of_action};
-use crate::sizes::{Curves, JobSizes, KindCurves, day_of};
+use crate::sizes::{CurveCache, Curves, JobSizes, KindCurves, Resource};
 
 /// The memory charge's tests' time: [`running`] dates a job's start by its age at it.
 const NOW_MS: u64 = 5_000_000;
@@ -225,9 +225,9 @@ fn lagging(age_ms: i64) -> u64 {
 
 /// Asserts the rig: the kind has a memory curve that holds 20 GiB from a job's 296th second to its
 /// 1,024th; `so`'s compiles have no curve of their own or of their target class's; their flat
-/// figure is the kind's mean, 6,272 MiB; ten compiles at their fullest hold 200 GiB, within the
-/// 213 GiB the host books, and eleven 220 GiB, past it. Catches a rig whose numbers are not the
-/// ones the tests here reason from.
+/// figure, as a walk reads it, is the kind's mean, 6,272 MiB; ten compiles at their fullest hold
+/// 200 GiB, within the 213 GiB the host books, and eleven 220 GiB, past it. Catches a rig whose
+/// numbers are not the ones the tests here reason from.
 #[test]
 fn ten_compiles_fit_the_host_at_their_fullest_and_eleven_do_not() {
     assert_eq!(ramp()[37], 20_480);
@@ -245,10 +245,11 @@ fn ten_compiles_fit_the_host_at_their_fullest_and_eleven_do_not() {
     let kind = keys.fallback.as_ref().unwrap();
     for key in [&keys.own, target] {
         assert!(sizes.memory_charge_of(key, FLAT, now).is_none());
-        assert_eq!(sizes.class_mean_memory_of(key, day_of(now)), None);
     }
     assert!(sizes.memory_charge_of(kind, FLAT, now).is_some());
-    assert_eq!(sizes.class_mean_memory_of(kind, day_of(now)), Some(FLAT));
+    let mut cache = CurveCache::default();
+    let ahead = sizes.ahead_of(&keys, Resource::Memory, (0, now), &mut cache);
+    assert_eq!(ahead.map(|ahead| ahead.flat), Some(FLAT));
 }
 
 /// Asserts a burst of 30 compiles of a class with no kept memory run, on a host with room, never
