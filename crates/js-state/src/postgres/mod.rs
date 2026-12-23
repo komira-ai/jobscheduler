@@ -974,4 +974,6 @@ impl Store for PostgresStore {
 }
 
 #[cfg(test)]
+mod plan_tests;
+#[cfg(test)]
 mod tests;
