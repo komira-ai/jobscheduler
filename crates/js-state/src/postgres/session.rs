@@ -97,6 +97,12 @@ impl Statements {
                 )
             }
         };
+        let scan = |under: &str| {
+            format!(
+                "SELECT key, value, version, expires_us FROM kv WHERE {under} \
+                 AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
+            )
+        };
         let ranges = RangeShape::ALL
             .iter()
             .map(|shape| client.prepare(&shape.sql(&now_sql(1))))
@@ -110,12 +116,7 @@ impl Statements {
                 "SELECT key, value, version, expires_us FROM kv WHERE key = ANY($1::text[]) \
                  AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
             ))?,
-            scan: UnderPrefix::prepare(client, 3, &|under| {
-                format!(
-                    "SELECT key, value, version, expires_us FROM kv WHERE {under} \
-                     AND (expires_us IS NULL OR expires_us > {now}) ORDER BY key"
-                )
-            })?,
+            scan: UnderPrefix::prepare(client, 3, &scan)?,
             ranges,
             now: client.prepare(&format!("SELECT {}", now_sql(1)))?,
             head_read: client.prepare("SELECT rev FROM head")?,
