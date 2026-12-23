@@ -83,8 +83,9 @@ The terms:
 - **`L`** is the flat memory of the host's other leases (VMs and action leases), constant in `s`.
 - **`fade(s)`** is 1 now and falls to 0 at 62 s (`FADE_PERMILLE`, the CPU's table).
 - **`M`** is `memory_schedulable_percent` of the memory the agent reports.
-  - The agent reports the jobs' slice cap, `MemoryMax=85%` of the host's memory
-    (`packaging/js-agent/deb/jobscheduler-slice.conf:32`).
+  - The package sets no memory limit on the jobs' slice, so the agent reports the host's `MemTotal`
+    (`packaging/js-agent/deb/jobscheduler-slice.conf` sets only `MemoryMin=512M`). A host with a
+    `memory.max` on the agent's cgroup path set by hand still reports that cap.
   - The farm's percent is 100.
 
 Jobs charged without a curve of their own class:
@@ -109,16 +110,18 @@ below its own fresh report now.
 - `M` is a limit, not a margin on the charge (section 3.5).
 
 **When the prediction is wrong.** The jobs then hold more than they were charged.
-1. The jobs' slice reclaims memory into zswap (lz4, compressed in memory, charged to the jobs). The
-   slice's `memory.swap.max` and `memory.zswap.max` are `max` (MEASURED: read on the nodes), and the
-   agent turns zswap writeback off for the jobs (`memory.zswap.writeback` 0 on `actions/`), so none
-   of their pages is written to the 64 GiB swap file: writeback runs inside reclaim and is charged
-   past the slice's `memory.max` (`memory-over-time.md`, section 4).
+1. The host reclaims the jobs' memory into zswap (lz4, compressed in memory, charged to the jobs).
+   The slice's `memory.swap.max` and `memory.zswap.max` are `max` (MEASURED: read on the nodes), the
+   slice's `memory.max` reads `max`, and the agent writes 1 to `memory.zswap.writeback` on
+   `actions/`. Pages zswap cannot keep (its pool is full, or they do not compress) go to the 64 GiB
+   swap file. That swap is the jobs' margin (`docs/runbooks/crun-host-setup.md`, "Memory of the jobs
+   together").
 2. The cost is a slowdown of the jobs whose pages are swapped. No job is ended by the scheduler,
    the agent or any guard of ours.
-3. When the slice's memory is full and zswap takes no more of it (its pool is at most
-   `max_pool_percent` of the host's memory), the kernel ends a job inside the slice.
-   `memory.oom.group` makes that the whole job. zswap's pool is the bound.
+3. Nothing ends a job for it while the host has memory or swap left. If the whole host runs out of
+   memory and swap, the kernel's host-wide OOM killer ends a job (score 0, before the daemons at
+   -900). The lease's `memory.oom.group` makes that the whole job; the agent classifies it
+   `BusyNode` and the job service retries it as `HostMemory` on another host. Swap is the bound.
 4. The next walk sees the larger reading (the non-file memory and the swap in use) and the jobs'
    larger reports, and places less. It places again only as the host's memory and swap in use fall.
 
@@ -154,19 +157,19 @@ is 219,119 MiB.
 ### What a wrong prediction costs today (MEASURED: a node's kernel log, 2026-12-05)
 This is the case swap must absorb.
 - **The burst.** One node took a burst of Mojo compiles that grew to 19 to 22 GiB each.
-- **The slice at its cap.** The slice reached its cap and held 213 GiB of anonymous memory, with
+- **The slice at its cap.** (That cap was removed: the package no longer sets `MemoryMax=`.) The slice reached its cap and held 213 GiB of anonymous memory, with
   39 MiB of file cache left.
 - **The stall.** Memory pressure `full` was 97.8% and the load was 473 on 88 cores, for at least 36
   minutes.
 - **The kills.** The kernel then ended three compile jobs inside the slice, about 59.5 GiB
-  together. The host stayed up because of the slice cap.
+  together. The host stayed up because of the slice cap. That limit is gone, and swap is the margin now.
 - **No swap.** The kernel log shows `swap: usage 0kB` and `zswap 0`. The kernel could reclaim only
   file pages, so it evicted the compiler's own files again and again.
 
 ### Today's swap (MEASURED: read on the five nodes, 2026-12-12)
 - zswap is off on every node.
 - One node has an 8 GiB swap file. The other four have none.
-- So a wrong prediction today ends in a stall and then a kill, as on 2026-12-05. That is why the
+- So a wrong prediction on those nodes then ended in a stall and then a kill, as on 2026-12-05. That is why the
   switch (section 6, step C) waits on each node for its own swap.
 
 ## 3. How it works
@@ -275,12 +278,13 @@ large runs hold, because under a mean each large run counts only at its weight.
 
 ### 3.5 The limit `M`, and why it is not a margin
 - **What `M` is.** `memory_schedulable_percent` (100 on the farm) of the memory the agent reports.
-  The agent reports the jobs' slice cap: `MemoryMax=85%`, 219,119 MiB on these nodes (MEASURED, in
-  every refusal line).
+  The package no longer sets a cap on the jobs' slice, so the agent reports the host's `MemTotal` and sends no
+  `memory-cap-bytes`. Before, it reported the slice cap `MemoryMax=85%`, 219,119 MiB on these nodes (MEASURED, in
+  every refusal line); the figures below are from that time.
 - **What the 15% outside the slice holds** (MEASURED: read on the five nodes, 2026-12-12):
   - The system slice held 40 to 66 GiB of file cache, most of it tierstore's local cache.
   - Tierstore's local cache served about 100% of the build's file opens.
-- **What the cap prevents.** Without it, the jobs would grow into that cache. Tierstore's reads
+- **What the cap prevented.** Without it, the jobs could grow into that cache. Tierstore's reads
   would then go to disk, as the compiler's files did on 2026-12-05 (INFERRED).
 - **zswap does not use the 15%.** It charges compressed pages to the slice's own memory (kernel
   cgroup v2 documentation).
@@ -289,9 +293,13 @@ large runs hold, because under a mean each large run counts only at its weight.
   compressed copy twice (INFERRED from the kernel's accounting, not measured): it errs towards
   refusing, by at most the size of zswap's pool. That is the reading of an agent that sends no `jobs_memory_bytes`; that figure
   is the actions group's own, in which a page in zswap counts once, and the host term reads it when it is there.
-- **So the cap is a kernel limit that protects the storage cache.**
-  - It is not a margin on what the jobs are charged. The charge books up to it.
-  - It is the one host-level backstop that rule B14 allows.
+- **So the cap was a kernel limit that protected the storage cache, and it is removed.**
+  - Rule B14 allows no memory limit on the jobs or their slice: the kernel ended a job at `memory.max`
+    although the host had swap left.
+  - The cache is now protected by placement, which charges the real non-job reading (the cache is in it),
+    and by the daemons' own `MemoryMin=` and `OOMScoreAdjust=`, which are the host's configuration, not
+    this package's (`docs/runbooks/crun-host-setup.md`).
+  - `M` is then a limit on what placement books, not a kernel limit.
 
 ### 3.6 Macs
 - **How a Mac is judged.** It has no jobs' slice and no reading in placement of a cap. Its agent reports whether
@@ -474,7 +482,8 @@ and the percentile in `remaining_max`.
   20 GiB is about 128 GiB above the charge, more than a 64 GiB swap file.
 - **On a node with swap:**
   - the slice reclaims into zswap, and the jobs slow down;
-  - if the slice's memory fills with zswap taking no more, the kernel ends jobs inside the slice, as on 2026-12-05;
+  - pages zswap cannot keep go to the swap file;
+  - if the host's memory and swap both run out, the kernel's host-wide OOM killer ends a job;
   - the host stays up.
 - **The charge with margins placed four** (the test before step D). What held it there was the class floor, which is
   a margin this page removed.
@@ -486,7 +495,7 @@ and the percentile in `remaining_max`.
 **This is the cost of the decision, stated so the owner sees it:**
 - a class that suddenly grows past all its runs is placed by its old mean;
 - zswap, not the charge, carries the difference;
-- the bound is the slice's memory, with zswap's compressed pages inside it.
+- the bound is the host's memory and swap, with zswap's compressed pages inside the memory.
 
 ## 6. Order of work
 
@@ -548,7 +557,7 @@ of the comparison is deleted. The shadow's counts remain, now of the mean charge
 - **The first node.** Steps A and B are read there for a working day under load before the second
   node switches. Its memory pressure `full`, its swap-in rate and its kernel log are read too.
 - **Stop conditions.** On a switched node, switching stops on any of:
-  - a kernel OOM end of a job in the slice;
+  - a kernel OOM end of a job;
   - memory pressure `full` that stays high;
   - late agent heartbeats.
 - **Going back.** The release before is run. No job is ended. A node whose swap facts are taken back is, since step
@@ -743,16 +752,16 @@ fades to its curve over 62 s, so it is no floor, and a queued job is tested by i
 | 3 | The unit | Accept the mean of point maxima (section 3.2). Step A's records measure the sum against the readings |
 | 4 | Runs that were not clean | Memory learns every success, slowed or not; a run that failed or was ended is not learned. The CPU profile keeps a slowed run only when it raises the level |
 | 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the kind's rows under `--placement-kind-curves on`; else the target class's mean, else the fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured, for as long as the job runs; replaced now by the job's own fresh report |
-| 6 | `M` | The jobs' slice cap as the agent reports it, at 100%. A limit, not a margin |
-| 7 | A wrong prediction | zswap, with no writeback to the swap file. The kernel ends a job only when the slice's memory is full and zswap takes no more. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
+| 6 | `M` | The memory the agent reports (the host's `MemTotal` when no cap is set), at 100%. A limit, not a margin |
+| 7 | A wrong prediction | zswap, with writeback on, so pages it cannot keep go to the swap file. The kernel ends a job only when the host's memory and swap are both gone. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
 | 8 | Which hosts switch | Those whose agent reports swap and zswap on (Linux) or the compressor on (Mac), one node at a time, after steps A and B. A judged host that reports no swap is refused as `memory-no-swap`, not charged with margins |
 | 9 | The 2026-12-05 burst | The mean admits it, and swap carries it (section 5). The owner accepts this cost with the decision |
 | 10 | A judged host's late or missing reading | Its last reading stands until a newer one comes: a heartbeat later than `FRESH_MS`, one with no reading, or a walk that did not offer the host leaves the host charged by what it last showed, never put back on the flat sum of its bookings. Only a host the job service forgets loses its reading. A host whose non-file memory and swap in use are at or past `M` then takes no job until a reading shows less. A job started since the reading is charged on top of it, and a job ended since stays in it (komira-ai/jobscheduler#1487: two nodes with full swap took about 260 jobs, `crates/js-sched-placer/src/memory_late_tests.rs`) |
 
 **Open, for the owner.** On a host-wide OOM, the kernel picks its victim by `oom_score`.
-- Today the agent and the storage daemons have the default score (MEASURED).
-- A score adjustment would protect them and end nothing. It is a host package change outside this
-  repository.
+- When this was measured, the agent and the storage daemons had the default score (MEASURED).
+- A score adjustment protects them and ends nothing. It is the host's own configuration, outside
+  this package.
 - This page names it and does not decide it.
 
 ## Appendix A. What others do

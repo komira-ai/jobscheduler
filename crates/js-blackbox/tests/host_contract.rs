@@ -1,14 +1,16 @@
 //! The judge of the host's contract tests (`memory_reading` and `slice_containment`, the VM
 //! tests of this package), on its own: the `/proc/meminfo` fixtures and the reading each must
 //! give, the judge of the readings an agent's heartbeats carried, the readers of the kernel's
-//! cgroup counters and OOM records, the judge of a slice's containment, and the slice test's
+//! cgroup counters and OOM records, the judge of the jobs' swap margin, and the slice test's
 //! sizes against the package's own slice drop-in and the BUCK file that books its VM. Nothing here
 //! waits, starts a program or opens a socket.
 
 use js_blackbox::{
-    BOOKED_BYTES, Containment, FIXTURES, GIB_KIB, INTACT, JOBS, JobEnd, NEIGHBOUR_BYTES, Neighbour,
-    OomKill, READINGS_EACH, Reading, SLAB_KIB, SLICE, TOUCHED_BYTES, VM_CPUS, VM_MEMORY_GIB,
-    VMM_ALLOWANCE_MIB, containment_problems, lease_of, memory_events, oom_kill, reading_problems,
+    ACTIONS, BOOKED_BYTES, FIXTURES, GIB_KIB, INTACT, JOBS, JobEnd, NEIGHBOUR_BYTES,
+    NEIGHBOUR_MIN_BYTES, Neighbour, OomKill, PAGES_IN_A_ROUND, RANDOM_PAGES, READINGS_EACH,
+    Reading, SLAB_KIB, SLICE, SWAP_BYTES, SYSTEM_ALLOWANCE_BYTES, SwapMargin, TOUCHED_BYTES,
+    VM_CPUS, VM_MEMORY_GIB, VMM_ALLOWANCE_MIB, memory_events, oom_kill, reading_problems,
+    swap_margin_problems,
 };
 
 const GIB: u64 = 1 << 30;
@@ -167,8 +169,8 @@ fn a_heartbeat_past_the_fixtures_and_no_reading_at_all_are_named() {
     assert_eq!(reading_problems(&FIXTURES, &[]).len(), FIXTURES.len());
 }
 
-/// Asserts the reader of a cgroup's `memory.events`: each counter by name, a line that is not a
-/// name and a number left out.
+/// Asserts the reader of a cgroup's `memory.events` and `memory.stat`: each counter by name, a
+/// line that is not a name and a number left out.
 #[test]
 fn memory_events_are_read_by_name() {
     let events =
@@ -218,31 +220,8 @@ fn an_oom_kill_is_read_from_the_kernels_record() {
     );
 }
 
-/// Asserts the lease of a kill is the cgroup above the container's own, and a cgroup that is no
-/// container's is its own lease.
-#[test]
-fn a_kills_lease_is_its_containers_parent() {
-    assert_eq!(
-        lease_of("/jobscheduler.slice/a/actions/l1/ctr"),
-        "/jobscheduler.slice/a/actions/l1"
-    );
-    assert_eq!(
-        lease_of("/system.slice/x.service"),
-        "/system.slice/x.service"
-    );
-}
-
-const TOTAL: u64 = 12 << 30;
-const MAX: u64 = 10 << 30;
-
-fn kill_in(lease: &str) -> OomKill {
-    OomKill {
-        constraint: "CONSTRAINT_MEMCG".to_owned(),
-        oom_memcg: SLICE.to_owned(),
-        task_memcg: format!("{SLICE}/js-agent-crun.service/actions/{lease}/ctr"),
-        task: "hog".to_owned(),
-    }
-}
+/// The guest's memory, in bytes: what the VM books less the VMM's allowance.
+const GUEST: u64 = (VM_MEMORY_GIB << 30) - (VMM_ALLOWANCE_MIB << 20);
 
 fn end(job: &str, outcome: &str, host_memory: bool) -> JobEnd {
     JobEnd {
@@ -253,26 +232,23 @@ fn end(job: &str, outcome: &str, host_memory: bool) -> JobEnd {
     }
 }
 
-/// A run that keeps the contract: two leases killed at the slice's limit, reported as such, the
-/// other three jobs stopped by the test, the agent beating, the neighbour intact.
-fn contained() -> Containment {
-    Containment {
-        mem_total_bytes: TOTAL,
-        slice_max: format!("{MAX}\n"),
-        samples: 40,
-        sampled_peak: MAX - 4096,
-        peak: MAX,
-        slice_ooms: 2,
-        slice_oom_kills: 2,
-        kills: vec![kill_in("l1"), kill_in("l2"), kill_in("l2")],
-        ends: vec![
-            end("hog-1", "failed", true),
-            end("hog-2", "failed", true),
-            end("hog-3", "killed", false),
-            end("hog-4", "killed", false),
-            end("hog-5", "killed", false),
-        ],
-        started: 5,
+/// A run that keeps the contract: no limit on the slice, writeback on, the jobs' memory in zswap
+/// and on the swap file, no kill, every job ended by the test's stop, the agent beating, the
+/// neighbour intact and never swapped.
+fn margined() -> SwapMargin {
+    SwapMargin {
+        slice_max: "max\n".to_owned(),
+        writeback: "1\n".to_owned(),
+        samples: 240,
+        zswapped_peak: 300 << 20,
+        swap_file_peak: 900 << 20,
+        slice_ooms: 0,
+        slice_oom_kills: 0,
+        kills: Vec::new(),
+        ends: (1..=4)
+            .map(|n| end(&format!("hog-{n}"), "killed", false))
+            .collect(),
+        started: 4,
         missed: Vec::new(),
         beats_after: 3,
         agent_state: "active".to_owned(),
@@ -282,139 +258,121 @@ fn contained() -> Containment {
             verdict: INTACT.to_owned(),
             oom_kills: 0,
             restarts: 0,
+            swap_peak: 0,
         },
     }
 }
 
-/// Asserts that a run that keeps the contract passes, a kill counted once per lease however many
-/// records the kernel wrote for it.
+/// Asserts that a run that keeps the contract passes.
 #[test]
-fn a_contained_run_passes() {
-    assert_eq!(containment_problems(&contained()), Vec::<String>::new());
+fn a_run_with_the_swap_as_the_margin_passes() {
+    assert_eq!(swap_margin_problems(&margined()), Vec::<String>::new());
 }
 
-/// Asserts what is said of a run on a package whose slice has no limit (as before the package
-/// shipped its slice drop-in): `memory.max` is `max`, the kernel killed a job for the whole
-/// host's memory, and the agent's report of it matches no kill at the slice's limit. Each line is
-/// asserted whole.
+/// Asserts what is said of a run on a package of before (its slice drop-in's `MemoryMax=85%`,
+/// the agent's writeback 0): `memory.max` is a number, `memory.zswap.writeback` reads 0, nothing
+/// reached the swap file, the slice's limit was reached and the kernel killed a job at it, which
+/// the agent reported as a kill for the host's memory. Each line is asserted whole.
 #[test]
-fn a_slice_with_no_limit_and_a_kill_of_the_whole_host_are_named() {
-    let mut seen = contained();
-    seen.slice_max = "max\n".to_owned();
-    seen.slice_ooms = 0;
+fn a_slice_with_a_limit_and_writeback_off_and_its_kill_are_named() {
+    let mut seen = margined();
+    seen.slice_max = "3554627584\n".to_owned();
+    seen.writeback = "0\n".to_owned();
+    seen.swap_file_peak = 0;
+    seen.slice_ooms = 1;
     seen.slice_oom_kills = 1;
+    seen.kills = vec![OomKill {
+        constraint: "CONSTRAINT_MEMCG".to_owned(),
+        oom_memcg: SLICE.to_owned(),
+        task_memcg: format!("{ACTIONS}/l1/ctr"),
+        task: "hog".to_owned(),
+    }];
+    seen.ends[0] = end("hog-1", "failed", true);
+    assert_eq!(
+        swap_margin_problems(&seen),
+        [
+            "/jobscheduler.slice: memory.max is \"3554627584\", not \"max\": the jobs' slice has a limit, and the kernel ends a job when the jobs reach it".to_owned(),
+            "/jobscheduler.slice/js-agent-crun.service/actions: memory.zswap.writeback is \"0\", not \"1\": the jobs' pages zswap cannot keep stay in memory".to_owned(),
+            format!(
+                "/jobscheduler.slice: zswap held at most {} bytes of the jobs' memory and the swap file 0: the jobs' memory never went to both, so the test proved nothing",
+                300 << 20
+            ),
+            "/jobscheduler.slice: memory.events grew by oom 1 and oom_kill 1".to_owned(),
+            "the kernel killed hog in /jobscheduler.slice/js-agent-crun.service/actions/l1/ctr with constraint CONSTRAINT_MEMCG at \"/jobscheduler.slice\"".to_owned(),
+            "job hog-1 ended failed (exit Some(137), killed for the host's memory: true): not the stop the test sent".to_owned(),
+        ]
+    );
+}
+
+/// Asserts that a kill of the whole host (no cgroup's limit: writeback off with no limit, zswap
+/// full) is named even when the slice's own counters did not grow, as is the job the agent
+/// reported killed for the host's memory.
+#[test]
+fn a_kill_of_the_whole_host_is_named() {
+    let mut seen = margined();
     seen.kills = vec![OomKill {
         constraint: "CONSTRAINT_NONE".to_owned(),
         oom_memcg: String::new(),
-        task_memcg: format!("{SLICE}/js-agent-crun.service/actions/l1/ctr"),
+        task_memcg: format!("{ACTIONS}/l2/ctr"),
         task: "hog".to_owned(),
     }];
-    seen.ends[1] = end("hog-2", "killed", false);
+    seen.ends[1] = end("hog-2", "failed", true);
     assert_eq!(
-        containment_problems(&seen),
+        swap_margin_problems(&seen),
         [
-            format!(
-                "/jobscheduler.slice: memory.max is \"max\", no limit below the guest's {TOTAL} bytes: its jobs take the memory of every unit outside it"
-            ),
-            "/jobscheduler.slice: memory.events grew by oom 0 and oom_kill 1: the jobs never reached its limit, so the test proved nothing".to_owned(),
-            "the kernel killed hog in /jobscheduler.slice/js-agent-crun.service/actions/l1/ctr with constraint CONSTRAINT_NONE at \"\": not a kill at the slice's limit of a process in the slice".to_owned(),
+            "the kernel killed hog in /jobscheduler.slice/js-agent-crun.service/actions/l2/ctr with constraint CONSTRAINT_NONE at \"\"".to_owned(),
+            "job hog-2 ended failed (exit Some(137), killed for the host's memory: true): not the stop the test sent".to_owned(),
         ]
     );
 }
 
-/// Asserts that a limit at or above the guest's memory is no limit, and that a slice whose limit
-/// the load never reached (no `oom_kill`) proved nothing.
+/// Asserts that a load that never pressed the guest's memory proved nothing: no read of the
+/// slice's memory, and no memory in zswap or none on the swap file, are each named.
 #[test]
-fn a_limit_above_the_guest_and_a_limit_never_reached_are_named() {
-    let mut seen = contained();
-    seen.slice_max = TOTAL.to_string();
-    seen.slice_oom_kills = 0;
-    assert_eq!(
-        containment_problems(&seen),
-        [
-            format!(
-                "/jobscheduler.slice: memory.max is \"{TOTAL}\", no limit below the guest's {TOTAL} bytes: its jobs take the memory of every unit outside it"
-            ),
-            "/jobscheduler.slice: memory.events grew by oom 2 and oom_kill 0: the jobs never reached its limit, so the test proved nothing".to_owned(),
-        ]
-    );
-}
-
-/// Asserts that a read of the slice's memory over its limit, a peak over it, and a run in which
-/// the slice was never read are each named.
-#[test]
-fn memory_over_the_limit_and_no_reading_are_named() {
-    let mut seen = contained();
-    seen.sampled_peak = MAX + 1;
-    seen.peak = MAX + 8192;
-    assert_eq!(
-        containment_problems(&seen),
-        [
-            format!(
-                "/jobscheduler.slice: memory.current read {} bytes, over its memory.max of {MAX}",
-                MAX + 1
-            ),
-            format!(
-                "/jobscheduler.slice: memory.peak is {} bytes, over its memory.max of {MAX}",
-                MAX + 8192
-            ),
-        ]
-    );
-    let mut unread = contained();
+fn a_load_that_never_reached_zswap_or_the_swap_file_is_named() {
+    let line = |zswap: u64, file: u64| {
+        format!(
+            "/jobscheduler.slice: zswap held at most {zswap} bytes of the jobs' memory and the swap file {file}: the jobs' memory never went to both, so the test proved nothing"
+        )
+    };
+    let mut unread = margined();
     unread.samples = 0;
+    unread.zswapped_peak = 0;
+    unread.swap_file_peak = 0;
     assert_eq!(
-        containment_problems(&unread),
-        ["/jobscheduler.slice: memory.current was never read while the jobs ran"]
-    );
-}
-
-/// Asserts that a kill at another cgroup's limit, and a kill at the slice's limit of a process
-/// outside it, are each named, and that the agent's reported kills are then not those the kernel
-/// made in the slice.
-#[test]
-fn a_kill_at_another_limit_or_outside_the_slice_is_named() {
-    let mut seen = contained();
-    seen.kills = vec![
-        kill_in("l1"),
-        OomKill {
-            oom_memcg: format!("{SLICE}/js-agent-crun.service/actions/l2"),
-            ..kill_in("l2")
-        },
-        OomKill {
-            task_memcg: "/system.slice/js-blackbox-neighbour.service".to_owned(),
-            task: "neighbour".to_owned(),
-            ..kill_in("l3")
-        },
-    ];
-    assert_eq!(
-        containment_problems(&seen),
+        swap_margin_problems(&unread),
         [
-            "the kernel killed hog in /jobscheduler.slice/js-agent-crun.service/actions/l2/ctr with constraint CONSTRAINT_MEMCG at \"/jobscheduler.slice/js-agent-crun.service/actions/l2\": not a kill at the slice's limit of a process in the slice".to_owned(),
-            "the kernel killed neighbour in /system.slice/js-blackbox-neighbour.service with constraint CONSTRAINT_MEMCG at \"/jobscheduler.slice\": not a kill at the slice's limit of a process in the slice".to_owned(),
-            "the agent reported 2 jobs killed for the host's memory; the kernel killed in 3 leases: {\"/jobscheduler.slice/js-agent-crun.service/actions/l1\", \"/jobscheduler.slice/js-agent-crun.service/actions/l2\", \"/system.slice/js-blackbox-neighbour.service\"}".to_owned(),
+            "/jobscheduler.slice: its memory was never read while the jobs ran".to_owned(),
+            line(0, 0),
         ]
     );
+    let mut no_zswap = margined();
+    no_zswap.zswapped_peak = 0;
+    assert_eq!(swap_margin_problems(&no_zswap), [line(0, 900 << 20)]);
+    let mut no_file = margined();
+    no_file.swap_file_peak = 0;
+    assert_eq!(swap_margin_problems(&no_file), [line(300 << 20, 0)]);
 }
 
-/// Asserts what is said of the agent's reports: no kill logged at all, a job whose end is not
-/// reported, and a job reported failed that is neither a kill for the host's memory nor the stop
-/// the test sent (as a job killed at a limit of its own would be, `out_of_memory`).
+/// Asserts what is said of the agent's reports: a job whose end is not reported, a job that
+/// ended on its own (exited 0) and one ended for running out of memory, each not the test's stop.
 #[test]
-fn the_agents_reports_of_the_kills_and_the_ends_are_judged() {
-    let mut seen = contained();
-    seen.kills.clear();
+fn the_agents_reports_of_the_ends_are_judged() {
+    let mut seen = margined();
     seen.ends = vec![
-        end("hog-1", "failed", true),
+        end("hog-1", "killed", false),
         end("hog-2", "out_of_memory", false),
-        end("hog-3", "killed", false),
-        end("hog-4", "killed", false),
+        JobEnd {
+            exit_code: Some(0),
+            ..end("hog-3", "succeeded", false)
+        },
     ];
     assert_eq!(
-        containment_problems(&seen),
+        swap_margin_problems(&seen),
         [
-            "the agent reported 1 jobs killed for the host's memory; the kernel killed in 0 leases: {}".to_owned(),
-            "the agent reported the end of 4 of the 5 jobs started".to_owned(),
-            "job hog-2 ended out_of_memory (exit Some(137)): neither a kill for the host's memory nor the stop the test sent".to_owned(),
+            "the agent reported the end of 3 of the 4 jobs started".to_owned(),
+            "job hog-2 ended out_of_memory (exit Some(137), killed for the host's memory: false): not the stop the test sent".to_owned(),
+            "job hog-3 ended succeeded (exit Some(0), killed for the host's memory: false): not the stop the test sent".to_owned(),
         ]
     );
 }
@@ -423,11 +381,10 @@ fn the_agents_reports_of_the_kills_and_the_ends_are_judged() {
 /// what was read passes.
 #[test]
 fn a_wait_that_ran_out_is_named() {
-    let mut seen = contained();
-    let ran_out =
-        "the agent's heartbeats after the last result: not seen within 120s: 1 heartbeats";
+    let mut seen = margined();
+    let ran_out = "the jobs holding the 4294967296 bytes they touch: not seen within 1200s: 3221225472 bytes held";
     seen.missed = vec![ran_out.to_owned()];
-    assert_eq!(containment_problems(&seen), [ran_out]);
+    assert_eq!(swap_margin_problems(&seen), [ran_out]);
 }
 
 /// Asserts that an agent that stopped beating, whose unit is not active, or that was restarted
@@ -439,61 +396,60 @@ fn an_agent_that_stopped_or_restarted_is_named() {
             "the agent beat {beats} times after the last result; its unit is {state} and restarted {restarts} times"
         )
     };
-    let mut silent = contained();
+    let mut silent = margined();
     silent.beats_after = 0;
-    assert_eq!(containment_problems(&silent), [line(0, "active", 0)]);
-    let mut failed = contained();
+    assert_eq!(swap_margin_problems(&silent), [line(0, "active", 0)]);
+    let mut failed = margined();
     failed.agent_state = "failed".to_owned();
-    assert_eq!(containment_problems(&failed), [line(3, "failed", 0)]);
-    let mut restarted = contained();
+    assert_eq!(swap_margin_problems(&failed), [line(3, "failed", 0)]);
+    let mut restarted = margined();
     restarted.agent_restarts = 1;
-    assert_eq!(containment_problems(&restarted), [line(3, "active", 1)]);
+    assert_eq!(swap_margin_problems(&restarted), [line(3, "active", 1)]);
 }
 
-/// Asserts that a neighbour that did not end 0, whose block changed, that was OOM killed, or that
-/// was restarted, is named, each alone.
+/// Asserts that a neighbour that did not end 0, whose block changed, that was OOM killed, that
+/// was restarted, or any of whose memory was swapped out, is named, each alone.
 #[test]
 fn a_neighbour_that_was_hurt_is_named() {
-    let line = |status: Option<i64>, verdict: &str, kills: u64, restarts: u64| {
+    let line = |status: Option<i64>, verdict: &str, kills: u64, restarts: u64, swap: u64| {
         format!(
-            "the neighbour outside the slice ended {status:?} saying {verdict:?}, with {kills} OOM kills and {restarts} restarts"
+            "the neighbour outside the slice ended {status:?} saying {verdict:?}, with {kills} OOM kills, {restarts} restarts and up to {swap} bytes of its memory swapped out"
         )
     };
-    let mut never = contained();
+    let mut never = margined();
     never.neighbour.status = None;
-    assert_eq!(containment_problems(&never), [line(None, INTACT, 0, 0)]);
-    let mut changed = contained();
+    assert_eq!(swap_margin_problems(&never), [line(None, INTACT, 0, 0, 0)]);
+    let mut changed = margined();
     changed.neighbour.verdict = "page 7 changed".to_owned();
     assert_eq!(
-        containment_problems(&changed),
-        [line(Some(0), "page 7 changed", 0, 0)]
+        swap_margin_problems(&changed),
+        [line(Some(0), "page 7 changed", 0, 0, 0)]
     );
-    let mut killed = contained();
+    let mut killed = margined();
     killed.neighbour.oom_kills = 1;
-    assert_eq!(containment_problems(&killed), [line(Some(0), INTACT, 1, 0)]);
-    let mut restarted = contained();
+    assert_eq!(
+        swap_margin_problems(&killed),
+        [line(Some(0), INTACT, 1, 0, 0)]
+    );
+    let mut restarted = margined();
     restarted.neighbour.restarts = 2;
     assert_eq!(
-        containment_problems(&restarted),
-        [line(Some(0), INTACT, 0, 2)]
+        swap_margin_problems(&restarted),
+        [line(Some(0), INTACT, 0, 2, 0)]
+    );
+    let mut swapped = margined();
+    swapped.neighbour.swap_peak = 4096;
+    assert_eq!(
+        swap_margin_problems(&swapped),
+        [line(Some(0), INTACT, 0, 0, 4096)]
     );
 }
 
-/// The packaged slice drop-in's `MemoryMax=`, a percent of the memory, read from the file the
-/// package installs.
-fn packaged_percent() -> u64 {
+/// The packaged slice drop-in's text.
+fn packaged_dropin() -> String {
     let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../packaging/js-agent/deb/jobscheduler-slice.conf");
-    let text =
-        std::fs::read_to_string(&at).unwrap_or_else(|e| panic!("read {}: {e}", at.display()));
-    let value = text
-        .lines()
-        .find_map(|line| line.strip_prefix("MemoryMax="))
-        .unwrap_or_else(|| panic!("{}: no MemoryMax=", at.display()));
-    value
-        .strip_suffix('%')
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("{}: MemoryMax={value} is not a percent", at.display()))
+    std::fs::read_to_string(&at).unwrap_or_else(|e| panic!("read {}: {e}", at.display()))
 }
 
 /// The lines of the `blackbox_test` called `name` in this package's BUCK file, up to its `)`.
@@ -513,34 +469,44 @@ fn buck_test(name: &str) -> Vec<String> {
 }
 
 /// Asserts the slice test's load against the package's own drop-in on the VM the BUCK file
-/// books: the BUCK file books [`VM_CPUS`] and [`VM_MEMORY_GIB`]; one job's touch fits under the
-/// slice's limit, the five together are over it (so the limit is reached), the five bookings fit
-/// under it (so the agent admits them all), and what is left outside the slice holds the
-/// neighbour. Catches a drop-in or a booking that would let the test pass without reaching the
-/// limit.
+/// books: the BUCK file books [`VM_CPUS`] and [`VM_MEMORY_GIB`]; the drop-in sets the slice no
+/// `MemoryMax=` (else the kernel would end a job at it and the test could not pass); the jobs
+/// together touch more than the guest's memory (so their memory must leave it), while what they
+/// touch, the neighbour and the guest's own [`SYSTEM_ALLOWANCE_BYTES`] fit in the guest's memory
+/// and its swap file (so a kill is the package's failure, not the load's); the bookings fit in the
+/// guest's memory (so the agent admits them all); most of each job's pages are ones zswap cannot
+/// keep (so some must reach the swap file); and the neighbour's floor holds its block. Catches a
+/// drop-in or a load that would let the test pass without the swap file taking the jobs' memory.
 #[test]
-fn the_slice_tests_load_is_over_the_packaged_limit_on_the_vm_it_books() {
+fn the_slice_tests_load_is_over_the_guests_memory_and_within_its_swap() {
     let test = buck_test("slice_containment");
     assert!(test.contains(&format!("    cpus = {VM_CPUS},")), "{test:?}");
     assert!(
         test.contains(&format!("    memory_gib = {VM_MEMORY_GIB},")),
         "{test:?}"
     );
-    let guest = (VM_MEMORY_GIB << 30) - (VMM_ALLOWANCE_MIB << 20);
-    let limit = guest / 100 * packaged_percent();
+    let dropin = packaged_dropin();
+    assert!(
+        !dropin
+            .lines()
+            .any(|line| line.trim_start().starts_with("MemoryMax=")),
+        "{dropin}"
+    );
     let jobs = u64::try_from(JOBS).unwrap_or(u64::MAX);
-    assert!(TOUCHED_BYTES < limit, "{TOUCHED_BYTES} {limit}");
     assert!(
-        jobs * TOUCHED_BYTES > limit,
-        "{jobs} x {TOUCHED_BYTES} {limit}"
+        jobs * TOUCHED_BYTES > GUEST,
+        "{jobs} x {TOUCHED_BYTES} {GUEST}"
     );
+    let load = jobs * TOUCHED_BYTES + NEIGHBOUR_MIN_BYTES + SYSTEM_ALLOWANCE_BYTES;
+    assert!(load < GUEST + SWAP_BYTES, "{load} {GUEST} + {SWAP_BYTES}");
     assert!(
-        jobs * BOOKED_BYTES < limit,
-        "{jobs} x {BOOKED_BYTES} {limit}"
+        jobs * BOOKED_BYTES < GUEST,
+        "{jobs} x {BOOKED_BYTES} {GUEST}"
     );
-    assert!(
-        NEIGHBOUR_BYTES < (guest - limit) / 4,
-        "{NEIGHBOUR_BYTES} {guest} {limit}"
-    );
-    assert_eq!(TOUCHED_BYTES, 3 * BOOKED_BYTES);
+    // Sizes of constants alone, checked as the test is compiled.
+    const {
+        assert!(2 * RANDOM_PAGES > PAGES_IN_A_ROUND);
+        assert!(NEIGHBOUR_MIN_BYTES > NEIGHBOUR_BYTES);
+        assert!(NEIGHBOUR_MIN_BYTES < GUEST / 8);
+    };
 }

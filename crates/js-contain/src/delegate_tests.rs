@@ -318,7 +318,7 @@ const MIN: u64 = 256 << 20;
 /// delegated cgroup, `actions/` without `memory` (no lease cgroup could set
 /// `memory.max`), the supervisor memory floor not reaching `supervisor/memory.min`
 /// (builds could then reclaim the daemon's memory), and the actions memory limit
-/// not reaching `actions/memory.max`, and the leases' zswap writeback left off. The
+/// not reaching `actions/memory.max`, and the leases' zswap writeback not turned on. The
 /// unit's own `memory.min` is the kernel's 0, so it caps the leaf's protection and is
 /// named.
 #[test]
@@ -331,7 +331,7 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             root: UNIT.into(),
             actions: ACTIONS_CG.into(),
             memory_min_capped: Some((UNIT.into(), 0)),
-            zswap_writeback: ZswapWriteback::Off,
+            zswap_writeback: ZswapWriteback::On,
         }
     );
     assert_eq!(
@@ -510,7 +510,7 @@ fn a_second_start_from_the_leaf_finds_its_work_done() {
 fn the_leases_pages_in_zswap_may_be_written_to_the_swap_disk() {
     let fake = Fake::host(UNIT, "cpu memory pids", &[41]);
     let got = delegate_in(&fake, SELF, 0, None).expect("delegated");
-    assert_ne!(got.zswap_writeback, ZswapWriteback::NotOffered);
+    assert_eq!(got.zswap_writeback, ZswapWriteback::On);
     assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "1");
     assert_eq!(
         fake.read(SUPERVISOR_CG, ZSWAP_WRITEBACK).expect("shown"),
@@ -521,7 +521,7 @@ fn the_leases_pages_in_zswap_may_be_written_to_the_swap_disk() {
     fake.set(ACTIONS_CG, ZSWAP_WRITEBACK, "0\n");
     let again = format!("0::{SUPERVISOR_CG}\n");
     let got = delegate_in(&fake, &again, 0, None).expect("second");
-    assert_ne!(got.zswap_writeback, ZswapWriteback::NotOffered);
+    assert_eq!(got.zswap_writeback, ZswapWriteback::On);
     assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "1");
 
     let mut old = Fake::host(UNIT, "cpu memory pids", &[41]);

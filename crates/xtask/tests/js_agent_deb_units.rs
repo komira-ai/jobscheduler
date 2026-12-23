@@ -720,7 +720,10 @@ fn no_packaged_unit_limits_the_jobs_memory() {
         units.push((farm.to_owned(), read(farm)));
     }
     let installed: Vec<&str> = units.iter().map(|(path, _)| path.as_str()).collect();
-    for path in [INSTALLED_UNIT, "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf"] {
+    for path in [
+        INSTALLED_UNIT,
+        "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
+    ] {
         assert!(installed.contains(&path), "{installed:?}");
     }
     let limited: Vec<(String, Vec<String>)> = units
@@ -734,7 +737,11 @@ fn no_packaged_unit_limits_the_jobs_memory() {
     let mut every = String::from("# MemoryMax=85%\n[Slice]\nMemoryMin=512M\n");
     for (n, key) in MEMORY_LIMITS.iter().enumerate() {
         let section = if n % 2 == 0 { "[Slice]" } else { "[Service]" };
-        let value = if key.ends_with("Writeback") { "no" } else { "infinity" };
+        let value = if key.ends_with("Writeback") {
+            "no"
+        } else {
+            "infinity"
+        };
         every.push_str(&format!("{section}\n{key}={value}\n"));
     }
     let found = memory_limits(&every);

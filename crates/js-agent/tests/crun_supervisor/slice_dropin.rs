@@ -192,19 +192,18 @@ fn the_packaged_slice_dropin_keeps_the_floor_and_the_upgrade_clears_the_limit() 
     output("systemctl", &["daemon-reload"]);
     output(
         "systemctl",
-        &[
-            "set-property",
-            "--runtime",
-            &slice,
-            "MemoryMax=infinity",
-        ],
+        &["set-property", "--runtime", &slice, "MemoryMax=infinity"],
     );
     assert_eq!(
         memory_of(&slice, &cgroup),
         ["infinity".to_owned(), min.clone(), "max".to_owned(), min],
         "the slice after the upgrade"
     );
-    assert_eq!(in_slice(), format!("/{slice}/{probe}"), "the process left the slice");
+    assert_eq!(
+        in_slice(),
+        format!("/{slice}/{probe}"),
+        "the process left the slice"
+    );
 }
 
 /// The packaged drop-in's text.

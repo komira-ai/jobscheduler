@@ -205,8 +205,8 @@
 //! cgroups above it, and the CPUs it is allowed to run on (`taskset`, a cpuset). An agent
 //! in a container offers the container's share and not the node's. On a Mac the totals are
 //! offered. The flags above lower the result further and never raise it. The lowest
-//! `memory.max` on that path, when there is one (the js-agent package's `MemoryMax=` on
-//! `jobscheduler.slice`), is also reported as the capability `memory-cap-bytes`, in bytes: the
+//! `memory.max` on that path, when there is one (the js-agent package sets none; a host may set
+//! one by hand), is also reported as the capability `memory-cap-bytes`, in bytes: the
 //! cap the kernel holds the agent and its jobs to together, which the placer needs before it
 //! judges the host's memory by its jobs' memory curves. An operator cannot set it.
 //!

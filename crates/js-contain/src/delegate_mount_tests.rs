@@ -76,7 +76,7 @@ fn delegate_sets_up_supervisor_and_actions_through_the_mount() {
             root: "/unit".to_owned(),
             actions: "/unit/actions".to_owned(),
             memory_min_capped: None,
-            zswap_writeback: ZswapWriteback::Off,
+            zswap_writeback: ZswapWriteback::On,
         }
     );
     let unit = dir.join("unit");

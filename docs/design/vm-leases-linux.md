@@ -347,7 +347,7 @@ B14) and, for a VM lease, `Vm` (Built in step 2):
 
 - **Memory: no limit.** As `TrackedMemory`: no `memory.max`, no `memory.high`, no `swap.max` (B14). A VM cannot
   grow past its booking by construction (section 3.1), so no kernel limit is needed.
-- **`memory.oom.group = 1`**, as every lease today (`cgroup.rs:305-306`): if the host's slice backstop ever kills in
+- **`memory.oom.group = 1`**, as every lease today (`cgroup.rs:305-306`): if the host's own out-of-memory killer ever kills in
   the lease, it kills every process in it, the VMM and its helper together, not one thread. The run then ends as a
   lost helper, not `out_of_memory`, and the rescue of 2.8 cleans up.
 - **CPU:** `cpu.weight` from the booking, as every lease (`cpu_millis / 10`).
@@ -765,8 +765,8 @@ It also showed that memory the guest frees stays charged. So:
   the probe's charged totals include the guest's own kernel and page cache, so they do not isolate the VMM's share.
   The probe's notes estimate the overhead at under about 64 MiB. The allowance is set once in the agent and
   revisited when a guest that touches all its RAM is measured (section 4, "Not yet measured").
-- No `memory.max`, `memory.high` or `swap.max` on the lease (B14). The host's one backstop stays the slice's
-  `MemoryMax=` (`packaging/js-agent/deb/jobscheduler-slice.conf:32`).
+- No `memory.max`, `memory.high` or `swap.max` on the lease (B14). The slice has none either: the
+  package's `jobscheduler-slice.conf` sets only `MemoryMin=`. The host's swap is the margin, and placement protects the host.
 
 The host's page cache of the disk files the VMM reads and writes is charged to the same cgroup. It is reclaimable,
 but it counts. If the full-RAM measurement shows the overhead growing with disk use, the allowance grows, and the

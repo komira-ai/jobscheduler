@@ -79,8 +79,9 @@ BLACKBOX_VM_TESTS = [
     # The host's contract: the host memory the agent reports leaves out what the kernel can take
     # back (its reclaimable slab and page cache).
     "//crates/js-blackbox:memory_reading",
-    # The host's contract: jobs of one class over their booking stay inside the package's slice,
-    # and a unit outside it is neither reclaimed nor killed.
+    # The host's contract: jobs that together hold more than the host's memory go to zswap and the
+    # swap file, none is killed, and a unit outside the package's slice is neither reclaimed nor
+    # killed.
     "//crates/js-blackbox:slice_containment",
     # The released agent in jobs mode, from its packaged unit: jobs given through the job service
     # end as they ran with crun (their exit, output, failure and cancel), and a job's provider

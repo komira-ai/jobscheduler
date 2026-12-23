@@ -79,7 +79,7 @@
 //! | test | passes when |
 //! |---|---|
 //! | `memory_reading` (driver tests/bin/memory_reading.rs) | with each of [`FIXTURES`] bound over `/proc/meminfo` in turn while the agent runs, every heartbeat's `host_nonfile_bytes` is exactly that file's [`Meminfo::held_bytes`] (or, before it, the previous file's), and at least [`READINGS_EACH`] carry it ([`reading_problems`]) |
-//! | `slice_containment` (driver tests/bin/slice_containment.rs) | [`JOBS`] jobs of one class, each touching [`TOUCHED_BYTES`], three times what it books, run while a unit outside the slice holds [`NEIGHBOUR_BYTES`]: the slice's limit holds, every OOM kill is at it, the agent reports each and keeps beating, and the neighbour comes through ([`containment_problems`]) |
+//! | `slice_containment` (driver tests/bin/slice_containment.rs) | with a swap file of [`SWAP_BYTES`] and zswap on, [`JOBS`] jobs of one class, each touching [`TOUCHED_BYTES`], together more than the guest's memory, run while a unit outside the slice with `MemoryMin=` holds [`NEIGHBOUR_BYTES`]: the slice has no memory limit and the leases' zswap writeback is on, the jobs' memory goes to zswap and to the swap file, the kernel kills nothing, every job runs until the test stops it, the agent keeps beating, and the neighbour keeps its memory resident and intact ([`swap_margin_problems`]) |
 //!
 //! # The agent's jobs-mode suite, in a VM
 //!
@@ -112,9 +112,10 @@ pub use page::{block, commands, relocate};
 pub use read::{AGENT_ROUTES, Heard, HostSeen, REQUESTS, agent_answers, host};
 pub use render::{arguments, render};
 pub use slice::{
-    BOOKED_BYTES, Containment, INTACT, JOBS, JobEnd, NEIGHBOUR_BYTES, Neighbour, OomKill, SLICE,
-    TOUCHED_BYTES, VM_CPUS, VM_MEMORY_GIB, VMM_ALLOWANCE_MIB, containment_problems, lease_of,
-    memory_events, oom_kill,
+    ACTIONS, BOOKED_BYTES, INTACT, JOBS, JobEnd, NEIGHBOUR_BYTES, NEIGHBOUR_MIN_BYTES, Neighbour,
+    OomKill, PAGES_IN_A_ROUND, RANDOM_PAGES, SLICE, SWAP_BYTES, SYSTEM_ALLOWANCE_BYTES, SwapMargin,
+    TOUCHED_BYTES, VM_CPUS, VM_MEMORY_GIB, VMM_ALLOWANCE_MIB, memory_events, oom_kill,
+    swap_margin_problems,
 };
 pub use walk::{TMPFILES, WALK, directories, walk_problems};
 pub use watch::{Held, Seen, Waited, Watch};

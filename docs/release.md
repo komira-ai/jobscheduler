@@ -322,7 +322,7 @@ control and its files back:
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
 | `/usr/lib/systemd/system/js-agent-crun-scratch.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-scratch.service`, the oneshot that makes and mounts the scratch filesystem, or takes the one there |
-| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory setting of the unit's slice: `MemoryMin=512M` for the agent, and no memory limit on the jobs |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit and the VM user `jsvm` |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -341,7 +341,10 @@ The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its
 one maintainer script, `postinst` (`packaging/js-agent/deb/postinst`), runs to make the job user
 from the package's sysusers file and to give it a subordinate uid and gid range where it has none
 (`packaging/js-agent/deb/README.md`), which the update hook's `prepare` of a first install also makes,
-with the same rules; nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
+with the same rules. On `configure` on a host booted with systemd it also runs `systemctl daemon-reload`
+and then `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which clears the
+`MemoryMax=85%` an older package's drop-in gave the running slice (gone at the next boot, when the
+drop-in, with no limit, applies); a call that fails is said on standard error and fails nothing. Nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
 (the last six rows), also depends on `e2fsprogs` (`mkfs.ext4` makes each run's disks), and conflicts with and
 replaces `js-vm-payload`, the separate package it supersedes; its `postinst` checks, on `configure`, the SHA-256 of every
 store file against `/usr/share/js-agent/vm/SHA256SUMS` and fails the install naming a file that differs. After writing the package
@@ -1025,11 +1028,12 @@ runs beside the agent.
 | Test | Passes when |
 |---|---|
 | `//crates/js-blackbox:memory_reading` (4 GiB) | with each of three files bound over `/proc/meminfo` in turn while the agent runs (`crates/js-blackbox/src/meminfo.rs`: 256 GiB with 18 GiB of reclaimable slab, its twin with none, and slab larger than what is left), every heartbeat's `host_nonfile_bytes` is exactly `MemTotal - MemFree - (Buffers + Cached - Shmem) - SReclaimable`, never below 0, for the file bound (or the one before, until that reading has come), and three heartbeats carry each. An agent that counts the reclaimable slab as held fails it |
-| `//crates/js-blackbox:slice_containment` (12 GiB) | five jobs of one class, each booking 1 GiB and touching 3 GiB, run while a unit outside the slice holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` is below the guest's memory, no read of its `memory.current` (one each 100 ms while the jobs run) nor its `memory.peak` goes over it, its `oom_kill` grows, every OOM kill the kernel logs is at the slice's limit of a process in the slice, the agent reports a kill for the host's memory for each lease killed and the test's stop for every other job, and keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never killed or restarted. A package without the slice drop-in fails it |
+| `//crates/js-blackbox:slice_containment` (4 GiB) | on a guest given a 2 GiB swap file and zswap (on, its pool at most 10% of memory), four jobs, each booking 512 MiB and touching 1 GiB (three of every four pages random, which zswap cannot keep), run until together they hold all they touched and then on, while a unit outside the slice, with `MemoryMin=` above its block (and its slice too), holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` reads `max` and the agent's `actions/memory.zswap.writeback` reads 1, zswap held some of the jobs' memory and the swap file some (each read every 100 ms), the slice's `oom` and `oom_kill` do not grow and the kernel logs no OOM kill, every job ends by the test's stop, the agent keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never swapped out, killed or restarted. A package whose drop-in sets `MemoryMax=`, or whose agent turns zswap writeback off, fails it |
 
 `tests/host_contract.rs` holds the slice test's sizes to the package's drop-in and to the VM the
-BUCK file books: one job's touch fits under the limit, the five together do not, and their
-bookings do. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
+BUCK file books: the drop-in sets no `MemoryMax=`, the four jobs together touch more than the
+guest's memory and, with the unit outside and the guest's own allowance, less than its memory and
+its swap file, and their bookings fit in its memory. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
 unset), so the root BUCK file lists the two apart (`BLACKBOX_VM_TESTS`) and the suite `//:blackbox`
 names them only where the farm books VMs (buildrules' `vm_booking_configured()`); there they are
 the gate's tests too (step 8a). The guest image is pinned: a host boots only an image it holds, so

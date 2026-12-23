@@ -228,12 +228,14 @@ program(
 )
 
 # The slice-containment test (tests/bin/slice_containment.rs; docs/release.md, "The host's contract
-# tests"): the js-agent package installed in a VM's guest as on a host, with its slice drop-in, and
-# jobs of one class touching three times their booking while a unit outside the slice holds a
-# block of memory; the slice's limit holds and the unit outside it is not touched. `buck2 test`
-# runs it on the build farm in a VM of its own, once the farm books VMs, and its sizes are held to
-# the drop-in's limit (tests/host_contract.rs). The package is pinned and passed as
-# `memory_reading`'s is.
+# tests"): the js-agent package installed in a VM's guest as on a host, with its slice drop-in, a
+# swap file and zswap, and jobs that together touch more than the guest's memory while a unit
+# outside the slice, with its own MemoryMin=, holds a block of memory; the slice has no limit, the
+# jobs' memory goes to zswap and to the swap file, no job is killed, and the unit outside is not
+# touched. `buck2 test` runs it on the build farm in a VM of its own, once the farm books VMs, and
+# its sizes are held to the VM and the swap file (tests/host_contract.rs). The package is pinned
+# and passed as `memory_reading`'s is; the release's gate runs it on the release's own package (the
+# candidate), since the pinned one predates the slice without a limit.
 blackbox_test(
     name = "slice_containment",
     packages = [
@@ -248,7 +250,7 @@ blackbox_test(
     visibility = ["PUBLIC"],
     vm_image = ":farm_guest",
     cpus = 2,
-    memory_gib = 12,
+    memory_gib = 4,
 )
 
 # The driver of the VM suite: the binary `js-blackbox-vm-jobs` (tests/bin/vm_jobs.rs).

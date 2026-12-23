@@ -102,8 +102,8 @@ interval, a fit and a search for a start are exact to the millisecond (`js_sizin
 
 - **The limit.** CPU: the host's cores on a curve host, with no slack; each point of a term is held to the host's cores, the
   most a job can use there. (`--cpu-slack` still sets the cap of a host the scheduler's own CPU test judges.) Memory:
-  `memory_schedulable_percent` of the host's memory, the one memory setting; the jobs' group cap
-  (`MemoryMax=` of the package) is the host-level backstop, not a booking input.
+  `memory_schedulable_percent` of the host's memory, the one memory setting. The package sets no memory limit
+  on the jobs' group, so swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 3.5).
 - **The fit.** A new job with points `v_i` of period `p` fits when, for each of its points with `v_i > 0`, the largest total over
   `[i * p, (i + 1) * p)` plus `v_i` is within the limit. A point of 0 is not tested, whatever the sum is there.
 - **The pack share and the rank.** A host's fullest figure is the largest total over the new job's span plus the job; the walk

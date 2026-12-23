@@ -68,12 +68,12 @@
 //! memory ([`js_sched::Scheduler::set_memory_judged`]): none of its memory tests of the job is made
 //! there, the flat memory guard included. A Linux host is judged only when its agent reports a
 //! memory cap on its jobs together at or below the host's memory ([`js_caps::MEMORY_CAP_BYTES`],
-//! the js-agent package's `MemoryMax=` on `jobscheduler.slice`): the jobs together never take the
-//! memory outside the slice, which holds the storage daemons' cache. A Mac has no such slice; it is
-//! judged once its agent reports its compressor, on or off. A host that reports neither (a Linux
-//! agent of an earlier release, a host without the package's slice, a Mac agent of a release before
-//! the compressor fact), a host the settings do not book for memory, and every host under `shadow`
-//! keep the flat test and the scheduler's flat memory guard.
+//! a `memory.max` on the agent's cgroup path, which the js-agent package sets none of and a host
+//! may set by hand): the jobs together never take the memory outside that cgroup. A Mac has no such
+//! cap; it is judged once its agent reports its compressor, on or off. A host that reports neither
+//! (a Linux agent of an earlier release, a host with no `memory.max` on its agent's path, a Mac
+//! agent of a release before the compressor fact), a host the settings do not book for memory,
+//! and every host under `shadow` keep the flat test and the scheduler's flat memory guard.
 //! The cap and the compressor are read from the host's last hello at each walk. The stored booking
 //! stays the flat one in every mode.
 //!
