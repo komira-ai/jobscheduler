@@ -326,6 +326,10 @@ mod clock_tests;
 mod forget_tests;
 
 #[cfg(test)]
+#[path = "job_pass_growth_tests.rs"]
+mod growth_tests;
+
+#[cfg(test)]
 #[path = "job_pass_silence_tests.rs"]
 mod silence_tests;
 
