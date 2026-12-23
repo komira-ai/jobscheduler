@@ -624,7 +624,7 @@ impl Store for Fake {
         Ok(inner
             .live
             .rows
-            .range::<str, _>(prefix..)
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
             .take_while(|(key, _)| open || key.starts_with(prefix))
             .filter(|(_, row)| row.alive(now))
             .map(|(key, row)| (key.clone(), row.versioned()))
