@@ -119,8 +119,9 @@ hostkeeper orders the host again) and names the first missing piece, in this ord
 `/usr/bin/crun`, 1.14 or newer), then `newuidmap` and `newgidmap` (`uidmap`), each as the start
 check judges it for `jsjob`, then a mount root or mount provider the flags file names that the
 agent's start would refuse (tierstore's mount on the farm). It installs no package itself. It does
-not wait for the other rows: the scratch filesystem and the cgroup delegation come with the
-package's own install and its unit, and the AppArmor profile with the distribution's packages. An update does
+not wait for the other rows: the cgroup delegation comes with the package's own unit, the
+scratch filesystem with its oneshot where the flags file sets a scratch image (and is the host's
+otherwise), and the AppArmor profile with the distribution's packages. An update does
 not make the accounts or look for these programs; it still defers, before it reads or writes
 anything, on a mount root or mount provider the agent's start would refuse.
 
@@ -128,6 +129,7 @@ anything, on a mount root or mount provider the agent's start would refuse.
 |---|---|---|
 | `crun`, `crun version` | the distribution's `crun` package, 1.14 or newer, at `/usr/bin/crun` | not a `Depends`: hostkeeper's install must find nothing to install but the package, and the program must be the distribution's file, which its AppArmor profile attaches to |
 | `newuidmap`, `newgidmap` | the `uidmap` package | not a `Depends`, as for `crun` |
+| (the scratch oneshot) `mkfs.xfs` | the `xfsprogs` package, where the flags file sets a scratch image that is not there yet: the oneshot fails naming `/usr/sbin/mkfs.xfs` without it | not a `Depends`, as for `crun`; a host that sets no image, or whose image exists, does not run it |
 | `apparmor profile` | where `kernel.apparmor_restrict_unprivileged_userns` is 1, the distribution's profile for `/usr/bin/crun` loaded (`apparmor`) | the profile is the distribution's |
 | `scratch root`, `path permissions` | the scratch filesystem mounted at `/var/lib/js-agent/scratch` (the unit starts only on a mount point there), XFS with project quotas (`prjquota`): each job's `/tmp` and `/var/tmp` is a directory there bounded by a project quota (`--job-tmp-gib`), and an agent whose scratch filesystem has no `prjquota` starts no job (each start is refused `quota-unavailable`, and the finding `quota-unhealthy` says why) | the package's oneshot makes and mounts it when the flags file sets a scratch image, and takes the host's own mount when it sets a scratch device (below, "The scratch filesystem"); a host whose flags set neither provides the mount itself, as before |
 | `cgroup v2 delegation` | cgroup v2 and systemd 254 or newer | the unit asks for it (`Delegate=yes`, `DelegateSubgroup=supervisor`) |
@@ -191,28 +193,32 @@ At every start, with an image setting, in this order:
 1. A hand-made scratch is taken over. When the scratch is mounted from
    `/var/lib/js-agent-scratch-q.img` (the unit's `--hand-image`, the image of a build server's
    hand-made scratch), or the hand mount unit `/etc/systemd/system/var-lib-js\x2dagent-scratch.mount`
-   holds the known text for that image, the scratch is unmounted, the image renamed to the
-   configured path, the hand unit and its link in `local-fs.target.wants` removed, and
-   `systemctl daemon-reload` run; rule 3 then mounts the configured image. It fails, with nothing
-   changed, when the hand unit holds other bytes (naming the file and its SHA-256), when a file is
-   at the configured path already, or when the hand image is not the setting's size. While the
-   agent's unit still holds processes (runs left after a crash), nothing is unmounted, and the
-   takeover waits for a later boot.
+   holds the known text for that image, the image is renamed to the configured path (the loop
+   device keeps it open under its new name, so a rename that fails leaves everything as it was),
+   the hand unit and its link in `local-fs.target.wants` are removed and `systemctl daemon-reload`
+   run, and the scratch is unmounted; rule 3 then mounts the configured image. It fails, with
+   nothing changed, when the hand unit holds other bytes (naming the file and its SHA-256), when a
+   file is at the configured path already, or when the hand image is not the setting's size or not
+   a regular file. While the agent's unit still holds processes (runs left after a crash), the
+   scratch is not unmounted: the mount is taken as it is, and a later start, with no process
+   there, unmounts it and mounts the configured image.
 2. A mount at `/var/lib/js-agent/scratch` that is XFS with `prjquota` is taken as it is. An XFS
    mount without `prjquota`, or a mount that is not XFS, fails the unit: nothing is mounted again
    under jobs that may run on it. A hand mount unit that holds the known text for the configured
    image (an old node's) is then removed with its link, and systemd reloaded; the mount stays. One
    that holds other bytes is left, and its SHA-256 named.
 3. With nothing mounted, the image is made when no file is at its path: a sparse file of the size
-   at `<path>.new`, formatted with `/usr/sbin/mkfs.xfs -q` (xfsprogs, a hostkeeper prerequisite;
-   the unit fails naming it when it is missing), then renamed into place. An existing image of
-   another size fails the unit. A `<path>.new` left by an earlier start fails it too. The image is
+   at `<path>.new`, formatted with `/usr/sbin/mkfs.xfs -q` (xfsprogs, which the host must
+   have: the package does not depend on it, and the unit fails naming the program when it is
+   missing and an image must be made), then renamed into place. A `mkfs.xfs` that fails removes
+   the `<path>.new` that start made. An existing image of another size fails the unit, and so does
+   a `<path>.new` found at the start of a run (a start that stopped part way), which is left. The image is
    mounted `loop,prjquota`, the mount point made (0711) when it is missing, and the mount the
    kernel then shows must be XFS with `prjquota`. A hand unit of other bytes at the mount point
    fails the unit here, since nothing is mounted beside a unit it does not know.
 
-No file that exists is resized, formatted again or deleted; only a hand unit that holds a known
-text, and its link, are removed. The known text, for an image `<path>`, is the unit that
+No file that was there before the start is resized, formatted again or deleted; only a hand unit
+that holds a known text, and its link, are removed. The known text, for an image `<path>`, is the unit that
 `crun_host_setup.sh` leaves when it adds `prjquota` to a scratch mount unit's `Options=loop`
 (`js_agent::crun_scratch::HAND_UNIT`; `crates/xtask/tests/crun_host_setup.rs` holds the script's
 output to it):
@@ -232,9 +238,9 @@ WantedBy=local-fs.target
 ```
 
 With `--scratch-device`, the mount at `/var/lib/js-agent/scratch` must be of that device (links
-followed) and XFS with `prjquota`, or the unit fails. One line on standard output
-(`journalctl -u js-agent-crun-scratch`) says what was found or done, and a failure is one line on
-standard error; the agent's unit then does not start.
+followed) and XFS with `prjquota`, or the unit fails. Each thing found or done is one line on
+standard output (`journalctl -u js-agent-crun-scratch`), and a failure is one line on standard
+error; the agent's unit then does not start.
 
 A machine image (`docs/runbooks/machine-images.md`) has its own scratch mount unit,
 `/etc/systemd/system/var-lib-js\x2dagent-scratch.mount` mounting `/var/lib/js-agent-scratch.xfs`,

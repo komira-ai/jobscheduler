@@ -223,11 +223,11 @@ fn the_hand_scratch_of_the_known_other_path_is_moved_once() {
     assert_eq!(
         fake.calls(),
         [
-            format!("/usr/bin/umount {MOUNT_POINT}"),
             format!("rename {HAND} {IMAGE}"),
             format!("remove {WANTS}"),
             format!("remove {UNIT}"),
             "/usr/bin/systemctl daemon-reload".to_owned(),
+            format!("/usr/bin/umount {MOUNT_POINT}"),
             "mkdir /var/lib/js-agent".to_owned(),
             format!("mkdir {MOUNT_POINT}"),
             mount_call(IMAGE),
@@ -236,9 +236,9 @@ fn the_hand_scratch_of_the_known_other_path_is_moved_once() {
     assert_eq!(
         said,
         [
-            format!("unmounted {MOUNT_POINT} ({HAND})"),
             format!("renamed {HAND} to {IMAGE}"),
             format!("removed {UNIT}: it held the known text of a hand-made mount unit for {HAND}"),
+            format!("unmounted {MOUNT_POINT} ({HAND})"),
             mounted_line(IMAGE),
         ]
     );
@@ -332,7 +332,7 @@ fn a_hand_mount_whose_image_is_not_a_file_fails() {
     assert_eq!(
         start(&fake).0,
         Err(format!(
-            "{MOUNT_POINT} is mounted from {HAND}, which is not a regular file: nothing is changed"
+            "{HAND}, the image of the hand-made scratch, is not a regular file: nothing is changed"
         ))
     );
     assert!(fake.calls().is_empty());
@@ -354,23 +354,91 @@ fn the_takeover_waits_while_the_agent_unit_holds_processes() {
     let (done, said) = start(&fake);
     assert_eq!(done, Ok(()));
     assert_eq!(
+        fake.calls(),
+        [
+            format!("rename {HAND} {IMAGE}"),
+            format!("remove {UNIT}"),
+            "/usr/bin/systemctl daemon-reload".to_owned(),
+        ],
+        "the rename and the unit's removal do not touch the mount"
+    );
+    assert_eq!(
         said,
         [
+            format!("renamed {HAND} to {IMAGE}"),
+            format!("removed {UNIT}: it held the known text of a hand-made mount unit for {HAND}"),
             format!(
-                "{CGROUP} holds processes, so the scratch of {HAND} is not moved to {IMAGE} at \
-                 this start"
+                "{CGROUP} holds processes, so {MOUNT_POINT} is not unmounted at this start: the \
+                 image is mounted from {IMAGE} at a later one"
             ),
             taken("/dev/loop3"),
         ]
     );
-    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+    assert!(fake.mount.borrow().is_some(), "the mount is left");
 
     fake.file(
         &format!("{CGROUP}/cgroup.events"),
         b"populated 0\nfrozen 0\n",
     );
+    let before = fake.calls().len();
     assert_eq!(start(&fake).0, Ok(()));
-    assert_eq!(fake.calls()[0], format!("/usr/bin/umount {MOUNT_POINT}"));
+    assert_eq!(
+        fake.calls()[before..],
+        [
+            format!("/usr/bin/umount {MOUNT_POINT}"),
+            "mkdir /var/lib/js-agent".to_owned(),
+            format!("mkdir {MOUNT_POINT}"),
+            mount_call(IMAGE),
+        ],
+        "a later start with no process unmounts it and mounts the moved image"
+    );
+}
+
+/// A hand scratch mounted from the hand image with no hand unit (mounted by hand) is moved the
+/// same way, and no unit is removed and systemd not reloaded.
+#[test]
+fn a_hand_scratch_without_a_unit_is_moved_without_a_reload() {
+    let fake = host();
+    fake.sized(HAND, BYTES);
+    fake.mounted(Fake::loop_mount(HAND, "rw,prjquota"));
+    assert_eq!(start(&fake).0, Ok(()));
+    assert_eq!(
+        fake.calls(),
+        [
+            format!("rename {HAND} {IMAGE}"),
+            format!("/usr/bin/umount {MOUNT_POINT}"),
+            "mkdir /var/lib/js-agent".to_owned(),
+            format!("mkdir {MOUNT_POINT}"),
+            mount_call(IMAGE),
+        ]
+    );
+}
+
+/// A `mkfs.xfs` that fails removes the `<image>.new` this start made (so the next start makes
+/// it again) and fails the start; a removal that fails then is named too.
+#[test]
+fn a_failed_mkfs_removes_the_file_it_was_given() {
+    let mut fake = host();
+    fake.failing.insert("run /usr/sbin/mkfs.xfs".to_owned());
+    assert_eq!(
+        start(&fake).0,
+        Err(format!(
+            "{MKFS} -q {IMAGE}.new: exit status 32; {IMAGE}.new is removed"
+        ))
+    );
+    assert_eq!(
+        fake.calls(),
+        [
+            format!("create {IMAGE}.new {BYTES}"),
+            format!("remove {IMAGE}.new"),
+        ]
+    );
+    assert!(!fake.has(&format!("{IMAGE}.new")));
+    fake.failing.insert(format!("remove {IMAGE}.new"));
+    assert_eq!(
+        start(&fake).0,
+        Err(format!("removing {IMAGE}.new: remove refused"))
+    );
 }
 
 /// A takeover stopped between the rename and the unit's removal (its image moved, the hand unit
@@ -572,7 +640,7 @@ fn a_failing_port_stops_the_start_naming_it() {
         fake.mounted(Fake::loop_mount(HAND, "rw,prjquota"));
     };
     let nothing = |_: &Fake| {};
-    let cases: [(String, &dyn Fn(&Fake), String); 13] = [
+    let cases: Vec<(String, &dyn Fn(&Fake), String)> = vec![
         (
             "read /proc/self/mountinfo".to_owned(),
             &nothing,
@@ -617,11 +685,6 @@ fn a_failing_port_stops_the_start_naming_it() {
             format!("create {IMAGE}.new"),
             &nothing,
             format!("making {IMAGE}.new: create refused"),
-        ),
-        (
-            "run /usr/sbin/mkfs.xfs".to_owned(),
-            &nothing,
-            format!("{MKFS} -q {IMAGE}.new: exit status 32"),
         ),
         (
             format!("rename {IMAGE}.new"),

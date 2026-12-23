@@ -235,42 +235,35 @@ fn take_over(
     }
     let hand_entry = entry(host, hand)?;
     let moved = matches!(hand_entry, Entry::File { .. });
-    if let Entry::File { len } = hand_entry {
-        if entry(host, image)? != Entry::Absent {
+    match hand_entry {
+        Entry::File { len } => {
+            if entry(host, image)? != Entry::Absent {
+                return Err(format!(
+                    "the scratch of {} is to be moved to {}, and a file is there already: it is \
+                     never replaced; nothing is changed",
+                    hand.display(),
+                    image.display()
+                ));
+            }
+            if len != bytes {
+                return Err(format!(
+                    "the scratch of {} is {len} bytes, and the setting for {} is {bytes} bytes: an \
+                     image is never resized; nothing is changed",
+                    hand.display(),
+                    image.display()
+                ));
+            }
+        }
+        Entry::Absent => {}
+        Entry::Link { .. } | Entry::Other => {
             return Err(format!(
-                "the scratch of {} is to be moved to {}, and a file is there already: it is never \
-                 replaced; nothing is changed",
-                hand.display(),
-                image.display()
+                "{}, the image of the hand-made scratch, is not a regular file: nothing is changed",
+                hand.display()
             ));
         }
-        if len != bytes {
-            return Err(format!(
-                "the scratch of {} is {len} bytes, and the setting for {} is {bytes} bytes: an \
-                 image is never resized; nothing is changed",
-                hand.display(),
-                image.display()
-            ));
-        }
-    } else if from_hand {
-        return Err(format!(
-            "{MOUNT_POINT} is mounted from {}, which is not a regular file: nothing is changed",
-            hand.display()
-        ));
     }
-    if from_hand {
-        if busy(host, places.agent_cgroup)? {
-            said.push(format!(
-                "{} holds processes, so the scratch of {} is not moved to {} at this start",
-                places.agent_cgroup.display(),
-                hand.display(),
-                image.display()
-            ));
-            return Ok(());
-        }
-        run(host, UMOUNT, &[MOUNT_POINT])?;
-        said.push(format!("unmounted {MOUNT_POINT} ({})", hand.display()));
-    }
+    // The rename comes first: the loop device keeps the file open under its new name, so a
+    // rename that fails leaves everything as it was, and one done before a stop is found again.
     if moved {
         host.rename(hand, image)
             .map_err(|why| format!("renaming {} to {}: {why}", hand.display(), image.display()))?;
@@ -278,6 +271,19 @@ fn take_over(
     }
     if unit_hand {
         remove_unit(host, hand, said)?;
+    }
+    if from_hand {
+        if busy(host, places.agent_cgroup)? {
+            said.push(format!(
+                "{} holds processes, so {MOUNT_POINT} is not unmounted at this start: the image \
+                 is mounted from {} at a later one",
+                places.agent_cgroup.display(),
+                image.display()
+            ));
+            return Ok(());
+        }
+        run(host, UMOUNT, &[MOUNT_POINT])?;
+        said.push(format!("unmounted {MOUNT_POINT} ({})", hand.display()));
     }
     Ok(())
 }
@@ -408,7 +414,12 @@ fn make(
     host.create(&partial, bytes)
         .map_err(|why| format!("making {}: {why}", partial.display()))?;
     let path = partial.to_string_lossy();
-    run(host, MKFS, &["-q", &path])?;
+    if let Err(why) = run(host, MKFS, &["-q", &path]) {
+        // The file is this start's own, made above and holding nothing: it goes, so the next
+        // start makes it again.
+        remove(host, &partial)?;
+        return Err(format!("{why}; {} is removed", partial.display()));
+    }
     host.rename(&partial, image).map_err(|why| {
         format!(
             "renaming {} to {}: {why}",

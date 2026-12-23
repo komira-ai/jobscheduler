@@ -3,8 +3,8 @@
 # js-agent-crun.service requires it and starts after it (Requires=, After=), so it runs before the
 # agent at every boot, and at the first start of the agent's unit after an install, whatever
 # installed the package. RemainAfterExit=yes: a restart of the agent's unit (Restart=always after
-# a crash, or an update that restarts it) does not run it again, so it runs once per boot and never
-# beside running jobs. The package enables nothing; the agent's unit pulls it in.
+# a crash, or an update that restarts it) does not run it again, so it runs once per boot, not
+# beside the runs a restart leaves. The package enables nothing; the agent's unit pulls it in.
 #
 # `js-agent crun-scratch` (crates/js-agent/src/crun_scratch.rs) reads the scratch volume from the
 # host's agent flags (--flags-file, which the group's config package places):
@@ -23,15 +23,15 @@
 #   --hand-image          the image a build server's hand-made scratch is mounted from. When the
 #                         scratch is mounted from it, or the hand mount unit
 #                         /etc/systemd/system/var-lib-js\x2dagent-scratch.mount holds the known
-#                         text for it, the scratch is unmounted, the image renamed to the
-#                         configured path (never over a file there), the hand unit removed and
-#                         systemd reloaded, and the configured image mounted. A hand unit of other
+#                         text for it, the image is renamed to the configured path (never over
+#                         a file there), the hand unit removed and systemd reloaded, the scratch
+#                         unmounted, and the configured image mounted. A hand unit of other
 #                         bytes fails the unit, naming its SHA-256, with nothing changed. An old
 #                         node's hand unit holding the known text for the configured image is
 #                         removed (its mount stays, taken as it is); one of other bytes, the
 #                         machine image's own unit among them, is left and named
 #   --agent-cgroup        the agent's unit's cgroup: while it holds processes (runs left after a
-#                         crash), nothing is unmounted and the takeover waits for a later boot
+#                         crash), nothing is unmounted; a later start unmounts it
 # The unit runs as root with no sandboxing: it mounts, and renames and makes files under /var/lib.
 [Unit]
 Description=jobscheduler agent (crun runtime): the scratch filesystem

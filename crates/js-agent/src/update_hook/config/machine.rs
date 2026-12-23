@@ -205,9 +205,9 @@ mod tests {
     use super::{Machine, Params, lease_of};
 
     /// The config hook refuses a flags file whose scratch volume is an image without its size,
-    /// before it reaches the lease server, naming the params key and the missing flag; `cutover`
-    /// ends such a step `bad_config` with nothing restarted. Catches a setting with no size that
-    /// reaches a host, where the scratch oneshot could not make the image.
+    /// before it reaches the lease server, naming the params key and the missing flag (the error
+    /// `cutover` ends `bad_config` with). Catches a setting with no size that reaches a host, where
+    /// the scratch oneshot could not make the image.
     #[test]
     fn the_hook_refuses_a_scratch_image_without_its_size() {
         let dir = TestDir::under(std::env::temp_dir(), "config-hook-scratch-size");

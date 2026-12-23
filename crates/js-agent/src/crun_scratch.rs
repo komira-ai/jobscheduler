@@ -22,25 +22,27 @@
 //!
 //! 0. the takeover of a hand-made scratch: when the scratch is mounted from `--hand-image`, or
 //!    the mount unit at [`MOUNT_POINT`] in `/etc/systemd/system` holds the known text of a hand
-//!    unit for that image ([`hand_unit`]), the hand scratch is moved to the configured image: it
-//!    is unmounted, its image renamed to the configured path (never over a file there), the hand
-//!    unit removed with its `local-fs.target.wants` link, and systemd reloaded. A hand unit of
-//!    other bytes fails the start, naming the file and its SHA-256, with nothing changed. When
-//!    the agent's unit still holds processes (`--agent-cgroup` is populated: runs left after a
-//!    crash), nothing is unmounted and the takeover waits for a later start;
+//!    unit for that image ([`hand_unit`]), the hand scratch is moved to the configured image: its
+//!    image is renamed to the configured path (never over a file there; the loop device keeps
+//!    it open), the hand unit removed with its `local-fs.target.wants` link, systemd reloaded,
+//!    and the scratch unmounted. A hand unit of other bytes fails the start, naming the file and
+//!    its SHA-256, with nothing changed. When the agent's unit still holds processes
+//!    (`--agent-cgroup` is populated: runs left after a crash), nothing is unmounted, and a
+//!    later start unmounts it;
 //! 1. a mount at [`MOUNT_POINT`] that is XFS with project quota (`prjquota`) is taken as it is;
 //!    an XFS mount without it, or a mount that is not XFS, fails the start (nothing is mounted
 //!    again under running jobs). A hand unit at the mount point that holds the known text for the
 //!    configured image is then removed (the mount stays); one of other bytes is left and named;
 //! 2. with nothing mounted, the configured image is made when no file is at its path (a sparse
 //!    file of the size, made at `<path>.new` and formatted with `mkfs.xfs` before it is renamed
-//!    into place), and mounted `loop,prjquota`. An existing image of another size fails the
-//!    start: an existing file is never resized, formatted again or removed.
+//!    into place; a `mkfs.xfs` that fails removes that start's `<path>.new`), and mounted
+//!    `loop,prjquota`. An existing image of another size fails the start: an existing file is
+//!    never resized, formatted again or removed.
 //!
 //! For `--scratch-device` the mount at [`MOUNT_POINT`] must be of that device, and is taken as in
 //! 1; the verb never mounts or formats a partition.
 //!
-//! One line on standard output says what was found or done; a refusal is one line on standard
+//! Each thing found or done is one line on standard output; a refusal is one line on standard
 //! error and exit status 1. A command line the verb does not take is exit status 2.
 
 #[cfg(test)]

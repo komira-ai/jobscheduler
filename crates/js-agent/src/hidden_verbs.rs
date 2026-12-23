@@ -217,4 +217,32 @@ mod tests {
         );
         assert!(out.is_empty());
     }
+
+    /// The scratch verb is answered here, on this machine: a flags file that is not there sets
+    /// no volume, so it changes nothing and says so.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_scratch_verb_is_answered_here() {
+        let dir = js_testkit::dir::TestDir::under(std::env::temp_dir(), "hidden-crun-scratch");
+        let absent = dir.path().join("flags");
+        let absent = absent.to_str().unwrap();
+        let args = words(&[
+            "js-agent",
+            crate::crun_scratch::VERB,
+            "--flags-file",
+            absent,
+            "--hand-image",
+            "/var/lib/js-agent-scratch-q.img",
+            "--agent-cgroup",
+            "/sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service",
+        ]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = dispatch(&args, &mut &b""[..], &mut out, &mut err);
+        assert_eq!(code, Some(ExitCode::SUCCESS));
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("crun-scratch: {absent} sets no scratch volume: nothing is changed\n")
+        );
+        assert!(err.is_empty());
+    }
 }
