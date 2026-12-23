@@ -139,9 +139,8 @@ pub fn a_boot_raise_wider_than_a_batch_takes_a_batch_per_group<B: Backend>(backe
     let after = rig.store.commit_stats();
     assert_eq!(
         (after.txns - before.txns, after.syncs - before.syncs),
-        (rows as u64 + 1, 4),
-        "{name}: the raise was not a transaction a row, three store batches for {rows} rows, \
-         then the first boot's marker of the digest in a commit of its own"
+        (rows as u64, 3),
+        "{name}: the raise was not a transaction a row, three store batches for {rows} rows"
     );
     let floor = Some(boot.saturating_add(BOOT_GRACE));
     let unraised: Vec<&JobId> = ids

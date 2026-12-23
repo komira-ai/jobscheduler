@@ -238,7 +238,8 @@ where
     the_tick_deletes_only_freed_allocations_past_their_window(backend);
     a_backlog_of_freed_allocations_clears_over_several_ticks(backend);
     a_backlog_of_finished_rows_drains_at_a_fixed_rate_in_commits_a_page_bounds(backend);
-    a_boot_over_a_store_this_layout_opened_reads_no_finished_row(backend);
+    a_start_reads_no_finished_row_and_the_ticks_pass_over_an_old_store(backend);
+    the_pass_over_an_old_store_goes_a_few_pages_a_tick_to_its_end(backend);
     a_forgotten_host_takes_its_reservation_row_with_it(backend);
     a_collection_that_loses_to_a_placement_keeps_the_booking(backend);
     every_write_keeps_the_indexes_equal_to_a_scan(backend);
@@ -482,7 +483,8 @@ macro_rules! job_store_tests {
             the_tick_deletes_only_freed_allocations_past_their_window,
             a_backlog_of_freed_allocations_clears_over_several_ticks,
             a_backlog_of_finished_rows_drains_at_a_fixed_rate_in_commits_a_page_bounds,
-            a_boot_over_a_store_this_layout_opened_reads_no_finished_row,
+            a_start_reads_no_finished_row_and_the_ticks_pass_over_an_old_store,
+            the_pass_over_an_old_store_goes_a_few_pages_a_tick_to_its_end,
             a_forgotten_host_takes_its_reservation_row_with_it,
             a_collection_that_loses_to_a_placement_keeps_the_booking,
             every_write_keeps_the_indexes_equal_to_a_scan,

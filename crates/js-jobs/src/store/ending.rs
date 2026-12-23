@@ -53,6 +53,8 @@ pub(crate) struct Sweeps {
     due: Option<ResumeToken>,
     /// The collection's place in `idx/alloc/freed/`.
     freed: Option<ResumeToken>,
+    /// The place of the pass over the tables (`store/indexing.rs`).
+    pub(super) pass: super::indexing::Pass,
 }
 
 /// Whether `allocation` is freed and its free is at least `retention` before `now`, so the
@@ -175,7 +177,12 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         self.delete_due(read, self.store.now()?)
     }
 
-    /// One pass of the retention sweep (design section 6.1, step 1): reads the ended jobs by
+    /// First, on a store no build of this index layout has passed over, up to
+    /// four pages of [`SWEEP_BATCH`](crate::SWEEP_BATCH) rows of the pass over the tables
+    /// (`store/indexing.rs`): the full index backfill and the digest of old ended rows, a few
+    /// pages a tick, so no start reads them.
+    ///
+    /// Then one pass of the retention sweep (design section 6.1, step 1): reads the ended jobs by
     /// their retention ends (`idx/job/due/`), [`SWEEP_BATCH`](crate::SWEEP_BATCH) at a time,
     /// and deletes the jobs of each batch that are past their retention end by the store's
     /// clock, read once at the start of the pass, one transaction per batch, with their dispatch
@@ -208,6 +215,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::Store`].
     pub fn tick(&self) -> Result<Vec<JobId>, JobStoreError> {
         let now = self.store.now()?;
+        self.index_pass()?;
         let deleted = self.sweep_jobs(now)?;
         let collected = self.collect_allocations(now)?;
         if !collected.is_empty() {
@@ -494,9 +502,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// cannot read, the marks, and the pending callbacks with their jobs' rows: no ended job
     /// whose end is past the raise, and no callback whose delivery is over, so what a boot reads
     /// is set by the live rows and by the jobs whose window ended while no server ran, not by
-    /// how many ended jobs the window keeps. (An ended job ended by a build that kept its files'
-    /// contents and whose end is past the raise keeps them until the sweep deletes it: every
-    /// build since the one that digests the files at the end does so.)
+    /// how many ended jobs the window keeps. (An ended job of an old build whose row holds its
+    /// files' contents and whose end is past the raise has them digested by the tick's pass over
+    /// the tables, on a store no build of this index layout passed over: `store/indexing.rs`.)
     ///
     /// Each row is raised in a transaction of its own, at the version read, many rows to a
     /// store batch: every raise is a maximum of that row alone, and nothing ties one row's to
@@ -512,14 +520,11 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// [`JobStoreError::Corrupt`] when a row does not parse; [`JobStoreError::TooLarge`];
     /// [`JobStoreError::Store`]. The rows raised before the error stay raised.
     pub fn raise_at_boot(&self, boot: StoreTime) -> Result<usize, JobStoreError> {
-        // The live jobs and, of the ended ones, those whose retention end the raise moves; until
-        // a boot has digested every ended job (the store's `meta/jobs/digested` row), every one,
-        // since any of them may still hold its files' contents.
-        let digested = self.store.get(keys::DIGESTED)?.is_some();
-        let below = digested.then(|| keys::due_below(boot.saturating_add(BOOT_GRACE)));
+        // The live jobs and, of the ended ones, those whose retention end the raise moves: the
+        // boot reads no job whose end is past the raise, however many the window keeps.
         let ended = Span {
             prefix: keys::DUE,
-            below,
+            below: Some(keys::due_below(boot.saturating_add(BOOT_GRACE))),
         };
         let spans = [ended, Span::all(keys::ACTIVE), Span::all(keys::UNREAD_JOB)];
         let mut rows = self.indexed_rows(&spans)?;
@@ -550,14 +555,6 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         }
         let (raised, read_again) = self.raise_callbacks_at_boot(boot)?;
         raise_said_again(again + read_again);
-        if !digested {
-            // Every ended job read has committed its digest, so no later boot need read them:
-            // in a commit of its own after the boot's others, so a boot that stops before has
-            // no marker.
-            let mark = Txn::new().put(keys::DIGESTED, Vec::new(), Cond::Any);
-            // An unconditional put has no precondition to lose.
-            let _ = self.write(mark)?;
-        }
         Ok(written + raised)
     }
 }

@@ -111,17 +111,12 @@ pub const CORDONS_RESTORED: &str = "meta/cordons/restored";
 /// big-endian, written once by the first store to open.
 pub const SCHEMA: &str = "meta/jobs/schema";
 
-/// `meta/jobs/indexes`: the index layout ([`index_layout`]) the last full index backfill made
-/// the `idx/` spaces agree with, as text, written after that backfill. A job store's open runs
-/// the full backfill only when this row does not hold its own build's layout (a store no build
-/// of that layout has opened), so an open does not read every row of the tables.
+/// `meta/jobs/indexes`: the index layout ([`index_layout`]) of the build whose pass over the
+/// tables last ended (the full index backfill and the digest of old ended rows, which the tick
+/// runs a few pages at a time: `store/indexing.rs`), as text, written when that pass ends, or
+/// with the schema row by the first job store to open a store with no row of the tables. A tick runs the pass only on a
+/// store whose row does not hold its own build's layout, and no open reads every row.
 pub(crate) const INDEXED: &str = "meta/jobs/indexes";
-
-/// `meta/jobs/digested`: empty, written by the first boot raise that read every ended job and
-/// replaced the files' contents an ended row still held by their digests
-/// ([`crate::JobStore::raise_at_boot`]); with it, a boot reads the ended jobs whose retention end
-/// it raises and no others.
-pub(crate) const DIGESTED: &str = "meta/jobs/digested";
 
 /// The version of [`index_layout`]: raised by a build that changes which entries a job or
 /// allocation row calls for without adding a space.
@@ -140,9 +135,9 @@ const BACKFILLED: [&str; 7] = [
 
 /// The layout of the index spaces this build backfills: [`INDEX_LAYOUT_VERSION`], then each
 /// space's prefix, one to a line. A build that adds a space, or changes what an entry is, has
-/// another, so its first open over a store runs the full backfill, as does the open of any
-/// build whose layout differs from the one the store's [`INDEXED`] row names (an older build
-/// opened after a later one).
+/// another, so its ticks over a store pass over the tables once, as do those of any build
+/// whose layout differs from the one the store's [`INDEXED`] row names (an older build run
+/// after a later one).
 pub(crate) fn index_layout() -> String {
     let spaces = BACKFILLED.iter().map(|space| format!("\n{space}"));
     format!("{INDEX_LAYOUT_VERSION}{}", spaces.collect::<String>())

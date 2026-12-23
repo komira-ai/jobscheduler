@@ -1,7 +1,8 @@
-//! What keeps the job store's rows, and what a boot reads, bounded by the live work and not by
+//! What keeps the job store's rows, and what a start reads, bounded by the live work and not by
 //! the jobs that ran: the tick drains a backlog of finished rows at a fixed rate in commits a
-//! page bounds, a boot over a store this build's index layout opened reads the live rows and no
-//! finished one, and a forgotten host takes its reservation row with it.
+//! page bounds, a start reads the live rows and no finished one whatever store it opens, the
+//! ticks pass over a store an older build kept a few pages at a time, and a forgotten host
+//! takes its reservation row with it.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use super::pools::hello_in;
 use super::{Rig, exited, host, job_id, rig};
 use crate::codec::{encode_allocation, encode_job};
 use crate::interfere::Read;
-use crate::store::SWEEP_PAGES;
+use crate::store::{PASS_PAGES, SWEEP_PAGES};
 use crate::{EndReason, JobId, JobStore, RandomIds, SWEEP_BATCH, keys};
 
 /// Past both default windows (a week for an ended job, two weeks for a freed allocation).
@@ -152,99 +153,236 @@ fn scanned(reads: &[Read], prefix: &str) -> bool {
     reads.contains(&Read::Scan(prefix.to_owned()))
 }
 
+/// How many pages of `prefix` `reads` scanned.
+fn pages_of(reads: &[Read], prefix: &str) -> usize {
+    let page = Read::Scan(prefix.to_owned());
+    reads.iter().filter(|read| **read == page).count()
+}
+
 /// Whether `reads` read the row `key`.
 fn got(reads: &[Read], key: &str) -> bool {
     reads.contains(&Read::Get(key.to_owned()))
 }
 
-/// A boot (an open of the job store and its raise) over a store that a job store of this
-/// build's index layout opened and a boot raised before reads the rows of the live jobs and
+/// The tables and index spaces a start must not read whole.
+const HISTORY: [&str; 5] = [
+    keys::ALLOCATION,
+    keys::CALLBACK,
+    keys::INDEX,
+    keys::FREED,
+    keys::JOB,
+];
+
+/// Panics unless `reads` (an open and a boot raise) scanned none of [`HISTORY`] whole, read
+/// neither row of the finished job `done`, and read every row of `live`.
+fn read_only_live(name: &str, reads: &[Read], done: &JobId, live: &[String]) {
+    for whole in HISTORY {
+        assert!(
+            !scanned(reads, whole),
+            "{name}: the start scanned all of {whole}: {reads:?}"
+        );
+    }
+    for history in [keys::job(done), keys::allocation(done)] {
+        assert!(
+            !got(reads, &history),
+            "{name}: the start read {history}, a row of a finished job"
+        );
+    }
+    for row in live {
+        assert!(got(reads, row), "{name}: the start did not read {row}");
+    }
+}
+
+/// A start (an open of the job store and its boot raise) reads the rows of the live jobs and
 /// allocations and of no finished job: no scan of the job, allocation, callback or freed
-/// spaces, and no read of the row of a job that ended inside its window or of its freed
-/// allocation, while the rows of a queued job and of a running one and its booking are read.
-/// The first open of a store, an open over a store whose layout row names another layout, and
-/// the first boot raise read every row as before. Catches a boot that reads the history the
-/// windows keep (a start that grows with every job that ran), and one that skips the full
-/// backfill or the digest of ended rows where nothing has run them.
-pub fn a_boot_over_a_store_this_layout_opened_reads_no_finished_row<B: Backend>(backend: &B) {
-    let name = "a_boot_over_a_store_this_layout_opened_reads_no_finished_row";
+/// spaces or of the index spaces whole, and no read of the row of a job that ended inside its
+/// window or of its freed allocation, while the rows of a queued job and of a running one and
+/// its booking are read. That holds over a store this build's layout passed over (whose ticks
+/// then pass over nothing), and over one whose layout row names another layout or none (a
+/// store an older build kept): there the first tick passes over the tables instead, puts the
+/// entry a row lacks and deletes the one no row calls for, and writes this build's layout, and
+/// the next tick passes over nothing. Catches a start that reads the history the windows keep
+/// (a start that grows with every job that ran), and a store an old build kept that is never
+/// passed over or passed over at every tick.
+pub fn a_start_reads_no_finished_row_and_the_ticks_pass_over_an_old_store<B: Backend>(backend: &B) {
+    let name = "a_start_reads_no_finished_row_and_the_ticks_pass_over_an_old_store";
     let rig = rig(backend);
     let done = finished(&rig, "bt-done");
     let queued = rig.queue("bt-queued");
     let running = rig.running("bt-running");
-    let boot = || rig.store.now().expect("the store's clock");
-
-    // The first boot over the store: the digest of every ended job, then its marker.
-    rig.store.take_reads();
-    assert_eq!(
-        rig.jobs.raise_at_boot(boot()),
-        Ok(1),
-        "{name}: the first raise"
-    );
-    let first = rig.store.take_reads();
-    assert!(
-        got(&first, &keys::job(&done)),
-        "{name}: the first boot did not read the ended job to digest it"
-    );
-
-    rig.tick();
-    let reopened = JobStore::new(Arc::clone(&rig.store), RandomIds).expect("reopens");
-    assert_eq!(
-        reopened.raise_at_boot(boot()),
-        Ok(1),
-        "{name}: the second raise"
-    );
-    let reads = rig.store.take_reads();
-    for whole in [
-        keys::JOB,
-        keys::ALLOCATION,
-        keys::CALLBACK,
-        keys::FREED,
-        keys::INDEX,
-    ] {
-        assert!(
-            !scanned(&reads, whole),
-            "{name}: the boot scanned all of {whole}: {reads:?}"
-        );
-    }
-    for history in [keys::job(&done), keys::allocation(&done)] {
-        assert!(
-            !got(&reads, &history),
-            "{name}: the boot read {history}, a row of a finished job"
-        );
-    }
-    for live in [
+    let live = [
         keys::job(&queued),
         keys::job(&running),
         keys::allocation(&running),
-    ] {
-        assert!(got(&reads, &live), "{name}: the boot did not read {live}");
-    }
+    ];
+    let boot = || rig.store.now().expect("the store's clock");
+    let start = || {
+        rig.tick();
+        rig.store.take_reads();
+        let jobs = JobStore::new(Arc::clone(&rig.store), RandomIds).expect("reopens");
+        assert_eq!(
+            jobs.raise_at_boot(boot()),
+            Ok(1),
+            "{name}: the queued job's floor"
+        );
+        jobs
+    };
 
-    // A layout row of another layout (an older build's open after this one's), and no layout
-    // row at all (a store no build of this layout opened): the full backfill.
+    let jobs = start();
+    read_only_live(name, &rig.store.take_reads(), &done, &live);
+    jobs.tick().expect("the tick runs");
+    assert!(
+        !scanned(&rig.store.take_reads(), keys::JOB),
+        "{name}: a tick over a store this layout passed over passed over it again"
+    );
+
+    let ended = rig.jobs.get_job(&done).expect("reads").expect("kept");
+    let due = keys::due(ended.retention_ends.expect("an end"), &done);
+    let stale = keys::due(js_state::StoreTime::ZERO, &job_id("bt-gone"));
     for layout in [Some(b"0\nidx/job/active/".to_vec()), None] {
+        // What an older build can leave: an ended job without its entry, an entry no row is
+        // behind, and the layout row of another layout or none.
+        let txn =
+            Txn::new()
+                .delete(due.as_str(), Cond::Any)
+                .put(stale.as_str(), Vec::new(), Cond::Any);
         let txn = match &layout {
-            Some(value) => Txn::new().put(keys::INDEXED, value.clone(), Cond::Any),
-            None => Txn::new().delete(keys::INDEXED, Cond::Any),
+            Some(value) => txn.put(keys::INDEXED, value.clone(), Cond::Any),
+            None => txn.delete(keys::INDEXED, Cond::Any),
         };
         rig.store
             .inner()
             .txn(txn)
             .expect("reachable")
-            .expect("an unconditional write commits");
-        JobStore::new(Arc::clone(&rig.store), RandomIds).expect("reopens");
+            .expect("unconditional writes commit");
+        let jobs = start();
+        read_only_live(name, &rig.store.take_reads(), &done, &live);
+        assert_eq!(
+            rig.raw(keys::INDEXED).map(|row| row.value),
+            layout,
+            "{name}: the start wrote the layout row"
+        );
+
+        jobs.tick().expect("the tick runs");
         let reads = rig.store.take_reads();
         assert!(
-            scanned(&reads, keys::JOB) & scanned(&reads, keys::ALLOCATION),
-            "{name}: an open over the layout row {layout:?} did not backfill every row"
+            scanned(&reads, keys::JOB)
+                & scanned(&reads, keys::ALLOCATION)
+                & scanned(&reads, keys::INDEX),
+            "{name}: the first tick over the layout row {layout:?} did not pass over the tables"
+        );
+        assert_eq!(
+            (rig.raw(&due).is_some(), rig.raw(&stale).is_some()),
+            (true, false),
+            "{name}: the pass did not put the missing entry and delete the stale one"
+        );
+        assert_eq!(
+            jobs.index_entries().expect("reads"),
+            jobs.index_by_scan().expect("reads"),
+            "{name}: the pass left the entries unlike the rows"
         );
         assert_eq!(
             rig.raw(keys::INDEXED).map(|row| row.value),
             Some(keys::index_layout().into_bytes()),
-            "{name}: the backfill did not write this build's layout"
+            "{name}: the pass did not write this build's layout"
+        );
+        rig.store.take_reads();
+        jobs.tick().expect("the tick runs");
+        assert!(
+            !scanned(&rig.store.take_reads(), keys::JOB),
+            "{name}: the tick after the pass ended passed over the tables again"
         );
     }
+}
+
+/// Over a store whose tables span more pages than a tick passes over, the pass goes a page at
+/// a time and at most [`PASS_PAGES`] pages a tick, every tick before the last a full one, from
+/// where the last tick stopped; it gives every row the entries it calls for (a row this build
+/// cannot read its unread entry), leaves an entry of a space it does not name, and writes the
+/// layout row only once its last page is done.
+/// Catches a pass that reads the tables in one tick (a tick as long as the history), one that
+/// starts over at each tick, and one that marks the store before it has passed over all of it.
+pub fn the_pass_over_an_old_store_goes_a_few_pages_a_tick_to_its_end<B: Backend>(backend: &B) {
+    let name = "the_pass_over_an_old_store_goes_a_few_pages_a_tick_to_its_end";
+    let rig = rig(backend);
+    let template = finished(&rig, "ps-template");
+    let job = rig.jobs.get_job(&template).expect("reads").expect("kept");
+    let rows = 2 * PASS_PAGES * SWEEP_BATCH.get() + 1;
+    let ids: Vec<JobId> = (0..rows).map(|n| job_id(&format!("ps-{n:05}"))).collect();
+    // Rows as an older build left them, without entries, past the job store.
+    for chunk in ids.chunks(SWEEP_BATCH.get()) {
+        let bulk = chunk.iter().fold(Txn::new(), |txn, id| {
+            let copy = crate::JobRecord {
+                id: id.clone(),
+                ..job.clone()
+            };
+            txn.put(
+                keys::job(id),
+                encode_job(&copy).expect("encodes"),
+                Cond::Any,
+            )
+        });
+        rig.store
+            .inner()
+            .txn(bulk)
+            .expect("reachable")
+            .expect("unconditional puts commit");
+    }
+    let later = "job/ps-later";
+    // An entry of a space a later build names, which this one leaves as it is.
+    let foreign = "idx/later/space/ps-later";
+    let old = Txn::new()
+        .put(later, vec![crate::codec::LATER_FORMAT], Cond::Any)
+        .put(foreign, Vec::new(), Cond::Any)
+        .delete(keys::INDEXED, Cond::Any);
+    rig.store
+        .inner()
+        .txn(old)
+        .expect("reachable")
+        .expect("unconditional writes commit");
+    let jobs = JobStore::new(Arc::clone(&rig.store), RandomIds).expect("reopens");
+
+    let pages = |reads: &[Read]| {
+        [keys::JOB, keys::ALLOCATION, keys::INDEX]
+            .iter()
+            .map(|prefix| pages_of(reads, prefix))
+            .sum::<usize>()
+    };
+    let mut ticks = 0;
+    while rig.raw(keys::INDEXED).is_none() {
+        ticks += 1;
+        assert!(ticks <= 40, "{name}: the pass did not end");
+        rig.store.take_reads();
+        jobs.tick().expect("the tick runs");
+        let read = pages(&rig.store.take_reads());
+        let ended = rig.raw(keys::INDEXED).is_some();
+        assert!(
+            (read == PASS_PAGES) | (ended & (read <= PASS_PAGES)),
+            "{name}: tick {ticks} read {read} pages of the pass, not {PASS_PAGES}"
+        );
+    }
+    assert!(ticks > 2, "{name}: the pass ended in {ticks} ticks");
+    assert_eq!(
+        jobs.index_entries().expect("reads"),
+        jobs.index_by_scan().expect("reads"),
+        "{name}: the pass left the entries unlike the rows"
+    );
+    assert!(
+        rig.raw(&keys::unread(later).expect("an unread entry"))
+            .is_some(),
+        "{name}: the row this build cannot read has no unread entry"
+    );
+    assert!(
+        rig.raw(foreign).is_some(),
+        "{name}: the pass deleted an entry of a space this build does not name"
+    );
+    rig.store.take_reads();
+    jobs.tick().expect("the tick runs");
+    assert_eq!(
+        pages(&rig.store.take_reads()),
+        0,
+        "{name}: a tick after the pass ended read a page of it"
+    );
 }
 
 /// A host forgotten by any of the three ways a host's row is deleted (silent and holding

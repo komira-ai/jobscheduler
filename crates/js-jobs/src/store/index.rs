@@ -304,9 +304,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// each row is read again only as often as another writer changed it in between. When
     /// rows were read again it logs one line with their count.
     ///
-    /// [`JobStore::new`] runs it at the first open of each index layout (`meta/jobs/indexes`),
-    /// so a store reads indexes that agree with its tables from then on; every other open runs
-    /// the backfill of the live spaces alone (`JobStore::backfill_live`).
+    /// No open runs it: an open runs the backfill of the live spaces (`JobStore::backfill_live`),
+    /// and the tick runs the same work as this a page at a time over a store no build of this
+    /// index layout has passed over (`store/indexing.rs`).
     ///
     /// # Errors
     /// [`JobStoreError::Store`]; [`JobStoreError::NodeMoved`] on a guarded view whose node
@@ -346,8 +346,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     ///
     /// It mends what a build of an earlier index layout leaves when it runs over the store after
     /// this one: a queued job with an active entry and no queued one, or a queued entry its end
-    /// left behind. A row with no live entry at all is the full backfill's, which the first open
-    /// of every layout runs.
+    /// left behind. A row with no live entry at all is the tick's pass over the tables, which
+    /// runs on a store no build of this layout has passed over.
     ///
     /// # Errors
     /// [`JobStoreError::Store`]; [`JobStoreError::NodeMoved`] on a guarded view whose node
@@ -380,6 +380,71 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             }
         }
         self.apply_fixes(due)
+    }
+
+    /// The full backfill's work on one page of `rows` of the job or allocation table, as the
+    /// tick's pass over the tables runs it a page at a time: for each row, the entries it calls
+    /// for that are not there are put, in a transaction of the row's own at the version read.
+    /// An entry no row calls for is the work of [`JobStore::mend_entries`].
+    pub(super) fn mend_rows(&self, rows: &[(String, Versioned)]) -> Result<(), JobStoreError> {
+        let wanted: Vec<(&String, Version, BTreeSet<String>)> = rows
+            .iter()
+            .map(|(key, row)| (key, row.version, row_entries(key, &row.value)))
+            .collect();
+        let entries: BTreeSet<&String> = wanted.iter().flat_map(|(_, _, want)| want).collect();
+        let entries: Vec<String> = entries.into_iter().cloned().collect();
+        let present: BTreeSet<String> = self
+            .rows_at(&entries)?
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        let mut due = Vec::new();
+        for (row, version, want) in wanted {
+            let have: BTreeSet<String> = want.intersection(&present).cloned().collect();
+            if have != want {
+                due.push(Fix {
+                    row: row.clone(),
+                    cond: Cond::Version(version),
+                    before: have,
+                    after: want,
+                });
+            }
+        }
+        self.apply_fixes(due)?;
+        Ok(())
+    }
+
+    /// The full backfill's work on one page of `entries` of the index spaces, as the tick's
+    /// pass runs it: each entry whose row is gone, or does not call for it, is deleted, in a
+    /// transaction of the row's own at the version read (absent for a row gone). An entry of a
+    /// space this build does not name is left as it is.
+    pub(super) fn mend_entries(&self, entries: Vec<String>) -> Result<(), JobStoreError> {
+        let mut named: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for entry in entries {
+            if let Some(row) = row_of(&entry) {
+                named.entry(row).or_default().insert(entry);
+            }
+        }
+        let keys: Vec<String> = named.keys().cloned().collect();
+        let rows: BTreeMap<String, Versioned> = self.rows_at(&keys)?.into_iter().collect();
+        let mut due = Vec::new();
+        for (row, entries) in named {
+            let (cond, want) = match rows.get(&row) {
+                Some(read) => (Cond::Version(read.version), row_entries(&row, &read.value)),
+                None => (Cond::Absent, BTreeSet::new()),
+            };
+            let stale: BTreeSet<String> = entries.difference(&want).cloned().collect();
+            if !stale.is_empty() {
+                due.push(Fix {
+                    row,
+                    cond,
+                    before: stale,
+                    after: BTreeSet::new(),
+                });
+            }
+        }
+        self.apply_fixes(due)?;
+        Ok(())
     }
 
     /// Commits the fixes of `due`, each in a transaction of its own, many to a store batch; a

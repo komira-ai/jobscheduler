@@ -157,6 +157,8 @@ async fn first_boot_on_an_empty_store_imports_the_three_files_once() {
         IMPORTED,
         // The job store's schema marker: the job store is in this store.
         "meta/jobs/schema",
+        // The job store's index layout, written with the schema row: nothing to pass over.
+        "meta/jobs/indexes",
     ];
     // The imported cordon, written into the job store at start, which keeps the cordons with
     // the job service on.

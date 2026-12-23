@@ -40,9 +40,10 @@
 //! entries of the live spaces of the indexes and the rows they name (queued, placed, starting
 //! and running jobs, booked and releasing allocations), the ended jobs whose retention end the
 //! boot raises (those that came due while no server ran), the marks, and the pending
-//! callbacks with their jobs' rows. Only the first open of a build of a new index layout reads
-//! every job and allocation row (the full backfill), and only the first boot over a store reads
-//! every ended job (to digest the files' contents an ended row of an old build still holds).
+//! callbacks with their jobs' rows. No open reads every job, allocation or index row: over a
+//! store no build of this index layout has passed over, the full index backfill and the digest
+//! of the files' contents an ended row of an old build still holds run in the ticks after the
+//! start, four pages of 500 rows a tick, never at the open (`js_jobs` `store/indexing.rs`).
 
 use std::fs::{OpenOptions, Permissions};
 use std::io;

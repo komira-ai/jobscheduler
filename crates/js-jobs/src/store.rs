@@ -35,6 +35,7 @@ mod held;
 mod host_rows;
 mod hosts;
 mod index;
+mod indexing;
 mod live;
 mod marks;
 mod nodes;
@@ -54,6 +55,8 @@ pub use ends::EndTold;
 pub use freed::FreedPage;
 pub use held::{HeldRequeue, RequeuedFor};
 pub use hosts::JobRows;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use indexing::PASS_PAGES;
 
 pub use index::Backfill;
 pub use live::LiveFilter;
@@ -292,20 +295,16 @@ fn allocation_at(key: &str, value: &[u8]) -> Result<AllocationRecord, JobStoreEr
 
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// The job store over `store`, minting ids from `ids`. The schema row is read; when there
-    /// is none, this build's version is written with `Cond::Absent`, and when another store
+    /// is none, this build's version is written with `Cond::Absent`, with this build's index
+    /// layout in `meta/jobs/indexes` beside it when the store has no job, allocation or index
+    /// row to pass over (one key of each is read), and when another store
     /// wrote one first, that one is read. A version above this build's is accepted, since rows
-    /// change only by adding fields. Then, when the store's `meta/jobs/indexes` row does not
-    /// name this build's index layout (no build of that layout has opened the store, or a build
-    /// of another one opened it last), the index backfill runs ([`JobStore::backfill_indexes`])
-    /// and the row is written with this build's layout after it: the first open of a build
-    /// reads every row of the tables and makes the indexes agree with them, whatever another
-    /// server writes meanwhile, and an open after it runs only the backfill of the live spaces
-    /// (`JobStore::backfill_live`), which reads the entries and rows of live jobs and
-    /// allocations and no others: every write of a job store of the same layout keeps the
-    /// indexes it reads, and the live spaces are what an earlier layout's build, run in
-    /// between, may leave short. An error of the schema step
-    /// means nothing was written; one of the backfill may follow committed rows of it, and
-    /// leaves the layout row unwritten, so the next open runs it again.
+    /// change only by adding fields. Then the backfill of the live spaces runs, which reads
+    /// the entries and rows of live jobs and allocations and no others; the full backfill
+    /// ([`JobStore::backfill_indexes`]) of a store no build of this index layout has passed
+    /// over is the tick's, a few pages a tick, never the open's (`store/indexing.rs`). An
+    /// error of the schema step means nothing was written; one of the backfill may follow
+    /// committed rows of it.
     ///
     /// # Errors
     /// [`JobStoreError::Store`] when the store fails; [`JobStoreError::Corrupt`] when the
@@ -314,11 +313,19 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         let schema = match store.get(keys::SCHEMA)? {
             Some(row) => schema_of(Some(row))?,
             None => {
+                // The first job store to open the store: with no row of the tables there to
+                // pass over, the layout row is this build's from the start.
                 let mark = Txn::new().put(
                     keys::SCHEMA,
                     SCHEMA_VERSION.to_be_bytes().to_vec(),
                     Cond::Absent,
                 );
+                let layout = keys::index_layout().into_bytes();
+                let mark = if indexing::holds_no_table_row(&*store)? {
+                    mark.put(keys::INDEXED, layout, Cond::Any)
+                } else {
+                    mark
+                };
                 match store.txn(mark)? {
                     Ok(_) => SCHEMA_VERSION,
                     // Another store wrote the row between the read and the commit.
@@ -341,25 +348,8 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             sweeps: Arc::default(),
             ends: Arc::default(),
         };
-        jobs.backfill_at_open()?;
+        jobs.open_indexes()?;
         Ok(jobs)
-    }
-
-    /// The open's index backfill ([`JobStore::new`]): the full one unless the store's
-    /// `meta/jobs/indexes` row names this build's index layout, and that row written with it
-    /// after a backfill that finished; the one of the live spaces when it does.
-    fn backfill_at_open(&self) -> Result<(), JobStoreError> {
-        let layout = keys::index_layout();
-        let marked = self.store.get(keys::INDEXED)?;
-        if marked.is_some_and(|row| row.value == layout.as_bytes()) {
-            self.backfill_live()?;
-            return Ok(());
-        }
-        self.backfill_indexes()?;
-        let mark = Txn::new().put(keys::INDEXED, layout.into_bytes(), Cond::Any);
-        // An unconditional put has no precondition to lose.
-        let _ = self.write(mark)?;
-        Ok(())
     }
 
     /// The store's clock now ([`Store::now`]): the time every deadline, expiry and due time

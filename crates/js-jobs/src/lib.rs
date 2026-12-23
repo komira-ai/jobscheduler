@@ -115,8 +115,9 @@
 //! is made and applied when a job ends: changing it affects only the jobs that end
 //! afterwards. The same transaction replaces the contents of the job's files, which are
 //! secret, by their SHA-256 ([`JobFiles`]): an ended job's row, kept for the window, holds
-//! the file names and no contents, and the first [`JobStore::raise_at_boot`] over a store does
-//! the same to a row of an ended job that a build before this one left holding them. [`sweep`]
+//! the file names and no contents, and the tick's pass over the tables of a store no build of
+//! this index layout passed over does the same to a row of an ended job that an old build
+//! left holding them. [`sweep`]
 //! lists the jobs past their retention end at a given time and reads no clock;
 //! [`JobStore::tick`] deletes the rows of the jobs past their retention end,
 //! [`SWEEP_BATCH`] rows to a transaction and four such batches a tick at most;
@@ -150,8 +151,7 @@
 //! | `sizes/head` | the [`SizesHead`] of the learned job sizes a server keeps: the server that writes them (a later one takes them over at the version it read) and the job allocations live at its last pass; written with the rows, last, at the version its writer read or last wrote ([`JobStore::write_sizes`]); not a job table; a store written before it has none, and its server teaches the sizes from the ended jobs |
 //! | `sizes/row/<name>` | one row of the learned job sizes, named and encoded by the placer: written and deleted only with the head; not a job table |
 //! | `meta/cordons/restored` | empty: the cordons an earlier release kept only in a server's host bindings were carried into `cordon/` ([`JobStore::restore_cordons`]); no later start carries any again |
-//! | `meta/jobs/digested` | empty: the first [`JobStore::raise_at_boot`] over the store read every ended job and digested the files' contents any still held; a boot with it reads only the ended jobs whose retention end it raises |
-//! | `meta/jobs/indexes` | the index layout, as text, the last full [`JobStore::backfill_indexes`] made the `idx/` spaces agree with; an open of a build of that layout runs the backfill of the live spaces alone, any other open the full one, then writes its own layout |
+//! | `meta/jobs/indexes` | the index layout, as text, of the build whose pass over the tables last ended: the full index backfill and the digest of old ended rows, which [`JobStore::tick`] runs four pages a tick on a store whose row names another layout or none, and then writes its own; the first job store to open a store with no table row writes it with the schema row, and no open reads every row |
 //! | `meta/jobs/schema` | the schema version, four bytes big-endian, written once with `Cond::Absent` by the first store to open; a higher one is accepted |
 //! | `idx/job/active/<id>` | empty: the job has not ended |
 //! | `idx/job/queued/<id>` | empty: the job is queued (it is under `idx/job/active/` too); a store an earlier build wrote has none until a build that names them opens it |

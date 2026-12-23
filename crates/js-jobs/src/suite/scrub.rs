@@ -339,14 +339,17 @@ pub fn an_ended_job_is_matched_by_the_digests_of_its_files<B: Backend>(backend: 
     assert_eq!(rig.job_rows(), 1, "{name}: a resubmit made a second job");
 }
 
-/// A row of an ended job that still holds its files' contents (one ended by a build that kept
-/// them) has them replaced by their digests at the first boot after a restart, in the same put
-/// as its raised retention end and in the boot's one commit; a later boot writes nothing, and a
-/// live job's contents and an ended job without files are left as they are. Rows with a
-/// retention end later than the boot, or with none, are digested with it left as it is.
+/// Over a store an old build left (no layout row of this build), a row of an ended job that
+/// still holds its files' contents (one ended by a build that kept them) has them replaced by
+/// their digests: at the first boot after a restart, in the same put as its raised retention
+/// end and in the boot's one commit, when the boot raises its end or reads it (a row with no
+/// retention end); by the tick's pass over the tables when its end is later than the raise,
+/// with that end left as it is. A later boot writes nothing, and a live job's contents and an
+/// ended job without files are left as they are.
 ///
 /// Catches a store upgraded in place that keeps, for the rest of their retention, the contents
-/// of every job that ended before the upgrade.
+/// of every job that ended before the upgrade, and a boot that reads every ended job to find
+/// them.
 pub fn a_boot_digests_the_files_an_ended_row_still_holds<B: Backend>(backend: &B)
 where
     B::Store: 'static,
@@ -407,6 +410,11 @@ where
         .and_then(|wrapped| wrapped.into_inner())
         .expect("nothing else holds the store");
     let store = Arc::new(backend.restart(store));
+    // As a store an old build kept: no build of this index layout has passed over it.
+    store
+        .txn(js_state::Txn::new().delete(crate::keys::INDEXED, js_state::Cond::Any))
+        .expect("reachable")
+        .expect("an unconditional delete commits");
     let jobs = JobStore::new(Arc::clone(&store), RandomIds).expect("reopens");
     assert_eq!(
         jobs.get_job(&old).expect("reads").map(|job| job.spec.files),
@@ -421,17 +429,26 @@ where
 
     assert_eq!(
         jobs.raise_at_boot(boot),
-        Ok(4),
-        "{name}: the boot did not write the three ended rows with contents and the bare row's \
-         retention end alone"
+        Ok(3),
+        "{name}: the boot did not write the two ended rows with contents it reads and the bare \
+         row's retention end alone"
     );
     let after = store.commit_stats();
     assert_eq!(
         (after.txns, after.syncs),
-        (commits.txns + 5, commits.syncs + 2),
-        "{name}: the boot was not a transaction a row in one store batch, then its marker of \
-         the digest in a commit of its own"
+        (commits.txns + 3, commits.syncs + 1),
+        "{name}: the boot was not a transaction a row in one store batch"
     );
+    let late = store
+        .get("job/old-late")
+        .expect("reads")
+        .expect("kept")
+        .value;
+    assert!(
+        holds(&late, TOKEN),
+        "{name}: the boot read a row whose end is past the raise"
+    );
+    jobs.tick().expect("the tick runs");
     let now = jobs.get_job(&old).expect("reads").expect("present");
     assert_eq!(
         now,
