@@ -32,6 +32,7 @@ mod attempt_rows;
 mod attempt_sweep;
 mod attempts;
 mod boot;
+mod bounded;
 mod callback_claims;
 mod callback_rows;
 mod callbacks;
@@ -77,6 +78,7 @@ pub use attempt_rows::*;
 pub use attempt_sweep::*;
 pub use attempts::*;
 pub use boot::*;
+pub use bounded::*;
 pub use callback_claims::*;
 pub use callback_rows::*;
 pub use callbacks::*;
@@ -235,6 +237,9 @@ where
     the_log_lengths_are_kept_with_the_result_and_swept_with_it(backend);
     the_tick_deletes_only_freed_allocations_past_their_window(backend);
     a_backlog_of_freed_allocations_clears_over_several_ticks(backend);
+    a_backlog_of_finished_rows_drains_at_a_fixed_rate_in_commits_a_page_bounds(backend);
+    a_boot_over_a_store_this_layout_opened_reads_no_finished_row(backend);
+    a_forgotten_host_takes_its_reservation_row_with_it(backend);
     a_collection_that_loses_to_a_placement_keeps_the_booking(backend);
     every_write_keeps_the_indexes_equal_to_a_scan(backend);
     the_backfill_makes_the_indexes_agree_and_a_second_changes_nothing(backend);
@@ -476,6 +481,9 @@ macro_rules! job_store_tests {
             the_log_lengths_are_kept_with_the_result_and_swept_with_it,
             the_tick_deletes_only_freed_allocations_past_their_window,
             a_backlog_of_freed_allocations_clears_over_several_ticks,
+            a_backlog_of_finished_rows_drains_at_a_fixed_rate_in_commits_a_page_bounds,
+            a_boot_over_a_store_this_layout_opened_reads_no_finished_row,
+            a_forgotten_host_takes_its_reservation_row_with_it,
             a_collection_that_loses_to_a_placement_keeps_the_booking,
             every_write_keeps_the_indexes_equal_to_a_scan,
             the_backfill_makes_the_indexes_agree_and_a_second_changes_nothing,

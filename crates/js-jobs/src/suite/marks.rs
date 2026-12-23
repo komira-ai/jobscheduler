@@ -426,8 +426,9 @@ where
     let after = rig.store.commit_stats();
     assert_eq!(
         (after.txns, after.syncs),
-        (commits.txns + 3, commits.syncs + 1),
-        "{name}: the boot raise was not a transaction a row in one store batch"
+        (commits.txns + 4, commits.syncs + 2),
+        "{name}: the boot raise was not a transaction a row in one store batch, then the \
+         first boot's marker of the digest in a commit of its own"
     );
     let raised = MarkRecord {
         deadline: floor,

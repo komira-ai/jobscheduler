@@ -47,7 +47,7 @@ pub(crate) fn row(end: u64) -> EndedRow {
 }
 
 /// A row with every optional field absent, ending at `end`, named `id`.
-fn bare(end: u64, id: &str) -> EndedRow {
+pub(crate) fn bare(end: u64, id: &str) -> EndedRow {
     EndedRow {
         id: AllocationId::parse(id).unwrap(),
         profile: None,
@@ -103,7 +103,7 @@ fn splice(bytes: &[u8], at: std::ops::Range<usize>, with: &[u8]) -> Vec<u8> {
 
 /// Runs `test` over the in-memory fake and then over a real SQLite file in a scratch
 /// directory, each fresh and empty.
-fn on_both(name: &str, test: impl Fn(&dyn Store)) {
+pub(crate) fn on_both(name: &str, test: impl Fn(&dyn Store)) {
     let fake = Fake::with_flaw(Arc::new(ManualClock::default()), Flaw::None);
     test(&fake);
     let dir = TestDir::under(std::env::temp_dir(), &format!("js-usage-{name}"));
@@ -114,7 +114,7 @@ fn on_both(name: &str, test: impl Fn(&dyn Store)) {
 }
 
 /// Writes `rows` in one batch, as raw rows under their keys.
-fn put_all(store: &dyn Store, rows: &[EndedRow]) {
+pub(crate) fn put_all(store: &dyn Store, rows: &[EndedRow]) {
     let txns = rows.iter().map(|row| {
         let key = ended_key(row.actual_end, &row.id);
         Txn::new().put(key, encode(row), Cond::Any)
@@ -124,11 +124,11 @@ fn put_all(store: &dyn Store, rows: &[EndedRow]) {
     }
 }
 
-fn ends(read: &EndedRead) -> Vec<u64> {
+pub(crate) fn ends(read: &EndedRead) -> Vec<u64> {
     read.rows.iter().map(|row| row.actual_end).collect()
 }
 
-fn all(store: &dyn Store) -> EndedRead {
+pub(crate) fn all(store: &dyn Store) -> EndedRead {
     let limit = NonZeroUsize::new(100_000).unwrap();
     EndedHistory::new(store).range(0, u64::MAX, limit).unwrap()
 }

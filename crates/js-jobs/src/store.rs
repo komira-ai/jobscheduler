@@ -48,6 +48,8 @@ mod whole;
 mod written;
 
 pub use cordons::{CordonWrite, UncordonWrite};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use ending::SWEEP_PAGES;
 pub use ends::EndTold;
 pub use freed::FreedPage;
 pub use held::{HeldRequeue, RequeuedFor};
@@ -157,6 +159,9 @@ pub struct JobStore<S, I = RandomIds> {
     /// Where the tick's search for attempt rows whose job's row is gone goes on from: shared
     /// with the guarded views.
     orphans: Arc<std::sync::Mutex<Option<ResumeToken>>>,
+    /// Where the tick's retention sweep and its collection of freed allocations go on from in
+    /// their index spaces ([`JobStore::tick`]): shared with the guarded views.
+    sweeps: Arc<std::sync::Mutex<ending::Sweeps>>,
     /// Whom each end a commit makes is told ([`JobStore::tell_ends`]): shared with the guarded
     /// views.
     ends: Arc<OnceLock<Arc<EndTold>>>,
@@ -289,11 +294,18 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// The job store over `store`, minting ids from `ids`. The schema row is read; when there
     /// is none, this build's version is written with `Cond::Absent`, and when another store
     /// wrote one first, that one is read. A version above this build's is accepted, since rows
-    /// change only by adding fields. Then the index backfill runs
-    /// ([`JobStore::backfill_indexes`]), so the store opened reads indexes that agree with its
-    /// tables, whatever another server writes meanwhile. An error of the schema step means
-    /// nothing was written; one of the backfill may follow committed rows of it, which the
-    /// next open completes.
+    /// change only by adding fields. Then, when the store's `meta/jobs/indexes` row does not
+    /// name this build's index layout (no build of that layout has opened the store, or a build
+    /// of another one opened it last), the index backfill runs ([`JobStore::backfill_indexes`])
+    /// and the row is written with this build's layout after it: the first open of a build
+    /// reads every row of the tables and makes the indexes agree with them, whatever another
+    /// server writes meanwhile, and an open after it runs only the backfill of the live spaces
+    /// (`JobStore::backfill_live`), which reads the entries and rows of live jobs and
+    /// allocations and no others: every write of a job store of the same layout keeps the
+    /// indexes it reads, and the live spaces are what an earlier layout's build, run in
+    /// between, may leave short. An error of the schema step
+    /// means nothing was written; one of the backfill may follow committed rows of it, and
+    /// leaves the layout row unwritten, so the next open runs it again.
     ///
     /// # Errors
     /// [`JobStoreError::Store`] when the store fails; [`JobStoreError::Corrupt`] when the
@@ -326,10 +338,28 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             retention: Retention::DEFAULT,
             allocation_retention: Retention::ALLOCATION_DEFAULT,
             orphans: Arc::default(),
+            sweeps: Arc::default(),
             ends: Arc::default(),
         };
-        jobs.backfill_indexes()?;
+        jobs.backfill_at_open()?;
         Ok(jobs)
+    }
+
+    /// The open's index backfill ([`JobStore::new`]): the full one unless the store's
+    /// `meta/jobs/indexes` row names this build's index layout, and that row written with it
+    /// after a backfill that finished; the one of the live spaces when it does.
+    fn backfill_at_open(&self) -> Result<(), JobStoreError> {
+        let layout = keys::index_layout();
+        let marked = self.store.get(keys::INDEXED)?;
+        if marked.is_some_and(|row| row.value == layout.as_bytes()) {
+            self.backfill_live()?;
+            return Ok(());
+        }
+        self.backfill_indexes()?;
+        let mark = Txn::new().put(keys::INDEXED, layout.into_bytes(), Cond::Any);
+        // An unconditional put has no precondition to lose.
+        let _ = self.write(mark)?;
+        Ok(())
     }
 
     /// The store's clock now ([`Store::now`]): the time every deadline, expiry and due time

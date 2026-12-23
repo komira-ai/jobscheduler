@@ -86,8 +86,8 @@ pub fn the_sweep_deletes_a_callback_with_its_job<B: Backend>(backend: &B) {
 /// minutes, so an outage longer than a deadline expires no callback, and changes nothing else:
 /// a later deadline, an armed row and a delivered one are kept as they are; a second boot at the
 /// same instant writes nothing. A callback row another writer changes between the boot's read
-/// and its commit is read again and raised; a row a later build wrote is left; a row that does
-/// not parse fails the boot.
+/// and its commit is read again and raised; a row a later build wrote is left; a pending row
+/// that does not parse fails the boot.
 pub fn boot_raises_due_callback_deadlines<B: Backend>(backend: &B)
 where
     B::Store: 'static,
@@ -151,7 +151,8 @@ where
         "{name}: rows that need no raise"
     );
     assert_eq!(rig.jobs.raise_at_boot(boot), Ok(0), "{name}: a second boot");
-    let corrupt = queue_callback(&rig, "br-corrupt");
+    // A pending row: the boot reads the callbacks its due entries name, and no others.
+    let corrupt = due_callback(&rig, "br-corrupt");
     let key = keys::callback(&corrupt);
     rig.put_raw(&key, vec![FORMAT, 0]);
     assert_eq!(

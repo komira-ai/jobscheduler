@@ -428,8 +428,9 @@ where
     let after = store.commit_stats();
     assert_eq!(
         (after.txns, after.syncs),
-        (commits.txns + 4, commits.syncs + 1),
-        "{name}: the boot was not a transaction a row in one store batch"
+        (commits.txns + 5, commits.syncs + 2),
+        "{name}: the boot was not a transaction a row in one store batch, then its marker of \
+         the digest in a commit of its own"
     );
     let now = jobs.get_job(&old).expect("reads").expect("present");
     assert_eq!(

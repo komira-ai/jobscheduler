@@ -74,7 +74,9 @@ fn the_rows_of_finished_jobs_are_gone_once_their_windows_pass() {
     run_to_completion(&rig, "many", 30);
     let many = after_every_window(&rig);
     assert_eq!(many, few, "the rows left grew with the jobs run");
-    for kind in ["job", "attempt", "alloc", "idx", "usage", "callback", "dispatch"] {
+    for kind in [
+        "job", "attempt", "alloc", "idx", "usage", "callback", "dispatch",
+    ] {
         assert!(!many.contains_key(kind), "{kind} rows are left: {many:?}");
     }
 }

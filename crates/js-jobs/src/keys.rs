@@ -50,7 +50,9 @@ pub const BINDING: &str = "hosts/binding/";
 /// [`crate::JobStore::place_claimed`] writes it in the transaction that places the job, at the
 /// version that transaction read, so a reader that works from a picture of the host sees it
 /// move. Its value is the allocation id of the last placement and means nothing else: the
-/// allocation rows decide what is booked.
+/// allocation rows decide what is booked. It is deleted with the host's `node/` row when the
+/// host is forgotten ([`crate::JobStore::forget_silent_nodes`], [`crate::JobStore::forget_node`],
+/// [`crate::JobStore::retire_node`]), so the rows of hosts that come and go do not pile up.
 pub const HOSTBOOK: &str = "hostbook/";
 
 /// `periodic/<duty>`: when a periodic duty of the servers next runs, as the microseconds since
@@ -108,6 +110,43 @@ pub const CORDONS_RESTORED: &str = "meta/cordons/restored";
 /// `meta/jobs/schema`: the schema version of the job, allocation and mark rows, four bytes,
 /// big-endian, written once by the first store to open.
 pub const SCHEMA: &str = "meta/jobs/schema";
+
+/// `meta/jobs/indexes`: the index layout ([`index_layout`]) the last full index backfill made
+/// the `idx/` spaces agree with, as text, written after that backfill. A job store's open runs
+/// the full backfill only when this row does not hold its own build's layout (a store no build
+/// of that layout has opened), so an open does not read every row of the tables.
+pub(crate) const INDEXED: &str = "meta/jobs/indexes";
+
+/// `meta/jobs/digested`: empty, written by the first boot raise that read every ended job and
+/// replaced the files' contents an ended row still held by their digests
+/// ([`crate::JobStore::raise_at_boot`]); with it, a boot reads the ended jobs whose retention end
+/// it raises and no others.
+pub(crate) const DIGESTED: &str = "meta/jobs/digested";
+
+/// The version of [`index_layout`]: raised by a build that changes which entries a job or
+/// allocation row calls for without adding a space.
+const INDEX_LAYOUT_VERSION: u32 = 1;
+
+/// The spaces the full backfill makes agree with the tables, in key order.
+const BACKFILLED: [&str; 7] = [
+    FREED,
+    ON_HOST,
+    UNREAD_ALLOCATION,
+    ACTIVE,
+    DUE,
+    QUEUED,
+    UNREAD_JOB,
+];
+
+/// The layout of the index spaces this build backfills: [`INDEX_LAYOUT_VERSION`], then each
+/// space's prefix, one to a line. A build that adds a space, or changes what an entry is, has
+/// another, so its first open over a store runs the full backfill, as does the open of any
+/// build whose layout differs from the one the store's [`INDEXED`] row names (an older build
+/// opened after a later one).
+pub(crate) fn index_layout() -> String {
+    let spaces = BACKFILLED.iter().map(|space| format!("\n{space}"));
+    format!("{INDEX_LAYOUT_VERSION}{}", spaces.collect::<String>())
+}
 
 /// The key of the job `id`.
 #[must_use]

@@ -195,6 +195,22 @@ fn row_of(entry: &str) -> Option<String> {
     keys::indexed_row(entry)
 }
 
+/// The spaces of the live rows, in key order: what [`JobStore::backfill_live`] reads. Each
+/// holds an entry for a job that has not ended, an allocation that is not freed, or a row this
+/// build cannot read, so none grows with the jobs that ran.
+const LIVE: [&str; 5] = [
+    keys::ON_HOST,
+    keys::UNREAD_ALLOCATION,
+    keys::ACTIVE,
+    keys::QUEUED,
+    keys::UNREAD_JOB,
+];
+
+/// Whether `entry` is in one of the [`LIVE`] spaces.
+fn is_live(entry: &str) -> bool {
+    LIVE.iter().any(|space| entry.starts_with(space))
+}
+
 impl<S: Store, I: IdSource> JobStore<S, I> {
     /// A page of at most `limit` entries of `span`, from the start or past `resume`, in key
     /// order, and where the next page begins.
@@ -288,8 +304,9 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// each row is read again only as often as another writer changed it in between. When
     /// rows were read again it logs one line with their count.
     ///
-    /// [`JobStore::new`] runs it, so every job store opened, a server's at its start included,
-    /// reads indexes that agree with its tables.
+    /// [`JobStore::new`] runs it at the first open of each index layout (`meta/jobs/indexes`),
+    /// so a store reads indexes that agree with its tables from then on; every other open runs
+    /// the backfill of the live spaces alone (`JobStore::backfill_live`).
     ///
     /// # Errors
     /// [`JobStoreError::Store`]; [`JobStoreError::NodeMoved`] on a guarded view whose node
@@ -315,6 +332,59 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 });
             }
         }
+        self.apply_fixes(due)
+    }
+
+    /// The backfill of the live spaces, which every open runs ([`JobStore::new`]): the entries
+    /// of the spaces of live rows (`idx/job/active/`, `idx/job/queued/`, `idx/job/unread/`,
+    /// `idx/alloc/host/`, `idx/alloc/unread/`), and the rows they name, read by key; each row
+    /// whose live entries differ from those it calls for has them moved as
+    /// [`JobStore::backfill_indexes`] moves them, with the entry it calls for in another space
+    /// (a job's retention end, an allocation's free) put beside them. It reads no row that has
+    /// no live entry, so what it reads is set by the live jobs and allocations, not by how many
+    /// ended ones the windows keep.
+    ///
+    /// It mends what a build of an earlier index layout leaves when it runs over the store after
+    /// this one: a queued job with an active entry and no queued one, or a queued entry its end
+    /// left behind. A row with no live entry at all is the full backfill's, which the first open
+    /// of every layout runs.
+    ///
+    /// # Errors
+    /// [`JobStoreError::Store`]; [`JobStoreError::NodeMoved`] on a guarded view whose node
+    /// row moved.
+    pub(crate) fn backfill_live(&self) -> Result<Backfill, JobStoreError> {
+        let mut stored: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for space in LIVE {
+            for entry in self.entries(&Span::all(space))? {
+                if let Some(row) = row_of(&entry) {
+                    stored.entry(row).or_default().insert(entry);
+                }
+            }
+        }
+        let named: Vec<String> = stored.keys().cloned().collect();
+        let rows: BTreeMap<String, Versioned> = self.rows_at(&named)?.into_iter().collect();
+        let mut due = Vec::new();
+        for (row, have) in stored {
+            let (cond, want) = match rows.get(&row) {
+                Some(read) => (Cond::Version(read.version), row_entries(&row, &read.value)),
+                None => (Cond::Absent, BTreeSet::new()),
+            };
+            let live: BTreeSet<&String> = want.iter().filter(|entry| is_live(entry)).collect();
+            if !live.into_iter().eq(have.iter()) {
+                due.push(Fix {
+                    row,
+                    cond,
+                    before: have,
+                    after: want,
+                });
+            }
+        }
+        self.apply_fixes(due)
+    }
+
+    /// Commits the fixes of `due`, each in a transaction of its own, many to a store batch; a
+    /// fix that loses is decided again on its row as it is then ([`JobStore::backfill_indexes`]).
+    fn apply_fixes(&self, mut due: Vec<Fix>) -> Result<Backfill, JobStoreError> {
         let mut done = Backfill::default();
         let mut again: usize = 0;
         while !due.is_empty() {

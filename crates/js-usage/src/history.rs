@@ -556,10 +556,7 @@ impl<'a> EndedHistory<'a> {
     /// # Errors
     /// [`UsageError::Store`] when a scan or a delete fails; rows already deleted stay so.
     pub fn prune(&self, now_ms: u64, retention_ms: u64) -> Result<u64, UsageError> {
-        let cutoff = now_ms.saturating_sub(retention_ms);
-        // Every key of an end before `cutoff` sorts before this one, and every key of an
-        // end at `cutoff` or later after it.
-        let upper = format!("{ENDED_PREFIX}{cutoff:020}/");
+        let upper = prune_upper(now_ms, retention_ms);
         let mut deleted = 0;
         let mut token: Option<ResumeToken> = None;
         loop {
@@ -571,26 +568,75 @@ impl<'a> EndedHistory<'a> {
                 scan = scan.resume(token);
             }
             let page = self.store.scan_range(scan)?;
-            // One transaction per row: each is judged on its own version. The id is the
-            // last component of the row's key.
-            let delete = |(key, held): (String, Versioned)| {
-                let id = key.rsplit('/').next().unwrap_or_default();
-                let index = format!("{ENDED_ID_PREFIX}{id}");
-                Txn::new()
-                    .delete(index, Cond::Any)
-                    .delete(key, Cond::Version(held.version))
-            };
-            let txns: Vec<Txn> = page.rows.into_iter().map(delete).collect();
-            if !txns.is_empty() {
-                let done = self.store.apply_batch(txns)?;
-                deleted += done.iter().filter(|result| result.is_ok()).count() as u64;
-            }
+            deleted += self.delete_rows(page.rows)?;
             match page.resume {
                 Some(next) => token = Some(next),
                 None => return Ok(deleted),
             }
         }
     }
+
+    /// Deletes the oldest of the rows [`EndedHistory::prune`] deletes: at most `limit` rows of
+    /// allocations that ended before `now_ms` less `retention_ms`, oldest end first, each with
+    /// its index entry, in one store batch, which a store commits as one transaction. It is
+    /// one page of the prune, for a caller that spreads a prune over many calls (a tick) so
+    /// that no call holds more than `limit` rows' deletes. Each row is deleted at the version
+    /// read, so a row rewritten between the read and the delete is kept for a later call.
+    ///
+    /// # Errors
+    /// [`UsageError::Store`] when the scan or the batch fails; nothing of the page is deleted.
+    pub fn prune_page(
+        &self,
+        now_ms: u64,
+        retention_ms: u64,
+        limit: NonZeroUsize,
+    ) -> Result<Pruned, UsageError> {
+        let upper = prune_upper(now_ms, retention_ms);
+        let scan = ScanRange {
+            upper: Bound::Excluded(&upper),
+            ..ScanRange::new(ENDED_PREFIX, limit)
+        };
+        let page = self.store.scan_range(scan)?;
+        let more = page.resume.is_some();
+        let deleted = self.delete_rows(page.rows)?;
+        Ok(Pruned { deleted, more })
+    }
+
+    /// Deletes `rows` of the ended prefix, each with its index entry, in one batch of one
+    /// transaction per row, each judged on its own version; how many it deleted.
+    fn delete_rows(&self, rows: Vec<(String, Versioned)>) -> Result<u64, UsageError> {
+        // The id is the last component of the row's key.
+        let delete = |(key, held): (String, Versioned)| {
+            let id = key.rsplit('/').next().unwrap_or_default();
+            let index = format!("{ENDED_ID_PREFIX}{id}");
+            Txn::new()
+                .delete(index, Cond::Any)
+                .delete(key, Cond::Version(held.version))
+        };
+        let txns: Vec<Txn> = rows.into_iter().map(delete).collect();
+        if txns.is_empty() {
+            return Ok(0);
+        }
+        let done = self.store.apply_batch(txns)?;
+        Ok(done.iter().filter(|result| result.is_ok()).count() as u64)
+    }
+}
+
+/// What one call of [`EndedHistory::prune_page`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    /// The rows it deleted, each with its index entry.
+    pub deleted: u64,
+    /// Whether its page was full, so rows past the cutoff may be left for the next call.
+    pub more: bool,
+}
+
+/// The first key past the rows a prune at `now_ms` keeping `retention_ms` deletes: every key
+/// of an end before the cutoff sorts before it, and every key of an end at the cutoff or later
+/// after it.
+fn prune_upper(now_ms: u64, retention_ms: u64) -> String {
+    let cutoff = now_ms.saturating_sub(retention_ms);
+    format!("{ENDED_PREFIX}{cutoff:020}/")
 }
 
 #[cfg(test)]
@@ -604,6 +650,8 @@ mod memory_series_tests;
 mod outcome_tests;
 #[cfg(test)]
 mod prediction_tests;
+#[cfg(test)]
+mod prune_page_tests;
 #[cfg(test)]
 mod series_tests;
 #[cfg(test)]
