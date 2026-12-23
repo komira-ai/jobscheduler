@@ -386,7 +386,7 @@ impl<'p> Tx<'p> {
         } else {
             &s.st.claim_waiting
         };
-        let rows = statement.query(&mut s.client, prefix, &[&now, &limit])?;
+        let rows = s.client.query(statement, &[&prefix, &now, &limit])?;
         Ok(rows
             .iter()
             .map(|row| (row.get(0), Row::from_row(row, 1)))
@@ -424,7 +424,7 @@ impl<'p> Tx<'p> {
     pub(super) fn read_prefix(&mut self, prefix: &str) -> Result<Vec<(String, Row)>, Error> {
         let now = Some(self.now);
         let s: &mut Session = &mut self.session;
-        let rows = s.st.scan.query(&mut s.client, prefix, &[&now])?;
+        let rows = s.client.query(&s.st.scan, &[&prefix, &now])?;
         Ok(rows
             .iter()
             .map(|row| (row.get(0), Row::from_row(row, 1)))

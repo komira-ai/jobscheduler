@@ -22,9 +22,9 @@ const FILLERS: [&str; 4] = ["aa/", "alloc.", "alloc0", "job/"];
 /// prefix with an upper bound runs.
 fn under_prefix(st: &Statements) -> [(&'static str, &Statement); 3] {
     [
-        ("scan", &st.scan.bounded),
-        ("claim", &st.claim.bounded),
-        ("claim_waiting", &st.claim_waiting.bounded),
+        ("scan", &st.scan),
+        ("claim", &st.claim),
+        ("claim_waiting", &st.claim_waiting),
     ]
 }
 
@@ -60,6 +60,17 @@ fn filled(schema: &str) -> PostgresStore {
     PostgresStore::open(&config).expect("opens")
 }
 
+/// The name the server knows a prepared statement by. The client keeps it to itself, but
+/// its `Debug` form starts with it: `Statement { name: "s3", params: ... }`.
+fn server_name(statement: &Statement) -> String {
+    let debug = format!("{statement:?}");
+    debug
+        .split('"')
+        .nth(1)
+        .unwrap_or_else(|| panic!("a statement's Debug form names it, said {debug}"))
+        .to_owned()
+}
+
 /// The generic plan of the prepared statement `statement` on its session, one line a row.
 fn generic_plan(client: &mut super::conn::Conn, statement: &Statement) -> Vec<String> {
     let nulls = vec!["NULL"; statement.params().len()].join(", ");
@@ -68,7 +79,7 @@ fn generic_plan(client: &mut super::conn::Conn, statement: &Statement) -> Vec<St
         .expect("sets the plan mode");
     let rows = client
         .query(
-            &format!("EXPLAIN EXECUTE {}({nulls})", statement.name()),
+            &format!("EXPLAIN EXECUTE {}({nulls})", server_name(statement)),
             &[],
         )
         .expect("explains the statement");
