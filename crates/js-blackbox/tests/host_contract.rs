@@ -306,7 +306,8 @@ fn a_slice_with_a_limit_and_writeback_off_and_its_kill_are_named() {
 
 /// Asserts that a kill of the whole host (no cgroup's limit: writeback off with no limit, zswap
 /// full) is named even when the slice's own counters did not grow, as is the job the agent
-/// reported killed for the host's memory.
+/// reported killed for the host's memory; and that the slice's `oom_kill` growing alone, as it
+/// does at such a kill (the slice had no OOM of its own), is named too.
 #[test]
 fn a_kill_of_the_whole_host_is_named() {
     let mut seen = margined();
@@ -323,6 +324,12 @@ fn a_kill_of_the_whole_host_is_named() {
             "the kernel killed hog in /jobscheduler.slice/js-agent-crun.service/actions/l2/ctr with constraint CONSTRAINT_NONE at \"\"".to_owned(),
             "job hog-2 ended failed (exit Some(137), killed for the host's memory: true): not the stop the test sent".to_owned(),
         ]
+    );
+    let mut counted = margined();
+    counted.slice_oom_kills = 1;
+    assert_eq!(
+        swap_margin_problems(&counted),
+        ["/jobscheduler.slice: memory.events grew by oom 0 and oom_kill 1"]
     );
 }
 

@@ -191,8 +191,8 @@ clears the limit then. The agent then offers the host's whole memory and reports
 systemd reads a unit's drop-ins in the order of their file names, whatever their directory, and a
 later one wins; the package's is named `10-js-agent.conf` so that a host's own sorts after it.
 Rule B14 allows no limit on the jobs' slice. The postinst's runtime setting does not clear every
-limit set by hand, though. A limit a person set by hand with `systemctl set-property jobscheduler.slice
-MemoryMax=<value>` (without `--runtime`) is kept in
+limit set by hand, though. A limit a person set by hand with `systemctl set-property` on the
+slice (without `--runtime`) is kept in
 `/etc/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf`, which takes precedence over
 the postinst's runtime file of the same name. A drop-in of the slice under
 `/etc/systemd/system/jobscheduler.slice.d/` with `MemoryMax=` keeps its limit if its name sorts
