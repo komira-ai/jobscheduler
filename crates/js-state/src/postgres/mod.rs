@@ -829,7 +829,7 @@ impl Store for PostgresStore {
     fn scan_prefix(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {
         let over = self.over();
         self.read(|s| {
-            let rows = s.client.query(&s.st.scan, &[&prefix, &over])?;
+            let rows = s.st.scan.query(&mut s.client, prefix, &[&over])?;
             Ok(rows
                 .iter()
                 .map(|row| (row.get(0), versioned(&Row::from_row(row, 1))))
@@ -973,5 +973,7 @@ impl Store for PostgresStore {
     }
 }
 
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod tests;
