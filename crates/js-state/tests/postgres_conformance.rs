@@ -356,7 +356,8 @@ fn a_lost_version_or_a_declined_row_is_not_claimed() {
 #[test]
 fn a_claim_is_offered_exactly_the_keys_under_its_prefix_at_the_byte_order_edges() {
     for flaw in [Flaw::None, Flaw::ClaimBlocks] {
-        let store = PostgresStore::open(&backend(flaw).fresh_config())
+        let backend = backend(flaw);
+        let store = PostgresStore::open(&backend.fresh_config())
             .expect("opens")
             .with_flaw(flaw);
         let seed = C5_PREFIX_KEYS
