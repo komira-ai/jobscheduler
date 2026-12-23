@@ -70,6 +70,8 @@ mod running;
 mod runtime_conformance;
 #[path = "../runtime_suite/mod.rs"]
 mod runtime_suite;
+#[cfg(target_os = "linux")]
+mod scratch_volume;
 mod server;
 mod session;
 mod session_seq;
