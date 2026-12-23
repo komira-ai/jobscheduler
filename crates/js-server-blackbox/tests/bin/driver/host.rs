@@ -124,8 +124,9 @@ pub fn watch<R>(body: impl FnOnce(&mut js_blackbox::Watch<'_>) -> R) -> R {
 mod tests {
     use std::collections::BTreeSet;
 
-    /// Asks for 512 ports at once, more than ports picked one at a time get without a repeat
-    /// from the kernel's range: every port differs from the others, and none is 0.
+    /// Asks for 512 ports at once: every port differs from the others, and none is 0. Listeners
+    /// held together cannot share a port; 512 ports picked one at a time, each listener dropped
+    /// before the next pick, repeat a number in nearly every run on Linux's default port range.
     #[test]
     fn free_ports_are_all_different() {
         let ports: [u16; 512] = super::free_ports();
