@@ -17,6 +17,7 @@ use js_agent::update_hook::{
     Class, Done, DrainParams, Facts, Machine, MaintainInvocation, MaintenanceStep, Outcome, Reason,
     SystemFacts, host_facts, run_maintain,
 };
+use js_agent::usage::{PROC_MEMINFO, ZSWAP_ENABLED};
 
 use super::machine::{Tree, reaching};
 use super::machine_root::open_state_root;
@@ -25,7 +26,7 @@ use crate::cordon::http::{enrol, lease_of};
 use crate::jobs::private;
 use crate::server::T0;
 use crate::support::{
-    AMD_MAC, Host, NVIDIA_CMD, OS_VERSION_CMD, PROFILER_CMD, linux_host, mac_host,
+    AMD_MAC, Host, MEMINFO, NVIDIA_CMD, OS_VERSION_CMD, PROFILER_CMD, linux_host, mac_host,
 };
 use crate::xcodes::with_installed;
 
@@ -359,6 +360,61 @@ fn the_facts_of_a_linux_host_name_its_gpus_and_devices() {
          gpu_class= gpu_devices="
     );
     assert_ne!(line, bare_line);
+}
+
+/// Asserts the swap and zswap parts of a Linux host's line: the swap size in bytes after the
+/// memory (`swap_bytes=68719476736` for 64 GiB, `swap_bytes=0` for none) and the zswap state
+/// after it (`zswap=true`, `zswap=false`), each part absent when its file does not tell; that
+/// equal hosts give equal lines; and that every pair of hosts that differ only in swap (no
+/// `SwapTotal` line, 0, 64 GiB) or zswap (no file, on, off, unreadable text) gives a different
+/// line. It catches a swap added or a zswap turned off during a maintenance run that reads as no
+/// change, so the agent would keep a hello that says the host has no swap.
+#[test]
+fn the_facts_of_a_linux_host_name_its_swap_and_zswap() {
+    let line = |swap: Option<&str>, zswap: Option<&str>| -> String {
+        let mut host = linux_host();
+        host.commands = host.commands.with(NVIDIA_CMD, Err("no driver"));
+        let meminfo = swap.map_or_else(|| MEMINFO.to_owned(), |line| format!("{MEMINFO}{line}"));
+        host.files = host.files.with(PROC_MEMINFO, &meminfo);
+        host.files = match zswap {
+            Some(text) => host.files.with(ZSWAP_ENABLED, text),
+            None => host.files.without(ZSWAP_ENABLED),
+        };
+        host_facts(&host.platform, &host.commands, &host.files, host.metal).unwrap()
+    };
+    let big = Some("SwapTotal:      67108864 kB\nSwapFree:       67108864 kB\n");
+    let none = Some("SwapTotal:             0 kB\n");
+    assert_eq!(
+        line(big, Some("Y\n")),
+        "os=linux arch=x86_64 os_version= cpu_millis=8000 memory_bytes=34359738368 \
+         swap_bytes=68719476736 zswap=true gpus=0 gpu_class= gpu_devices="
+    );
+    assert_eq!(
+        line(none, Some("N\n")),
+        "os=linux arch=x86_64 os_version= cpu_millis=8000 memory_bytes=34359738368 \
+         swap_bytes=0 zswap=false gpus=0 gpu_class= gpu_devices="
+    );
+    assert_eq!(
+        line(none, None),
+        "os=linux arch=x86_64 os_version= cpu_millis=8000 memory_bytes=34359738368 \
+         swap_bytes=0 gpus=0 gpu_class= gpu_devices="
+    );
+    assert_eq!(
+        line(None, Some("y")),
+        "os=linux arch=x86_64 os_version= cpu_millis=8000 memory_bytes=34359738368 \
+         zswap=true gpus=0 gpu_class= gpu_devices="
+    );
+    assert_eq!(line(big, Some("Y\n")), line(big, Some("y")));
+    assert_eq!(line(none, Some("maybe\n")), line(none, None));
+
+    let mut lines = std::collections::BTreeSet::new();
+    for swap in [None, none, big] {
+        for zswap in [None, Some("Y\n"), Some("N\n")] {
+            assert_eq!(line(swap, zswap), line(swap, zswap), "{swap:?} {zswap:?}");
+            assert!(lines.insert(line(swap, zswap)), "{swap:?} {zswap:?}");
+        }
+    }
+    assert_eq!(lines.len(), 9);
 }
 
 /// Asserts the exact line of a Mac: the major version of macOS (`26.1` is `26`), the Apple GPU

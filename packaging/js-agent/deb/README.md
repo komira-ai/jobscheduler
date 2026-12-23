@@ -48,8 +48,8 @@ After writing a package made with `--vm`, the verb checks its VM files
 entry root-owned, exactly these files with these modes, and each file's SHA-256 against the two
 manifests and `SHA256SUMS`.
 
-The package has one maintainer script, `postinst`, which acts at `configure` (and at the abort
-steps that put a configured package back):
+The package has one maintainer script, `postinst`, which acts at `configure` (and, for the first
+two items, at the abort steps that put a configured package back):
 
 1. `systemd-sysusers js-agent.conf` makes the job user `jsjob` (a system account with a group of
    the same name, a uid and gid from the system range, home `/nonexistent`, shell
@@ -70,6 +70,17 @@ steps that put a configured package back):
 3. When `/usr/share/js-agent/vm/SHA256SUMS` exists (the amd64 package with the VM files), on
    `configure` only, it checks every store file against it, with `sha256sum --check --strict --quiet`
    run in `/var/lib/js-vm`. A difference fails the install and names the file.
+4. On `configure` only, it takes over the old ordering drop-in of the agent's unit, which a held
+   operator step wrote on old nodes,
+   `/etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf`: when that path is a
+   regular file holding exactly the bytes that step wrote (compared by SHA-256 with the text the
+   postinst carries), the file is removed, the removal is said on standard error, and
+   `systemctl daemon-reload` runs, which restarts nothing. A file there with any other text is
+   left, and its SHA-256 is named on standard error; a link or a directory there is left and
+   named. None of these fails the install, and neither does a reload that fails nor a host
+   without `systemctl` (each is said on standard error). No other file is touched, the drop-in
+   directory included, and a second install finds nothing to do. The agent does not rest on the
+   ordering: its start check waits for tierstore's mount root (below).
 
 A first install through hostkeeper also makes the same accounts and ranges in the update
 hook's `prepare` (`crates/js-agent/src/update_hook/step/package_setup.rs`), with the same rules:

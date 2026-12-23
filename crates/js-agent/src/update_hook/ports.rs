@@ -191,8 +191,8 @@ impl Holds for StateRoot {
 }
 
 /// The host facts the agent reads when it starts and says hello with, which work on the host
-/// besides an update can change (a new major version of macOS, another GPU): the agent reads
-/// them again only when it starts.
+/// besides an update can change (a new major version of macOS, another GPU, swap added or
+/// resized, zswap turned on or off, an Xcode): the agent reads them again only when it starts.
 pub trait Facts {
     /// The facts, as one line of text: equal facts give equal lines.
     ///

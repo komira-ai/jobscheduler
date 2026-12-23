@@ -23,7 +23,10 @@
 //! [`POSTINST`] runs, which every host that runs the package's units already has, so
 //! hostkeeper's `apt-get install --simulate` still finds nothing to install there but the
 //! package. The postinst makes the job user of the package's `sysusers.d` file and gives it a
-//! subordinate uid and gid range where it has none, and does nothing else; the package has no other maintainer script and no conffiles, and it enables nothing: the
+//! subordinate uid and gid range where it has none, and on `configure` removes the old ordering
+//! drop-in of the agent's unit that a held operator step wrote, when it holds exactly that step's
+//! bytes (then `systemctl daemon-reload`, which restarts nothing), and does nothing else; the
+//! package has no other maintainer script and no conffiles, and it enables nothing: the
 //! host's operator (or hostkeeper, from the hook manifest of the release's targets) starts a unit.
 //!
 //! The binary is never run. It must hold [`version_marker`], the text its `--version` is made
@@ -77,7 +80,10 @@ pub const DEPENDS: &str = "systemd | systemd-standalone-sysusers";
 /// The `postinst` maintainer script (`packaging/js-agent/deb/postinst`): it runs
 /// `systemd-sysusers` on the package's `sysusers.d` file and gives the user a range in each of
 /// `/etc/subuid` and `/etc/subgid` that has none, so the job user that `js-agent-crun.service`
-/// names (`--job-user jsjob`) and its ranges exist once the package is configured.
+/// names (`--job-user jsjob`) and its ranges exist once the package is configured; and it
+/// removes the old ordering drop-in
+/// `/etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf` when it holds exactly the
+/// bytes a held operator step wrote, then runs `systemctl daemon-reload`.
 pub const POSTINST: &str = include_str!("../../../../packaging/js-agent/deb/postinst");
 
 /// One file of the package.
