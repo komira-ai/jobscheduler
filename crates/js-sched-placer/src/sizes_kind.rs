@@ -12,12 +12,16 @@
 //! ([`JobSizes::kind_curve_of`]): under [`KindCurves::Shadow`] it is judged by its flat figure as
 //! before and the placement records the kind curve beside it
 //! (`js_types::CpuPrediction::kind_curve`), for a report to lay against what the job used; under
-//! [`KindCurves::On`] the kind curve is the curve it is judged by, as a class's curve is. Memory
-//! curves stay the class's own.
+//! [`KindCurves::On`] the kind curve is the curve it is judged by, as a class's curve is.
+//!
+//! Under [`KindCurves::On`] the kind's memory curve is read the same way, after the class's and its
+//! target class's: a job none of whose classes has a memory curve with a point at its age, whose
+//! kind has one, is charged the kind's memory curve at its age ([`JobSizes::ahead_of`]); under
+//! [`KindCurves::Shadow`] and [`KindCurves::Off`] it is charged its flat memory figure.
 
 use super::JobSizes;
 
-/// Whether a job whose class has no CPU curve falls back to its kind's: the server's
+/// Whether a job whose class has no CPU or memory curve falls back to its kind's: the server's
 /// `--placement-kind-curves`. Nothing of it is read under `--placement-curves off`, which keeps
 /// no profiles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

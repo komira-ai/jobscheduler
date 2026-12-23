@@ -6,10 +6,13 @@
 //! its last reading, or none yet), and each other such host with a fresh reading, has the sum of:
 //! - each live job's term ([`Engine::live_memory`]): for a job that left its memory at 0, its
 //!   class's curve read from its age, each point the recency-weighted mean of the kept runs still
-//!   running there ([`JobSizes::ahead_of`]); the curve of its target class
-//!   when its own has kept no memory run; its flat figure for the first 62 s when no kept run of
-//!   either remains, with the class's last 32 peaks' mean as the figure and no margin; a job that
-//!   named its memory, or whose record is not read, is its booking for its life. A job with a
+//!   running there ([`JobSizes::ahead_of`]); else, when its class's curve has no point at its age
+//!   (the class kept no memory run, or the job has outlived every run it kept), its target
+//!   class's curve, else its kind's (under `--placement-kind-curves on`), each read from its age
+//!   the same way; else its flat figure for as long as it runs, with the class's last 32 peaks'
+//!   mean as the figure and no margin. A job whose memory demand is not known so keeps a term
+//!   until it ends: its term never drops to nothing while it runs. A job that named its memory,
+//!   or whose record is not read, is its booking for its life. A job with a
 //!   fresh report of its own from its host is corrected by it ([`js_sizing::JobTerm::reported`]):
 //!   its term now is the report, and the correction fades over 62 s, so a report lowers the term
 //!   as it raises it, and nothing is a maximum of the report and the curve;
@@ -38,7 +41,7 @@ use super::Engine;
 use super::curve_room::{LiveJob, leaves_memory};
 use super::memory_room::{FOR_LIFE_MS, HostCharge};
 use crate::map;
-use crate::sizes::{Curves, FLAT_TERM_MS, JobSizes, Resource};
+use crate::sizes::{Ahead, Curves, JobSizes, Resource};
 
 /// The host term, signed: what the reading `used` shows beyond what the jobs it saw are predicted
 /// to hold (`in_reading`) and the scheduler's other leases `leases`, held to the 64 bits the sum
@@ -48,6 +51,17 @@ fn host_term(used: u64, in_reading: u64, leases: u64, saw_jobs: bool) -> i64 {
     let signed = i128::from(used) - i128::from(in_reading) - i128::from(leases);
     let signed = if saw_jobs { signed } else { signed.min(0) };
     signed.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
+}
+
+/// A job's memory term from what its classes say of it (`ahead`; `None` while no host's bounds are
+/// known): its curve when one of them has a point at its age, else its flat figure, or `booked`
+/// while no bounds are known, held for as long as there is ([`FOR_LIFE_MS`]). A job whose memory
+/// is not known is so charged until it ends; the CPU's flat term, which a reading of the host
+/// covers after 62 s, is another ([`Ahead::term`]).
+fn memory_term(ahead: Option<Ahead>, booked: u64) -> JobCurve {
+    let flat = ahead.as_ref().map_or(booked, |ahead| ahead.flat);
+    let curve = ahead.and_then(|ahead| ahead.curve);
+    curve.unwrap_or_else(|| JobCurve::held(flat, FOR_LIFE_MS))
 }
 
 impl Engine {
@@ -97,10 +111,11 @@ impl Engine {
     }
 
     /// What a live job `age_ms` old at `now` is predicted to hold from now, in bytes, before its
-    /// own report corrects it (the module's doc): its class's curve read from its age, its
-    /// flat figure for [`FLAT_TERM_MS`] when its class has none or it has outlived every kept run
-    /// ([`JobSizes::ahead_of`]), its booking for its life when it named its memory or its record is
-    /// not read, and its booking for [`FLAT_TERM_MS`] while no host's bounds are known.
+    /// own report corrects it (the module's doc): the curve of its class, target class or kind
+    /// read from its age, its flat figure for its life when none of them has a point at its age
+    /// ([`JobSizes::ahead_of`]), its booking for its life when it named its memory or its record
+    /// is not read, and its booking for its life while no host's bounds are known
+    /// ([`memory_term`]).
     fn live_memory(&mut self, held: &LiveJob, age_ms: u64, now: FarmTime) -> JobCurve {
         let Some(keys) = &held.mean_keys else {
             return JobCurve::held(held.memory_bytes, FOR_LIFE_MS);
@@ -109,18 +124,15 @@ impl Engine {
         let ahead = self
             .sizes
             .ahead_of(keys, Resource::Memory, (age_ms, now), curves);
-        ahead.map_or_else(
-            || JobCurve::held(held.memory_bytes, FLAT_TERM_MS),
-            |ahead| ahead.term(),
-        )
+        memory_term(ahead, held.memory_bytes)
     }
 
     /// What the queued `job` of the walk under way, booking `booked` flat, is predicted to hold
     /// from its start, in bytes, and is tested by before it is placed and added to its host's sum by
-    /// once placed: its class's curve at age 0 when it left its memory at 0 ([`Engine::live_memory`]
-    /// reads a live job by the same curve at its age), its flat figure for [`FLAT_TERM_MS`] when its
-    /// class has none, `booked` for its life when it named its memory; nothing under
-    /// [`Curves::Off`], which judges no memory by curve.
+    /// once placed: its class's, target class's or kind's curve at age 0 when it left its memory at
+    /// 0 ([`Engine::live_memory`] reads a live job by the same curve at its age), its flat figure
+    /// for its life when none of them has one ([`memory_term`]), `booked` for its life when it
+    /// named its memory; nothing under [`Curves::Off`], which judges no memory by curve.
     pub(super) fn queued_memory(
         &mut self,
         job: &JobRecord,
@@ -138,10 +150,7 @@ impl Engine {
         let ahead = self
             .sizes
             .ahead_of(&keys, Resource::Memory, (0, now), curves);
-        ahead.map_or_else(
-            || JobCurve::held(booked, FLAT_TERM_MS),
-            |ahead| ahead.term(),
-        )
+        memory_term(ahead, booked)
     }
 }
 

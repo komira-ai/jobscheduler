@@ -53,8 +53,10 @@
 //! curve at age 0, as a placement adds it to its host's sum) and where the last point of its
 //! memory curve above 0 ends (its class's memory curve at age 0, as a placement adds it to its
 //! host's memory sum), whichever is later: every kept run of its class had ended by then. A job
-//! whose CPU or memory it named, or whose class has kept no run for its CPU curve or none for its
-//! memory curve, has no end the walk can tell, and is placed on such a held host never.
+//! whose CPU or memory it named, or whose class has kept no run for its CPU curve, or none of whose
+//! class, target class and kind (under `--placement-kind-curves on`) has kept a run for its memory
+//! curve, has no end the walk can tell, and is placed on such a held host never. Its memory curve
+//! is the first of those classes' with a point at age 0 (`JobSizes::ahead_of`).
 //!
 //! **Same size.** Two jobs are the same size when they ask the same of a host and the walk would
 //! offer and judge them alike: the same request but for its key (each job's own id), the same

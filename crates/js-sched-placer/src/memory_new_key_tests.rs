@@ -4,7 +4,8 @@
 //! has kept no run. Such a job is charged by the history nearest to it that has runs: its target
 //! class, the class its `size-class` label names (its target and kind), whose runs are its
 //! sibling actions'. The kind its `size-fallback` label names mixes every target's compiles, and
-//! its mean is a small compile's.
+//! its mean is a small compile's; its curve at a job's age, read when its target class has none,
+//! is the runs of it that reached that age.
 //!
 //! The rig is the farm's case: a host that books 219,119 MiB and whose reading shows 16,445 MiB
 //! beyond its jobs; Mojo compiles of one target, `sdk_exec`, whose coverage test compiles hold
@@ -260,14 +261,28 @@ fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     assert_eq!(jobs, [4_096 * MIB, 4_096 * MIB, 0]);
 }
 
-/// Asserts a key whose target class has kept no run either is charged its flat figure for 62 s,
-/// its kind's mean of 3,264 MiB: a compile of a target that has never run. Catches a target
-/// class with no run taken as a curve of nothing, and the kind's figure lost on the way.
+/// Asserts a key whose target class has kept no run either is charged its kind's curve at its age:
+/// a compile of a target that has never run, 310 s old, is charged what the kind's four runs that
+/// reached its age held, 15,360 MiB (the kind's 28 shorter runs ended at 64 s and are left out),
+/// to their end at 600 s: at 0, 61,999 ms, 62,000 ms and 289,999 ms ahead, and nothing from
+/// 290,000 ms. Catches a target class with no run taken as a curve of nothing, the kind's mean of
+/// 3,264 MiB charged for 62 s instead of its curve (which counted a job holding 15,360 MiB as 0
+/// after 62 s), and the kind's curve lost on the way.
 #[test]
-fn a_key_of_a_target_that_never_ran_is_charged_its_kind_s_mean() {
+fn a_key_of_a_target_that_never_ran_is_charged_its_kind_s_curve() {
     let (mut engine, tables) = farm();
     let key = "komira//src/fresh:fresh mojo_compile cov/tests/t/t";
     let spec = spec_of_action(key, ("fresh.mojo-compile.build", KIND));
-    let jobs = charged_alone(&mut engine, &tables, spec, &[0, 61_999, 62_000]);
-    assert_eq!(jobs, [3_264 * MIB, 3_264 * MIB, 0]);
+    let at = [0, 61_999, 62_000, 289_999, 290_000];
+    let jobs = charged_alone(&mut engine, &tables, spec, &at);
+    assert_eq!(
+        jobs,
+        [
+            FULL_MIB * MIB,
+            FULL_MIB * MIB,
+            FULL_MIB * MIB,
+            FULL_MIB * MIB,
+            0
+        ]
+    );
 }

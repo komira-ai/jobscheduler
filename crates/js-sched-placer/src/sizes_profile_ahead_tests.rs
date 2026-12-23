@@ -143,13 +143,14 @@ fn a_class_with_memory_runs_gives_its_term_in_bytes() {
     assert_eq!(old.values().to_vec(), vec![GIB; 15]);
 }
 
-/// Asserts what a class that has kept no run is charged: its flat figure for 62 s and nothing
-/// after. A class never seen is charged the cold figures of the server (two cores, 4 GiB), its
-/// term [`FLAT_TERM_MS`] long; a class with runs but a job older than every one of them has the
-/// median of its runs' mean CPU as sampled (999 millicores: the CPU time over the wall time the job
-/// records hold) and of their memory samples (1 GiB) the same way, and a job as old as its longest
-/// run has an empty term, not a flat one. Catches a flat term that is not the history's, one that
-/// lasts past the fade, and a job that has outlived its runs read as ended.
+/// Asserts what a class that has kept no run is charged: its flat figure (for CPU, 62 s and nothing
+/// after; a memory figure is held by the host's memory sum for as long as the job runs, not by
+/// [`Ahead::term`]). A class never seen is charged the cold figures of the server (two cores, 4
+/// GiB), its term [`FLAT_TERM_MS`] long; a class with runs but a job older than every one of them
+/// has the median of its runs' mean CPU as sampled (999 millicores: the CPU time over the wall time
+/// the job records hold) and of their memory samples (1 GiB) the same way, and a job as old as its
+/// longest run has an empty term, not a flat one. Catches a flat term that is not the history's,
+/// one that lasts past the fade, and a job that has outlived its runs read as ended.
 #[test]
 fn a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() {
     let tables = Tables::new();

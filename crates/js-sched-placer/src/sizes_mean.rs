@@ -1,6 +1,6 @@
 //! The flat figure of a job's memory term (`docs/design/memory-host-charge.md`, section 3.4): what
-//! a host's memory sum (`crate::engine`'s `memory_sum`) charges for its first 62 s a job of a class
-//! that has kept no memory run, or that has outlived every run it kept.
+//! a host's memory sum (`crate::engine`'s `memory_sum`) charges, for as long as it runs, a job none
+//! of whose class, target class and kind has a memory curve with a point at its age.
 
 use js_jobs::JobRecord;
 use js_sizing::{Bounds, Day, Key};
