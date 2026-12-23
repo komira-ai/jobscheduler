@@ -181,9 +181,9 @@ fn a_trim_logs_the_records_it_deleted_and_warns_when_the_store_fails() {
     assert_eq!(deleted.lines().count(), 1, "{deleted}");
     assert!(deleted.contains("INFO"), "{deleted}");
     assert!(
-        deleted
-            .trim_end()
-            .ends_with(&format!("usage history past its retention deleted pruned={pruned}")),
+        deleted.trim_end().ends_with(&format!(
+            "usage history past its retention deleted pruned={pruned}"
+        )),
         "{deleted}"
     );
     assert_eq!(kept(&store), ["edge", "recent"]);

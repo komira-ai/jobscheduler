@@ -19,7 +19,7 @@
 
 use std::num::NonZeroUsize;
 
-use js_state::{Cond, ResumeToken, ScanRange, Store, Txn};
+use js_state::{Cond, ResumeToken, ScanRange, Store, Txn, Versioned};
 
 use super::JobStore;
 use crate::codec::encode_job;
@@ -83,6 +83,36 @@ impl Stage {
             Stage::Entries => Pass::Done,
         }
     }
+
+    /// The scan of this stage's page: from its start, or past `resume`.
+    fn page(self, resume: Option<&ResumeToken>) -> ScanRange {
+        let scan = ScanRange::new(self.prefix(), SWEEP_BATCH);
+        match resume {
+            Some(token) => scan.resume(token),
+            None => scan,
+        }
+    }
+
+    /// The pass after a page of this stage that ended at `resume` (`None`: the stage's last).
+    fn after_page(self, resume: Option<ResumeToken>) -> Pass {
+        match resume {
+            Some(token) => Pass::Running {
+                stage: self,
+                resume: Some(token),
+            },
+            None => self.after(),
+        }
+    }
+}
+
+/// Where the tick's pass starts on a store whose layout row is `marked`: done when the row
+/// holds this build's layout, else at the start of the job table.
+fn pass_for(marked: Option<&Versioned>) -> Pass {
+    if marked.is_some_and(|row| row.value == keys::index_layout().as_bytes()) {
+        Pass::Done
+    } else {
+        Stage::Jobs.start()
+    }
 }
 
 /// The commit of the first job store to open `store` (one with no schema row): the schema row
@@ -103,13 +133,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// The open's index work (module docs): the backfill of the live spaces, and where the
     /// tick's pass over the tables starts.
     pub(super) fn open_indexes(&self) -> Result<(), JobStoreError> {
-        let layout = keys::index_layout();
-        let marked = self.store.get(keys::INDEXED)?;
-        let pass = if marked.is_some_and(|row| row.value == layout.as_bytes()) {
-            Pass::Done
-        } else {
-            Stage::Jobs.start()
-        };
+        let pass = pass_for(self.store.get(keys::INDEXED)?.as_ref());
         self.backfill_live()?;
         self.sweeps().pass = pass;
         Ok(())
@@ -132,12 +156,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// One page of `stage` from its start or past `resume`, its rows mended and committed, and
     /// where the pass goes on from.
     fn pass_page(&self, stage: Stage, resume: Option<&ResumeToken>) -> Result<Pass, JobStoreError> {
-        let scan = ScanRange::new(stage.prefix(), SWEEP_BATCH);
-        let scan = match resume {
-            Some(token) => scan.resume(token),
-            None => scan,
-        };
-        let page = self.store.scan_range(scan)?;
+        let page = self.store.scan_range(stage.page(resume))?;
         match stage {
             Stage::Jobs => {
                 self.digest_rows(&page.rows)?;
@@ -146,13 +165,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
             Stage::Allocations => self.mend_rows(&page.rows)?,
             Stage::Entries => self.mend_entries(page.rows.into_iter().map(|(k, _)| k).collect())?,
         }
-        let next = match page.resume {
-            Some(token) => Pass::Running {
-                stage,
-                resume: Some(token),
-            },
-            None => stage.after(),
-        };
+        let next = stage.after_page(page.resume);
         if next == Pass::Done {
             let mark = Txn::new().put(keys::INDEXED, keys::index_layout().into_bytes(), Cond::Any);
             // An unconditional put has no precondition to lose.
@@ -165,7 +178,7 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
     /// row an old build ended), each row in a transaction of its own at the version read; a
     /// row another writer changed in between is left to that writer, which writes no
     /// contents of an ended job. A row this build cannot read is left as it is.
-    fn digest_rows(&self, rows: &[(String, js_state::Versioned)]) -> Result<(), JobStoreError> {
+    fn digest_rows(&self, rows: &[(String, Versioned)]) -> Result<(), JobStoreError> {
         let mut txns = Vec::new();
         for (key, row) in rows {
             let Ok(job) = super::job_at(key, &row.value) else {
