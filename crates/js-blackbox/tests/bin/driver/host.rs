@@ -1,6 +1,9 @@
-//! What a driver does in its job: write a file with its mode, ask a plain-HTTP route on the
-//! loopback, pick a free port and a random token, wait on the system's clock. Each failure says what it was doing. Nothing here needs root: the job is an
-//! ordinary user, and every file is the job's own.
+//! What a driver does in its job: write a file with its mode, read what a program wrote to its
+//! log since it started, ask a plain-HTTP route on the loopback, pick a random token, wait on the
+//! system's clock. Each failure says what it was doing. Nothing here needs root: the job is an
+//! ordinary user, and every file is the job's own. No port is picked here: a program under test
+//! binds port 0 and says where it listens (`js_blackbox::health_route`), and the server's clients
+//! dial relays of the driver's (`server.rs`).
 
 use std::fs;
 use std::io::{Read, Write};
@@ -75,12 +78,18 @@ pub fn random_hex() -> String {
     hex::encode(bytes)
 }
 
-/// A port no one listens on, on the loopback, picked by the kernel.
-pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
-        .expect("a free port")
-        .port()
+/// The size of the file at `path`, 0 when there is none: where what a program started now writes
+/// to its end begins.
+pub fn end_of(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |m| m.len())
+}
+
+/// What was written to `path` from byte `from` on ([`end_of`] before the writer started), empty
+/// when the file cannot be read.
+pub fn written_since(path: &Path, from: u64) -> String {
+    let bytes = fs::read(path).unwrap_or_default();
+    let from = usize::try_from(from).map_or(bytes.len(), |from| from.min(bytes.len()));
+    String::from_utf8_lossy(&bytes[from..]).into_owned()
 }
 
 /// Runs `body` with a watch on the system's monotonic clock, probing every

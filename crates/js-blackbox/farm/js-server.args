@@ -3,8 +3,9 @@
 # is where things are: the control host listens on all addresses of an overlay network behind a
 # proxy and keeps its secrets under /run/secrets, its configuration files under
 # /etc/js-lease-server and its state under /var/lib/js-lease-server, while the black-box driver
-# runs this repository's js-lease-server on the job's loopback, on ports it picks, with those
-# three directories in its own scratch directory (the placeholders). The store is the other
+# runs this repository's js-lease-server on the job's loopback, each port 0 (the server binds it,
+# and its clients dial relays of the driver's in front of it), with those three directories in its
+# own scratch directory (the placeholders). The store is the other
 # difference: a Postgres database there, and here a SQLite file in the state directory, which the
 # store file names; the line marked as the test's own below lets the server take it (the server's
 # own black-box tests, crates/js-server-blackbox, name a Postgres database in that file, and the

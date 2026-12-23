@@ -30,9 +30,11 @@
 //!
 //! What the page writes as a path under `/etc/jobscheduler`, `/etc/js-agent`,
 //! `/var/lib/jobscheduler` or `/var/lib/js-agent`, and its ports 7300 and 7301, are moved to the
-//! test's own ([`js_blackbox::relocate`]): the recipe's directory, a scratch directory, and ports
-//! the kernel picks; the page's image, to the same repository and the digest of the image the
-//! registry serves. The scratch root is a tmpfs mounted for the run, so it is on a file system of
+//! test's own ([`js_blackbox::relocate`]): the recipe's directory, a scratch directory, and, for
+//! the ports, port 0 in the server's command line (the server binds each listener itself) and the
+//! driver's relays in front of it in the agent's and the client's, so no port number is picked for
+//! the server to bind later; the page's image, to the same repository and the digest of the image
+//! the registry serves. The scratch root is a tmpfs mounted for the run, so it is on a file system of
 //! its own, as the page's step 2 has it.
 #![cfg(target_os = "linux")]
 
@@ -52,7 +54,7 @@ use nix::mount::{MntFlags, MsFlags, mount, umount2};
 
 #[allow(
     dead_code,
-    reason = "the black-box driver's module; this test uses its files, ports and watch alone"
+    reason = "the black-box driver's module; this test uses its files and watch alone"
 )]
 #[path = "bin/driver/host.rs"]
 mod host;
@@ -87,6 +89,14 @@ fn at_step(step: &str) {
 
 fn need(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("{name} must be set: see the module docs"))
+}
+
+/// `moves` as [`relocate`] takes them.
+fn as_pairs(moves: &[(String, String)]) -> Vec<(&str, &str)> {
+    moves
+        .iter()
+        .map(|(from, to)| (from.as_str(), to.as_str()))
+        .collect()
 }
 
 /// The install page's block that starts with `first`.
@@ -327,24 +337,32 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-install-page");
     let etc = scratch.join("etc");
     host::directory(&etc, 0o700);
-    let (agent_port, job_port) = (host::free_port(), host::free_port());
     let text = |p: &Path| format!("{}/", p.display());
     let (etc_dir, server_dir, agent_dir) = (
         text(&etc),
         text(&scratch.join("server")),
         text(&scratch.join("agent")),
     );
-    let (agent_port, job_port) = (format!(":{agent_port}"), format!(":{job_port}"));
-    let moves = [
+    // The page's paths, user and image moved; its ports are moved apart, the server's to port 0
+    // and the others' to the relays in front of the server once it runs.
+    let paths = [
         ("/etc/jobscheduler/", etc_dir.as_str()),
         ("/etc/js-agent/", etc_dir.as_str()),
         ("/var/lib/jobscheduler/", server_dir.as_str()),
         ("/var/lib/js-agent/", agent_dir.as_str()),
-        (":7300", agent_port.as_str()),
-        (":7301", job_port.as_str()),
         (PAGE_SUBUID_USER, subuid_user.as_str()),
         (page_image.as_str(), image.as_str()),
     ];
+    let with_ports = |agent_port: &str, job_port: &str| -> Vec<(String, String)> {
+        paths
+            .iter()
+            .map(|(from, to)| ((*from).to_owned(), (*to).to_owned()))
+            .chain([
+                (":7300".to_owned(), agent_port.to_owned()),
+                (":7301".to_owned(), job_port.to_owned()),
+            ])
+            .collect()
+    };
 
     // 1. The certificates, and the client token.
     at_step("1. the certificates' recipe");
@@ -376,11 +394,17 @@ fn the_install_page_runs_a_job_from_its_certificates_to_its_result() {
     let pool = page_block(&page, INSTALL_POOL_BLOCK).join("\n") + "\n";
     host::put(&etc.join("agent-pool.toml"), pool, 0o600);
     host::directory(&scratch.join("server"), 0o700);
-    let [server]: [Vec<String>; 1] = page_commands(&page, INSTALL_SERVER, &moves)
+    let server_moves = with_ports(":0", ":0");
+    let [server]: [Vec<String>; 1] = page_commands(&page, INSTALL_SERVER, &as_pairs(&server_moves))
         .try_into()
         .expect("one server command line");
-    let files = server::Files::new(server, (0, 0), etc.join("client-token"), etc.join("ca.pem"));
+    let files = server::Files::new(server, etc.join("client-token"), etc.join("ca.pem"));
     let _server = server::Server::start(&files);
+    let owned_moves = with_ports(
+        &format!(":{}", files.agent_port),
+        &format!(":{}", files.job_port),
+    );
+    let moves = as_pairs(&owned_moves);
 
     // 3. The agent, on a scratch root of its own file system.
     at_step("3. the agent");

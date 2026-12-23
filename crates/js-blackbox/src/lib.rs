@@ -10,7 +10,9 @@
 //! them on an injected clock ([`Watch`]: the driver's is the system's, and it waits for real; the
 //! judge's tests move a clock of their own), the reader of the job service's host list
 //! ([`host`]) and of how many of the agents' requests the server answered ([`agent_answers`]),
-//! and the farm's shapes with the values a test fills in ([`render`]).
+//! the farm's shapes with the values a test fills in ([`render`]), and the readers of where a
+//! program under test says it listens ([`health_route`], [`server_listens`]): each of its
+//! listeners binds port 0, so no port number is picked for it to bind later.
 //!
 //! # The pass conditions
 //!
@@ -98,6 +100,7 @@ mod meminfo;
 mod page;
 mod read;
 mod render;
+mod said;
 mod slice;
 pub mod vm;
 mod walk;
@@ -111,6 +114,7 @@ pub use meminfo::{
 pub use page::{block, commands, relocate};
 pub use read::{AGENT_ROUTES, Heard, HostSeen, REQUESTS, agent_answers, host};
 pub use render::{arguments, render};
+pub use said::{Listens, health_route, server_listens};
 pub use slice::{
     BOOKED_BYTES, Containment, INTACT, JOBS, JobEnd, NEIGHBOUR_BYTES, Neighbour, OomKill, SLICE,
     TOUCHED_BYTES, VM_CPUS, VM_MEMORY_GIB, VMM_ALLOWANCE_MIB, containment_problems, lease_of,

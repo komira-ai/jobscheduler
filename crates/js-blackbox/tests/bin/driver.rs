@@ -7,7 +7,7 @@
 //! The driver drives the released program only from outside: it runs the agent the package
 //! ships, with the farm's connection and identity flags (`farm/js-agent.flags`) and `--no-jobs`,
 //! against this repository's js-lease-server, which it runs with the control host's command line
-//! (`farm/js-server.args`) behind a TCP router that can also send the agent to a stand-in
+//! (`farm/js-server.args`) behind a TCP relay that can also send the agent to a stand-in
 //! answering errors in the server's place, and reads the job service's host list, the server's
 //! metrics (how many of the agent's requests it answered) and the agent's health route
 //! (scenarios.rs, faults.rs). The agent reaches the server by a name that a hosts
@@ -41,9 +41,6 @@ mod namespace;
 #[cfg(target_os = "linux")]
 #[path = "driver/pki.rs"]
 mod pki;
-#[cfg(target_os = "linux")]
-#[path = "driver/router.rs"]
-mod router;
 #[cfg(target_os = "linux")]
 #[path = "driver/scenarios.rs"]
 mod scenarios;
