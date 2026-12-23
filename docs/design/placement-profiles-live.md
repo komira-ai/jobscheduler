@@ -69,7 +69,9 @@ what it books until then, and how the mode is turned on and back off.
    charge at a moment of its age does not change as it outlives shorter runs. Each point is held to the
    cores of the host it is judged on, never more (section 2, "Why held to the host's cores, not a quarter of it").
 2. **A class with no kept run is its flat number**, its sustained level, for the first 62 s of a job and nothing after. This
-   covers classes whose runs carry no usable series, evicted classes, and new classes. There is no margin per job, and on a
+   covers classes whose runs carry no usable series, evicted classes, and new classes. Memory is the exception: a job whose
+   class, target class and kind have no memory curve with a point at its age is its flat memory figure for as long as it
+   runs (item 8). There is no margin per job, and on a
    curve host no slack either: the reading corrects what is wrong (section 2, question 1).
 3. **A cold class** books `--cold-cpu-millis` and `--cold-memory-bytes` (and the `-on <os>` tables), as today
    (section 2).
@@ -86,7 +88,11 @@ what it books until then, and how the mode is turned on and back off.
 7. **The pack limit** reads the host's largest predicted total over the horizon, with the job added. With every class
    flat and no profile kept, and no reading, this is today's sum of bookings (section 3).
 8. **Memory is booked flat on a host that is not judged by memory curve,** from the high end of its recent peaks (`sizing.md`,
-   7.7); on a host that is, it is the sum of the jobs' memory curves ([memory-over-time.md](memory-over-time.md)). A wrong
+   7.7); on a host that is, it is the sum of the jobs' memory curves ([memory-over-time.md](memory-over-time.md)). A job whose
+   memory demand is not known keeps a memory term for as long as it runs, from the nearest known curve: its class's, its
+   target class's, its kind's (under `--placement-kind-curves on`), else its flat memory figure, for its life
+   (`crates/js-sched-placer/src/memory_room.rs`). A compile that grows its memory over minutes is in the sum at the moment
+   it grows, not covered only by readings that have not yet seen it. A wrong
    memory figure can kill a job on a busy host, and that kill teaches no class (section 2).
 9. **Per class, curve booking is automatic.** A class books its curve from its first run. Four checks measure how
    well it fits, and gate nothing: they are logged per class, counted on `/metrics`, and printed by
@@ -169,7 +175,7 @@ is corrected by the host's reading (section 3), not by a margin, and no rule is 
 left out of the points past its end rather than counted 0, rounded to the nearest millicore, with
 no floor (the 250 m step and the clamp of the earlier slot curve are gone), and held to the host's cores per point where a
 host judges it ([curve-sum.md](curve-sum.md), sections 2 and 3). A job whose class has no kept run, or that has outlived every
-kept run, is its flat number for 62 s.
+kept run, is its flat number for 62 s; its memory is its flat memory figure for as long as it runs (item 8).
 - **Why the mean of each slot, not its 90th percentile (REPLAY, below).** While the checks gated the curve, only a
   shaped class booked one, and its 90th percentile per slot was its burst where the burst came. Booked for every
   class, the 90th percentile sits near a class's burst wherever its runs' bursts land: the curves booked 3.02 times
@@ -536,7 +542,11 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   a kind curve booked or would have booked, and how often those runs overran it (a peak more than 25% above the curve's
   peak, the margin of check 3). It sets these against class curves. Before the ruling, the switch to `on` was to wait
   until kind curves overran no more often than class curves; the report now measures that beside `on`.
-- Memory curves stay the class's own. The memory shadow reads no kind curve.
+- Under `on` a job's memory is read from its kind's memory curve too, after its class's and its target class's, when none
+  of those has a point at its age (`crates/js-sched-placer/src/sizes_profile_ahead.rs`); under `shadow` and `off` it is not.
+  The kind of a build farm's action mixes every target of it, so its memory curve at an age is what its runs still running
+  then held: a kind whose short runs end in a minute and whose long compiles grow for minutes reads, past the first minute,
+  as the long compiles alone. The memory shadow reads the same term.
 
 ### Farm-wide, before `on`
 1. **A day of check lines.** At least 24 h of normal builds, from every server task, sorted by time

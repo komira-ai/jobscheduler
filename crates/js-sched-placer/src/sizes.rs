@@ -199,7 +199,7 @@ pub use teach::{BRIDGE_PAGES, Teaching};
 
 pub(crate) use mean::MeanKeys;
 pub(crate) use profile::ahead::{
-    CurveCache, FLAT_TERM_MS, PREDICTION_SLOT_MS, Resource, prediction_slots,
+    Ahead, CurveCache, FLAT_TERM_MS, PREDICTION_SLOT_MS, Resource, prediction_slots,
 };
 
 #[cfg(test)]

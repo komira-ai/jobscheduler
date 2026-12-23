@@ -90,11 +90,14 @@ The terms:
 Jobs charged without a curve of their own class:
 - **A job that names its memory** is charged what it named, for its life.
 - **A job whose class has no kept run** is charged its target class's curve, as if it were its class's, when its target
-  class has a kept run (section 3.4, step G). Else it is charged `f_j`, its class's flat figure (section 3.4), for 62 s and
-  nothing after, corrected by its report like any job: the flat figure stands for its curve.
-- **A job that has outlived every kept run** of its class (none is as old as the job) is charged `f_j` for 62 s, and its
-  report replaces it now, as for any job. The flat figure is the mean of runs that all ended younger than the job; what the
-  job holds now says more of what it will hold than they do, which is why a report carries a job past its runs.
+  class has a kept run (section 3.4, step G), else its kind's curve (the class its `size-fallback` label names) when the
+  kind has one and `--placement-kind-curves` is `on`, the default. Else it is charged `f_j`, its class's flat figure
+  (section 3.4), for as long as it runs, corrected by its report like any job: the flat figure stands for its curve. A
+  job whose memory demand is not known keeps a term until it ends; the reading of its host does not stand in for it.
+- **A job that has outlived every kept run** of its class (none is as old as the job) is read by its target class's or
+  its kind's curve at its age when one of them has a run that long, else charged `f_j` for as long as it runs, and its
+  report replaces its term now, as for any job. The flat figure is the mean of runs that all ended younger than the job;
+  what the job holds now says more of what it will hold than they do, which is why a report carries a job past its runs.
 
 So the total now is the reading (`H(0)` is the reading plus what no reading saw), and no job charged by its class is charged
 below its own fresh report now.
@@ -739,7 +742,7 @@ fades to its curve over 62 s, so it is no floor, and a queued job is tested by i
 | 2 | Weighted mean or last `n` | The weighted mean, over the store that exists: 64 runs, 6 h half-life. For the flat figure, the mean of the last 32 peaks |
 | 3 | The unit | Accept the mean of point maxima (section 3.2). Step A's records measure the sum against the readings |
 | 4 | Runs that were not clean | Memory learns every success, slowed or not; a run that failed or was ended is not learned. The CPU profile keeps a slowed run only when it raises the level |
-| 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the target class's mean, else the fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured; for 62 s, replaced now by the job's own fresh report |
+| 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the kind's rows under `--placement-kind-curves on`; else the target class's mean, else the fallback class's mean, else the client class's mean, else `cold_memory_bytes`, the one figure that is not measured, for as long as the job runs; replaced now by the job's own fresh report |
 | 6 | `M` | The jobs' slice cap as the agent reports it, at 100%. A limit, not a margin |
 | 7 | A wrong prediction | zswap, with no writeback to the swap file. The kernel ends a job only when the slice's memory is full and zswap takes no more. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
 | 8 | Which hosts switch | Those whose agent reports swap and zswap on (Linux) or the compressor on (Mac), one node at a time, after steps A and B. A judged host that reports no swap is refused as `memory-no-swap`, not charged with margins |

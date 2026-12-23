@@ -1,6 +1,7 @@
 //! The memory sum's terms (`docs/design/memory-host-charge.md`): what each live job adds to its
-//! host's sum (its class's curve read from the age it is at, or its flat figure for 62 s when its
-//! class has kept no run or it has outlived every run, corrected by its own fresh report), what
+//! host's sum (its class's curve read from the age it is at, or its flat figure for as long as it
+//! runs when its classes have kept no run or it has outlived every run, corrected by its own fresh
+//! report), what
 //! the host's reading adds beside them, and what a queued job is tested by from age 0
 //! ([`Engine::queued_memory`]). They are read from the sum a walk keeps of a host with a fresh
 //! reading (the rig's capped hosts). Every walk is a whole walk over open hosts at a farm time the
@@ -25,7 +26,7 @@ use crate::engine::jobs::OpenHost;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::room::Room;
 use crate::sizes::curve_rig::{booking, memory_run_at, peak_run, queued_of, run_booking};
-use crate::sizes::{Curves, FLAT_TERM_MS, JobSizes, MeanKeys};
+use crate::sizes::{Curves, JobSizes, MeanKeys};
 
 /// The farm time of the walks, in milliseconds: two half-lives.
 const NOW_MS: u64 = 2 * HALF_LIFE_MS;
@@ -419,12 +420,13 @@ fn an_ended_run_is_left_out_of_the_points_past_its_end() {
     assert_eq!(term_of(&older, "ends-old", &at), [1200, 1200, 0].map(mib));
 }
 
-/// Asserts a class with no kept run is its flat figure for 62 s: the class `plain` records no memory
-/// series, so it keeps no memory run, and its three runs peaked at 1, 2 and 6 GiB. A job of it is
-/// charged their mean, 3 GiB, for 62 s and nothing after, not its flat booking (7.5 GiB), a
-/// percentile of the peaks, a margin or a cold figure. Catches each of those.
+/// Asserts a class with no kept run is its flat figure for as long as the job runs: the class
+/// `plain` records no memory series, so it keeps no memory run, and its three runs peaked at 1, 2
+/// and 6 GiB. A job of it is charged their mean, 3 GiB, from now to the end of its life (at 0, just
+/// before 62 s and at 62 s), not its flat booking (7.5 GiB), a percentile of the peaks, a margin, a
+/// cold figure or nothing once 62 s have passed. Catches each of those.
 #[test]
-fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_62_s() {
+fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
     let (mut engine, tables) = world(Curves::Shadow);
     for (n, peak) in [GIB, 2 * GIB, 6 * GIB].into_iter().enumerate() {
         let job = peak_run(&tables, (&format!("plain-{n}"), "plain"), peak);
@@ -444,17 +446,17 @@ fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_62_s() {
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
     let held = sum_of(&mut engine, "a");
-    let at = [0, FLAT_TERM_MS - 1, FLAT_TERM_MS];
-    assert_eq!(term_of(&held, "plain-run", &at), [3 * GIB, 3 * GIB, 0]);
+    let at = [0, 61_999, 62_000, 10_000_000_000];
+    assert_eq!(term_of(&held, "plain-run", &at), [3 * GIB; 4]);
 }
 
-/// Asserts a key never seen takes the server's cold memory for 62 s: nothing was taught, so the
+/// Asserts a key never seen takes the server's cold memory for its life: nothing was taught, so the
 /// class `fresh`, its client and any fallback have no sample, and a job of it 10 s old on `a`,
-/// booked at the cold memory (4 GiB), is charged 4 GiB for 62 s, while a class-mate 200 s old on
-/// `b` reports holding 10 GiB and is charged its own report. Catches a class live floor (10 GiB on
-/// `a`) and a figure other than the cold memory.
+/// booked at the cold memory (4 GiB), is charged 4 GiB for as long as it runs, while a class-mate
+/// 200 s old on `b` reports holding 10 GiB and is charged its own report. Catches a class live
+/// floor (10 GiB on `a`) and a figure other than the cold memory.
 #[test]
-fn a_key_never_seen_takes_cold_memory_bytes_for_62_s() {
+fn a_key_never_seen_takes_cold_memory_bytes_for_its_life() {
     let (mut engine, tables) = world(Curves::Shadow);
     let model = queued_of(&tables, "fresh-model", "fresh");
     live(
@@ -473,8 +475,8 @@ fn a_key_never_seen_takes_cold_memory_bytes_for_62_s() {
     hear(&mut engine, "a", GIB, NOW_MS - 1_000);
     hear(&mut engine, "b", 11 * GIB, NOW_MS - 1_000);
     let on_a = sum_of(&mut engine, "a");
-    let at = [0, FLAT_TERM_MS - 1, FLAT_TERM_MS];
-    assert_eq!(term_of(&on_a, "fresh-young", &at), [4 * GIB, 4 * GIB, 0]);
+    let at = [0, 61_999, 62_000, 10_000_000_000];
+    assert_eq!(term_of(&on_a, "fresh-young", &at), [4 * GIB; 4]);
     let on_b = sum_of(&mut engine, "b");
     assert_eq!(term_of(&on_b, "fresh-old", &[0]), [10 * GIB]);
 }
@@ -486,11 +488,11 @@ fn a_key_never_seen_takes_cold_memory_bytes_for_62_s() {
 /// now; a job of `short` that started at the walk is its curve, 1 GiB for 20 s, and is not in the
 /// reading. The reading shows 10 GiB: the host term is what it shows beyond what the jobs it saw
 /// are predicted to hold now (1536 MiB and 5 GiB), 3.5 GiB, and the sum at offset 0 is the reading
-/// and the unseen job's 1 GiB: 11 GiB. At 62 s the reports and the reading have faded and only
-/// the named job's 4 GiB is left, for good. A job past every run with no report is its flat
-/// figure (1 GiB) for 62 s on `b`. Catches a job past its runs charged nothing, a named job that
-/// ends, a reading netted of a figure other than what the jobs are predicted to hold, and a job
-/// started since the reading netted from it.
+/// and the unseen job's 1 GiB: 11 GiB. At 62 s the reports and the reading have faded and only the
+/// named job's 4 GiB and the job past every run's flat 1 GiB are left, for good (5 GiB). A job past
+/// every run with no report is its flat figure (1 GiB) for its life on `b`. Catches a job past its
+/// runs charged nothing or only for 62 s, a named job that ends, a reading netted of a figure other
+/// than what the jobs are predicted to hold, and a job started since the reading netted from it.
 #[test]
 fn the_sum_holds_the_host_term_and_jobs_without_a_curve() {
     let (mut engine, tables) = world(Curves::Shadow);
@@ -516,20 +518,20 @@ fn the_sum_holds_the_host_term_and_jobs_without_a_curve() {
     assert_eq!(term_of(&held, "past", &[0]), [1536 * MIB]);
     assert_eq!(term_of(&held, "named", &[0]), [5 * GIB]);
     assert_eq!(term_of(&held, "new", &[0, 19_999, 20_000]), [GIB, GIB, 0]);
-    assert_eq!(held.total_at(62_000), 4 * GIB);
-    assert_eq!(held.total_at(1 << 40), 4 * GIB);
+    assert_eq!(held.total_at(62_000), 5 * GIB);
+    assert_eq!(held.total_at(1 << 40), 5 * GIB);
     let on_b = sum_of(&mut engine, "b");
-    let at = [0, FLAT_TERM_MS - 1, FLAT_TERM_MS];
-    assert_eq!(at.map(|ms| on_b.total_at(ms)), [GIB, GIB, 0]);
+    let at = [0, 61_999, 62_000, 10_000_000_000];
+    assert_eq!(at.map(|ms| on_b.total_at(ms)), [GIB; 4]);
     assert_eq!(jobs_part(&on_b, 0), GIB);
 }
 
-/// Asserts what a queued job is tested by from age 0: four runs of `rise` hold 1000 MiB for 10 s and
-/// then 3000 MiB for 10 s, and a queued job of `rise` is its curve from age 0 (1000 MiB for 10 s,
-/// 3000 MiB for 10, nothing after), a job that names 6 GiB is 6 GiB for its life, and a job of the
-/// class `fresh` (no run of its own) is its client's mean peak, 3000 MiB (the client's history
-/// holds the runs of `rise`), for 62 s rather than the 4 GiB it books; under `off`, which judges
-/// no memory by curve, it is nothing. Catches a queued job charged a margin, a named memory
+/// Asserts what a queued job is tested by from age 0: four runs of `rise` hold 1000 MiB for 10 s
+/// and then 3000 MiB for 10 s, and a queued job of `rise` is its curve from age 0 (1000 MiB for 10
+/// s, 3000 MiB for 10, nothing after), a job that names 6 GiB is 6 GiB for its life, and a job of
+/// the class `fresh` (no run of its own) is its client's mean peak, 3000 MiB (the client's history
+/// holds the runs of `rise`), for its life rather than the 4 GiB it books; under `off`, which
+/// judges no memory by curve, it is nothing. Catches a queued job charged a margin, a named memory
 /// replaced by its class's curve, and a class with no run charged nothing or its booking.
 #[test]
 fn a_queued_job_is_tested_by_its_curve_from_age_0() {
@@ -554,8 +556,8 @@ fn a_queued_job_is_tested_by_its_curve_from_age_0() {
     assert_eq!(by_name.value_at(0), 6 * GIB);
     assert_eq!(by_name.value_at(FOR_LIFE_MS - 1), 6 * GIB);
     let unseen = engine.queued_memory(&fresh, 4 * GIB, now);
-    assert_eq!(unseen.value_at(FLAT_TERM_MS - 1), 3000 * MIB);
-    assert_eq!(unseen.end_ms(), FLAT_TERM_MS);
+    assert_eq!(unseen.value_at(FOR_LIFE_MS - 1), 3000 * MIB);
+    assert_eq!(unseen.end_ms(), FOR_LIFE_MS);
 
     let (mut off, tables) = world(Curves::Off);
     let waiting = queued_of(&tables, "rise-waiting", "rise");
@@ -678,18 +680,18 @@ fn a_point_where_the_new_term_is_zero_does_not_refuse() {
 }
 
 /// Asserts what a job is before any walk has told the engine the hosts' bounds (it reads no class
-/// curve until then): a job that is live is its booking for 62 s, and so is a queued one, whose
+/// curve until then): a job that is live is its booking for its life, and so is a queued one, whose
 /// class has four runs of 1000 MiB; a job that named its memory is its booking for its life, and
 /// a live one whose record is not read yet too. Catches a class's curve read before the bounds that
 /// cap it are known, and a job that is nothing for want of them.
 #[test]
-fn before_the_hosts_bounds_are_known_a_job_is_its_booking_for_62_s() {
+fn before_the_hosts_bounds_are_known_a_job_is_its_booking_for_its_life() {
     let (mut engine, tables) = world(Curves::On);
     teach_all(&mut engine, &tables, "flat", &vec![held(20, 1000); 4]);
     let model = queued_of(&tables, "flat-model", "flat");
     let now = at(NOW_MS);
     let queued = engine.queued_memory(&model, 8 * GIB, now);
-    assert_eq!(queued, JobCurve::held(8 * GIB, FLAT_TERM_MS));
+    assert_eq!(queued, JobCurve::held(8 * GIB, FOR_LIFE_MS));
     let live = |keys: Option<MeanKeys>| LiveJob {
         allocation: AllocationId::from_bits([7; 16]),
         host: host("a"),
@@ -702,7 +704,7 @@ fn before_the_hosts_bounds_are_known_a_job_is_its_booking_for_62_s() {
     };
     let held_live = live(Some(JobSizes::mean_keys_of(&model)));
     let by_booking = engine.live_memory(&held_live, 10_000, now);
-    assert_eq!(by_booking, JobCurve::held(8 * GIB, FLAT_TERM_MS));
+    assert_eq!(by_booking, JobCurve::held(8 * GIB, FOR_LIFE_MS));
     let unread = engine.live_memory(&live(None), 10_000, now);
     assert_eq!(unread, JobCurve::held(8 * GIB, FOR_LIFE_MS));
 }

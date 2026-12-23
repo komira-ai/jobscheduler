@@ -44,8 +44,8 @@ use super::tests::{
     world,
 };
 use crate::engine::rig::{Tables, at, host};
+use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run_at, queued_of, run_booking};
-use crate::sizes::{Curves, FLAT_TERM_MS};
 
 /// The farm time of the walks, in milliseconds (the memory charge's own tests' time).
 const NOW_MS: u64 = 5_000_000;
@@ -403,12 +403,13 @@ fn a_job_in_its_tail_is_its_report_now_fading_to_the_curve_of_the_runs_that_reac
 
 /// Asserts a job that has outlived every kept run of its class is its report now when it has one,
 /// fading to its class's flat figure (the mean of its last 32 peaks, 5,908 MiB: 12 runs of 9,504,
-/// four of 10,560 and 16 of 2,048 MiB, not the 12,800 MiB it books) and the flat figure for 62 s
-/// when it reports nothing. Catches an outlived job charged nothing, its booking, or a report that
-/// stops where its class's runs stopped.
+/// four of 10,560 and 16 of 2,048 MiB, not the 12,800 MiB it books), and the flat figure for as
+/// long as it runs when it reports nothing: at 62 s and after, the report faded away, it is still
+/// 5,908 MiB. Catches an outlived job charged nothing once 62 s have passed, its booking, or a
+/// report that stops where its class's runs stopped.
 #[test]
-fn a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_62_s() {
-    let ms = [0, 20_000, 61_999, 62_000];
+fn a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_life() {
+    let ms = [0, 20_000, 61_999, 62_000, 1 << 40];
     let flat = 5_908 * MIB;
     let over = i64::try_from(LARGE - flat).unwrap();
     let reported = charged_at(Some(710_000), Some(LARGE), &ms);
@@ -416,11 +417,11 @@ fn a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_62_s() {
         LARGE,
         flat + faded_to(over, 20_000),
         flat + faded_to(over, 61_999),
-        0,
+        flat,
+        flat,
     ];
     assert_eq!(reported, expected);
-    assert_eq!(charged_at(Some(710_000), None, &ms), [flat, flat, flat, 0]);
-    assert_eq!(FLAT_TERM_MS, 62_000);
+    assert_eq!(charged_at(Some(710_000), None, &ms), [flat; 5]);
 }
 
 /// Asserts a class-mate's report raises no other job: two jobs 200 s old on `a`, one reporting

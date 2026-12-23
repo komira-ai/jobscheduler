@@ -16,8 +16,10 @@
 //! so a running job is charged what its class held from the age it is at on, with no margin, and
 //! nothing from the moment every run had ended: a running job of `compile` 30 s old is 1 GiB for
 //! its next 30 s, a new one 10 GiB for 20 s and 1 GiB for 40, a job of `link` 10 s old 1 GiB for 30
-//! s and 10 GiB for the 20 after. A queued job is tested by the curve it is charged once placed
-//! (from age 0). The tests give a sum by its total at offsets in milliseconds.
+//! s and 10 GiB for the 20 after. A job as old as its class's longest run or older, with no other
+//! class's curve to read, is charged its flat figure for as long as it runs. A queued job is tested
+//! by the curve it is charged once placed (from age 0). The tests give a sum by its total at
+//! offsets in milliseconds.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -305,14 +307,16 @@ impl Scene {
 }
 
 /// Asserts the rig of these tests: each class with a kept run is charged its curve from the age
-/// of its job on, a class with none its flat figure for 62 s. A job of `compile` 30 s old holds
-/// 1 GiB for its next 30 s; 58 s old, 1 GiB for 2 s; 60 s old (as old as its longest run), nothing;
-/// 61 s old (outlived every run), its flat figure, 10 GiB (the mean of its peaks), for 62 s. A job
-/// of `link` 50 s old holds 10 GiB for 10 s; of `spike` 20 s old, 10 GiB for 10 s and then 1 GiB
-/// for 70; of `short` 10 s old, 2 GiB for 10 s; and a job of a class never taught holds the cold
-/// 4 GiB for 62 s. No term has a margin, a 90th percentile or a floor. Catches a class charged a
-/// flat line where its curve is read, a margin left in a term, and a class with no profile charged
-/// a curve.
+/// of its job on, a class with none its flat figure for as long as the job runs. A job of
+/// `compile` 30 s old holds 1 GiB for its next 30 s; 58 s old, 1 GiB for 2 s; 60 s old (as old as
+/// its longest run) and 61 s old (outlived every run), its flat figure, 10 GiB (the mean of its
+/// peaks), for as long as it runs (the 80 s asserted), as no curve of its class has a point at its
+/// age. A job of `link` 50 s old holds 10 GiB for 10 s; of `spike` 20 s old, 10 GiB for 10 s and
+/// then 1 GiB for 70; of `short` 10 s old, 2 GiB for 10 s; and a job of a class never taught holds
+/// the cold 4 GiB for as long as it runs. No term has a margin, a 90th percentile or a floor.
+/// Catches a class charged a flat line where its curve is read, a margin left in a term, a class
+/// with no profile charged a curve, and a job whose memory is not known charged nothing from the
+/// 62nd second or from the end of its class's longest run.
 #[test]
 fn every_class_with_a_kept_run_is_charged_its_curve_from_its_age() {
     let held = |class: &str, age_ms: u64| {
@@ -333,10 +337,9 @@ fn every_class_with_a_kept_run_is_charged_its_curve_from_its_age() {
     assert_eq!(held("compile", 30_000), compile_30);
     let compile_58 = [g, g, none, none, none, none, none, none, none, none, none];
     assert_eq!(held("compile", 58_000), compile_58);
-    assert_eq!(held("compile", 60_000), [none; 11]);
     let ten = 10 * g;
-    let outlived = [ten, ten, ten, ten, ten, ten, ten, ten, none, none, none];
-    assert_eq!(held("compile", 61_000), outlived);
+    assert_eq!(held("compile", 60_000), [ten; 11]);
+    assert_eq!(held("compile", 61_000), [ten; 11]);
     let link_50 = [ten, ten, ten, ten, none, none, none, none, none, none, none];
     assert_eq!(held("link", 50_000), link_50);
     let (a, b) = (ten, g);
@@ -346,10 +349,7 @@ fn every_class_with_a_kept_run_is_charged_its_curve_from_its_age() {
     let short_10 = [two, two, two, two, none, none, none, none, none, none, none];
     assert_eq!(held("short", 10_000), short_10);
     let cold = 4 * g;
-    let untaught = [
-        cold, cold, cold, cold, cold, cold, cold, cold, none, none, none,
-    ];
-    assert_eq!(held("untaught", 5_000), untaught);
+    assert_eq!(held("untaught", 5_000), [cold; 11]);
 }
 
 /// Asserts a job past its peak: a job of `compile` 30 s old (its peak ended at 20 s), read at the

@@ -1,13 +1,13 @@
-//! A running job whose class, and target class, has kept no memory run, under
+//! A running job whose class, target class and kind have kept no memory run, under
 //! `--placement-curves on` (`docs/design/memory-host-charge.md`, section 1): it is its flat figure
-//! for 62 s, corrected by its own fresh report (replaced by it now, the difference fading over the
-//! 62 s), so it may be charged below its flat figure as well as above; a queued job is tested by
-//! the term it is charged once placed; and a class with no run is never charged a cold figure or a
-//! margin.
+//! for as long as it runs, corrected by its own fresh report (replaced by it now, the difference
+//! fading over 62 s, the flat figure after), so it may be charged below its flat figure as well as
+//! above; a queued job is tested by the term it is charged once placed; and a class with no run is
+//! never charged a cold figure or a margin.
 //!
 //! The scene is the memory sum's own (`memory_room_tests`), with one more class, `nohist`,
 //! taught four runs that each peaked at 2 GiB and recorded no memory series: its flat figure is
-//! 2 GiB and it has kept no memory run. A queued job of it is tested by its 2 GiB for 62 s.
+//! 2 GiB and it has kept no memory run. A queued job of it is tested by its 2 GiB for its life.
 
 use std::collections::BTreeMap;
 
@@ -21,7 +21,6 @@ use super::tests::{
 };
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
-use crate::sizes::FLAT_TERM_MS;
 use crate::sizes::curve_rig::{memory_run, peak_run, queued_of, run_booking};
 
 /// The farm time of the walks, in milliseconds.
@@ -85,11 +84,12 @@ fn big_at(held: &crate::engine::memory_room::HostCharge, offsets_ms: &[u64]) -> 
 }
 
 /// Asserts the rig: `nohist` has kept no memory run, and a queued job of it is tested by its flat
-/// figure, 2 GiB, for 62 s and nothing after. Catches a rig in which `nohist` has a curve, so the
-/// tests here would not reach the branch of a class with no kept run, and a flat figure that is
-/// charged past 62 s or for less.
+/// figure, 2 GiB, for its life: at 0, just before and at 62 s, and an hour on. Catches a rig in
+/// which `nohist` has a curve, so the tests here would not reach the branch of a class with no kept
+/// run, and a flat figure that is charged for 62 s only, so that a job that outlives it counts 0
+/// while it still holds its memory.
 #[test]
-fn nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_62_s() {
+fn nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_its_life() {
     let (mut engine, tables) = scene();
     let probe = queued_of(&tables, "probe", "nohist");
     let key = crate::sizes::JobSizes::key_of(&probe);
@@ -105,18 +105,19 @@ fn nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_62_s() {
     walk(&mut engine, &[probe], &open, &no_jobs, NOW_MS);
     let held = charge(&engine, "a").unwrap();
     let job = JobId::parse("probe").unwrap();
-    let at = [0, FLAT_TERM_MS - 1, FLAT_TERM_MS];
+    let at = [0, 61_999, 62_000, 3_600_000];
     let terms = at.map(|ms| held.job_at(&job, ms).unwrap());
-    assert_eq!(terms, [FLAT, FLAT, 0]);
+    assert_eq!(terms, [FLAT; 4]);
 }
 
 /// Asserts a running job of a class with no kept run, and no target class, that reports holding 20
 /// GiB by a fresh report while its flat figure is 2 GiB, is charged 20 GiB now and its flat 2 GiB
-/// plus the 18 GiB faded after, nothing from 62 s; and that the walk then refuses a queued job of 2
-/// GiB on a host that books 22 GiB, counting 21 GiB (the 20 GiB and the 1 GiB the reading showed
-/// before the job started, which counts in full because a `keeper` job of nothing, started before
-/// the reading, is on the host). Catches the job charged its flat 2 GiB while it holds 20 GiB,
-/// which counted 3 GiB and placed the queued job beside it.
+/// plus the 18 GiB faded after, its flat 2 GiB alone from 62 s on (an hour on too); and that the
+/// walk then refuses a queued job of 2 GiB on a host that books 22 GiB, counting 21 GiB (the 20 GiB
+/// and the 1 GiB the reading showed before the job started, which counts in full because a `keeper`
+/// job of nothing, started before the reading, is on the host). Catches the job charged its flat 2
+/// GiB while it holds 20 GiB, which counted 3 GiB and placed the queued job beside it, and a flat
+/// figure that stops at 62 s.
 #[test]
 fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() {
     let (mut engine, tables) = scene();
@@ -129,12 +130,13 @@ fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() {
     assert!(placed_on(&decided).is_empty());
     let held = charge(&engine, "a").unwrap();
     let over = i64::try_from(REPORT - FLAT).unwrap();
-    let at = [0, 20_000, FLAT_TERM_MS - 1, FLAT_TERM_MS];
+    let at = [0, 20_000, 61_999, 62_000, 3_600_000];
     let terms = [
         REPORT,
         FLAT + faded_to(over, 20_000),
         FLAT + faded_to(over, 61_999),
-        0,
+        FLAT,
+        FLAT,
     ];
     assert_eq!(big_at(&held, &at), terms);
     let refused = memory_refusal(&mut engine, "a");

@@ -51,11 +51,13 @@ past the last point any kept run reached. Its steps fall at `s = k * p - t`, so 
 summed at their own ages, and a term ends where the class's runs end. A new job is a job of age 0.
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its kind's runs (`--placement-kind-curves`,
-on by default), for memory, as its target class's. A job that **has no curve** has its flat figure for the first 62 s and nothing
-after. That is a job whose class, kind (CPU) or target class (memory) has no kept run of the resource, or a job older than
-every kept run (`ClassCurve::at` gives `None`; this is unchanged by the survivor reading). A job exactly as old as the
-longest kept run, at a whole number of periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the
-flat figure. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+on by default), for memory, as its target class's, else its kind's (under the same flag). A job that **has no curve** has, for
+CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
+a job whose class or kind has no kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
+`None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of
+periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the flat figure. For memory it is a job none
+of whose class, target class and kind has a curve with a point at its age: a job older than every kept run of its class, or
+exactly as old as the longest, is read by the next of them that has one. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
 runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its kind's, its client's, and the cold CPU (22 cores by default,
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
 target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
@@ -179,7 +181,8 @@ that is fixed where the run is killed, not here.
 
 The cost is known and is measured by the recorder: the case above (19 compiles that held 82,962 MiB, charged 208,101 MiB at 320 s
 ahead) is again charged as the survivor mean charges it, and the `ended0` definition of `js_host_sum_prediction_*` measures
-the difference. A job older than every kept run is unchanged: it has no curve and is charged its flat figure for 62 s.
+the difference. A job older than every kept run is read by its kin's curve at its age where one has a point there; else it
+has no curve and is charged its flat figure, for 62 s for CPU and for as long as it runs for memory.
 
 ## 9. Known limits
 

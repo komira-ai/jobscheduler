@@ -296,9 +296,11 @@ The terms, in short:
 - a job with a fresh report of its own from its host (at most 15 s old) has its term now replaced by the report, and the
   difference fades to the curve over 62 s; nothing is the larger of the report and the curve, and no class-mate's report is
   read for it;
-- a job that names its memory, or whose record is not read, is charged its booking for its life; a job whose class (and
-  target class) has kept no memory run, or that has outlived every kept run, is charged its flat figure (the mean of its class's
-  last 32 peaks, never a margin; the cold figure only for a class never seen) for 62 s, corrected by its report like any job;
+- a job that names its memory, or whose record is not read, is charged its booking for its life; a job whose class has
+  kept no memory run, or that has outlived every kept run, is charged its target class's curve, else its kind's (under
+  `--placement-kind-curves on`), at its age, and when neither has a point there its flat figure (the mean of its class's last
+  32 peaks, never a margin; the cold figure only for a class never seen) for as long as it runs, corrected by its report
+  like any job;
 - the host's other leases are charged flat at every offset (`L`), and the reading is one signed host term, in full now and
   faded over 62 s;
 - a queued job is tested by its own curve from age 0, the curve it is charged by once placed, and is booked flat in the
@@ -390,8 +392,9 @@ for the recorder alone.
   - The stop table of section 6 watches for late runs.
 - **A burst placed before any of its jobs has grown** is charged each job's curve. Swap carries what the jobs then
   grow past it (`memory-host-charge.md`, section 5).
-- **A job older than every kept run** has no curve and is its flat figure for 62 s, corrected by its report. A job still
-  running past the runs its class kept is the case the correction is for.
+- **A job older than every kept run** is read by its target class's or its kind's curve at its age when one of them has a
+  run that long, else it is its flat figure for as long as it runs, corrected by its report. A job still running past the
+  runs its class kept is the case the correction is for.
 - Between passes the profile can change, through decay weights or a newly taught run. Then a charge can rise at the
   same age. That is the class learning.
 
@@ -764,11 +767,12 @@ The minimum, in the repository's simulator and unit tests:
   reports a swap (or the compressor) is charged.
 - **Judged host:** the room and the store test no memory on it (capacity `u64::MAX`); `booked_memory_refusal`
   still reports the flat figures; two servers deciding on one host are kept apart by `Placement::seen`.
-- **A class with one run or none:** a class with one kept run is charged that run; a class with none is the mean of its last 32
-  peaks for 62 s, and a key never seen the cold memory
-  (`a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_62_s`, `a_key_never_seen_takes_cold_memory_bytes_for_62_s`).
-- **Outlived every run:** a job that outlives every kept run is its flat figure for 62 s, corrected by its report. It is a
-  miss in check 3 only if its memory then rose.
+- **A class with one run or none:** a class with one kept run is charged that run; a class with none is its target class's or
+  its kind's curve when one has a run, else the mean of its last 32 peaks for as long as the job runs, and a key never seen the
+  cold memory
+  (`a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life`, `a_key_never_seen_takes_cold_memory_bytes_for_its_life`).
+- **Outlived every run:** a job that outlives every kept run is its kin's curve at its age, else its flat figure for as long as
+  it runs, corrected by its report. It is a miss in check 3 only if its memory then rose.
 - **The shadow's counts:** under `shadow` the `js_memory_remaining_max_*` counts are those of the sum (its too-low and check
   counts were replaced by the recorder, `js_host_sum_prediction_*`).
 - **A slow job:** a job at half its class's speed is charged below its coming peak, and the reading refuses the next job

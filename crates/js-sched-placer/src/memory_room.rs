@@ -19,8 +19,14 @@
 //!   recency-weighted mean of the kept runs still running there (a run that ended is left out of
 //!   the points past its end, never counted 0, so what a job is charged at a moment of its age does
 //!   not change as it outlives the shorter runs; a term ends where the class's longest run ends); a
-//!   job whose class has kept no run, or that has outlived every kept run, is its flat figure for
-//!   the first 62 s and nothing after; a job that named its memory is its booking for its life. A
+//!   job whose class has kept no run, or that has outlived every kept run, is read the same way by
+//!   its target class's curve, else its kind's (the class its `size-fallback` label names, under
+//!   `--placement-kind-curves on`), from its age; a job none of whose classes has a curve with a
+//!   point at its age is its flat figure (the mean of its class's last 32 peaks, else its target
+//!   class's, its kind's or its client's, else the cold memory) for as long as it runs: a job whose
+//!   memory demand is not known never drops out of the sum while it runs, so a burst of a class
+//!   whose memory grows over minutes, which no reading has seen yet, is charged the growth to
+//!   come; a job that named its memory is its booking for its life. A
 //!   job with a fresh report of its own from its host (at most [`FRESH_MS`] old) is corrected by
 //!   it: the report less its curve now, fading over 62 s. There is no 90th percentile, margin, cap
 //!   at the flat booking or floor;
