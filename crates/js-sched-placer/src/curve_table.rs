@@ -16,7 +16,7 @@ use js_sizing::{HostSum, JobCurve, JobTerm, Peak};
 use js_types::PREDICTION_SLOTS;
 
 use super::super::memory_room::FOR_LIFE_MS;
-use crate::curves::SumView;
+use crate::curves::{SumView, TermTotals};
 use crate::sizes::PREDICTION_SLOT_MS;
 
 /// A curve host's CPU, in millicores, over the offsets ahead.
@@ -28,12 +28,28 @@ pub(in crate::engine) struct HostTable {
     /// The host's cores, in millicores: the most a job can use there at any offset, and the limit
     /// of the sum.
     cores: u64,
+    /// What the live jobs' terms the table was built with add up to, by the history each is read
+    /// from: not the jobs the walk adds.
+    terms: TermTotals,
 }
 
 impl HostTable {
     /// The table of `sum` on a host of `cores` millicores.
     pub(super) fn new(sum: HostSum, cores: u64) -> Self {
-        Self { sum, cores }
+        let terms = TermTotals::new();
+        Self { sum, cores, terms }
+    }
+
+    /// The table with `terms`, what the live jobs' terms of its sum add up to by the history each
+    /// is read from.
+    pub(super) fn with_terms(self, terms: TermTotals) -> Self {
+        Self { terms, ..self }
+    }
+
+    /// What the live jobs' terms the table was built with add up to, by the history each is read
+    /// from.
+    pub(in crate::engine) fn terms(&self) -> &TermTotals {
+        &self.terms
     }
 
     /// The most the host may be predicted to use at an offset: its cores.

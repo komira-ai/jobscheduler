@@ -65,7 +65,7 @@ impl MemoryCurveHosts {
 pub struct CurveSettings {
     /// The hosts that book by curve.
     pub hosts: CurveHosts,
-    /// Whether a class with no curve falls back to its kind's
+    /// Whether a class with no curve, whose target class has none, falls back to its kind's
     /// (`--placement-kind-curves`).
     pub kinds: KindCurves,
     /// The hosts, among those that book CPU by curve, whose memory is booked by the sum of each
@@ -97,6 +97,9 @@ pub struct CurveView {
     /// largest total and the offset it first reaches it at; empty under
     /// [`crate::sizes::Curves::Shadow`].
     pub host_sums: BTreeMap<HostId, SumView>,
+    /// What each curve host's running jobs' CPU terms add up to as the last walk began, by the
+    /// history each is read from ([`TermTotals`]); empty under [`crate::sizes::Curves::Shadow`].
+    pub host_terms: BTreeMap<HostId, TermTotals>,
     /// What each host's predictions of its CPU and memory sums met.
     pub predictions: Predictions,
     /// Classes whose memory profile has kept a run, whose running jobs are read by their class's
@@ -199,6 +202,47 @@ pub struct HostMemoryShadow {
     /// bookings.
     pub judged: Option<SumView>,
 }
+
+/// How far ahead, in milliseconds, the running jobs' CPU terms of a curve host are added up
+/// ([`TermTotals`]): now and 60 s ahead, when the reading's correction has all but faded.
+pub const TERM_OFFSETS_MS: [u64; 2] = [0, 60_000];
+
+/// The history a running job's CPU term on a curve host is read from (`JobSizes::ahead_of`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TermSource {
+    /// Its own class's curve at its age.
+    Class,
+    /// Its target class's curve at its age (its sibling actions'): its own class has kept no CPU
+    /// run.
+    Target,
+    /// Its kind's curve at its age: neither its own class nor its target class has kept a CPU run.
+    Kind,
+    /// Its flat figure for 62 s: none of its classes has kept a CPU run, or it has outlived every
+    /// run of the one it is read by.
+    Flat,
+    /// Its flat booking for its life: it named its CPU, or its record has not been read.
+    Named,
+}
+
+impl TermSource {
+    /// The name `/metrics` labels the source by.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::Target => "target",
+            Self::Kind => "kind",
+            Self::Flat => "flat",
+            Self::Named => "named",
+        }
+    }
+}
+
+/// What a curve host's running jobs' CPU terms add up to, in millicores, by the history each is
+/// read from, at each of [`TERM_OFFSETS_MS`]: each term held to the host's cores, before what the
+/// scheduler holds beyond the jobs and the reading's correction. A source no job is read from has
+/// no entry. Set against what the host used, it names the terms that fill the host's sum.
+pub type TermTotals = BTreeMap<TermSource, [u64; 2]>;
 
 /// How far ahead, in milliseconds, each host's sum is predicted and later compared with what its
 /// readings showed ([`Predictions`]): now, 60 s, 300 s and 900 s.

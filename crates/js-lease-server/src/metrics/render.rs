@@ -12,7 +12,7 @@ use js_jobs::JobState;
 use js_registry::HostMark;
 use js_sched_placer::curves::{
     CurveView, HostErrors, HostMemoryShadow, MemoryShadowView, RECORD_OFFSETS_MS, RecordDefinition,
-    RecordResource, SumView,
+    RecordResource, SumView, TERM_OFFSETS_MS, TermTotals,
 };
 use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
@@ -676,6 +676,28 @@ fn curves(out: &mut String, view: &CurveView) {
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));
+    }
+    host_terms(out, &view.host_terms);
+}
+
+/// The family of what each curve host's running jobs' CPU terms add up to by the history each is
+/// read from (`js_host_cpu_terms_millicores`), now and 60 s ahead: a line for each host, source
+/// a job is read from and offset.
+fn host_terms(out: &mut String, terms: &BTreeMap<HostId, TermTotals>) {
+    let name = "js_host_cpu_terms_millicores";
+    let help = "What each curve host's running jobs' CPU terms added up to as the last placement walk began, in thousandths of a core, each term held to the host's cores, before what the scheduler holds beyond the jobs and the reading's correction: by source, the history each job is read from (class, its own class's curve; target, its target class's, its sibling actions'; kind, its kind's; flat, its flat figure for 62 s; named, its flat booking for its life), offset_seconds ahead (0 or 60). A source no job is read from has no line; under `shadow` no host has one.";
+    family(out, name, "gauge", help);
+    for (host, totals) in terms {
+        let host = label(host.as_str());
+        for (source, at) in totals {
+            for (offset, total) in TERM_OFFSETS_MS.iter().zip(at) {
+                let source = source.label();
+                let seconds = offset / 1000;
+                let labels =
+                    format!("host=\"{host}\",source=\"{source}\",offset_seconds=\"{seconds}\"");
+                let _ = writeln!(out, "{name}{{{labels}}} {total}");
+            }
+        }
     }
 }
 

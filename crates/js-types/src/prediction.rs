@@ -167,13 +167,16 @@ pub struct CpuPrediction {
     /// for a class that books its curve. Otherwise the host judged its flat number.
     pub booked_by_curve: bool,
     /// The curve of its kind (the class its `size-fallback` label names), in millicores per
-    /// slot of its age, when its own class has no curve and its kind has one (in a record of a
+    /// slot of its age, when neither its own class nor its target class (the class its
+    /// `size-class` label names, when it also sends a history key) has a curve and its kind has
+    /// one (in a record of a
     /// release before curves were booked from a class's first run: no curve that passed its four
     /// checks, and a kind's that did): the curve its kind would book it by. With a
     /// [`CpuBasis::Curve`] basis that curve is this one, and booked it
     /// (`--placement-kind-curves on`); with any other basis it booked nothing (`shadow`). `None`
-    /// for a job whose class has a curve, that names no kind or whose kind has none, and in a
-    /// prediction of a release before the field.
+    /// for a job whose class or target class has a curve (in a record of a release before the
+    /// target was read for CPU: whose class has a curve), that names no kind or whose kind has
+    /// none, and in a prediction of a release before the field.
     pub kind_curve: Option<Slots>,
 }
 

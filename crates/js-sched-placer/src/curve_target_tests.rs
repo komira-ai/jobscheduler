@@ -16,11 +16,11 @@ use std::collections::BTreeMap;
 use js_jobs::{JobRecord, JobSpec};
 
 use super::{LIMIT, NOW_MS, engine_in, live, mode, reading, walk};
-use crate::curves::CurveSettings;
+use crate::curves::{CurveSettings, TermSource};
 use crate::engine::Engine;
 use crate::engine::rig::{Tables, at, host};
 use crate::sizes::Curves;
-use crate::sizes::curve_rig::{queued_spec, run_booking, series_run_of, spec_of_action};
+use crate::sizes::curve_rig::{queued_of, queued_spec, run_booking, series_run_of, spec_of_action};
 
 /// The `size-fallback` label of every Mojo compile: its kind.
 const KIND: &str = "mojo-compile.build.kind";
@@ -33,6 +33,9 @@ const JSON: &str = "json.mojo-compile.build";
 
 /// The `size-class` label of `komira`'s compile, the largest of the kind.
 const KOMIRA: &str = "komira.mojo-compile.build";
+
+/// The history key of `komira`'s compile.
+const KOMIRA_KEY: &str = "komira//src/komira:komira mojo_compile komira.mojoc";
 
 /// What a `wns` compile uses after its first 40 s, in millicores: 2 cores.
 const WNS_STEADY: u64 = 2_000;
@@ -81,8 +84,7 @@ fn teach_kind(engine: &mut Engine, tables: &Tables) {
         let spec = spec_of_action(&key, (JSON, KIND));
         teach_run(engine, tables, (&format!("json-{n}"), spec), (&[48; 10], 2));
     }
-    let key = "komira//src/komira:komira mojo_compile komira.mojoc";
-    let spec = spec_of_action(key, (KOMIRA, KIND));
+    let spec = spec_of_action(KOMIRA_KEY, (KOMIRA, KIND));
     teach_run(engine, tables, ("komira-0", spec), (&[1_024; 128], 8));
     for n in 0..3 {
         let test = format!("old{n}");
@@ -169,4 +171,54 @@ fn the_sum_60_s_ahead_is_what_the_targets_recorded_runs_used_at_the_jobs_ages() 
         totals(&mut engine, &[0, 60_000, 290_000, 310_000]),
         vec![now, ahead, WNS_STEADY, 0]
     );
+}
+
+/// Asserts what the view says host `a`'s running jobs' CPU terms add up to, by the history each is
+/// read from, now and 60 s ahead: a compile of `komira` 100 s old is read by its own class (64
+/// cores at both offsets); a compile of a new `wns` test binary 100 s old by its target (2 cores);
+/// a compile of a target that has never run, 400 s old, by the kind, past every `wns` compile,
+/// where `komira`'s alone runs (64 cores); a job of a class no run has taught, which names no
+/// target or kind, by its flat figure for 62 s (its client's median of the runs' means, 3 cores,
+/// at both offsets, 60 s being within the 62); and a job whose record is not read by its flat
+/// booking for its life (1.5 cores). Catches a term counted under another history than the one
+/// it is read from, and a source left out of the view.
+#[test]
+fn the_view_adds_up_a_curve_hosts_cpu_terms_by_the_history_each_is_read_from() {
+    let tables = Tables::new();
+    let mut engine = farm(&tables, &[AGED_MS]);
+    let own = queued_spec(&tables, "own", spec_of_action(KOMIRA_KEY, (KOMIRA, KIND)));
+    live(
+        &mut engine,
+        "a",
+        ("own", 2_000),
+        (Some(&own), Some(AGED_MS)),
+    );
+    let key = "komira//src/new:new mojo_compile tests/first/first";
+    let stranger = spec_of_action(key, ("new.mojo-compile.build", KIND));
+    let stranger = queued_spec(&tables, "stranger", stranger);
+    live(
+        &mut engine,
+        "a",
+        ("stranger", 2_000),
+        (Some(&stranger), Some(400_000)),
+    );
+    let cold = queued_of(&tables, "cold", "cold");
+    live(
+        &mut engine,
+        "a",
+        ("cold", 2_000),
+        (Some(&cold), Some(AGED_MS)),
+    );
+    live(&mut engine, "a", ("unread", 1_500), (None, Some(AGED_MS)));
+    let (placed, waiting) = walk(&mut engine, &[], (&["a"], NOW_MS));
+    assert_eq!((placed, waiting), (BTreeMap::new(), Vec::new()));
+    let expected = BTreeMap::from([
+        (TermSource::Class, [64_000, 64_000]),
+        (TermSource::Target, [WNS_STEADY, WNS_STEADY]),
+        (TermSource::Kind, [64_000, 64_000]),
+        (TermSource::Flat, [3_000, 3_000]),
+        (TermSource::Named, [1_500, 1_500]),
+    ]);
+    let view = engine.curve_view().unwrap();
+    assert_eq!(view.host_terms, BTreeMap::from([(host("a"), expected)]));
 }

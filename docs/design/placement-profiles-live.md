@@ -527,6 +527,8 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   A kind's profile is a class profile keyed as a class of the kind's name. It is bounded, evicted, kept in the store
   and counted in `js_curve_classes` like any other class.
 - **Read.** A job whose class has a curve books its class's curve in every kind mode. If its class has none and its
+  target class has one (the class its `size-class` label names, its sibling actions', `memory-host-charge.md`, section
+  3.4), it books its target class's curve, also in every kind mode, and has no kind curve. If neither has one and its
   kind has one, the job has a kind curve (`crates/js-sched-placer/src/sizes_kind.rs`):
   - Under `shadow` it books flat, as before. Its placement's prediction records the kind curve
     (`CpuPrediction.kind_curve`, tag 12 of the prediction's bytes; `kind_curve_millis` on the wire). A placement with a
@@ -542,6 +544,15 @@ label names (`sizing.md`, section 7.8). The curves now do too.
   a kind curve booked or would have booked, and how often those runs overran it (a peak more than 25% above the curve's
   peak, the margin of check 3). It sets these against class curves. Before the ruling, the switch to `on` was to wait
   until kind curves overran no more often than class curves; the report now measures that beside `on`.
+- **Why the target comes first.** A build farm sends each action's history key as its target, kind and output path, so
+  each action is a class of its own and a new action has no run: about 1,200 such classes an hour were placed on the
+  farm. Read by the kind, a compile of a small test binary 100 s old is charged the mean of the kind's runs at least
+  100 s long, which past the short compiles are the largest targets' compiles alone, tens of cores, where its siblings
+  used 2. The farm's 112-core hosts, each running a few such compiles and using 2 to 83 cores, were predicted 92 to 175
+  cores 5 to 10 s ahead (the reading's correction of -90 to -137 cores fading out) and 72 to 117 cores more than they
+  used 60 s ahead, by both readings of a curve (`ended0` too: every run at least that old outlives the next minute),
+  and refused every queued action until it left the queue after an hour. Read by the target, the action is charged
+  what its siblings used at its age (`curve_target_tests.rs`).
 - Under `on` a job's memory is read from its kind's memory curve too, after its class's and its target class's, when none
   of those has a point at its age (`crates/js-sched-placer/src/sizes_profile_ahead.rs`); under `shadow` and `off` it is not.
   The kind of a build farm's action mixes every target of it, so its memory curve at an age is what its runs still running
