@@ -125,7 +125,7 @@ pub struct JoinedPool {
     pub cpu_millis: u64,
     /// The memory every host books, in bytes, before `memory_percent` cuts it.
     pub memory_bytes: u64,
-    /// The share of `memory_bytes` the pool books (`memory_schedulable_percent`); 90 unless
+    /// The share of `memory_bytes` the pool books (`memory_schedulable_percent`); 100 unless
     /// set ([`MemoryPercent::POOL_DEFAULT`]).
     pub memory_percent: MemoryPercent,
     /// The GPUs every host books.
@@ -556,7 +556,7 @@ mod tests {
         );
     }
 
-    /// `memory_schedulable_percent` on a joined pool is read into `memory_percent` (90 when
+    /// `memory_schedulable_percent` on a joined pool is read into `memory_percent` (100 when
     /// absent, [`MemoryPercent::POOL_DEFAULT`]) and reaches the registry's pool, and a value
     /// outside 1 to 100 is refused naming the key. It catches a key that is refused as
     /// unknown, one that is read and dropped, and a joined pool that books the default

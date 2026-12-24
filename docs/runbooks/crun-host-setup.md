@@ -153,8 +153,8 @@ share because systemd takes no "memory less a reserve"; on a farm node (`MemTota
 | `MemTotal` | 251.7 |
 | `MemoryMax=85%` of `jobscheduler.slice` (`memory.max` 229763780608) | 214.0 |
 | left to the rest of the host (15%) | 37.8 |
-| what the scheduler books at most (`memory_schedulable_percent`, default 90%, of the 214.0 the agent reports as the host's memory) | 192.6 |
-| room above the bookings before the slice's limit | 21.4 |
+| what the scheduler books at most (`memory_schedulable_percent`, default 100%, of the 214.0 the agent reports as the host's memory) | 214.0 |
+| room above the bookings before the slice's limit | 0 |
 
 The 37.8 GiB is for what runs beside the jobs, measured on the build nodes (2026-12-02). At a
 host-wide OOM of a farm node, tierstore (8.4 GiB), SeaweedFS (8.1 GiB) and kbf (7.5 GiB) held
@@ -163,8 +163,7 @@ host-wide OOM of a farm node, tierstore (8.4 GiB), SeaweedFS (8.1 GiB) and kbf (
 before they reached the slice's limit and the OOM killer ran for the whole host, stalling
 hostkeeper. Peaks seen since are higher: SeaweedFS up to 15.6 + 11.0 GiB on one node, and
 tierstore up to 10.1 GiB with two instances during a switch. The package's test holds the share
-to leave at least 36 GiB of a 251.7 GiB host. The limit is above the bookings, so a job within its
-booking is never ended by it; it is in bytes only, with no CPU setting and no `MemoryHigh=`. A
+to leave at least 36 GiB of a 251.7 GiB host. The limit is at or above the bookings; it is in bytes only, with no CPU setting and no `MemoryHigh=`. A
 `MemoryHigh=` below it would slow every process of the slice, the agent and its crun supervisors
 among them, with reclaim once the jobs passed it, so a host over its bookings would stall its
 builds and its heartbeats instead of ending one job that the job service runs again elsewhere.

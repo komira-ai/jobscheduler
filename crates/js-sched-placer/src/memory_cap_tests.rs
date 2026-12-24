@@ -1,6 +1,6 @@
 //! Which hosts the walk judges by memory curve under `--placement-curves on`: a host whose agent
 //! reports a memory cap on its jobs' slice (`memory-cap-bytes`) at or below the memory the host
-//! offers (`docs/design/memory-over-time.md`, section 1, "Only a capped host is judged by curve"),
+//! offers (`docs/design/memory-over-time.md`, section 1, "Which hosts are judged by curve"),
 //! and a Mac whose agent reports macOS's compressor (`compressor`, `true` or `false`). Every other
 //! host keeps the flat memory test of the room and the scheduler's flat memory guard, whatever the
 //! curve mode. A judged host is charged by curve when a swap backs it (swap and zswap on a Linux

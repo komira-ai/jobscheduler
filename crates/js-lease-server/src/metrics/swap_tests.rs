@@ -29,6 +29,7 @@ fn load(seq: u64, swapped: Option<u64>) -> NodeLoad {
         host_nonfile_bytes: Some(2 << 30),
         host_swap_used_bytes: swapped,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: Vec::new(),

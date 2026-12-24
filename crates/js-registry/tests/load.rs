@@ -23,6 +23,7 @@ fn full() -> Wire {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: true,
         covered: vec!["3-7".into(), "0-0".into()],
@@ -74,6 +75,7 @@ fn back(load: &NodeLoad) -> Wire {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: load.actions_cpu_limited,
         covered: load.covered.iter().map(text).collect(),
@@ -175,12 +177,14 @@ fn the_hosts_swap_in_use_converts_and_reads_0_when_absent() {
         let wire = Wire {
             host_swap_used_bytes: Some(sent),
             jobs_memory_bytes: None,
+            nonjob_memory_bytes: None,
             ..full()
         };
         let load = node_load(&wire).unwrap();
         let expected = NodeLoad {
             host_swap_used_bytes: sent,
             jobs_memory_bytes: None,
+            nonjob_memory_bytes: None,
             ..plain.clone()
         };
         assert_eq!(load, expected);
@@ -207,6 +211,7 @@ fn the_round_trip_holds_at_the_extremes_and_when_empty() {
         host_nonfile_bytes: None,
         host_swap_used_bytes: None,
         jobs_memory_bytes: None,
+        nonjob_memory_bytes: None,
         agent_rss_bytes: None,
         actions_cpu_limited: false,
         covered: vec![big.clone()],
@@ -508,5 +513,31 @@ fn the_jobs_memory_converts_and_reads_none_when_absent() {
         };
         assert_eq!(load, expected);
         assert_eq!(load.memory_working_set_bytes, 7_000_000_789);
+    }
+}
+
+/// Asserts the non-job memory reaches the scheduler's load as it was sent, `None` when absent,
+/// and that it and the jobs' memory travel independently: either one set without the other
+/// reads back alone. Catches a registry that drops the non-job figure, under which the placer
+/// judged every uncapped host by the flat test, and one that copies one figure into the other.
+#[test]
+fn the_nonjob_memory_converts_independently_of_the_jobs_memory() {
+    let plain = node_load(&full()).unwrap();
+    assert_eq!(plain.nonjob_memory_bytes, None);
+    for sent in [0, 3 << 30, MAX_MEMORY_BYTES] {
+        let nonjob_only = Wire {
+            nonjob_memory_bytes: Some(sent),
+            ..full()
+        };
+        let load = node_load(&nonjob_only).unwrap();
+        assert_eq!(load.nonjob_memory_bytes, Some(sent));
+        assert_eq!(load.jobs_memory_bytes, None);
+        let jobs_only = Wire {
+            jobs_memory_bytes: Some(sent),
+            ..full()
+        };
+        let load = node_load(&jobs_only).unwrap();
+        assert_eq!(load.jobs_memory_bytes, Some(sent));
+        assert_eq!(load.nonjob_memory_bytes, None);
     }
 }

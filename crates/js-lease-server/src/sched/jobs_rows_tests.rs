@@ -46,7 +46,7 @@ fn world(name: &str, bindings_in_store: bool) -> World {
     let dir = scratch(name);
     let config = config_of(
         dir.path(),
-        &pool(12, 8000, ""),
+        &pool(12, 8000, "memory_schedulable_percent = 90"),
         &["--placement", "js-sched"],
     );
     let manual = ManualClock::new(Timestamp::from_millis(T0));
@@ -403,7 +403,7 @@ fn the_scan_of_stored_bindings_returns_the_readable_ones() {
 /// what its claim reports on each axis without the CPU slack, and the quota default its claim
 /// reports; a host whose claim reports it is offered with `load_admission` true, the slacked
 /// capacity of its claim and no quota default when its claim reports none. Each host's memory
-/// is its claim's cut to the pool's percent (90, the default), though its row was written with
+/// is its claim's cut to the pool's percent (90, which the pool sets), though its row was written with
 /// the pool's whole 16 GiB. It catches a host packed by load that its agent refuses by the
 /// summed bookings, a booking that leaves out the disk its agent books, and a capacity read
 /// from the share the row was written at rather than the pool's.
@@ -445,7 +445,7 @@ fn a_read_offers_a_host_by_the_rule_its_agent_enforces() {
     let old = &offered.open[&host("far-old")];
     assert!(!old.load_admission);
     assert_eq!(old.quota_disk_bytes, Some(3 * GIB));
-    let ninety = js_types::MemoryPercent::POOL_DEFAULT;
+    let ninety = js_types::MemoryPercent::new(90).unwrap();
     let booked = Capacity {
         cpu_millis: 4000,
         memory_bytes: ninety.of(8 * GIB),

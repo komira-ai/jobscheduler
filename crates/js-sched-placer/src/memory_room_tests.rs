@@ -68,7 +68,7 @@ pub(super) fn naming(hosts: &[&str]) -> CurveSettings {
 }
 
 /// Teaches the engine's history the four classes, 24 runs each.
-fn teach(engine: &mut Engine, tables: &Tables) {
+pub(super) fn teach(engine: &mut Engine, tables: &Tables) {
     let compile = [vec![10_240; 20], vec![1_024; 40]].concat();
     let link = [vec![1_024; 40], vec![10_240; 20]].concat();
     let spike = [vec![1_024; 20], vec![10_240; 10], vec![1_024; 70]].concat();

@@ -58,6 +58,15 @@ pub struct Sample {
     /// `file` or `shmem`, and on a Mac, whose agent has no control groups; the rest of the sample
     /// stands.
     pub jobs_memory_bytes: Option<u64>,
+    /// What the host holds outside the jobs, in bytes: `host_nonfile_bytes` less the actions
+    /// cgroup's non-file memory (`memory.current - (file - shmem) - slab_reclaimable`, which
+    /// holds the compressed copies of its pages in zswap, as the host's figure holds zswap's
+    /// pool) and less its `swapcached` (its pages in the swap cache, which the host's figure
+    /// holds and the group counts among its file pages), never below 0. A job's page in swap is
+    /// in neither figure, so nothing of it is taken off. `None` when `host_nonfile_bytes` is
+    /// `None` or the group's non-file memory cannot be read (as for `jobs_memory_bytes`), and on
+    /// a Mac, whose agent has no control groups; the rest of the sample stands.
+    pub nonjob_memory_bytes: Option<u64>,
     /// The agent process's own resident memory, in bytes: `VmRSS` of `/proc/self/status`. `None`
     /// when that file cannot be read or lacks the line, and on a Mac, whose agent does not read
     /// it; the rest of the sample stands.

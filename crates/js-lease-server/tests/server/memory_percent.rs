@@ -171,18 +171,18 @@ async fn a_host_claiming_less_memory_than_the_pool_is_booked_at_its_claim() {
     );
 }
 
-/// Asserts that an agent pool file without the key books 90 percent of the memory a host
-/// claims (the pool default): floor(16 GiB x 90 / 100) is admitted and one byte more is
+/// Asserts that an agent pool file without the key books all of the memory a host
+/// claims (the pool default, 100 percent): the whole claim is admitted and one byte more is
 /// refused `no-capable-host`, and that 0 and 101 are refused at start naming the flag and
 /// the key.
 #[tokio::test]
-async fn the_agent_pool_default_books_ninety_percent_and_bad_values_are_refused() {
+async fn the_agent_pool_default_books_all_of_the_claim_and_bad_values_are_refused() {
     let h = registering("mempct_agents_default", POOL).await;
     session(
         &post(&h, "/v1/agent/hello", None, &claiming("a-1", POOLED)).await,
         "a-1",
     );
-    let cut = POOLED * 90 / 100;
+    let cut = POOLED;
     assert_eq!(
         ask(&h, "over-by-one", cut + 1).await,
         (422, "no-capable-host".to_owned())
@@ -239,13 +239,13 @@ async fn hosts_show_the_claimed_memory_the_percent_and_the_bookable_memory() {
 }
 
 /// Asserts that `GET /v1/pools` and `/status` show an elastic pool's floor memory (1 GiB),
-/// the percent and the bookable memory, and that a pool without the key shows 90 and 90
-/// percent of the floor, rounded down.
+/// the percent and the bookable memory, and that a pool without the key shows 100 and all
+/// of the floor.
 #[tokio::test]
 async fn the_pool_status_shows_the_floor_memory_the_percent_and_the_bookable_memory() {
     for (name, percent, bookable) in [
         ("mempct_pool_status_50", Some("50"), GIB / 2),
-        ("mempct_pool_status_default", None, GIB * 90 / 100),
+        ("mempct_pool_status_default", None, GIB),
     ] {
         let scratch = Scratch::new(name);
         let mut pool = PoolText::elastic(&scratch).set("exec", &quote("none"));
@@ -260,7 +260,7 @@ async fn the_pool_status_shows_the_floor_memory_the_percent_and_the_bookable_mem
         let shown = reply.json()["pools"][0]["memory"].clone();
         let expected = json!({
             "configured_bytes": GIB,
-            "schedulable_percent": percent.map_or(90, |p| p.parse::<u64>().unwrap()),
+            "schedulable_percent": percent.map_or(100, |p| p.parse::<u64>().unwrap()),
             "bookable_bytes": bookable,
         });
         assert_eq!(shown, expected);

@@ -134,17 +134,22 @@ const BOOKING: u64 = 13 * GIB / 2;
 /// What each of those jobs holds once it runs, more than it booked: 7.25 GiB.
 const HELD: u64 = 29 * GIB / 4;
 
-/// Asserts that a farm host in a pool that sets no `memory_schedulable_percent`, whose jobs each
+/// Asserts that a farm host in a pool at `memory_schedulable_percent = 90`, whose jobs each
 /// hold more than they book and whose readings show it, takes jobs only while its measured memory
 /// and the next booking leave room for the most one job has been seen to hold, so the jobs it
 /// took, all at their peak with the host's own services, stay that far below its memory; and that
-/// it still takes them until the next booking would pass the default share, so the room is the
-/// default's tenth and not a host refused early. It catches a default that books all of a host's
+/// it still takes them until the next booking would pass the 90 percent share, so the room is the
+/// margin's tenth and not a host refused early. It catches a share that books all of a host's
 /// memory (the host then takes jobs until its measured memory reaches all of it), and readings
 /// that placement does not count against the share.
 #[test]
 fn a_host_keeps_room_for_a_jobs_peak_when_its_jobs_hold_more_than_they_book() {
-    let mut r = rig("headroom", &pool(1, 88_000, ""), &[], &[]);
+    let mut r = rig(
+        "headroom",
+        &pool(1, 88_000, "memory_schedulable_percent = 90"),
+        &[],
+        &[],
+    );
     r.hello(&hello_of("node", 88_000, FARM_HOST));
     let mut seq = 0;
     let mut read = |r: &Rig, working_set: u64| {
@@ -160,8 +165,8 @@ fn a_host_keeps_room_for_a_jobs_peak_when_its_jobs_hold_more_than_they_book() {
         let measured = SERVICES + took * HELD;
         let Some(host) = r.place(&format!("job-{took}"), 1_000, BOOKING) else {
             assert!(
-                measured + BOOKING > js_types::MemoryPercent::POOL_DEFAULT.of(FARM_HOST),
-                "refused at {measured} measured, below the default share"
+                measured + BOOKING > js_types::MemoryPercent::new(90).unwrap().of(FARM_HOST),
+                "refused at {measured} measured, below the 90 percent share"
             );
             break;
         };
@@ -181,14 +186,17 @@ fn a_host_keeps_room_for_a_jobs_peak_when_its_jobs_hold_more_than_they_book() {
     );
     // Job `k` is taken while 8 GiB + k * 7.25 GiB + 6.5 GiB is within 90% of 252 GiB (226.8 GiB):
     // jobs 0 to 29.
-    assert_eq!(took, 30, "the jobs a farm host takes at the default share");
+    assert_eq!(
+        took, 30,
+        "the jobs a farm host takes at the 90 percent share"
+    );
 }
 
 /// Asserts that the pool's `memory_schedulable_percent` is the engine's rule for queued jobs:
 /// at 80 a host of 16 GiB takes jobs totalling 80% of it, and one byte more is placed
 /// nowhere, while the registry's view of the host still reports the percent and the memory
 /// that may be booked. It catches the engine ignoring the key (which places the fourth job at
-/// the default's 90) and a percent that is not the registry's.
+/// the default's 100) and a percent that is not the registry's.
 #[test]
 fn memory_percent_cuts_bookable_memory_in_the_engine() {
     let percent = "memory_schedulable_percent = 80";

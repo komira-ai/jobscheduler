@@ -124,7 +124,7 @@ what it books until then, and how the mode is turned on and back off.
 | `js-sched` | The pack limit's CPU share can read a per-host figure the placer gives (the largest total of the sum) in place of the summed bookings. The newest window's mean demand as a read-only accessor of the ledger. The minute horizon used for leases is unchanged. |
 | `js-lease-server` | The `on` value, `server.curve_hosts` and its flag `--curve-hosts`, metrics (section 5). |
 | `js-cpu-replay` | `shadow` prints the four checks per class. The trace carries series, so the replay can run the curve mode and its held-out-day gate (section 4). |
-| Agent, wire, store | The agent sends each run's series and, in the heartbeat's load, `jobs_memory_bytes` ([agent-wire.md](agent-wire.md)); the store keeps a class's series in a row of its own, `r` ([curve-sum.md](curve-sum.md), section 6). A job's stored booking and its `cpu.weight` are its flat number (section 2). |
+| Agent, wire, store | The agent sends each run's series and, in the heartbeat's load, `jobs_memory_bytes` and `nonjob_memory_bytes` ([agent-wire.md](agent-wire.md)); the store keeps a class's series in a row of its own, `r` ([curve-sum.md](curve-sum.md), section 6). A job's stored booking and its `cpu.weight` are its flat number (section 2). |
 
 ### Decisions needed
 Section 8 has the questions for the owner, each with a recommendation. In short:
@@ -319,7 +319,7 @@ learned less with every full host, the opposite of what the reading corrects.
   peaks and the heavy mode that came back over the last 256, times 1.2 plus 128 MiB, rounded up to 256 MiB, at least 1 GiB,
   never below the class's kill floor (`sizing.md`, 7.7). The stored booking is that figure in every mode.
 - **A judged host books memory by the sum of its jobs' memory curves** under `on`: every curve host whose agent reports a
-  memory cap (`memory-cap-bytes`) at or below its memory and swap behind its jobs, unless `--memory-curve-hosts` narrows
+  memory cap (`memory-cap-bytes`) at or below its memory, or whose last reading carried `nonjob_memory_bytes`, and swap behind its jobs, unless `--memory-curve-hosts` narrows
   them, and a Mac that reports its compressor. The curve is a class's memory runs as 128 points and a period, a job read at its
   age, a run that ended left out of the points past its end (never counted 0), the host's reading one signed correction fading over 62 s, and no margin
   ([curve-sum.md](curve-sum.md); [memory-over-time.md](memory-over-time.md) for what protects a host when it is wrong).
@@ -929,7 +929,7 @@ against them, not built in this one.
 - **Memory curves by the remaining maximum** (question 4). The first shadow projected a job per slot at the 90th percentile,
   and the margin and the residual carried the risk. Booking by the sum of curves is designed and built in
   [memory-over-time.md](memory-over-time.md) and [curve-sum.md](curve-sum.md), on every curve host
-  whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory unless `--memory-curve-hosts` narrows them.
+  whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, or its non-job memory (`nonjob_memory_bytes`), unless `--memory-curve-hosts` narrows them.
 - **A wait bound after which a job is tested with its flat number** (question 7). It placed the jobs that waited
   where their bursts did not fit.
 - **Throttling or killing on a wrong estimate.** Ruled out by the owner (`cpu-over-time.md` section 7).
