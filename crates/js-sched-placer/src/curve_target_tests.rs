@@ -1,0 +1,172 @@
+//! A build action whose own class has kept no CPU run, on a curve host: its term is read from its
+//! target class (its sibling actions, the class its `size-class` label names) before its kind
+//! (every target of its `size-fallback` label mixed), as its memory is.
+//!
+//! The rig is the farm's case on a host of 88 cores. Each Mojo compile sends a history key of its
+//! target, kind and output path, so each test binary's compile is a class seen once at most. The
+//! kind's runs are 20 library compiles of `json` (20 s at 3 cores), one compile of `komira`, the
+//! largest target (1,024 s at 64 cores), and three earlier compiles of `wns`'s test binaries (320
+//! s: 8 cores for 40 s, then 2 cores), each of a key of its own; those three are `wns`'s target
+//! class. A compile of a new `wns` test binary 100 s old is past every `json` compile, so read by
+//! the kind it is charged the mean of `komira` and the `wns` compiles there, about 17.5 cores,
+//! where it uses what the `wns` compiles used, 2 cores.
+
+use std::collections::BTreeMap;
+
+use js_jobs::{JobRecord, JobSpec};
+
+use super::{LIMIT, NOW_MS, engine_in, live, mode, reading, walk};
+use crate::curves::CurveSettings;
+use crate::engine::Engine;
+use crate::engine::rig::{Tables, at, host};
+use crate::sizes::Curves;
+use crate::sizes::curve_rig::{queued_spec, run_booking, series_run_of, spec_of_action};
+
+/// The `size-fallback` label of every Mojo compile: its kind.
+const KIND: &str = "mojo-compile.build.kind";
+
+/// The `size-class` label of `wns`'s test binaries' compiles: its target and kind.
+const WNS: &str = "wns.mojo-compile.build";
+
+/// The `size-class` label of `json`'s library compiles.
+const JSON: &str = "json.mojo-compile.build";
+
+/// The `size-class` label of `komira`'s compile, the largest of the kind.
+const KOMIRA: &str = "komira.mojo-compile.build";
+
+/// What a `wns` compile uses after its first 40 s, in millicores: 2 cores.
+const WNS_STEADY: u64 = 2_000;
+
+/// What a `wns` compile uses in its first 40 s, in millicores: 8 cores.
+const WNS_START: u64 = 8_000;
+
+/// The age of a running compile of a new `wns` test binary at [`NOW_MS`]: 100 s, past every
+/// `json` compile (20 s) and inside the `wns` compiles (320 s).
+const AGED_MS: u64 = 100_000;
+
+/// How many compiles of new `wns` test binaries run on the host.
+const RUNNING: usize = 5;
+
+/// The history key of the compile of `wns`'s test binary `test`.
+fn wns_key(test: &str) -> String {
+    format!("komira//src/wns:wns mojo_compile tests/readme/bin/{test}")
+}
+
+/// The spec of the compile of `wns`'s test binary `test`.
+fn wns(test: &str) -> JobSpec {
+    spec_of_action(&wns_key(test), (WNS, KIND))
+}
+
+/// A `wns` compile, 4 s a point over 320 s: 8 cores (128 sixteenths) for 40 s, then 2 cores.
+fn wns_series() -> Vec<u16> {
+    [vec![128; 10], vec![32; 70]].concat()
+}
+
+/// Teaches `engine` the run `id` of `spec`, whose CPU series is `points` at `seconds` a point.
+fn teach_run(
+    engine: &mut Engine,
+    tables: &Tables,
+    (id, spec): (&str, JobSpec),
+    (points, seconds): (&[u16], u32),
+) {
+    let job = series_run_of(tables, (id, spec), (points, seconds));
+    assert!(engine.sizes().observe(&job, run_booking()), "{}", job.id);
+}
+
+/// Teaches `engine` the kind's runs (the module docs): 20 compiles of `json`, one of `komira`
+/// and three of `wns`'s test binaries, each of a key of its own.
+fn teach_kind(engine: &mut Engine, tables: &Tables) {
+    for n in 0..20 {
+        let key = format!("komira//src/json:json mojo_compile lib{n}/json.mojoc");
+        let spec = spec_of_action(&key, (JSON, KIND));
+        teach_run(engine, tables, (&format!("json-{n}"), spec), (&[48; 10], 2));
+    }
+    let key = "komira//src/komira:komira mojo_compile komira.mojoc";
+    let spec = spec_of_action(key, (KOMIRA, KIND));
+    teach_run(engine, tables, ("komira-0", spec), (&[1_024; 128], 8));
+    for n in 0..3 {
+        let test = format!("old{n}");
+        let id = format!("wns-{test}");
+        teach_run(engine, tables, (&id, wns(&test)), (&wns_series(), 4));
+    }
+}
+
+/// The record of the compile of a new `wns` test binary, `id`, whose key has never run.
+fn new_wns(tables: &Tables, id: &str) -> JobRecord {
+    queued_spec(tables, id, wns(id))
+}
+
+/// An engine over host `a`, booked by curve, taught the kind's runs, with the compiles of new
+/// `wns` test binaries `ages` running on it, each `age` old at [`NOW_MS`] and booked 2 cores.
+fn farm(tables: &Tables, ages: &[u64]) -> Engine {
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    teach_kind(&mut engine, tables);
+    for (n, age) in ages.iter().enumerate() {
+        let record = new_wns(tables, &format!("running-{n}"));
+        let name = format!("running-{n}");
+        live(
+            &mut engine,
+            "a",
+            (&name, 2_000),
+            (Some(&record), Some(*age)),
+        );
+    }
+    let bounds = crate::sizes::bounds_of(engine.capacities());
+    engine.sizes().set_bounds(bounds);
+    engine
+}
+
+/// The total of host `a`'s table at `offsets` (milliseconds from [`NOW_MS`]), its curves read
+/// afresh.
+fn totals(engine: &mut Engine, offsets: &[u64]) -> Vec<u64> {
+    engine.book.curves.clear();
+    let table = engine.table_of(&host("a"), at(NOW_MS));
+    offsets
+        .iter()
+        .map(|offset| table.total_at(*offset))
+        .collect()
+}
+
+/// Asserts the farm's case: a host whose five running compiles of new `wns` test binaries, 100 s
+/// old, use 2 cores each (its reading over the newest window is 10 cores) takes the compile of
+/// another new `wns` test binary. Each running compile is charged what its target's compiles used
+/// at its age, 2 cores, and the new one 8 cores for 40 s and 2 cores after: the sum is 18 cores at
+/// its fullest on a host of 88. Charged the kind's mean of the long runs at 100 s, about 17.5
+/// cores each, the five fill the host's 88 cores 24 s ahead, once the reading's correction has
+/// faded, and the new compile is refused as `cpu-curve` on a host using 10 cores. Catches a CPU
+/// term of a new action read from its kind while its target class has runs.
+#[test]
+fn a_host_whose_new_actions_use_little_takes_another_by_their_targets_curve() {
+    let tables = Tables::new();
+    let mut engine = farm(&tables, &[AGED_MS; RUNNING]);
+    let used = WNS_STEADY * RUNNING as u64;
+    engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
+    engine.heard(&host("a"), Some(&reading(2, used)), at(NOW_MS));
+    let queued = new_wns(&tables, "queued");
+    let (placed, waiting) = walk(&mut engine, std::slice::from_ref(&queued), (&["a"], NOW_MS));
+    assert_eq!(placed, BTreeMap::from([(queued.id.clone(), host("a"))]));
+    assert_eq!(waiting, Vec::new());
+    let peak = engine.curve_view().unwrap().host_peaks[&host("a")];
+    assert_eq!(peak, used + WNS_START, "within the {LIMIT} m of the host");
+}
+
+/// Asserts that the sum of a host's running compiles of new `wns` test binaries is, now and 60 s
+/// ahead, what their target's recorded compiles used at those ages, to the millicore (every point
+/// of those runs is a whole number of millicores): one compile 10 s old and four 100 s old are
+/// 8 + 4 x 2 = 16 cores now, and 5 x 2 = 10 cores 60 s ahead, when the young one is 70 s old;
+/// 290 s ahead the young one alone is running (300 s old) at 2 cores, and 310 s ahead none is.
+/// Read by the kind, the four aged compiles alone are about 70 cores at both offsets. Catches a
+/// CPU term of a new action read from its kind while its target class has runs, and a term that
+/// goes on past its target's runs.
+#[test]
+fn the_sum_60_s_ahead_is_what_the_targets_recorded_runs_used_at_the_jobs_ages() {
+    let tables = Tables::new();
+    let ages = [10_000, AGED_MS, AGED_MS, AGED_MS, AGED_MS];
+    let mut engine = farm(&tables, &ages);
+    let now = WNS_START + 4 * WNS_STEADY;
+    let ahead = 5 * WNS_STEADY;
+    assert_eq!(
+        totals(&mut engine, &[0, 60_000, 290_000, 310_000]),
+        vec![now, ahead, WNS_STEADY, 0]
+    );
+}

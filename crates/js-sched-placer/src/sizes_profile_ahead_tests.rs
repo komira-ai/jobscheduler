@@ -2,6 +2,8 @@
 //! class's curve read at the job's own age, or its flat figure. Runs of the job tables on the
 //! in-memory fake, each with the series its host recorded; every clock is the test's.
 
+use std::time::Duration;
+
 use js_sizing::{ClassCurve, JobCurve, TailSpans};
 use js_types::sched::FarmTime;
 use js_types::sched::Resources as Capacity;
@@ -13,7 +15,7 @@ use crate::sizes::curve_rig::{
     memory_run_at, memory_run_of, queued_of, queued_spec, series_run, series_run_of,
     spec_of_action, teach_both,
 };
-use crate::sizes::tests::GIB;
+use crate::sizes::tests::{GIB, exited, ran_for};
 use crate::sizes::{Curves, JobSizes, KindCurves, MeanKeys, bounds_of};
 
 /// The farm time every curve is read at.
@@ -258,34 +260,120 @@ fn a_cleared_cache_reads_the_runs_learned_since() {
     );
 }
 
-/// Asserts the stand-ins of a class that has kept no run: its kind's CPU curve when the kind mode
-/// is on (and its flat figure when it is shadow), and its target class's memory curve in either.
-/// A job of class `fresh` whose kind and target have runs of 10 s (a core, 1 GiB) is read by
-/// them: under `on` its CPU term is the kind's ten points of 1,000 millicores, under `shadow` it
-/// has none; its memory term is the target's ten points of 1 GiB in both. Catches a stand-in read
-/// when the mode does not book by it, and a class with no run left with no curve.
+/// The history key of the compile `test` of the target `target`.
+fn action_key(target: &str, test: &str) -> String {
+    format!("komira//src/{target}:{target} mojo_compile cov/tests/{test}/{test}")
+}
+
+/// Asserts the stand-ins of a class that has kept no run: its target class's curve for CPU and
+/// memory in every kind mode, and, for CPU, its kind's only when its target has no curve and the
+/// kind mode is on. The kind `lib.kind` has a run of `lib`'s compile `old` (10 s at a core, and
+/// 1 GiB) and one of `big`'s (10 s at 16 cores). A new compile of `lib` is read by its target, the
+/// `old` run: five points of 1,000 millicores, and ten of 1 GiB, under `on`, `shadow` and `off`,
+/// and it has no kind curve to record, its kind not being the one it is read by. A new compile of
+/// a target that has never run is read by the kind under `on`, the mean of the two runs, between
+/// a core and 16 (and has that kind curve to record), has no curve under `shadow` (but records
+/// the kind curve) and nothing under `off`. Catches a new action's CPU read from its kind while
+/// its target class has runs, a target read only under one kind mode, a kind curve recorded for a
+/// job its target reads, and a stand-in read when the mode does not book by it.
 #[test]
-fn a_class_with_no_run_is_read_by_its_kind_for_cpu_and_its_target_for_memory() {
-    let key = |test: &str| format!("komira//src/lib:lib mojo_compile cov/tests/{test}/{test}");
-    for (kinds, cpu_run) in [(KindCurves::On, true), (KindCurves::Shadow, false)] {
+fn a_class_with_no_run_is_read_by_its_target_and_by_its_kind_only_when_its_target_has_none() {
+    for kinds in [KindCurves::On, KindCurves::Shadow, KindCurves::Off] {
         let tables = Tables::new();
         let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
-        let spec = spec_of_action(&key("old"), ("lib.target", "lib.kind"));
+        let spec = spec_of_action(&action_key("lib", "old"), ("lib.target", "lib.kind"));
         let cpu = series_run_of(&tables, ("old-cpu", spec.clone()), (&[16; 5], 2));
         assert!(sizes.observe(&cpu, bk()));
         let memory = memory_run_of(&tables, ("old-mem", spec), (1, &[1024; 10]));
         assert!(sizes.observe(&memory, bk()));
-        let fresh = spec_of_action(&key("fresh"), ("lib.target", "lib.kind"));
+        let big = spec_of_action(&action_key("big", "old"), ("big.target", "lib.kind"));
+        let big = series_run_of(&tables, ("big-cpu", big), (&[256; 5], 2));
+        assert!(sizes.observe(&big, bk()));
+        let fresh = spec_of_action(&action_key("lib", "fresh"), ("lib.target", "lib.kind"));
         let keys = JobSizes::mean_keys_of(&queued_spec(&tables, "fresh", fresh));
         let cpu = read(&sizes, &keys, (Resource::Cpu, 0));
-        assert_eq!(cpu.has_run, cpu_run, "{kinds:?}");
-        let expected = cpu_run.then(|| vec![1_000; 5]);
-        assert_eq!(cpu.curve.map(|curve| curve.values().to_vec()), expected);
+        assert!(cpu.has_run, "{kinds:?}");
+        let values = cpu.curve.map(|curve| curve.values().to_vec());
+        assert_eq!(values, Some(vec![1_000; 5]), "{kinds:?}");
+        let mut cache = CurveCache::default();
+        assert_eq!(
+            sizes.kind_curve_of(&keys, now(), &mut cache),
+            None,
+            "{kinds:?}"
+        );
         let memory = read(&sizes, &keys, (Resource::Memory, 0));
         assert_eq!(
             memory.curve.map(|curve| curve.values().to_vec()),
             Some(vec![GIB; 10]),
             "{kinds:?}"
+        );
+        let stranger = spec_of_action(&action_key("new", "first"), ("new.target", "lib.kind"));
+        let keys = JobSizes::mean_keys_of(&queued_spec(&tables, "stranger", stranger));
+        let cpu = read(&sizes, &keys, (Resource::Cpu, 0));
+        let booked = cpu.curve.map(|curve| curve.values().to_vec());
+        let mut cache = CurveCache::default();
+        let recorded = sizes.kind_curve_of(&keys, now(), &mut cache);
+        let recorded = recorded.map(|curve| curve.values().to_vec());
+        match kinds {
+            KindCurves::On => {
+                assert!(cpu.has_run);
+                let mixed = booked.expect("the kind books it");
+                assert_eq!(mixed.len(), 5);
+                assert!(
+                    mixed.iter().all(|value| (1_001..16_000).contains(value)),
+                    "{mixed:?}"
+                );
+                assert_eq!(recorded, Some(mixed));
+            }
+            KindCurves::Shadow => {
+                assert_eq!((cpu.has_run, booked), (false, None));
+                assert!(recorded.is_some_and(|curve| curve.len() == 5));
+            }
+            KindCurves::Off => assert_eq!((cpu.has_run, booked, recorded), (false, None, None)),
+        }
+    }
+}
+
+/// Asserts the flat CPU of a class that has kept no CPU sample, which a job is charged for 62 s
+/// when it has no curve: the median of its target class's runs' means before its kind's. `lib`'s
+/// compiles ran three times at 2 cores and `big`'s five times at 40 cores, none with a series, so
+/// no class has a curve: a new compile of `lib` is charged 2,000 millicores, its target's, and a
+/// new compile of a target that has never run 40,000, its kind's (the median of three runs of 2
+/// cores and five of 40). Catches a flat figure read from the kind while the target has samples.
+#[test]
+fn a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kind() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    let runs = [("lib", 3, 20), ("big", 5, 400)];
+    for (target, times, cpu_secs) in runs {
+        for n in 0..times {
+            let class = format!("{target}.target");
+            let spec = spec_of_action(
+                &action_key(target, &format!("old{n}")),
+                (&class, "lib.kind"),
+            );
+            let end = exited(0, GIB, Duration::from_secs(cpu_secs));
+            let id = format!("{target}-{n}");
+            let job = ran_for(
+                &tables,
+                (&id, None),
+                spec,
+                bk(),
+                end,
+                Duration::from_secs(10),
+            );
+            assert!(sizes.observe(&job, bk()), "{id}");
+        }
+    }
+    for (target, flat) in [("lib", 2_000), ("new", 40_000)] {
+        let class = format!("{target}.target");
+        let spec = spec_of_action(&action_key(target, "fresh"), (&class, "lib.kind"));
+        let keys = JobSizes::mean_keys_of(&queued_spec(&tables, &format!("{target}-q"), spec));
+        let cpu = read(&sizes, &keys, (Resource::Cpu, 0));
+        assert_eq!(
+            (cpu.curve, cpu.has_run, cpu.flat),
+            (None, false, flat),
+            "{target}"
         );
     }
 }
