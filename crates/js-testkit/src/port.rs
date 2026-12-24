@@ -11,8 +11,11 @@
 //!   binary runs.
 //! - [`Reserved`]: a port held until the test is ready, and then turned into the
 //!   listener (no second bind, so nothing can come between).
-//! - [`own_loopback_port`]: for a port a *child process* or code that binds by itself
-//!   will bind, so no socket can be handed over.
+//!
+//! A port that a *child process*, or code that binds by itself, is to listen on cannot be
+//! handed over this way and is never picked for it: the child binds port 0 and says which
+//! port it got, and a client that must keep one address across the child's restarts dials
+//! a [`crate::relay::Relay`] in front of it.
 //!
 //! # What holds a port and refuses
 //!
@@ -39,7 +42,7 @@
 //!
 //! The tests below prove the behaviour on the platform they run on, macOS included.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener};
 use std::os::fd::OwnedFd;
 use std::sync::Mutex;
 
@@ -216,55 +219,6 @@ pub fn dead_addr() -> SocketAddr {
     addr
 }
 
-/// An address of this call's own, with a port nothing listens on yet, for a port that
-/// code outside the test (a child process, a function that binds for itself) will bind
-/// and the test cannot hold.
-///
-/// A port number probed on `127.0.0.1` is free only until a test binding
-/// `127.0.0.1:0`, or a connection's source port, takes it. So on Linux the address is
-/// a loopback address of this call's own (127 and three more bytes: the
-/// whole loopback block is the host's own there) that nothing else binds, with a port
-/// probed on it; the one thing that could take the port is a process that chose the
-/// same address. Elsewhere (macOS has only `127.0.0.1`) this is a probed port on
-/// `127.0.0.1` and the window stays; there, prefer [`Reserved::listen`].
-///
-/// # What the address guarantees (Linux)
-/// The address is per process and per call: it is derived from the process id and a
-/// counter of this process's calls (`pid * 16 + call`, kept to 23 bits). Two calls in
-/// one process never share an address. Two concurrent test processes can share one
-/// only if their pids are congruent modulo 2^19 (524288) and they are at the same call
-/// number; with the counter under 15 no other pair of inputs gives the same address.
-/// On other platforms every call returns `127.0.0.1` with a probed port, so nothing
-/// above holds there.
-///
-/// # Panics
-/// After 15 calls in one process, or if no socket can be bound.
-#[must_use]
-pub fn own_loopback_port() -> SocketAddr {
-    let ip = own_loopback_ip();
-    let probe = TcpListener::bind(SocketAddr::new(ip, 0)).expect("bind");
-    probe.local_addr().expect("addr")
-}
-
-#[cfg(target_os = "linux")]
-fn own_loopback_ip() -> IpAddr {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static CALLS: AtomicU32 = AtomicU32::new(0);
-    let call = CALLS.fetch_add(1, Ordering::Relaxed);
-    assert!(call < 15, "more addresses than one process can tell apart");
-    // 23 bits of process and call number under a leading 1 bit: the second byte is
-    // never 0, so never the usual loopback address, and with a call number under 15
-    // the three bytes are never all ones (the block's broadcast address).
-    let host = ((std::process::id().wrapping_mul(16) + call) & 0x7F_FFFF) | 0x80_0000;
-    let [_, a, b, c] = host.to_be_bytes();
-    IpAddr::from([127, a, b, c])
-}
-
-#[cfg(not(target_os = "linux"))]
-fn own_loopback_ip() -> IpAddr {
-    IpAddr::from(Ipv4Addr::LOCALHOST)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,31 +283,5 @@ mod tests {
         let err = TcpStream::connect(addr).expect_err("refused");
         assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused, "{err}");
         drop(held);
-    }
-
-    /// Catches a probed port on the usual loopback address, which another test's
-    /// `127.0.0.1:0` bind can take (Linux; elsewhere only `127.0.0.1` exists).
-    ///
-    /// The helper promises an address that is not `127.0.0.1` and differs per call, not
-    /// that the probed port stays free: any socket may take that number after the probe.
-    /// So the test asserts the promise (the address) and the property it is for, that a
-    /// thief on `127.0.0.1` does not block the address, on ports the test holds itself.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn an_own_address_is_not_the_usual_loopback_and_is_stable() {
-        let a = own_loopback_port();
-        let b = own_loopback_port();
-        assert_ne!(a.ip(), IpAddr::from(Ipv4Addr::LOCALHOST));
-        assert!(a.ip().is_loopback());
-        assert_ne!(a.ip(), b.ip());
-        // A thief holds a number on 127.0.0.1; our address must still bind that number.
-        // Another process may hold it on a wildcard address, so a few fresh numbers are
-        // tried: a bounded retry, and the thief's number is held while we bind.
-        let bound = (0..8).any(|_| {
-            let thief = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("thief");
-            let port = thief.local_addr().expect("addr").port();
-            TcpListener::bind((a.ip(), port)).is_ok()
-        });
-        assert!(bound, "{} never bound next to a 127.0.0.1 thief", a.ip());
     }
 }

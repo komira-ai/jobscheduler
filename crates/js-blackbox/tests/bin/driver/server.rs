@@ -6,6 +6,12 @@
 //!
 //! The server keeps time by a clock the driver moves with the real time, and is ticked as a
 //! real server ticks itself ([`Pump`]); nothing is judged by how long anything takes inside it.
+//!
+//! Every listener of the server binds port 0 at each start, so the kernel picks its port as it
+//! binds and no other program can take it first. The ports its clients dial (the agents', the
+//! job service's) are relays of the driver's ([`js_testkit::relay::Relay`]), bound once when the
+//! files are written and kept across restarts; each start points them at where the server
+//! listens now.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,6 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use js_blackbox::{FARM_POOL, MAC_POOL, SERVER_ARGS, arguments, render};
 use js_lease_server::{Cli, Config, Running, SharedClock, TickHandle, channel_ticker, start};
+use js_testkit::relay::Relay;
 use js_types::{ManualClock, Timestamp};
 use tokio::runtime::Runtime;
 
@@ -46,28 +53,30 @@ arch = \"x86_64\"
 /// How often [`Pump`] moves the server's clock and ticks it.
 const PUMP_EVERY: Duration = Duration::from_millis(250);
 
-/// The server's files and listeners, written once and used by every start.
+/// The server's files and the ports its clients dial, written once and used by every start.
 pub struct Files {
     /// The command line, `js-lease-server` first.
     argv: Vec<String>,
-    /// The agents' port, on the loopback.
+    /// The port the agents reach the server by, on the loopback: the relay `agents`'.
     pub agent_port: u16,
-    /// The job service's port, on the loopback.
+    /// The port the job service is reached by, on the loopback: the relay `jobs`'.
     pub job_port: u16,
     /// The client token the driver calls the job service with.
     pub client_token: PathBuf,
     /// The server's certificate (public, PEM), which the driver and the agent trust.
     pub pem: PathBuf,
-    /// Where the server answers `/metrics` (plain HTTP, on the loopback), when its command line
-    /// names a port for them.
-    pub metrics: Option<std::net::SocketAddr>,
+    /// The relay in front of the server's agents' listener (`--listen`).
+    agents: Relay,
+    /// The relay in front of the server's job service (`--job-listen`).
+    jobs: Relay,
 }
 
 impl Files {
     /// Writes the server's files under `dir`: its private files (tokens, key, store file), its
     /// configuration (the pool files and `agent_ca`, the CA the hosts' certificates chain to),
-    /// its state directory, and its command line; `pem` and `key_pem` are its own certificate and
-    /// key. The ports are picked here and kept across restarts.
+    /// its state directory, and its command line, every listener of which binds port 0; `pem`
+    /// and `key_pem` are its own certificate and key. The ports its clients dial are the relays'
+    /// bound here, kept across restarts.
     pub fn write(dir: &Path, agent_ca: &str, identity: (&str, &str)) -> Files {
         Files::write_with_pool(dir, agent_ca, identity, FARM_POOL)
     }
@@ -81,7 +90,6 @@ impl Files {
         (pem, key_pem): (&str, &str),
         linux_pool: &str,
     ) -> Files {
-        let [agent_port, job_port, ready_port, metrics_port] = crate::host::free_ports();
         let private_files = dir.join("server-private");
         let etc = dir.join("server-etc");
         let state = dir.join("server-state");
@@ -120,10 +128,10 @@ impl Files {
         let args = render(
             SERVER_ARGS,
             &BTreeMap::from([
-                ("agent_port", agent_port.to_string()),
-                ("job_port", job_port.to_string()),
-                ("ready_port", ready_port.to_string()),
-                ("metrics_port", metrics_port.to_string()),
+                ("agent_port", "0".to_owned()),
+                ("job_port", "0".to_owned()),
+                ("ready_port", "0".to_owned()),
+                ("metrics_port", "0".to_owned()),
                 ("secrets", text(&private_files)),
                 ("etc", text(&etc)),
                 ("state", text(&state)),
@@ -132,28 +140,29 @@ impl Files {
         .unwrap_or_else(|e| panic!("the server's arguments: {e}"));
         let mut argv = vec!["js-lease-server".to_owned()];
         argv.extend(arguments(&args));
-        Files {
-            metrics: Some(std::net::SocketAddr::from(([127, 0, 0, 1], metrics_port))),
-            ..Files::new(argv, (agent_port, job_port), client_token, server_pem)
-        }
+        Files::new(argv, client_token, server_pem)
     }
 
-    /// The server's agents' port on the loopback, where the router sends the agent.
+    /// The port the agents reach the server by, as an address on the loopback, where the router
+    /// sends the agent.
     pub fn agent_addr(&self) -> std::net::SocketAddr {
         std::net::SocketAddr::from(([127, 0, 0, 1], self.agent_port))
     }
 
-    /// The files of a server whose command line is `argv` (`js-lease-server` first), whose agents'
-    /// and job service's ports are `ports`, and which the driver calls with `client_token`;
-    /// `pem` is its certificate, empty for a server without TLS. Its metrics are not read.
-    pub fn new(argv: Vec<String>, ports: (u16, u16), client_token: PathBuf, pem: PathBuf) -> Files {
+    /// The files of a server whose command line is `argv` (`js-lease-server` first, its `--listen`
+    /// and `--job-listen` on port 0 of the loopback), and which the driver calls with
+    /// `client_token`; `pem` is its certificate, empty for a server without TLS. The relays its
+    /// clients dial are bound here.
+    pub fn new(argv: Vec<String>, client_token: PathBuf, pem: PathBuf) -> Files {
+        let (agents, jobs) = (Relay::start(), Relay::start());
         Files {
             argv,
-            agent_port: ports.0,
-            job_port: ports.1,
+            agent_port: agents.addr().port(),
+            job_port: jobs.addr().port(),
             client_token,
             pem,
-            metrics: None,
+            agents,
+            jobs,
         }
     }
 }
@@ -166,7 +175,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts the server with the command line of `files`.
+    /// Starts the server with the command line of `files`, and points the relays of `files` at
+    /// where its listeners are.
     pub fn start(files: &Files) -> Server {
         let cli = Cli::try_parse_from(files.argv.clone())
             .unwrap_or_else(|e| panic!("the server refuses the control host's command line: {e}"));
@@ -183,6 +193,10 @@ impl Server {
             .block_on(start(config, SharedClock::new(clock.clone()), ticker))
             .unwrap_or_else(|e| panic!("the server does not start: {e}"));
         let pump = Pump::start(clock, ticks, runtime.handle().clone());
+        files.agents.to(running.addr());
+        if let Some(job) = running.job_addr() {
+            files.jobs.to(job);
+        }
         Server {
             running: Some(running),
             pump: Some(pump),
@@ -191,10 +205,16 @@ impl Server {
     }
 
     /// Stops the server as a SIGTERM does (its drain, then its exit), and starts it again over
-    /// the same files: a restart.
+    /// the same files: a restart. Its listeners bind new ports; its clients' stay the relays'.
     pub fn restart(&mut self, files: &Files) {
         self.stop();
         *self = Server::start(files);
+    }
+
+    /// Where the server answers `/metrics` (plain HTTP, on the loopback) since its last start,
+    /// when its command line names a listener for them.
+    pub fn metrics(&self) -> Option<std::net::SocketAddr> {
+        self.running.as_ref().and_then(Running::metrics_addr)
     }
 
     fn stop(&mut self) {

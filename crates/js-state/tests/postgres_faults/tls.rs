@@ -373,9 +373,7 @@ fn failures_that_are_not_the_handshakes_keep_their_kind() {
         "{refused:?}"
     );
 
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let port = closed.local_addr().expect("the address").port();
-    drop(closed);
+    let port = js_testkit::port::dead_addr().port();
     let nobody = through(&database.url(), port, "sslmode=require");
     let refused = open(&PostgresConfig::parse(&nobody).expect("parses")).err();
     assert!(

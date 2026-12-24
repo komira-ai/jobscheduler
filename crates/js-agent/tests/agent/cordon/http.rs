@@ -366,9 +366,7 @@ fn an_answer_that_is_not_a_host_reading_is_not_understood() {
 /// (status 2) or as a refusal.
 #[test]
 fn a_server_that_cannot_be_reached_is_a_server_error() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("https://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let url = format!("https://{}", js_testkit::port::dead_addr());
     let files = Scratch::new("cordon_http_closed");
     let identity = self_signed(&files, "mac-1");
     let (cert, key) = (

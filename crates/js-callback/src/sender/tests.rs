@@ -3,7 +3,7 @@
 //! certificate, and the only time limit a test reaches is one whose receiver never answers.
 
 use std::io;
-use std::net::{IpAddr, TcpListener};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::receiver::{Authority, HOST, Receiver, url_of};
@@ -226,11 +226,7 @@ fn each_failure_is_retried_with_backoff() {
         Box::new(names.clone()),
         authority.roots(),
     );
-    let closed = TcpListener::bind("127.0.0.1:0")
-        .expect("binds loopback")
-        .local_addr()
-        .expect("an address")
-        .port();
+    let closed = js_testkit::port::dead_addr().port();
     let stranger = Receiver::start(&Authority::new(), &[&status(200)]);
     let unknown = Names::new(vec![None]);
     let empty = Names::new(vec![at(&[])]);

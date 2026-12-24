@@ -32,13 +32,9 @@ fn scratch(name: &str) -> TestDir {
     TestDir::under(env!("CARGO_TARGET_TMPDIR"), &format!("machine-{name}"))
 }
 
-/// A port nothing listens on: bound, noted and released.
+/// A port nothing listens on, held for the test binary's run so no other program can take it.
 fn closed_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    js_testkit::port::dead_addr().port()
 }
 
 /// Writes `text` to `path` with the mode `mode`.

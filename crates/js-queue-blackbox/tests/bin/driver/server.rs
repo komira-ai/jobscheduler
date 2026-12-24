@@ -3,6 +3,10 @@
 //! `farm/js-server.args`), its secrets, configuration and state in a scratch directory of the
 //! scenario's, its store a database of the run's Postgres server; and the driver's two ways of
 //! talking to it besides the stand-in hosts: the job service's HTTP gateway and `/metrics`.
+//!
+//! Every listener of the server binds port 0, so the kernel picks its port as it binds and no
+//! other program can take it first; the driver reads where each is from what the server writes
+//! once it listens (`js_blackbox::server_listens`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,10 +17,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use js_blackbox::{FARM_POOL, MAC_POOL, SERVER_ARGS, arguments, render};
+use js_blackbox::{FARM_POOL, MAC_POOL, SERVER_ARGS, arguments, render, server_listens};
 use js_queue_blackbox::config::{ClassedClient, config_file};
 use js_queue_blackbox::metrics::Scrape;
-use js_queue_blackbox::ports::Reserved;
 use rustls::crypto::ring::default_provider;
 use serde_json::{Value, json};
 use ureq::Agent;
@@ -50,6 +53,9 @@ const START_LIMIT: Duration = Duration::from_secs(120);
 
 /// One GiB.
 pub const GIB: u64 = 1 << 30;
+
+/// `server.listen` of a configuration file: port 0 of a loopback address of its own.
+const OTHER_LISTEN: &str = "127.0.0.2:0";
 
 /// The pool file of the stand-in hosts, which the command line's own test pool
 /// (`pool-no-jobs.toml`) names: the farm's Linux pool (its heartbeat, its execution mode and the
@@ -175,12 +181,6 @@ pub fn number(value: &Value) -> Option<u64> {
 /// The server's files and command line, written once for a scenario.
 pub struct Files {
     argv: Vec<String>,
-    /// The agents' port.
-    pub agent_port: u16,
-    /// The job service's port.
-    pub job_port: u16,
-    /// The metrics port.
-    pub metrics_port: u16,
     /// The operator's token (`--token-file`), which the driver reads every job with.
     pub operator: String,
     /// The token of the farm's client (`--client-token kbf=...`).
@@ -235,25 +235,15 @@ impl Files {
         }
         put(&etc.join("tls.pem"), &ctx.pki.server.cert, 0o444)?;
         put(&etc.join("agent-client-ca.pem"), &ctx.pki.ca_pem(), 0o444)?;
-        // Every port the server binds, picked together so that no two are the same (a port
-        // picked and let go may be picked again), and let go before the server binds them.
-        let ports = Reserved::loopback(5)
-            .and_then(|reserved| reserved.ports())
-            .map_err(|e| format!("loopback ports: {e}"))?;
-        let [agent_port, job_port, ready_port, metrics_port, listen_port] = ports[..] else {
-            return Err(format!(
-                "loopback ports: 5 asked for, {} given",
-                ports.len()
-            ));
-        };
+        // Every listener on port 0: the server binds each, and says where (`Server::start`).
         let text = |p: &Path| p.display().to_string();
         let args = render(
             SERVER_ARGS,
             &BTreeMap::from([
-                ("agent_port", agent_port.to_string()),
-                ("job_port", job_port.to_string()),
-                ("ready_port", ready_port.to_string()),
-                ("metrics_port", metrics_port.to_string()),
+                ("agent_port", "0".to_owned()),
+                ("job_port", "0".to_owned()),
+                ("ready_port", "0".to_owned()),
+                ("metrics_port", "0".to_owned()),
                 ("secrets", text(&private_files)),
                 ("etc", text(&etc)),
                 ("state", text(&state)),
@@ -279,17 +269,16 @@ impl Files {
                     class: *class,
                 });
             }
-            let listen = format!("127.0.0.1:{listen_port}");
-            let file = config_file(&argv, &pools, &listen, &clients).map_err(|e| e.to_string())?;
+            // `server.listen` on another loopback address than `server.agent_listen` (the
+            // command line's `--listen`, port 0 too): the server refuses the two the same.
+            let file =
+                config_file(&argv, &pools, OTHER_LISTEN, &clients).map_err(|e| e.to_string())?;
             let path = etc.join("js-server.toml");
             put(&path, &file, 0o444)?;
             argv = vec!["--config".to_owned(), text(&path)];
         }
         Ok(Files {
             argv,
-            agent_port,
-            job_port,
-            metrics_port,
             operator,
             farm_client,
             classed: tokens,
@@ -322,7 +311,7 @@ pub struct Server {
 impl Server {
     /// Starts the released server under the root with the command line of `files`, and waits
     /// until it says it is listening (or ends, which is the failure, with the end of its
-    /// output).
+    /// output); where its listeners are is what it wrote by then.
     pub fn start(ctx: &Ctx, files: Files) -> Result<Server, String> {
         let jobs = agent(&ctx.pki.server, None)?;
         let plain = Agent::config_builder()
@@ -352,10 +341,16 @@ impl Server {
             }
         });
         // A guard against a server that neither listens nor exits, never a pass condition.
+        let mut printed = Vec::new();
         let listening = loop {
             match heard.recv_timeout(START_LIMIT) {
-                Ok(line) if line.starts_with("listening on") => break true,
-                Ok(_) => {}
+                Ok(line) => {
+                    let listens = line.starts_with("listening on");
+                    printed.push(line);
+                    if listens {
+                        break true;
+                    }
+                }
                 Err(_) => break false,
             }
         };
@@ -370,12 +365,31 @@ impl Server {
                 tail.join("\n")
             ));
         }
+        // Its log's lines for each listener came before `listening on`: the log is written as
+        // each listener is bound, and the line only once the start is done.
+        let said = format!(
+            "{}\n{}",
+            printed.join("\n"),
+            fs::read_to_string(&log_path).unwrap_or_default()
+        );
+        let listens = server_listens(&said);
+        let (Some(agents), Some(job), Some(metrics)) = (
+            listens.agents.or(listens.listen),
+            listens.job,
+            listens.metrics,
+        ) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "the server did not say where each of its listeners is: {listens:?}"
+            ));
+        };
         Ok(Server {
             pid: child.id(),
             child,
-            agent_port: files.agent_port,
-            job_port: files.job_port,
-            metrics_port: files.metrics_port,
+            agent_port: agents.port(),
+            job_port: job.port(),
+            metrics_port: metrics.port(),
             operator: files.operator,
             farm_client: files.farm_client,
             classed: files.classed,

@@ -17,13 +17,13 @@ use js_blackbox::{
 };
 use js_client::Client;
 use js_testkit::dir::TestDir;
+use js_testkit::relay::Relay;
 
 use crate::agent::{self, Agent, HOST_ID, NAMED_SERVER};
 use crate::faults::{name_not_found, server_busy, server_errors};
 use crate::host::{http_get, watch};
 use crate::namespace::Hosts;
 use crate::pki::{ca, host_identity, server_identity};
-use crate::router::Router;
 use crate::server::{Files, Server};
 use crate::stub::Answering;
 
@@ -32,8 +32,11 @@ pub struct Rig {
     pub agent: Agent,
     pub server: Server,
     pub files: Files,
-    /// The forwarder in front of the server's agent port, which the agent reaches the server by.
-    pub router: Router,
+    /// The relay in front of the server's agent port, which the agent reaches the server by: it
+    /// passes each connection on to the server, to the stand-in that answers in the server's
+    /// place, or to nothing, and a change of where it goes ends the connections it holds, so the
+    /// agent's next request is the first to go the new way.
+    pub router: Relay,
     /// The stand-in the router sends the agent to while the server's errors last.
     pub stub: Answering,
     /// The hosts file that names the server ([`NAMED_SERVER`]) for the agent.
@@ -104,7 +107,8 @@ impl Rig {
         let (server_pem, server_key_pem) = (server_id.pem.clone(), server_id.key_pem.clone());
         let files = Files::write(scratch, &ca.pem(), (&server_pem, &server_key_pem));
         let server = Server::start(&files);
-        let router = Router::start(files.agent_addr());
+        let router = Relay::start();
+        router.to(files.agent_addr());
         let stub = Answering::start(&server_id.der, &server_id.key_der);
         let client = Client::connect(
             &format!("https://127.0.0.1:{}", files.job_port),
@@ -119,7 +123,7 @@ impl Rig {
             scratch,
             &server_pem,
             (&identity.0, &identity.1),
-            router.addr.port(),
+            router.addr().port(),
         );
         let mut rig = Rig {
             agent,
@@ -170,8 +174,8 @@ impl Rig {
     /// `/metrics`, or why that cannot be read.
     pub fn answered(&self) -> Result<u64, String> {
         let addr = self
-            .files
-            .metrics
+            .server
+            .metrics()
             .ok_or_else(|| "the server's command line names no metrics port".to_owned())?;
         let (status, body) = http_get(addr, "/metrics")?;
         if status != 200 {

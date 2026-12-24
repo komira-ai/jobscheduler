@@ -3,7 +3,6 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -50,10 +49,9 @@ impl Drop for Scratch {
     }
 }
 
-/// An address nothing listens on.
+/// An address nothing listens on, held so that no other program can take it.
 fn closed() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}", listener.local_addr().unwrap())
+    format!("http://{}", js_testkit::port::dead_addr())
 }
 
 struct Ran {
