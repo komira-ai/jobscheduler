@@ -8,8 +8,8 @@
 //! largest target (1,024 s at 64 cores), and three earlier compiles of `wns`'s test binaries (320
 //! s: 8 cores for 40 s, then 2 cores), each of a key of its own; those three are `wns`'s target
 //! class. A compile of a new `wns` test binary 100 s old is past every `json` compile, so read by
-//! the kind it is charged the mean of `komira` and the `wns` compiles there, about 17.5 cores,
-//! where it uses what the `wns` compiles used, 2 cores.
+//! the kind it is charged a weighted mean of `komira` and the `wns` compiles there, many times
+//! what it uses, which is what the `wns` compiles used, 2 cores.
 
 use std::collections::BTreeMap;
 
@@ -133,10 +133,10 @@ fn totals(engine: &mut Engine, offsets: &[u64]) -> Vec<u64> {
 /// old, use 2 cores each (its reading over the newest window is 10 cores) takes the compile of
 /// another new `wns` test binary. Each running compile is charged what its target's compiles used
 /// at its age, 2 cores, and the new one 8 cores for 40 s and 2 cores after: the sum is 18 cores at
-/// its fullest on a host of 88. Charged the kind's mean of the long runs at 100 s, about 17.5
-/// cores each, the five fill the host's 88 cores 24 s ahead, once the reading's correction has
-/// faded, and the new compile is refused as `cpu-curve` on a host using 10 cores. Catches a CPU
-/// term of a new action read from its kind while its target class has runs.
+/// its fullest on a host of 88. Charged the kind's mean of the long runs at 100 s, where
+/// `komira`'s 64 cores weigh in, the five are charged far above the 10 cores the host reads, and
+/// once the reading's correction has faded the new compile is refused as `cpu-curve`. Catches a
+/// CPU term of a new action read from its kind while its target class has runs.
 #[test]
 fn a_host_whose_new_actions_use_little_takes_another_by_their_targets_curve() {
     let tables = Tables::new();

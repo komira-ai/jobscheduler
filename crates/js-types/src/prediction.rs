@@ -1,8 +1,8 @@
 //! What placement predicted for one attempt of a job when it placed it ([`Prediction`]): the
-//! job's own CPU and memory, by its class's curve (or its kind's) or as one flat number and why,
-//! its kind's curve when its class has none, and the host's
-//! CPU and memory as the placer projected them over the next 128 s and the rest of its horizon, beside which a report lays
-//! what the job and its host then used.
+//! job's own CPU and memory, by its class's curve (or its target class's, or its kind's) or as
+//! one flat number and why, its kind's curve when neither its class nor its target class has
+//! one, and the host's CPU and memory as the placer projected them over the next 128 s and the
+//! rest of its horizon, beside which a report lays what the job and its host then used.
 //!
 //! A prediction is made under `--placement-curves shadow` and `on` only, when the placer has
 //! profiles and per-host tables to predict from. It is kept with the attempt's allocation and,
@@ -142,8 +142,9 @@ impl CurveChecks {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuBasis {
     /// Its class has a curve (it has kept a CPU run; in a record of a release before, it passed
-    /// its four checks), or its class has none and its kind's curve books it
-    /// ([`CpuPrediction::kind_curve`]): that curve, in millicores per slot of its age.
+    /// its four checks), or its class has none and its target class's curve books it, or neither
+    /// has one and its kind's curve books it ([`CpuPrediction::kind_curve`]): that curve, in
+    /// millicores per slot of its age.
     Curve(Slots),
     /// The job named its CPU: it is predicted to use what it named.
     Named,

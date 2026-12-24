@@ -663,7 +663,8 @@ impl JobSizes {
     }
 
     /// What `key`'s class predicts of a job's CPU, for a job that left its CPU at 0, given
-    /// `curve`, the job's term at age 0 ([`JobSizes::ahead_of`]) when its class has a curve: that
+    /// `curve`, the job's term at age 0 ([`JobSizes::ahead_of`]) when its class, its target class
+    /// or (under `--placement-kind-curves on`) its kind has a curve: that
     /// curve in the slots of a prediction ([`prediction_slots`]) when there is one; else
     /// [`CpuBasis::NoProfile`] while no profiles are kept or the hosts' bounds are not known, or for
     /// a class with no profile; else (a class whose profile has kept no CPU run)

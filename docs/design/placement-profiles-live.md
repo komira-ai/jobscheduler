@@ -515,10 +515,10 @@ for a curve from the first run, with more runs adding fidelity. Each class's are
 - **`shadow` gains three columns:** `CPU peak over %`, `CPU series usable %`, and `CPU checks hold`, which is `yes`
   when all four hold at the class's last line (it was `CPU curve` while the checks gated the curve).
 
-### The kind's curve, when a class has none (`--placement-kind-curves`)
+### The kind's curve, when a class and its target have none (`--placement-kind-curves`)
 A class books its own curve from its first kept run, and a new class has none yet; a class whose runs carry no usable
-series never has one. Flat sizing already falls back from a class to its kind, the class its `size-fallback`
-label names (`sizing.md`, section 7.8). The curves now do too.
+series never has one. Such a class reads its target class's curve first (below). Flat sizing already falls back from a
+class to its kind, the class its `size-fallback` label names (`sizing.md`, section 7.8). The curves now do too.
 - **Taught.** While `--placement-kind-curves` (key `server.placement_kind_curves`) is `shadow` or `on`, and profiles are
   kept (`--placement-curves shadow` or `on`), each run is checked and taught to its kind's two profiles as well as its
   class's. A run that is no success also counts in the kind's check 4, and a kill counts in the kind's memory check 3.
@@ -539,20 +539,19 @@ label names (`sizing.md`, section 7.8). The curves now do too.
     the kind.
   - Under `off`, no kind is taught and no kind curve is read.
 - **Measured, and `on` by the owner's ruling.** The owner ruled that every job is booked by a curve from its first
-  run, so `on` is the default: a job of a new class books its kind's curve from the kind's first kept run, as a class
-  books its own. `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
+  run, so `on` is the default: a job of a new class whose target has no curve books its kind's curve from the kind's
+  first kept run, as a class books its own. `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements
   a kind curve booked or would have booked, and how often those runs overran it (a peak more than 25% above the curve's
   peak, the margin of check 3). It sets these against class curves. Before the ruling, the switch to `on` was to wait
   until kind curves overran no more often than class curves; the report now measures that beside `on`.
 - **Why the target comes first.** A build farm sends each action's history key as its target, kind and output path, so
-  each action is a class of its own and a new action has no run: about 1,200 such classes an hour were placed on the
-  farm. Read by the kind, a compile of a small test binary 100 s old is charged the mean of the kind's runs at least
-  100 s long, which past the short compiles are the largest targets' compiles alone, tens of cores, where its siblings
-  used 2. The farm's 112-core hosts, each running a few such compiles and using 2 to 83 cores, were predicted 92 to 175
-  cores 5 to 10 s ahead (the reading's correction of -90 to -137 cores fading out) and 72 to 117 cores more than they
-  used 60 s ahead, by both readings of a curve (`ended0` too: every run at least that old outlives the next minute),
-  and refused every queued action until it left the queue after an hour. Read by the target, the action is charged
-  what its siblings used at its age (`curve_target_tests.rs`).
+  each action is a class of its own and a new action has no run. Read by the kind, a compile of a small test binary
+  100 s old is charged the mean of the kind's runs at least 100 s long, which past the short compiles are the largest
+  targets' compiles alone, tens of cores, where its siblings used a few. Hosts running a few such compiles were
+  predicted far fuller than their readings, now and 60 s ahead, by both readings of a curve (`ended0` too: every run at
+  least that old outlives the next minute), and refused every queued action. Read by the target, the action is charged
+  what its siblings used at its age (`curve_target_tests.rs`). `js_host_cpu_terms_millicores` shows, per host, which
+  history the terms filling its sum are read from.
 - Under `on` a job's memory is read from its kind's memory curve too, after its class's and its target class's, when none
   of those has a point at its age (`crates/js-sched-placer/src/sizes_profile_ahead.rs`); under `shadow` and `off` it is not.
   The kind of a build farm's action mixes every target of it, so its memory curve at an age is what its runs still running
