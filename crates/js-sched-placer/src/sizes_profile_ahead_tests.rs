@@ -337,9 +337,11 @@ fn a_class_with_no_run_is_read_by_its_target_and_by_its_kind_only_when_its_targe
 /// Asserts the flat CPU of a class that has kept no CPU sample, which a job is charged for 62 s
 /// when it has no curve: the median of its target class's runs' means before its kind's. `lib`'s
 /// compiles ran three times at 2 cores and `big`'s five times at 40 cores, none with a series, so
-/// no class has a curve: a new compile of `lib` is charged 2,000 millicores, its target's, and a
-/// new compile of a target that has never run 40,000, its kind's (the median of three runs of 2
-/// cores and five of 40). Catches a flat figure read from the kind while the target has samples.
+/// no class has a curve: a new compile of `lib` is charged its target's figure, and a new compile
+/// of a target that has never run its kind's (the median of three runs of 2 cores and five of
+/// 40), each a run's mean over the 10 s and 2 ms the rig's record measures as its wall: 1,999
+/// and 39,992 millicores. Catches a flat figure read from the kind while the target has
+/// samples.
 #[test]
 fn a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kind() {
     let tables = Tables::new();
@@ -365,7 +367,7 @@ fn a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kind() {
             assert!(sizes.observe(&job, bk()), "{id}");
         }
     }
-    for (target, flat) in [("lib", 2_000), ("new", 40_000)] {
+    for (target, flat) in [("lib", 1_999), ("new", 39_992)] {
         let class = format!("{target}.target");
         let spec = spec_of_action(&action_key(target, "fresh"), (&class, "lib.kind"));
         let keys = JobSizes::mean_keys_of(&queued_spec(&tables, &format!("{target}-q"), spec));

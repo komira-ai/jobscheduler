@@ -178,8 +178,9 @@ fn the_sum_60_s_ahead_is_what_the_targets_recorded_runs_used_at_the_jobs_ages() 
 /// cores at both offsets); a compile of a new `wns` test binary 100 s old by its target (2 cores);
 /// a compile of a target that has never run, 400 s old, by the kind, past every `wns` compile,
 /// where `komira`'s alone runs (64 cores); a job of a class no run has taught, which names no
-/// target or kind, by its flat figure for 62 s (its client's median of the runs' means, 3 cores,
-/// at both offsets, 60 s being within the 62); and a job whose record is not read by its flat
+/// target or kind, by its flat figure for 62 s (its client's median of the runs' means, 2,999
+/// millicores: a `json` compile's 60 s of CPU over the wall the rig's record measures, a few
+/// milliseconds over its 20 s, at both offsets, 60 s being within the 62); and a job whose record is not read by its flat
 /// booking for its life (1.5 cores). Catches a term counted under another history than the one
 /// it is read from, and a source left out of the view.
 #[test]
@@ -216,7 +217,7 @@ fn the_view_adds_up_a_curve_hosts_cpu_terms_by_the_history_each_is_read_from() {
         (TermSource::Class, [64_000, 64_000]),
         (TermSource::Target, [WNS_STEADY, WNS_STEADY]),
         (TermSource::Kind, [64_000, 64_000]),
-        (TermSource::Flat, [3_000, 3_000]),
+        (TermSource::Flat, [2_999, 2_999]),
         (TermSource::Named, [1_500, 1_500]),
     ]);
     let view = engine.curve_view().unwrap();

@@ -671,13 +671,13 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     predictions(out, &view.predictions);
+    host_terms(out, &view.host_terms);
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The largest total of each curve host's CPU sum (its jobs' curves at their own ages and the reading's correction) at the last placement pass, in thousandths of a core: the figure of js_host_cpu_booked_max_millicores.";
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));
     }
-    host_terms(out, &view.host_terms);
 }
 
 /// The family of what each curve host's running jobs' CPU terms add up to by the history each is
