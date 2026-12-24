@@ -87,18 +87,23 @@ fn tierstore_dependencies(unit: &str, rename: impl Fn(&str) -> String) -> String
     out
 }
 
-/// The jobs a queued job of `unit` is waiting for, as `systemctl list-jobs --before` lists them
-/// below it (`waiting for job <id> (<unit>/<type>)`), each as its `(<unit>/<type>)`; empty when
-/// no job of `unit` is queued or it waits for none.
-fn waited_for(jobs: &str, unit: &str) -> Vec<String> {
+/// The queued job of `unit` in `systemctl list-jobs --after --before`, as its state (`waiting`
+/// or `running`) and the jobs listed below it, each as its `(<unit>/<type>)`; `None` when no job
+/// of `unit` is queued. The jobs below a job are those it waits for and those waiting for it; the
+/// word systemctl puts before each (`waiting for job` or `blocking job`) is not read, since
+/// systemd 255 prints the two the other way round from 257. A `waiting` job with no other job
+/// waiting for it waits for exactly the jobs listed below it.
+fn queued(jobs: &str, unit: &str) -> Option<(String, Vec<String>)> {
     let mut lines = jobs.lines();
-    let mut found = Vec::new();
     while let Some(line) = lines.next() {
-        if line.split_whitespace().nth(1) != Some(unit) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.get(1) != Some(&unit) {
             continue;
         }
+        let state = words.get(3).map_or_else(String::new, |s| (*s).to_owned());
+        let mut related = Vec::new();
         for below in lines.by_ref() {
-            let Some((_, rest)) = below.split_once("waiting for job ") else {
+            let Some((_, rest)) = below.split_once(" job ") else {
                 break;
             };
             let job = rest
@@ -109,11 +114,11 @@ fn waited_for(jobs: &str, unit: &str) -> Vec<String> {
                         .map(|close| &rest[open..=open + close])
                 })
                 .unwrap_or_else(|| panic!("a job's unit and type in {below:?}"));
-            found.push(job.to_owned());
+            related.push(job.to_owned());
         }
-        break;
+        return Some((state, related));
     }
-    found
+    None
 }
 
 /// Starts `instance` and the agent as boot does, without waiting, and asserts that the agent's
@@ -121,10 +126,10 @@ fn waited_for(jobs: &str, unit: &str) -> Vec<String> {
 fn start_both_and_see_the_agent_wait(instance: &str, agent: &str, dependencies: &str) {
     systemctl(&["start", "--no-block", instance]);
     systemctl(&["start", "--no-block", agent]);
-    let jobs = systemctl(&["list-jobs", "--before", "--no-legend", "--plain"]);
+    let jobs = systemctl(&["list-jobs", "--after", "--before", "--no-legend", "--plain"]);
     assert_eq!(
-        waited_for(&jobs, agent),
-        [format!("({instance}/start)")],
+        queued(&jobs, agent),
+        Some(("waiting".to_owned(), vec![format!("({instance}/start)")])),
         "the agent's start job does not wait for the starting instance {instance}; the unit's \
          tierstore dependencies are {dependencies:?}, the jobs:\n{jobs}"
     );
