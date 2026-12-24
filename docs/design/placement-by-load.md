@@ -277,8 +277,8 @@ The job service's live path does not use these lease curves, for CPU or for memo
 and a period, a host's CPU and memory are the exact sum of its jobs' curves each at its own age, and the limit of a curve host's
 CPU is its cores, with no slack ([curve-sum.md](curve-sum.md), [placement-profiles-live.md](placement-profiles-live.md) section 3).
 Its memory shadow ([placement-profiles-live.md](placement-profiles-live.md) section 2) computes the memory sum and books nothing.
-On its memory curve hosts (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, and
-every Mac that reports its compressor, unless `--memory-curve-hosts` narrows them), the job service books memory by the sum
+On its memory curve hosts (every curve host whose agent reports its non-job memory (`nonjob_memory_bytes`) with a swap behind
+its jobs or a memory cap (`memory-cap-bytes`) at or below its memory, and every Mac that reports its compressor, unless `--memory-curve-hosts` narrows them), the job service books memory by the sum
 ([memory-over-time.md](memory-over-time.md), section 2), not by these lease curves. `--cpu-slack` below still bounds the hosts
 the scheduler's own test judges.
 

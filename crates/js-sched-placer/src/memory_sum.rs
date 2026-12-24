@@ -17,6 +17,13 @@
 //!   its term now is the report, and the correction fades over 62 s, so a report lowers the term
 //!   as it raises it, and nothing is a maximum of the report and the curve;
 //! - `L`, the host's leases that are not jobs, at the flat memory the scheduler charges them;
+//! - `N`, what the host held outside its jobs at its last reading
+//!   ([`js_types::sched::usage::NodeLoad::nonjob_memory_bytes`]: the storage service, the agent,
+//!   the system's services and the kernel), held at every offset and never faded: a reading, not
+//!   a margin, which stands until a newer one comes ([`Engine::nonjob_charged`]). A host whose
+//!   last reading did not carry it with what its jobs held, and a host whose agent caps its jobs
+//!   at or below its memory (whose memory is then its jobs' slice, which `N` is outside of), is
+//!   charged no `N`;
 //! - the host term, signed: the reading less `L` and less what each job the reading saw is
 //!   predicted to hold now (its report when it has a fresh one, else its curve now), faded the
 //!   same way. A job seen by the reading is one that had started by the time the reading was
@@ -26,11 +33,14 @@
 //!   host's own memory (where the reading is the whole host's, as a Mac's agent sends it) does not
 //!   keep a job off it, as the CPU sum does not count an idle host's own use. A judged host not
 //!   read since the engine took it up has no host term: its jobs and leases are its sum, as the
-//!   CPU sum of a host with no reading is.
+//!   CPU sum of a host with no reading is. The host term reads what the actions group held,
+//!   which holds nothing outside the jobs, so it never holds `N`: the two are counted once each.
 //!
 //! A queued job is tested by its own curve from age 0 ([`Engine::queued_memory`]), the curve it is
 //! added to its host's sum by once placed. A host fits it when, at every point of that curve above
-//! 0, the largest total over the point plus the point is within the host's schedulable memory.
+//! 0, the largest total over the point plus the point is within the host's schedulable memory: for
+//! every `s`, the jobs' terms at `s`, the new job's curve at `s`, `L`, the host term at `s` and `N`
+//! together are at most the capacity.
 
 use js_jobs::{JobId, JobRecord};
 use js_sizing::{HostSum, JobCurve, JobTerm};
@@ -106,8 +116,11 @@ impl Engine {
             all.saturating_sub(flat)
         });
         let host_term = used.map_or(0, |used| host_term(used, seen, leases, saw_jobs));
-        let sum = HostSum::new(terms, leases, host_term);
-        HostCharge::new(sum, ids, limit)
+        // `N` joins `L` in the sum's flat part, held at every offset and never faded; the host
+        // term is taken off `L` alone, as the reading holds nothing outside the jobs.
+        let nonjob = self.nonjob_charged(host);
+        let sum = HostSum::new(terms, leases.saturating_add(nonjob), host_term);
+        HostCharge::new(sum, ids, limit, nonjob)
     }
 
     /// What a live job `age_ms` old at `now` is predicted to hold from now, in bytes, before its

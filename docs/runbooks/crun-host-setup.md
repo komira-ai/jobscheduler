@@ -162,7 +162,8 @@ there and says nothing of it. To see it on a host:
 prints 1, and `cat /sys/fs/cgroup/jobscheduler.slice/memory.max` prints `max`.
 
 What keeps the jobs within the host's memory is the scheduler's placement, not a limit: it books
-a job on a host only when the host's jobs, by their memory curves, fit in its memory. What keeps
+a job on a host only when the host's jobs, by their memory curves, and what the host holds
+outside its jobs (the agent's non-job reading) fit in its memory together. What keeps
 the rest of the host's memory resident when the jobs press it is that memory's own protection: the
 `MemoryMin=` of the host's daemons and their slices, which the kernel does not reclaim from them
 while they use no more, and their `OOMScoreAdjust=`, which makes the kernel's OOM killer, if the

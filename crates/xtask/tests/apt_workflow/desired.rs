@@ -10,23 +10,26 @@
 //!   one required string `version`;
 //! - its concurrency is not [`GROUP`] with `cancel-in-progress: false` (one run at a time; a running
 //!   run is never cancelled, and a waiting one is replaced by a newer one);
-//! - its jobs are not `check`, `set-desired` and `set-desired-mac`;
+//! - its jobs are not [`JOBS`];
 //!   `check`'s `if:` is not [`DESIRED_IF`] (the repository variable is the gate, at the job level,
 //!   only `main` runs it, and only a dispatch does),
-//!   `set-desired`'s is not [`SET_IF`] (the same gate, and `check` said `set=true`),
+//!   `set-desired`'s and `set-desired-linux-build`'s are not [`SET_IF`] (the same gate, and `check`
+//!   said `set=true`),
 //!   `set-desired-mac`'s is not [`SET_MAC_IF`] (that, and `check` said `set-mac=true`);
 //! - `check` needs a job, holds other than `actions: read` and `contents: read`, does not run
 //!   [`CHECK`] as its step `desired` with `VERSION` read from the input, `GH_TOKEN` from the
 //!   token (no `RUN_ID`: no run of another workflow is waited for) and `PKG_URL` the package repository's address ([`PKG_URL`]), or does
 //!   not hand on that step's outputs ([`OUTPUTS`]);
-//! - `set-desired` needs anything but `check` (and `set-desired-mac` anything but `check` and
-//!   `set-desired`, so the Macs are set after the Linux nodes), is not hostkeeper's reusable
+//! - `set-desired` needs anything but `check` (and `set-desired-linux-build` and `set-desired-mac`
+//!   anything but `check` and `set-desired`, so those groups are set after all-in-one), is not
+//!   hostkeeper's reusable
 //!   workflow
 //!   ([`SET_DESIRED`]) pinned to [`CLIENT_COMMIT`] with the comment `# v`[`CLIENT_RELEASE`],
 //!   holds other than `contents: read` and `id-token: write`, or its inputs are not exactly those
 //!   [`with_wanted`] gives, no more: the service `js-agent`, the host group ([`HOST_GROUP`] for
-//!   `set-desired`, [`HOST_GROUP_MAC`] for `set-desired-mac`), what `check` handed on (the same
-//!   version and the targets to both), the hostkeeper release the pin names, the coordinator's
+//!   `set-desired`, [`HOST_GROUP_LINUX_BUILD`] for `set-desired-linux-build`, [`HOST_GROUP_MAC`] for
+//!   `set-desired-mac`), what `check` handed on (the same version and the targets to each), the
+//!   hostkeeper release the pin names, the coordinator's
 //!   two repository variables, the audience, `wait: false`, and the tailnet's inputs from their
 //!   repository variables.
 //!
@@ -79,12 +82,25 @@ pub const CLIENT_COMMIT: &str = "30141591c292d8881ce5bc16c9d0b3ba7fcfdca1";
 /// The hostkeeper release of [`CLIENT_COMMIT`], whose hkctl makes the call.
 pub const CLIENT_RELEASE: &str = "0.1.317";
 
-/// The host group the version is set in: the six Linux build nodes. Naming it makes the call one
-/// deployment to that group, not one to each group that lists js-agent.
+/// The host group the version is set in first: the first Linux build nodes. Naming it makes the
+/// call one deployment to that group, not one to each group that lists js-agent.
 pub const HOST_GROUP: &str = "all-in-one";
 
-/// The host group of the Macs, which `set-desired-mac` sets after the Linux nodes.
+/// The host group of the Linux build servers, which run the Linux jobs and which
+/// `set-desired-linux-build` sets after [`HOST_GROUP`], for every release.
+pub const HOST_GROUP_LINUX_BUILD: &str = "linux-build";
+
+/// The host group of the Macs, which `set-desired-mac` sets after [`HOST_GROUP`].
 pub const HOST_GROUP_MAC: &str = "mac-build";
+
+/// The jobs of the workflow, sorted: the check, then one call of hostkeeper's workflow per host
+/// group.
+pub const JOBS: &[&str] = &[
+    "check",
+    "set-desired",
+    "set-desired-linux-build",
+    "set-desired-mac",
+];
 
 /// The audience of the job's OIDC token, which the coordinator's allow-list entry names.
 pub const AUDIENCE: &str = "jobscheduler-hostkeeper-desired";
@@ -145,14 +161,13 @@ pub fn desired_problems(text: &str) -> Vec<String> {
     let jobs = entry(&doc, "jobs").map_or(&[][..], entries);
     let mut found: Vec<&str> = jobs.iter().filter_map(|(k, _)| k.as_str()).collect();
     found.sort_unstable();
-    if found != ["check", "set-desired", "set-desired-mac"] {
-        problems.push(format!(
-            "jobs are {found:?}, not check, set-desired and set-desired-mac"
-        ));
+    if found != JOBS {
+        problems.push(format!("jobs are {found:?}, not {JOBS:?}"));
     }
     for (name, want) in [
         ("check", DESIRED_IF),
         ("set-desired", SET_IF),
+        ("set-desired-linux-build", SET_IF),
         ("set-desired-mac", SET_MAC_IF),
     ] {
         let condition = job(jobs, name).and_then(|j| at(j, &["if"]));
@@ -167,6 +182,13 @@ pub fn desired_problems(text: &str) -> Vec<String> {
         &with_wanted(HOST_GROUP),
         &["check"],
         job(jobs, "set-desired"),
+    ));
+    problems.extend(set_desired_problems(
+        text,
+        "set-desired-linux-build",
+        &with_wanted(HOST_GROUP_LINUX_BUILD),
+        &["check", "set-desired"],
+        job(jobs, "set-desired-linux-build"),
     ));
     problems.extend(set_desired_problems(
         text,
@@ -264,7 +286,7 @@ pub fn with_wanted(host_group: &str) -> [(&str, &str); 15] {
     ]
 }
 
-/// One line per way the job `name` (`set-desired` or `set-desired-mac`)
+/// One line per way the job `name` (`set-desired`, `set-desired-linux-build` or `set-desired-mac`)
 /// is not hostkeeper's workflow, called with the inputs `wanted` for the release `check` handed
 /// on, after the jobs `after`.
 fn set_desired_problems(

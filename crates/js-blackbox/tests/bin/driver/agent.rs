@@ -1,6 +1,7 @@
 //! The service under test: the released js-agent, the program its `.deb` ships at
 //! `usr/bin/js-agent`, which the blackbox runner unpacked onto the job's root. The driver runs it
-//! as the packaged unit would (its flags file, its health route on the loopback) with the farm's
+//! as the packaged unit would (its flags file, its health route on the loopback, on port 0: the
+//! agent binds it and names the port in its log, which the driver reads) with the farm's
 //! connection and identity flags, and with `--no-jobs`: the job is an ordinary user with no
 //! capabilities, so the agent's job runtime (crun, which needs root) cannot run there. A driver
 //! can stop it as its unit's stop does (SIGTERM, then the wait for its exit) and start the same
@@ -11,6 +12,7 @@ use std::fs::File;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use nix::sys::signal::{Signal, kill};
@@ -18,7 +20,7 @@ use nix::unistd::Pid;
 
 use js_blackbox::{AGENT_FLAGS, render};
 
-use crate::host::{http_get, put};
+use crate::host::{end_of, http_get, put, written_since};
 
 /// The host's id: the one DNS name of its certificate and the `host_id` of its facts file.
 pub const HOST_ID: &str = "blackbox-node-1";
@@ -50,8 +52,10 @@ pub struct Agent {
     args: Vec<String>,
     /// Where its standard error goes, for a failure message.
     log: PathBuf,
-    /// Its health route.
-    pub health: SocketAddr,
+    /// Where in `log` what the running program wrote begins.
+    since: u64,
+    /// Its health route, once the running program has named it in `log`.
+    health: OnceLock<SocketAddr>,
     /// The version the program says it is (`js-agent --version`'s first line).
     pub version: String,
 }
@@ -136,25 +140,30 @@ pub fn flags_file(dir: &Path) -> PathBuf {
     dir.join("js-agent/flags")
 }
 
-/// Starts `program` with `args`, `--no-jobs` and a health route on a free loopback port, its
+/// Starts `program` with `args`, `--no-jobs` and a health route on port 0 of the loopback, its
 /// standard error in `dir`'s `js-agent.log`.
 pub fn spawn(program: &Path, version: String, dir: &Path, args: &[String]) -> Agent {
     let log = dir.join("js-agent.log");
-    let (child, health) = launch(program, args, &log);
+    let (child, since) = launch(program, args, &log);
     Agent {
         child,
         program: program.to_owned(),
         args: args.to_owned(),
         log,
-        health,
+        since,
+        health: OnceLock::new(),
         version,
     }
 }
 
-/// Starts `program` with `args`, `--no-jobs` and a health route on a free loopback port, its
-/// standard error appended to `log`.
-fn launch(program: &Path, args: &[String], log: &Path) -> (Child, SocketAddr) {
-    let health = SocketAddr::from(([127, 0, 0, 1], crate::host::free_port()));
+/// The health route's listener: port 0 of the loopback, which the agent binds and names in its
+/// log (`js-agent: health route: http://<addr>/healthz`).
+const HEALTH_LISTEN: &str = "127.0.0.1:0";
+
+/// Starts `program` with `args`, `--no-jobs` and a health route on port 0 of the loopback, its
+/// standard error appended to `log`; where in `log` what it writes begins.
+fn launch(program: &Path, args: &[String], log: &Path) -> (Child, u64) {
+    let since = end_of(log);
     let stderr = File::options()
         .create(true)
         .append(true)
@@ -164,13 +173,13 @@ fn launch(program: &Path, args: &[String], log: &Path) -> (Child, SocketAddr) {
         .args(args)
         .arg("--no-jobs")
         .arg("--health-listen")
-        .arg(health.to_string())
+        .arg(HEALTH_LISTEN)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(stderr)
         .spawn()
         .unwrap_or_else(|e| panic!("start {}: {e}", program.display()));
-    (child, health)
+    (child, since)
 }
 
 impl Agent {
@@ -199,9 +208,10 @@ impl Agent {
     /// Starts the same program again, with the same arguments, once the running one has
     /// stopped ([`Agent::stop`]).
     pub fn restart(&mut self) {
-        let (child, health) = launch(&self.program, &self.args, &self.log);
+        let (child, since) = launch(&self.program, &self.args, &self.log);
         self.child = child;
-        self.health = health;
+        self.since = since;
+        self.health = OnceLock::new();
     }
 
     /// Starts `program` in place of the stopped one, with the same arguments: a unit's start of
@@ -222,10 +232,20 @@ impl Agent {
 
     /// The agent's health route: `Ok` only for 200 (`placeable`: a session's welcome held).
     pub fn healthy(&self) -> Result<(), String> {
-        match http_get(self.health, "/healthz")? {
+        match http_get(self.health()?, "/healthz")? {
             (200, _) => Ok(()),
             (status, body) => Err(format!("the agent's /healthz answered {status}: {body}")),
         }
+    }
+
+    /// Where the running program's health route listens, read from its log once it named it.
+    fn health(&self) -> Result<SocketAddr, String> {
+        if let Some(health) = self.health.get() {
+            return Ok(*health);
+        }
+        let health = js_blackbox::health_route(&written_since(&self.log, self.since))
+            .ok_or("the agent has not named its health route in its log yet")?;
+        Ok(*self.health.get_or_init(|| health))
     }
 
     /// The agent's last lines of standard error, and whether it has exited, for a failure

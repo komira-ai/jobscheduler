@@ -601,3 +601,47 @@ fn a_silent_host_keeps_only_the_predictions_a_reading_could_still_meet() {
         .collect();
     assert_eq!(kept, [1, 4, 16, 15]);
 }
+
+/// Asserts a memory prediction is what the jobs' readings would show, without what the host holds
+/// outside its jobs, which those readings do not hold: on host `a` with no cap on its jobs and a
+/// swap behind them, holding only a [`keeper`], read to have held [`READ`] in its jobs and 66 GB
+/// outside them, the walk's sum is the two together now, and a reading of [`READ`] in the jobs
+/// with the same 66 GB outside them 1 s later meets the prediction for now exactly, by both
+/// definitions. Catches the figure outside the jobs left in the predictions, which recorded every
+/// such host as holding 66 GB less than predicted.
+#[test]
+fn a_prediction_leaves_out_what_the_host_holds_outside_its_jobs() {
+    const OUTSIDE: u64 = 66_000_000_000;
+    let settings = Settings {
+        curves: Curves::Shadow,
+        ..Settings::default()
+    };
+    let mut engine = Engine::build(settings, at(0)).with_curve_settings(CurveSettings::default());
+    let caps = BTreeMap::from([
+        ("arch".to_owned(), "x86_64".to_owned()),
+        (js_caps::SWAP_BYTES.to_owned(), (64 * GIB).to_string()),
+        (js_caps::ZSWAP.to_owned(), js_caps::FLAG_SET.to_owned()),
+    ]);
+    let resources = Resources::new(88_000, 256 * GIB, 0, None).unwrap();
+    engine.host_up(&host("a"), &js_types::Shape::new(resources, caps), at(0));
+    keeper(&mut engine);
+    let hear_parts = |engine: &mut Engine, at_ms: u64| {
+        let reading = NodeLoad {
+            seq: at_ms,
+            mono_usec: at_ms * 1_000,
+            memory_working_set_bytes: READ + OUTSIDE,
+            jobs_memory_bytes: Some(READ),
+            nonjob_memory_bytes: Some(OUTSIDE),
+            ..NodeLoad::default()
+        };
+        engine.heard(&host("a"), Some(&reading), at(at_ms));
+    };
+    hear_parts(&mut engine, NOW_MS - 1_000);
+    walk(&mut engine, &[], NOW_MS);
+    assert_eq!(
+        engine.remaining.charges[&host("a")].total_at(0),
+        READ + OUTSIDE
+    );
+    hear_parts(&mut engine, NOW_MS + 1_000);
+    assert_eq!(pairs_of(&recorded(&engine), 0), met(&[READ], READ));
+}

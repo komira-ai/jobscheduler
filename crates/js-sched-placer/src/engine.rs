@@ -22,7 +22,8 @@
 //! whose memory it judges, its last reading however old, or none yet) over time by its jobs' memory curves at
 //! their own ages (`memory_sum`) and records where that sum would have placed a job differently
 //! from the flat booking (`memory_shadow`); under `shadow` that places nothing. Under `on`, on the
-//! hosts `--memory-curve-hosts` names whose agents report a memory cap on their jobs
+//! hosts `--memory-curve-hosts` names whose agents report what the host holds outside its jobs
+//! (`nonjob_memory_bytes`, with a swap behind the jobs), a memory cap on their jobs
 //! (`memory-cap-bytes`) at or below the host's memory, or macOS's compressor (`compressor`), the
 //! engine tests a job's memory against that sum, refuses every job on such a host whose agent
 //! reports no swap behind it (`memory-no-swap`), and the scheduler makes no memory test of that

@@ -424,10 +424,7 @@ fn unreadable_answers_and_a_missing_server_are_errors() {
         }
     );
 
-    let closed = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
-    };
+    let closed = format!("http://{}", js_testkit::port::dead_addr());
     let (_dir, farm) = farm_at(&closed);
     assert!(matches!(farm.host("h"), Err(FarmError::Transport(_))));
     assert!(matches!(

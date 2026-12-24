@@ -1,9 +1,10 @@
 //! The server's one third-party neighbour, its store: a Postgres (the theseus-rs build of
 //! PostgreSQL 16, repacked under `opt/js-server-blackbox/postgres` by the target's packer), a
-//! cluster of its own in the driver's scratch directory, listening on a free loopback port and on
-//! no socket file, every connection from the loopback trusted. The server never makes its
-//! schema: on a host the installer does, and here the driver stands in for it, applying the
-//! migrations js-state embeds ([`install_schema`]).
+//! cluster of its own in the driver's scratch directory, listening on a Unix socket in a directory
+//! of its own there and on no TCP port (so no port is picked for it, and no other program can hold
+//! its address), every connection trusted. The server never makes its schema: on a host the
+//! installer does, and here the driver stands in for it, applying the migrations js-state embeds
+//! ([`install_schema`]).
 
 use std::fs::File;
 use std::path::Path;
@@ -15,7 +16,7 @@ use js_server_blackbox::stall::tail;
 use js_state::postgres::{PostgresConfig, schema};
 use js_testkit::reaped::{Reaped, spawn};
 
-use crate::host::{free_port, watch};
+use crate::host::{directory, watch};
 
 /// Where the Postgres package puts its programs, below the root.
 const BIN: &str = "opt/js-server-blackbox/postgres/bin";
@@ -59,17 +60,19 @@ impl Postgres {
             made.status,
             String::from_utf8_lossy(&made.stderr)
         );
-        let port = free_port();
-        let port_text = port.to_string();
+        // A short name: the socket's path, this directory's and `/.s.PGSQL.5432`, must fit the
+        // 107 bytes of a Unix socket address.
+        let socket = dir.join("pg");
+        directory(&socket, 0o700);
         let log = dir.join("postgres.log");
         let stderr = File::create(&log).unwrap_or_else(|e| panic!("create {}: {e}", log.display()));
         let child = spawn(
             Command::new(bin.join("postgres"))
                 .arg("-D")
                 .arg(&data)
-                .args(["-p", port_text.as_str()])
-                .args(["-c", "listen_addresses=127.0.0.1"])
-                .args(["-c", "unix_socket_directories="])
+                .args(["-c", "listen_addresses="])
+                .arg("-c")
+                .arg(format!("unix_socket_directories={}", socket.display()))
                 .args(["-c", "dynamic_shared_memory_type=mmap"])
                 .args(["-c", "max_connections=200"])
                 .args(["-c", "fsync=off"])
@@ -87,16 +90,9 @@ impl Postgres {
         watch(|w| {
             w.until(UP_WITHIN, &mut || {
                 let asked = Command::new(&ready)
-                    .args([
-                        "-h",
-                        "127.0.0.1",
-                        "-p",
-                        port_text.as_str(),
-                        "-U",
-                        "postgres",
-                        "-d",
-                        "postgres",
-                    ])
+                    .arg("-h")
+                    .arg(&socket)
+                    .args(["-U", "postgres", "-d", "postgres"])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();
@@ -108,7 +104,10 @@ impl Postgres {
         })
         .within("the store taking connections", UP_WITHIN)
         .unwrap_or_else(|e| panic!("{e}\n{}", std::fs::read_to_string(&log).unwrap_or_default()));
-        let url = format!("postgres://postgres@127.0.0.1:{port}/postgres?sslmode=disable");
+        let url = format!(
+            "postgres:///postgres?host={}&user=postgres",
+            socket.display()
+        );
         install_schema(&url);
         Postgres {
             _child: child,

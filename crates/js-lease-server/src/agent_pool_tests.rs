@@ -106,7 +106,7 @@ fn disk_bytes_is_optional_carried_and_bounded() {
 }
 
 /// `memory_schedulable_percent` cuts the memory of `[shape]` the pool books, rounding
-/// down, and leaves the memory of the shape itself whole; a file without it books 90 percent
+/// down, and leaves the memory of the shape itself whole; a file without it books 100 percent
 /// of it ([`MemoryPercent::POOL_DEFAULT`]); 0, 101, -1, a word and 90.5 are refused naming
 /// the key; the key placed after `[shape]` is a key of that table and refused. It catches a percent read and dropped, one that cuts the
 /// shape instead of the booking, and one that rounds up.
@@ -114,8 +114,8 @@ fn disk_bytes_is_optional_carried_and_bounded() {
 fn the_memory_percent_cuts_what_is_booked_and_not_the_shape() {
     let whole = parse(MINIMAL).unwrap().memory_headroom();
     assert_eq!(whole.percent(), MemoryPercent::POOL_DEFAULT);
-    assert_eq!(whole.percent().get(), 90);
-    assert_eq!(whole.bookable_bytes(), 7_730_941_132);
+    assert_eq!(whole.percent().get(), 100);
+    assert_eq!(whole.bookable_bytes(), 8_589_934_592);
     let cut = parse(&with("memory_schedulable_percent = 80")).unwrap();
     assert_eq!(cut.memory_headroom().configured_bytes(), 8_589_934_592);
     assert_eq!(cut.memory_headroom().percent().get(), 80);

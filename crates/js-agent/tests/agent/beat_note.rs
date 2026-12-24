@@ -3,7 +3,6 @@
 //! The test of the note is here too: a heartbeat to an address nothing listens on is refused,
 //! and the check of a beat names the refusal.
 
-use std::net::TcpListener;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -93,13 +92,10 @@ pub fn beat_through(agent: &Agent, note: &BeatNote, interval: Duration) {
     );
 }
 
-/// An address on the loopback that nothing listens on: a port the system gave a listener
-/// that is closed again, as `https://` (a host certificate is presented over TLS alone).
+/// An address on the loopback that nothing listens on, held so that no other program can take
+/// it, as `https://` (a host certificate is presented over TLS alone).
 fn closed_address() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
-    let address = listener.local_addr().expect("its address");
-    drop(listener);
-    format!("https://{address}")
+    format!("https://{}", js_testkit::port::dead_addr())
 }
 
 /// Asserts that a heartbeat that is refused shows its reason: after the hello, the agent's

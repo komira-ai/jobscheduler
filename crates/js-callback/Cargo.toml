@@ -21,6 +21,8 @@ tracing.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+# A loopback port no one listens on, held so that no other program can take it.
+js-testkit = { path = "../js-testkit" }
 # The loopback receivers of the sender's tests: a test authority and its certificates.
 rcgen.workspace = true
 # The operator's log lines, captured by exact equality.

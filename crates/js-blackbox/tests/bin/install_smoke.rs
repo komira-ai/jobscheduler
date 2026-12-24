@@ -129,7 +129,6 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
 
     let scratch = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-install-smoke");
     let (program, version) = agent::program(root);
-    let (agent_port, job_port) = (host::free_port(), host::free_port());
     let etc = scratch.join("etc");
     host::directory(&etc, 0o700);
     let client_token = etc.join("client-token");
@@ -148,11 +147,12 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     let agent_ca = etc.join("agent-client-ca.pem");
     put_public(&agent_ca, &ca.pem(), "the hosts' CA");
     let text = |p: &std::path::Path| p.display().to_string();
+    // Each listener on port 0: the server binds it, and its clients dial the relays of `files`.
     let args = render(
         INSTALL_SERVER_ARGS,
         &BTreeMap::from([
-            ("agent_port", agent_port.to_string()),
-            ("job_port", job_port.to_string()),
+            ("agent_port", "0".to_owned()),
+            ("job_port", "0".to_owned()),
             ("state", text(&scratch.join("state"))),
             ("client_token", text(&client_token)),
             ("pool", text(&pool)),
@@ -163,15 +163,10 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
     )?;
     let mut argv = vec!["js-lease-server".to_owned()];
     argv.extend(arguments(&args));
-    let files = server::Files::new(
-        argv,
-        (agent_port, job_port),
-        client_token.clone(),
-        server_pem.clone(),
-    );
+    let files = server::Files::new(argv, client_token.clone(), server_pem.clone());
     let _server = server::Server::start(&files);
     let client = js_client::Client::connect(
-        &format!("https://127.0.0.1:{job_port}"),
+        &format!("https://127.0.0.1:{}", files.job_port),
         &client_token,
         Some(server_pem.as_path()),
         Duration::from_secs(10),
@@ -189,7 +184,11 @@ fn install_page(root: &std::path::Path) -> Result<(), String> {
         version.clone(),
         &scratch,
         &[
-            format!("--server=https://{}:{agent_port}", agent::SERVER_NAME),
+            format!(
+                "--server=https://{}:{}",
+                agent::SERVER_NAME,
+                files.agent_port
+            ),
             format!("--pool={INSTALL_POOL_NAME}"),
             format!("--ca-cert={}", server_pem.display()),
             format!("--host-cert={}", crt.display()),

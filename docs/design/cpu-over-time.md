@@ -278,7 +278,8 @@ teaches the class: a run slowed by contention may only raise it, as today.
   them. Under `shadow` and `on` the job service computes each host's memory sum and records per placement whether a booking
   that followed it would have placed the job sooner or not at all, and books nothing by it
   ([placement-profiles-live.md](placement-profiles-live.md) section 2, "Memory over time, in shadow"). On the memory curve hosts
-  (every curve host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, and every Mac that reports its
+  (every curve host whose agent reports its non-job memory (`nonjob_memory_bytes`) with a swap behind its jobs or a memory
+  cap (`memory-cap-bytes`) at or below its memory, and every Mac that reports its
   compressor, unless `--memory-curve-hosts` narrows them) memory is booked by the exact sum of each job's memory curve at its
   own age ([memory-over-time.md](memory-over-time.md), [curve-sum.md](curve-sum.md)).
 

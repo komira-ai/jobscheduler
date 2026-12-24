@@ -616,9 +616,11 @@ the fleet: the coordinator rolls the version out by its own plan.
 
 **Which hosts.** Every deployment of hostkeeper targets a host group (hostkeeper's
 `docs/design/hostgroups.md`), which the call names with the `host_group` input of `set-desired.yml`:
-the job `set-desired` names `all-in-one`, the Linux build nodes, and the job `set-desired-mac` names
-`mac-build`, the Macs, with the same version and targets, only when the release has a macOS package
-(`set-mac=true`, below). Which hosts of a group are ordered the package is the group's.
+the job `set-desired` names `all-in-one`, the first Linux build nodes; after it, the job
+`set-desired-linux-build` names `linux-build`, the Linux build servers that run the Linux jobs, with
+the same version and targets, for every release; and the job `set-desired-mac` names `mac-build`, the
+Macs, with the same version and targets, only when the release has a macOS package (`set-mac=true`,
+below). Which hosts of a group are ordered the package is the group's.
 
 **It is off by default.** Until the repository variable `JS_AGENT_SETS_DESIRED` is `true`, exactly,
 every job is skipped. Its other settings are repository variables, none of them secret:
@@ -647,13 +649,13 @@ refs = ["refs/heads/main"]
 event_names = ["workflow_dispatch"]
 runner_environment = "github-hosted"
 services = ["js-agent"]
-host_groups = ["all-in-one", "mac-build"]
+host_groups = ["all-in-one", "linux-build", "mac-build"]
 ```
 
 `job_workflow_ref` is hostkeeper's `set-desired.yml` at the commit this repository pins, so moving
 the pin (a reviewed change of the `uses:` line, `hostkeeper_version` and `hostkeeper_commit`
 together) moves the entry. The call names the host group `all-in-one` (the `host_group` input), which must list
-`js-agent`; each host needs the `komira-stable` repository entry. The Macs' call names the host group `mac-build`, which must list `js-agent` too.
+`js-agent`; each host needs the `komira-stable` repository entry. The Linux build servers' call names the host group `linux-build`, and the Macs' call the host group `mac-build`, which must each list `js-agent` too. `host_groups` is optional in hostkeeper's allow-list (its `docs/deploy/ci-client.md`, "Host groups"): an entry without it admits every group that lists the service, and a call by an entry with it is refused `forbidden` for a group the entry does not list.
 
 ### macOS
 
@@ -717,7 +719,7 @@ When `SHA256SUMS` does not exist (an answer `404`, or `403`: `packages.komira.ai
 over an S3 bucket it may not list, which answers every missing object with `403`) it writes
 `set-mac=false`, and `targets` is exactly what it is without `--pkg-url`: the Linux platforms
 alone. Any other failure to read it, sums that do not list the package, or a package whose digest
-is not the listed one is an error and nothing is set. A second call of the reusable workflow, with the host group `mac-build`, sets the same
+is not the listed one is an error and nothing is set. The call of the reusable workflow with the host group `mac-build` sets the same
 version and targets when `set-mac` is `true`.
 
 The Mac manifest is the Linux one (`minHostkeeper`, `installerBounds`, the hook's bounds and the

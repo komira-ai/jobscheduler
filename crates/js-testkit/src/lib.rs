@@ -36,6 +36,9 @@
 //! - [`tree`]: an action's input root and the action around it, as plain data (the black-box
 //!   suites upload them through `kbf-harness`).
 //! - [`switch`]: a TCP forwarder a test cuts and restores, to kill and revive a node.
+//! - [`relay`]: a loopback port a test holds for a server it restarts, passed on to wherever
+//!   the server listens now, so its clients keep one address and no port number is picked
+//!   for the server to bind later.
 //! - [`reaped`]: a child a test starts, stopped and reaped when the guard drops (SIGTERM,
 //!   then SIGKILL), holding only the descriptors the test gave it.
 //!
@@ -79,6 +82,7 @@ pub mod oci_registry;
 pub mod port;
 pub mod probe;
 pub mod reaped;
+pub mod relay;
 pub mod s3;
 pub mod shm;
 pub mod spawn;

@@ -214,7 +214,7 @@ What it decides:
 
 - **Load placement.** Allocations tell the engine what is booked on a host and may not be exceeded (shape, memory percent, host ports); the hosts' load readings choose among the hosts that still fit. A job is not placed by a booking count. There is one mode.
 - **CPU slack.** A setting, default 1.1x, never deliberately above it. Tuned from data.
-- **Memory percent.** `memory_schedulable_percent` is the share of a host's memory the scheduler may book, 1 to 100; a pool that sets none books 90. An agent's claim never raises it.
+- **Memory percent.** `memory_schedulable_percent` is the share of a host's memory the scheduler may book, 1 to 100; a pool that sets none books 100. An agent's claim never raises it.
 - **Tail placement.** A whole-host job marks the host with the least estimated remaining time; backfill only inside the tail (sections 5.4, 5.5).
 - **Estimates from history.** The tail needs an estimated end for each allocation. It comes from the P90 wall time of past jobs with the same profile key, kept in usage history (section 13, question 3).
 - **Walking the platforms and providers.** The engine considers a pool's platforms in priority order and, inside Default, its machine providers in priority order, for ordinary and whole-host jobs (section 5.6).
@@ -503,7 +503,7 @@ The values shown for the settings after `max_machines` are proposed defaults, no
 
 `max_machines` counts every machine in every state, every provider, in-flight acquires and tainted hosts included. A registered host that says hello when the pool is at `max_machines` is refused with `pool-full`. Only the scheduler's own launches are refused for a cap; there is no minimum anywhere and no machine is kept warm. A registering host is admitted by its host certificate alone; a pool's `join_token_file` key (retired) is accepted and ignored with one warning. A host belongs to the pool it names in its hello, and the `static` provider's host table is partitioned by pool: two pools that name the same platform (here `linux-build` and `gpu` both name `ours`) share its machine providers' catalogs but not their registered hosts. `max_machines` and `pool-full` count the machines of that pool.
 
-**As built.** At most one elastic pool per server, plus `joined` pools. Provider kinds compiled in: `lambdalabs`, `ec2` and `gce` (`js-lease-server/src/kinds.rs`); the agentless `static` pool kind was removed (section 3.5, question 23), and `[[machine_provider]] kind = "static"` is the hosts that register themselves. Each pool has `memory_schedulable_percent` (1 to 100, default 90).
+**As built.** At most one elastic pool per server, plus `joined` pools. Provider kinds compiled in: `lambdalabs`, `ec2` and `gce` (`js-lease-server/src/kinds.rs`); the agentless `static` pool kind was removed (section 3.5, question 23), and `[[machine_provider]] kind = "static"` is the hosts that register themselves. Each pool has `memory_schedulable_percent` (1 to 100, default 100).
 
 Elastic pool keys (Built): `max_instances`, `max_spend_per_hour`, `max_spend_per_day`, `idle`, `max_age`, `min_host_lifetime`, `boot_timeout`, `launch = plan | live` (default plan), `live_until`, boot-failure brake keys, the pinned agent build (URL and checksum per architecture), and `network = default | tailscale`. The Lambda Labs `[[option]]` rows (`instance_type`, `gpu_class`, `gpus`) are the allow list and the GPU facts today; they are to be aligned with the target limits (`js-provider-lambdalabs/src/options.rs`).
 

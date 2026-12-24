@@ -684,11 +684,7 @@ fn a_read_names_the_instance_and_a_missing_blob_fails() {
 #[test]
 fn a_farm_that_does_not_answer_is_a_failed_connect() {
     let runtime = runtime();
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("bind")
-        .local_addr()
-        .expect("addr")
-        .port();
+    let port = js_testkit::port::dead_addr().port();
     let endpoint = format!("http://127.0.0.1:{port}");
     let refused = runtime
         .block_on(Farm::connect(&endpoint, false, ""))

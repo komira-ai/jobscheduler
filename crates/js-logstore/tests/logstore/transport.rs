@@ -75,9 +75,7 @@ fn the_transport_makes_one_request_and_maps_failures() {
         assert_eq!(server.seen()[0].line, format!("{verb} /k HTTP/1.1"));
     }
 
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed_url = format!("http://{}/k", closed.local_addr().unwrap());
-    drop(closed);
+    let closed_url = format!("http://{}/k", js_testkit::port::dead_addr());
     assert_eq!(
         transport.send(request(Method::Get, closed_url.clone(), &[], b"")),
         Err(TransportError::Io(io::ErrorKind::ConnectionRefused))

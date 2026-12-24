@@ -62,8 +62,8 @@ shape is what the pool books for a host that has not reported its own capacity y
   instances and on spend per hour and per day, and a brake: three launch or boot failures in a row trip it back to `plan`, and
   only an operator's reset clears the trip.
 
-`memory_schedulable_percent` is a whole number from 1 to 100, 90 by default. A pool books that share of each host's memory,
-rounded down.
+`memory_schedulable_percent` is a whole number from 1 to 100, 100 by default. A pool books that share of each host's memory,
+rounded down; a value below 100 leaves the rest unbooked.
 
 A pool file names a class. The shipped classes are `whole-node` and `gpu-host`, which stays as an alias; any other name is a class
 that books a whole host too. Not built: a class that books only part of a host (a mixed pool) cannot be served: the server refuses

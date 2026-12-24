@@ -99,8 +99,10 @@ mod tests {
 
     /// Asserts the two converters of a wire load agree: for a vetted load,
     /// `js_registry::node_load` with the active file pages, the CPU pressure and the host's swap
-    /// in use zeroed equals `NodeLoad::from(load_in(..).load)`, and those three are the only
-    /// difference. It catches one converter gaining or changing a field the other does not.
+    /// in use and the non-job memory zeroed equals `NodeLoad::from(load_in(..).load)`, and those
+    /// four are the only difference; the non-job memory the registry keeps reads `None` on the
+    /// usage path, as the jobs' memory does. It catches one converter gaining or changing a field
+    /// the other does not.
     #[test]
     fn the_registry_converter_and_the_usage_converter_agree() {
         let mut load = wire();
@@ -109,6 +111,7 @@ mod tests {
         load.active_file_bytes = 12_345;
         load.host_cpu_pressure_some_usec = Some(67_890);
         load.host_swap_used_bytes = Some(54_321);
+        load.nonjob_memory_bytes = Some(3 << 30);
         load.actions_cpu_limited = false;
         load.covered.push("5-6".into());
         load.clocks.push(LeaseClock {
@@ -132,10 +135,13 @@ mod tests {
             ),
             (12_345, 67_890, 54_321)
         );
+        assert_eq!(ours.nonjob_memory_bytes, Some(3 << 30));
+        let theirs = js_types::sched::usage::NodeLoad::from(load_in(&load).load);
+        assert_eq!(theirs.nonjob_memory_bytes, None);
+        ours.nonjob_memory_bytes = None;
         ours.memory_active_file_bytes = 0;
         ours.cpu_pressure_some_total_usec = 0;
         ours.host_swap_used_bytes = 0;
-        let theirs = js_types::sched::usage::NodeLoad::from(load_in(&load).load);
         assert_eq!(ours, theirs);
     }
 
@@ -176,6 +182,7 @@ mod tests {
             host_nonfile_bytes: None,
             host_swap_used_bytes: None,
             jobs_memory_bytes: None,
+            nonjob_memory_bytes: None,
             agent_rss_bytes: None,
             actions_cpu_limited: true,
             covered: vec!["3-4".into()],

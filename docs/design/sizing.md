@@ -140,8 +140,8 @@ span. A replay of four hours of that farm's runs (every Linux run the history si
 ended) books 9.6% more GiB-hours than was booked, and leaves 28% fewer GiB-hours above the bookings; runs more than 4 GiB above
 their booking fall from 121 to 53, and the most a host's running jobs held above their bookings at once (each counted at its
 peak for its whole run) falls by 8 to 34 GiB on each of the five hosts. A mode no earlier run of the class reached (a target whose compile doubled in one change) still books the
-lower figure until its first run ends: no history holds it, and what protects the host then is the unbooked tenth, the measured
-memory placement counts, and a rerun with more memory for a run its host's memory ended.
+lower figure until its first run ends: no history holds it, and what protects the host then is the measured
+non-job memory placement charges, and a rerun with more memory for a run its host's memory ended.
 
 The cold default is a fixed size, not a share of the hosts. It was 16 GiB, which a farm whose hosts have 88 cores and 251 GiB
 filled at 15 jobs a host while its build jobs peaked at 0.6 to 3.2 GB; it is 4 GiB, above the largest of those peaks, and it books

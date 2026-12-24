@@ -164,6 +164,9 @@
 //!   each one from its base image (docs/runbooks/machine-images.md).
 //! - [`layering`]: the workspace's layer rules (`layers.toml`), used by the `layering`
 //!   test rather than a verb: `cargo test -p xtask --test layering`.
+//! - [`port_probes`]: no Rust file under `crates/` binds a socket to port 0 only to read its
+//!   port and let it go (the number is free only until something else binds it), used by a test
+//!   rather than a verb: `cargo test -p xtask --test port_probes`.
 //! - [`spawn_sites`]: every program the crates `js-agent` and `js-mac-session` are built
 //!   from (themselves and their path dependencies built for macOS) start goes through
 //!   `js_mac_session::disclaim`, and only the files of `KEEPERS` keep a program's privacy
@@ -201,6 +204,7 @@ pub mod mac_root;
 pub mod mac_test_artifact;
 pub mod macpkg;
 pub mod merge_profiles;
+pub mod port_probes;
 pub mod postgres_for_tests;
 pub mod queue_run;
 pub mod release;

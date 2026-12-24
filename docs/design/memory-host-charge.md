@@ -38,13 +38,14 @@ A host judged by memory curve is charged by the exact sum of its jobs' memory cu
 a step function of the time ahead `s`:
 
 ```text
-H(s) = max(0, L + fade(s) · h + Σ_j term_j(s))
+H(s) = max(0, L + N + fade(s) · h + Σ_j term_j(s))
 
 term_j(s) = max(0, curve_j(s) + fade(s) · c_j)      c_j = h_j − curve_j(0), when job j has a fresh report h_j
 ```
 
 A queued job `x` fits when, at each point of its own curve above 0, the largest `H` over the point plus the point's figure
-is at most `M`; a point of 0 is not tested. Once placed, it joins the sum by that same curve from age 0, so no placement
+is at most `M`; a point of 0 is not tested. Written out, for every `s`: the running jobs' curves at their ages, the new
+job's curve at `s`, `L`, `h(s)` and `N` together are at most `M`. Once placed, it joins the sum by that same curve from age 0, so no placement
 puts `H` over `M` at a point by the figure it is then charged. A job is admitted only when the jobs already on the host,
 each over the rest of its life, and the new job's own curve fit the limit together at every point.
 
@@ -70,23 +71,41 @@ The terms:
   (`FRESH_MS`). It is the memory series' last point, so it counts the job's pages in swap as the series does. With a
   report, the job's term now is the report, and the difference from its curve fades over 62 s: a report lowers the term as
   it raises it, and it is no floor under the curve. A job with no fresh report has no correction.
-- **`h`** is the host term, signed, one per host: what the host's reading shows less `L` and less what each job the reading
+- **`h`** is the host term, signed, one per host: what the jobs' reading shows less `L` and less what each job the reading
   saw is predicted to hold now (its report when it has a fresh one, else its curve at 0). A job the reading saw is one that
-  had started by the time it was taken; a job placed and not started, or started after it, is not subtracted. That is the
-  memory of the storage daemons, the agent and the kernel, and what the jobs hold beyond their curves, in full now and
-  faded over 62 s; it is not held at every offset (an earlier residual `R` was). A reading that saw no job is the host's
-  own memory and no job's: `h` is then at most 0 ([curve-sum.md](curve-sum.md), section 4).
+  had started by the time it was taken; a job placed and not started, or started after it, is not subtracted. That is what
+  the jobs (and leases) hold beyond their predictions, in full now and faded over 62 s; it is not held at every offset (an
+  earlier residual `R` was). A reading that saw no job is the host's own memory and no job's: `h` is then at most 0
+  ([curve-sum.md](curve-sum.md), section 4).
   - The reading is what the actions group held (`jobs_memory_bytes` of the heartbeat's load: the actions cgroup, the parent
-    of every lease's group, swap and zswap counted once). An agent that does not send it is read as before: the host's
+    of every lease's group, swap and zswap counted once). It holds nothing outside the jobs, so `h` never holds `N`: each is
+    counted once. An agent that does not send it is read as before: the host's
     non-file memory and its swap in use together (`host_swap_used_bytes`; 0 from an agent that does not send it). Pages in
-    swap have left the non-file memory and are still held.
+    swap have left the non-file memory and are still held; that reading holds the non-job memory, so such a host has no `N`.
+- **`N`** is what the host holds outside its jobs: the storage service, the agent, the system's services and the kernel. It
+  is the host's last non-job reading (`nonjob_memory_bytes` of the heartbeat's load), held flat at every offset, never
+  faded, and standing until a newer reading. It is a reading, not a margin.
+  - It is the agent's host non-file memory (`host_nonfile_bytes`, `memory_working_set_bytes`) less the actions group's
+    resident non-file memory (`memory.current` less file plus shmem, less reclaimable slab, which holds the compressed
+    copies of its pages in zswap) and less the group's swapcached, clamped at 0. Job pages in swap are in neither figure, so
+    nothing of them is subtracted.
+  - **When it is charged.** Only when the last reading carried `nonjob_memory_bytes` together with `jobs_memory_bytes` (a
+    reading without `jobs_memory_bytes` is the whole host's non-file memory plus swap, which already holds the non-job
+    memory), and only on a host whose agent does not report a memory cap (`memory-cap-bytes`) at or below its memory. On a
+    capped host the offered memory is the jobs' slice and the non-job memory is outside it, so charging `N` there would
+    count it against a capacity it does not take.
+  - The recorder's predictions and the stored per-placement prediction leave `N` out: they are compared with the jobs'
+    readings, which do not hold it. The held figure is the total less `N`; the prediction's held slots are the total less `L`
+    and `N`, and its leases field stays `L`. `/metrics`' sum view (now, max) and the `memory-curve` refusal's sum include `N`.
 - **`L`** is the flat memory of the host's other leases (VMs and action leases), constant in `s`.
 - **`fade(s)`** is 1 now and falls to 0 at 62 s (`FADE_PERMILLE`, the CPU's table).
 - **`M`** is `memory_schedulable_percent` of the memory the agent reports.
+  - The pool default is 100 (it was 90): any value below 100 is a margin. The farm's percent is 100.
+  - Swap is not booked: `M` is the offered memory, and swap only absorbs what the jobs hold beyond their predictions.
   - The package sets no memory limit on the jobs' slice, so the agent reports the host's `MemTotal`
     (`packaging/js-agent/deb/jobscheduler-slice.conf` sets only `MemoryMin=512M`). A host with a
-    `memory.max` on the agent's cgroup path set by hand still reports that cap.
-  - The farm's percent is 100.
+    `memory.max` on the agent's cgroup path set by hand still reports that cap and offers it as its
+    memory. A Linux host whose agent reports `nonjob_memory_bytes` is judged by curve without a cap.
 
 Jobs charged without a curve of their own class:
 - **A job that names its memory** is charged what it named, for its life.
@@ -100,7 +119,7 @@ Jobs charged without a curve of their own class:
   report replaces its term now, as for any job. The flat figure is the mean of runs that all ended younger than the job;
   what the job holds now says more of what it will hold than they do, which is why a report carries a job past its runs.
 
-So the total now is the reading (`H(0)` is the reading plus what no reading saw), and no job charged by its class is charged
+So the total now is the reading plus `N` (`H(0)` is the reading, `N` and what no reading saw), and no job charged by its class is charged
 below its own fresh report now.
 
 **What this page adds and removes.**
@@ -124,6 +143,18 @@ below its own fresh report now.
    `BusyNode` and the job service retries it as `HostMemory` on another host. Swap is the bound.
 4. The next walk sees the larger reading (the non-file memory and the swap in use) and the jobs'
    larger reports, and places less. It places again only as the host's memory and swap in use fall.
+
+**Which hosts are judged by curve** (under `--placement-curves on`, named for memory, booking CPU by curve):
+- A Linux host whose last reading carried the non-job figure (with the jobs' figure) and whose shape the engine knows,
+  whenever a swap backs it (swap above 0, zswap on), with no memory-cap requirement.
+- A host whose agent lacks the field, and one with the field but no swap behind its jobs, keeps the earlier rule exactly:
+  by curve if its `memory-cap-bytes` is at or below its memory, else the flat test. A later reading without the field puts
+  a host back on that rule.
+- A Mac, by its compressor, as before.
+- A host judged by its cap or its compressor with no swap is refused as `memory-no-swap`, as before.
+So hosts can take the new agent in any order: each is judged by what its own agent reports, and no host is judged by curve
+with neither the cap on its jobs nor `N` in its sum. A host on the flat test books the pool's share of its memory, which is
+now all of it by default (`M` above).
 
 A Mac follows the same rule, through macOS's compressor and swap files (section 3.6). A judged host whose agent reports
 no swap behind its jobs is not charged: every queued job is refused there as `memory-no-swap`, with the swap facts its
