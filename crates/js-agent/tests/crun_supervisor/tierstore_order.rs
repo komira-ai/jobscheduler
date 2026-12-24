@@ -211,7 +211,8 @@ fn the_agent_starts_after_tierstore_serves_its_mount_and_outlives_a_hand_over() 
     };
 
     // tierstore's stand-in: the mount root is made once the instance's FIFO is written, and the
-    // start is finished at the READY=1 sent after it, by the main process.
+    // start is finished at the READY=1 sent after it, by the main process (`systemd-notify
+    // --exec`, systemd 254 or newer, sends it and then becomes the command after the `;`).
     let template_text = format!(
         "[Service]\nType=notify\nExecStart=/bin/sh -c 'read -r _ < {go}-%i && mkdir -p {root} && exec systemd-notify --ready --exec \";\" sleep infinity'\n",
         go = dir.join("go").display(),
