@@ -14,16 +14,17 @@
 #     holds a `LeaseCost` and `usage` holds a `WorkKey`, and the two modules
 #     cannot import each other, so the lower item of the pair moved down.
 #     `usage` imports it from here and offers it under its own name.
-#   - `ResultRef` holds its identity as a `List[UInt8]` of exactly 32 bytes:
-#     `ResultRef.new` keeps the first 32 bytes of what it is given and pads a
-#     shorter list with zero bytes.
+#   - `ResultRef.new` takes its identity as a `List[UInt8]` of any length:
+#     it keeps the first 32 bytes and pads a shorter list with zero bytes.
+#     The ref holds them in a `SIMD[DType.uint8, 32]`, Rust's `[u8; 32]`.
 #   - `ControlRecord` carries the payload of its variant in an `Optional`
 #     field per variant (`lease`, `result`, `refusal`), empty in the others.
 #     Its `write_to` writes the variant's name only.
-#   - The Rust `Ord` of the data enums `Failure` and `Outcome` is not ported;
-#     the ids, `WorkKey`, `Resources`, `ResultRef`, `FencePolicy` and
-#     `LostWhy` are ordered as Rust orders them (field by field, in
-#     declaration order; `None` before `Some`).
+#   - The Rust `Ord` of the data enum `Outcome` is not ported; the ids,
+#     `WorkKey`, `Resources`, `ResultRef`, `FencePolicy`, `LostWhy` and
+#     `Failure` are ordered as Rust orders them (field by field, in
+#     declaration order; `None` before `Some`; a data enum by variant, then
+#     its fields). Of the Rust `Hash` derives only `Failure`'s is ported.
 #   - `OperationId` and `WaiterId` hold their number in the public field
 #     `value`.
 # =============================================================================
