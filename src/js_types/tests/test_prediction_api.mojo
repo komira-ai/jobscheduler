@@ -211,7 +211,7 @@ def test_a_field_of_a_later_release_is_skipped() raises:
     """A field a later release adds, under a tag this one does not know, is
     skipped: the prediction around it reads as written."""
     var prediction = _full()
-    var tags = [13, 99, 255]
+    var tags: List[Int] = [13, 99, 255]
     for i in range(3):
         var bytes = prediction.encode()
         bytes.extend(Span(_u8([tags[i], 3, 9, 9, 9])))
@@ -364,7 +364,7 @@ def test_bytes_it_cannot_read_are_no_prediction() raises:
     bad.append(_replace(flat, 11, _filled(0, 66)))
     bad.append(_replace(flat, 11, _filled(0, 68)))
     bad.append(_cpu_curve(flat, 64))
-    var needed = [1, 2, 3, 4, 6, 7, 8]
+    var needed: List[Int] = [1, 2, 3, 4, 6, 7, 8]
     for i in range(len(needed)):
         bad.append(_without(flat, needed[i]))
     for i in range(len(bad)):

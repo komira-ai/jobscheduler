@@ -43,7 +43,7 @@ def test_a_held_lease_keeps_what_it_books() raises:
 def test_a_candidate_keeps_its_leases_in_booking_order() raises:
     """A `Candidate` reads back its host, its shape and its leases in the order
     they were booked."""
-    var leases = [
+    var leases: List[Held] = [
         Held(LeaseId.new(1, 1), _resources(100), False),
         Held(LeaseId.new(1, 2), _resources(200), True),
     ]

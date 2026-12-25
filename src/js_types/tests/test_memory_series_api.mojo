@@ -35,13 +35,13 @@ def _of(*values: UInt32) -> List[UInt32]:
 
 
 def _series(var points: List[UInt32]) -> MemorySeries:
-    return MemorySeries.new(1, points^, 1, False).value()
+    return MemorySeries.new(1, points^, 1, False).value().copy()
 
 
 def test_a_well_formed_series_is_kept_as_given() raises:
     var series = MemorySeries.new(
         4, _of(0, 16, U32_MAX), 11_500_000, True
-    ).value()
+    ).value().copy()
     assert_equal(series.granularity_secs, UInt32(4))
     assert_equal(len(series.points), 3)
     assert_equal(series.points[0], UInt32(0))
@@ -131,7 +131,7 @@ def test_a_series_built_by_its_fields_says_whether_it_is_well_formed() raises:
 
 
 def test_a_series_equals_one_of_the_same_fields() raises:
-    var a = MemorySeries.new(2, _of(1), 5, True).value()
+    var a = MemorySeries.new(2, _of(1), 5, True).value().copy()
     assert_true(a == MemorySeries.new(2, _of(1), 5, True).value())
     assert_false(a == MemorySeries.new(4, _of(1), 5, True).value())
     assert_false(a == MemorySeries.new(2, _of(2), 5, True).value())

@@ -710,7 +710,7 @@ def test_a_one_point_curve_stands_for_every_minute() raises:
 
 
 def test_a_memory_only_curve_answers_like_a_plain_one() raises:
-    var points = [_pt(100, 50), _pt(900, 20), _pt(300, 40)]
+    var points: List[MinutePoint] = [_pt(100, 50), _pt(900, 20), _pt(300, 40)]
     var plain = Curve.new(points.copy(), 3)
     var only = Curve.memory_only(points.copy(), 3)
     assert_true(only.at(1).value() == plain.at(1).value())

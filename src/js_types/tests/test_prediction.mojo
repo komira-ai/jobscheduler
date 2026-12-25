@@ -87,8 +87,8 @@ def _memory_flat() -> List[Int]:
 def test_a_number_is_written_in_seven_bit_groups() raises:
     """A time under 128 takes one byte, 128 two, 16384 three, and the largest
     ten, each as seven bits at a time, low group first; each reads back."""
-    var times = [UInt64(0), 127, 128, 16_384, UInt64.MAX]
-    var fields = [
+    var times: List[UInt64] = [UInt64(0), 127, 128, 16_384, UInt64.MAX]
+    var fields: List[List[Int]] = [
         [1, 1, 0],
         [1, 1, 127],
         [1, 2, 0x80, 0x01],
@@ -116,9 +116,9 @@ def test_each_basis_and_mode_is_one_byte_of_its_own() raises:
     """The mode and each CPU and memory basis are one byte: shadow 1, on 2;
     CPU named 2, no profile 3; memory named 2, no profile 3, unscored 4, held
     out 5; and the flags byte is 1 when the job was booked by its curve."""
-    var head = [1, 1, 1, 7]
-    var shadow = [2, 1, 1]
-    var on = [2, 1, 2]
+    var head: List[Int] = [1, 1, 1, 7]
+    var shadow: List[Int] = [2, 1, 1]
+    var on: List[Int] = [2, 1, 2]
     var tail = _cat(_cpu_flat(), [4, 1, 2])
     _bytes_are(
         _prediction(
@@ -285,7 +285,7 @@ def test_each_basis_answers_its_own_test_and_is_written_as_its_name() raises:
         CpuBasis.NoProfile(),
         CpuBasis.Gated(CurveChecks(True, False, True, False)),
     ]
-    var cpu_names = ["Curve", "Named", "NoProfile", "Gated"]
+    var cpu_names: List[String] = ["Curve", "Named", "NoProfile", "Gated"]
     for i in range(4):
         assert_equal(String(cpus[i]), String(cpu_names[i]))
         assert_equal(cpus[i].is_curve(), i == 0)
@@ -306,7 +306,7 @@ def test_each_basis_answers_its_own_test_and_is_written_as_its_name() raises:
         MemoryBasis.Unscored(),
         MemoryBasis.HeldOut(),
     ]
-    var memory_names = ["Curve", "Named", "NoProfile", "Unscored", "HeldOut"]
+    var memory_names: List[String] = ["Curve", "Named", "NoProfile", "Unscored", "HeldOut"]
     for i in range(5):
         assert_equal(String(memories[i]), String(memory_names[i]))
         assert_equal(memories[i].is_curve(), i == 0)

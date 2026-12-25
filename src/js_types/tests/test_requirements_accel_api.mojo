@@ -44,7 +44,7 @@ def _caps(flat: List[String]) -> Capabilities:
 def _request(flat: List[String]) raises -> Request:
     """A request for one `nvidia-a10` naming these capabilities."""
     return Request(
-        class=ClassId.new("whole-node"),
+        class_=ClassId.new("whole-node"),
         resources=Resources.new(4000, 8, 1, Optional[String]("nvidia-a10")),
         capabilities=_caps(flat),
         max_wall_ns=UInt64(60_000_000_000),
@@ -218,8 +218,8 @@ def test_a_model_key_never_widens_the_booked_model() raises:
     assert_false(
         _gpu_host(a40).satisfies(narrowed.resources, narrowed.capabilities)
     )
-    var booked_texts = List[String](a80, "nvidia-a100")
-    var key_texts = List[String](a40, "nvidia-h100")
+    var booked_texts: List[String] = [String(a80), String("nvidia-a100")]
+    var key_texts: List[String] = [String(a40), String("nvidia-h100")]
     for i in range(len(booked_texts)):
         var booked = booked_texts[i]
         var key = key_texts[i]
@@ -256,7 +256,7 @@ def test_a_model_key_never_widens_the_booked_model() raises:
 
 
 def test_a_count_without_a_model_or_a_bad_key_is_refused() raises:
-    var count_only = List[String]("accelerator.count", "4")
+    var count_only: List[String] = [String("accelerator.count"), String("4")]
     _expect(
         _booking(0, Optional[String](), count_only),
         RequirementsError.CountWithoutModel(),
@@ -265,9 +265,7 @@ def test_a_count_without_a_model_or_a_bad_key_is_refused() raises:
         String(RequirementsError.CountWithoutModel()),
         "accelerator.model is required when accelerator.count is above zero",
     )
-    var unbooked = List[String](
-        "accelerator.model", "nvidia-a100", "accelerator.count", "4"
-    )
+    var unbooked: List[String] = [String("accelerator.model"), String("nvidia-a100"), String("accelerator.count"), String("4")]
     _expect(
         _booking(0, Optional[String](), unbooked),
         RequirementsError.CountNotBooked(UInt32(4), UInt64(0)),
@@ -283,23 +281,9 @@ def test_a_count_without_a_model_or_a_bad_key_is_refused() raises:
         _booking(4, Optional[String]("nvidia-a100"), unbooked)
     )
     _ = Requirements.try_from_request(_request(["accelerator.count", "0"]))
-    var keys = List[String](
-        "accelerator.vendor",
-        "accelerator.model",
-        "accelerator.count",
-        "accelerator.memory-gib",
-        "accelerator.interconnect",
-        "accelerator.form-factor",
-    )
-    var values = List[String]("NVIDIA", "a--b", "four", "-1", "nvlink", "oam")
-    var why = List[AccelError](
-        AccelError.BadVendor("NVIDIA"),
-        AccelError.BadModel("a--b"),
-        AccelError.BadNumber(String("accelerator.count"), String("four")),
-        AccelError.BadNumber(String("accelerator.memory-gib"), String("-1")),
-        AccelError.BadInterconnect("nvlink"),
-        AccelError.BadFormFactor("oam"),
-    )
+    var keys: List[String] = [String("accelerator.vendor"), String("accelerator.model"), String("accelerator.count"), String("accelerator.memory-gib"), String("accelerator.interconnect"), String("accelerator.form-factor")]
+    var values: List[String] = [String("NVIDIA"), String("a--b"), String("four"), String("-1"), String("nvlink"), String("oam")]
+    var why: List[AccelError] = [AccelError.BadVendor("NVIDIA"), AccelError.BadModel("a--b"), AccelError.BadNumber(String("accelerator.count"), String("four")), AccelError.BadNumber(String("accelerator.memory-gib"), String("-1")), AccelError.BadInterconnect("nvlink"), AccelError.BadFormFactor("oam")]
     for i in range(len(keys)):
         _expect(
             _request([keys[i], values[i]]),

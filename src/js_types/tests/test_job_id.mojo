@@ -71,7 +71,7 @@ def test_job_id_grammar_is_enforced() raises:
         assert_equal(_accepted_text(good[i]), good[i])
         assert_equal(JobId.parse(good[i]).as_str(), good[i])
     assert_equal(MAX_JOB_ID_LEN, 100)
-    assert_equal(len(longest), 100)
+    assert_equal(longest.byte_length(), 100)
 
 
 def test_an_empty_or_over_long_id_is_refused_with_its_fault() raises:
@@ -88,10 +88,10 @@ def test_an_empty_or_over_long_id_is_refused_with_its_fault() raises:
     ]
     for i in range(len(texts)):
         var got = _refusal(texts[i])
-        assert_true(Bool(got), String(len(texts[i])) + " bytes must be refused")
+        assert_true(Bool(got), String(texts[i].byte_length()) + " bytes must be refused")
         assert_true(
             got.value() == JobIdError(value=texts[i], fault=faults[i]),
-            String(len(texts[i])) + " bytes must be refused",
+            String(texts[i].byte_length()) + " bytes must be refused",
         )
 
 
@@ -129,7 +129,7 @@ def test_minted_ids_are_32_lowercase_hex_digits() raises:
     and that text is itself a job id."""
     var id = JobId.minted(_bits())
     assert_equal(id.as_str(), "0123456789abcdeffedcba9876543210")
-    assert_equal(len(id.as_str()), 32)
+    assert_equal(id.as_str().byte_length(), 32)
     assert_true(JobId.parse(id.as_str()) == id)
 
 

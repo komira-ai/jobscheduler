@@ -45,6 +45,8 @@
 
 from json import JsonValue, parse_json_bytes
 
+from ._debug import debug_quoted
+
 # The most a binary's `--version --json` may print, in bytes.
 comptime VERSION_CAP: Int = 4096
 
@@ -112,7 +114,7 @@ struct VersionFault(Copyable, Movable, Writable):
         in the message."""
         return Self(
             VERSION_PROFILE,
-            String("it says profile ") + _debug_quoted(got) + ', not "release"',
+            String("it says profile ") + debug_quoted(got) + ', not "release"',
         )
 
     @staticmethod
@@ -342,13 +344,13 @@ def _optional_u64(doc: JsonValue, name: String) raises -> Optional[UInt64]:
 
 
 def _same_u64(a: Optional[UInt64], b: Optional[UInt64]) -> Bool:
-    if a and b:
+    if Bool(a) and Bool(b):
         return a.value() == b.value()
     return Bool(a) == Bool(b)
 
 
 def _same_text(a: Optional[String], b: Optional[String]) -> Bool:
-    if a and b:
+    if Bool(a) and Bool(b):
         return a.value() == b.value()
     return Bool(a) == Bool(b)
 
@@ -368,49 +370,4 @@ def _first_12(commit: String) -> String:
         out.append(b[i])
     # Byte 12 starts a character of the well-formed `commit`, so its first 12
     # bytes are whole characters: well-formed UTF-8.
-    return String(unsafe_from_utf8=Span(out))
-
-
-def _ascii(mut out: List[UInt8], text: String):
-    out.extend(Span(text.as_bytes()))
-
-
-def _hex_digit(d: Int) -> UInt8:
-    if d < 10:
-        return UInt8(0x30 + d)
-    return UInt8(0x57 + d)  # `a` is 0x61
-
-
-def _debug_quoted(text: String) -> String:
-    """`text` in double quotes, escaped as Rust's `{:?}` of a `str` escapes
-    ASCII: `\\"`, `\\\\`, `\\n`, `\\r`, `\\t`, `\\0`, and `\\u{<hex>}` for
-    any other control byte and DEL. Every other byte is copied."""
-    var out = List[UInt8]()
-    out.append(UInt8(ord('"')))
-    var b = text.as_bytes()
-    for i in range(len(b)):
-        var c = b[i]
-        if c == UInt8(ord('"')) or c == UInt8(ord("\\")):
-            out.append(UInt8(ord("\\")))
-            out.append(c)
-        elif c == UInt8(0x0A):
-            _ascii(out, "\\n")
-        elif c == UInt8(0x0D):
-            _ascii(out, "\\r")
-        elif c == UInt8(0x09):
-            _ascii(out, "\\t")
-        elif c == UInt8(0):
-            _ascii(out, "\\0")
-        elif c < UInt8(0x20) or c == UInt8(0x7F):
-            _ascii(out, "\\u{")
-            var n = Int(c)
-            if n >= 16:
-                out.append(_hex_digit(n // 16))
-            out.append(_hex_digit(n % 16))
-            _ascii(out, "}")
-        else:
-            out.append(c)
-    out.append(UInt8(ord('"')))
-    # Only ASCII bytes were added, and the bytes of `text` copied whole, so
-    # the UTF-8 stays well formed.
     return String(unsafe_from_utf8=Span(out))

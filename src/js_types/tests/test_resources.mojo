@@ -220,7 +220,7 @@ def test_open_files_are_an_ask_that_no_shape_is_compared_on() raises:
 def test_checked_add_sums_and_refuses_conflicts() raises:
     var a = _gpu(1, 2, 1, "a100")
     var b = _gpu(10, 20, 2, "a100")
-    var sum = a.checked_add(b).value()
+    var sum = a.checked_add(b).value().copy()
     assert_equal(sum.cpu_millis(), UInt64(11))
     assert_equal(sum.memory_bytes(), UInt64(22))
     assert_equal(sum.gpus(), UInt64(3))

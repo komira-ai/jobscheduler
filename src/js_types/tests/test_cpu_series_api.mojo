@@ -32,7 +32,7 @@ def test_a_well_formed_series_is_kept_as_given() raises:
     points.append(UInt16(0))
     points.append(UInt16(16))
     points.append(UInt16(65535))
-    var series = CpuSeries.new(4, points^, 11_500_000, True).value()
+    var series = CpuSeries.new(4, points^, 11_500_000, True).value().copy()
     assert_equal(series.granularity_secs, UInt32(4))
     assert_equal(len(series.points), 3)
     assert_equal(series.points[0], UInt16(0))
@@ -97,8 +97,8 @@ def test_a_series_built_by_its_fields_says_whether_it_is_well_formed() raises:
 
 
 def test_a_series_equals_one_of_the_same_fields() raises:
-    var a = CpuSeries.new(2, _ones(), 5, True).value()
-    var b = CpuSeries.new(2, _ones(), 5, True).value()
+    var a = CpuSeries.new(2, _ones(), 5, True).value().copy()
+    var b = CpuSeries.new(2, _ones(), 5, True).value().copy()
     assert_true(a == b)
     assert_false(a == CpuSeries.new(4, _ones(), 5, True).value())
     assert_false(a == CpuSeries.new(2, _zeros(1), 5, True).value())

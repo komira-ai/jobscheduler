@@ -140,7 +140,7 @@ def test_a_long_name_keeps_its_end_and_the_hash_of_the_whole() raises:
     _is(fits, fits)
     var long = "a" + _rep("b", 63)
     var hashed = _class(long).value()
-    assert_equal(len(hashed), 63)
+    assert_equal(hashed.byte_length(), 63)
     assert_equal(hashed, _rep("b", 46) + _suffix(long))
     var other = "c" + _rep("b", 63)
     assert_true(_class(other).value() != hashed)
@@ -189,11 +189,11 @@ def test_every_class_is_a_label_value() raises:
         "cell//:name",
     ]
     for i in range(len(targets)):
-        var class = SizeClass.of_target(targets[i]).value()
+        var size_class = SizeClass.of_target(targets[i]).value().copy()
         var supplied = TextMap()
-        _ = supplied.insert(String(SIZE_CLASS_LABEL), String(class.as_str()))
+        _ = supplied.insert(String(SIZE_CLASS_LABEL), String(size_class.as_str()))
         var labels = Labels.from_caller(supplied)
-        assert_equal(labels.get(SIZE_CLASS_LABEL).value(), class.as_str())
+        assert_equal(labels.get(SIZE_CLASS_LABEL).value(), size_class.as_str())
 
 
 def test_the_label_names_are_size_class_and_size_fallback() raises:
@@ -236,8 +236,8 @@ def test_non_ascii_characters_are_one_separator_and_case_is_ascii_only() raises:
 def test_size_classes_compare_and_order_by_text() raises:
     """Two classes of one name are equal, of different names are not, and
     classes order by their text."""
-    var a = SizeClass.of_target("a").value()
-    var b = SizeClass.of_target("b").value()
+    var a = SizeClass.of_target("a").value().copy()
+    var b = SizeClass.of_target("b").value().copy()
     assert_true(a == SizeClass.of_target("A").value())
     assert_false(a == b)
     assert_true(a < b)
@@ -245,8 +245,8 @@ def test_size_classes_compare_and_order_by_text() raises:
 
 def test_every_comparison_operator_of_a_class_follows_its_text() raises:
     """`!=`, `<=`, `>` and `>=` of classes agree with the order of the text."""
-    var a = SizeClass.of_target("a").value()
-    var b = SizeClass.of_target("b").value()
+    var a = SizeClass.of_target("a").value().copy()
+    var b = SizeClass.of_target("b").value().copy()
     assert_true(a != b)
     assert_true(a <= b)
     assert_true(b > a)

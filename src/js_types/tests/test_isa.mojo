@@ -319,7 +319,7 @@ def test_a_listed_value_is_the_with_lower_list_read_back() raises:
             if i > 0:
                 text += ","
             text += lower[i].name()
-        assert_true(_same(_listed(text), Optional[IsaLevel](l)))
+        assert_true(_same(_listed(text), Optional[IsaLevel](l.copy())))
 
 
 def test_a_listed_level_in_the_other_family_after_the_first_is_refused() raises:
@@ -395,3 +395,33 @@ def test_the_error_values_compare_by_their_text() raises:
 def test_a_level_of_one_family_does_not_satisfy_the_other_from_either_side() raises:
     assert_false(_x86(X86Level.V4).satisfies(_arm(ArmVersion.V8_0)))
     assert_false(_arm(ArmVersion.V8_4).satisfies(_x86(X86Level.V1)))
+
+
+def main() raises:
+    test_levels_are_cumulative()
+    test_a_gap_stops_the_ladder()
+    test_satisfies_is_at_least_within_a_family()
+    test_names_round_trip()
+    test_an_unknown_arch_still_passes_through_normalise()
+    test_the_arch_parses_its_alias_and_prints_one_spelling()
+    test_the_arch_crosses_the_wire_by_its_name()
+    test_the_highest_listed_level_is_the_top_of_one_family()
+    test_an_x86_level_has_its_psabi_name()
+    test_an_arm_version_has_its_compiler_name()
+    test_a_level_prints_its_name_and_a_family_enum_its_variant()
+    test_the_ladders_list_every_level_lowest_first()
+    test_each_level_adds_its_own_features()
+    test_no_features_state_no_x86_level()
+    test_one_missing_feature_of_v1_leaves_no_level()
+    test_the_arm_ladder_is_cumulative_and_stops_at_a_gap()
+    test_satisfies_across_the_arm_ladder_and_between_families()
+    test_with_lower_lists_the_level_and_those_below_it_lowest_first()
+    test_a_listed_value_is_the_with_lower_list_read_back()
+    test_a_listed_level_in_the_other_family_after_the_first_is_refused()
+    test_levels_of_two_families_are_unequal()
+    test_an_unknown_level_is_refused_naming_the_text_as_sent()
+    test_an_arch_text_is_refused_with_its_own_spelling_not_the_alias()
+    test_the_arch_orders_x86_before_arm()
+    test_the_enums_compare_in_every_direction()
+    test_the_error_values_compare_by_their_text()
+    test_a_level_of_one_family_does_not_satisfy_the_other_from_either_side()

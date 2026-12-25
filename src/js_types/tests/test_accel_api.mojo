@@ -81,6 +81,11 @@ def _miss(need: AcceleratorNeed, have: Optional[Accelerator]) -> Optional[Accele
     return None
 
 
+def _miss(need: AcceleratorNeed, have: Accelerator) -> Optional[AcceleratorMiss]:
+    """The first miss of `need` against the host accelerator `have`."""
+    return _miss(need, Optional[Accelerator](have.copy()))
+
+
 def _is_miss(got: Optional[AcceleratorMiss], want: AcceleratorMiss) -> Bool:
     return Bool(got) and got.value() == want
 
@@ -247,7 +252,7 @@ def test_a_name_resolves_to_its_family_and_variant_or_passes_through() raises:
     var a100 = _model("nvidia-a100-sxm4-80gb").canonical()
     assert_equal(a100.model.as_str(), "nvidia-a100")
     assert_true(Bool(a100.variant))
-    var variant = a100.variant.value()
+    var variant = a100.variant.value().copy()
     assert_equal(variant.memory_per_device, 80 * GIB)
     assert_true(variant.form_factor == FormFactor.Sxm)
     assert_true(a100.known)
@@ -495,7 +500,7 @@ def test_a_hosts_accelerator_round_trips_through_its_report() raises:
     assert_true(found)
     var derived = Accelerator.from_capabilities(
         _caps("accelerator.model|nvidia-a100-sxm4-80gb|accelerator.count|2")
-    ).value()
+    ).value().copy()
     assert_equal(derived.vendor.as_str(), "nvidia")
     assert_equal(derived.model.as_str(), "nvidia-a100")
     assert_true(derived.variant.value() == _model("nvidia-a100-sxm4-80gb"))
@@ -508,3 +513,17 @@ def test_a_hosts_accelerator_round_trips_through_its_report() raises:
     except e:
         raised = True
     assert_true(raised)
+
+
+def main() raises:
+    test_a_vendor_is_a_bounded_lower_case_token()
+    test_a_model_is_lower_case_words_joined_by_single_dashes()
+    test_a_form_factor_is_sxm_or_pcie()
+    test_an_interconnect_is_a_kind_and_a_least_size()
+    test_a_name_resolves_to_its_family_and_variant_or_passes_through()
+    test_the_vendor_comes_from_the_table_then_the_first_word_then_unknown()
+    test_memory_is_the_variants_nominal_size_else_what_was_measured()
+    test_the_comparison_reports_the_first_miss_in_a_fixed_order()
+    test_a_full_spelling_need_pins_its_variant()
+    test_a_need_round_trips_through_its_capability_keys()
+    test_a_hosts_accelerator_round_trips_through_its_report()

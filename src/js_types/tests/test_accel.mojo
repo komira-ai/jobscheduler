@@ -342,7 +342,7 @@ def test_a_variant_spelling_builds_with_its_pin_and_form_factor() raises:
 
 
 def test_a_booked_class_is_a_need_of_that_model_and_count() raises:
-    var need = AcceleratorNeed.booked(_booking(2, "nvidia-a100")).value()
+    var need = AcceleratorNeed.booked(_booking(2, "nvidia-a100")).value().copy()
     assert_equal(need.model.value().as_str(), "nvidia-a100")
     assert_equal(need.count, UInt32(2))
     assert_false(Bool(need.vendor))
@@ -362,7 +362,7 @@ def test_a_booked_class_that_is_not_a_model_name_states_no_need() raises:
 
 
 def test_a_booked_count_past_32_bits_saturates() raises:
-    var need = AcceleratorNeed.booked(_booking(1, "nvidia-a100")).value()
+    var need = AcceleratorNeed.booked(_booking(1, "nvidia-a100")).value().copy()
     assert_equal(need.count, UInt32(1))
     var huge = Resources.new(
         UInt64(0), UInt64(0), UInt64(1) << 32, String("nvidia-a100")
@@ -375,7 +375,7 @@ def test_a_booked_count_past_32_bits_saturates() raises:
 
 
 def test_a_booked_full_spelling_is_kept_as_the_model() raises:
-    var need = AcceleratorNeed.booked(_booking(1, "nvidia-a100-sxm4-80gb")).value()
+    var need = AcceleratorNeed.booked(_booking(1, "nvidia-a100-sxm4-80gb")).value().copy()
     assert_equal(need.model.value().as_str(), "nvidia-a100-sxm4-80gb")
 
 
@@ -388,7 +388,7 @@ def test_a_request_with_no_keys_and_no_gpu_states_no_need() raises:
 
 
 def test_a_request_with_no_keys_states_its_booking() raises:
-    var need = AcceleratorNeed.requested(TextMap(), _booking(2, "nvidia-h100")).value()
+    var need = AcceleratorNeed.requested(TextMap(), _booking(2, "nvidia-h100")).value().copy()
     assert_equal(need.model.value().as_str(), "nvidia-h100")
     assert_equal(need.count, UInt32(2))
 
@@ -396,7 +396,7 @@ def test_a_request_with_no_keys_states_its_booking() raises:
 def test_a_request_with_keys_and_no_gpu_states_its_keys() raises:
     var need = AcceleratorNeed.requested(
         _caps("accelerator.vendor|nvidia|accelerator.count|4"), _no_gpu()
-    ).value()
+    ).value().copy()
     assert_equal(need.vendor.value().as_str(), "nvidia")
     assert_equal(need.count, UInt32(4))
     assert_false(Bool(need.model))
@@ -405,7 +405,7 @@ def test_a_request_with_keys_and_no_gpu_states_its_keys() raises:
 def test_a_key_narrows_the_booking_and_a_vendor_alone_keeps_its_variant_pin() raises:
     var need = AcceleratorNeed.requested(
         _caps("accelerator.vendor|nvidia"), _booking(2, "nvidia-a100-sxm4-80gb")
-    ).value()
+    ).value().copy()
     assert_equal(need.vendor.value().as_str(), "nvidia")
     assert_equal(need.model.value().as_str(), "nvidia-a100-sxm4-80gb")
     assert_equal(need.count, UInt32(2))
@@ -413,11 +413,11 @@ def test_a_key_narrows_the_booking_and_a_vendor_alone_keeps_its_variant_pin() ra
 
 def test_the_count_is_the_larger_of_the_key_and_the_booking() raises:
     var booked = _booking(2, "nvidia-a100")
-    var more = AcceleratorNeed.requested(_caps("accelerator.count|8"), booked).value()
+    var more = AcceleratorNeed.requested(_caps("accelerator.count|8"), booked).value().copy()
     assert_equal(more.count, UInt32(8))
-    var zero = AcceleratorNeed.requested(_caps("accelerator.count|0"), booked).value()
+    var zero = AcceleratorNeed.requested(_caps("accelerator.count|0"), booked).value().copy()
     assert_equal(zero.count, UInt32(2))
-    var equal = AcceleratorNeed.requested(_caps("accelerator.count|2"), booked).value()
+    var equal = AcceleratorNeed.requested(_caps("accelerator.count|2"), booked).value().copy()
     assert_equal(equal.count, UInt32(2))
 
 
@@ -425,22 +425,22 @@ def test_the_narrower_of_two_models_of_one_family_is_the_variant() raises:
     # A booked full spelling over the family the key names.
     var over_family = AcceleratorNeed.requested(
         _caps("accelerator.model|nvidia-a100"), _booking(1, "nvidia-a100-sxm4-80gb")
-    ).value()
+    ).value().copy()
     assert_equal(over_family.model.value().as_str(), "nvidia-a100-sxm4-80gb")
     # The full spelling the key names over the booked family.
     var over_booked = AcceleratorNeed.requested(
         _caps("accelerator.model|nvidia-a100-sxm4-80gb"), _booking(1, "nvidia-a100")
-    ).value()
+    ).value().copy()
     assert_equal(over_booked.model.value().as_str(), "nvidia-a100-sxm4-80gb")
     # Two families, or two spellings of the same variant, keep the stated one.
     var same_family = AcceleratorNeed.requested(
         _caps("accelerator.model|nvidia-a100"), _booking(1, "nvidia-a100")
-    ).value()
+    ).value().copy()
     assert_equal(same_family.model.value().as_str(), "nvidia-a100")
     var same_variant = AcceleratorNeed.requested(
         _caps("accelerator.model|nvidia-a100-sxm4-80gb"),
         _booking(1, "nvidia-a100-sxm4-80gb"),
-    ).value()
+    ).value().copy()
     assert_equal(same_variant.model.value().as_str(), "nvidia-a100-sxm4-80gb")
 
 
@@ -475,7 +475,7 @@ def test_a_model_the_table_does_not_know_conflicts_with_another_name() raises:
     assert_true(Bool(err) and err.value().is_model_conflict())
     var same = AcceleratorNeed.requested(
         _caps("accelerator.model|nvidia-gb300"), _booking(1, "nvidia-gb300")
-    ).value()
+    ).value().copy()
     assert_equal(same.model.value().as_str(), "nvidia-gb300")
 
 
@@ -492,7 +492,7 @@ def test_a_bad_key_of_a_request_is_refused_before_the_booking_is_read() raises:
 
 
 def test_a_count_key_alone_states_a_need_of_that_count() raises:
-    var need = AcceleratorNeed.from_capabilities(_caps("accelerator.count|3")).value()
+    var need = AcceleratorNeed.from_capabilities(_caps("accelerator.count|3")).value().copy()
     assert_equal(need.count, UInt32(3))
     assert_false(Bool(need.vendor))
     assert_false(Bool(need.model))
@@ -502,7 +502,7 @@ def test_a_count_key_alone_states_a_need_of_that_count() raises:
 def test_a_need_without_a_count_key_asks_for_none() raises:
     var need = AcceleratorNeed.from_capabilities(
         _caps("accelerator.vendor|nvidia")
-    ).value()
+    ).value().copy()
     assert_equal(need.count, UInt32(0))
 
 
@@ -513,7 +513,7 @@ def test_each_key_is_read_into_its_field() raises:
             + "|accelerator.memory-gib|192|accelerator.interconnect|xgmi>=8"
             + "|accelerator.form-factor|sxm"
         )
-    ).value()
+    ).value().copy()
     assert_equal(need.vendor.value().as_str(), "amd")
     assert_equal(need.model.value().as_str(), "amd-mi300x")
     assert_equal(need.count, UInt32(1))
@@ -525,7 +525,7 @@ def test_each_key_is_read_into_its_field() raises:
 def test_a_count_is_a_whole_number_of_32_bits() raises:
     var top = AcceleratorNeed.from_capabilities(
         _caps("accelerator.count|4294967295")
-    ).value()
+    ).value().copy()
     assert_equal(top.count, UInt32.MAX)
     var bad = List[String]()
     bad.append(String("4294967296"))
@@ -542,7 +542,7 @@ def test_a_count_is_a_whole_number_of_32_bits() raises:
 def test_a_memory_key_is_whole_gib() raises:
     var zero = AcceleratorNeed.from_capabilities(
         _caps("accelerator.memory-gib|0")
-    ).value()
+    ).value().copy()
     assert_true(zero.memory_per_device.value() == UInt64(0))
     var bad = List[String]()
     bad.append(String("-1"))
@@ -713,7 +713,7 @@ def test_a_report_takes_a_known_variants_facts_before_its_own_entries() raises:
             "accelerator.model|nvidia-a100-sxm4-80gb|accelerator.memory-gib|10"
             + "|accelerator.form-factor|pcie"
         )
-    ).value()
+    ).value().copy()
     assert_true(host.memory_per_device.value() == 80 * GIB)
     assert_true(host.form_factor.value() == FormFactor.Sxm)
 
@@ -725,7 +725,7 @@ def test_a_report_of_a_family_or_unknown_name_keeps_its_own_entries() raises:
             + "|accelerator.form-factor|pcie|accelerator.interconnect|nvlink-domain>=72"
             + "|accelerator.count|4"
         )
-    ).value()
+    ).value().copy()
     assert_equal(host.model.as_str(), "nvidia-gb300")
     assert_false(Bool(host.variant))
     assert_true(host.memory_per_device.value() == 279 * GIB)
@@ -734,7 +734,7 @@ def test_a_report_of_a_family_or_unknown_name_keeps_its_own_entries() raises:
     assert_equal(host.vendor.as_str(), "nvidia")
     var family = Accelerator.from_capabilities(
         _caps("accelerator.model|nvidia-a100|accelerator.count|1")
-    ).value()
+    ).value().copy()
     assert_false(Bool(family.variant))
     assert_false(Bool(family.memory_per_device))
     assert_false(Bool(family.form_factor))
@@ -743,13 +743,13 @@ def test_a_report_of_a_family_or_unknown_name_keeps_its_own_entries() raises:
 def test_a_report_vendor_entry_wins_over_the_derived_one_and_count_defaults_to_zero() raises:
     var host = Accelerator.from_capabilities(
         _caps("accelerator.model|nvidia-a100|accelerator.vendor|other")
-    ).value()
+    ).value().copy()
     assert_equal(host.vendor.as_str(), "other")
     assert_equal(host.count, UInt32(0))
 
 
 def test_a_report_of_an_undashed_class_has_vendor_unknown() raises:
-    var host = Accelerator.from_capabilities(_caps("accelerator.model|a100")).value()
+    var host = Accelerator.from_capabilities(_caps("accelerator.model|a100")).value().copy()
     assert_equal(host.vendor.as_str(), String(Vendor.UNKNOWN))
 
 
@@ -785,11 +785,11 @@ def test_a_need_equals_one_with_the_same_fields() raises:
 
 
 def test_a_whole_number_may_carry_one_leading_plus_as_rust_reads_it() raises:
-    var plus = AcceleratorNeed.from_capabilities(_caps("accelerator.count|+3")).value()
+    var plus = AcceleratorNeed.from_capabilities(_caps("accelerator.count|+3")).value().copy()
     assert_equal(plus.count, UInt32(3))
     var gib = AcceleratorNeed.from_capabilities(
         _caps("accelerator.memory-gib|+2")
-    ).value()
+    ).value().copy()
     assert_true(gib.memory_per_device.value() == 2 * GIB)
     var size = Interconnect.parse("nvlink>=+8")
     assert_equal(size.size(), UInt32(8))
@@ -924,3 +924,63 @@ def _have() raises -> Accelerator:
         form_factor=FormFactor.Sxm,
         interconnect=Interconnect.new("nvlink-domain", UInt32(8)),
     )
+
+
+def main() raises:
+    test_every_error_prints_its_text()
+    test_an_error_text_quotes_its_value_as_rust_debug_does()
+    test_each_error_is_its_own_variant()
+    test_a_miss_prints_its_variant_name()
+    test_a_form_factor_and_an_interconnect_print_their_request_syntax()
+    test_the_capability_keys_are_the_accelerator_dotted_names()
+    test_the_largest_memory_key_is_the_most_whole_gib_that_fit_64_bits()
+    test_the_vendor_and_family_constants_are_the_table_names()
+    test_the_family_table_is_sorted_and_names_each_vendor()
+    test_the_alias_table_is_sorted_and_each_row_names_a_family()
+    test_the_alias_rows_state_their_memory_and_form_factor()
+    test_a_family_name_is_known_and_has_no_variant()
+    test_a_name_between_two_rows_or_past_the_table_is_unknown()
+    test_the_vendor_of_an_unknown_name_with_a_bad_first_word_is_unknown()
+    test_a_family_name_builds_without_a_variant()
+    test_a_variant_spelling_builds_with_its_pin_and_form_factor()
+    test_a_booked_class_is_a_need_of_that_model_and_count()
+    test_no_booked_gpu_states_no_need()
+    test_a_booked_class_that_is_not_a_model_name_states_no_need()
+    test_a_booked_count_past_32_bits_saturates()
+    test_a_booked_full_spelling_is_kept_as_the_model()
+    test_a_request_with_no_keys_and_no_gpu_states_no_need()
+    test_a_request_with_no_keys_states_its_booking()
+    test_a_request_with_keys_and_no_gpu_states_its_keys()
+    test_a_key_narrows_the_booking_and_a_vendor_alone_keeps_its_variant_pin()
+    test_the_count_is_the_larger_of_the_key_and_the_booking()
+    test_the_narrower_of_two_models_of_one_family_is_the_variant()
+    test_a_key_model_of_another_family_than_the_booking_is_a_conflict()
+    test_two_different_variants_of_one_family_are_a_conflict()
+    test_a_model_the_table_does_not_know_conflicts_with_another_name()
+    test_a_bad_key_of_a_request_is_refused_before_the_booking_is_read()
+    test_a_count_key_alone_states_a_need_of_that_count()
+    test_a_need_without_a_count_key_asks_for_none()
+    test_each_key_is_read_into_its_field()
+    test_a_count_is_a_whole_number_of_32_bits()
+    test_a_memory_key_is_whole_gib()
+    test_each_key_refuses_its_own_bad_value()
+    test_the_first_bad_key_is_the_one_refused()
+    test_a_need_writes_only_what_it_states()
+    test_a_need_memory_rounds_up_to_whole_gib()
+    test_a_host_reports_every_known_field_in_key_order()
+    test_a_host_leaves_out_what_it_does_not_know()
+    test_a_report_with_no_model_states_no_accelerator()
+    test_a_report_with_a_bad_entry_is_refused_naming_it()
+    test_a_report_takes_a_known_variants_facts_before_its_own_entries()
+    test_a_report_of_a_family_or_unknown_name_keeps_its_own_entries()
+    test_a_report_vendor_entry_wins_over_the_derived_one_and_count_defaults_to_zero()
+    test_a_report_of_an_undashed_class_has_vendor_unknown()
+    test_an_accelerator_equals_one_with_the_same_fields()
+    test_a_vendor_and_a_model_order_by_their_text()
+    test_a_need_equals_one_with_the_same_fields()
+    test_a_whole_number_may_carry_one_leading_plus_as_rust_reads_it()
+    test_an_interconnect_orders_by_kind_then_size()
+    test_vendors_models_and_form_factors_compare_in_every_direction()
+    test_table_rows_and_entries_compare_by_every_field()
+    test_a_resolved_name_equals_one_with_the_same_facts()
+    test_every_field_of_an_accelerator_and_a_need_counts_in_equality()

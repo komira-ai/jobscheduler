@@ -89,7 +89,7 @@ def _never_retries(end: AttemptEnd) raises:
     """`end` ends the job at each attempt number given, under a policy that
     retries a lost host at the same attempt: the end alone decides it."""
     var id = _job("job-1")
-    var attempts = [UInt32(1), UInt32(2), UInt32(13), UInt32.MAX - 1]
+    var attempts: List[UInt32] = [UInt32(1), UInt32(2), UInt32(13), UInt32.MAX - 1]
     for i in range(len(attempts)):
         var attempt = attempts[i]
         assert_true(
@@ -132,7 +132,7 @@ def test_each_outcome_is_classed_as_the_table_says() raises:
     retry, and every other row ends the job. Catches a row classed the other
     way, such as a non-zero exit that retries or a start timeout that ends the
     job."""
-    var rows = [
+    var rows: List[String] = [
         "exit code 0",
         "a non-zero exit",
         "stopped at the wall limit",
@@ -199,7 +199,7 @@ def test_an_unknown_refusal_code_is_the_hosts() raises:
     agents send today retries. Catches an unknown code read as the job's fault,
     which would end a job a host's new fault refused."""
     var id = _job("job-1")
-    var codes = [
+    var codes: List[String] = [
         "a-code-from-a-later-agent",
         "",
         "Invalid-Job",
@@ -247,7 +247,7 @@ def test_a_job_fault_refusal_never_retries() raises:
     twice. Catches a bad job retried on host after host until its attempts run
     out."""
     var faults = _job_fault_codes()
-    var named = [
+    var named: List[String] = [
         "invalid-job",
         "invalid-file",
         "invalid-image",
@@ -329,7 +329,7 @@ def test_the_last_attempt_ends_the_job() raises:
             _is_retry(three, AttemptEnd.StartTimeout(), UInt32(attempt), id),
             "attempt " + String(attempt),
         )
-    var ending = [UInt32(3), UInt32(4), UInt32.MAX]
+    var ending: List[UInt32] = [UInt32(3), UInt32(4), UInt32.MAX]
     for i in range(len(ending)):
         assert_true(
             decide(three, AttemptEnd.StartTimeout(), ending[i], id)
@@ -376,7 +376,7 @@ def test_backoff_doubles_to_its_cap_with_bounded_jitter() raises:
             "attempt " + String(attempt) + ": " + String(got.wait_ns),
         )
     # The exponent stops at 12: attempts 13 and later wait about 4.096 s.
-    var late = [UInt32(13), UInt32(14), UInt32(1000), UInt32.MAX - 1]
+    var late: List[UInt32] = [UInt32(13), UInt32(14), UInt32(1000), UInt32.MAX - 1]
     for i in range(len(late)):
         var got = _after(roomy, late[i], "job-1")
         assert_true(
@@ -408,7 +408,7 @@ def test_backoff_doubles_to_its_cap_with_bounded_jitter() raises:
     # The largest waits the API can carry are cut before any arithmetic, at
     # every attempt.
     var largest = _some(UInt64(UInt32.MAX) * SEC)
-    var attempts = [UInt32(1), UInt32(13), UInt32.MAX - 1]
+    var attempts: List[UInt32] = [UInt32(1), UInt32(13), UInt32.MAX - 1]
     for i in range(len(attempts)):
         var huge = _policy(UInt32.MAX, largest, _none())
         _same(_after(huge, attempts[i], "job-1"), _retry(3600 * SEC), "huge")
@@ -469,9 +469,9 @@ def test_the_jitter_of_fixed_jobs_equals_rust() raises:
     SHA-256 of the job id and the attempt's 4 big-endian bytes, over 10 times
     2^64. The three the Rust test pins are among them."""
     var defaults = _many()
-    var jobs = ["job-1", "job-1", "job-2", "job-1", "job-7", "job-1", "job-1"]
-    var attempts = [1, 2, 1, 3, 3, 4, 5]
-    var waits = [
+    var jobs: List[String] = ["job-1", "job-1", "job-2", "job-1", "job-7", "job-1", "job-1"]
+    var attempts: List[Int] = [1, 2, 1, 3, 3, 4, 5]
+    var waits: List[UInt64] = [
         UInt64(10_879_015_696),
         20_491_825_561,
         10_353_226_127,
@@ -568,7 +568,7 @@ def test_each_end_has_its_variant_test_and_its_words() raises:
         AttemptEnd.ExclusiveNotReady(),
         AttemptEnd.Cancelled(),
     ]
-    var names = [
+    var names: List[String] = [
         "Succeeded",
         "Exited",
         "WallLimit",

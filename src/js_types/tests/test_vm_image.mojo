@@ -58,7 +58,7 @@ def test_a_reference_gives_its_name_and_digest() raises:
     assert_equal(String(image), image.as_str())
     var longest = String("a") * MAX_VM_IMAGE_NAME_LEN
     var long = VmImage.of(longest, hex)
-    assert_equal(len(long.as_str()), 128)
+    assert_equal(long.as_str().byte_length(), 128)
     var other = VmImage.of("other-name_1.2", hex)
     assert_true(image.same_image(other))
     var differs = VmImage.of("blackbox", hex.replace("0", "f"))

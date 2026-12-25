@@ -104,7 +104,7 @@ def test_valid_request_builds_a_spec() raises:
     the labels with the validation run stamped."""
     var spec = _make(_request())
     assert_true(spec.lease() == LeaseId.new(1, 1))
-    assert_equal(String(spec.class().id().as_str()), "gpu-host")
+    assert_equal(String(spec.class_().id().as_str()), "gpu-host")
     assert_equal(spec.request().max_wall_ns, MINUTE_NS)
     var run = spec.labels().get(_label_key())
     assert_true(Bool(run))
@@ -114,8 +114,8 @@ def test_valid_request_builds_a_spec() raises:
 def test_a_bad_disk_or_exec_names_no_host() raises:
     """A `disk-gib` or `exec` that is not a requirement is refused as one no
     host could serve, and good values build a spec."""
-    var keys = [String("disk-gib"), String("exec")]
-    var values = [String("lots"), String("vm")]
+    var keys: List[String] = [String("disk-gib"), String("exec")]
+    var values: List[String] = [String("lots"), String("vm")]
     for i in range(2):
         var caps = TextMap()
         _ = caps.insert(keys[i], values[i])
@@ -129,7 +129,7 @@ def test_a_bad_disk_or_exec_names_no_host() raises:
     var spec = _make(
         _request_of("gpu-host", _resources(1), good, MINUTE_NS, TextMap())
     )
-    assert_equal(String(spec.class().id().as_str()), "gpu-host")
+    assert_equal(String(spec.class_().id().as_str()), "gpu-host")
 
 
 def test_each_rule_has_its_code() raises:
@@ -211,7 +211,7 @@ def test_codes_are_distinct_constants() raises:
     assert_equal(
         String(RefusalCode.ExclusiveNotReady.as_str()), "exclusive-not-ready"
     )
-    var probes = [
+    var probes: List[String] = [
         "probe-unsupported",
         "probe-host-unknown",
         "probe-host-not-serving",
@@ -254,7 +254,7 @@ def test_the_start_contract_lists_the_four_rules_in_order() raises:
 
 def test_a_code_is_written_as_its_variant_name() raises:
     """A code written as text is its variant's name, each of the 18 its own."""
-    var names = [
+    var names: List[String] = [
         "WallTimeNotPositive",
         "ReservedLabel",
         "InvalidLabel",

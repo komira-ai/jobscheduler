@@ -53,7 +53,7 @@ def _caps(flat: List[String]) -> Capabilities:
 def _request(flat: List[String]) raises -> Request:
     """A request for one `nvidia-a10` naming these capabilities."""
     return Request(
-        class=ClassId.new("whole-node"),
+        class_=ClassId.new("whole-node"),
         resources=Resources.new(4000, 8, 1, Optional[String]("nvidia-a10")),
         capabilities=_caps(flat),
         max_wall_ns=UInt64(60_000_000_000),
@@ -107,7 +107,7 @@ def test_every_mode_and_system_writes_its_name() raises:
 
 
 def test_a_mode_that_is_not_spelt_exactly_is_refused_with_its_text() raises:
-    var bads = List[String]("", "Container", "CONTAINER", "sandbox_exec", "sandbox")
+    var bads: List[String] = [String(""), String("Container"), String("CONTAINER"), String("sandbox_exec"), String("sandbox")]
     for i in range(len(bads)):
         var refused = False
         try:
@@ -206,13 +206,13 @@ def test_an_image_without_a_tag_keeps_its_name_and_digest_apart() raises:
 
 def test_a_container_names_no_platform_and_keeps_its_command() raises:
     var image = ImageDigestRef.parse(String("app@sha256:") + HEX)
-    var spec = JobContainer.new(image^, List[String]("run", "--fast", "x"))
+    var spec = JobContainer.new(image^, [String("run"), String("--fast"), String("x")])
     assert_true(spec.platform is None)
     assert_equal(len(spec.command), 3)
     assert_equal(spec.command[0], "run")
     assert_equal(spec.command[2], "x")
     assert_equal(len(spec.ports), 0)
-    assert_true(spec.network == JobNetwork.None)
+    assert_true(spec.network == JobNetwork.None_)
     var copy = spec.copy()
     assert_true(copy == spec)
 
@@ -372,8 +372,8 @@ def test_a_request_reads_no_network_ports_or_mounts() raises:
         _request([DISK_GIB_KEY, "1", EXEC_KEY, "container"])
     )
     var lenient = Requirements.from_request(_request([DISK_GIB_KEY, "x"]))
-    assert_true(strict.network == JobNetwork.None)
-    assert_true(lenient.network == JobNetwork.None)
+    assert_true(strict.network == JobNetwork.None_)
+    assert_true(lenient.network == JobNetwork.None_)
     assert_equal(len(strict.host_ports), 0)
     assert_equal(len(lenient.host_ports), 0)
     assert_false(strict.layered_rootfs)
@@ -478,12 +478,12 @@ def test_containers_differ_by_each_field() raises:
     same.platform = Optional[Platform](Platform(os=Os.Linux, arch=Arch.Arm64))
     assert_true(same != named)
     var other = _container(["run"])
-    other.ports = List[PortMap](PortMap(host=UInt16(1), container=UInt16(2)))
+    other.ports = [PortMap(host=UInt16(1), container=UInt16(2))]
     assert_true(other != base)
     other.network = JobNetwork.Open
     assert_true(other != base)
     var other_image = JobContainer.new(
-        ImageDigestRef.parse(String("other@sha256:") + HEX), List[String]("run")
+        ImageDigestRef.parse(String("other@sha256:") + HEX), [String("run")]
     )
     assert_true(other_image != base)
 
@@ -495,7 +495,7 @@ def test_requirements_differ_by_each_field() raises:
     bytes.disk_bytes = Optional[UInt64](UInt64(1))
     assert_true(bytes != base)
     var ports = base.copy()
-    ports.host_ports = List[UInt16](UInt16(80))
+    ports.host_ports = [UInt16(80)]
     assert_true(ports != base)
     var layered = base.copy()
     layered.layered_rootfs = True
@@ -504,7 +504,7 @@ def test_requirements_differ_by_each_field() raises:
     vm.vm_mounts = True
     assert_true(vm != base)
     var providers = base.copy()
-    providers.mount_providers = List[String]("a")
+    providers.mount_providers = [String("a")]
     assert_true(providers != base)
     var network = base.copy()
     network.network = JobNetwork.Open

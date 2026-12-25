@@ -15,7 +15,7 @@ from js_types import JobNetwork, PortMap, UnknownJobNetwork
 
 def _levels() -> List[JobNetwork]:
     var out = List[JobNetwork]()
-    out.append(JobNetwork.None)
+    out.append(JobNetwork.None_)
     out.append(JobNetwork.AllowList)
     out.append(JobNetwork.Open)
     return out^
@@ -53,9 +53,9 @@ def test_levels_round_trip_and_an_unknown_text_is_refused() raises:
 
 
 def test_the_levels_are_ordered_none_allow_list_open() raises:
-    assert_true(JobNetwork.None < JobNetwork.AllowList)
+    assert_true(JobNetwork.None_ < JobNetwork.AllowList)
     assert_true(JobNetwork.AllowList < JobNetwork.Open)
-    assert_true(JobNetwork.None.is_none())
+    assert_true(JobNetwork.None_.is_none())
     assert_false(JobNetwork.AllowList.is_none())
     assert_false(JobNetwork.Open.is_none())
 
@@ -82,27 +82,27 @@ def test_the_wire_spells_the_levels_and_ports() raises:
 
 
 def test_the_default_level_is_none() raises:
-    assert_true(JobNetwork.default() == JobNetwork.None)
+    assert_true(JobNetwork.default() == JobNetwork.None_)
     assert_true(JobNetwork.default().is_none())
 
 
 def test_each_level_is_written_as_its_name() raises:
-    assert_equal(String(JobNetwork.None), "none")
+    assert_equal(String(JobNetwork.None_), "none")
     assert_equal(String(JobNetwork.AllowList), "allow-list")
     assert_equal(String(JobNetwork.Open), "open")
-    assert_equal(JobNetwork.None.name(), "none")
+    assert_equal(JobNetwork.None_.name(), "none")
     assert_equal(JobNetwork.Open.name(), "open")
 
 
 def test_the_levels_compare_in_every_direction() raises:
-    assert_true(JobNetwork.None < JobNetwork.Open)
-    assert_true(JobNetwork.Open > JobNetwork.None)
+    assert_true(JobNetwork.None_ < JobNetwork.Open)
+    assert_true(JobNetwork.Open > JobNetwork.None_)
     assert_true(JobNetwork.Open >= JobNetwork.AllowList)
-    assert_true(JobNetwork.None <= JobNetwork.None)
+    assert_true(JobNetwork.None_ <= JobNetwork.None_)
     assert_false(JobNetwork.Open < JobNetwork.AllowList)
-    assert_false(JobNetwork.AllowList < JobNetwork.None)
-    assert_false(JobNetwork.None < JobNetwork.None)
-    assert_true(JobNetwork.None != JobNetwork.Open)
+    assert_false(JobNetwork.AllowList < JobNetwork.None_)
+    assert_false(JobNetwork.None_ < JobNetwork.None_)
+    assert_true(JobNetwork.None_ != JobNetwork.Open)
     assert_true(JobNetwork.AllowList == JobNetwork.AllowList)
 
 

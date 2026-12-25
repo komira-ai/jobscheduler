@@ -27,7 +27,7 @@ comptime U64_MAX = UInt64(18446744073709551615)
 
 def _request() raises -> Request:
     return Request(
-        class=ClassId.new("gpu-host"),
+        class_=ClassId.new("gpu-host"),
         resources=Resources.new(1, 1, 1, Optional[String]("a100")),
         capabilities=Capabilities(),
         max_wall_ns=UInt64(60_000_000_000),

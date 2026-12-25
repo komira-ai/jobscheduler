@@ -38,8 +38,8 @@ def test_a_ceiling_is_a_decimal_multiple_from_one_to_a_thousand() raises:
     accepted.append(Tuple[String, UInt32](String("1.125"), UInt32(1125)))
     accepted.append(Tuple[String, UInt32](String("01.50"), UInt32(1500)))
     accepted.append(Tuple[String, UInt32](String("1000"), UInt32(1_000_000)))
-    for case in accepted:
-        assert_equal(_ceiling(case[0]).permille(), case[1])
+    for c in accepted:
+        assert_equal(_ceiling(c[0]).permille(), c[1])
     for text in ["0.999", "0", "1000.001", "4294968", "4294967296"]:
         var refused = _refusal(String(text))
         assert_true(refused.is_out_of_range())

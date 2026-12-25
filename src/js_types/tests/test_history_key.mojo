@@ -50,7 +50,7 @@ def test_a_printable_key_of_1_to_512_bytes_is_kept_as_it_is() raises:
     for i in range(len(keys)):
         assert_equal(HistoryKey.parse(keys[i]).as_str(), keys[i])
     assert_equal(MAX_HISTORY_KEY_LEN, 512)
-    assert_equal(len(printable), 95)
+    assert_equal(printable.byte_length(), 95)
 
 
 def test_an_empty_or_long_key_or_one_with_a_control_or_non_ascii_byte_is_refused() raises:

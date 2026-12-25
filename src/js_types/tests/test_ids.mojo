@@ -126,6 +126,18 @@ def test_refuses_empty_long_and_out_of_alphabet_ids() raises:
     assert_true(_provider_refusal("Pool").startswith('provider id "Pool"'))
 
 
+def test_a_refusal_escapes_hidden_characters_as_rust_writes_them() raises:
+    """The refusal quotes the text as Rust's `{:?}` does: a right-to-left
+    override and a C1 control are written as `\\u{..}`, so the message
+    cannot reorder or hide the log line, and a printable accented letter is
+    copied."""
+    assert_equal(
+        _provider_refusal("a" + chr(0x202E) + "b" + chr(0x85) + chr(0xE9)),
+        'provider id "a\\u{202e}b\\u{85}' + chr(0xE9) + '" must be 1 to 63'
+        " characters of [a-z0-9._-]",
+    )
+
+
 def test_a_named_provider_id_is_the_parsed_one() raises:
     """A provider id written in code equals the same text read at run time,
     and is checked as `new` checks: every kind of alphabet character and the
@@ -329,6 +341,7 @@ def main() raises:
     test_accepts_a_valid_id()
     test_refuses_empty_long_and_out_of_alphabet_ids()
     test_a_named_provider_id_is_the_parsed_one()
+    test_a_refusal_escapes_hidden_characters_as_rust_writes_them()
     test_a_named_provider_id_that_is_not_an_id_is_refused()
     test_request_ids_are_checked_and_the_error_keeps_no_input()
     test_lease_ids_order_and_print()

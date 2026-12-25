@@ -60,7 +60,7 @@ def _caps(flat: List[String]) -> Capabilities:
 def _request(flat: List[String]) raises -> Request:
     """A request for one `nvidia-a10` naming these capabilities."""
     return Request(
-        class=ClassId.new("whole-node"),
+        class_=ClassId.new("whole-node"),
         resources=Resources.new(4000, 8, 1, Optional[String]("nvidia-a10")),
         capabilities=_caps(flat),
         max_wall_ns=UInt64(60_000_000_000),
@@ -118,7 +118,7 @@ def _base() raises -> Requirements:
         os_version=Optional[UInt32](),
         exec=Optional[ExecMode](),
         accelerator=Optional[AcceleratorNeed](_a10()),
-        network=JobNetwork.None,
+        network=JobNetwork.None_,
         host_ports=List[UInt16](),
         layered_rootfs=False,
         vm_mounts=False,
@@ -151,7 +151,7 @@ def _is_conflict(flat: List[String], os: Os, arch: Arch, which: String) raises:
 
 
 def test_modes_round_trip_and_unknown_is_refused() raises:
-    var modes = List[ExecMode](ExecMode.Container, ExecMode.SandboxExec)
+    var modes: List[ExecMode] = [ExecMode.Container, ExecMode.SandboxExec]
     for i in range(len(modes)):
         var mode = modes[i]
         assert_true(ExecMode.parse(String(mode)) == mode)
@@ -191,12 +191,10 @@ def test_a_request_without_platform_capabilities_asks_for_any_platform() raises:
 
 
 def test_the_requested_arch_is_normalised() raises:
-    var cases = List[String](
-        "aarch64", "arm64", "arm64", "arm64", "x86_64", "x86_64", "sparc", "sparc"
-    )
+    var cases: List[String] = [String("aarch64"), String("arm64"), String("arm64"), String("arm64"), String("x86_64"), String("x86_64"), String("sparc"), String("sparc")]
     var i = 0
     while i < len(cases):
-        var caps = List[String]("arch", cases[i])
+        var caps: List[String] = [String("arch"), String(cases[i])]
         var lenient = Requirements.from_request(_request(caps))
         var strict = _read(caps)
         assert_true(_holds(lenient.arch, cases[i + 1]), cases[i])
@@ -210,7 +208,7 @@ def test_the_requested_arch_is_normalised() raises:
 def test_previous_request_bodies_parse_unchanged() raises:
     var none = _base()
     assert_true(_read(List[String]()) == none)
-    var arches = List[String]("x86_64", "arm64")
+    var arches: List[String] = [String("x86_64"), String("arm64")]
     for i in range(len(arches)):
         var want = none.copy()
         want.os = Optional[String]("linux")
@@ -225,9 +223,7 @@ def test_previous_request_bodies_parse_unchanged() raises:
 def _check_one_bad_field(
     disk: String, exec: String, isa: String, refusal: RequirementsError
 ) raises:
-    var caps = List[String](
-        "os", "linux", "arch", "aarch64", DISK_GIB_KEY, disk, EXEC_KEY, exec
-    )
+    var caps: List[String] = [String("os"), String("linux"), String("arch"), String("aarch64"), String(DISK_GIB_KEY), String(disk), String(EXEC_KEY), String(exec)]
     caps.append(ISA_LEVEL_KEY)
     caps.append(isa)
     var asked = _request(caps)
@@ -242,7 +238,7 @@ def _check_one_bad_field(
         os_version=Optional[UInt32](),
         exec=Optional[ExecMode](),
         accelerator=Optional[AcceleratorNeed](_a10()),
-        network=JobNetwork.None,
+        network=JobNetwork.None_,
         host_ports=List[UInt16](),
         layered_rootfs=False,
         vm_mounts=False,
@@ -271,7 +267,7 @@ def test_the_os_version_comes_from_the_request() raises:
     assert_true(_holds(asked.os_version, UInt32(26)))
     var none = _read(["os", "macos"])
     assert_true(none.os_version is None)
-    var bads = List[String]("", "26.1", "x", "-1")
+    var bads: List[String] = [String(""), String("26.1"), String("x"), String("-1")]
     for i in range(len(bads)):
         var bad = bads[i]
         _expect_refusal([OS_VERSION_KEY, bad], RequirementsError.BadOsVersion(bad))
@@ -290,7 +286,7 @@ def test_the_isa_level_comes_from_the_request() raises:
     assert_true(_holds(arm.isa_level, IsaLevel.Arm64(ArmVersion.V8_2)))
     var none = _read(["os", "linux"])
     assert_true(none.isa_level is None)
-    var bads = List[String]("x86-64-v9", "", "armv8.2", "X86-64-V3")
+    var bads: List[String] = [String("x86-64-v9"), String(""), String("armv8.2"), String("X86-64-V3")]
     for i in range(len(bads)):
         var bad = bads[i]
         _expect_refusal([ISA_LEVEL_KEY, bad], RequirementsError.BadIsaLevel(bad))
@@ -325,12 +321,12 @@ def test_disk_and_mode_come_from_the_request() raises:
 
 def test_a_bad_disk_or_mode_is_refused() raises:
     var over = String(U64_MAX_GIB + 1)
-    var texts = List[String]("", "-1", "1.5", "ten", over)
+    var texts: List[String] = [String(""), String("-1"), String("1.5"), String("ten"), String(over)]
     for i in range(len(texts)):
         _expect_refusal(
             [DISK_GIB_KEY, texts[i]], RequirementsError.BadDisk(texts[i])
         )
-    var modes = List[String]("", "Container", "native")
+    var modes: List[String] = [String(""), String("Container"), String("native")]
     for i in range(len(modes)):
         _expect_refusal([EXEC_KEY, modes[i]], RequirementsError.BadExec(modes[i]))
     var said = String(RequirementsError.BadExec("x"))
@@ -351,7 +347,7 @@ def test_an_image_with_a_digest_parses() raises:
     )
     assert_equal(String(image.name()), "registry.example/team/app:1.2")
     assert_equal(String(image.digest()), String("sha256:") + HEX)
-    var spec = JobContainer.new(image.copy(), List[String]("run", "--fast"))
+    var spec = JobContainer.new(image.copy(), [String("run"), String("--fast")])
     spec.platform = Optional[Platform](Platform(os=Os.Macos, arch=Arch.Arm64))
     assert_true(spec.image == image)
     assert_equal(len(spec.command), 2)
@@ -360,13 +356,13 @@ def test_an_image_with_a_digest_parses() raises:
 
 
 def test_os_names_round_trip_and_others_are_refused() raises:
-    var oses = List[Os](Os.Linux, Os.Macos)
-    var names = List[String]("linux", "macos")
+    var oses: List[Os] = [Os.Linux, Os.Macos]
+    var names: List[String] = [String("linux"), String("macos")]
     for i in range(len(oses)):
         assert_equal(oses[i].name(), names[i])
         assert_true(Os.parse(String(oses[i])) == oses[i])
         assert_equal(String(oses[i]), names[i])
-    var bads = List[String]("darwin", "Linux", "MACOS", "")
+    var bads: List[String] = [String("darwin"), String("Linux"), String("MACOS"), String("")]
     for i in range(len(bads)):
         var refused = False
         try:
@@ -417,13 +413,13 @@ def test_the_image_platform_joins_the_requirements_and_a_conflict_is_refused() r
 
 def test_none_is_the_default_and_has_loopback_only() raises:
     var image = ImageDigestRef.parse(String("app@sha256:") + HEX)
-    var spec = JobContainer.new(image^, List[String]("run"))
-    assert_true(spec.network == JobNetwork.None)
-    assert_true(JobNetwork.default() == JobNetwork.None)
+    var spec = JobContainer.new(image^, [String("run")])
+    assert_true(spec.network == JobNetwork.None_)
+    assert_true(JobNetwork.default() == JobNetwork.None_)
     assert_true(len(spec.ports) == 0)
     var opened = spec.copy()
     opened.network = JobNetwork.Open
-    opened.ports = List[PortMap](PortMap(host=UInt16(8080), container=UInt16(80)))
+    opened.ports = [PortMap(host=UInt16(8080), container=UInt16(80))]
     assert_true(opened != spec)
 
 
