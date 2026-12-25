@@ -110,6 +110,17 @@ def _whole_refusal(pool: PoolSettings, whole: WholeNode) -> String:
     return String("accepted")
 
 
+def _some(n: UInt64) -> Optional[UInt64]:
+    return Optional[UInt64](n)
+
+
+def _has(opt: Optional[UInt64], want: UInt64) -> Bool:
+    """Whether `opt` is set to `want`."""
+    if not opt:
+        return False
+    return opt.value() == want
+
+
 def _timing_refusal(pool: PoolSettings, interval: UInt64, grace: UInt64) -> String:
     try:
         _ = pool.with_timing(interval, grace)
@@ -160,8 +171,8 @@ def _holds(opt: Optional[String], want: String) -> Bool:
 
 
 def test_the_dedicated_defaults_are_the_tables() raises:
-    var c = WholeNode.dedicated(6)
-    assert_equal(c.max_whole_node, UInt64(6))
+    var c = WholeNode.dedicated(_some(6))
+    assert_true(_has(c.max_whole_node, 6))
     assert_equal(c.max_draining, UInt64(1))
     assert_equal(c.keep_for_ordinary, UInt64(0))
     assert_false(Bool(c.max_whole_node_per_consumer))
@@ -174,7 +185,7 @@ def test_the_dedicated_defaults_are_the_tables() raises:
     assert_equal(c.reserve_backoff_ms, DEFAULT_RESERVE_BACKOFF_MS)
     assert_equal(DEFAULT_RESERVE_BACKOFF_MS, UInt64(300000))
     assert_equal(c.regain_grace_ms, DEFAULT_REGAIN_GRACE_MS)
-    assert_equal(c.per_consumer_limit(), UInt64(6))
+    assert_true(_has(c.per_consumer_limit(), 6))
     assert_equal(c.drain_deadline(900), UInt64(900))
 
 
@@ -185,17 +196,17 @@ def test_the_regain_grace_default_is_the_wires_heartbeat_grace() raises:
 
 def test_a_mixed_pool_keeps_one_and_set_keys_win() raises:
     var c = WholeNode.mixed(2)
-    assert_equal(c.max_whole_node, UInt64(2))
+    assert_true(_has(c.max_whole_node, 2))
     assert_equal(c.keep_for_ordinary, UInt64(1))
     var set = WholeNode.mixed(2)
     set.max_whole_node_per_consumer = Optional[UInt64](1)
     set.drain_deadline_ms = Optional[UInt64](5)
-    assert_equal(set.per_consumer_limit(), UInt64(1))
+    assert_true(_has(set.per_consumer_limit(), 1))
     assert_equal(set.drain_deadline(900), UInt64(5))
 
 
 def test_a_set_drain_deadline_is_the_deadline_shorter_or_longer_than_the_wall() raises:
-    var set = WholeNode.dedicated(2)
+    var set = WholeNode.dedicated(_some(2))
     set.drain_deadline_ms = Optional[UInt64](60)
     assert_equal(set.drain_deadline(1000), UInt64(60))
     set.drain_deadline_ms = Optional[UInt64](5000)
@@ -203,28 +214,28 @@ def test_a_set_drain_deadline_is_the_deadline_shorter_or_longer_than_the_wall() 
 
 
 def test_an_unset_drain_deadline_is_the_wall_limit() raises:
-    var cfg = WholeNode.dedicated(2)
+    var cfg = WholeNode.dedicated(_some(2))
     assert_false(Bool(cfg.drain_deadline_ms))
     assert_equal(cfg.drain_deadline(1000), UInt64(1000))
     assert_equal(cfg.drain_deadline(UInt64.MAX), UInt64.MAX)
 
 
 def test_whole_node_settings_compare_by_every_field() raises:
-    assert_true(WholeNode.dedicated(3) == WholeNode.dedicated(3))
-    assert_false(WholeNode.dedicated(3) == WholeNode.dedicated(4))
-    assert_false(WholeNode.dedicated(2) == WholeNode.mixed(2))
-    var other = WholeNode.dedicated(3)
+    assert_true(WholeNode.dedicated(_some(3)) == WholeNode.dedicated(_some(3)))
+    assert_false(WholeNode.dedicated(_some(3)) == WholeNode.dedicated(_some(4)))
+    assert_false(WholeNode.dedicated(_some(2)) == WholeNode.mixed(2))
+    var other = WholeNode.dedicated(_some(3))
     other.regain_grace_ms = 1
-    assert_false(WholeNode.dedicated(3) == other)
+    assert_false(WholeNode.dedicated(_some(3)) == other)
 
 
 # --- zero is refused per key --------------------------------------------------
 
 
 def _zeroed(index: Int) raises -> WholeNode:
-    var w = WholeNode.dedicated(3)
+    var w = WholeNode.dedicated(_some(3))
     if index == 0:
-        w.max_whole_node = 0
+        w.max_whole_node = _some(0)
     elif index == 1:
         w.max_draining = 0
     elif index == 2:
@@ -262,18 +273,18 @@ def test_zero_is_refused_per_key_by_its_name() raises:
             _whole_refusal(_dedicated_pool(3), zeroed),
             keys[i] + " must be at least 1",
         )
-    assert_false(Bool(WholeNode.dedicated(3).zero_key()))
-    assert_equal(_whole_refusal(_dedicated_pool(3), WholeNode.dedicated(3)), "accepted")
+    assert_false(Bool(WholeNode.dedicated(_some(3)).zero_key()))
+    assert_equal(_whole_refusal(_dedicated_pool(3), WholeNode.dedicated(_some(3))), "accepted")
 
 
 def test_a_zero_drain_after_is_not_refused() raises:
-    var w = WholeNode.dedicated(3)
+    var w = WholeNode.dedicated(_some(3))
     assert_equal(w.drain_after_ms, UInt64(0))
     assert_equal(_whole_refusal(_dedicated_pool(3), w), "accepted")
 
 
 def test_the_first_zero_key_in_the_registrys_order_is_the_one_named() raises:
-    var w = WholeNode.dedicated(3)
+    var w = WholeNode.dedicated(_some(3))
     w.max_replace = 0
     w.max_draining = 0
     assert_equal(
@@ -288,17 +299,17 @@ def test_a_dedicated_pool_keeps_its_settings_and_reports_the_surplus() raises:
     var pool = _dedicated_pool(6)
     assert_false(Bool(pool.whole_node))
     assert_equal(pool.whole_surplus(), UInt64(0))
-    var full = pool.with_whole_node(WholeNode.dedicated(6))
-    assert_true(full.whole_node.value() == WholeNode.dedicated(6))
+    var full = pool.with_whole_node(WholeNode.dedicated(_some(6)))
+    assert_true(full.whole_node.value() == WholeNode.dedicated(_some(6)))
     assert_equal(full.whole_surplus(), UInt64(0))
-    var some = pool.with_whole_node(WholeNode.dedicated(4))
+    var some = pool.with_whole_node(WholeNode.dedicated(_some(4)))
     assert_equal(some.whole_surplus(), UInt64(2))
     assert_false(Bool(pool.whole_node))
 
 
 def test_a_surplus_below_zero_counts_as_none() raises:
     var pool = _dedicated_pool(3)
-    pool.whole_node = Optional[WholeNode](WholeNode.dedicated(9))
+    pool.whole_node = Optional[WholeNode](WholeNode.dedicated(_some(9)))
     assert_equal(pool.whole_surplus(), UInt64(0))
 
 
@@ -316,7 +327,7 @@ def test_a_mixed_pool_fits_up_to_its_size_and_is_refused_one_over() raises:
 
 
 def test_a_dedicated_pool_keeps_no_host_for_ordinary_work() raises:
-    var kept = WholeNode.dedicated(3)
+    var kept = WholeNode.dedicated(_some(3))
     kept.keep_for_ordinary = 1
     assert_equal(
         _whole_refusal(_dedicated_pool(3), kept),
@@ -326,10 +337,10 @@ def test_a_dedicated_pool_keeps_no_host_for_ordinary_work() raises:
 
 def test_a_dedicated_pool_allows_as_many_whole_hosts_as_machines_and_no_more() raises:
     assert_equal(
-        _whole_refusal(_dedicated_pool(3), WholeNode.dedicated(3)), "accepted"
+        _whole_refusal(_dedicated_pool(3), WholeNode.dedicated(_some(3))), "accepted"
     )
     assert_equal(
-        _whole_refusal(_dedicated_pool(3), WholeNode.dedicated(4)),
+        _whole_refusal(_dedicated_pool(3), WholeNode.dedicated(_some(4))),
         "max_whole_node must not exceed max_machines",
     )
 
@@ -339,30 +350,98 @@ def test_a_class_that_books_all_takes_no_whole_node_settings() raises:
         ResourceClass.gpu_host(), "p", Optional[UInt64](UInt64(3))
     )
     assert_equal(
-        _whole_refusal(books_all, WholeNode.dedicated(3)),
+        _whole_refusal(books_all, WholeNode.dedicated(_some(3))),
         "whole-node settings need a class that offers the whole-node lease",
     )
 
 
-def test_a_pool_with_no_machine_cap_takes_no_whole_node_settings() raises:
+def test_a_pool_with_no_machine_cap_takes_whole_node_settings_with_no_count_to_check() raises:
     var open = _of_class(ResourceClass.whole_node(), "p", Optional[UInt64]())
     assert_equal(open.whole_surplus(), UInt64(0))
-    assert_equal(
-        _whole_refusal(open, WholeNode.dedicated(4)),
-        "whole-node settings need a pool with max_machines",
-    )
+    var taken = open.with_whole_node(WholeNode.dedicated(Optional[UInt64]()))
+    assert_true(taken.whole_node.value() == WholeNode.dedicated(Optional[UInt64]()))
+    assert_equal(taken.whole_surplus(), UInt64(0))
+    var five = WholeNode.dedicated(Optional[UInt64]())
+    five.max_whole_node = _some(5)
+    var kept = WholeNode.mixed(3)
+    kept.keep_for_ordinary = 2
     var open_mixed = _of_class(_book(), "p", Optional[UInt64]())
+    # With no cap there is no count to check against; the same settings are
+    # refused by a cap of four.
+    assert_equal(_whole_refusal(open, five), "accepted")
     assert_equal(
-        _whole_refusal(open_mixed, WholeNode.mixed(2)),
-        "whole-node settings need a pool with max_machines",
+        _whole_refusal(_dedicated_pool(4), five),
+        "max_whole_node must not exceed max_machines",
+    )
+    assert_equal(_whole_refusal(open_mixed, kept), "accepted")
+    assert_equal(
+        _whole_refusal(_mixed_pool(4), kept),
+        "max_whole_node plus keep_for_ordinary must not exceed max_machines",
+    )
+    assert_equal(_whole_refusal(open_mixed, WholeNode.mixed(2)), "accepted")
+    var zero = WholeNode.dedicated(Optional[UInt64]())
+    zero.max_whole_node = _some(0)
+    assert_equal(_whole_refusal(open, zero), "max_whole_node must be at least 1")
+    var keeping = WholeNode.dedicated(Optional[UInt64]())
+    keeping.keep_for_ordinary = 1
+    assert_equal(
+        _whole_refusal(open, keeping),
+        "keep_for_ordinary is for mixed pools; a dedicated pool keeps none",
     )
     assert_equal(
-        _whole_refusal(_dedicated_pool(4), WholeNode.dedicated(4)), "accepted"
+        _whole_refusal(_dedicated_pool(4), WholeNode.dedicated(_some(4))), "accepted"
     )
+
+
+def test_a_ceiling_that_overflows_is_refused_as_above_the_cap() raises:
+    var w = WholeNode.mixed(UInt64.MAX)
+    w.keep_for_ordinary = 5
+    assert_equal(
+        _whole_refusal(_mixed_pool(3), w),
+        "max_whole_node plus keep_for_ordinary must not exceed max_machines",
+    )
+
+
+def test_a_dedicated_pool_with_no_machine_count_sets_no_whole_count() raises:
+    var open = WholeNode.dedicated(Optional[UInt64]())
+    assert_false(Bool(open.max_whole_node))
+    assert_equal(open.keep_for_ordinary, UInt64(0))
+    assert_false(Bool(open.per_consumer_limit()))
+    assert_false(Bool(open.zero_key()))
+    var capped = WholeNode.dedicated(_some(15))
+    assert_true(_has(capped.max_whole_node, 15))
+    assert_true(_has(capped.per_consumer_limit(), 15))
+
+
+def test_the_per_consumer_limit_is_its_own_then_max_whole_node() raises:
+    var own = WholeNode.dedicated(Optional[UInt64]())
+    own.max_whole_node_per_consumer = _some(1)
+    assert_true(_has(own.per_consumer_limit(), 1))
+    var both = WholeNode.dedicated(_some(4))
+    both.max_whole_node_per_consumer = _some(1)
+    assert_true(_has(both.per_consumer_limit(), 1))
+
+
+def test_a_set_zero_count_is_named_and_an_unset_one_is_not() raises:
+    var zero_whole = WholeNode.dedicated(Optional[UInt64]())
+    zero_whole.max_whole_node = _some(0)
+    assert_true(_holds(zero_whole.zero_key(), "max_whole_node"))
+    var zero_consumer = WholeNode.dedicated(Optional[UInt64]())
+    zero_consumer.max_whole_node_per_consumer = _some(0)
+    assert_true(_holds(zero_consumer.zero_key(), "max_whole_node_per_consumer"))
+    var zero_draining = WholeNode.dedicated(Optional[UInt64]())
+    zero_draining.max_draining = 0
+    assert_true(_holds(zero_draining.zero_key(), "max_draining"))
+
+
+def test_a_whole_node_setting_without_max_whole_node_has_no_surplus() raises:
+    var pool = _dedicated_pool(6)
+    pool.whole_node = Optional[WholeNode](WholeNode.dedicated(Optional[UInt64]()))
+    assert_equal(pool.whole_surplus(), UInt64(0))
 
 
 def test_the_class_is_checked_before_a_zero_and_a_zero_before_the_machine_cap() raises:
-    var zero = WholeNode.dedicated(3)
+    var zero = WholeNode.dedicated(_some(3))
     zero.max_draining = 0
     var books_all = _of_class(
         ResourceClass.gpu_host(), "p", Optional[UInt64]()
@@ -376,7 +455,7 @@ def test_the_class_is_checked_before_a_zero_and_a_zero_before_the_machine_cap() 
 
 
 def test_the_kept_host_is_refused_before_the_ceiling_of_a_dedicated_pool() raises:
-    var both = WholeNode.dedicated(9)
+    var both = WholeNode.dedicated(_some(9))
     both.keep_for_ordinary = 1
     assert_equal(
         _whole_refusal(_dedicated_pool(3), both),
@@ -708,7 +787,12 @@ def main() raises:
     test_a_dedicated_pool_keeps_no_host_for_ordinary_work()
     test_a_dedicated_pool_allows_as_many_whole_hosts_as_machines_and_no_more()
     test_a_class_that_books_all_takes_no_whole_node_settings()
-    test_a_pool_with_no_machine_cap_takes_no_whole_node_settings()
+    test_a_pool_with_no_machine_cap_takes_whole_node_settings_with_no_count_to_check()
+    test_a_ceiling_that_overflows_is_refused_as_above_the_cap()
+    test_a_dedicated_pool_with_no_machine_count_sets_no_whole_count()
+    test_the_per_consumer_limit_is_its_own_then_max_whole_node()
+    test_a_set_zero_count_is_named_and_an_unset_one_is_not()
+    test_a_whole_node_setting_without_max_whole_node_has_no_surplus()
     test_the_class_is_checked_before_a_zero_and_a_zero_before_the_machine_cap()
     test_the_kept_host_is_refused_before_the_ceiling_of_a_dedicated_pool()
     test_a_mixed_pool_whose_floor_alone_exceeds_its_size_is_refused()

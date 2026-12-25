@@ -196,7 +196,7 @@ def test_class_names_load_the_shipped_classes() raises:
     var whole = _load(String(MINIMAL).replace("mac-host", "whole-node"))
     assert_true(whole.class_.admission().is_whole())
     assert_equal(whole.class_.min_gpus(), UInt64(0))
-    assert_true(whole.whole_node.value() == WholeNode.dedicated(4))
+    assert_true(whole.whole_node.value() == WholeNode.dedicated(Optional[UInt64](UInt64(4))))
     var gpu = _load(String(MINIMAL).replace("mac-host", "gpu-host"))
     assert_true(gpu.class_.admission().is_book_all())
     assert_equal(gpu.class_.min_gpus(), UInt64(1))

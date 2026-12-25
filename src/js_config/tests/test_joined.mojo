@@ -245,12 +245,12 @@ def test_validate_builds_the_whole_registry_pool_of_a_joined_pool() raises:
     assert_equal(built.lost_retention_ms, UInt64(86400000))
     assert_false(Bool(built.exec))
     assert_false(Bool(built.share_class))
-    var expected = WholeNode.dedicated(3)
+    var expected = WholeNode.dedicated(Optional[UInt64](UInt64(3)))
     expected.regain_grace_ms = 15000
     assert_true(Bool(built.whole_node))
     assert_true(built.whole_node.value() == expected)
     var whole = built.whole_node.value().copy()
-    assert_equal(whole.max_whole_node, UInt64(3))
+    assert_true(_holds(whole.max_whole_node, UInt64(3)))
     assert_equal(whole.keep_for_ordinary, UInt64(0))
     assert_equal(whole.prepare_timeout_ms, UInt64(600000))
     assert_equal(whole.regain_grace_ms, UInt64(15000))
@@ -265,7 +265,7 @@ def test_the_timing_of_the_table_reaches_the_registry_pool() raises:
     assert_equal(timed.heartbeat_interval_ms, UInt64(10000))
     assert_equal(timed.grace_ms, UInt64(60000))
     assert_equal(timed.lost_retention_ms, UInt64(7200000))
-    var expected = WholeNode.dedicated(3)
+    var expected = WholeNode.dedicated(Optional[UInt64](UInt64(3)))
     expected.regain_grace_ms = 15000
     assert_true(timed.whole_node.value() == expected)
 
@@ -274,7 +274,7 @@ def test_the_prepare_timeout_reaches_the_whole_node_settings() raises:
     var table = _joined(_with('prepare_timeout = "20m"'))
     assert_true(_holds(table.prepare_timeout_ms, UInt64(1200000)))
     var built = table.validate()
-    var expected = WholeNode.dedicated(3)
+    var expected = WholeNode.dedicated(Optional[UInt64](UInt64(3)))
     expected.regain_grace_ms = 15000
     expected.prepare_timeout_ms = 1200000
     assert_true(built.whole_node.value() == expected)
@@ -289,7 +289,7 @@ def test_the_prepare_timeout_reaches_the_whole_node_settings() raises:
 
 def test_the_dedicated_settings_follow_the_machine_count() raises:
     var built = _pool(_with("max_machines = 262144"))
-    assert_equal(built.whole_node.value().max_whole_node, UInt64(262144))
+    assert_true(_holds(built.whole_node.value().max_whole_node, UInt64(262144)))
     assert_true(_holds(built.max_machines, UInt64(262144)))
 
 

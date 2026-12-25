@@ -18,7 +18,7 @@
 # `a_share_class_may_not_name_a_shipped_class`,
 # `a_pool_file_without_max_machines_loads_with_no_machine_cap`,
 # `a_named_max_machines_is_still_held_to_its_range` and
-# `a_whole_node_pool_file_without_max_machines_is_refused_naming_the_key`.
+# `a_whole_node_pool_file_without_max_machines_loads`.
 # A file is read through an in-memory `SecretFiles` of this file, and once
 # through the host's files in a directory of `mkdtemp()`.
 # =============================================================================
@@ -30,7 +30,6 @@ from std.testing import assert_equal, assert_false, assert_true
 from js_config.pool_file import (
     DRAIN_AFTER_DEPRECATED,
     MAX_RESERVE_ATTEMPTS_DEPRECATED,
-    WHOLE_NEEDS_MACHINES,
     PoolFile,
     parse_pool_file,
     parse_pool_file_with,
@@ -149,6 +148,13 @@ def _same(a: PoolSettings, b: PoolSettings) -> Bool:
     return Bool(a.share_class) == Bool(b.share_class)
 
 
+def _has(opt: Optional[UInt64], want: UInt64) -> Bool:
+    """Whether `opt` is set to `want`."""
+    if not opt:
+        return False
+    return opt.value() == want
+
+
 def _whole_of(text: String) raises -> WholeNode:
     var pool = _load(text)
     assert_true(Bool(pool.whole_node))
@@ -204,8 +210,8 @@ def _read_error(path: String, files: MemoryFiles) -> String:
 
 def test_a_whole_node_pool_takes_the_tables_defaults() raises:
     var w = _whole_of(_whole(""))
-    assert_true(w == WholeNode.dedicated(4))
-    assert_equal(w.max_whole_node, UInt64(4))
+    assert_true(w == WholeNode.dedicated(Optional[UInt64](UInt64(4))))
+    assert_true(_has(w.max_whole_node, 4))
     assert_equal(w.max_draining, UInt64(1))
     assert_equal(w.keep_for_ordinary, UInt64(0))
     assert_false(Bool(w.max_whole_node_per_consumer))
@@ -229,7 +235,7 @@ def test_a_whole_node_pool_carries_every_key() raises:
         )
     )
     var expected = WholeNode(
-        max_whole_node=3,
+        max_whole_node=Optional[UInt64](3),
         max_draining=2,
         max_whole_node_per_consumer=Optional[UInt64](1),
         keep_for_ordinary=0,
@@ -288,7 +294,7 @@ def test_a_dedicated_pool_may_not_allow_more_whole_hosts_than_machines() raises:
         _refusal(_whole("max_whole_node = 5")),
         "max_whole_node must not exceed max_machines",
     )
-    assert_equal(_whole_of(_whole("max_whole_node = 4")).max_whole_node, UInt64(4))
+    assert_true(_has(_whole_of(_whole("max_whole_node = 4")).max_whole_node, 4))
 
 
 def test_the_removed_max_draining_fraction_is_an_unknown_key() raises:
@@ -315,19 +321,31 @@ def test_whole_node_keys_need_a_whole_node_class() raises:
     assert_equal(loaded.memory_percent.get(), UInt8(100))
 
 
-def test_a_whole_node_pool_file_without_max_machines_is_refused_naming_the_key() raises:
-    for extra in ["", "max_whole_node = 2", 'prepare_timeout = "20m"']:
-        assert_equal(_refusal(_uncapped(_whole(String(extra)))), WHOLE_NEEDS_MACHINES)
+def test_a_whole_node_pool_file_without_max_machines_loads() raises:
+    var bare = _file(_uncapped(_whole("")))
+    assert_true(bare.pool.whole_node.value() == WholeNode.dedicated(Optional[UInt64]()))
+    assert_false(Bool(bare.pool.whole_node.value().max_whole_node))
+    assert_equal(bare.pool.whole_surplus(), UInt64(0))
+    assert_false(Bool(bare.surplus))
+    assert_false(Bool(surplus_warning(bare.pool)))
+    var two = _file(_uncapped(_whole("max_whole_node = 2")))
+    assert_true(_has(two.pool.whole_node.value().max_whole_node, 2))
+    assert_equal(two.pool.whole_surplus(), UInt64(0))
+    var slow = _whole_of(_uncapped(_whole('prepare_timeout = "20m"')))
+    assert_false(Bool(slow.max_whole_node))
+    assert_equal(slow.prepare_timeout_ms, UInt64(1200000))
+    var many = _whole_of(_uncapped(_whole("max_whole_node = 1000000")))
+    assert_true(_has(many.max_whole_node, 1000000))
     assert_equal(
-        WHOLE_NEEDS_MACHINES,
-        "max_machines: required for a whole-node class, whose max_whole_node is counted from it",
+        _refusal(_uncapped(_whole("max_whole_node = 0"))),
+        "max_whole_node must be at least 1",
     )
-
-
-def test_a_mixed_pool_without_max_machines_is_refused_for_the_whole_node_keys() raises:
     assert_equal(
-        _refusal_mixed(_uncapped(_with("max_whole_node = 2"))),
-        "whole-node settings need a pool with max_machines",
+        _refusal(_uncapped(_whole("keep_for_ordinary = 1"))),
+        "keep_for_ordinary is for mixed pools; a dedicated pool keeps none",
+    )
+    assert_equal(
+        _refusal_mixed(_uncapped(_with("max_whole_node = 2"))), MIXED_UNSERVED
     )
     assert_equal(_refusal_mixed(_uncapped(_with(""))), MIXED_UNSERVED)
 
@@ -647,8 +665,7 @@ def main() raises:
     test_a_dedicated_pool_may_not_allow_more_whole_hosts_than_machines()
     test_the_removed_max_draining_fraction_is_an_unknown_key()
     test_whole_node_keys_need_a_whole_node_class()
-    test_a_whole_node_pool_file_without_max_machines_is_refused_naming_the_key()
-    test_a_mixed_pool_without_max_machines_is_refused_for_the_whole_node_keys()
+    test_a_whole_node_pool_file_without_max_machines_loads()
     test_a_pool_file_without_max_machines_loads_with_no_machine_cap()
     test_a_named_max_machines_is_held_to_its_range()
     test_the_checks_run_in_the_order_of_the_rust_loader()
