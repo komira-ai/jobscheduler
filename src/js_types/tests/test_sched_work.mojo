@@ -8,6 +8,7 @@
 # variants and fields those tests leave unread.
 # =============================================================================
 
+from std.collections import Set
 from std.testing import assert_equal, assert_true, assert_false
 
 from js_types.sched import (
@@ -804,6 +805,127 @@ def test_run_lists_compare_element_by_element() raises:
     assert_true(Refusal(operation=OperationId(UInt64(1)), waiters=waiters.copy(), reason="x") == Refusal(operation=OperationId(UInt64(1)), waiters=waiters.copy(), reason="x"))
 
 
+# --- ResultRef ids of any length, the text of refs and waiters, the ordering
+# operators of workers and work keys, and the order and hash of failures ------
+
+
+def _bytes(first: Int, count: Int) -> List[UInt8]:
+    """`count` bytes counting up from `first`."""
+    var out = List[UInt8]()
+    for i in range(count):
+        out.append(UInt8(first + i))
+    return out^
+
+
+def _ref_text(id: List[UInt8], size: UInt64) -> String:
+    """The text Rust's `{:?}` writes for a `ResultRef` of 32 bytes `id`."""
+    var out = String("ResultRef { id: [")
+    for i in range(len(id)):
+        if i > 0:
+            out += ", "
+        out += String(id[i])
+    return out + "], size: " + String(size) + " }"
+
+
+def test_a_short_id_is_padded_to_32_bytes_with_zero_bytes() raises:
+    var padded = ResultRef.new(_bytes(1, 3), UInt64(5))
+    var want = _bytes(1, 3)
+    for _ in range(29):
+        want.append(UInt8(0))
+    assert_true(padded.id() == want)
+    assert_true(padded == ResultRef.new(want, UInt64(5)))
+    assert_true(ResultRef.new(List[UInt8](), UInt64(5)) == _ref(0, 5))
+    var one_short = _bytes(1, 31)
+    var one_short_padded = _bytes(1, 31)
+    one_short_padded.append(UInt8(0))
+    assert_true(ResultRef.new(one_short, UInt64(5)).id() == one_short_padded)
+    assert_true(padded > _ref(0, 5) and padded < _ref(2, 5))
+    assert_equal(String(padded), _ref_text(want, UInt64(5)))
+
+
+def test_a_long_id_keeps_its_first_32_bytes() raises:
+    var cut = ResultRef.new(_bytes(0, 40), UInt64(9))
+    assert_true(cut.id() == _bytes(0, 32))
+    assert_true(cut == ResultRef.new(_bytes(0, 32), UInt64(9)))
+    assert_true(ResultRef.new(_bytes(0, 33), UInt64(9)) == cut)
+    assert_equal(String(cut), _ref_text(_bytes(0, 32), UInt64(9)))
+
+
+def test_result_refs_and_waiters_write_as_rust_debug() raises:
+    assert_equal(String(_ref(255, 0)), _ref_text(_id(255), UInt64(0)))
+    var largest = ResultRef.new(_id(7), UInt64.MAX)
+    assert_equal(String(largest), _ref_text(_id(7), UInt64.MAX))
+    assert_true(String(largest).endswith("], size: 18446744073709551615 }"))
+    assert_equal(String(WaiterId(UInt64(0))), "WaiterId(0)")
+    assert_equal(String(WaiterId(UInt64.MAX)), "WaiterId(18446744073709551615)")
+
+
+def test_worker_ids_order_byte_by_byte_with_every_operator() raises:
+    # "node-07" orders before "node-7" ('0' < '7'), and a prefix before what
+    # extends it.
+    var low = WorkerId.new("node-07")
+    var high = WorkerId.new("node-7")
+    var same = WorkerId.new("node-07")
+    assert_true(low <= high and low <= same and not high <= low)
+    assert_true(high > low and not low > same and not low > high)
+    assert_true(high >= low and low >= same and not low >= high)
+    var prefix = WorkerId.new("node")
+    assert_true(prefix <= low and low > prefix and low >= prefix)
+    assert_false(prefix > low or prefix >= low)
+
+
+def test_work_keys_order_class_first_with_every_operator() raises:
+    # The class decides even where the dedup texts order the other way.
+    var low = WorkKey.new("a", "z")
+    var high = WorkKey.new("b", "a")
+    var same = WorkKey.new("a", "z")
+    assert_true(low <= high and low <= same and not high <= low)
+    assert_true(high > low and not low > same and not low > high)
+    assert_true(high >= low and low >= same and not low >= high)
+    # Within a class, the dedup text decides.
+    var longer = WorkKey.new("a", "zz")
+    assert_true(low <= longer and longer > low and longer >= low)
+    assert_false(longer <= low or low > longer or low >= longer)
+
+
+def _failures_in_rust_order() -> List[Failure]:
+    """Every failure, in the order Rust's derived `Ord` puts them: variant
+    declaration order, then `Lost`'s cause in its declaration order."""
+    var all = List[Failure]()
+    all.append(Failure.Timeout())
+    all.append(Failure.Infra())
+    all.append(Failure.Invalid())
+    all.append(Failure.OutOfMemory())
+    all.append(Failure.NodeMemoryPressure())
+    all.append(Failure.MissingInput())
+    all.append(Failure.Lost(LostWhy.DaemonRestarted))
+    all.append(Failure.Lost(LostWhy.Fenced))
+    return all^
+
+
+def test_failures_order_as_rust_orders_them() raises:
+    var all = _failures_in_rust_order()
+    for i in range(len(all)):
+        for j in range(len(all)):
+            assert_equal(all[i] < all[j], i < j)
+            assert_equal(all[i] <= all[j], i <= j)
+            assert_equal(all[i] > all[j], i > j)
+            assert_equal(all[i] >= all[j], i >= j)
+
+
+def test_equal_failures_hash_alike_and_a_set_keeps_each_once() raises:
+    var once = _failures_in_rust_order()
+    var again = _failures_in_rust_order()
+    var seen = Set[Failure]()
+    for i in range(len(once)):
+        assert_equal(hash(once[i]), hash(again[i]))
+        seen.add(once[i])
+        seen.add(again[i])
+    assert_equal(len(seen), len(once))
+    for i in range(len(once)):
+        assert_true(once[i] in seen)
+
+
 def main() raises:
     test_each_farm_fault_reads_differently()
     test_fits_needs_every_axis()
@@ -844,3 +966,10 @@ def main() raises:
     test_enums_write_as_rust_writes_them()
     test_lease_costs_default_to_zero_and_compare_by_every_field()
     test_run_lists_compare_element_by_element()
+    test_a_short_id_is_padded_to_32_bytes_with_zero_bytes()
+    test_a_long_id_keeps_its_first_32_bytes()
+    test_result_refs_and_waiters_write_as_rust_debug()
+    test_worker_ids_order_byte_by_byte_with_every_operator()
+    test_work_keys_order_class_first_with_every_operator()
+    test_failures_order_as_rust_orders_them()
+    test_equal_failures_hash_alike_and_a_set_keeps_each_once()
