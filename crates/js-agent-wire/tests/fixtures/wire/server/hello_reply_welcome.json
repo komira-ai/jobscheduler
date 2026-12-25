@@ -1,0 +1,1 @@
+{"type":"welcome","protocol":1,"epoch":9,"heartbeat_interval_ms":5000,"grace_ms":15000,"pool":"builders","session":"session-0001","dispatch_poll":true,"silence_limit_ms":600000}

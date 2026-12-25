@@ -1,0 +1,77 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The agent wire, in Mojo (docs/design/mojo-jobscheduler.md, step J2): the port of the Rust crate
+# `js-agent-wire`, the messages a host agent and the lease server exchange (hello, welcome, heartbeat,
+# dispatch, results, the job start) and the rules that decide whether one is acceptable, read and
+# written as JSON on komira's `json`.
+#
+# `buck2 build //src/js_wire:js_wire` runs every test of `test_srcs` and the examples of README.md,
+# and makes the package only once they all pass.
+mojo_library(
+    name = "js_wire",
+    srcs = glob(["js_wire/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_types:js_types",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    # Files of crates/js-agent-wire, in the test's directory, which the Rust tests read too: the shared fixtures
+    # (every message of the agent wire both ways) as fixtures/wire, and the bodies two earlier releases sent as
+    # v0.1.135 and v0.1.208.
+    test_data = {
+        "tests/test_fixtures.mojo": {"fixtures/wire": "//crates/js-agent-wire:tests/fixtures/wire"},
+        "tests/test_previous_release.mojo": {
+            "v0.1.135": "//crates/js-agent-wire:tests/fixtures/v0.1.135",
+            "v0.1.208": "//crates/js-agent-wire:tests/fixtures/v0.1.208",
+        },
+    },
+    test_srcs = [
+        "tests/test_caps.mojo",
+        "tests/test_codec.mojo",
+        "tests/test_command_job.mojo",
+        "tests/test_command_native.mojo",
+        "tests/test_command_wire.mojo",
+        "tests/test_dispatch.mojo",
+        "tests/test_env.mojo",
+        "tests/test_fixtures.mojo",
+        "tests/test_heartbeat_check.mojo",
+        "tests/test_heartbeat_wire.mojo",
+        "tests/test_hello.mojo",
+        "tests/test_hello_wire.mojo",
+        "tests/test_identity.mojo",
+        "tests/test_image.mojo",
+        "tests/test_job_usage.mojo",
+        "tests/test_load.mojo",
+        "tests/test_load_vet.mojo",
+        "tests/test_log_sink.mojo",
+        "tests/test_native.mojo",
+        "tests/test_network.mojo",
+        "tests/test_per_job.mojo",
+        "tests/test_platform.mojo",
+        "tests/test_previous_release.mojo",
+        "tests/test_reply.mojo",
+        "tests/test_reply_golden.mojo",
+        "tests/test_reply_wire.mojo",
+        "tests/test_rootfs.mojo",
+        "tests/test_run.mojo",
+        "tests/test_run_files.mojo",
+        "tests/test_run_result.mojo",
+        "tests/test_run_trees.mojo",
+        "tests/test_series.mojo",
+        "tests/test_shape.mojo",
+        "tests/test_sizing.mojo",
+        "tests/test_start.mojo",
+        "tests/test_start_classes.mojo",
+        "tests/test_start_modes.mojo",
+        "tests/test_start_rootfs.mojo",
+        "tests/test_vocab.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
