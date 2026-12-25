@@ -71,11 +71,6 @@ from js_config.text import joined, quoted
 comptime POOL_FILE_FLAG = "--agent-pool-config"
 """The flag that names a pool file; the place of every refusal of `read_pool_file`."""
 
-comptime WHOLE_NEEDS_MACHINES = "max_machines: required for a whole-node class, whose max_whole_node is counted from it"
-"""Why a pool of the whole-node class that leaves `max_machines` out is
-refused: its `max_whole_node` defaults to the machine count and is checked
-against it."""
-
 comptime DRAIN_AFTER_DEPRECATED = "drain_after is deprecated and does nothing: a whole-node request reserves a host at once (drop the key)"
 """The warning for a pool file that sets `drain_after`."""
 
@@ -790,14 +785,13 @@ def _whole_node(
     raw: _Raw, admission: Admission
 ) raises BadValue -> Optional[WholeNode]:
     """The whole-node settings a file asks for: a `Whole` class takes the
-    dedicated defaults with the file's keys over them; a `Book` class takes
-    them only when `max_whole_node` is set; any other class takes none and
-    refuses the keys."""
-    var whole = WholeNode.dedicated(0)
+    dedicated defaults of its `max_machines` (none when the file leaves it
+    out, so every host that joined may be whole) with the file's keys over
+    them; a `Book` class takes them only when `max_whole_node` is set; any
+    other class takes none and refuses the keys."""
+    var whole = WholeNode.dedicated(None)
     if admission.is_whole():
-        if not raw.max_machines:
-            raise BadValue(String(WHOLE_NEEDS_MACHINES))
-        whole = WholeNode.dedicated(raw.max_machines.value())
+        whole = WholeNode.dedicated(raw.max_machines.copy())
     elif admission.is_book():
         if not raw.max_whole_node:
             return None
@@ -807,7 +801,7 @@ def _whole_node(
             raise BadValue("whole-node keys need a whole-node class")
         return None
     if raw.max_whole_node:
-        whole.max_whole_node = raw.max_whole_node.value()
+        whole.max_whole_node = raw.max_whole_node.copy()
     if raw.max_draining:
         whole.max_draining = raw.max_draining.value()
     whole.max_whole_node_per_consumer = raw.max_whole_node_per_consumer.copy()

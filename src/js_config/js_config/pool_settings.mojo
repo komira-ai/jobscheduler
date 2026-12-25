@@ -106,9 +106,6 @@ comptime WHOLE_NODE_CLASS = "whole-node settings need a class that offers the wh
 """Why whole-node settings on a class that books all, without the whole-node
 lease, are refused."""
 
-comptime WHOLE_WITHOUT_MACHINES = "whole-node settings need a pool with max_machines"
-"""Why whole-node settings on a pool with no machine cap are refused."""
-
 comptime DEDICATED_KEEP = "keep_for_ordinary is for mixed pools; a dedicated pool keeps none"
 """Why a dedicated pool that keeps a host for ordinary work is refused."""
 
@@ -143,12 +140,14 @@ struct WholeNode(Copyable, Movable, Equatable):
     are milliseconds. A value is checked when it is put on a pool
     (`PoolSettings.with_whole_node`)."""
 
-    var max_whole_node: UInt64
-    """Most hosts whole (reserved plus held) at once."""
+    var max_whole_node: Optional[UInt64]
+    """Most hosts whole (reserved plus held) at once; none sets no count of its
+    own: every capable host of the pool may be whole, as many as are counted
+    when a whole-node request is decided."""
     var max_draining: UInt64
     """Most hosts reserved and not yet held at once."""
     var max_whole_node_per_consumer: Optional[UInt64]
-    """Most hosts one consumer has whole at once; none is no limit."""
+    """Most hosts one consumer has whole at once; none is `max_whole_node`."""
     var keep_for_ordinary: UInt64
     """Fewest hosts of a mixed pool left neither reserved nor held."""
     var allow_last_capable: Bool
@@ -171,21 +170,25 @@ struct WholeNode(Copyable, Movable, Equatable):
     """How long after a boot an unclaimed reservation record is kept."""
 
     @staticmethod
-    def dedicated(max_machines: UInt64) -> WholeNode:
+    def dedicated(max_machines: Optional[UInt64]) -> WholeNode:
         """The defaults of a dedicated pool of `max_machines` hosts: every
-        host may be whole, none is kept for ordinary work."""
+        host may be whole, none is kept for ordinary work. A pool with no
+        machine cap (none) sets no `max_whole_node`, so the hosts that joined
+        it bound its whole hosts."""
         return WholeNode._with_ceiling(max_machines, 0)
 
     @staticmethod
     def mixed(max_whole_node: UInt64) -> WholeNode:
         """The defaults of a mixed pool that gives up to `max_whole_node`
         hosts, keeping one for ordinary work."""
-        return WholeNode._with_ceiling(max_whole_node, 1)
+        return WholeNode._with_ceiling(Optional[UInt64](max_whole_node), 1)
 
     @staticmethod
-    def _with_ceiling(max_whole_node: UInt64, keep_for_ordinary: UInt64) -> WholeNode:
+    def _with_ceiling(
+        max_whole_node: Optional[UInt64], keep_for_ordinary: UInt64
+    ) -> WholeNode:
         return WholeNode(
-            max_whole_node=max_whole_node,
+            max_whole_node=max_whole_node.copy(),
             max_draining=1,
             max_whole_node_per_consumer=Optional[UInt64](),
             keep_for_ordinary=keep_for_ordinary,
@@ -206,20 +209,24 @@ struct WholeNode(Copyable, Movable, Equatable):
             return self.drain_deadline_ms.value()
         return max_wall_ms
 
-    def per_consumer_limit(self) -> UInt64:
-        """The most hosts one consumer may have whole at once."""
+    def per_consumer_limit(self) -> Optional[UInt64]:
+        """The most hosts one consumer may have whole at once:
+        `max_whole_node_per_consumer`, else `max_whole_node`; none when
+        neither is set (every capable host)."""
         if self.max_whole_node_per_consumer:
-            return self.max_whole_node_per_consumer.value()
-        return self.max_whole_node
+            return self.max_whole_node_per_consumer.copy()
+        return self.max_whole_node.copy()
 
     def zero_key(self) -> Optional[String]:
         """The first setting that is zero where zero is meaningless, by key
-        name, in the order the registry checks them."""
-        if self.max_whole_node == 0:
+        name, in the order the registry checks them. A count that is not set
+        is not zero."""
+        if self.max_whole_node and self.max_whole_node.value() == 0:
             return Optional[String](String("max_whole_node"))
         if self.max_draining == 0:
             return Optional[String](String("max_draining"))
-        if self.per_consumer_limit() == 0:
+        var per_consumer = self.per_consumer_limit()
+        if per_consumer and per_consumer.value() == 0:
             return Optional[String](String("max_whole_node_per_consumer"))
         if self.max_reserve_attempts == 0:
             return Optional[String](String("max_reserve_attempts"))
@@ -384,11 +391,13 @@ struct PoolSettings(Copyable, Movable):
     def with_whole_node(self, whole: WholeNode) raises BadValue -> PoolSettings:
         """The pool with the whole-node settings `whole`, checked against it,
         in the registry's order: its class must be `Whole` (a dedicated pool)
-        or `Book` (a mixed one); every maximum, count and time except
-        `drain_after_ms` is at least 1; a pool with no machine cap takes none;
-        a dedicated pool keeps no host for ordinary work and has
-        `max_whole_node <= max_machines`; a mixed pool has `max_whole_node +
-        keep_for_ordinary <= max_machines`."""
+        or `Book` (a mixed one); every maximum, count and time that is set,
+        except `drain_after_ms`, is at least 1; a dedicated pool keeps no host
+        for ordinary work. Against a machine cap, when the pool has one and
+        `max_whole_node` is set: a dedicated pool has `max_whole_node <=
+        max_machines`, and a mixed pool `max_whole_node + keep_for_ordinary <=
+        max_machines`. A pool with no machine cap has no count to check them
+        against: the hosts that joined it bound its whole hosts."""
         var admission = self.class_.admission()
         var mixed = False
         if admission.is_whole():
@@ -400,18 +409,18 @@ struct PoolSettings(Copyable, Movable):
         var zero = whole.zero_key()
         if zero:
             raise _refuse(zero.value() + " must be at least 1")
-        if not self.max_machines:
-            raise _refuse(String(WHOLE_WITHOUT_MACHINES))
-        var machines = self.max_machines.value()
-        if not mixed:
-            if whole.keep_for_ordinary >= 1:
-                raise _refuse(String(DEDICATED_KEEP))
-            if whole.max_whole_node > machines:
+        if not mixed and whole.keep_for_ordinary > 0:
+            raise _refuse(String(DEDICATED_KEEP))
+        if self.max_machines and whole.max_whole_node:
+            var machines = self.max_machines.value()
+            var asked = whole.max_whole_node.value()
+            if mixed:
+                var keep = whole.keep_for_ordinary
+                asked = UInt64.MAX if asked > UInt64.MAX - keep else asked + keep
+                if asked > machines:
+                    raise _refuse(String(WHOLE_CEILING))
+            elif asked > machines:
                 raise _refuse(String(WHOLE_ABOVE_MACHINES))
-        else:
-            var keep = whole.keep_for_ordinary
-            if keep > machines or whole.max_whole_node > machines - keep:
-                raise _refuse(String(WHOLE_CEILING))
         var out = self.copy()
         out.whole_node = Optional[WholeNode](whole.copy())
         return out^
@@ -430,12 +439,13 @@ struct PoolSettings(Copyable, Movable):
     def whole_surplus(self) -> UInt64:
         """How many hosts of a dedicated pool can never be whole because
         `max_whole_node` is below `max_machines`. Zero for a pool without
-        settings or without a machine cap."""
+        settings, without a machine cap, or whose settings set no
+        `max_whole_node`."""
         if self.whole_node and self.max_machines:
-            var machines = self.max_machines.value()
             var most = self.whole_node.value().max_whole_node
-            if machines > most:
-                return machines - most
+            var machines = self.max_machines.value()
+            if most and machines > most.value():
+                return machines - most.value()
         return 0
 
 

@@ -259,7 +259,7 @@ struct JoinedPool(Copyable, Movable):
         if self.exec:
             pool = pool.copy().with_exec(self.exec.value())
         if class_.admission().is_whole():
-            var whole = WholeNode.dedicated(self.max_machines)
+            var whole = WholeNode.dedicated(Optional[UInt64](self.max_machines))
             whole.regain_grace_ms = PATH_GRACE_MS
             try:
                 pool = pool.copy().with_whole_node(whole)
