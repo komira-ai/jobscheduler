@@ -52,11 +52,13 @@ pub fn a_beat_writes_the_claim_and_swap_size_it_decides<B: Backend>(backend: &B)
     let node = host("host-a");
     other.hello_node(&node, &hello()).expect("a hello");
     let big = claim("68719476736");
-    let beat = rig.jobs.beat_node_with(&node, 1, Some(1), |record| NodeBeat {
-        state: record.state.clone(),
-        claim: Some(big.clone()),
-        swap_bytes: Some(64 << 30),
-    });
+    let beat = rig
+        .jobs
+        .beat_node_with(&node, 1, Some(1), |record| NodeBeat {
+            state: record.state.clone(),
+            claim: Some(big.clone()),
+            swap_bytes: Some(64 << 30),
+        });
     let row = applied_row(beat.expect("answers"));
     let wanted = (Some(big.clone()), Some(64 << 30), Some(1));
     let kept = |row: &crate::NodeRow| {
@@ -65,12 +67,19 @@ pub fn a_beat_writes_the_claim_and_swap_size_it_decides<B: Backend>(backend: &B)
     };
     assert_eq!(kept(&row), wanted, "{name}: the beat's row");
     let read = other.read_node(&node).expect("reads").expect("a row");
-    assert_eq!(read, row, "{name}: another server does not read the beat's row");
+    assert_eq!(
+        read, row,
+        "{name}: another server does not read the beat's row"
+    );
     let plain = other.beat_node(&node, 1, Some(2), |record| record.state.clone());
     let plain = applied_row(plain.expect("answers"));
     let wanted = (Some(big), Some(64 << 30), Some(2));
     assert_eq!(kept(&plain), wanted, "{name}: a plain beat dropped them");
     let again = rig.jobs.hello_node(&node, &hello()).expect("a hello");
     let hello_kept = (again.record.claim, again.record.swap_bytes);
-    assert_eq!(hello_kept, (Some(claim("8589934592")), Some(8 << 30)), "{name}: a hello");
+    assert_eq!(
+        hello_kept,
+        (Some(claim("8589934592")), Some(8 << 30)),
+        "{name}: a hello"
+    );
 }

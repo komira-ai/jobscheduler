@@ -99,7 +99,10 @@ async fn the_swap_facts_of_a_beat_reach_the_row_and_every_server() {
     let session = join_with(&before, "host-a", Some(SWAP)).await;
     let big = 64_u64 << 30;
     let facts = json!({"swap_bytes": big, "zswap": true});
-    before.beat_with(&session, Some(1), Vec::new(), facts).await.unwrap();
+    before
+        .beat_with(&session, Some(1), Vec::new(), facts)
+        .await
+        .unwrap();
     let kept = |world: &World| {
         let record = world.row("host-a").record;
         let caps = record.claim.map(|claim| claim.capabilities().clone());

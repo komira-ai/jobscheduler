@@ -20,7 +20,9 @@ struct Readings(RefCell<VecDeque<SwapFacts>>);
 
 impl Readings {
     fn of(values: &[(Option<u64>, Option<bool>)]) -> Self {
-        let facts = values.iter().map(|&(swap_bytes, zswap)| SwapFacts { swap_bytes, zswap });
+        let facts = values
+            .iter()
+            .map(|&(swap_bytes, zswap)| SwapFacts { swap_bytes, zswap });
         Self(RefCell::new(facts.collect()))
     }
 }
@@ -80,7 +82,12 @@ fn a_changed_swap_fact_rides_every_later_heartbeat_and_an_unchanged_one_none() {
     let replies = vec![welcome(1), beat_ok(), beat_ok(), beat_ok(), beat_ok()];
     let sent = run((Some(8 * GIB), Some(false)), &gauge, replies);
     let big = Some(64 * GIB);
-    let wanted = vec![(None, None), (big, None), (big, Some(true)), (big, Some(true))];
+    let wanted = vec![
+        (None, None),
+        (big, None),
+        (big, Some(true)),
+        (big, Some(true)),
+    ];
     assert_eq!(told(&sent, HEARTBEAT_PATH), wanted);
 }
 
@@ -133,10 +140,17 @@ fn an_unread_or_unsendable_swap_fact_is_not_said() {
     ];
     let sent = run((None, Some(false)), &gauge, replies);
     let beats = told(&sent, HEARTBEAT_PATH);
-    let wanted = vec![(None, Some(true)), (None, Some(true)), (Some(16 * GIB), Some(true))];
+    let wanted = vec![
+        (None, Some(true)),
+        (None, Some(true)),
+        (Some(16 * GIB), Some(true)),
+    ];
     assert_eq!(beats, [wanted, vec![(Some(16 * GIB), Some(true))]].concat());
     let hellos = told(&sent, HELLO_PATH);
-    assert_eq!(hellos, vec![(None, Some(false)), (Some(16 * GIB), Some(true))]);
+    assert_eq!(
+        hellos,
+        vec![(None, Some(false)), (Some(16 * GIB), Some(true))]
+    );
 }
 
 /// Asserts a session given no gauge sends no swap field. Catches a default that reports facts
@@ -158,6 +172,10 @@ fn a_swap_fact_read_back_to_the_hellos_is_said_at_that_value() {
     let gauge = Readings::of(&[(Some(64 * GIB), None), (Some(8 * GIB), None)]);
     let replies = vec![welcome(1), beat_ok(), beat_ok(), beat_ok()];
     let sent = run((Some(8 * GIB), None), &gauge, replies);
-    let wanted = vec![(Some(64 * GIB), None), (Some(8 * GIB), None), (Some(8 * GIB), None)];
+    let wanted = vec![
+        (Some(64 * GIB), None),
+        (Some(8 * GIB), None),
+        (Some(8 * GIB), None),
+    ];
     assert_eq!(told(&sent, HEARTBEAT_PATH), wanted);
 }

@@ -203,7 +203,7 @@ use serde_json::Value;
 use crate::backoff::{Backoff, Jitter};
 use crate::disk::DiskGauge;
 use crate::dispatch::Cell;
-use crate::exclusive::{Fields, Hold, PREPARE_TIMEOUT, Quiesce};
+use crate::exclusive::{Hold, PREPARE_TIMEOUT, Quiesce};
 use crate::health::Health;
 use crate::lifecycle::Clock;
 use crate::lifecycle::drain_bound::{self, DrainBound};

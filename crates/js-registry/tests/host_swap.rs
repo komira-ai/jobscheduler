@@ -145,7 +145,10 @@ impl Placer for Told {
     }
 
     fn heard(&self, host: &HostId, _: Option<&NodeLoad>) {
-        self.0.lock().unwrap().push(format!("heard {}", host.as_str()));
+        self.0
+            .lock()
+            .unwrap()
+            .push(format!("heard {}", host.as_str()));
     }
 }
 
@@ -192,15 +195,25 @@ fn listed(fx: &Fixture) -> (Option<String>, Option<String>, Option<u64>) {
 fn a_beat_that_changes_the_swap_facts_reshapes_the_host_once() {
     let told = Arc::new(Told::default());
     let (fx, epoch) = joined(&told);
-    assert_eq!(listed(&fx), (Some("8589934592".into()), None, Some(8 * GIB)));
+    assert_eq!(
+        listed(&fx),
+        (Some("8589934592".into()), None, Some(8 * GIB))
+    );
     beat(&fx, epoch, 1, (Some(64 * GIB), Some(true)));
     let reshaped = "reshaped a 68719476736 true 16GiB";
     assert_eq!(told.said(), vec![reshaped.to_owned(), "heard a".to_owned()]);
-    let big = (Some("68719476736".into()), Some("true".into()), Some(64 * GIB));
+    let big = (
+        Some("68719476736".into()),
+        Some("true".into()),
+        Some(64 * GIB),
+    );
     assert_eq!(listed(&fx), big);
     beat(&fx, epoch, 2, (Some(64 * GIB), Some(true)));
     beat(&fx, epoch, 3, (None, None));
-    assert_eq!(told.said(), vec!["heard a".to_owned(), "heard a".to_owned()]);
+    assert_eq!(
+        told.said(),
+        vec!["heard a".to_owned(), "heard a".to_owned()]
+    );
     assert_eq!(listed(&fx), big);
 }
 
@@ -214,7 +227,11 @@ fn a_late_beat_changes_no_swap_fact_and_one_fact_keeps_the_other() {
     let told = Arc::new(Told::default());
     let (fx, epoch) = joined(&told);
     beat(&fx, epoch, 4, (None, Some(true)));
-    let on = (Some("8589934592".into()), Some("true".into()), Some(8 * GIB));
+    let on = (
+        Some("8589934592".into()),
+        Some("true".into()),
+        Some(8 * GIB),
+    );
     assert_eq!(listed(&fx), on);
     told.said();
     beat(&fx, epoch, 3, (Some(0), Some(false)));
@@ -230,6 +247,10 @@ fn a_placer_with_no_reshape_of_its_own_takes_the_beat() {
     let fx = with_placer(config(4), Arc::new(Holding::default()));
     let epoch = fx.join("a", "t");
     beat(&fx, epoch, 1, (Some(64 * GIB), Some(true)));
-    let big = (Some("68719476736".into()), Some("true".into()), Some(64 * GIB));
+    let big = (
+        Some("68719476736".into()),
+        Some("true".into()),
+        Some(64 * GIB),
+    );
     assert_eq!(listed(&fx), big);
 }

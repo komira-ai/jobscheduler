@@ -15,8 +15,7 @@ use js_agent_wire::{Heartbeat, Hello, Phase, ProtocolRange, WireShape};
 use js_jobs::{Capacity, JobId};
 use js_registry::{Credential, Placer, PoolConfig, Registry, SequentialSessions};
 use js_types::{
-    Admission, ClassId, HostId, ManualClock, ProviderId, ResourceClass, Resources, Shape,
-    Timestamp,
+    Admission, ClassId, HostId, ManualClock, ProviderId, ResourceClass, Resources, Shape, Timestamp,
 };
 
 use crate::engine::jobs::{JobHosts, JobStarts, NoStarts, OpenHost, PassMetrics};
@@ -184,10 +183,8 @@ impl World {
             }),
             ..OpenHost::default()
         };
-        let open: BTreeMap<HostId, OpenHost> = open
-            .then(|| (host("a"), offer))
-            .into_iter()
-            .collect();
+        let open: BTreeMap<HostId, OpenHost> =
+            open.then(|| (host("a"), offer)).into_iter().collect();
         let none = BTreeSet::new();
         let hosts = JobHosts {
             open: &open,
@@ -197,7 +194,9 @@ impl World {
         };
         let told = Told::default();
         let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
-        let placed = self.placer.place_jobs_with(&self.tables.jobs, &hosts, sinks);
+        let placed = self
+            .placer
+            .place_jobs_with(&self.tables.jobs, &hosts, sinks);
         let placed = placed.unwrap().iter().map(JobId::to_string).collect();
         let said = lines.taken().into_iter();
         let said = said.filter(|line| line.contains(REFUSED) | line.contains(NO_LONGER));

@@ -265,8 +265,14 @@ fn a_heartbeat_with_swap_facts_reads_across_the_previous_release_both_ways() {
     let body = serde_json::to_value(&beat).unwrap();
     let read: PreviousHeartbeat = serde_json::from_value(body).unwrap();
     let kept = (read.host_id.as_str(), read.epoch, read.session.as_str());
-    assert_eq!(kept, (beat.host_id.as_str(), beat.epoch, beat.session.as_str()));
-    assert_eq!((read.phase, read.seq, read.disk_gib), (beat.phase, Some(7), Some(400)));
+    assert_eq!(
+        kept,
+        (beat.host_id.as_str(), beat.epoch, beat.session.as_str())
+    );
+    assert_eq!(
+        (read.phase, read.seq, read.disk_gib),
+        (beat.phase, Some(7), Some(400))
+    );
 }
 
 /// Asserts the bounds of `swap_bytes`: 0 (no swap) and the memory maximum pass, one more is
@@ -284,7 +290,12 @@ fn a_heartbeat_swap_size_is_bounded_like_the_hello() {
         |beat| beat.swap_bytes = Some(MAX_MEMORY_BYTES + 1),
         Heartbeat::validate,
     );
-    expect(err, "swap_bytes", Rule::OutOfRange, refusal::INVALID_HEARTBEAT);
+    expect(
+        err,
+        "swap_bytes",
+        Rule::OutOfRange,
+        refusal::INVALID_HEARTBEAT,
+    );
 }
 
 /// Asserts what a beat's facts make of a claim: none reported, or only what the claim already
@@ -297,7 +308,11 @@ fn a_heartbeat_swap_size_is_bounded_like_the_hello() {
 #[test]
 fn a_claim_takes_the_swap_facts_a_beat_changes_and_keeps_the_rest() {
     let before = claim(&[("arch", "x86_64"), ("swap-bytes", "8589934592")]);
-    let on = claim(&[("arch", "x86_64"), ("swap-bytes", "8589934592"), ("zswap", "true")]);
+    let on = claim(&[
+        ("arch", "x86_64"),
+        ("swap-bytes", "8589934592"),
+        ("zswap", "true"),
+    ]);
     let none = claim(&[("arch", "x86_64")]);
     for (claim, swap, zswap) in [
         (&before, None, None),
@@ -309,7 +324,11 @@ fn a_claim_takes_the_swap_facts_a_beat_changes_and_keeps_the_rest() {
         assert_eq!(swap_claim(claim, swap, zswap), None, "{swap:?} {zswap:?}");
     }
     let big = swap_claim(&before, Some(64 << 30), Some(true)).unwrap();
-    let wanted = claim(&[("arch", "x86_64"), ("swap-bytes", "68719476736"), ("zswap", "true")]);
+    let wanted = claim(&[
+        ("arch", "x86_64"),
+        ("swap-bytes", "68719476736"),
+        ("zswap", "true"),
+    ]);
     assert_eq!(big, wanted);
     let off = swap_claim(&on, None, Some(false)).unwrap();
     assert_eq!(off, before);

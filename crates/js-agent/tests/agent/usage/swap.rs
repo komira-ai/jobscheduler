@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use js_agent::usage::{HostSwap, PROC_MEMINFO, SWAP_REREAD_MS, SwapFacts, SwapGauge, ZSWAP_ENABLED};
+use js_agent::usage::{
+    HostSwap, PROC_MEMINFO, SWAP_REREAD_MS, SwapFacts, SwapGauge, ZSWAP_ENABLED,
+};
 
 use super::collect::Shared;
 use crate::jobs::fake::TestClock;
@@ -12,13 +14,18 @@ use crate::support::{FakeFiles, platform};
 
 /// A `/proc/meminfo` with `gib` GiB of swap.
 fn meminfo(gib: u64) -> String {
-    format!("MemTotal: 16384 kB\nSwapTotal: {} kB\nSwapFree: 0 kB\n", gib << 20)
+    format!(
+        "MemTotal: 16384 kB\nSwapTotal: {} kB\nSwapFree: 0 kB\n",
+        gib << 20
+    )
 }
 
 /// Writes the swap size `gib` and zswap `enabled` into `files`.
 fn write(files: &Shared, gib: u64, enabled: &str) {
     let written = std::mem::take(&mut *files.0.borrow_mut());
-    let written = written.with(PROC_MEMINFO, &meminfo(gib)).with(ZSWAP_ENABLED, enabled);
+    let written = written
+        .with(PROC_MEMINFO, &meminfo(gib))
+        .with(ZSWAP_ENABLED, enabled);
     *files.0.borrow_mut() = written;
 }
 
@@ -61,7 +68,9 @@ fn an_unreadable_fact_and_a_macs_are_none() {
     let linux = platform("linux", "x86_64");
     let gauge = HostSwap::new(&linux, &files, clock.clone());
     assert_eq!(gauge.facts(), SwapFacts::default());
-    let files = files.with(PROC_MEMINFO, &meminfo(8)).with(ZSWAP_ENABLED, "Y\n");
+    let files = files
+        .with(PROC_MEMINFO, &meminfo(8))
+        .with(ZSWAP_ENABLED, "Y\n");
     let mac = platform("macos", "arm64");
     let gauge = HostSwap::new(&mac, &files, clock);
     assert_eq!(gauge.facts(), SwapFacts::default());
