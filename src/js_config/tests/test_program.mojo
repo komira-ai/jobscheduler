@@ -15,9 +15,11 @@ from std.testing import assert_equal, assert_false, assert_true
 
 from js_config.config import ServerConfig
 from js_config.config_file import load_config_file
+from js_config.keys import pool_file_keys, server_keys
 from js_config.program import Refused, configure, refused_start
 from js_config.refusal import BadValue, StartupError
 from js_config.secret import SecretFiles
+from js_config.text import joined
 
 comptime PATH = "/etc/js/js.toml"
 comptime CLIENT_TOKEN = "/etc/js/client-token"
@@ -509,6 +511,46 @@ def test_a_startup_refusal_prints_its_place_and_reason_with_status_two() raises:
     assert_equal(String(field), field.text)
 
 
+def test_an_unknown_key_of_either_file_is_refused_with_status_two() raises:
+    # The Rust release refuses an unknown key, and js-lease-server exits 2:
+    # `--config` through `Section::only` (crates/js-lease-server/src/file/
+    # section.rs:39-42), the pool file through serde's `deny_unknown_fields`
+    # (crates/js-lease-server/src/agent_pool.rs:30). Neither warns and goes on.
+    _stderr(
+        "--config /etc/js/js.toml",
+        _files(_file("bogus = 1")),
+        _start(
+            "server.bogus: unknown field; known: "
+            + joined(server_keys(), ", ")
+        ),
+    )
+    _stderr(
+        "--config /etc/js/js.toml",
+        _files(_file("") + "\n[extra]\nx = 1\n"),
+        _start(
+            "extra: unknown field; known: server, client, pool, budget,"
+            " machine_provider, platform, logs"
+        ),
+    )
+    var expected = List[String]()
+    for key in pool_file_keys():
+        expected.append("`" + key + "`")
+    var files = MemoryFiles()
+    files.add(TOKEN_FILE, String(TOKEN) + "\n")
+    files.add(POOL_PATH, "speed = 1\n" + String(MINIMAL_POOL))
+    _stderr(
+        String(FLAG_START) + " --agent-pool-config /etc/js/pool.toml",
+        files,
+        _start(
+            "--agent-pool-config: /etc/js/pool.toml: TOML parse error at line"
+            " 1, column 1\n  |\n1 | speed = 1\n  | ^^^^^\nunknown field"
+            " `speed`, expected one of "
+            + joined(expected, ", ")
+            + "\n"
+        ),
+    )
+
+
 def main() raises:
     test_a_file_start_builds_the_configuration_of_the_file()
     test_a_flag_beside_config_is_refused_with_where_the_file_takes_its_place()
@@ -526,4 +568,5 @@ def main() raises:
     test_a_token_file_of_a_start_on_flags_is_a_secret_file()
     test_a_pool_file_that_is_not_there_is_refused_naming_the_flag()
     test_a_startup_refusal_prints_its_place_and_reason_with_status_two()
+    test_an_unknown_key_of_either_file_is_refused_with_status_two()
     print("test_program: PASS")

@@ -178,6 +178,8 @@ def _read_pool[
     `join_token_file` leaves a line in `warnings`; the file it names is never
     read."""
     var file = read_pool_file(path, files)
+    # Accepted and not read, with a warning, as Rust does
+    # (crates/js-lease-server/src/config/agent_setup.rs:330-332).
     if file.names_join_token_file:
         warnings.append(retired_ignored(path + ": join_token_file"))
     return file.pool.copy()
@@ -360,6 +362,10 @@ def config_from_flags[
     _need_agent_pool(flags)
 
     var warnings = List[String]()
+    # Accepted and ignored, with a warning, as Rust does: `--placement js-sched`
+    # (crates/js-lease-server/src/config.rs:600), `--agent-token-file` (crates/js-lease-server/src/config.rs:601-602),
+    # `--require-host-credential` (crates/js-lease-server/src/config.rs:604-605) and
+    # `--estimate-feed` (crates/js-lease-server/src/config.rs:607).
     var placed = placement_given(flags.placement.copy(), String("--placement"))
     if placed:
         warnings.append(placed.value())

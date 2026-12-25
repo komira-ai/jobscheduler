@@ -563,6 +563,8 @@ def read_server(var table: TomlValue) raises StartupError -> ServerKeys:
                 Optional[Placement](Placement.Registry), String("server.placement")
             )
         elif named == "js-sched":
+            # Accepted; the start warns that it does nothing, as Rust does
+            # (crates/js-lease-server/src/file/server.rs:604).
             placement = Optional[Placement](Placement.JsSched)
         else:
             raise s.fail("placement", String("must be js-sched"))

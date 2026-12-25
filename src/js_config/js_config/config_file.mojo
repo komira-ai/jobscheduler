@@ -187,6 +187,10 @@ def load_config_file[
     for index in range(1, len(registering)):
         check_more(registering[0], more, registering[index], heads[index])
         more.append(registering[index].copy())
+    # Accepted and ignored, with a warning, as Rust does: `server.placement =
+    # "js-sched"` (crates/js-lease-server/src/config.rs:713), `server.require_host_credential`
+    # (crates/js-lease-server/src/config.rs:715-716) and `server.estimate_feed`
+    # (crates/js-lease-server/src/config.rs:718).
     var placed = placement_given(server.placement, "server.placement")
     if placed:
         warnings.append(placed.value().copy())

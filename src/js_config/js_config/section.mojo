@@ -107,6 +107,8 @@ struct Section(Copyable, Movable):
     def only(self, known: List[String]) raises StartupError:
         """Refuses the first field (in sorted order) that is not one of
         `known`."""
+        # Refused, never warned, as Rust refuses it
+        # (crates/js-lease-server/src/file/section.rs:39-42).
         for key in self.keys():
             if not contains_word(known, key):
                 raise self.fail(

@@ -392,6 +392,8 @@ def _unexpected(value: TomlValue) -> String:
 
 def _unknown_field(key: String, known: List[String]) -> String:
     """serde's refusal of a key a struct does not have."""
+    # Refused, never warned, as Rust refuses it: `deny_unknown_fields`
+    # (crates/js-lease-server/src/agent_pool.rs:30 and :104).
     var text = "unknown field `" + key + "`, expected "
     var each = List[String]()
     for name in known:
@@ -934,6 +936,8 @@ def _pool_of(raw: _Raw, mixed: Bool) raises BadValue -> PoolSettings:
 
 def _deprecated_keys(raw: _Raw) -> List[String]:
     """The warning for each deprecated key the file sets, whatever its value."""
+    # Accepted and ignored, with a warning, as Rust does
+    # (crates/js-lease-server/src/agent_pool.rs:149).
     var notes = List[String]()
     if raw.drain_after:
         notes.append(String(DRAIN_AFTER_DEPRECATED))

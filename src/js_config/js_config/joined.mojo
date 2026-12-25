@@ -317,6 +317,8 @@ def read_joined(var table: TomlValue) raises StartupError -> JoinedRead:
     var joined = JoinedPool.from_table(table^)
     var pool = joined.validate()
     var ignored = List[String]()
+    # Accepted and not read, with a warning, as Rust does
+    # (crates/js-lease-server/src/file/joined.rs:363-367).
     if joined.join_token_file:
         var place = "pool " + quoted(joined.name) + ": join_token_file"
         ignored.append(retired_ignored(place))
