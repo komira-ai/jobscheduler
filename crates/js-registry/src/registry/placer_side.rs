@@ -1,6 +1,7 @@
 //! The placer side of the registry: the housekeeping every locking call runs, the tick, and
 //! what the placer is told of the hosts ([`crate::Placer::host_up`],
-//! [`crate::Placer::heard`], [`crate::Placer::jobs_memory`], [`crate::Placer::host_gone`]).
+//! [`crate::Placer::heard`], [`crate::Placer::jobs_memory`], [`crate::Placer::host_reshaped`],
+//! [`crate::Placer::host_gone`]).
 
 use std::collections::BTreeMap;
 use std::sync::{MutexGuard, PoisonError};
@@ -51,6 +52,12 @@ impl Registry {
     /// (`PoolConfig::list_claimed`).
     pub(super) fn tell_up(&self, host: &HostId, shape: &Shape) {
         self.placer().host_up(host, shape);
+    }
+
+    /// Tells the placer that a beat of `host` changed its swap facts: it is now placed as
+    /// `shape` ([`crate::Placer::host_reshaped`]).
+    pub(super) fn tell_reshaped(&self, host: &HostId, shape: &Shape) {
+        self.placer().host_reshaped(host, shape);
     }
 
     /// Tells the placer that `host` is no longer listed.

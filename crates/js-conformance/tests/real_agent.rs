@@ -144,6 +144,8 @@ impl Agent {
             providers_down: None,
             jobs: self.life.held_jobs(),
             retired_jobs: self.life.retired_jobs(),
+            swap_bytes: None,
+            zswap: None,
             log_grant_state: None,
         };
         let reply = registry.heartbeat(&message, &credential()).unwrap();

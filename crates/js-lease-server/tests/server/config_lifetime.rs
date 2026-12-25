@@ -203,7 +203,7 @@ fn the_scaler_settings_carry_the_lifetime_figures_and_the_prepare_timeout() {
     };
     let twenty = WholeNodeConfig {
         prepare_timeout_ms: 20 * 60_000,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     };
     let settings = plan.scaler_settings(&registry(Some(twenty)));
     assert_eq!(settings.prepare_timeout, mins(20));
@@ -235,7 +235,7 @@ async fn a_started_scaler_carries_the_files_lifetime_figures() {
     assert_eq!(settings.min_host_lifetime, mins(5));
     assert_eq!(settings.max_lease_wall, Some(mins(120)));
     assert_eq!(settings.idle, mins(10));
-    let dedicated = WholeNodeConfig::dedicated(4);
+    let dedicated = WholeNodeConfig::dedicated(Some(4));
     assert_eq!(
         settings.prepare_timeout,
         Duration::from_millis(dedicated.prepare_timeout_ms)

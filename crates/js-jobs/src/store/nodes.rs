@@ -27,7 +27,9 @@ use crate::codec::node_fields::{decode_node, encode_node};
 use crate::error::JobStoreError;
 use crate::ids::{IdSource, JobId};
 use crate::keys;
-use crate::node::{AppliedBeat, Beat, Kept, NodeHello, NodeRecord, NodeRow, NodeState, Retire};
+use crate::node::{
+    AppliedBeat, Beat, Kept, NodeBeat, NodeHello, NodeRecord, NodeRow, NodeState, Retire,
+};
 use crate::record::AllocationStep;
 
 /// The host's record the row `key` holds, which must name the host of its key.
@@ -245,6 +247,27 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
         seq: Option<u64>,
         mut update: impl FnMut(&NodeRecord) -> NodeState,
     ) -> Result<Beat, JobStoreError> {
+        self.beat_node_with(host, epoch, seq, |record| NodeBeat {
+            state: update(record),
+            claim: record.claim.clone(),
+            swap_bytes: record.swap_bytes,
+        })
+    }
+
+    /// [`JobStore::beat_node`], with `update` also deciding the claim and swap size the row keeps
+    /// ([`NodeBeat`]): a beat that reports new swap facts writes them into the row's claim, so a
+    /// server that takes the host up from its row, and every server's pass that places by the
+    /// row, reads them as the server that took the beat does.
+    ///
+    /// # Errors
+    /// As [`JobStore::hello_node`].
+    pub fn beat_node_with(
+        &self,
+        host: &HostId,
+        epoch: u64,
+        seq: Option<u64>,
+        mut update: impl FnMut(&NodeRecord) -> NodeBeat,
+    ) -> Result<Beat, JobStoreError> {
         loop {
             let Some(read) = self.read_node(host)? else {
                 return Ok(Beat::NoSession(None));
@@ -253,8 +276,11 @@ impl<S: Store, I: IdSource> JobStore<S, I> {
                 return Ok(answer(read));
             }
             let now = self.store.now()?;
+            let beat = update(&read.record);
             let record = NodeRecord {
-                state: update(&read.record),
+                state: beat.state,
+                claim: beat.claim,
+                swap_bytes: beat.swap_bytes,
                 last_beat: Some(applied(read.record.last_beat, epoch, seq)),
                 heard_at: now,
                 ..read.record.clone()

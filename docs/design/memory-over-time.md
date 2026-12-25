@@ -287,7 +287,7 @@ Which hosts take it:
   with `zswap` on. On a Mac it is `compressor` true (section 1, "Which hosts are judged by curve").
 - **A judged host whose hello reports none** (no swap, zswap off or not reported, the compressor or its swap
   inactive, or an agent of a release that reports neither) is not charged. Every queued job is refused there as
-  `memory-no-swap` until a hello says otherwise (below). No margin stands in for the missing swap.
+  `memory-no-swap` until a hello or a heartbeat says otherwise (below). No margin stands in for the missing swap.
 - **Every other host** (not named, no cap or compressor fact, or `shadow`) books memory flat. A named host with a cap or
   the compressor and no reading yet is judged by its sum with no host term.
 
@@ -352,14 +352,15 @@ counted 13772MiB + new 12416MiB > limit 20480MiB s=0.000s correction=+0MiB
 - The earlier line named the top five jobs and classes by charge, the residual and `undercharged`; those were read from the
   slot rows and are gone.
 
-A host refused for want of swap says it by one line of the same pass, with the swap facts its hello stated:
+A host refused for want of swap says it by one line of the same pass, with the swap facts its agent last stated (in its hello or a heartbeat since):
 
 ```text
 memory-no-swap x3 (latest job c-2: not schedulable for memory: its agent reported no swap to take what its jobs hold
 beyond their charge (swap-bytes=0 zswap=none compressor=none))
 ```
 
-- The facts are `swap-bytes`, `zswap` and `compressor` as the hello stated them, `none` for each it did not.
+- The facts are `swap-bytes`, `zswap` and `compressor` as the agent last stated them, `none` for each it did not.
+- The pass that first refuses a host so logs one warning naming its facts (`a host is refused every queued job: ...`), and the first pass that judges it and no longer refuses it so logs one info line (`a host is no longer refused queued jobs for want of swap`), whatever the number of passes between; `js_host_memory_no_swap{host}` is 1 meanwhile. An agent reads its swap facts again once a minute and sends each one that changed in its heartbeats, so a swap set up after the agent started is used from the next walk, with no restart.
 - The refusal is counted in `js_placement_refusals_total` with the reason `memory-no-swap`, once per queued job.
 
 ### Why ended runs count as 0 (MEASURED, with komira-ai/jobscheduler#1438's refusal line)
@@ -778,7 +779,7 @@ The minimum, in the repository's simulator and unit tests:
 - **A point of 0 is not tested:** a candidate whose figure is 0 at a point is not refused there, whatever the sum is
   (`a_point_where_the_new_term_is_zero_does_not_refuse`).
 - **No swap:** a judged host whose hello reports no swap (Linux: no swap or zswap off; Mac: compressor false) is
-  refused every queued job as `memory-no-swap` with the facts its hello stated, whatever its reading; one that
+  refused every queued job as `memory-no-swap` with the facts its agent stated, whatever its reading; one that
   reports a swap (or the compressor) is charged.
 - **Judged host:** the room and the store test no memory on it (capacity `u64::MAX`); `booked_memory_refusal`
   still reports the flat figures; two servers deciding on one host are kept apart by `Placement::seen`.

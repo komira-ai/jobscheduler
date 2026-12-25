@@ -133,6 +133,8 @@ pub(super) async fn poll(
         providers_down: None,
         jobs: Vec::new(),
         retired_jobs: Vec::new(),
+        swap_bytes: None,
+        zswap: None,
         log_grant_state: None,
     };
     let refreshed = super::rows::refresh_for_beat(&agents, &beat).await;

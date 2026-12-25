@@ -61,6 +61,20 @@ pub struct LoadReading {
     pub actions_cpu_limited: bool,
 }
 
+/// What a beat writes into a host's row through [`crate::JobStore::beat_node_with`]: its state,
+/// and the claim and swap size the row keeps from then on, which a beat that reports new swap
+/// facts changes (the agent's `Heartbeat::swap_bytes` and `Heartbeat::zswap`) and every other
+/// beat leaves as the row holds them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeBeat {
+    /// The row's state after the beat.
+    pub state: NodeState,
+    /// The row's claim after the beat ([`NodeRecord::claim`]).
+    pub claim: Option<Shape>,
+    /// The row's swap size after the beat ([`NodeRecord::swap_bytes`]).
+    pub swap_bytes: Option<u64>,
+}
+
 /// What a beat writes into a host's row, decided by its caller on the row as the beat read
 /// it ([`crate::JobStore::beat_node`]): the host's phase and load, its listing flags, and the
 /// count of applied beats in a row that left out each confirmed container.
@@ -178,7 +192,8 @@ pub struct NodeRecord {
     pub session: Option<SessionDigest>,
     /// The pool the host joined.
     pub pool: String,
-    /// The shape the host announced, with the capabilities it reported.
+    /// The shape the host announced, with the capabilities it reported, and the swap facts a
+    /// beat of the epoch reported since written over it ([`NodeBeat`]).
     pub claim: Option<Shape>,
     /// The shape the pool books for the host.
     pub shape: Option<Shape>,
@@ -191,10 +206,10 @@ pub struct NodeRecord {
     /// epoch's hello wrote none (a hello taken by a build that does not write it, or a row
     /// written before the field). Beats and settles keep it.
     pub agent_version: Option<String>,
-    /// The host's swap size, in bytes, as the hello that began the row's epoch reported it;
-    /// `None` for a row whose epoch's hello gave none (an agent that reports none, a hello
-    /// taken by a build that does not write it, or a row written before the field). Beats and
-    /// settles keep it.
+    /// The host's swap size, in bytes, as the hello that began the row's epoch reported it, or
+    /// the last beat of the epoch that reported one since ([`NodeBeat`]); `None` for a row whose
+    /// epoch gave none (an agent that reports none, a hello taken by a build that does not write
+    /// it, or a row written before the field). Settles keep it.
     pub swap_bytes: Option<u64>,
     /// When the agent program of the hello that began the row's epoch started, in whole seconds
     /// since the Unix epoch; `None` for a row whose epoch's hello gave none (an agent that

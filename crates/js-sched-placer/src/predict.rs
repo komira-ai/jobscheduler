@@ -1,9 +1,9 @@
 //! What each placement of a walk predicts, kept for its commit (`js_types::Prediction`): under
 //! `--placement-curves shadow` and `on`, when the walk places a job on a host, the job's own CPU
 //! and memory (its class's curve, or its flat number and why), its kind's curve when its class
-//! has no curve and its kind has one (`--placement-kind-curves`), and the host's CPU sum and
-//! memory sum ([`super::memory_room::HostCharge`]) as the walk held them before the job was
-//! added. The stored prediction keeps its 65 slots (the first 64 of 2 s and one of the rest), so
+//! and target class have no curve and its kind has one (`--placement-kind-curves`), and the host's
+//! CPU sum and memory sum ([`super::memory_room::HostCharge`]) as the walk held them before the
+//! job was added. The stored prediction keeps its 65 slots (the first 64 of 2 s and one of the rest), so
 //! what is written is read by the build before: a job's CPU curve is its largest figure in each
 //! slot, the 65th being the largest figure from 128 s on, and the host's CPU is the largest total
 //! of its sum over each slot, less what the scheduler holds beyond its jobs, which the projection

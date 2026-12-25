@@ -180,7 +180,9 @@ fn class_names_load_the_shipped_classes() {
             .with_memory_percent(MemoryPercent::POOL_DEFAULT);
         // A `Whole` class takes the dedicated defaults; a `BookAll` one takes none.
         let pool = match name {
-            "whole-node" => pool.with_whole_node(WholeNodeConfig::dedicated(4)).unwrap(),
+            "whole-node" => pool
+                .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
+                .unwrap(),
             _ => pool,
         };
         assert_eq!(parse(&MINIMAL.replace("mac-host", name)).unwrap(), pool);
@@ -315,10 +317,10 @@ fn book(_: &str) -> Result<ResourceClass, String> {
 fn a_whole_node_pool_takes_the_tables_defaults_and_every_key() {
     let pool = parse(&whole("")).unwrap();
     let w = pool.whole_node().unwrap();
-    assert_eq!(*w, WholeNodeConfig::dedicated(4));
+    assert_eq!(*w, WholeNodeConfig::dedicated(Some(4)));
     assert_eq!(
         (w.max_whole_node, w.max_draining, w.keep_for_ordinary),
-        (4, 1, 0)
+        (Some(4), 1, 0)
     );
     assert_eq!(
         (w.max_whole_node_per_consumer, w.allow_last_capable),
@@ -335,7 +337,7 @@ fn a_whole_node_pool_takes_the_tables_defaults_and_every_key() {
     ))
     .unwrap();
     let expected = WholeNodeConfig {
-        max_whole_node: 3,
+        max_whole_node: Some(3),
         max_draining: 2,
         max_whole_node_per_consumer: Some(1),
         keep_for_ordinary: 0,
@@ -636,25 +638,46 @@ fn a_named_max_machines_is_still_held_to_its_range() {
     }
 }
 
-/// Asserts that a pool file of class `whole-node` that leaves `max_machines` out is refused
-/// with the exact reason naming the key, with or without whole-node keys of its own; that a
-/// mixed pool with `max_whole_node` and no `max_machines` is refused naming the key too; and
-/// that a mixed pool with neither is still refused as not served. It catches a whole-node pool
-/// whose `max_whole_node` is counted from no machine count.
+/// Asserts that a pool file of class `whole-node` that leaves `max_machines` out loads: with no
+/// whole-node key it takes the dedicated defaults with no `max_whole_node` (every host that
+/// joined may be whole), with no surplus to warn of; `max_whole_node = 2` and
+/// `prepare_timeout` are carried as set, a `max_whole_node` far above any machine count is not
+/// held to one, and a zero `max_whole_node` or `keep_for_ordinary` on it is still refused by
+/// name. A mixed pool with `max_whole_node` and no `max_machines` passes the whole-node checks
+/// and is refused only as not served. It catches the old refusal for the missing key, an
+/// uncapped pool given a count of its own, and a check dropped with the key.
 #[test]
-fn a_whole_node_pool_file_without_max_machines_is_refused_naming_the_key() {
-    for extra in ["", "max_whole_node = 2", "prepare_timeout = \"20m\""] {
+fn a_whole_node_pool_file_without_max_machines_loads() {
+    let bare = parse(&uncapped(&whole(""))).unwrap();
+    assert_eq!(
+        *bare.whole_node().unwrap(),
+        WholeNodeConfig::dedicated(None)
+    );
+    assert_eq!(bare.whole_node().unwrap().max_whole_node, None);
+    assert_eq!(bare.whole_surplus(), 0);
+    assert_eq!(surplus_warning(&bare), None);
+    let two = parse(&uncapped(&whole("max_whole_node = 2"))).unwrap();
+    assert_eq!(two.whole_node().unwrap().max_whole_node, Some(2));
+    assert_eq!(two.whole_surplus(), 0);
+    let slow = parse(&uncapped(&whole("prepare_timeout = \"20m\""))).unwrap();
+    let slow = slow.whole_node().unwrap();
+    assert_eq!(
+        (slow.max_whole_node, slow.prepare_timeout_ms),
+        (None, 1_200_000)
+    );
+    let many = parse(&uncapped(&whole("max_whole_node = 1000000"))).unwrap();
+    assert_eq!(many.whole_node().unwrap().max_whole_node, Some(1_000_000));
+    for (extra, names) in [
+        ("max_whole_node = 0", "max_whole_node must be at least 1"),
+        (
+            "keep_for_ordinary = 1",
+            "keep_for_ordinary is for mixed pools; a dedicated pool keeps none",
+        ),
+    ] {
         let refused = parse(&uncapped(&whole(extra))).unwrap_err();
-        assert_eq!(refused, WHOLE_NEEDS_MACHINES, "{extra}");
+        assert_eq!(refused, names, "{extra}");
     }
-    assert_eq!(
-        WHOLE_NEEDS_MACHINES,
-        "max_machines: required for a whole-node class, whose max_whole_node is counted from it"
-    );
     let mixed = |extra: &str| parse_with(&uncapped(&with(extra)), book).unwrap_err();
-    assert_eq!(
-        mixed("max_whole_node = 2"),
-        "whole-node settings need a pool with max_machines"
-    );
+    assert_eq!(mixed("max_whole_node = 2"), MIXED_UNSERVED);
     assert_eq!(mixed(""), MIXED_UNSERVED);
 }

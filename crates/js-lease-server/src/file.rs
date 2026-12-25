@@ -845,7 +845,7 @@ fn registry_pool(
     match class.admission() {
         Admission::Whole => match pool.with_whole_node(WholeNodeConfig {
             regain_grace_ms: u64::try_from(path_grace.as_millis()).unwrap_or(u64::MAX),
-            ..WholeNodeConfig::dedicated(max)
+            ..WholeNodeConfig::dedicated(Some(max))
         }) {
             Ok(pool) => Ok(pool),
             Err(err) => Err(s.fail("class", &err.to_string())),
@@ -908,7 +908,7 @@ mod tests {
         assert!(said.ends_with("must be at least 1"), "{said}");
         let exec = Some(ExecMode::Container);
         let built = registry_pool(&section(), at(2), exec, full, grace).unwrap();
-        assert_eq!(built.whole_node().unwrap().max_whole_node, 2);
+        assert_eq!(built.whole_node().unwrap().max_whole_node, Some(2));
         assert_eq!(built.whole_node().unwrap().regain_grace_ms, 250);
         assert_eq!(built.exec(), exec);
         let gpu = ResourceClass::gpu_host();

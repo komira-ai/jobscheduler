@@ -245,7 +245,7 @@ held. A request waiting unreserved counts toward nothing.
 
 | Key | Meaning | Default |
 |---|---|---|
-| `max_whole_node` | most hosts of the pool that are whole at once (reserved plus held) | dedicated pool: `max_machines`; mixed pool: none (class not offered) |
+| `max_whole_node` | most hosts of the pool that are whole at once (reserved plus held) | dedicated pool: `max_machines`, or, in a pool file that leaves `max_machines` out, none of its own: every capable host may be whole, as many as are counted when a request is decided; mixed pool: none (class not offered) |
 | `max_draining` | most hosts reserved and not yet held at once | 1 |
 | `max_whole_node_per_consumer` | most hosts one authenticated consumer has whole at once in the pool (K7: the caller's identity, not a request field) | 1 for a mixed pool whose lease API authenticates per-consumer identities; `max_whole_node` (no limit) in a dedicated pool, and wherever the API has no per-consumer identity (the merged single-token service: every client is one consumer). An operator may set 1 explicitly; the single-token service does not enforce it (below). |
 | `keep_for_ordinary` | fewest hosts of a mixed pool that are neither reserved nor held, so ordinary work always has them | 1 for a mixed pool, 0 for a dedicated one |
@@ -292,7 +292,10 @@ workers held by whole leases, marks, those marks on a busy worker (what `max_dra
 
 **Validation at load.** A mixed pool that sets `max_whole_node` needs `max_whole_node + keep_for_ordinary <= max_machines`, and every
 limit is at least 1 where it is a maximum; a file that breaks this is refused (D20). A dedicated pool may set `max_whole_node` below
-`max_machines`; the surplus hosts then serve nothing, which validation reports.
+`max_machines`; the surplus hosts then serve nothing, which validation reports. A pool file that leaves `max_machines` out (a pool with
+no machine cap) is checked against no machine count: its `max_whole_node`, when set, is held only to being at least 1, it has no
+surplus, and when unset the effective ceiling above is `capable_hosts - keep_for_ordinary`, counted at each decision from the hosts
+that joined, so no more hosts are ever whole than serve the pool.
 
 **Why these and not others.** One cap (`max_whole_node`) alone does not stop one consumer taking every slot; the per-consumer limit would, where a per-consumer identity exists (the single-token service does not enforce it).
 A fraction alone does not protect a two-host pool; a count and a floor do. `max_draining` bounds idle capacity during drains (a draining
