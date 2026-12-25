@@ -55,7 +55,7 @@
 # at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  commit_hash = 280bc80e2693bc0574eac9447ee52fff82fb93cb
+  commit_hash = 5d9d66e3016a49c99093a4e67cde98a1b94e82ef
 
 # The farm's linux x86_64 worker property set, for buildrules, which reads it from this (the root)
 # cell. In CI, komira's farm-connect action (.github/workflows/farm.yml) writes it under

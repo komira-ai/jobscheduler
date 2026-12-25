@@ -1,0 +1,62 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The server's configuration, in Mojo (docs/design/mojo-jobscheduler.md, step J25): the port of js-lease-server's
+# flags (on komira's `cli_flags`), its `--config` file and its pool file (on komira's `toml`), with every refusal
+# and warning of the Rust release word for word. A flag or a key of a part this release does not serve yet is
+# refused by name, with the exit status of a bad flag.
+#
+# `buck2 build //src/js_config:js_config` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_config",
+    srcs = glob(["js_config/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_types:js_types",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/cli_flags:cli_flags",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/toml:toml",
+    ],
+    # The pages of the documentation, as test_docs.mojo reads them: README.md and docs/ under pages/.
+    test_data = {
+        "tests/test_docs.mojo": {"pages": "//:docs_pages"},
+    },
+    test_srcs = [
+        "tests/test_address.mojo",
+        "tests/test_cli.mojo",
+        "tests/test_clients.mojo",
+        "tests/test_config_file.mojo",
+        "tests/test_config_values.mojo",
+        "tests/test_docs.mojo",
+        "tests/test_duration.mojo",
+        "tests/test_flags.mojo",
+        "tests/test_from_flags.mojo",
+        "tests/test_from_flags_agents.mojo",
+        "tests/test_from_flags_clients.mojo",
+        "tests/test_joined.mojo",
+        "tests/test_joined_fields.mojo",
+        "tests/test_listeners.mojo",
+        "tests/test_node_report.mojo",
+        "tests/test_numbers.mojo",
+        "tests/test_pool_file.mojo",
+        "tests/test_pool_file_whole.mojo",
+        "tests/test_pool_settings.mojo",
+        "tests/test_program.mojo",
+        "tests/test_secret.mojo",
+        "tests/test_section.mojo",
+        "tests/test_server_table.mojo",
+        "tests/test_server_table_keys.mojo",
+        "tests/test_store.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
