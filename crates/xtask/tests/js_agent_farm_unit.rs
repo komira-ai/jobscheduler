@@ -169,12 +169,16 @@ fn the_unit_delegates_the_cgroup_and_leaves_the_stop_to_the_agent() {
 }
 
 /// No container engine is waited for or pulled in: the runtime is crun and the agent starts
-/// without Docker or Podman. The unit waits for the network and for the GPU flags' oneshot.
+/// without Docker or Podman. The unit waits for the network and for the GPU flags' oneshot, which
+/// it pulls in, and starts after the node's two tierstore instances, which it does not.
 #[test]
 fn the_unit_names_no_container_engine() {
-    let after = value("After");
-    assert_eq!(after, format!("network-online.target {GPU_UNIT_NAME}"));
-    assert_eq!(value("Wants"), after);
+    let wants = format!("network-online.target {GPU_UNIT_NAME}");
+    assert_eq!(
+        value("After"),
+        format!("{wants} tierstore@a.service tierstore@b.service")
+    );
+    assert_eq!(value("Wants"), wants);
     for (_, key, value) in settings() {
         if key == "ExecStart" {
             continue;

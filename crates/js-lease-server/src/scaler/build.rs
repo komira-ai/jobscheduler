@@ -81,7 +81,7 @@ impl ElasticPlan {
     /// figure the registry counts too. A registry whose pool has no
     /// whole-node settings gets the dedicated defaults, which an elastic file pool has anyway.
     pub fn scaler_settings(&self, registry: &Registry) -> Settings {
-        let fallback = WholeNodeConfig::dedicated(self.max_instances);
+        let fallback = WholeNodeConfig::dedicated(Some(self.max_instances));
         settings(self, registry.whole_node().unwrap_or(&fallback))
     }
 }

@@ -373,8 +373,10 @@ impl Scheduler {
     /// [`Scheduler::restore_whole`] puts them back.
     ///
     /// A new mark is made only while the caps allow it: whole workers (marks and held
-    /// whole-machine leases, never a head's hold) below `max_whole_node` and below the
-    /// capable workers less `keep_for_ordinary`, marks on busy workers below
+    /// whole-machine leases, never a head's hold) below `max_whole_node` when it is set and
+    /// below the capable workers less `keep_for_ordinary`, counted at each round, so with no
+    /// `max_whole_node` the workers that serve whole-machine leases are the only bound;
+    /// marks on busy workers below
     /// `max_draining`, and the worker not the last one an older ordinary request that
     /// waits could run on, unless `allow_last_capable` (then the next worker by drain cost
     /// is tried). A request a cap stops holds nothing and [`Scheduler::whole_wait`] says

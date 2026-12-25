@@ -44,7 +44,8 @@ pub struct CurveFlags {
     /// `_` and `-`) are refused at start, naming it. Needs `--agent-pool-config`.
     #[arg(long, value_name = "HOST,...", value_delimiter = ',')]
     pub curve_hosts: Option<Vec<String>>,
-    /// What a job whose class has no CPU curve (no CPU run kept) does with its kind's curve (the
+    /// What a job whose class and target class have no CPU curve (no CPU run kept) does with its
+    /// kind's curve (the
     /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
     /// `shadow` also teaches each run to its kind and records with each placement the kind curve
     /// the job would have booked, booking flat; `on` (the default) books that kind curve as a

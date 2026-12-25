@@ -9,10 +9,10 @@ use std::ops::Deref;
 use std::sync::PoisonError;
 
 use js_agent_wire::refusal as refusal_code;
-use js_agent_wire::{Heartbeat, HeartbeatReply, HeldState, Outcome, Taint};
+use js_agent_wire::{Heartbeat, HeartbeatReply, HeldState, Outcome, Taint, swap_claim};
 use js_provider::HostBook;
-use js_types::HostId;
 use js_types::Timestamp;
+use js_types::{HostId, Shape};
 
 use crate::config::PoolConfig;
 use crate::credential::Credential;
@@ -49,6 +49,27 @@ pub struct HeartbeatCheck {
     /// after it, which is none unless the same beat reports a new taint. A caller that makes the taint durable before the
     /// registry records it commits the binding when this is set, as when `taint` is.
     pub cleared: bool,
+}
+
+/// Writes the swap facts `heartbeat` carries over the claim of `host`'s record, when they change
+/// it ([`js_agent_wire::swap_claim`]): the record keeps the new claim and swap size, `book` lists the
+/// host at the shape that claim gives in `config` (a host the book holds a lease on keeps its
+/// listing, as at a hello), and the answer is the shape the placer is told
+/// ([`PoolConfig::told_shape`]). `None`, and nothing changed, when the beat carries no swap fact,
+/// only what the claim already says, or the host has no claim (its hello's shape did not parse).
+pub(super) fn reshape(
+    (host, record, book): (&HostId, &mut Record, &mut HostBook),
+    heartbeat: &Heartbeat,
+    config: &PoolConfig,
+) -> Option<Shape> {
+    let (swap_bytes, zswap) = (heartbeat.swap_bytes, heartbeat.zswap);
+    let claim = record.claim.as_ref();
+    let after = claim.and_then(|claim| swap_claim(claim, swap_bytes, zswap))?;
+    record.swap_bytes = swap_bytes.or(record.swap_bytes);
+    config.list_claimed(book, host.clone(), Some(&after));
+    let told = config.told_shape(Some(&after));
+    record.claim = Some(after);
+    Some(told)
 }
 
 /// Whether the taint was made by the agent, whose marker is then the truth of it: every
@@ -359,6 +380,8 @@ mod tests {
             providers_down: None,
             jobs: Vec::new(),
             retired_jobs: Vec::new(),
+            swap_bytes: None,
+            zswap: None,
             log_grant_state: None,
         }
     }

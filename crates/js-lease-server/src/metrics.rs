@@ -55,7 +55,9 @@
 //!   gauges, `js_host_*_booked_flat_*`, with the largest total of the sum and where it is reached,
 //!   `js_host_*_booked_max_*`), and under
 //!   `--placement-curves shadow` and `on` the classes booking by curve and flat and, under `on`,
-//!   each curve host's peak (`js_host_cpu_booked_peak_millicores`, the largest total of its CPU sum), and what each host's predictions of its CPU and memory
+//!   each curve host's peak (`js_host_cpu_booked_peak_millicores`, the largest total of its CPU sum)
+//!   and its running jobs' CPU terms by the history each is read from, now and 60 s ahead
+//!   (`js_host_cpu_terms_millicores`), and what each host's predictions of its CPU and memory
 //!   sums later met (`js_host_sum_prediction_*`), read from the placer
 //!   ([`js_sched_placer::place::SchedPlacer::curve_view`]); under `shadow` and `on` the memory
 //!   shadow: the placements by how the memory sum would have placed them beside the flat

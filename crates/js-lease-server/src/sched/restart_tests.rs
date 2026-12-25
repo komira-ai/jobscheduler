@@ -142,6 +142,8 @@ impl Server {
             providers_down: None,
             jobs: Vec::new(),
             retired_jobs: Vec::new(),
+            swap_bytes: None,
+            zswap: None,
             log_grant_state: None,
         };
         let credential = Credential::of_token(JOIN);

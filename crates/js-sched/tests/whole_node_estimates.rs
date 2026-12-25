@@ -48,7 +48,7 @@ impl CurveSource for Lives {
 fn farm(lives: Option<Arc<Lives>>) -> Farm {
     let whole = WholeNodeConfig {
         max_draining: 4,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     };
     let mut s = Scheduler::new(1)
         .with_load_config(booked::booked())

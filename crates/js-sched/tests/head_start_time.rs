@@ -41,7 +41,7 @@ fn place_four(r: &mut Rig, worker: &str, others: &[&str], booked: u64, charge: u
 /// `r` with whole-node settings on, keeping what the scheduler was given.
 fn configured(mut r: Rig) -> Rig {
     let off = std::mem::replace(&mut r.s, js_sched::Scheduler::new(1));
-    r.s = off.with_whole_node(js_whole::WholeNodeConfig::dedicated(4));
+    r.s = off.with_whole_node(js_whole::WholeNodeConfig::dedicated(Some(4)));
     r
 }
 

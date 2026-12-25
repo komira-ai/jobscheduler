@@ -30,7 +30,7 @@ fn recording() -> Farm {
     Farm::new(
         Scheduler::new(1)
             .with_load_config(crate::booked::booked())
-            .with_whole_node(WholeNodeConfig::dedicated(4))
+            .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
             .with_backfill(Backfill::enforced(DAY))
             .recording_reservations(),
     )
@@ -294,7 +294,7 @@ fn a_refused_request_emits_one_record_when_its_refusal_commits() {
     let mut f = Farm::new(
         Scheduler::new(1)
             .with_load_config(crate::booked::booked())
-            .with_whole_node(WholeNodeConfig::dedicated(4))
+            .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
             .with_backfill(Backfill::enforced(DAY))
             .with_unservable_wait(secs(30))
             .recording_reservations(),
@@ -478,7 +478,7 @@ fn a_scheduler_not_recording_keeps_nothing() {
     let mut f = Farm::new(
         Scheduler::new(1)
             .with_load_config(crate::booked::booked())
-            .with_whole_node(WholeNodeConfig::dedicated(4))
+            .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
             .with_backfill(Backfill::enforced(DAY)),
     );
     f.worker("a");

@@ -33,6 +33,8 @@ mod own_use;
 mod recorder;
 #[path = "curve_room_sum_tests.rs"]
 mod sum;
+#[path = "curve_target_tests.rs"]
+mod target;
 /// The farm time of the walks, in milliseconds.
 pub(super) const NOW_MS: u64 = 5_000_000;
 
