@@ -28,13 +28,14 @@ from std.os.path import exists
 
 from ._sql import Connection
 from .error import SqliteError
-from .guard import StoreLock
+from .guard import StoreLock, dir_part
 from .schema import (
     bump_epoch as _bump_epoch,
     configure as _configure,
     epoch as _epoch,
     integrity_check as _integrity_check,
     require_state_store as _require_state_store,
+    run as _run,
 )
 
 # How many bytes one read of the backup takes.
@@ -153,16 +154,6 @@ def _remove_journals(file: String) raises SqliteError:
     _remove_if_present(file + "-shm")
 
 
-def _parent_of(path: String) -> String:
-    """The directory `path` is in; `.` when it has none."""
-    var cut = path.rfind("/")
-    if cut < 0:
-        return String(".")
-    if cut == 0:
-        return String("/")
-    return String(path[byte=0:cut])
-
-
 def _install(staging: String, dest: String) raises SqliteError:
     """Moves the staged file over `dest`, after the journal of the file it
     replaces is gone (a journal left beside a different file would be
@@ -170,7 +161,7 @@ def _install(staging: String, dest: String) raises SqliteError:
     _remove_journals(dest)
     try:
         rename_path(staging, dest)
-        fsync_dir(_parent_of(dest))
+        fsync_dir(dir_part(dest))
     except e:
         raise SqliteError.io(String(e))
 
@@ -234,8 +225,5 @@ def _stage(
             backup + ": the backup is damaged (" + integrity + ")"
         )
     var restored = _bump_epoch(conn, replaced)
-    try:
-        _ = conn.exec0("PRAGMA wal_checkpoint(TRUNCATE)")
-    except e:
-        raise SqliteError.sqlite(String(e))
+    _run(conn, "PRAGMA wal_checkpoint(TRUNCATE)")
     return restored

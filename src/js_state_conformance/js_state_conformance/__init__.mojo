@@ -7,8 +7,16 @@ batched read and the stamped transaction, are generic over a `Backend` factory
 so the in-memory fake, SQLite and any later back end run the same clauses.
 `run_all(backend)` runs them all; a clause raises an `Error` whose text is the
 Rust assertion message, which starts with its clause and the defect it catches.
-No clause reads the wall clock: time is the `ManualClock` the backend is opened
-with, and waits are joins.
+No clause reads a clock of its own: time is the `ManualClock` the backend is
+opened with, which only the clause advances (and the fake, by the cost of each
+sync). The clauses that race threads (C1, C3, C8's page snapshot) wait by
+joining them. The one wait on a real clock is the fake's, not a clause's: its C1
+gate (the racers wait until all have arrived) and the per-row wait of
+`Flaw.SCAN_READS_PER_ROW` poll komira's `MonotonicClock` in 1 ms slices and end
+after 5 s at the latest. C7's latency bound is read from the store's clock, so
+it can fail only on a backend that advances that clock (the fake does; the
+SQLite backend does not, and there C7's sync count is what shows an ungrouped
+burst).
 """
 
 from js_state import C1_RACERS, C8_SNAPSHOT_PREFIX, RACE_KEY

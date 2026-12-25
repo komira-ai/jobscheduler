@@ -21,6 +21,7 @@ from fork_join import ForkJoinBody, fork_join
 
 from js_state import Cond, Revision, Store, StoreTime, Txn, Version
 
+from ._say import check
 from ._support import (
     commit_of,
     conflict_of,
@@ -97,52 +98,56 @@ def c3_monotonic_counter[B: Backend](backend: B) raises:
     var last = UInt64(0)
     for _ in range(5):
         var n = next_value(store, "c3/seq")
-        if n <= last:
-            raise Error(
-                "C3 order: " + String(n) + " does not follow " + String(last)
-            )
+        check(
+            n > last,
+            "C3 order: " + String(n) + " does not follow " + String(last),
+        )
         last = n
     var both = commit_of(
         store, Txn().next("c3/seq").next("c3/seq"), "two increments"
     )
-    if len(both.counters) != 2:
-        raise Error(
-            "C3 order: two increments in one transaction give two values"
-        )
-    if both.counters[0] <= last:
-        raise Error(
-            "C3 order: the first increment is above the earlier value"
-        )
-    if both.counters[1] <= both.counters[0]:
-        raise Error(
-            "C3 order: two increments in one transaction must be distinct and"
-            " ascending"
-        )
+    check(
+        len(both.counters) == 2,
+        "C3 order: two increments in one transaction give two values",
+    )
+    check(
+        both.counters[0] > last,
+        "C3 order: the first increment is above the earlier value",
+    )
+    check(
+        both.counters[1] > both.counters[0],
+        "C3 order: two increments in one transaction must be distinct and"
+        " ascending",
+    )
     var other = next_value(store, "c3/other")
-    if next_value(store, "c3/other") <= other:
-        raise Error("C3 order: a second counter is monotonic too")
+    check(
+        next_value(store, "c3/other") > other,
+        "C3 order: a second counter is monotonic too",
+    )
 
     var seen = _shared_values(store)
     for t in range(_THREADS):
         for i in range(1, _EACH):
-            if seen[t * _EACH + i - 1] >= seen[t * _EACH + i]:
-                raise Error(
-                    "C3 order: one thread must see its own values ascend"
-                )
-    if _distinct(seen) != _THREADS * _EACH:
-        raise Error("C3 unique: no value may be handed out twice")
+            check(
+                seen[t * _EACH + i - 1] < seen[t * _EACH + i],
+                "C3 order: one thread must see its own values ascend",
+            )
+    check(
+        _distinct(seen) == _THREADS * _EACH,
+        "C3 unique: no value may be handed out twice",
+    )
 
     var before_restart = next_value(store, "c3/seq")
     store = backend.restart(store^)
     var after = next_value(store, "c3/seq")
-    if after <= before_restart:
-        raise Error(
-            "C3 restart: the counter went from "
-            + String(before_restart)
-            + " back to "
-            + String(after)
-            + "; a value was reissued"
-        )
+    check(
+        after > before_restart,
+        "C3 restart: the counter went from "
+        + String(before_restart)
+        + " back to "
+        + String(after)
+        + "; a value was reissued",
+    )
 
 
 def _now(clock: ManualClock) -> StoreTime:
@@ -160,8 +165,7 @@ def c4_store_clock_expiry[B: Backend](backend: B) raises:
         read = store.now() == _now(clock)
     except:
         read = False
-    if not read:
-        raise Error("C4 clock: the store must read the injected clock")
+    check(read, "C4 clock: the store must read the injected clock")
 
     var ttl = 10 * _SECOND_NS
     _ = commit_of(
@@ -177,12 +181,14 @@ def c4_store_clock_expiry[B: Backend](backend: B) raises:
         "create renewable key",
     )
     var old = must_value(store, "c4/t", "c4/t exists")
-    if not old.expires_at:
-        raise Error("C4 ttl: a key put with a ttl reports when it expires")
-    if not (old.expires_at.value() > _now(clock)):
-        raise Error(
-            "C4 ttl: the expiry lies in the future of the store's clock"
-        )
+    check(
+        Bool(old.expires_at),
+        "C4 ttl: a key put with a ttl reports when it expires",
+    )
+    check(
+        old.expires_at.value() > _now(clock),
+        "C4 ttl: the expiry lies in the future of the store's clock",
+    )
     var cursor = drain(store, Revision.ZERO).cursor
 
     clock.advance_ns(8 * _SECOND_NS)
@@ -191,28 +197,30 @@ def c4_store_clock_expiry[B: Backend](backend: B) raises:
         Txn().put_ttl("c4/renew", "v2", ttl, Cond.any()),
         "renew before expiry",
     )
-    if not value(store, "c4/t"):
-        raise Error("C4 expiry: a key must live until its time")
+    check(
+        Bool(value(store, "c4/t")),
+        "C4 expiry: a key must live until its time",
+    )
 
     clock.advance_ns(3 * _SECOND_NS)
-    if value(store, "c4/t"):
-        raise Error(
-            "C4 expiry: the store's clock passed the ttl and the key is still"
-            " readable"
-        )
+    check(
+        not value(store, "c4/t"),
+        "C4 expiry: the store's clock passed the ttl and the key is still"
+        " readable",
+    )
     var live = scan_keys(store, "c4/")
     var want_live = List[String]()
     want_live.append("c4/keep")
     want_live.append("c4/renew")
-    if not same_strs(live, want_live):
-        raise Error(
-            "C4 expiry: a scan must hide the expired key and keep the renewed"
-            " one"
-        )
-    if reap(store) != 1:
-        raise Error(
-            "C4 expiry: the reaper removes exactly the expired key"
-        )
+    check(
+        same_strs(live, want_live),
+        "C4 expiry: a scan must hide the expired key and keep the renewed"
+        " one",
+    )
+    check(
+        reap(store) == 1,
+        "C4 expiry: the reaper removes exactly the expired key",
+    )
     var rows = drain(store, cursor).rows.copy()
     var expired = List[String]()
     for i in range(len(rows)):
@@ -220,10 +228,10 @@ def c4_store_clock_expiry[B: Backend](backend: B) raises:
             expired.append(rows[i].key)
     var want_expired = List[String]()
     want_expired.append("c4/t")
-    if not same_strs(expired, want_expired):
-        raise Error(
-            "C4 event: expiry must appear in the feed, once, for that key"
-        )
+    check(
+        same_strs(expired, want_expired),
+        "C4 event: expiry must appear in the feed, once, for that key",
+    )
 
     _ = conflict_of(
         store,
@@ -237,14 +245,17 @@ def c4_store_clock_expiry[B: Backend](backend: B) raises:
     )
 
     clock.advance_ns(8 * _SECOND_NS)
-    if reap(store) != 1:
-        raise Error(
-            "C4 expiry: the renewed key expires from its new time"
-        )
-    if value(store, "c4/renew"):
-        raise Error("C4 expiry: the renewed key is gone")
-    if not value(store, "c4/keep"):
-        raise Error("C4 expiry: a key without a ttl never expires")
+    check(
+        reap(store) == 1,
+        "C4 expiry: the renewed key expires from its new time",
+    )
+    check(
+        not value(store, "c4/renew"), "C4 expiry: the renewed key is gone"
+    )
+    check(
+        Bool(value(store, "c4/keep")),
+        "C4 expiry: a key without a ttl never expires",
+    )
     _c4_boundary(store, clock)
 
 
@@ -260,25 +271,27 @@ def _live_until_the_tick_before_expiry[
         "create the boundary key",
     )
     var put = must_value(store, key, "the boundary key exists")
-    if not put.expires_at:
-        raise Error(
-            "C4 boundary: a key put with a ttl reports when it expires"
-        )
+    check(
+        Bool(put.expires_at),
+        "C4 boundary: a key put with a ttl reports when it expires",
+    )
     var expires = put.expires_at.value()
     var gap = expires.since(_now(clock))
-    if gap == 0:
-        raise Error(
-            "C4 boundary: a key put with a ttl expires in the future of the"
-            " store's clock"
-        )
+    check(
+        gap != 0,
+        "C4 boundary: a key put with a ttl expires in the future of the"
+        " store's clock",
+    )
     clock.advance_ns(gap - 1)
-    if not value(store, key):
-        raise Error(
-            "C4 boundary: a key must still be live one tick before its expiry"
-        )
+    check(
+        Bool(value(store, key)),
+        "C4 boundary: a key must still be live one tick before its expiry",
+    )
     clock.advance_ns(1)
-    if _now(clock) != expires:
-        raise Error("C4 boundary: the clock stands exactly at the expiry")
+    check(
+        _now(clock) == expires,
+        "C4 boundary: the clock stands exactly at the expiry",
+    )
     return put.version
 
 
@@ -288,20 +301,20 @@ def _c4_boundary[S: Store](store: S, clock: ManualClock) raises:
     preconditions alike. Reads and the reaper judge one key and preconditions
     another, since a backend may reap a key the first time a write sees it."""
     _ = _live_until_the_tick_before_expiry(store, clock, "c4/edge/read")
-    if value(store, "c4/edge/read"):
-        raise Error(
-            "C4 boundary: a key whose ttl ends exactly now is expired, and get"
-            " still reads it"
-        )
-    if len(scan_entries(store, "c4/edge/")) != 0:
-        raise Error(
-            "C4 boundary: a key whose ttl ends exactly now is expired, and a"
-            " scan still returns it"
-        )
-    if reap(store) != 1:
-        raise Error(
-            "C4 boundary: the reaper removes a key whose ttl ends exactly now"
-        )
+    check(
+        not value(store, "c4/edge/read"),
+        "C4 boundary: a key whose ttl ends exactly now is expired, and get"
+        " still reads it",
+    )
+    check(
+        len(scan_entries(store, "c4/edge/")) == 0,
+        "C4 boundary: a key whose ttl ends exactly now is expired, and a"
+        " scan still returns it",
+    )
+    check(
+        reap(store) == 1,
+        "C4 boundary: the reaper removes a key whose ttl ends exactly now",
+    )
 
     var version = _live_until_the_tick_before_expiry(
         store, clock, "c4/edge/cond"

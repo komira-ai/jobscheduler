@@ -1,6 +1,7 @@
 # =============================================================================
-# _say.mojo: values as Rust's `{:?}` writes them, for the assertion messages
-# the conformance suite copies from the Rust crate. Internal to the package
+# _say.mojo: `check`, the assertion of the clauses, and values as Rust's `{:?}`
+# writes them, for the assertion messages the conformance suite copies from the
+# Rust crate. Internal to the package
 # (its name starts with an underscore); the root re-exports nothing of it.
 #
 # There is no Rust file this ports: the Rust suite formats with `{:?}` inline.
@@ -15,6 +16,14 @@
 
 
 from js_state import Revision
+
+
+def check(ok: Bool, message: String) raises:
+    """Rust's `assert!(ok, message)`: raises an `Error` holding `message` when
+    `ok` is false. The message is built before the call, whether or not `ok`
+    holds, so it names only values that exist in both cases."""
+    if not ok:
+        raise Error(message)
 
 
 def _ascii(mut out: List[UInt8], text: String):

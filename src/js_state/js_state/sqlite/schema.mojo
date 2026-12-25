@@ -77,28 +77,23 @@ comptime _META_ROWS = (
 )
 
 
-def _rollback(mut conn: Connection):
+def rollback(mut conn: Connection):
     """Ends an open transaction without keeping it; a failure to do so is
-    ignored (the error that led here is the one reported)."""
+    ignored (the error that led here is the one reported, and SQLite has
+    already ended a transaction that failed for lack of space or memory)."""
     try:
         _ = conn.exec0("ROLLBACK")
     except:
         pass
 
 
-def _is_wal(mode: String) -> Bool:
-    """Whether a journal mode's name is `wal`, in any letter case."""
-    var bytes = mode.as_bytes()
-    if len(bytes) != 3:
-        return False
-    var want = "wal".as_bytes()
-    for i in range(3):
-        var b = bytes[i]
-        if b >= UInt8(65) and b <= UInt8(90):
-            b = b + UInt8(32)
-        if b != want[i]:
-            return False
-    return True
+def run(mut conn: Connection, sql: String) raises SqliteError:
+    """Runs one statement that binds nothing; a failure is the driver's text as
+    a `SqliteError.sqlite`."""
+    try:
+        _ = conn.exec0(sql)
+    except e:
+        raise SqliteError.sqlite(String(e))
 
 
 def configure(mut conn: Connection) raises SqliteError:
@@ -108,22 +103,22 @@ def configure(mut conn: Connection) raises SqliteError:
     try:
         conn.arm(BUSY_TIMEOUT_MS)
     except e:
+        # The driver checks the journal mode it got; read it to give the Rust
+        # refusal text. A mode that cannot be read, or that is WAL after all
+        # (so the busy timeout is what failed), is the driver's own failure.
         var mode = String()
         try:
             mode = conn.one0("PRAGMA journal_mode").get_text(0)
         except:
+            mode = String()
+        if mode == "" or mode == "wal":
             raise SqliteError.sqlite(String(e))
-        if not _is_wal(mode):
-            raise SqliteError.not_a_state_store(
-                "the filesystem cannot keep a WAL-mode database (journal mode "
-                + mode
-                + ")"
-            )
-        raise SqliteError.sqlite(String(e))
-    try:
-        _ = conn.exec0("PRAGMA synchronous = FULL")
-    except e:
-        raise SqliteError.sqlite(String(e))
+        raise SqliteError.not_a_state_store(
+            "the filesystem cannot keep a WAL-mode database (journal mode "
+            + mode
+            + ")"
+        )
+    run(conn, "PRAGMA synchronous = FULL")
 
 
 def _user_version(mut conn: Connection) raises -> Int64:
@@ -144,7 +139,7 @@ def _create(mut conn: Connection) raises:
         _ = conn.exec0("PRAGMA user_version = " + String(SCHEMA_VERSION))
         _ = conn.exec0("COMMIT")
     except e:
-        _rollback(conn)
+        rollback(conn)
         raise e^
 
 
@@ -226,7 +221,7 @@ def _bump(mut conn: Connection, floor: UInt64) raises -> UInt64:
         _ = conn.exec0("COMMIT")
         return next
     except e:
-        _rollback(conn)
+        rollback(conn)
         raise e^
 
 
@@ -246,8 +241,6 @@ def integrity_check(mut conn: Connection) raises SqliteError -> String:
         # A damaged file answers one row per problem found; the first is the
         # answer Rust's `query_row` reads.
         var rows = conn.rows("PRAGMA integrity_check", List[DbValue]())
-        if rows.__len__() == 0:
-            return String()
         return rows.row(0).get_text(0)
     except e:
         raise SqliteError.sqlite(String(e))

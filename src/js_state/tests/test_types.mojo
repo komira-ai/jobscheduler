@@ -173,6 +173,70 @@ def test_debug_quoted_writes_a_str_as_rust_debug_does() raises:
     )
 
 
+def test_debug_quoted_escapes_the_characters_rust_does_not_print() raises:
+    """Combining marks, no-break and format characters, private-use and
+    noncharacter code points are written `\\u{..}`; 3- and 4-byte printable
+    characters (a euro sign, an emoji) are copied. Catches an escape table that
+    misses a range, or a multi-byte decoder that reads the wrong width."""
+    assert_equal(debug_quoted(chr(0x301)), String('"\\u{301}"'), "combining")
+    assert_equal(debug_quoted(chr(0xA0)), String('"\\u{a0}"'), "no-break")
+    assert_equal(debug_quoted(chr(0x200B)), String('"\\u{200b}"'), "format")
+    assert_equal(debug_quoted(chr(0xE000)), String('"\\u{e000}"'), "private")
+    assert_equal(
+        debug_quoted(chr(0x1F600)), String('"' + chr(0x1F600) + '"'), "emoji"
+    )
+    assert_equal(
+        debug_quoted(chr(0x20AC)), String('"' + chr(0x20AC) + '"'), "euro"
+    )
+    assert_equal(
+        debug_quoted(chr(0x10FFFF)), String('"\\u{10ffff}"'), "noncharacter"
+    )
+
+
+def test_a_commit_and_an_outcome_write_as_rust_does() raises:
+    """A commit with counters writes `Commit { revision: Revision(4),
+    counters: [9, 10] }`, one with none `counters: []`; an err outcome writes
+    `Err(<conflict>)`; commits and equal ok outcomes compare by revision and
+    counters. Catches a text that drops the separator or an equality that
+    ignores the counters."""
+    var counters = List[UInt64]()
+    counters.append(UInt64(9))
+    counters.append(UInt64(10))
+    var commit = Commit(Revision(4), counters.copy())
+    assert_equal(
+        String(commit),
+        String("Commit { revision: Revision(4), counters: [9, 10] }"),
+        "two counters",
+    )
+    assert_equal(
+        String(Commit(Revision(1), List[UInt64]())),
+        String("Commit { revision: Revision(1), counters: [] }"),
+        "no counters",
+    )
+    assert_true(commit == Commit(Revision(4), counters.copy()), "equal")
+    assert_false(commit == Commit(Revision(5), counters.copy()), "revision")
+    var other = List[UInt64]()
+    other.append(UInt64(9))
+    assert_false(commit == Commit(Revision(4), other^), "counters")
+    assert_true(
+        Outcome.ok(commit.copy()) == Outcome.ok(commit.copy()), "equal oks"
+    )
+    assert_false(
+        Outcome.ok(commit.copy()) == Outcome.ok(Commit(Revision(5), counters.copy())),
+        "different oks",
+    )
+    assert_equal(
+        String(Outcome.err(Conflict(2, String("k")))),
+        String('Err(operation 2 on "k" failed its precondition)'),
+        "the err text",
+    )
+    assert_equal(
+        String(Outcome.ok(commit.copy())),
+        String("Ok(Commit { revision: Revision(4), counters: [9, 10] })"),
+        "the ok text",
+    )
+
+
 def test_revisions_and_versions_order_by_number() raises:
     """Revisions and versions compare by their number and write as Rust's
     Debug does. Catches an order read from the text, and a zero that is not
@@ -384,6 +448,8 @@ def main() raises:
     test_each_store_error_is_only_its_own_kind()
     test_errors_of_different_kinds_or_words_are_not_equal()
     test_debug_quoted_writes_a_str_as_rust_debug_does()
+    test_debug_quoted_escapes_the_characters_rust_does_not_print()
+    test_a_commit_and_an_outcome_write_as_rust_does()
     test_revisions_and_versions_order_by_number()
     test_a_condition_is_one_kind_and_a_version_keeps_its_number()
     test_the_builders_append_operations_in_order()

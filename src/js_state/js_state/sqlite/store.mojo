@@ -236,10 +236,7 @@ def _start[
     var head = schema.head(conn)
     var reader = _connect(path)
     schema.configure(reader)
-    try:
-        _ = reader.exec0("PRAGMA query_only = 1")
-    except e:
-        raise SqliteError.sqlite(String(e))
+    schema.run(reader, "PRAGMA query_only = 1")
     var state = _State[C](
         path, clock, epoch, options, StateWriter(conn^, head), reader^, lock^
     )

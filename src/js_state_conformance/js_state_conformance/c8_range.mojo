@@ -14,13 +14,13 @@ from js_state import (
     Bound,
     Cond,
     Direction,
-    Entry,
     ScanPage,
     ScanRange,
     Store,
     Txn,
 )
 
+from ._say import check
 from ._support import (
     assert_pages,
     bytes_of,
@@ -70,46 +70,32 @@ def _token_is(scanned: ScanPage, key: String) -> Bool:
     return scanned.resume.value().key() == key
 
 
-def _same_entries(got: List[Entry], want: List[Entry]) -> Bool:
-    if len(got) != len(want):
-        return False
-    for i in range(len(got)):
-        if got[i] != want[i]:
-            return False
-    return True
-
-
-def _expect(ok: Bool, what: String) raises:
-    if not ok:
-        raise Error(what)
-
-
 def c8_forward[S: Store](store: S) raises:
     """C8 forward: the limit, the lower bound, the prefix and the token."""
     var first = page(store, c8_scan(2))
-    _expect(
+    check(
         same_strs(keys_of(first), _strs("c8/", "c8/a")),
         (
             "C8 limit: a scan with limit 2 must return the first 2 keys of the"
             " prefix in key order"
         ),
     )
-    _expect(
+    check(
         _token_is(first, "c8/a"),
         "C8 resume: a full page with keys after it names its last key",
     )
-    _expect(
+    check(
         first.rows[1].row == must_value(store, "c8/a", "c8/a exists"),
         "C8 limit: a row carries the key's value, version and expiry",
     )
-    _expect(
+    check(
         same_strs(
             keys_of(page(store, _from(Bound.included("c8/c"), 2))),
             _strs("c8/c", "c8/d"),
         ),
         "C8 lower: an included lower key is the first row",
     )
-    _expect(
+    check(
         same_strs(
             keys_of(page(store, _from(Bound.included("c8/bz"), 1))),
             _strs("c8/c"),
@@ -119,7 +105,7 @@ def c8_forward[S: Store](store: S) raises:
     # `c8/bb` expired between `c8/b` and `c8/c`: the page is still full, and
     # since a live key follows it, it still names its token.
     var around = page(store, _from(Bound.included("c8/b"), 2))
-    _expect(
+    check(
         same_strs(keys_of(around), _strs("c8/b", "c8/c"))
         and _token_is(around, "c8/c"),
         (
@@ -134,7 +120,7 @@ def c8_forward[S: Store](store: S) raises:
     for i in range(len(beyonds)):
         var beyond = beyonds[i]
         var past = page(store, _from(Bound.included(beyond), 4))
-        _expect(
+        check(
             len(past.rows) == 0,
             (
                 "C8 prefix: a lower bound past the prefix ("
@@ -142,7 +128,7 @@ def c8_forward[S: Store](store: S) raises:
                 + ") gives an empty page"
             ),
         )
-        _expect(
+        check(
             not past.resume,
             (
                 "C8 prefix: a lower bound past the prefix ("
@@ -152,27 +138,27 @@ def c8_forward[S: Store](store: S) raises:
         )
     var whole = page(store, c8_scan(len(c8_keys())))
     var listed = scan_entries(store, "c8/")
-    _expect(
-        _same_entries(whole.rows, listed),
+    check(
+        whole.rows == listed,
         (
             "C8 limit: a page as large as the prefix holds every live key, in"
             " scan_prefix's order"
         ),
     )
-    _expect(
+    check(
         not whole.resume,
         "C8 resume: a page that reached the end of the range has no token",
     )
 
-    _expect(Bool(first.resume), "a token")
-    _expect(
+    check(Bool(first.resume), "a token")
+    check(
         same_strs(
             keys_of(page(store, c8_scan(2).resume(first.resume.value()))),
             _strs("c8/b", "c8/c"),
         ),
         "C8 resume: the token must resume exactly after the last key of the page",
     )
-    _expect(
+    check(
         same_strs(
             keys_of(page(store, _from(Bound.excluded("c8/c"), 1))),
             _strs("c8/d"),
@@ -183,7 +169,7 @@ def c8_forward[S: Store](store: S) raises:
     befores.append(Bound.included("c8"))
     befores.append(Bound.excluded("c8.z"))
     for i in range(len(befores)):
-        _expect(
+        check(
             same_strs(
                 keys_of(page(store, _from(befores[i], 1))), _strs("c8/")
             ),
@@ -194,7 +180,7 @@ def c8_forward[S: Store](store: S) raises:
                 + ")"
             ),
         )
-    _expect(
+    check(
         same_strs(
             keys_of(page(store, _from(Bound.excluded("c8/d"), 4))),
             _strs("c8/" + String(chr(0xE9))),
@@ -218,7 +204,7 @@ def _assert_empty[
         else:
             scan.direction = Direction.reverse()
         var none = page(store, scan)
-        _expect(
+        check(
             len(none.rows) == 0 and not none.resume,
             (
                 "C8 range: bounds "
@@ -234,15 +220,15 @@ def c8_upper[S: Store](store: S) raises:
     """C8 upper: a forward scan stops at its upper bound, clipped to the
     prefix, and bounds that cross give an empty page."""
     var included = page(store, _until(Bound.included("c8/b"), 8))
-    _expect(
+    check(
         same_strs(keys_of(included), _strs("c8/", "c8/a", "c8/b")),
         "C8 upper: an included upper key is the last row",
     )
-    _expect(
+    check(
         not included.resume,
         "C8 upper: a page that reached the upper bound has no token",
     )
-    _expect(
+    check(
         same_strs(
             keys_of(page(store, _until(Bound.excluded("c8/b"), 8))),
             _strs("c8/", "c8/a"),
@@ -255,7 +241,7 @@ def c8_upper[S: Store](store: S) raises:
         _strs("c8/", "c8/a", "c8/b"),
         "C8 upper",
     )
-    _expect(
+    check(
         same_strs(
             keys_of(page(store, _until(Bound.included("c9"), 8))), c8_keys()
         ),
@@ -271,7 +257,7 @@ def c8_upper[S: Store](store: S) raises:
     var one = c8_scan(8)
     one.lower = Bound.included("c8/b")
     one.upper = Bound.included("c8/b")
-    _expect(
+    check(
         same_strs(keys_of(page(store, one)), _strs("c8/b")),
         "C8 range: equal included bounds hold their key",
     )
@@ -282,14 +268,14 @@ def c8_reverse[S: Store](store: S) raises:
     below the last key, and the lower bound and prefix as in a forward scan."""
     var e_acute = "c8/" + String(chr(0xE9))
     var first = page(store, c8_scan(2).reverse())
-    _expect(
+    check(
         same_strs(keys_of(first), _strs(e_acute, "c8/d")),
         "C8 reverse: a reverse page holds the last keys of the range, descending",
     )
-    _expect(
+    check(
         Bool(first.resume), "C8 reverse: a full page has a token"
     )
-    _expect(
+    check(
         same_strs(
             keys_of(
                 page(store, c8_scan(2).reverse().resume(first.resume.value()))
@@ -302,7 +288,7 @@ def c8_reverse[S: Store](store: S) raises:
         ),
     )
     var at_or_before = c8_scan(1).reverse().with_upper(Bound.included("c8/bz"))
-    _expect(
+    check(
         same_strs(keys_of(page(store, at_or_before)), _strs("c8/b")),
         (
             "C8 reverse: limit 1 under an included upper bound is the last"
@@ -311,11 +297,11 @@ def c8_reverse[S: Store](store: S) raises:
     )
     var down_to = c8_scan(8).reverse().with_lower(Bound.included("c8/c"))
     var stopped = page(store, down_to)
-    _expect(
+    check(
         same_strs(keys_of(stopped), _strs(e_acute, "c8/d", "c8/c")),
         "C8 reverse: a reverse scan stops at its lower bound",
     )
-    _expect(
+    check(
         not stopped.resume,
         "C8 reverse: a page that reached the lower bound has no token",
     )
@@ -332,7 +318,7 @@ def c8_concurrent[S: Store](store: S) raises:
     """C8 concurrent: commits between pages, behind the token, ahead of it, and
     a delete and an update ahead of it."""
     var first = page(store, c8_scan(3))
-    _expect(
+    check(
         same_strs(keys_of(first), _strs("c8/", "c8/a", "c8/b")),
         "C8 limit: page of 3",
     )
@@ -345,9 +331,9 @@ def c8_concurrent[S: Store](store: S) raises:
         .delete("c8/d", Cond.any()),
         "the concurrent commit applies",
     )
-    _expect(Bool(first.resume), "a token")
+    check(Bool(first.resume), "a token")
     var rest = page(store, c8_scan(8).resume(first.resume.value()))
-    _expect(
+    check(
         same_strs(
             keys_of(rest), _strs("c8/bz", "c8/c", "c8/" + String(chr(0xE9)))
         ),
@@ -356,7 +342,7 @@ def c8_concurrent[S: Store](store: S) raises:
             " the token, not behind it, and not a deleted key"
         ),
     )
-    _expect(
+    check(
         rest.rows[1].row.value == bytes_of("updated"),
         "C8 concurrent value: a page shows the value committed before it was read",
     )
@@ -370,7 +356,7 @@ def c8_empty_prefix[S: Store](store: S) raises:
     var tail = everything.with_lower(
         Bound.excluded("c8/" + String(chr(0xE9)))
     )
-    _expect(
+    check(
         same_strs(keys_of(page(store, tail)), _strs("c80", "c8~")),
         (
             "C8 empty prefix: a forward scan runs from its lower bound to the"
@@ -378,7 +364,7 @@ def c8_empty_prefix[S: Store](store: S) raises:
         ),
     )
     var last = everything.reverse().with_limit(1)
-    _expect(
+    check(
         same_strs(keys_of(page(store, last)), _strs("c8~")),
         "C8 empty prefix: a reverse scan begins at the last key in the store",
     )

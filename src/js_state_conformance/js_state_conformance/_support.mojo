@@ -4,7 +4,9 @@
 # The port of the private helpers of `js_state::conformance`
 # (crates/js-state/src/conformance.rs): `run`, `value`, `next_value`, `drain`,
 # the C8 keys and the C8 paging helpers (`c8_scan`, `page`, `keys_of`,
-# `scan_all`, `assert_pages`).
+# `scan_all`, `assert_pages`), and the wrappers of the store calls a clause
+# makes (`trim`, `batch`, `get_many_rows` and the rest) that answer a store
+# error as "the store is reachable: ...".
 #
 # Differences from the Rust code: Rust's `.expect("...")` on a store call is a
 # `raise Error("the store is reachable: <the store's error>")` here, and
@@ -31,6 +33,8 @@ from js_state import (
     Versioned,
 )
 
+from ._say import check
+
 comptime _REACHABLE = "the store is reachable: "
 
 
@@ -55,31 +59,17 @@ def text_of(bytes: List[UInt8]) -> String:
 
 def same_strs(got: List[String], want: List[String]) -> Bool:
     """Whether the two lists hold the same strings in the same order."""
-    if len(got) != len(want):
-        return False
-    for i in range(len(got)):
-        if got[i] != want[i]:
-            return False
-    return True
+    return got == want
 
 
 def same_changes(got: List[Change], want: List[Change]) -> Bool:
     """Whether the two lists hold equal feed rows in the same order."""
-    if len(got) != len(want):
-        return False
-    for i in range(len(got)):
-        if got[i] != want[i]:
-            return False
-    return True
+    return got == want
 
 
 def same_row(got: Optional[Versioned], want: Optional[Versioned]) -> Bool:
     """Whether both are None or both hold equal rows."""
-    if not got and not want:
-        return True
-    if not got or not want:
-        return False
-    return got.value() == want.value()
+    return got == want
 
 
 def apply_txn[S: Store](store: S, var txn: Txn) raises -> Outcome:
@@ -90,12 +80,20 @@ def apply_txn[S: Store](store: S, var txn: Txn) raises -> Outcome:
         raise Error(_REACHABLE + String(e))
 
 
+def conflict_text(outcome: Outcome) -> String:
+    """The text of the conflict of `outcome`; empty when it committed (so a
+    message that quotes the conflict can be built before the outcome is
+    checked)."""
+    if outcome.is_ok():
+        return String()
+    return String(outcome.conflict())
+
+
 def commit_of[S: Store](store: S, var txn: Txn, what: String) raises -> Commit:
     """The commit of `txn`; raises `what` (and the conflict) when it
     conflicts."""
     var outcome = apply_txn(store, txn^)
-    if outcome.is_err():
-        raise Error(what + ": " + String(outcome.conflict()))
+    check(outcome.is_ok(), what + ": " + conflict_text(outcome))
     return outcome.commit()
 
 
@@ -104,8 +102,7 @@ def conflict_of[
 ](store: S, var txn: Txn, what: String) raises -> Conflict:
     """The conflict of `txn`; raises `what` when it commits."""
     var outcome = apply_txn(store, txn^)
-    if outcome.is_ok():
-        raise Error(what)
+    check(outcome.is_err(), what)
     return outcome.conflict()
 
 
@@ -120,8 +117,7 @@ def value[S: Store](store: S, key: String) raises -> Optional[Versioned]:
 def must_value[S: Store](store: S, key: String, what: String) raises -> Versioned:
     """The live row of `key`; raises `what` when it has none."""
     var row = value(store, key)
-    if not row:
-        raise Error(what)
+    check(Bool(row), what)
     return row.value().copy()
 
 
@@ -156,6 +152,30 @@ def scan_keys[S: Store](store: S, prefix: String) raises -> List[String]:
     for i in range(len(rows)):
         keys.append(rows[i].key)
     return keys^
+
+
+def trim[S: Store](store: S, before: UInt64) raises -> UInt64:
+    """Trims the feed at `before`; the number of rows deleted."""
+    try:
+        return store.trim_feed(Revision(before))
+    except e:
+        raise Error(_REACHABLE + String(e))
+
+
+def batch[S: Store](store: S, var txns: List[Txn]) raises -> List[Outcome]:
+    """The answers of `apply_batch` for `txns`."""
+    try:
+        return store.apply_batch(txns^)
+    except e:
+        raise Error(_REACHABLE + String(e))
+
+
+def get_many_rows[S: Store](store: S, keys: List[String]) raises -> List[Entry]:
+    """The rows `Store.get_many` answers for `keys`."""
+    try:
+        return store.get_many(keys.copy())
+    except e:
+        raise Error(_REACHABLE + String(e))
 
 
 def reap[S: Store](store: S) raises -> Int:
@@ -250,11 +270,11 @@ def scan_all[S: Store](store: S, scan: ScanRange) raises -> List[ScanPage]:
         var token = pages[len(pages) - 1].resume.copy()
         if not token:
             break
-        if len(pages) > len(c8_keys()) + len(c8_outside()) + 2:
-            raise Error(
-                "C8 resume: the scan never ends; a token resumes at or before"
-                " its own page"
-            )
+        check(
+            len(pages) <= len(c8_keys()) + len(c8_outside()) + 2,
+            "C8 resume: the scan never ends; a token resumes at or before its"
+            " own page",
+        )
         pages.append(page(store, scan.resume(token.value())))
     return pages^
 
@@ -269,24 +289,26 @@ def assert_pages[
         var keys = List[String]()
         for p in range(len(pages)):
             keys.extend(keys_of(pages[p]))
-        if not same_strs(keys, expected):
-            raise Error(
-                clause
-                + ": paging with limit "
-                + String(limit)
-                + " returns each live key of the range once, in order, and"
-                " nothing else"
-            )
+        check(
+            same_strs(keys, expected),
+            clause
+            + ": paging with limit "
+            + String(limit)
+            + " returns each live key of the range once, in order, and"
+            " nothing else",
+        )
         for p in range(len(pages)):
-            if len(pages[p].rows) > limit:
-                raise Error(clause + ": a page holds at most the limit")
+            check(
+                len(pages[p].rows) <= limit,
+                clause + ": a page holds at most the limit",
+            )
         for p in range(len(pages) - 1):
-            if len(pages[p].rows) != limit:
-                raise Error(
-                    clause
-                    + ": only the last page may be short (expired keys do not"
-                    " shorten one)"
-                )
+            check(
+                len(pages[p].rows) == limit,
+                clause
+                + ": only the last page may be short (expired keys do not"
+                " shorten one)",
+            )
 
 
 def padded(n: UInt64, width: Int) -> String:

@@ -3,9 +3,9 @@
 //! module of the `sqlite_store` test target, so it adds no test target of its own.
 //!
 //! The first test opens the golden with the Rust store and checks the content the Mojo test
-//! checks; the second writes the fixture again and compares it with the golden, so a change
-//! to the file's layout or to the rules that fill it shows here and says what to put in the
-//! golden.
+//! checks; the second writes the fixture again and compares it with the golden (the content
+//! of every table, `user_version`, and the header's WAL journal mode), so a change to the
+//! file's layout or to the rules that fill it shows here and says what to put in the golden.
 //!
 //! What `write_fixture` leaves in the file, from the writer's rules (each put takes a
 //! revision, a delete of a present key takes one, a counter takes none, a reap takes one
@@ -306,8 +306,12 @@ fn the_golden_is_the_file_the_store_writes() {
     write_fixture(&fresh);
     let golden = dir.join("golden.db");
     fs::write(&golden, decode(GOLDEN)).expect("write the golden");
+    let golden_bytes = decode(GOLDEN);
+    // The header's file format write and read versions (bytes 18 and 19): 2 is WAL, the mode
+    // the store keeps a file in, and the one the Mojo test checks the golden for.
+    let wal = |bytes: &[u8]| bytes.get(18..20) == Some(&[2, 2][..]);
     let (want, got) = (dump(&golden), dump(&fresh));
-    if want != got {
+    if want != got || !wal(&golden_bytes) {
         // The dump of the golden is of the file as the store left it; a golden that is
         // empty or from another layout differs, and the hex below replaces it.
         let bytes = fs::read(&fresh).expect("read the fresh file");

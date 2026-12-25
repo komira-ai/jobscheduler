@@ -14,7 +14,8 @@ from clock import ManualClock
 
 from js_state import Cond, Revision, Store, Txn
 
-from ._support import commit_of, changes, drain, padded
+from ._say import check
+from ._support import commit_of, changes, drain, padded, trim
 from .backend import Backend
 
 # How many changes the clause writes first: one feed row each, at revisions 1
@@ -43,14 +44,6 @@ def _revisions[S: Store](store: S, after: UInt64) raises -> List[UInt64]:
     return out^
 
 
-def _trim[S: Store](store: S, before: UInt64) raises -> UInt64:
-    """Trims the feed at `before`; the number of rows deleted."""
-    try:
-        return store.trim_feed(Revision(before))
-    except e:
-        raise Error("the store is reachable: " + String(e))
-
-
 def _stale[
     S: Store
 ](store: S, after: UInt64, floor: UInt64, what: String) raises:
@@ -63,37 +56,37 @@ def _stale[
             and e.after == Revision(after)
             and e.floor == Revision(floor)
         )
-    if not refused:
-        raise Error(
-            "C5 trim stale: "
-            + what
-            + ": a read after "
-            + String(after)
-            + " must be refused with the floor "
-            + String(floor)
-            + ", or it returns a feed that skips the trimmed rows"
-        )
+    check(
+        refused,
+        "C5 trim stale: "
+        + what
+        + ": a read after "
+        + String(after)
+        + " must be refused with the floor "
+        + String(floor)
+        + ", or it returns a feed that skips the trimmed rows",
+    )
 
 
 def _fresh[
     S: Store
 ](store: S, after: UInt64, through: UInt64, what: String) raises:
     var got = _revisions(store, after)
-    var ok = UInt64(len(got)) == through - after
-    if ok:
-        for i in range(len(got)):
-            if got[i] != after + 1 + UInt64(i):
-                ok = False
-    if not ok:
-        raise Error(
-            "C5 trim kept: "
-            + what
-            + ": a read after "
-            + String(after)
-            + " must return every row up to "
-            + String(through)
-            + ", in order"
-        )
+    var want = List[UInt64]()
+    var n = after + 1
+    while n <= through:
+        want.append(n)
+        n += 1
+    check(
+        got == want,
+        "C5 trim kept: "
+        + what
+        + ": a read after "
+        + String(after)
+        + " must return every row up to "
+        + String(through)
+        + ", in order",
+    )
 
 
 def c5_feed_trim[B: Backend](backend: B) raises:
@@ -110,31 +103,31 @@ def c5_feed_trim[B: Backend](backend: B) raises:
         from_start = len(store.changes(Revision.ZERO, 64).rows)
     except:
         from_start = -1
-    if from_start != Int(_WRITES):
-        raise Error(
-            "C5 trim floor: a feed never trimmed has floor 0 and serves a"
-            " read from the start"
-        )
+    check(
+        from_start == Int(_WRITES),
+        "C5 trim floor: a feed never trimmed has floor 0 and serves a read"
+        " from the start",
+    )
 
-    var removed = _trim(store, _FIRST)
-    if removed != _FIRST:
-        raise Error(
-            "C5 trim count: trim_feed("
-            + String(_FIRST)
-            + ") returns exactly the number of rows it deleted"
-        )
+    var removed = trim(store, _FIRST)
+    check(
+        removed == _FIRST,
+        "C5 trim count: trim_feed("
+        + String(_FIRST)
+        + ") returns exactly the number of rows it deleted",
+    )
     _fresh(store, _FIRST, _WRITES, "after the first trim")
     _stale(store, _FIRST - 1, _FIRST, "just below the floor")
     _stale(store, 0, _FIRST, "from the start")
 
-    if _trim(store, _FIRST) != 0:
-        raise Error(
-            "C5 trim again: trimming at the floor again deletes nothing"
-        )
-    if _trim(store, _FIRST - 2) != 0:
-        raise Error(
-            "C5 trim below: trimming below the floor deletes nothing"
-        )
+    check(
+        trim(store, _FIRST) == 0,
+        "C5 trim again: trimming at the floor again deletes nothing",
+    )
+    check(
+        trim(store, _FIRST - 2) == 0,
+        "C5 trim below: trimming below the floor deletes nothing",
+    )
     _stale(
         store,
         _FIRST - 2,
@@ -155,12 +148,12 @@ def c5_feed_trim[B: Backend](backend: B) raises:
     )
     _fresh(store, _FIRST, _WRITES + 1, "after a restart")
 
-    removed = _trim(store, _SECOND)
-    if removed != _SECOND - _FIRST:
-        raise Error(
-            "C5 trim count: a second trim counts only the rows between the"
-            " floors"
-        )
+    removed = trim(store, _SECOND)
+    check(
+        removed == _SECOND - _FIRST,
+        "C5 trim count: a second trim counts only the rows between the"
+        " floors",
+    )
     store = backend.restart(store^)
     _stale(
         store,
@@ -177,18 +170,18 @@ def c5_feed_trim[B: Backend](backend: B) raises:
 
     # A bound past the head removes everything and stops at the head: nothing
     # beyond it exists, and the next write is read from the head.
-    removed = _trim(store, _WRITES * 100)
-    if removed != _WRITES + 1 - _SECOND:
-        raise Error(
-            "C5 trim head: a bound past the head deletes every remaining row"
-            " and no more"
-        )
+    removed = trim(store, _WRITES * 100)
+    check(
+        removed == _WRITES + 1 - _SECOND,
+        "C5 trim head: a bound past the head deletes every remaining row and"
+        " no more",
+    )
     var at_head = changes(store, Revision(_WRITES + 1), 64)
-    if len(at_head.rows) != 0 or at_head.cursor != Revision(_WRITES + 1):
-        raise Error(
-            "C5 trim head: the floor is the head, and a read from the head is"
-            " served, empty"
-        )
+    check(
+        len(at_head.rows) == 0 and at_head.cursor == Revision(_WRITES + 1),
+        "C5 trim head: the floor is the head, and a read from the head is"
+        " served, empty",
+    )
     _stale(store, _WRITES, _WRITES + 1, "just below a floor at the head")
     _put(store, _WRITES + 2)
     _fresh(

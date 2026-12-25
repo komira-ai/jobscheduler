@@ -86,6 +86,17 @@ def _trimmed(path: String) -> String:
     return text^
 
 
+def dir_part(path: String) -> String:
+    """The directory `path` is in: the text before its last `/` (`/` when that
+    is the first character), and `.` when it has no `/`."""
+    var cut = path.rfind("/")
+    if cut < 0:
+        return String(".")
+    if cut == 0:
+        return String("/")
+    return String(path[byte=0:cut])
+
+
 def _has_no_name(text: String) -> Bool:
     """Whether the trimmed path ends in no file name: `/`, `.`, `..`, or a
     path ending in `/..`."""
@@ -139,16 +150,8 @@ def canonical_db(db: String) raises SqliteError -> String:
         # links left.
         if _has_no_name(text):
             return _resolved(text)
-        var cut = text.rfind("/")
-        var dir_text = String(".")
-        var name = text
-        if cut == 0:
-            dir_text = String("/")
-            name = String(text[byte=1:])
-        elif cut > 0:
-            dir_text = String(text[byte=0:cut])
-            name = String(text[byte = cut + 1 :])
-        var dir = _resolved(dir_text)
+        var name = String(text[byte = text.rfind("/") + 1 :])
+        var dir = _resolved(dir_part(text))
         var full = dir + name
         if dir != "/":
             full = dir + "/" + name
@@ -160,9 +163,8 @@ def canonical_db(db: String) raises SqliteError -> String:
         var target = _target_of(full)
         if target.startswith("/"):
             path = target^
-        elif dir == "/":
-            path = dir + target
         else:
+            # A doubled slash after the root reads as one.
             path = dir + "/" + target
     raise SqliteError.io(
         db
@@ -356,12 +358,11 @@ struct StoreLock(Movable):
         try:
             lock = canonical_lock(db)
         except e:
-            if not _parent_exists(db):
+            if not exists(dir_part(_trimmed(db))):
                 return False
-            # Every other failure names the lock, as Rust's `probe_lock` does.
-            if e.kind == SqliteError.IO:
-                raise SqliteError.io("the lock of " + db + ": " + e.message)
-            raise e.copy()
+            # Every other failure names the lock, as Rust's `probe_lock` does
+            # (`canonical_db` fails only with `IO`).
+            raise SqliteError.io("the lock of " + db + ": " + e.message)
         if not exists(lock):
             return False
         var fd = RawWriteFd()
@@ -389,14 +390,3 @@ struct StoreLock(Movable):
     def into_file(deinit self) -> LockFile:
         """The held lock itself, for a store that adopts it: it stays held."""
         return self._file^
-
-
-def _parent_exists(db: String) -> Bool:
-    """Whether the directory `db` lives in exists."""
-    var text = _trimmed(db)
-    var cut = text.rfind("/")
-    if cut < 0:
-        return True
-    if cut == 0:
-        return True
-    return exists(String(text[byte=0:cut]))

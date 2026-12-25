@@ -1,15 +1,21 @@
 # =============================================================================
-# fake_data.mojo: the tables the in-memory back end keeps (module only).
+# fake_data.mojo: the tables the in-memory back end keeps and the range walk
+# over them (module only).
 #
 # The port of the private types of `fake.rs` (crates/js-state/src/fake.rs):
-# `Row`, `Data` and `Seen`. `Fake` (fake.mojo) holds two `FakeData` values, the
-# live copy and the durable copy, and does every read and write of them under
-# its lock.
+# `Row`, `Data` and `Seen`, and of its scan pieces: `Fake::flawed`'s
+# `included`, the `BTreeMap::range` walk over a `KeySpan`, and the cursor
+# snapshot of the scan flaws. `Fake` (fake.mojo) holds two `FakeData` values,
+# the live copy and the durable copy, does every read and write of them under
+# its lock, and decides which flaw to ask the scan functions for; nothing here
+# reads a flaw.
 #
 # Differences from the Rust code:
 # - The Rust maps (`BTreeMap`) are sorted `List`s searched by bisection: the
 #   keys of the rows and of the counters, and the feed in revision order. Keys
 #   compare bytewise on their UTF-8, as Rust's `str::cmp` does.
+# - The scan range is the pair of positions of a bisection in the sorted key
+#   list, not a `BTreeMap::range` iterator.
 # - A `Check`/`Put`/`Delete` precondition that fails is an `Optional[Conflict]`
 #   (None for "met"), where Rust has `Result<(), Conflict>`; a transaction's
 #   write answers an `Outcome`.
@@ -33,6 +39,7 @@ from .types import (
     Version,
     Versioned,
 )
+from .scan import Bound, KeySpan
 from .store import TxnRead
 
 
@@ -298,16 +305,13 @@ struct FakeData(Copyable, Movable):
                 return
 
     def emit(mut self, revision: UInt64, key: String, var event: Event):
-        """Records a feed row at `revision` (a row already there is
-        replaced)."""
+        """Records a feed row at `revision`, in revision order (every
+        revision is handed out once, so none has a row already)."""
         var change = Change(Revision(revision), key.copy(), event^)
         var at = 0
         while at < len(self.feed) and self.feed[at].revision.n < revision:
             at += 1
-        if at < len(self.feed) and self.feed[at].revision.n == revision:
-            self.feed[at] = change^
-        else:
-            self.feed.insert(at, change^)
+        self.feed.insert(at, change^)
 
     def reap(mut self, now: StoreTime) -> Int:
         """Removes the keys the clock has expired, one `Expire` row each; how
@@ -385,3 +389,78 @@ struct FakeSeen(TxnRead):
     def scan_prefix(mut self, prefix: String) raises StoreError -> List[Entry]:
         """The live rows under `prefix`, in key order."""
         return self.data.prefix_rows(prefix, False, self.now)
+
+
+def included(bound: Bound) -> Bound:
+    """`bound` with an excluded key read as included (an unbounded or
+    included bound is unchanged)."""
+    if bound.is_excluded():
+        return Bound.included(bound.key())
+    return bound.copy()
+
+
+def reversed_entries(rows: List[Entry]) -> List[Entry]:
+    """The rows in the opposite order."""
+    var out = List[Entry]()
+    var i = len(rows)
+    while i > 0:
+        i -= 1
+        out.append(rows[i].copy())
+    return out^
+
+
+def span_positions(data: FakeData, span: KeySpan) -> Tuple[Int, Int]:
+    """The positions `[lo, hi)` of `data`'s sorted rows that lie in `span`,
+    a span `span_of` made (never an empty one, so `lo <= hi`)."""
+    var n = len(data.row_keys)
+    var lo = lower_bound(data.row_keys, span.lower_key)
+    if not span.lower_included and lo < n and data.row_keys[lo] == span.lower_key:
+        lo += 1
+    var hi = n
+    if span.upper.is_included():
+        hi = lower_bound(data.row_keys, span.upper.key())
+        if hi < n and data.row_keys[hi] == span.upper.key():
+            hi += 1
+    elif span.upper.is_excluded():
+        hi = lower_bound(data.row_keys, span.upper.key())
+    return (lo, hi)
+
+
+def walk(
+    data: FakeData,
+    lo: Int,
+    hi: Int,
+    reverse: Bool,
+    take: Int,
+    take_before_filter: Bool,
+    now: StoreTime,
+) -> List[Entry]:
+    """The rows at positions `[lo, hi)`, ascending or (with `reverse`)
+    descending, of which at most `take` are read. The live ones are kept.
+    Normally the expired are skipped before the count (`take` live rows);
+    with `take_before_filter` the count runs over every row first, so an
+    expired row in the window takes a row's place."""
+    var out = List[Entry]()
+    var taken = 0
+    var i = hi - 1 if reverse else lo
+    while True:
+        if reverse and i < lo:
+            break
+        if not reverse and i >= hi:
+            break
+        if taken >= take:
+            break
+        var live = data.rows[i].alive(now)
+        if take_before_filter:
+            taken += 1
+            if live:
+                out.append(
+                    Entry(data.row_keys[i].copy(), data.rows[i].versioned())
+                )
+        elif live:
+            taken += 1
+            out.append(
+                Entry(data.row_keys[i].copy(), data.rows[i].versioned())
+            )
+        i += -1 if reverse else 1
+    return out^

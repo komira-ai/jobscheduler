@@ -67,7 +67,9 @@ mojo_library(
         "tests/test_fake_flaws_c5_c7.mojo",
         "tests/test_fake_flaws_c8.mojo",
         "tests/test_fake_flaws_c8_more.mojo",
+        "tests/test_say.mojo",
         "tests/test_sqlite_conformance.mojo",
+        "tests/test_support.mojo",
     ],
     visibility = ["PUBLIC"],
 )

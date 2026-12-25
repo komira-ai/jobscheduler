@@ -27,6 +27,7 @@ from js_state import (
     Version,
 )
 
+from ._say import check
 from ._support import (
     apply_txn,
     bytes_of,
@@ -101,11 +102,12 @@ def c1_linearizable_cas[B: Backend](backend: B) raises:
         Txn().put("c1/k", "b", Cond.absent()),
         "C1 create: create-if-absent on an existing key must conflict",
     )
-    if conflict.index != 0:
-        raise Error("C1 create: the conflict names the failing operation")
+    check(
+        conflict.index == 0,
+        "C1 create: the conflict names the failing operation",
+    )
     var held = must_value(store, "c1/k", "c1/k exists")
-    if held.value != bytes_of("a"):
-        raise Error("C1 create: a conflict wrote")
+    check(held.value == bytes_of("a"), "C1 create: a conflict wrote")
 
     var v1 = held.version
     _ = commit_of(
@@ -119,31 +121,29 @@ def c1_linearizable_cas[B: Backend](backend: B) raises:
         "C1 version: a put on a stale version must conflict",
     )
     var v2 = must_value(store, "c1/k", "c1/k exists").version
-    if v1 == v2:
-        raise Error("C1 version: a write must change the version")
+    check(v1 != v2, "C1 version: a write must change the version")
 
     _ = commit_of(
         store,
         Txn().delete("c1/k", Cond.version(v2)),
         "C1 delete on the current version",
     )
-    if value(store, "c1/k"):
-        raise Error("C1 delete: the key must be gone")
+    check(not value(store, "c1/k"), "C1 delete: the key must be gone")
     _ = commit_of(
         store,
         Txn().put("c1/k", "d", Cond.absent()),
         "C1 recreate after delete",
     )
     var v3 = must_value(store, "c1/k", "c1/k exists").version
-    if v3 == v1:
-        raise Error(
-            "C1 aba: a recreated key must not reuse the version before the"
-            " delete"
-        )
-    if v3 == v2:
-        raise Error(
-            "C1 aba: a recreated key must not reuse the version of the delete"
-        )
+    check(
+        v3 != v1,
+        "C1 aba: a recreated key must not reuse the version before the"
+        " delete",
+    )
+    check(
+        v3 != v2,
+        "C1 aba: a recreated key must not reuse the version of the delete",
+    )
     _ = conflict_of(
         store,
         Txn().put("c1/k", "e", Cond.version(v1)),
@@ -158,14 +158,14 @@ def c1_linearizable_cas[B: Backend](backend: B) raises:
     )
     var seed = must_value(store, RACE_KEY, "race key exists").version
     var wins = _race(store, seed)
-    if wins != 1:
-        raise Error(
-            "C1 race: exactly one of "
-            + String(Int(C1_RACERS))
-            + " concurrent compare-and-sets on one version may win, "
-            + String(wins)
-            + " did"
-        )
+    check(
+        wins == 1,
+        "C1 race: exactly one of "
+        + String(Int(C1_RACERS))
+        + " concurrent compare-and-sets on one version may win, "
+        + String(wins)
+        + " did",
+    )
 
 
 def c2_atomic_txn[B: Backend](backend: B) raises:
@@ -179,20 +179,18 @@ def c2_atomic_txn[B: Backend](backend: B) raises:
         ),
         "C2 commit: an unconditional transaction must commit",
     )
-    if len(commit.counters) != 1:
-        raise Error("C2 commit: one counter per Next")
+    check(len(commit.counters) == 1, "C2 commit: one counter per Next")
     var a = must_value(store, "c2/a", "c2/a written")
     var b = must_value(store, "c2/b", "c2/b written")
-    if a.version == b.version:
-        raise Error("C2 commit: each row has its own version")
-    if a.version.n > commit.revision.n:
-        raise Error(
-            "C2 commit: the commit revision covers the first row it wrote"
-        )
-    if b.version.n > commit.revision.n:
-        raise Error(
-            "C2 commit: the commit revision covers the second row it wrote"
-        )
+    check(a.version != b.version, "C2 commit: each row has its own version")
+    check(
+        a.version.n <= commit.revision.n,
+        "C2 commit: the commit revision covers the first row it wrote",
+    )
+    check(
+        b.version.n <= commit.revision.n,
+        "C2 commit: the commit revision covers the second row it wrote",
+    )
 
     var rows_before = drain(store, Revision.ZERO).rows.copy()
     # The failing precondition is last, so a store that applies operations one
@@ -208,18 +206,23 @@ def c2_atomic_txn[B: Backend](backend: B) raises:
             " conflict"
         ),
     )
-    if conflict.index != 2:
-        raise Error("C2 aborted: the conflict names the failing operation")
-    if must_value(store, "c2/a", "c2/a exists").value != bytes_of("1"):
-        raise Error(
-            "C2 aborted: a conflicting transaction left one of its writes"
-            " behind"
-        )
-    if value(store, "c2/c"):
-        raise Error("C2 aborted: a conflicting transaction left a key behind")
+    check(
+        conflict.index == 2,
+        "C2 aborted: the conflict names the failing operation",
+    )
+    check(
+        must_value(store, "c2/a", "c2/a exists").value == bytes_of("1"),
+        "C2 aborted: a conflicting transaction left one of its writes behind",
+    )
+    check(
+        not value(store, "c2/c"),
+        "C2 aborted: a conflicting transaction left a key behind",
+    )
     var rows_after = drain(store, Revision.ZERO).rows.copy()
-    if not same_changes(rows_before, rows_after):
-        raise Error("C2 aborted: a conflicting transaction wrote feed rows")
+    check(
+        same_changes(rows_before, rows_after),
+        "C2 aborted: a conflicting transaction wrote feed rows",
+    )
 
     # A counter is part of the transaction: an increment in one that aborts is
     # not kept, so the next transaction gets the very next value (a counter
@@ -237,15 +240,16 @@ def c2_atomic_txn[B: Backend](backend: B) raises:
             " conflict"
         ),
     )
-    if counter_conflict.index != 2:
-        raise Error("C2 counter: the conflict names the failing operation")
-    if next_value(store, "c2/n") != issued + 1:
-        raise Error(
-            "C2 counter: a counter incremented in an aborted transaction"
-            " changed"
-        )
-    if next_value(store, "c2/fresh") != 1:
-        raise Error(
-            "C2 counter: a counter first used in an aborted transaction was"
-            " created"
-        )
+    check(
+        counter_conflict.index == 2,
+        "C2 counter: the conflict names the failing operation",
+    )
+    check(
+        next_value(store, "c2/n") == issued + 1,
+        "C2 counter: a counter incremented in an aborted transaction changed",
+    )
+    check(
+        next_value(store, "c2/fresh") == 1,
+        "C2 counter: a counter first used in an aborted transaction was"
+        " created",
+    )

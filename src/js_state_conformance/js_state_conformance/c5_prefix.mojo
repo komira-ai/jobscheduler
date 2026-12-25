@@ -19,7 +19,7 @@ from clock import ManualClock
 
 from js_state import Cond, Txn
 
-from ._say import debug_quoted
+from ._say import check, debug_quoted
 from ._support import commit_of, same_strs, scan_keys
 from .backend import Backend
 
@@ -203,14 +203,14 @@ def c5_prefix_edges[B: Backend](backend: B) raises:
 
     var table = c5_prefix_edge_table()
     for i in range(len(table)):
-        if not same_strs(scan_keys(store, table[i].prefix), table[i].under):
-            raise Error(
-                "C5 prefix edges: a scan of "
-                + debug_quoted(table[i].prefix)
-                + " returns the keys under it, in key order, and nothing else"
-            )
-    if not same_strs(scan_keys(store, ""), _sorted_distinct(keys)):
-        raise Error(
-            "C5 prefix edges: a scan of the empty prefix returns every key,"
-            " in key order"
+        check(
+            same_strs(scan_keys(store, table[i].prefix), table[i].under),
+            "C5 prefix edges: a scan of "
+            + debug_quoted(table[i].prefix)
+            + " returns the keys under it, in key order, and nothing else",
         )
+    check(
+        same_strs(scan_keys(store, ""), _sorted_distinct(keys)),
+        "C5 prefix edges: a scan of the empty prefix returns every key, in"
+        " key order",
+    )

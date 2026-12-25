@@ -39,6 +39,7 @@ from .schema import (
     integrity_check as _integrity_check,
     key_count as _key_count,
     require_state_store as _require_state_store,
+    run as _run,
 )
 
 # How many bytes of a backup's header `check_backup` reads.
@@ -102,14 +103,6 @@ def _open(path: String) raises SqliteError -> Connection:
         raise SqliteError.sqlite(String(e))
 
 
-def _run(mut conn: Connection, sql: String) raises SqliteError:
-    """Runs one statement that binds nothing."""
-    try:
-        _ = conn.exec0(sql)
-    except e:
-        raise SqliteError.sqlite(String(e))
-
-
 def _quoted(text: String) -> String:
     """`text` as a SQL string literal: in single quotes, each one doubled."""
     return "'" + text.replace("'", "''") + "'"
@@ -138,7 +131,10 @@ def check_backup(file: String) raises SqliteError -> Summary:
     """Checks that `file` is a backup a restore can take whole: a single-file
     SQLite database (not in WAL mode, so no log beside it holds part of it)
     whose schema is the state store's and whose `integrity_check` is `ok`; and
-    reads what it holds. Nothing is created beside it.
+    reads what it holds. The check itself creates no file beside `file`: a
+    WAL-mode file is refused from its header before it is opened. It opens the
+    file read-write, though, so a hot rollback journal left beside it would be
+    rolled back (and removed) by that open; a backup holds none.
 
     Raises `SqliteError.not_a_state_store` when it is not one; otherwise the
     failing call's error. Every error's text starts with `<file>: `."""

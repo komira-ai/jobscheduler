@@ -25,9 +25,10 @@
 #   `Flaw.SCAN_READS_PER_ROW` (for a commit since the previous row was read)
 #   read a counter under its lock in 1 ms slices of
 #   `Condvar.wait_until(MonotonicClock(), ..)`, which nothing signals, so it
-#   sleeps one slice. Both waits end after 5 s of the monotonic clock at the
-#   latest (Rust's gate waits for ever; its per-row wait is the same 5 s), and
-#   the counters are plain integers under a `SpinMutex`, not atomics.
+#   sleeps one slice. Both waits end after 5000 slices (5 s) at the latest
+#   (Rust's gate waits for ever; its per-row wait is the same 5 s), a count of
+#   slices that `Fake.wait_for` can lower, and the counters are plain integers
+#   under a `SpinMutex`, not atomics.
 # - `claim_decide` hands its decision a copy of the live rows (see
 #   fake_data.mojo), and a `Deferred` is a plain value that `finish` consumes.
 # - Durations are `UInt64` nanoseconds; the store clock is komira's
@@ -46,8 +47,6 @@ from .fake_data import (
     FakeSeen,
     ends_with_char_max,
     entry_lower_bound,
-)
-from .fake_scan import (
     included,
     reversed_entries,
     span_positions,
@@ -90,10 +89,10 @@ comptime C1_RACERS = 8
 # `Flaw.SCAN_READS_PER_ROW` shows its defect.
 comptime C8_SNAPSHOT_PREFIX = "c8snap/"
 
-# The longest the waits of the fake last, in nanoseconds of the monotonic clock
-# (5 s): the check they serve keeps a writer committing, so they end long
-# before.
-comptime _WAIT_LIMIT_NS: UInt64 = 5_000_000_000
+# How many slices the waits of the fake last at most (5 s of 1 ms slices): the
+# check they serve keeps a writer committing, so they end long before.
+# `Fake.wait_for` changes it for one fake.
+comptime _WAIT_SLICES: Int = 5000
 
 # One slice of a wait, in nanoseconds (1 ms).
 comptime _SLICE_NS: UInt64 = 1_000_000
@@ -304,14 +303,20 @@ struct _InnerCell(Movable):
 
 struct _GateCell(Movable):
     """Counts the callers of a racing compare-and-set that have checked (the
-    C1 flaw)."""
+    C1 flaw), and holds how long the fake's waits last."""
 
     var mutex: SpinMutex
     var arrived: Int
+    # How many callers the gate waits for.
+    var racers: Int
+    # The most slices any wait of the fake lasts.
+    var slices: Int
 
     def __init__(out self):
         self.mutex = SpinMutex()
         self.arrived = 0
+        self.racers = C1_RACERS
+        self.slices = _WAIT_SLICES
 
 
 struct _FirstPageCell(Movable):
@@ -408,6 +413,18 @@ struct Fake(Store, Movable):
             self._first.copy(),
         )
 
+    def wait_for(self, racers: Int, slices: Int):
+        """Changes what the fake's waits last: the C1 gate waits for `racers`
+        callers and every wait ends after `slices` slices of 1 ms, whichever
+        comes first. The defaults are `C1_RACERS` and 5000. For a test that
+        has fewer callers than the suite, or that must not wait for the bound
+        of a wait nobody ends."""
+        ref gate = self._gate[]
+        gate.mutex.lock()
+        gate.racers = racers
+        gate.slices = slices
+        gate.mutex.unlock()
+
     def prepare(self, var txn: Txn) -> Deferred:
         """Takes the revisions `txn` will write without committing it, as a
         second writer does in a store with concurrent transactions. The feed
@@ -416,13 +433,8 @@ struct Fake(Store, Movable):
         self._lock()
         ref inner = self._cell[].inner
         var base = inner.live.alloc(txn.change_count())
-        var at = 0
-        while at < len(inner.pending) and inner.pending[at] < base:
-            at += 1
-        if at < len(inner.pending) and inner.pending[at] == base:
-            pass
-        else:
-            inner.pending.insert(at, base)
+        # Revisions are handed out in rising order, so `base` is the largest.
+        inner.pending.append(base)
         self._unlock()
         return Deferred(txn^, base)
 
@@ -489,21 +501,21 @@ struct Fake(Store, Movable):
         self._unlock()
 
     def _arrive(self):
-        """The C1 gate: counts this caller in, then waits until `C1_RACERS`
-        callers have, or the wait limit passes."""
+        """The C1 gate: counts this caller in, then waits until the racers
+        (`C1_RACERS` unless `wait_for` changed it) have, or the slices run
+        out."""
         ref gate = self._gate[]
         gate.mutex.lock()
         gate.arrived += 1
+        var racers = gate.racers
+        var slices = gate.slices
         gate.mutex.unlock()
         var napper = Condvar()
-        var deadline = MonotonicClock().now_ns() + _WAIT_LIMIT_NS
-        while True:
+        for _ in range(slices):
             gate.mutex.lock()
             var here = gate.arrived
             gate.mutex.unlock()
-            if here >= C1_RACERS:
-                return
-            if MonotonicClock().now_ns() >= deadline:
+            if here >= racers:
                 return
             _pause(napper)
 
@@ -556,17 +568,18 @@ struct Fake(Store, Movable):
         return out^
 
     def _wait_commit(self, seen: UInt64):
-        """Waits until the commit count is no longer `seen`, or the wait limit
-        passes."""
+        """Waits until the commit count is no longer `seen`, or the slices run
+        out."""
+        ref gate = self._gate[]
+        gate.mutex.lock()
+        var slices = gate.slices
+        gate.mutex.unlock()
         var napper = Condvar()
-        var deadline = MonotonicClock().now_ns() + _WAIT_LIMIT_NS
-        while True:
+        for _ in range(slices):
             self._lock()
             var now_count = self._cell[].inner.txns
             self._unlock()
             if now_count != seen:
-                return
-            if MonotonicClock().now_ns() >= deadline:
                 return
             _pause(napper)
 

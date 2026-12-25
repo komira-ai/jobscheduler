@@ -10,20 +10,13 @@
 
 from clock import ManualClock
 
-from js_state import Cond, Entry, Store, Txn, Versioned
+from js_state import Cond, Entry, Txn, Versioned
 
-from ._support import commit_of, same_row, same_strs, value
+from ._say import check
+from ._support import commit_of, get_many_rows, same_row, same_strs, value
 from .backend import Backend
 
 comptime _SECOND_NS: UInt64 = 1_000_000_000
-
-
-def _get_many[S: Store](store: S, keys: List[String]) raises -> List[Entry]:
-    """The rows `Store.get_many` answers for `keys`."""
-    try:
-        return store.get_many(keys.copy())
-    except e:
-        raise Error("the store is reachable: " + String(e))
 
 
 def _keys(rows: List[Entry]) -> List[String]:
@@ -57,32 +50,35 @@ def get_many_reads_each_live_key_once_in_key_order[
     wanted.append("gm/none")
     wanted.append("gm/b")
     wanted.append("gm/a")
-    var rows = _get_many(store, wanted)
+    var rows = get_many_rows(store, wanted)
     var want = List[String]()
     want.append("gm/a")
     want.append("gm/b")
     want.append("gm/c")
-    if not same_strs(_keys(rows), want):
-        raise Error(
-            "get_many keys: each live key once, in key order, and no key"
-            " without a row"
-        )
+    check(
+        same_strs(_keys(rows), want),
+        "get_many keys: each live key once, in key order, and no key without"
+        " a row",
+    )
     for i in range(len(rows)):
-        if not same_row(
-            Optional[Versioned](rows[i].row.copy()), value(store, rows[i].key)
-        ):
-            raise Error(
-                "get_many rows: a row is what get answers for its key"
-            )
+        check(
+            same_row(
+                Optional[Versioned](rows[i].row.copy()),
+                value(store, rows[i].key),
+            ),
+            "get_many rows: a row is what get answers for its key",
+        )
     clock.advance_ns(_SECOND_NS)
-    var later = _get_many(store, wanted)
+    var later = get_many_rows(store, wanted)
     var want_later = List[String]()
     want_later.append("gm/a")
     want_later.append("gm/c")
-    if not same_strs(_keys(later), want_later):
-        raise Error(
-            "get_many expiry: a key whose expiry the clock reached is left"
-            " out, reaped or not"
-        )
-    if len(_get_many(store, List[String]())) != 0:
-        raise Error("get_many empty: no key, no row")
+    check(
+        same_strs(_keys(later), want_later),
+        "get_many expiry: a key whose expiry the clock reached is left out,"
+        " reaped or not",
+    )
+    check(
+        len(get_many_rows(store, List[String]())) == 0,
+        "get_many empty: no key, no row",
+    )

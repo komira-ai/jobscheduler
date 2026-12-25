@@ -29,7 +29,7 @@
 # `FnMut(StoreTime) -> Option<Txn>` and `ClaimDecider.decide` is
 # `FnMut(&mut dyn TxnRead) -> Option<Txn>`. `StoreError` is the typed error of
 # every call that can fail; `Result<Commit, Conflict>` is `Outcome`. A scan's
-# limit is an `Int`, read as 1 when below 1. `Plain` is `PlainRead`, which
+# limit is an `Int`, read as 1 when below 1. `Plain` is `_PlainRead`, which
 # holds a pointer to the store, and the `Store` impl of `Arc<dyn Store>` has no
 # counterpart (a store is passed as its own type, or by `Pointer`).
 # =============================================================================
@@ -336,7 +336,7 @@ def provided_txn_stamped[
     return Optional[Outcome](outcome^)
 
 
-struct PlainRead[S: Store, o: Origin[mut=False]](TxnRead):
+struct _PlainRead[S: Store, o: Origin[mut=False]](TxnRead):
     """The `TxnRead` of a store itself: each read is the store's own (Rust's
     `Plain`). Holds a pointer to the store, which outlives it."""
 
@@ -371,7 +371,7 @@ def provided_claim_decide[
         if not row:
             return Claim.held()
         versions.append(Cond.version(row.value().version))
-    var view = PlainRead(Pointer(to=store))
+    var view = _PlainRead(Pointer(to=store))
     var decided = decide.decide(view)
     if not decided:
         return Claim.declined()

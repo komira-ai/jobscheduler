@@ -4,8 +4,9 @@
 # The port of crates/js-state/src/sqlite/writer.rs.
 #
 # One connection writes. A call queues a request, then takes the writer lock;
-# the holder of the writer lock commits every request queued (in queue order, up
-# to `max_group` transactions, never splitting a request) as one group: one
+# the holder of the writer lock commits the requests queued (in queue order: the
+# first, then whole requests while the group holds fewer than `max_group`
+# transactions, so the last may pass the cap) as one group: one
 # `BEGIN IMMEDIATE` transaction, one COMMIT (one sync, WAL mode with
 # `synchronous = FULL`), and only then does it file each request's reply. A call
 # that finds its own reply already filed (an earlier holder committed its request
@@ -472,23 +473,25 @@ def _take_filed(mut filed: List[Filed], ticket: UInt64) -> Optional[Filed]:
 
 
 def _take_group(mut queue: List[Request], max_group: Int) -> List[Request]:
-    """Removes and returns the requests the next group holds: from the front,
-    at most `max_group` transactions (a request with none counts as one), never
-    splitting a request, and always at least the first."""
+    """Removes and returns the requests the next group holds, as Rust's writer
+    takes them: the first request, then whole requests from the front for as
+    long as the group holds fewer than `max_group` transactions (a request with
+    none counts as one; a `max_group` of 0 reads as 1). A request is never
+    split, so the last one taken may carry the group past `max_group`."""
     var limit = max_group if max_group > 0 else 1
-    var group = List[Request]()
+    var taken = 0
     var size = 0
-    for i in range(len(queue)):
-        var n = len(queue[i].txns)
-        if n < 1:
-            n = 1
-        if i > 0 and size + n > limit:
-            break
-        group.append(queue[i].copy())
-        size += n
+    while taken < len(queue) and (taken == 0 or size < limit):
+        var n = len(queue[taken].txns)
+        size += n if n > 0 else 1
+        taken += 1
+    var group = List[Request]()
     var rest = List[Request]()
-    for i in range(len(group), len(queue)):
-        rest.append(queue[i].copy())
+    for i in range(len(queue)):
+        if i < taken:
+            group.append(queue[i].copy())
+        else:
+            rest.append(queue[i].copy())
     queue = rest^
     return group^
 

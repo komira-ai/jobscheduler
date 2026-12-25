@@ -97,6 +97,24 @@ def test_the_successor_of_a_prefix_is_the_next_string_past_everything_under_it()
     assert_equal(_successor(""), String("<none>"), "the empty prefix")
 
 
+def test_the_successor_steps_two_and_four_byte_characters() raises:
+    """The successor of a prefix ending in a 2-byte character (U+00E9) or a
+    4-byte one (U+1F600) is that prefix with the character stepped by one.
+    Catches a decoder or encoder that misreads a multi-byte width."""
+    assert_equal(
+        _successor("a" + chr(0xE9)), "a" + chr(0xEA), "two-byte character"
+    )
+    assert_equal(
+        _successor("a" + chr(0x1F600)), "a" + chr(0x1F601), "four-byte"
+    )
+    assert_equal(
+        _successor(chr(0x7FF)), chr(0x800), "step from two bytes to three"
+    )
+    assert_equal(
+        _successor(chr(0xFFFF)), chr(0x10000), "step from three bytes to four"
+    )
+
+
 def test_a_prefix_with_no_successor_leaves_the_upper_bound_to_the_request() raises:
     """The empty prefix is every key, so only the request's own upper bound
     applies. Catches a span that invents an upper bound."""
@@ -409,6 +427,7 @@ def test_bounds_and_directions_say_what_they_are() raises:
 
 def main() raises:
     test_the_successor_of_a_prefix_is_the_next_string_past_everything_under_it()
+    test_the_successor_steps_two_and_four_byte_characters()
     test_a_prefix_with_no_successor_leaves_the_upper_bound_to_the_request()
     test_a_request_without_bounds_spans_the_prefix()
     test_a_lower_bound_inside_the_prefix_moves_the_edge_in()

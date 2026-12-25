@@ -37,7 +37,7 @@ from ..types import (
     Versioned,
 )
 from ._sql import Connection, blob_at, integer, text, to_sql, uint
-from .schema import HEAD_SQL, KIND_DELETE, KIND_PUT
+from .schema import HEAD_SQL, KIND_DELETE, KIND_PUT, rollback
 from .writer import from_nanos, to_nanos
 
 comptime _GET_SQL = "SELECT value, version, expires_at FROM kv WHERE key = ?1"
@@ -214,17 +214,14 @@ def _snapshot(
     mut conn: Connection, after: Revision, limit: Int
 ) raises -> _Snapshot:
     """Reads in a deferred read transaction, which it ends (`COMMIT`) before it
-    returns or raises."""
+    returns, or rolls back (no write was made) before it raises."""
     _ = conn.exec0("BEGIN")
     try:
         var out = _read_snapshot(conn, after, limit)
         _ = conn.exec0("COMMIT")
         return out^
     except e:
-        try:
-            _ = conn.exec0("COMMIT")
-        except:
-            pass
+        rollback(conn)
         raise e^
 
 

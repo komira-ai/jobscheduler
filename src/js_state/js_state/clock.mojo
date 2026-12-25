@@ -107,12 +107,16 @@ struct SystemClock(Clock, Copyable, Movable):
         var nanos = UInt64(0)
         if micros > 0:
             nanos = UInt64(micros) * UInt64(1000)
-        # The high-water mark moves up to `nanos` when `nanos` is higher;
-        # a lost swap reads the mark again.
-        var seen = self._latest[].ns.load()
-        while seen < nanos:
+        return self._observe(nanos)
+
+    def _observe(self, reading_ns: UInt64) -> UInt64:
+        """Takes `reading_ns` into the shared high-water mark and returns the
+        mark: `reading_ns` when it is higher, else the earlier, higher
+        reading."""
+        while True:
+            var seen = self._latest[].ns.load()
+            if seen >= reading_ns:
+                return seen
             var expected = seen
-            if self._latest[].ns.compare_exchange(expected, nanos):
-                return nanos
-            seen = self._latest[].ns.load()
-        return seen
+            if self._latest[].ns.compare_exchange(expected, reading_ns):
+                return reading_ns

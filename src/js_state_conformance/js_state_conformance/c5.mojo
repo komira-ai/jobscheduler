@@ -15,7 +15,7 @@ from clock import ManualClock
 
 from js_state import Change, Cond, Event, Revision, Store, Txn
 
-from ._say import debug_list
+from ._say import check, debug_list
 from ._support import (
     bytes_of,
     changes,
@@ -91,43 +91,45 @@ def c5_ordered_feed[B: Backend](backend: B) raises:
     want_keys.append("c5/a")
     want_keys.append("c5/b")
     want_keys.append("c5/c")
-    if not same_strs(keys, want_keys):
-        raise Error("C5 scan: keys come back in key order, only under the prefix")
+    check(
+        same_strs(keys, want_keys),
+        "C5 scan: keys come back in key order, only under the prefix",
+    )
     _ = commit_of(store, Txn().delete("c5/b", Cond.any()), "delete")
 
     var drained = drain(store, Revision.ZERO)
     var feed = drained.rows.copy()
     var end = drained.cursor
-    if len(feed) != 5:
-        raise Error("C5 feed: one row per put and delete")
+    check(len(feed) == 5, "C5 feed: one row per put and delete")
     for i in range(len(feed) - 1):
-        if not (feed[i].revision < feed[i + 1].revision):
-            raise Error(
-                "C5 feed: rows are in strictly ascending revision order"
-            )
-    if feed[4].event != Event.delete():
-        raise Error("C5 feed: a delete is a Delete row")
-    if feed[0].event != Event.put(bytes_of("c5/b")):
-        raise Error("C5 feed: a put row carries the value")
+        check(
+            feed[i].revision < feed[i + 1].revision,
+            "C5 feed: rows are in strictly ascending revision order",
+        )
+    check(
+        feed[4].event == Event.delete(), "C5 feed: a delete is a Delete row"
+    )
+    check(
+        feed[0].event == Event.put(bytes_of("c5/b")),
+        "C5 feed: a put row carries the value",
+    )
 
     # Paging by limit and resuming from the cursor reproduces the feed.
     var paged = List[Change]()
     var cursor = Revision.ZERO
     while True:
         var page = changes(store, cursor, 2)
-        if len(page.rows) > 2:
-            raise Error("C5 feed: a page holds at most the limit")
+        check(len(page.rows) <= 2, "C5 feed: a page holds at most the limit")
         cursor = page.cursor
         if len(page.rows) == 0:
             break
         for i in range(len(page.rows)):
             paged.append(page.rows[i].copy())
-    if not same_changes(paged, feed):
-        raise Error(
-            "C5 resume: paging with cursors must neither skip nor repeat a row"
-        )
-    if cursor != end:
-        raise Error("C5 resume: the end cursors agree")
+    check(
+        same_changes(paged, feed),
+        "C5 resume: paging with cursors must neither skip nor repeat a row",
+    )
+    check(cursor == end, "C5 resume: the end cursors agree")
 
     # Two commits whose revisions are taken in one order and commit in the
     # other.
@@ -142,20 +144,20 @@ def c5_ordered_feed[B: Backend](backend: B) raises:
             saw_first = True
         if seen_keys[i] == "c5/second":
             saw_second = True
-    if not saw_first:
-        raise Error(
-            "C5 interleaved: a poller that saw the later revision first"
-            " skipped the earlier one, saw "
-            + debug_list(seen_keys)
-        )
-    if not saw_second:
-        raise Error(
-            "C5 interleaved: the later revision was never seen, saw "
-            + debug_list(seen_keys)
-        )
+    check(
+        saw_first,
+        "C5 interleaved: a poller that saw the later revision first"
+        " skipped the earlier one, saw "
+        + debug_list(seen_keys),
+    )
+    check(
+        saw_second,
+        "C5 interleaved: the later revision was never seen, saw "
+        + debug_list(seen_keys),
+    )
     for i in range(len(seen) - 1):
-        if not (seen[i].revision < seen[i + 1].revision):
-            raise Error(
-                "C5 interleaved: rows reach the poller in revision order, each"
-                " once"
-            )
+        check(
+            seen[i].revision < seen[i + 1].revision,
+            "C5 interleaved: rows reach the poller in revision order, each"
+            " once",
+        )

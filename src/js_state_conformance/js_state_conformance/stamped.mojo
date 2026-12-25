@@ -26,8 +26,8 @@ from js_state import (
     TxnBuilder,
 )
 
-from ._say import debug_quoted, debug_revision, debug_u64s
-from ._support import bytes_of, changes, commit_of, value
+from ._say import check, debug_quoted, debug_revision, debug_u64s
+from ._support import bytes_of, changes, commit_of, conflict_text, value
 from .backend import Backend
 
 comptime _SECOND_NS: UInt64 = 1_000_000_000
@@ -157,55 +157,58 @@ def a_stamped_txn_is_built_from_the_store_clock_and_applied_as_built[
     var store = backend.open(clock)
     var at = StoreTime(clock.now_ns())
     var created = _stamped(store, _CREATES)
-    if len(created.seen) != 1 or created.seen[0] != at:
-        raise Error(
-            "stamped clock: build is called once, with the store's clock"
-        )
-    if not created.answer:
-        raise Error("stamped commit: a built transaction is applied")
+    check(
+        len(created.seen) == 1 and created.seen[0] == at,
+        "stamped clock: build is called once, with the store's clock",
+    )
+    check(
+        Bool(created.answer), "stamped commit: a built transaction is applied"
+    )
     var outcome = created.answer.value().copy()
-    if outcome.is_err():
-        raise Error(
-            "stamped commit: keys that hold no row are created: "
-            + String(outcome.conflict())
-        )
+    check(
+        outcome.is_ok(),
+        "stamped commit: keys that hold no row are created: "
+        + conflict_text(outcome),
+    )
     var commit = outcome.commit()
-    if not _holds(store, "st/a", "5000000"):
-        raise Error(
-            "stamped commit: the row holds what was built from the reading"
-        )
+    check(
+        _holds(store, "st/a", "5000000"),
+        "stamped commit: the row holds what was built from the reading",
+    )
     var feed = _feed_after(store, Revision.ZERO)
     var first = Revision(commit.revision.n - 1)
-    if (
-        len(feed) != 2
-        or not _is_put(feed[0], first, "st/a", "5000000")
-        or not _is_put(feed[1], commit.revision, "st/b", "b")
-    ):
-        raise Error(
-            "stamped commit: the puts commit in order, the last at the"
-            " commit's revision"
-        )
+    check(
+        len(feed) == 2
+        and _is_put(feed[0], first, "st/a", "5000000")
+        and _is_put(feed[1], commit.revision, "st/b", "b"),
+        "stamped commit: the puts commit in order, the last at the commit's"
+        " revision",
+    )
 
     var declined = _stamped(store, _DECLINES)
-    if Bool(declined.answer):
-        raise Error("stamped decline: a declined build answers None")
-    if len(_feed_after(store, commit.revision)) != 0:
-        raise Error("stamped decline: a declined build writes nothing")
+    check(
+        not Bool(declined.answer),
+        "stamped decline: a declined build answers None",
+    )
+    check(
+        len(_feed_after(store, commit.revision)) == 0,
+        "stamped decline: a declined build writes nothing",
+    )
 
     var taken = _stamped(store, _TAKEN)
     var conflicted = False
     if taken.answer and taken.answer.value().is_err():
         conflicted = taken.answer.value().conflict() == Conflict(1, "st/a")
-    if not conflicted:
-        raise Error(
-            "stamped conflict: a key that holds a live row is the conflict of"
-            " its operation"
-        )
-    if not _holds(store, "st/a", "5000000") or value(store, "st/c"):
-        raise Error(
-            "stamped conflict: a transaction that conflicts writes none of its"
-            " keys"
-        )
+    check(
+        conflicted,
+        "stamped conflict: a key that holds a live row is the conflict of its"
+        " operation",
+    )
+    check(
+        _holds(store, "st/a", "5000000") and not value(store, "st/c"),
+        "stamped conflict: a transaction that conflicts writes none of its"
+        " keys",
+    )
 
     _ = commit_of(
         store,
@@ -214,22 +217,24 @@ def a_stamped_txn_is_built_from_the_store_clock_and_applied_as_built[
     )
     clock.advance_ns(_SECOND_NS)
     var over = _stamped(store, _OVER_EXPIRED)
-    if not over.answer or not over.answer.value().is_ok():
-        raise Error(
-            "stamped expiry: a key whose row expired is absent, so it is"
-            " created: "
-            + _show(over.answer)
-        )
-    if not _holds(store, "st/e", "new"):
-        raise Error("stamped expiry: the new row replaces the expired one")
+    check(
+        Bool(over.answer) and over.answer.value().is_ok(),
+        "stamped expiry: a key whose row expired is absent, so it is"
+        " created: "
+        + _show(over.answer),
+    )
+    check(
+        _holds(store, "st/e", "new"),
+        "stamped expiry: the new row replaces the expired one",
+    )
 
     var mixed = _stamped(store, _MIXED)
-    if not mixed.answer or not mixed.answer.value().is_ok():
-        raise Error(
-            "stamped other operations: a check, a delete and a put commit: "
-            + _show(mixed.answer)
-        )
-    if value(store, "st/b") or not _holds(store, "st/d", "d"):
-        raise Error(
-            "stamped other operations: the delete and the put are applied"
-        )
+    check(
+        Bool(mixed.answer) and mixed.answer.value().is_ok(),
+        "stamped other operations: a check, a delete and a put commit: "
+        + _show(mixed.answer),
+    )
+    check(
+        not value(store, "st/b") and _holds(store, "st/d", "d"),
+        "stamped other operations: the delete and the put are applied",
+    )
