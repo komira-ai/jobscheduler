@@ -93,8 +93,9 @@ both_rules! {
 /// Catches: settings with no `max_whole_node` (a pool with no machine count) that let more
 /// workers be whole than serve the pool, or none (an unset count read as zero), or a waiting
 /// request not served when room returns: with three quiet workers each of three requests is
-/// granted its own worker, the fourth is not and says the ceiling stopped it; once one lease
-/// ends it is granted, and a fifth request waits until a fourth worker joins.
+/// granted its own worker, the fourth holds nothing (the summary's ceiling is the three
+/// workers, all whole); once one lease ends it is granted, and a fifth request waits until a
+/// fourth worker joins.
 fn with_no_max_whole_node_the_workers_that_joined_bound_the_whole_ones() {
     let mut f = quiet(cfg(|c| c.max_whole_node = None), &["a", "b", "c"]);
     let mut granted = Vec::new();
@@ -108,12 +109,13 @@ fn with_no_max_whole_node_the_workers_that_joined_bound_the_whole_ones() {
     assert_eq!(workers.len(), 3);
     assert_eq!(ask(&mut f), None);
     let fourth = last(&f);
-    assert_eq!(
-        f.s.whole_wait(fourth),
-        Some(WholeWait::Cap(Blocked::Ceiling))
-    );
+    assert_eq!(f.held_for(fourth), None);
+    assert_eq!(f.s.whole_mark(fourth), None);
     let summary = f.s.whole_summary().unwrap();
-    assert_eq!((summary.max_whole_node, summary.ceiling), (None, 3));
+    assert_eq!(
+        (summary.max_whole_node, summary.whole, summary.ceiling),
+        (None, 3, 3)
+    );
     f.finish(&granted[0]);
     let at = f.now + 1_000;
     let grants = f.advance(at);
