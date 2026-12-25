@@ -161,6 +161,14 @@
 //! success. A beat that failed, or was refused, is followed by a beat that says it again; a new
 //! session starts again from the hello's value. A gauge with no answer adds no field.
 //!
+//! # Swap
+//!
+//! A session given a [`SwapGauge`](crate::usage::SwapGauge) ([`Session::with_swap`]) asks it
+//! before each heartbeat and puts each swap fact (`swap_bytes`, `zswap`) that differs from what
+//! the session's hello said in that heartbeat and every later one of the session, so any server
+//! learns it from the next beat it takes; the hello says each fact as last read, so a new
+//! session's hello gives it and its beats carry nothing of it (the module `swap`).
+//!
 //! # Mount providers down
 //!
 //! The worker's snapshot names the mount providers the agent finds down
@@ -188,7 +196,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use js_agent_wire::refusal;
-use js_agent_wire::{Heartbeat, HeartbeatReply, Hello, NodeLoad, Phase, ValidationError, Welcome};
+use js_agent_wire::{HeartbeatReply, Hello, Phase, ValidationError, Welcome};
 use js_caps::DISK_GIB;
 use serde_json::Value;
 
@@ -211,9 +219,11 @@ use crate::worker::{Delivery, Parked, Snapshot, Worker};
 /// not the few seconds of [`crate::backoff::CAP`].
 const BUSY_CAP: Duration = Duration::from_secs(60);
 
+mod beat;
 mod fatal;
 mod note;
 mod reason;
+mod swap;
 mod told;
 mod verdict;
 pub use fatal::Fatal;
@@ -279,19 +289,6 @@ struct Jobs<'a> {
     drain: Drain,
 }
 
-/// Tells the outbox how the heartbeat that carried its load went (see the module
-/// documentation).
-fn settle(outbox: &Outbox, sent: &Result<Answer, Reason>) {
-    let Ok(answer) = sent else {
-        return outbox.failed();
-    };
-    match verdict(answer.status, &code_of(&answer.body)) {
-        Verdict::Done => outbox.delivered(),
-        Verdict::Fatal => outbox.refused(),
-        Verdict::Conflict | Verdict::Retry => outbox.failed(),
-    }
-}
-
 /// The welcome in an answer body, checked.
 fn welcome(body: &Value) -> Result<Welcome, &'static str> {
     serde_json::from_value::<Welcome>(body.clone())
@@ -337,6 +334,8 @@ pub struct Session<'a> {
     told: Option<u64>,
     /// The free disk the heartbeat in flight carries.
     saying: Option<u64>,
+    /// The swap facts the heartbeats tell, when the agent reads them ([`Session::with_swap`]).
+    swap: Option<swap::Swap<'a>>,
     /// The mount providers down the server last took (none at a welcome), and what the
     /// heartbeat in flight carries of them.
     down: Told,
@@ -380,6 +379,7 @@ impl<'a> Session<'a> {
             disk: None,
             told: None,
             saying: None,
+            swap: None,
             down: Told::default(),
             log_grant: None,
             news: false,
@@ -664,63 +664,6 @@ impl<'a> Session<'a> {
             .map(|()| serde_json::to_value(hello).unwrap_or_default())
     }
 
-    /// Sends a heartbeat carrying the outbox's load, and tells the outbox how it went.
-    fn send_beat(&mut self, live: &Live, lease: Fields, jobs: Snapshot) -> Result<Answer, Reason> {
-        self.seq = self.seq.saturating_add(1);
-        let load = self.usage.as_ref().and_then(|outbox| outbox.take());
-        self.saying = self
-            .disk
-            .and_then(|gauge| gauge.gib())
-            .filter(|gib| Some(*gib) != self.told);
-        let down = self.down.say(jobs.providers_down.clone());
-        let tainted = jobs.tainted.unwrap_or_default();
-        self.health
-            .iter()
-            .for_each(|health| health.own_taint(tainted, jobs.taint_detail.as_deref()));
-        let message = self.heartbeat_message(live, lease, jobs, (load, down));
-        let sent = self.post(HEARTBEAT_PATH, message);
-        if let Some(outbox) = &self.usage {
-            settle(outbox, &sent);
-        }
-        sent
-    }
-
-    fn heartbeat_message(
-        &self,
-        live: &Live,
-        lease: Fields,
-        jobs: Snapshot,
-        (load, providers_down): (Option<NodeLoad>, Option<Vec<String>>),
-    ) -> Result<Value, ValidationError> {
-        // The lease puts the agent in a phase only when nothing else does.
-        let phase = match (self.phase, lease.phase) {
-            (Phase::Serving, Some(phase)) => phase,
-            (phase, _) => phase,
-        };
-        let beat = Heartbeat {
-            seq: Some(self.seq),
-            host_id: self.hello.host_id.clone(),
-            epoch: live.epoch,
-            session: live.secret.0.clone(),
-            phase,
-            held: Vec::new(),
-            results: Vec::new(),
-            taint: jobs.taint,
-            taint_cleared: jobs.taint_cleared,
-            tainted: jobs.tainted,
-            exclusive_ready: lease.ready,
-            exclusive_refused: lease.refused,
-            load,
-            disk_gib: self.saying,
-            providers_down,
-            jobs: jobs.jobs,
-            retired_jobs: jobs.retired_jobs,
-            log_grant_state: self.log_grant.as_ref().map(|cell| cell.state()),
-        };
-        beat.validate()
-            .map(|()| serde_json::to_value(&beat).unwrap_or_default())
-    }
-
     /// Sends a message that passed its checks (or the reason it did not).
     fn post(
         &mut self,
@@ -779,6 +722,8 @@ impl<'a> Session<'a> {
         self.proven = false;
         self.seq = 0;
         self.down = Told::default();
+        let hello = &self.hello;
+        self.swap.iter_mut().for_each(|swap| swap.welcomed(hello));
         self.told = self
             .hello
             .capabilities

@@ -293,8 +293,8 @@ pub use memory_retry::{
     HostMemoryRetry, MemoryEnd, MemoryRetry, after_kill, host_memory_retry, memory_retry,
 };
 pub use node::{
-    AppliedBeat, Beat, Kept, LoadReading, NodeHello, NodeRecord, NodeRow, NodeState, Orphan,
-    Retire, SessionDigest, StartStreak,
+    AppliedBeat, Beat, Kept, LoadReading, NodeBeat, NodeHello, NodeRecord, NodeRow, NodeState,
+    Orphan, Retire, SessionDigest, StartStreak,
 };
 pub use queue::{JobEvent, MAX_JOB_EVENTS, QueueTrail};
 pub use record::{

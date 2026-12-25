@@ -7,44 +7,44 @@
 //! memory is judged by the sum of its jobs' memory curves at their own ages
 //! ([`js_sizing::HostSum`], in bytes), not by the sum of its jobs' flat memory bookings.
 //!
-//! A judged host is judged only when its last hello also said that a swap takes what its jobs hold
-//! beyond what they are predicted to hold: swap of more than 0 bytes ([`js_caps::SWAP_BYTES`]) with
-//! zswap on ([`js_caps::ZSWAP`]), or macOS's compressor and swap active ([`js_caps::COMPRESSOR`]
-//! `true`). At each walk, each such host that the room holds to a memory capacity has a sum
-//! ([`HostCharge`]): from its last reading however old, or, before its first, of its jobs' terms
-//! and the scheduler's other leases alone, with no host term. A reading stands until a newer one
-//! comes, so a host whose agent is late (a thrashing host's agent samples and sends slowly), or
-//! whose heartbeats bring no reading, is judged by what it last showed and never reads as room. The
-//! sum's total `s` ahead is ([`super::memory_sum`] says how each term is read):
-//! - each live job's term: its class's memory curve read from the job's age on, each point the
-//!   recency-weighted mean of the kept runs still running there (a run that ended is left out of
-//!   the points past its end, never counted 0, so what a job is charged at a moment of its age does
-//!   not change as it outlives the shorter runs; a term ends where the class's longest run ends); a
-//!   job whose class has kept no run, or that has outlived every kept run, is read the same way by
-//!   its target class's curve, else its kind's (the class its `size-fallback` label names, under
-//!   `--placement-kind-curves on`), from its age; a job none of whose classes has a curve with a
-//!   point at its age is its flat figure (the mean of its class's last 32 peaks, else its target
-//!   class's, its kind's or its client's, else the cold memory) for as long as it runs: a job whose
-//!   memory demand is not known never drops out of the sum while it runs, so a burst of a class
-//!   whose memory grows over minutes, which no reading has seen yet, is charged the growth to come;
-//!   a job that named its memory is its booking for its life. A job with a fresh report of its own
-//!   from its host (at most [`FRESH_MS`] old) is corrected by it: the report less its curve now,
-//!   fading over 62 s. There is no 90th percentile, margin, cap at the flat booking or floor;
-//! - `L`, the leases on the host that are not jobs (action leases and VMs), at the flat memory the
-//!   scheduler charges them: its sum of every lease's flat memory and the VMs' booked memory, less
-//!   the flat bookings of the host's jobs;
-//! - `N`, what the host held outside its jobs at its last reading (the storage service, the agent,
-//!   the system's services and the kernel), at every offset ([`Engine::nonjob_charged`]); none on a
-//!   host whose last reading did not carry it, and none on a host whose agent caps its jobs at or
-//!   below its memory, whose memory is then the jobs' slice, which `N` is outside of;
-//! - the host term, signed: the host's reading less what the jobs that had started by the time it
-//!   was taken are predicted to hold and less `L`, faded over 62 s. The reading is what the actions
-//!   group held ([`js_types::sched::usage::NodeLoad::jobs_memory_bytes`], the parent of every
-//!   lease's group, swap and zswap counted once); an agent that does not send it is read by the
-//!   host's non-file memory with its swap in use
-//!   ([`js_types::sched::usage::NodeLoad::host_swap_used_bytes`]), which holds what is outside the
-//!   jobs, so such a host is charged no `N`. A reading that saw no job is the host's own memory and
-//!   no job's: its host term is never above 0 (`memory_sum`).
+//! A judged host is judged only when its agent also last said (in its hello, or a heartbeat since:
+//! [`Engine::host_reshaped`]) that a swap takes what its jobs hold beyond what they are predicted
+//! to hold: swap of more than 0 bytes ([`js_caps::SWAP_BYTES`]) with zswap on ([`js_caps::ZSWAP`]),
+//! or macOS's compressor and swap active ([`js_caps::COMPRESSOR`] `true`). At each walk, each such
+//! host that the room holds to a memory capacity has a sum ([`HostCharge`]): from its last reading
+//! however old, or, before its first, of its jobs' terms and the scheduler's other leases alone,
+//! with no host term. A reading stands until a newer one comes, so a host whose agent is late (a
+//! thrashing host's agent samples and sends slowly), or whose heartbeats bring no reading, is
+//! judged by what it last showed and never reads as room. The sum's total `s` ahead is
+//! ([`super::memory_sum`] says how each term is read): - each live job's term: its class's memory
+//! curve read from the job's age on, each point the   recency-weighted mean of the kept runs still
+//! running there (a run that ended is left out of   the points past its end, never counted 0, so
+//! what a job is charged at a moment of its age does   not change as it outlives the shorter runs;
+//! a term ends where the class's longest run ends); a   job whose class has kept no run, or that
+//! has outlived every kept run, is read the same way by   its target class's curve, else its kind's
+//! (the class its `size-fallback` label names, under   `--placement-kind-curves on`), from its age;
+//! a job none of whose classes has a curve with a   point at its age is its flat figure (the mean
+//! of its class's last 32 peaks, else its target   class's, its kind's or its client's, else the
+//! cold memory) for as long as it runs: a job whose   memory demand is not known never drops out of
+//! the sum while it runs, so a burst of a class   whose memory grows over minutes, which no reading
+//! has seen yet, is charged the growth to come;   a job that named its memory is its booking for
+//! its life. A job with a fresh report of its own   from its host (at most [`FRESH_MS`] old) is
+//! corrected by it: the report less its curve now,   fading over 62 s. There is no 90th percentile,
+//! margin, cap at the flat booking or floor; - `L`, the leases on the host that are not jobs
+//! (action leases and VMs), at the flat memory the   scheduler charges them: its sum of every
+//! lease's flat memory and the VMs' booked memory, less   the flat bookings of the host's jobs; -
+//! `N`, what the host held outside its jobs at its last reading (the storage service, the agent,
+//! the system's services and the kernel), at every offset ([`Engine::nonjob_charged`]); none on a
+//! host whose last reading did not carry it, and none on a host whose agent caps its jobs at or
+//! below its memory, whose memory is then the jobs' slice, which `N` is outside of; - the host
+//! term, signed: the host's reading less what the jobs that had started by the time it   was taken
+//! are predicted to hold and less `L`, faded over 62 s. The reading is what the actions   group
+//! held ([`js_types::sched::usage::NodeLoad::jobs_memory_bytes`], the parent of every   lease's
+//! group, swap and zswap counted once); an agent that does not send it is read by the   host's
+//! non-file memory with its swap in use
+//! ([`js_types::sched::usage::NodeLoad::host_swap_used_bytes`]), which holds what is outside the
+//! jobs, so such a host is charged no `N`. A reading that saw no job is the host's own memory and
+//! no job's: its host term is never above 0 (`memory_sum`).
 //!
 //! So the total now is the reading and `N` once the reading saw a job, and a reading that falls
 //! lowers the sum as it rises raise it. A queued job fits such a host when, at every point of its
@@ -59,12 +59,14 @@
 //! to its compressor and swap files) and the jobs slow down; nothing of the scheduler's ends a job
 //! for it.
 //!
-//! A judged host whose last hello said no such swap (no swap, zswap off or not reported, the
+//! A judged host whose last hello (or a heartbeat since, [`Engine::host_reshaped`]) said no such
+//! swap (no swap, zswap off or not reported, the
 //! compressor or its swap inactive, or an agent of a release that reports neither; a host judged by
 //! its cap or its compressor, as one that reports what it holds outside its jobs is judged only
 //! with a swap) is not judged at all: every queued job is refused there as `memory-no-swap`, with
-//! the swap facts the hello stated ([`Engine::book_no_swap`]), whatever its reading. It is refused
-//! so until a hello says otherwise; the facts are read from the host's last hello at each walk.
+//! the swap facts its agent stated ([`Engine::book_no_swap`]), whatever its reading. It is refused
+//! so until a hello or a heartbeat says otherwise; the facts are read from the host's shape at each
+//! walk. Its start and end of such refusals are each said once ([`super::memory_no_swap`]).
 //!
 //! On a judged host the room leaves the host's memory to this test
 //! ([`crate::room::Room::judge_memory`]), and the store is handed its capacity with the memory
@@ -73,7 +75,7 @@
 //! ([`js_jobs::Placement::seen`]). The scheduler is told that it does not judge such a host's
 //! memory ([`js_sched::Scheduler::set_memory_judged`]): none of its memory tests of the job is made
 //! there, the flat memory guard included. A Linux host is judged when its last reading carried what
-//! the host held outside its jobs with what its jobs held and its last hello said a swap backs its
+//! the host held outside its jobs with what its jobs held and its agent last said a swap backs its
 //! jobs: its sum charges that memory (`N`), so the jobs and the rest of the host are held together
 //! within the host's memory, with no cap on the jobs. A Linux host whose last reading did not carry
 //! it (an agent of an earlier release), or with no swap behind its jobs, is judged only when its
@@ -299,13 +301,17 @@ pub(super) struct RemainingBook {
     /// The hosts whose memory the walk judges, as the scheduler names them: those whose sum it
     /// reads and those it refuses for want of swap.
     pub(super) judged: BTreeSet<WorkerId>,
-    /// The hosts the walk would judge but whose last hello said no swap takes what their jobs
+    /// The hosts the walk would judge but whose agent last said no swap takes what their jobs
     /// hold beyond their prediction, with the swap facts it stated ([`swap_facts`]): every queued
     /// job is refused there as `memory-no-swap`.
-    no_swap: BTreeMap<HostId, String>,
+    pub(super) no_swap: BTreeMap<HostId, String>,
+    /// The hosts that stand refused for want of swap, with the swap facts of the walk that last
+    /// refused each: kept across walks, unlike every other field here, so that a host's start
+    /// and end of such refusals are each said once ([`super::memory_no_swap`]).
+    pub(super) standing: BTreeMap<HostId, String>,
 }
 
-/// Whether a host's capabilities, as its agent's last hello reported them, say a swap takes what
+/// Whether a host's capabilities, as its agent last reported them, say a swap takes what
 /// its jobs hold beyond their charge: swap of more than 0 bytes ([`SWAP_BYTES`]) with zswap on
 /// ([`ZSWAP`], [`FLAG_SET`]), or macOS's compressor and swap active ([`COMPRESSOR`],
 /// [`FLAG_SET`]).
@@ -320,9 +326,9 @@ fn swap_backed(capabilities: &BTreeMap<String, String>) -> bool {
 }
 
 /// The swap facts a host's capabilities state, as a `memory-no-swap` refusal says them:
-/// `swap-bytes=<bytes> zswap=<value> compressor=<value>`, `none` for each one its hello did not
+/// `swap-bytes=<bytes> zswap=<value> compressor=<value>`, `none` for each one its agent did not
 /// state.
-fn swap_facts(capabilities: &BTreeMap<String, String>) -> String {
+pub(super) fn swap_facts(capabilities: &BTreeMap<String, String>) -> String {
     let fact = |key: &str| capabilities.get(key).map_or("none", String::as_str);
     format!(
         "{SWAP_BYTES}={} {ZSWAP}={} {COMPRESSOR}={}",
@@ -345,7 +351,7 @@ impl Engine {
         (self.curves == Curves::On) & named & reported
     }
 
-    /// Whether `host`'s last hello said a swap takes what its jobs hold beyond their charge
+    /// Whether `host`'s agent last said a swap takes what its jobs hold beyond their charge
     /// ([`swap_backed`]) and its last reading carried what the host held outside its jobs with
     /// what its jobs held ([`Engine::nonjob_reading`]): such a host's sum charges the memory
     /// outside its jobs (`N`, [`Engine::nonjob_charged`]), so it needs no cap on its jobs to be
@@ -445,11 +451,13 @@ impl Engine {
             .retain(|job, _| live.contains_key(job));
         let mut charges = BTreeMap::new();
         let mut judged = Vec::new();
+        let mut held_to = Vec::new();
         for host in hosts {
             let limit = self.room.memory_capacity(host);
             let Some(limit) = limit else {
                 continue;
             };
+            held_to.push(*host);
             // A host judged by curve has a shape: it reported a memory cap, the compressor or, with
             // its shape known, its memory outside its jobs.
             let shape = self.hosts.get(*host);
@@ -481,11 +489,12 @@ impl Engine {
             self.remaining.judged.insert(map::worker(host));
         }
         self.remaining.charges = charges;
+        self.say_no_swap(&held_to);
     }
 
     /// The memory sum at `now` of each host the engine knows that the walk did not offer
     /// (`offered`) and whose memory a walk would judge by its sum were it offered: the settings
-    /// book it for memory under `on` and its last hello said a swap backs it. Each is built as a
+    /// book it for memory under `on` and its agent last said a swap backs it. Each is built as a
     /// judged host's is, from its last reading however old, or with no host term before its first
     /// ([`Engine::charge_of`]); for `/metrics`, which reads no limit of it. The room, which holds
     /// only the offered hosts, holds none of them to a capacity, so none is asked for one.
@@ -558,7 +567,7 @@ impl Engine {
     }
 
     /// Whether the walk under way judges `host`'s memory by its sum: the settings book it for
-    /// memory under `on`, its hello said a swap backs it, and the room holds it to a memory
+    /// memory under `on`, its agent last said a swap backs it, and the room holds it to a memory
     /// capacity. A job the walk places on such a host fitted its sum
     /// ([`Engine::within_memory`]).
     pub(super) fn judges_memory(&self, host: &HostId) -> bool {
@@ -568,7 +577,7 @@ impl Engine {
 
     /// Whether the walk under way refuses every queued job on `host` as `memory-no-swap`: the
     /// settings book it for memory under `on`, the room holds it to a memory capacity, and its
-    /// last hello said no swap takes what its jobs hold beyond their charge.
+    /// agent last said no swap takes what its jobs hold beyond their charge.
     pub(super) fn refuses_unswapped(&self, host: &HostId) -> bool {
         self.remaining.no_swap.contains_key(host)
     }

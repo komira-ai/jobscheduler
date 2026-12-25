@@ -99,8 +99,8 @@ pub(crate) struct HostEntry {
     pub(crate) labels: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) agent_version: Option<String>,
-    /// The host's swap size in bytes, as the hello of its session reported it; not written for
-    /// a host whose agent reported none. Swap is never room: nothing books it.
+    /// The host's swap size in bytes, as the hello of its session or a heartbeat since reported
+    /// it; not written for a host whose agent reported none. Swap is never room: nothing books it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) swap_bytes: Option<u64>,
     /// When the agent program of the host's session started, in whole seconds since the Unix
