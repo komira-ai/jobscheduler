@@ -30,3 +30,69 @@ The port of the Rust crate `js-elastic` (crates/js-elastic), without its live-cl
 
 Nothing here does I/O or reads a clock.
 """
+
+from .answer import (
+    Acquired,
+    Claim,
+    Extra,
+    Held,
+    HostStatus,
+    Observed,
+    Reason,
+    Refusal,
+    RefusalCode,
+    Released,
+)
+from .boot import (
+    Artifact,
+    BootPlan,
+    BootStep,
+    CONTAINER_BIN,
+    ENGINE_OPT_IN,
+    SCRATCH_ROOT,
+    STATE_ROOT,
+    SlotName,
+)
+from .cache import (
+    Catalog,
+    CatalogCache,
+    Cooldowns,
+    Fetched,
+    Instant,
+    OfferKey,
+    Recorded,
+)
+from .caps import Capacity, ProviderCaps
+from .ids import (
+    AcquireId,
+    Hello,
+    HostName,
+    HostRef,
+    InvalidId,
+    SchedulerId,
+    SignedIdentity,
+)
+from .offer import (
+    BlockTerms,
+    Demand,
+    Dimension,
+    Offer,
+    PriceUnit,
+    Purchase,
+    Quota,
+    QuotaLimit,
+)
+from .provider import (
+    AcquireRequest,
+    CapacityProvider,
+    CatalogFuture,
+    CheckResult,
+    EventStream,
+    NoEvents,
+    ProviderError,
+    ProviderEvent,
+    ReadyCatalog,
+    block_on,
+)
+from .read import ReadHandle
+from .secret import BootPayload, Secret

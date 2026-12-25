@@ -24,3 +24,36 @@ starts with the case's name, which is what a test of the case matches. No case
 reads a clock or sleeps: a rig whose provider spaces its launches in time sets
 the space to nothing. A case awaits the catalog with `js_elastic.block_on`.
 """
+
+from .cases import (
+    FOREIGN_ACQUIRE,
+    OTHER_SCHEDULER,
+    Rig,
+    a_failed_list_is_an_error_not_an_empty_list,
+    accepted_means_launched_not_ready,
+    acquire_is_idempotent_on_the_acquire_id,
+    an_acquire_that_did_not_land_launches_once_when_retried,
+    capabilities_cover_every_offer_the_catalog_returns,
+    capacity_counts_what_it_supplied,
+    list_returns_only_machines_tagged_by_this_scheduler,
+    observe_says_absent_only_after_an_explicit_not_found,
+    refused_codes_are_the_plain_constants,
+    release_of_a_foreign_reference_sends_nothing,
+    release_terminates_then_reads_back,
+    run_all,
+    unknown_never_launches_twice_and_never_frees,
+    unknown_when_the_answer_did_not_land_does_not_free_a_booking,
+    verify_instance_rejects_a_foreign_hello,
+)
+from .registered import (
+    REGISTERED_CASE_COUNT,
+    RegisteredRig,
+    registered_acquire_is_refused_with_capacity,
+    registered_capacity_counts_machines_and_adds_none,
+    registered_catalog_is_empty_and_capabilities_follow_the_machines,
+    registered_list_holds_every_machine_and_a_failure_is_an_error,
+    registered_observe_is_absent_only_after_removal,
+    registered_release_refuses_and_changes_nothing,
+    registered_verify_instance_matches_only_a_bound_instance,
+    run_all_registered,
+)
