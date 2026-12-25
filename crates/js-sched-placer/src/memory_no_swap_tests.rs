@@ -204,6 +204,13 @@ impl World {
     }
 }
 
+/// Whether the memory view the server's `/metrics` renders (`js_host_memory_no_swap`) shows `a`
+/// refused every queued job for want of swap after the last pass; `None` when it lists no `a`.
+fn shown_no_swap(world: &World) -> Option<bool> {
+    let view = world.placer.memory_shadow_view().expect("a view under on");
+    view.hosts.get(&host("a")).map(|seen| seen.no_swap)
+}
+
 /// The warning of a host refused for want of swap with the facts `facts`.
 fn refused_line(facts: &str) -> String {
     format!(" WARN {REFUSED} host=a facts={facts}")
@@ -214,9 +221,11 @@ fn refused_line(facts: &str) -> String {
 /// job there as `memory-no-swap` (told to the metrics once) and places nothing; a heartbeat of the
 /// session then reports 64 GiB and zswap on, and the next pass places the job on the host, with no
 /// refusal. The registry lists the host with the new swap size, and the shape it places the host
-/// by names both facts. Catches swap facts the server takes from the hello alone (the job would
-/// wait for the agent's next start), a beat's facts kept by the registry but not told to the
-/// placer, and a placer told them but still judging the shape of the hello.
+/// by names both facts. The memory view `/metrics` renders shows the host refused for want of swap
+/// after the first pass and no longer after the second. Catches swap facts the server takes from
+/// the hello alone (the job would wait for the agent's next start), a beat's facts kept by the
+/// registry but not told to the placer, a placer told them but still judging the shape of the
+/// hello, and a gauge that does not follow the walk's refusal.
 #[test]
 fn a_host_whose_swap_is_set_up_after_its_hello_takes_jobs_from_the_next_beat() {
     let world = World::new(SMALL, false);
@@ -224,10 +233,20 @@ fn a_host_whose_swap_is_set_up_after_its_hello_takes_jobs_from_the_next_beat() {
     let (placed, refusals, _) = world.pass(true);
     assert_eq!(placed, Vec::<String>::new());
     assert_eq!(refusals, vec![(host("a"), "memory-no-swap")]);
+    assert_eq!(
+        shown_no_swap(&world),
+        Some(true),
+        "the view of the refusing pass"
+    );
     world.beat(1, (Some(BIG), Some(true)));
     let (placed, refusals, _) = world.pass(true);
     assert_eq!(placed, vec!["next-1".to_owned()]);
     assert_eq!(refusals, Vec::new());
+    assert_eq!(
+        shown_no_swap(&world),
+        Some(false),
+        "the view of the placing pass"
+    );
     let listed = world.registry.hosts().remove(0);
     assert_eq!(listed.swap_bytes, Some(BIG));
     let caps = listed.placement_shape().capabilities().clone();
