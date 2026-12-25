@@ -46,16 +46,16 @@
   git_origin = https://github.com/komira-ai/buildrules
   commit_hash = e4921f02fb38a4bdd8b00b6bcc0c9329afb2575d
 
-# komira main at the commit below, the one tierstore pins, which has `json` (src/js_types depends on
-# komira//src/json:json) and loads under the buck2 release farm.yml installs. komira's own .buckconfig
-# pins buildrules at an ancestor of the commit above; the commits between them only add to the Mojo and
-# mopm rules (a newer unit-graph format, new pins), and change none that komira's packages use. Only the
-# pin above is read (buildrules is one cell, and the root's pin wins). A bump is one change: this
+# komira main at the commit below, which has `json`, `crypto` and `containers` with its sorted map and set
+# (src/js_types depends on them, and on what they depend on: atomic_alias, awslc, encoding) and loads under
+# the buck2 release farm.yml installs. komira's own .buckconfig pins a newer buildrules than the one above;
+# the packages src/js_types builds analyze and build with the pin above. Only the pin above is read
+# (buildrules is one cell, and the root's pin wins). A bump is one change: this
 # line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
 # at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  commit_hash = f8ec3efe1b50f5ca5b21af72da7fe99e7394a46a
+  commit_hash = 280bc80e2693bc0574eac9447ee52fff82fb93cb
 
 # The farm's linux x86_64 worker property set, for buildrules, which reads it from this (the root)
 # cell. In CI, komira's farm-connect action (.github/workflows/farm.yml) writes it under

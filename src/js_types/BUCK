@@ -1,22 +1,74 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
 # The plain data of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust
-# crate `js-types`. Today it holds what a build's `--version --json` prints and its parser (version.mojo), on
-# komira's `json`.
+# crate `js-types`: ids, resources, requests, accelerators, retry decisions, predictions, the version report
+# and the `sched` subpackage, on komira's `json` (the version report), `containers` (`TextMap` and `Dims` on its
+# sorted map and set) and `crypto` (the SHA-256 of the retry jitter and the digests).
 #
 # `buck2 build //src/js_types:js_types` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
 mojo_library(
     name = "js_types",
-    srcs = glob(["js_types/*.mojo"]),
+    srcs = glob(["js_types/**/*.mojo"]),
     # Nothing publishes this package: it is built into the programs of this repository.
     conda = False,
     # The full transitive closure of the Mojo libraries this package builds on.
-    deps = ["komira//src/json:json"],
+    deps = [
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
     test_srcs = [
+        "tests/test_accel.mojo",
+        "tests/test_accel_api.mojo",
+        "tests/test_booking.mojo",
+        "tests/test_callback.mojo",
+        "tests/test_class.mojo",
+        "tests/test_cordon.mojo",
+        "tests/test_cpu_ceiling.mojo",
+        "tests/test_cpu_series_api.mojo",
+        "tests/test_digest.mojo",
+        "tests/test_env_api.mojo",
+        "tests/test_history_key.mojo",
+        "tests/test_host_mark.mojo",
+        "tests/test_ids.mojo",
+        "tests/test_isa.mojo",
+        "tests/test_job.mojo",
+        "tests/test_job_edges.mojo",
+        "tests/test_job_id.mojo",
+        "tests/test_labels.mojo",
+        "tests/test_memory.mojo",
+        "tests/test_memory_series_api.mojo",
+        "tests/test_network.mojo",
+        "tests/test_path_api.mojo",
+        "tests/test_prediction.mojo",
+        "tests/test_prediction_api.mojo",
+        "tests/test_queue.mojo",
+        "tests/test_request.mojo",
+        "tests/test_requirements_accel_api.mojo",
+        "tests/test_resources.mojo",
+        "tests/test_retry.mojo",
+        "tests/test_sched_fence.mojo",
+        "tests/test_sched_lease.mojo",
+        "tests/test_sched_phase.mojo",
+        "tests/test_sched_qos.mojo",
+        "tests/test_sched_state.mojo",
+        "tests/test_sched_time.mojo",
+        "tests/test_sched_usage.mojo",
+        "tests/test_sched_work.mojo",
+        "tests/test_shape.mojo",
+        "tests/test_shape_edges.mojo",
+        "tests/test_size_class.mojo",
+        "tests/test_start.mojo",
+        "tests/test_text.mojo",
+        "tests/test_timestamp.mojo",
         "tests/test_version_check.mojo",
         "tests/test_version_fields.mojo",
         "tests/test_version_refusals.mojo",
+        "tests/test_vm_image.mojo",
     ],
     visibility = ["PUBLIC"],
 )
