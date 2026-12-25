@@ -102,9 +102,14 @@ test_suite(
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_caps:js_caps",
+        "//src/js_hostbook:js_hostbook",
         "//src/js_job_surface:js_job_surface",
+        "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
+        "//src/js_sizing:js_sizing",
         "//src/js_types:js_types",
+        "//src/js_whole:js_whole",
     ],
 )
 

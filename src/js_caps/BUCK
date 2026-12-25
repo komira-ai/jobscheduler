@@ -1,0 +1,52 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# Worker capabilities, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust crate
+# `js-caps`: the parsers of a node's CPU and GPU text, the ISA levels, the host contract and the matching of an
+# action's capability request against a node. It builds on `js_types` (the architecture, the ISA levels and the
+# accelerator vocabulary, which it re-exports) and on komira's `containers` (the ordered sets).
+#
+# `buck2 build //src/js_caps:js_caps` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_caps",
+    srcs = glob(["js_caps/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_types:js_types",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    test_srcs = [
+        "tests/test_accel.mojo",
+        "tests/test_accessors.mojo",
+        "tests/test_arch_spelling.mojo",
+        "tests/test_bundle_keys.mojo",
+        "tests/test_fuse_keys.mojo",
+        "tests/test_gpu.mojo",
+        "tests/test_gpu_keys.mojo",
+        "tests/test_host_contract.mojo",
+        "tests/test_ios_device.mojo",
+        "tests/test_job_keys.mojo",
+        "tests/test_layered_rootfs_keys.mojo",
+        "tests/test_macos_sysctl.mojo",
+        "tests/test_matching.mojo",
+        "tests/test_memory_cap_keys.mojo",
+        "tests/test_mount_provider_keys.mojo",
+        "tests/test_node_classes.mojo",
+        "tests/test_open_files_keys.mojo",
+        "tests/test_platform.mojo",
+        "tests/test_scratch_keys.mojo",
+        "tests/test_unknown_key.mojo",
+        "tests/test_values.mojo",
+        "tests/test_vm.mojo",
+        "tests/test_vm_mounts_keys.mojo",
+        "tests/test_xcode_keys.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
