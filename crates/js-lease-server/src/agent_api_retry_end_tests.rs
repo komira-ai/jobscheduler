@@ -155,7 +155,7 @@ impl Observe for Absent {
 /// One job pass over the rig's tables, at its clock, the provider reading `gone` absent; the
 /// jobs it lost.
 fn pass_reading_absent(rig: &Rig, gone: &'static str) -> Vec<JobId> {
-    let rules = WholeNodeConfig::dedicated(1);
+    let rules = WholeNodeConfig::dedicated(Some(1));
     let provider = Absent(gone);
     let now = store_time(now_ms(rig));
     let passed = run(

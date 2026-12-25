@@ -558,7 +558,7 @@ impl Scheduler {
                 on: false,
                 // Unread: no caps are checked without settings.
                 limits: Limits {
-                    max_whole_node: 0,
+                    max_whole_node: Some(0),
                     capable_hosts: 0,
                     keep_for_ordinary: 0,
                     max_draining: 0,

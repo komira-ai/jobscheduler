@@ -165,7 +165,8 @@
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
 //! the job (`Engine::judge_in_shadow`), and places by the sized number. A job whose class has
-//! no curve has its kind's curve when the kind has one (`sizes_kind.rs`, under
+//! no curve has its target class's curve when that has one, else its kind's when the kind has
+//! one (`sizes_kind.rs`, under
 //! `--placement-kind-curves`): recorded with its placement under `shadow`, read as its class's
 //! would be under `on`.
 

@@ -47,9 +47,10 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 use js_agent_wire::NodeLoad;
-use js_agent_wire::{Heartbeat, Hello, Welcome};
+use js_agent_wire::{Heartbeat, Hello, Welcome, swap_claim};
 use js_jobs::{
-    Beat, JobId, JobStoreError, LoadReading, NodeHello, NodeRow, NodeState, Orphan, SessionDigest,
+    Beat, JobId, JobStoreError, LoadReading, NodeBeat, NodeHello, NodeRow, NodeState, Orphan,
+    SessionDigest,
 };
 use js_registry::{NodeSession, Refusal, session_digest};
 use js_types::HostId;
@@ -296,11 +297,23 @@ pub(super) async fn beat_row(
     let (epoch, seq, phase) = (heartbeat.epoch, heartbeat.seq, heartbeat.phase);
     let load = heartbeat.load.as_ref().map(reading);
     let named = host.clone();
+    // The swap facts the beat reports are written over the row's claim as the registry writes
+    // them over its own (`js_agent_wire::swap_claim`), so every server reads them from the row.
+    let (swap_bytes, zswap) = (heartbeat.swap_bytes, heartbeat.zswap);
     let beat = blocking(move || {
-        jobs.beat_node(&named, epoch, seq, |record| NodeState {
-            phase,
-            load,
-            ..record.state.clone()
+        jobs.beat_node_with(&named, epoch, seq, |record| {
+            let claim = record.claim.as_ref();
+            let after = claim.and_then(|claim| swap_claim(claim, swap_bytes, zswap));
+            let swapped = after.as_ref().and(swap_bytes);
+            NodeBeat {
+                state: NodeState {
+                    phase,
+                    load,
+                    ..record.state.clone()
+                },
+                claim: after.or_else(|| record.claim.clone()),
+                swap_bytes: swapped.or(record.swap_bytes),
+            }
         })
     })
     .await;

@@ -88,7 +88,7 @@ impl Rig {
         let whole = WholeNodeConfig {
             drain_deadline_ms: Some(30_000),
             regain_grace_ms: 600_000,
-            ..WholeNodeConfig::dedicated(1)
+            ..WholeNodeConfig::dedicated(Some(1))
         };
         let pool = pool.with_whole_node(whole).unwrap();
         let pool = pool.booking_whole_memory();

@@ -225,7 +225,7 @@ fn held_farm() -> (Rig, Vec<StartLease>, OperationId) {
     let whole = caps("container").with_drivers(["container", "native-whole-machine"]);
     let mut r = Rig::on();
     let given = std::mem::replace(&mut r.s, Scheduler::new(1));
-    r.s = given.with_whole_node(WholeNodeConfig::dedicated(4));
+    r.s = given.with_whole_node(WholeNodeConfig::dedicated(Some(4)));
     for name in ["a", "b", "c"] {
         r.up_with(name, node(), whole.clone());
     }

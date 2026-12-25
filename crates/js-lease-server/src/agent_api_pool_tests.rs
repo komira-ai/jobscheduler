@@ -14,7 +14,7 @@ use super::{Bytes, Refused, serve_hello};
 use crate::api::rig::{Lines, process_sink};
 
 fn rules() -> WholeNodeConfig {
-    WholeNodeConfig::dedicated(2)
+    WholeNodeConfig::dedicated(Some(2))
 }
 
 fn host(name: &str) -> HostId {

@@ -12,7 +12,7 @@ use js_jobs::JobState;
 use js_registry::HostMark;
 use js_sched_placer::curves::{
     CurveView, HostErrors, HostMemoryShadow, MemoryShadowView, RECORD_OFFSETS_MS, RecordDefinition,
-    RecordResource, SumView,
+    RecordResource, SumView, TERM_OFFSETS_MS, TermTotals,
 };
 use js_sched_placer::telemetry::Telemetry;
 use js_types::HostId;
@@ -576,6 +576,13 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             }
         }
     }
+    let name = "js_host_memory_no_swap";
+    let help = "1 for each host the last placement walk refused every queued job for want of swap (memory-no-swap: its memory is judged by curve and its agent reports no swap behind its jobs), 0 for each other host the walk held to a memory capacity, and for each host it was not offered (cordoned, draining or held) whose memory a walk would judge by its sum; written under shadow and on only.";
+    family(out, name, "gauge", help);
+    for (host, seen) in &view.hosts {
+        let refused = u8::from(seen.no_swap);
+        let _ = writeln!(out, "{name}{{host=\"{}\"}} {refused}", label(host.as_str()));
+    }
 }
 
 /// The families of what each host's predictions of its sums later met (`js_host_sum_prediction_*`
@@ -671,11 +678,33 @@ fn curves(out: &mut String, view: &CurveView) {
         let _ = writeln!(out, "{name}{{check=\"{check}\"}} {classes}");
     }
     predictions(out, &view.predictions);
+    host_terms(out, &view.host_terms);
     let name = "js_host_cpu_booked_peak_millicores";
     let help = "The largest total of each curve host's CPU sum (its jobs' curves at their own ages and the reading's correction) at the last placement pass, in thousandths of a core: the figure of js_host_cpu_booked_max_millicores.";
     family(out, name, "gauge", help);
     for (host, peak) in &view.host_peaks {
         let _ = writeln!(out, "{name}{{host=\"{}\"}} {peak}", label(host.as_str()));
+    }
+}
+
+/// The family of what each curve host's running jobs' CPU terms add up to by the history each is
+/// read from (`js_host_cpu_terms_millicores`), now and 60 s ahead: a line for each host, source
+/// a job is read from and offset.
+fn host_terms(out: &mut String, terms: &BTreeMap<HostId, TermTotals>) {
+    let name = "js_host_cpu_terms_millicores";
+    let help = "What each curve host's running jobs' CPU terms added up to as the last placement walk began, in thousandths of a core, each term held to the host's cores, before what the scheduler holds beyond the jobs and the reading's correction: by source, the history each job is read from (class, its own class's curve; target, its target class's, its sibling actions'; kind, its kind's; flat, its flat figure for 62 s; named, its flat booking for its life), offset_seconds ahead (0 or 60). A source no job is read from has no line; under `shadow` no host has one.";
+    family(out, name, "gauge", help);
+    for (host, totals) in terms {
+        let host = label(host.as_str());
+        for (source, at) in totals {
+            for (offset, total) in TERM_OFFSETS_MS.iter().zip(at) {
+                let source = source.label();
+                let seconds = offset / 1000;
+                let labels =
+                    format!("host=\"{host}\",source=\"{source}\",offset_seconds=\"{seconds}\"");
+                let _ = writeln!(out, "{name}{{{labels}}} {total}");
+            }
+        }
     }
 }
 
