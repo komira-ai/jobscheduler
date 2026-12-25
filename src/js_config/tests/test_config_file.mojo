@@ -239,7 +239,7 @@ def test_a_file_that_cannot_be_read_says_the_reason_of_the_read() raises:
 
 def test_a_syntax_error_names_the_line_and_not_the_value() raises:
     _expect(
-        '[server]\nstate_file = "PLANTED-SYNTAX-VALUE" oops\n',
+        '[server]\nstate_file = "CONCEAL-SYNTAX-VALUE" oops\n',
         "--config /etc/js/js.toml: not valid TOML (line 2)",
     )
     _expect(
@@ -458,7 +458,7 @@ def test_a_client_token_file_of_the_wrong_mode_is_refused_naming_it() raises:
 
 def test_a_token_shorter_than_32_bytes_is_refused() raises:
     var files = _files(_file(""))
-    files.add(CLIENT_TOKEN, "PLANTED-SHORT")
+    files.add(CLIENT_TOKEN, "CONCEAL-SHORT")
     assert_equal(
         _refusal_in(files),
         "server.client_token_file: /etc/js/client-token holds a token of 13"

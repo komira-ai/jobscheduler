@@ -273,7 +273,7 @@ def test_a_client_token_is_read_as_a_secret_file() raises:
     var short = _clients_files(
         _server(JOB_LISTEN) + _hosts() + _client("ci", "/etc/js/ci-token", "")
     )
-    short.add("/etc/js/ci-token", "PLANTED-SHO")
+    short.add("/etc/js/ci-token", "CONCEAL-SHO")
     assert_equal(
         _refusal_in(short),
         'client "ci": token_file: /etc/js/ci-token holds a token of 11 bytes;'
