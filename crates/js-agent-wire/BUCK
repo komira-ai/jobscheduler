@@ -10,10 +10,29 @@ cargo_package(
     ],
 )
 
-# Read by other members (their extra_srcs); exported by reference, so each stays at its path.
+# The bodies of release v0.1.135, which the Mojo tests of src/js_wire stage (test_data); exported by reference, so
+# they stay at their path.
+export_file(
+    name = "tests/fixtures/v0.1.135",
+    src = "tests/fixtures/v0.1.135",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+# Read by other members (their extra_srcs) and staged by the Mojo tests of src/js_wire (test_data); exported by
+# reference, so each stays at its path.
 export_file(
     name = "tests/fixtures/v0.1.208",
     src = "tests/fixtures/v0.1.208",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+# The shared wire fixtures (every message of the agent wire, as JSON); the Mojo tests of
+# src/js_wire stage this directory (test_data).
+export_file(
+    name = "tests/fixtures/wire",
+    src = "tests/fixtures/wire",
     mode = "reference",
     visibility = ["PUBLIC"],
 )
