@@ -355,7 +355,7 @@ struct KeySpan(Copyable, Movable, Equatable, Writable):
             "KeySpan { lower_key: ",
             debug_quoted(self.lower_key),
             ", lower_included: ",
-            self.lower_included,
+            "true" if self.lower_included else "false",
             ", upper: ",
             self.upper,
             " }",

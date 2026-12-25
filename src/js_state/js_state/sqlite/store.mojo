@@ -25,7 +25,10 @@
 # transactions as Rust's does, a group never splitting a request. The store is a
 # handle on state behind an `ArcPointer`: the connections and the lock file go
 # when the last handle is destroyed (the lock file last). `head` answers None
-# (the provided method of the Rust trait) and `notify` does nothing.
+# (the provided method of the Rust trait) and `notify` does nothing. The texts
+# of `Options` and `CommitMetrics` give durations as nanosecond counts under
+# `_ns` names (`latency_limit_ns: 100000000`), where Rust's Debug prints a
+# `Duration` (`latency_limit: 100ms`).
 # =============================================================================
 
 from std.builtin.swap import swap

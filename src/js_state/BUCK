@@ -90,6 +90,8 @@ mojo_library(
         "tests/test_sqlite_store_more.mojo",
         "tests/test_sqlite_writer.mojo",
         "tests/test_system_clock.mojo",
+        "tests/test_texts.mojo",
+        "tests/test_texts_sqlite.mojo",
         "tests/test_types.mojo",
         "tests/test_writer_lock.mojo",
     ],
