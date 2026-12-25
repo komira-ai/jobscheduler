@@ -115,6 +115,8 @@ mod tests {
             providers_down: None,
             jobs: Vec::new(),
             retired_jobs: Vec::new(),
+            swap_bytes: None,
+            zswap: None,
             log_grant_state: None,
         };
         let hello: Hello = serde_json::from_value(json!({

@@ -185,7 +185,7 @@ fn restored_deadlines_and_marks_meet_the_caps() {
     assert_eq!(f.s.whole_barred(op, t(0)), BTreeMap::new());
 
     let one = WholeNodeConfig {
-        max_whole_node: 1,
+        max_whole_node: Some(1),
         ..cfg(0, 2)
     };
     let mut f = farm(one);
@@ -318,7 +318,7 @@ fn backfilled() -> Farm {
     Farm::new(
         Scheduler::new(1)
             .with_load_config(booked::booked())
-            .with_whole_node(WholeNodeConfig::dedicated(4))
+            .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
             .with_backfill(Backfill::enforced(DAY)),
     )
 }

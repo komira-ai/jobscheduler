@@ -242,7 +242,7 @@ async fn a_heartbeat_counts_a_refused_start_a_lost_job_and_a_listing_that_does_n
 async fn a_terminal_failed_prepare_counts_exclusive_not_ready() {
     let rules = WholeNodeConfig {
         max_replace: 1,
-        ..WholeNodeConfig::dedicated(2)
+        ..WholeNodeConfig::dedicated(Some(2))
     };
     let mut rig = whole_rig("metrics_prepare", rules, None);
     rig.register("host-a", true);

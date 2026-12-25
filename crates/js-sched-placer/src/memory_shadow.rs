@@ -276,6 +276,7 @@ impl Engine {
             let seen = self.memory.view.hosts.entry(host.clone()).or_default();
             seen.remaining_bytes = charge.map(|charge| charge.peak().total);
             seen.judged = charge.map(HostCharge::view).filter(|_| judged);
+            seen.no_swap = self.remaining.no_swap.contains_key(host);
         }
         for (host, charge) in self.unoffered_charges(offered, now) {
             let seen = self.memory.view.hosts.entry(host).or_default();
