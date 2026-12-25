@@ -37,7 +37,7 @@ fn cfg(drain_after_ms: u64, attempts: u32) -> WholeNodeConfig {
         reserve_backoff_ms: 10_000,
         max_reserve_attempts: attempts,
         max_draining: 9,
-        ..WholeNodeConfig::dedicated(9)
+        ..WholeNodeConfig::dedicated(Some(9))
     }
 }
 
@@ -234,7 +234,7 @@ fn a_hold_is_kept_on_its_worker_past_its_deadline() {
 #[test]
 fn a_request_over_max_whole_node_is_stopped_by_the_ceiling_and_then_holds() {
     let c = WholeNodeConfig {
-        max_whole_node: 1,
+        max_whole_node: Some(1),
         ..cfg(0, 2)
     };
     let (mut f, _) = busy(c, &[("a", 600), ("b", 600)]);
@@ -456,7 +456,7 @@ fn no_settings_or_no_queued_whole_machine_request_means_no_view() {
 #[test]
 fn the_summary_matches_the_caps_at_the_boundary() {
     let c = WholeNodeConfig {
-        max_whole_node: 2,
+        max_whole_node: Some(2),
         ..cfg(0, 2)
     };
     let (mut f, grants) = busy(c, &[("a", 600), ("b", 600), ("c", 600)]);
@@ -479,7 +479,7 @@ fn the_summary_matches_the_caps_at_the_boundary() {
             whole: 2,
             draining: 2,
             ceiling: 2,
-            max_whole_node: 2,
+            max_whole_node: Some(2),
             capable_hosts: 3,
             keep_for_ordinary: 0,
             max_draining: 9,
@@ -523,7 +523,7 @@ fn the_summary_follows_the_capable_hosts() {
     });
     let s = summary(&f);
     assert_eq!((s.capable_hosts, s.ceiling), (2, 1));
-    assert_eq!((s.max_whole_node, s.max_draining), (9, 9));
+    assert_eq!((s.max_whole_node, s.max_draining), (Some(9), 9));
 }
 
 /// Catches: the back-off read at the wrong time: after it ended and before any round the

@@ -148,7 +148,7 @@ pub(crate) fn settings() -> WholeNodeConfig {
     WholeNodeConfig {
         drain_after_ms: 10_000,
         drain_deadline_ms: Some(60_000),
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     }
 }
 

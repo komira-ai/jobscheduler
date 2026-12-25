@@ -276,7 +276,7 @@ fn the_first_pool_names_the_registry_and_gives_its_whole_node_settings() {
     let fx = two_pools(4);
     assert_eq!(fx.registry.pool_id().as_str(), "builders");
     assert!(fx.registry.whole_node().is_none());
-    let whole = js_registry::WholeNodeConfig::dedicated(4);
+    let whole = js_registry::WholeNodeConfig::dedicated(Some(4));
     let farm = linux_pool(4);
     let whole_class = js_types::ResourceClass::whole_node();
     let name = ProviderId::new("farm").unwrap();

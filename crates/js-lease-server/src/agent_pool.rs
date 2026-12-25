@@ -33,7 +33,8 @@ struct RawPool {
     class: String,
     // The most hosts the pool holds, from 1 to `MAX_MACHINES`. Absent, the pool has no machine
     // cap: it is bounded by what its hosts report, and a host whose certificate the server
-    // trusts is admitted whatever the number of hosts. A whole-node class needs it.
+    // trusts is admitted whatever the number of hosts; a whole-node class then counts its
+    // whole hosts from the hosts that joined, when a whole-node request is decided.
     max_machines: Option<usize>,
     shape: RawShape,
     // The share of `shape.memory_bytes` the pool books, from 1 to 100; absent, 100
@@ -87,11 +88,6 @@ impl RawPool {
         set.into_iter().any(|key| key)
     }
 }
-
-/// Why a pool of a whole-node class that leaves `max_machines` out is refused at load: its
-/// `max_whole_node` defaults to the machine count and is checked against it.
-pub(crate) const WHOLE_NEEDS_MACHINES: &str =
-    "max_machines: required for a whole-node class, whose max_whole_node is counted from it";
 
 /// Why a mixed pool (a class admitted `Book`) is refused at load.
 pub(crate) const MIXED_UNSERVED: &str =
@@ -293,14 +289,12 @@ fn pool_of(
 }
 
 /// The whole-node settings a file asks for: a `Whole` class takes the dedicated
-/// defaults with the file's keys over them; a `Book` class (a mixed pool) takes them
-/// only when `max_whole_node` is set; any other class takes none and refuses the keys.
+/// defaults of its `max_machines` (none when the file leaves it out, so every host that
+/// joined may be whole) with the file's keys over them; a `Book` class (a mixed pool) takes
+/// them only when `max_whole_node` is set; any other class takes none and refuses the keys.
 fn whole_node(raw: &RawPool, admission: &Admission) -> Result<Option<WholeNodeConfig>, String> {
     let base = match (admission, raw.max_whole_node) {
-        (Admission::Whole, _) => match raw.max_machines {
-            Some(most) => WholeNodeConfig::dedicated(most),
-            None => return Err(WHOLE_NEEDS_MACHINES.to_string()),
-        },
+        (Admission::Whole, _) => WholeNodeConfig::dedicated(raw.max_machines),
         (Admission::Book(_), Some(most)) => WholeNodeConfig::mixed(most),
         (Admission::Book(_), None) => return Ok(None),
         (Admission::BookAll, _) => {
@@ -312,7 +306,7 @@ fn whole_node(raw: &RawPool, admission: &Admission) -> Result<Option<WholeNodeCo
     };
     let deadline = raw.drain_deadline.clone();
     Ok(Some(WholeNodeConfig {
-        max_whole_node: raw.max_whole_node.unwrap_or(base.max_whole_node),
+        max_whole_node: raw.max_whole_node.or(base.max_whole_node),
         max_draining: raw.max_draining.unwrap_or(base.max_draining),
         max_whole_node_per_consumer: raw.max_whole_node_per_consumer,
         keep_for_ordinary: raw.keep_for_ordinary.unwrap_or(base.keep_for_ordinary),

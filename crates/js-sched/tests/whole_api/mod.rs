@@ -29,7 +29,7 @@ pub fn cfg(drain_after_ms: u64, attempts: u32) -> WholeNodeConfig {
         drain_deadline_ms: Some(60_000),
         reserve_backoff_ms: 10_000,
         max_reserve_attempts: attempts,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     }
 }
 
