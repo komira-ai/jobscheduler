@@ -4,6 +4,7 @@
 //! Every test names the defect it catches.
 
 mod common;
+mod mojo_fixture;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

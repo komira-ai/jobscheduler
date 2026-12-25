@@ -104,6 +104,8 @@ filegroup(
     srcs = [
         "//src/js_job_surface:js_job_surface",
         "//src/js_proto:js_proto",
+        "//src/js_state:js_state",
+        "//src/js_state_conformance:js_state_conformance",
         "//src/js_types:js_types",
     ],
 )

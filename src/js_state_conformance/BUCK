@@ -1,0 +1,73 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The conformance suite of the state store, in Mojo (docs/design/mojo-jobscheduler.md, step J9): the port of
+# `js_state::conformance` (crates/js-state/src/conformance.rs and its modules), clauses C1 to C8 with C5's prefix edges
+# and trim, the batched read and the stamped transaction, generic over a `Backend` factory, and `FakeBackend`. Its tests
+# run every clause on the in-memory back end, every flawed fake against the clause it breaks, and every clause on the
+# SQLite back end.
+#
+# `buck2 build //src/js_state_conformance:js_state_conformance` runs every test of `test_srcs` and the examples of
+# README.md, and makes the package only once they all pass.
+mojo_library(
+    name = "js_state_conformance",
+    srcs = glob(["js_state_conformance/**/*.mojo"]),
+    # Nothing publishes this package: the tests of the store back ends build on it.
+    conda = False,
+    # js_state and the full transitive closure of the Mojo libraries both build on; fork_join runs the racing threads
+    # of C1, C3 and C8.
+    deps = [
+        "//src/js_state:js_state",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/datetime:datetime",
+        "komira//src/db:db",
+        "komira//src/db_sqlite:db_sqlite",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/retry:retry",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+    ],
+    test_srcs = [
+        "tests/test_fake_conformance.mojo",
+        "tests/test_fake_flaws_c1_c4.mojo",
+        "tests/test_fake_flaws_c5_c7.mojo",
+        "tests/test_fake_flaws_c8.mojo",
+        "tests/test_fake_flaws_c8_more.mojo",
+        "tests/test_sqlite_conformance.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
