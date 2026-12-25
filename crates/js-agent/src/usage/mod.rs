@@ -63,6 +63,7 @@ pub mod macos;
 pub(crate) mod nonfile;
 mod outbox;
 mod sampler;
+mod swap;
 mod wire;
 
 pub use binner::{
@@ -86,4 +87,5 @@ pub use host_sampler::{CpuTicks, HostSampler, HostStatistics, VmPages};
 pub use js_agent_usage::SecondRates;
 pub use outbox::{Outbox, Reading};
 pub use sampler::{LeaseCgroup, LeaseSample, NodeSampler, Sample, SampleError, Sampler};
+pub use swap::{HostSwap, SWAP_REREAD_MS, SwapFacts, SwapGauge};
 pub use wire::to_wire;

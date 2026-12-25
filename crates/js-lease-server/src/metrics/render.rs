@@ -576,6 +576,13 @@ fn memory_shadow(out: &mut String, view: &MemoryShadowView) {
             }
         }
     }
+    let name = "js_host_memory_no_swap";
+    let help = "1 for each host the last placement walk refused every queued job for want of swap (memory-no-swap: its memory is judged by curve and its agent reports no swap behind its jobs), 0 for each other host the walk held to a memory capacity, and for each host it was not offered (cordoned, draining or held) whose memory a walk would judge by its sum; written under shadow and on only.";
+    family(out, name, "gauge", help);
+    for (host, seen) in &view.hosts {
+        let refused = u8::from(seen.no_swap);
+        let _ = writeln!(out, "{name}{{host=\"{}\"}} {refused}", label(host.as_str()));
+    }
 }
 
 /// The families of what each host's predictions of its sums later met (`js_host_sum_prediction_*`

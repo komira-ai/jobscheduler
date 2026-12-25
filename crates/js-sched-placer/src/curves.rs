@@ -201,6 +201,10 @@ pub struct HostMemoryShadow {
     /// ([`crate::sizes::Curves::On`]); `None` for a host whose memory is booked by its flat
     /// bookings.
     pub judged: Option<SumView>,
+    /// Whether the last walk refused the host every queued job for want of swap
+    /// (`memory-no-swap`: a host whose memory the walk judges and whose agent reports no swap to
+    /// take what its jobs hold beyond their charge).
+    pub no_swap: bool,
 }
 
 /// How far ahead, in milliseconds, the running jobs' CPU terms of a curve host are added up

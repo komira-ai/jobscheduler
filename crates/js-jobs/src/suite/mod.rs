@@ -57,6 +57,7 @@ mod live_list;
 mod logs;
 mod marks;
 mod memory_retry;
+mod node_swap;
 mod nodes;
 mod paging;
 mod placement;
@@ -102,6 +103,7 @@ pub use live_list::*;
 pub use logs::*;
 pub use marks::*;
 pub use memory_retry::*;
+pub use node_swap::*;
 pub use nodes::*;
 pub use paging::*;
 pub use placement::*;
@@ -160,6 +162,7 @@ where
     the_unclean_hosts_follow_the_rows_between_calls(backend);
     a_beat_of_an_old_epoch_after_a_newer_hello_is_stale(backend);
     a_beat_through_one_server_is_read_by_another(backend);
+    a_beat_writes_the_claim_and_swap_size_it_decides(backend);
     a_hosts_orphans_are_kept_by_its_beats_and_hellos(backend);
     each_hello_writes_its_own_agent_version(backend);
     heard_at_is_the_store_clock_and_judges_live_nodes(backend);
@@ -405,6 +408,7 @@ macro_rules! job_store_tests {
             the_unclean_hosts_follow_the_rows_between_calls,
             a_beat_of_an_old_epoch_after_a_newer_hello_is_stale,
             a_beat_through_one_server_is_read_by_another,
+            a_beat_writes_the_claim_and_swap_size_it_decides,
             a_hosts_orphans_are_kept_by_its_beats_and_hellos,
             each_hello_writes_its_own_agent_version,
             heard_at_is_the_store_clock_and_judges_live_nodes,
