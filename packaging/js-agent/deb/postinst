@@ -155,7 +155,8 @@ vm_store() (
 )
 
 # The old ordering drop-in of the agent's unit, which a held operator step wrote on old nodes.
-# The agent does not rest on it: its start check waits for tierstore's mount root.
+# The unit's own After= on both instances takes its place, with no Wants= (README.md, "The order
+# on tierstore").
 DROPIN=/etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf
 
 # old_text: the SHA-256 of the one text of DROPIN that is removed, as sha256sum prints it, of
