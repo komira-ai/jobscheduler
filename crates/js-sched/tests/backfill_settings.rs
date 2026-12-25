@@ -30,7 +30,7 @@ const DAY: Duration = Duration::from_secs(86_400);
 fn farm(backfill: Option<Backfill>) -> Farm {
     let whole = WholeNodeConfig {
         max_draining: 4,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     };
     let s = Scheduler::new(1)
         .with_load_config(booked::booked())

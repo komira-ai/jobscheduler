@@ -201,7 +201,7 @@ fn a_rank_is_kept_for_a_registered_worker_only() {
 fn with_settings() -> Farm {
     let cfg = WholeNodeConfig {
         max_draining: 1,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     };
     Farm::new(
         Scheduler::new(1)

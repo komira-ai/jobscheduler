@@ -22,11 +22,16 @@ fn pool_of(admission: Admission, max_machines: usize) -> PoolConfig {
 fn a_dedicated_pool_keeps_its_settings_and_reports_the_surplus() {
     let pool = pool_of(Admission::Whole, 6);
     assert_eq!((pool.whole_node(), pool.whole_surplus()), (None, 0));
-    let full = pool.clone().with_whole_node(WholeNodeConfig::dedicated(6));
+    let full = pool
+        .clone()
+        .with_whole_node(WholeNodeConfig::dedicated(Some(6)));
     let full = full.unwrap();
-    assert_eq!(full.whole_node(), Some(&WholeNodeConfig::dedicated(6)));
+    assert_eq!(
+        full.whole_node(),
+        Some(&WholeNodeConfig::dedicated(Some(6)))
+    );
     assert_eq!(full.whole_surplus(), 0);
-    let fewer = WholeNodeConfig::dedicated(4);
+    let fewer = WholeNodeConfig::dedicated(Some(4));
     let some = pool.with_whole_node(fewer).unwrap();
     assert_eq!(some.whole_surplus(), 2);
 }
@@ -38,7 +43,7 @@ fn a_dedicated_pool_keeps_its_settings_and_reports_the_surplus() {
 fn the_registry_answers_the_whole_node_settings_of_its_pool() {
     let settings = WholeNodeConfig {
         prepare_timeout_ms: 7_000,
-        ..WholeNodeConfig::dedicated(6)
+        ..WholeNodeConfig::dedicated(Some(6))
     };
     let pool = pool_of(Admission::Whole, 6).with_whole_node(settings.clone());
     let whole = support::fixture_of(pool.unwrap());
@@ -64,17 +69,17 @@ fn settings_are_checked_against_the_pool() {
     assert!(pool_of(book, 3).with_whole_node(none_kept).is_ok());
     let kept = WholeNodeConfig {
         keep_for_ordinary: 1,
-        ..WholeNodeConfig::dedicated(3)
+        ..WholeNodeConfig::dedicated(Some(3))
     };
     let dedicated = pool_of(Admission::Whole, 3).with_whole_node(kept);
     assert_eq!(dedicated.unwrap_err(), ConfigError::DedicatedKeep);
-    let above = pool_of(Admission::Whole, 3).with_whole_node(WholeNodeConfig::dedicated(4));
+    let above = pool_of(Admission::Whole, 3).with_whole_node(WholeNodeConfig::dedicated(Some(4)));
     assert_eq!(above.unwrap_err(), ConfigError::WholeAboveMachines);
-    let all = config(3).with_whole_node(WholeNodeConfig::dedicated(3));
+    let all = config(3).with_whole_node(WholeNodeConfig::dedicated(Some(3)));
     assert_eq!(all.unwrap_err(), ConfigError::WholeNodeClass);
     let zero = WholeNodeConfig {
         max_draining: 0,
-        ..WholeNodeConfig::dedicated(3)
+        ..WholeNodeConfig::dedicated(Some(3))
     };
     let refused = pool_of(Admission::Whole, 3)
         .with_whole_node(zero)
@@ -86,10 +91,10 @@ fn settings_are_checked_against_the_pool() {
 /// Each default of the design's table, key by key, so a changed default fails here.
 #[test]
 fn dedicated_defaults_are_the_tables() {
-    let c = WholeNodeConfig::dedicated(6);
+    let c = WholeNodeConfig::dedicated(Some(6));
     assert_eq!(
         (c.max_whole_node, c.max_draining, c.keep_for_ordinary),
-        (6, 1, 0)
+        (Some(6), 1, 0)
     );
     assert_eq!(
         (c.max_whole_node_per_consumer, c.allow_last_capable),
@@ -100,7 +105,7 @@ fn dedicated_defaults_are_the_tables() {
     assert_eq!(c.prepare_timeout_ms, 600_000);
     assert_eq!(c.reserve_backoff_ms, DEFAULT_RESERVE_BACKOFF_MS);
     assert_eq!(c.regain_grace_ms, DEFAULT_REGAIN_GRACE_MS);
-    assert_eq!(c.per_consumer_limit(), 6);
+    assert_eq!(c.per_consumer_limit(), Some(6));
     assert_eq!(c.drain_deadline_ms(900), 900);
 }
 
@@ -109,7 +114,7 @@ fn dedicated_defaults_are_the_tables() {
 #[test]
 fn mixed_keeps_one_and_set_keys_win() {
     let c = WholeNodeConfig::mixed(2);
-    assert_eq!((c.max_whole_node, c.keep_for_ordinary), (2, 1));
+    assert_eq!((c.max_whole_node, c.keep_for_ordinary), (Some(2), 1));
     let set = WholeNodeConfig {
         max_whole_node_per_consumer: Some(1),
         drain_deadline_ms: Some(5),
@@ -117,7 +122,7 @@ fn mixed_keeps_one_and_set_keys_win() {
     };
     assert_eq!(
         (set.per_consumer_limit(), set.drain_deadline_ms(900)),
-        (1, 5)
+        (Some(1), 5)
     );
 }
 
@@ -125,12 +130,12 @@ fn mixed_keeps_one_and_set_keys_win() {
 /// them it is; `drain_after_ms` may be zero (it is, by default) and is not refused.
 #[test]
 fn zero_is_refused_per_key() {
-    let base = || WholeNodeConfig::dedicated(3);
+    let base = || WholeNodeConfig::dedicated(Some(3));
     let cases = [
         (
             "max_whole_node",
             WholeNodeConfig {
-                max_whole_node: 0,
+                max_whole_node: Some(0),
                 ..base()
             },
         ),

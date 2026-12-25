@@ -581,7 +581,7 @@ fn a_whole_host_job_waits_for_a_whole_host_and_then_names_its_mark() {
     let w = rig.tables.whole("w");
     let recorder = Recorder::default();
     let capped = WholeNodeConfig {
-        max_whole_node: 0,
+        max_whole_node: Some(0),
         ..settings()
     };
     rig.at(1_000);

@@ -31,7 +31,7 @@ fn plain() -> Farm {
 fn with_settings(max_draining: usize) -> Farm {
     let cfg = WholeNodeConfig {
         max_draining,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     };
     Farm::new(
         Scheduler::new(1)
@@ -198,7 +198,7 @@ fn an_owner_action_is_outside_the_whole_node_caps() {
     let mut f = Farm::new(
         Scheduler::new(1)
             .with_load_config(booked::booked())
-            .with_whole_node(WholeNodeConfig::dedicated(1)),
+            .with_whole_node(WholeNodeConfig::dedicated(Some(1))),
     );
     for name in ["a", "b"] {
         f.worker(name);
