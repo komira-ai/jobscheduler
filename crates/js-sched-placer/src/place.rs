@@ -386,6 +386,8 @@ fn farm_time(clock: &dyn Clock) -> FarmTime {
 enum Tell {
     /// [`Placer::host_up`], at the placer's time of the call.
     Up(HostId, Shape, FarmTime),
+    /// [`Placer::host_reshaped`], at the placer's time of the call.
+    Reshaped(HostId, Shape, FarmTime),
     /// [`Placer::heard`], at the placer's time of the call.
     Heard(HostId, Option<NodeLoad>, FarmTime),
     /// [`Placer::jobs_memory`], at the placer's time of the call.
@@ -400,6 +402,12 @@ impl Tell {
         match self {
             Tell::Up(host, shape, now) => {
                 engine.host_up(&host, &shape, now);
+                true
+            }
+            // The host is placed by its new shape from the next pass: a host refused every job
+            // for want of swap may take one now.
+            Tell::Reshaped(host, shape, now) => {
+                engine.host_reshaped(&host, &shape, now);
                 true
             }
             Tell::Heard(host, load, now) => engine.heard_changed(&host, load.as_ref(), now),
@@ -423,6 +431,10 @@ impl Tell {
 impl Placer for SchedPlacer {
     fn host_up(&self, host: &HostId, shape: &Shape) {
         self.tell(Tell::Up(host.clone(), shape.clone(), self.now()));
+    }
+
+    fn host_reshaped(&self, host: &HostId, shape: &Shape) {
+        self.tell(Tell::Reshaped(host.clone(), shape.clone(), self.now()));
     }
 
     fn heard(&self, host: &HostId, load: Option<&NodeLoad>) {

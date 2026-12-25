@@ -24,7 +24,7 @@ fn whole_node() -> WholeNodeConfig {
     // Room to drain every worker at once: the caps are tested in `whole_node_caps`.
     WholeNodeConfig {
         max_draining: 4,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     }
 }
 

@@ -65,8 +65,8 @@ pub(super) struct Walker {
     /// What the job's CPU is predicted from ([`super::Engine::shaped`]), for the prediction its
     /// placement keeps; meaningful under `--placement-curves shadow` and `on` only.
     pub(super) cpu_basis: js_types::CpuBasis,
-    /// Its kind's curve, when its class has no curve and its kind has one, for the
-    /// prediction its placement keeps ([`super::Engine::shaped`]); booked only when it is
+    /// Its kind's curve, when its class and target class have no curve and its kind has one, for
+    /// the prediction its placement keeps ([`super::Engine::shaped`]); booked only when it is
     /// `curve` too (`--placement-kind-curves on`).
     pub(super) kind_curve: Option<KindCurve>,
 }

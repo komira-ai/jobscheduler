@@ -382,6 +382,7 @@ fn a_host_that_holds_more_than_its_charge_is_recorded_above_it() {
         measured_bytes: Some(4 * GIB),
         remaining_bytes: Some(5 * GIB),
         judged: None,
+        no_swap: false,
     };
     assert_eq!(seen, expected);
     let pair = Errors {

@@ -79,6 +79,7 @@ mod skew;
 #[cfg(target_os = "linux")]
 mod supervisor_memory_min;
 mod support;
+mod swap;
 #[cfg(target_os = "linux")]
 mod update_hook;
 mod usage;

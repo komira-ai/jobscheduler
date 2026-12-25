@@ -45,6 +45,8 @@ fn beat(h: &Harness) -> Heartbeat {
         providers_down: None,
         jobs: h.life.held_jobs(),
         retired_jobs: h.life.retired_jobs(),
+        swap_bytes: None,
+        zswap: None,
         log_grant_state: None,
     }
 }

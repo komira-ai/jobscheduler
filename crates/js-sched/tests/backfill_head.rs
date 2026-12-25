@@ -32,7 +32,7 @@ fn backfilling(mut r: Rig, whole_node: bool) -> Rig {
     let given = std::mem::replace(&mut r.s, Scheduler::new(1));
     let given = given.with_backfill(Backfill::enforced(DAY));
     r.s = match whole_node {
-        true => given.with_whole_node(WholeNodeConfig::dedicated(4)),
+        true => given.with_whole_node(WholeNodeConfig::dedicated(Some(4))),
         false => given,
     };
     r

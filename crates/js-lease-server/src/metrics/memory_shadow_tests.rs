@@ -12,13 +12,14 @@ use super::*;
 /// Asserts the memory shadow's families of a scrape that read its view: the placements by
 /// verdict by the memory sum (5, 8 and 4, so a swap shows), the milliseconds the sooner
 /// ones would have gained (9000), and for each host in host order its last reading and the
-/// largest total of its sum, each left out for a host with none (the last family of the scrape,
-/// so a host's absence is asserted by its line, not by the family after it); that the families of the
+/// largest total of its sum, each left out for a host with none, and whether the last walk refused
+/// it every queued job for want of swap, 1 for `host-a` and 0 for `host-b` (the last family of the
+/// scrape, so a host's line is asserted whole, not by the family after it); that the families of the
 /// deleted per-slot projection (its verdicts, its gain, the placements the memory sum admitted and
 /// it refused, each host's projection and its checks against the readings) and the remaining
 /// maximum's reading checks are not written; and that a scrape with no view writes none
 /// of them. Catches a verdict given another's count, a reading or charge written for a host that
-/// has none, a family of the deleted projection still written, and a family written while the
+/// has none, a host refused for want of swap written as 0 or one not refused as 1, a family of the deleted projection still written, and a family written while the
 /// shadow is off.
 #[test]
 fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_reading_and_charge() {
@@ -26,6 +27,7 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_reading_and_ch
         measured_bytes: Some(5 << 30),
         remaining_bytes: Some(2 << 30),
         judged: None,
+        no_swap: true,
     };
     let view = MemoryShadowView {
         remaining_same: 5,
@@ -48,6 +50,7 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_reading_and_ch
     assert!(!text.contains("js_host_memory_measured_bytes"), "{text}");
     assert!(!text.contains("js_memory_remaining_max"), "{text}");
     assert!(!text.contains("js_host_memory_remaining_max"), "{text}");
+    assert!(!text.contains("js_host_memory_no_swap"), "{text}");
     let seen = super::render::Snapshot {
         memory: Some(view),
         ..none
@@ -63,7 +66,10 @@ fn a_memory_shadow_view_is_written_as_its_verdicts_and_each_hosts_reading_and_ch
         "# TYPE js_host_memory_measured_bytes gauge\n\
             js_host_memory_measured_bytes{host=\"host-a\"} 5368709120\n# HELP",
         "# TYPE js_host_memory_remaining_max_bytes gauge\n\
-            js_host_memory_remaining_max_bytes{host=\"host-a\"} 2147483648\n",
+            js_host_memory_remaining_max_bytes{host=\"host-a\"} 2147483648\n# HELP",
+        "# TYPE js_host_memory_no_swap gauge\n\
+            js_host_memory_no_swap{host=\"host-a\"} 1\n\
+            js_host_memory_no_swap{host=\"host-b\"} 0\n",
     ];
     for part in wanted {
         assert!(text.contains(part), "{part}\n{text}");

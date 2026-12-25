@@ -304,9 +304,12 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
   farm sends the action's target, kind and output path as the history key and the target and kind as the label, so the target
   class holds a new action's sibling actions' runs. The mean memory charge reads it before the fallback class
   (`memory-host-charge.md`, section 3.4 and step G); the booking above does not.
-- The CPU curves follow the same rule. While profiles are kept, each run also teaches its fallback class's profiles. A job whose
-  own class has no curve (no CPU run kept) has its fallback class's curve when that has one: recorded under `--placement-kind-curves shadow`,
-  booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve").
+- The CPU curves follow the rule of the mean memory charge, not the booking's. While profiles are kept, each run also teaches
+  its target class's and its fallback class's profiles. A job whose own class has no curve (no CPU run kept) books its target
+  class's curve when that has one, in every kind mode; else it has its fallback class's curve when that has one: recorded under
+  `--placement-kind-curves shadow`, booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve"). Its flat
+  CPU on a curve host, while it has no curve, is likewise the first of its own class's, its target class's, its fallback
+  class's and its client's that has a CPU sample.
 - The kill floor of the job's own class applies on every path. The fallback's own floor is part of what the fallback asks for
   only while the fallback's kills are frequent: while it is raise-only, after two kill events within 256 of its runs, for 7 days
   after the second. A kill belongs to the key that was killed: one kill of one target, at a booking that is no limit on the farm's

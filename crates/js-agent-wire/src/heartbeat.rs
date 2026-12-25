@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use js_types::{SWAP_BYTES_KEY, Shape, ZSWAP_KEY};
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -324,6 +325,44 @@ pub struct Heartbeat {
     /// before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seq: Option<u64>,
+    /// The host's swap size, in bytes, as the agent reads it now (the hello's
+    /// [`crate::Hello::swap_bytes`], read again: `SwapTotal` of `/proc/meminfo`), at most
+    /// [`limits::MAX_MEMORY_BYTES`]. Absent means what the session's hello said: the agent sends
+    /// it in every heartbeat of a session whose hello said otherwise, so a swap set up after the
+    /// agent started reaches whichever server takes the next beat without a new hello, which
+    /// writes it over the host's claim ([`swap_claim`]). A server from before the field ignores
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_bytes: Option<u64>,
+    /// Whether zswap is on, as the agent reads it now (the hello's [`crate::Hello::zswap`], read
+    /// again). Absent means what the session's hello said, sent as [`Heartbeat::swap_bytes`] is.
+    /// A server from before the field ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zswap: Option<bool>,
+}
+
+/// The claim a host whose last claim was `claim` has after a heartbeat that reported the swap
+/// facts `swap_bytes` and `zswap` ([`Heartbeat::swap_bytes`], [`Heartbeat::zswap`]): `claim` with
+/// each fact reported written over it as [`crate::Hello::to_shape`] writes a hello's
+/// (`swap-bytes` its value in bytes, `zswap` `true` when on and absent when off), when that
+/// changes it; `None` when the beat reported neither, or only what `claim` already says.
+#[must_use]
+pub fn swap_claim(claim: &Shape, swap_bytes: Option<u64>, zswap: Option<bool>) -> Option<Shape> {
+    let mut capabilities = claim.capabilities().clone();
+    if let Some(swap) = swap_bytes {
+        capabilities.insert(SWAP_BYTES_KEY.to_owned(), swap.to_string());
+    }
+    match zswap {
+        Some(true) => {
+            capabilities.insert(ZSWAP_KEY.to_owned(), "true".to_owned());
+        }
+        Some(false) => {
+            capabilities.remove(ZSWAP_KEY);
+        }
+        None => {}
+    }
+    let changed = capabilities != *claim.capabilities();
+    changed.then(|| Shape::new(claim.resources().clone(), capabilities))
 }
 
 /// The server's verdict on a [`RunResult`] (and, in a [`JobResultAck`], on a job's result).
@@ -527,6 +566,8 @@ impl fmt::Debug for Heartbeat {
             .field("jobs", &self.jobs)
             .field("retired_jobs", &self.retired_jobs)
             .field("log_grant_state", &self.log_grant_state)
+            .field("swap_bytes", &self.swap_bytes)
+            .field("zswap", &self.zswap)
             .finish()
     }
 }
@@ -561,6 +602,9 @@ impl Heartbeat {
         }
         if let Some(gib) = self.disk_gib {
             check::range(at.field("disk_gib"), gib, 0, limits::MAX_DISK_GIB)?;
+        }
+        if let Some(swap) = self.swap_bytes {
+            check::range(at.field("swap_bytes"), swap, 0, limits::MAX_MEMORY_BYTES)?;
         }
         if let Some(down) = &self.providers_down {
             check_providers_down(at.field("providers_down"), down)?;
