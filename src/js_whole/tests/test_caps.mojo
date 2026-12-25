@@ -5,12 +5,14 @@
 #
 # The ported tests of crates/js-whole/src/caps.rs, in its order:
 # `capable_count_excludes_tainted_denied_releasing_and_counts_lost`,
-# `ceiling_is_the_smaller_of_the_two`, `ceiling_saturates_at_zero`,
+# `ceiling_is_the_smaller_of_the_two`, `with_no_max_whole_node_the_capable_
+# hosts_are_the_ceiling`, `ceiling_saturates_at_zero`,
 # `below_every_limit_is_allowed`, `ceiling_blocks_at_the_limit_and_not_below`,
 # `keep_for_ordinary_blocks_when_it_is_what_binds`, `keeping_more_than_the_
 # capable_hosts_blocks_everything_as_keep_for_ordinary`, `with_nothing_kept_
 # the_capable_hosts_bound_is_the_ceiling`, `max_whole_node_wins_the_name_when_
-# both_bind`, `max_draining_blocks_at_the_limit_and_not_below`, `per_consumer_
+# both_bind`, `with_no_max_whole_node_the_capable_hosts_block_at_the_limit_
+# and_not_below`, `max_draining_blocks_at_the_limit_and_not_below`, `per_consumer_
 # blocks_at_the_limit_and_not_below`, `no_per_consumer_limit_never_blocks`,
 # `excess_drops_newest_reservations_first`, `no_excess_drops_nothing`, `excess_
 # never_returns_a_held_mark_when_held_alone_exceed_the_ceiling`, `equal_times_
@@ -56,7 +58,7 @@ def _no_per() -> Optional[UInt64]:
 
 def _limits() -> Limits:
     return Limits(
-        max_whole_node=3,
+        max_whole_node=Optional[UInt64](3),
         capable_hosts=10,
         keep_for_ordinary=1,
         max_draining=2,
@@ -125,17 +127,24 @@ def test_capable_count_excludes_tainted_denied_releasing_and_counts_lost() raise
 
 
 def test_ceiling_is_the_smaller_of_the_two() raises:
-    assert_equal(ceiling(2, 10, 1), UInt64(2))
-    assert_equal(ceiling(10, 4, 1), UInt64(3))
-    assert_equal(ceiling(3, 4, 1), UInt64(3))
-    assert_equal(ceiling(4, 4, 0), UInt64(4))
+    assert_equal(ceiling(Optional[UInt64](2), 10, 1), UInt64(2))
+    assert_equal(ceiling(Optional[UInt64](10), 4, 1), UInt64(3))
+    assert_equal(ceiling(Optional[UInt64](3), 4, 1), UInt64(3))
+    assert_equal(ceiling(Optional[UInt64](4), 4, 0), UInt64(4))
+
+
+def test_with_no_max_whole_node_the_capable_hosts_are_the_ceiling() raises:
+    assert_equal(ceiling(_no_per(), 15, 0), UInt64(15))
+    assert_equal(ceiling(_no_per(), 15, 2), UInt64(13))
+    assert_equal(ceiling(_no_per(), 0, 0), UInt64(0))
+    assert_equal(ceiling(_no_per(), 1, 3), UInt64(0))
 
 
 def test_ceiling_saturates_at_zero() raises:
-    assert_equal(ceiling(5, 1, 3), UInt64(0))
-    assert_equal(ceiling(5, 0, 1), UInt64(0))
+    assert_equal(ceiling(Optional[UInt64](5), 1, 3), UInt64(0))
+    assert_equal(ceiling(Optional[UInt64](5), 0, 1), UInt64(0))
     # Keeping exactly the capable hosts leaves none, without a wrap.
-    assert_equal(ceiling(5, 3, 3), UInt64(0))
+    assert_equal(ceiling(Optional[UInt64](5), 3, 3), UInt64(0))
 
 
 def test_below_every_limit_is_allowed() raises:
@@ -149,7 +158,7 @@ def test_ceiling_blocks_at_the_limit_and_not_below() raises:
 
 def test_keep_for_ordinary_blocks_when_it_is_what_binds() raises:
     var l = _limits()
-    l.max_whole_node = 10
+    l.max_whole_node = Optional[UInt64](10)
     l.capable_hosts = 4
     l.keep_for_ordinary = 1
     assert_equal(_verdict(_counts(3, 0, 0), l), "KeepForOrdinary")
@@ -158,7 +167,7 @@ def test_keep_for_ordinary_blocks_when_it_is_what_binds() raises:
 
 def test_keeping_more_than_the_capable_hosts_blocks_everything_as_keep_for_ordinary() raises:
     var l = _limits()
-    l.max_whole_node = 10
+    l.max_whole_node = Optional[UInt64](10)
     l.capable_hosts = 1
     l.keep_for_ordinary = 3
     assert_equal(_verdict(_counts(0, 0, 0), l), "KeepForOrdinary")
@@ -166,7 +175,7 @@ def test_keeping_more_than_the_capable_hosts_blocks_everything_as_keep_for_ordin
 
 def test_with_nothing_kept_the_capable_hosts_bound_is_the_ceiling() raises:
     var l = _limits()
-    l.max_whole_node = 10
+    l.max_whole_node = Optional[UInt64](10)
     l.capable_hosts = 4
     l.keep_for_ordinary = 0
     assert_equal(_verdict(_counts(4, 0, 0), l), "Ceiling")
@@ -175,10 +184,24 @@ def test_with_nothing_kept_the_capable_hosts_bound_is_the_ceiling() raises:
 
 def test_max_whole_node_wins_the_name_when_both_bind() raises:
     var l = _limits()
-    l.max_whole_node = 3
+    l.max_whole_node = Optional[UInt64](3)
     l.capable_hosts = 4
     l.keep_for_ordinary = 1
     assert_equal(_verdict(_counts(3, 0, 0), l), "Ceiling")
+
+
+def test_with_no_max_whole_node_the_capable_hosts_block_at_the_limit_and_not_below() raises:
+    var l = Limits(
+        max_whole_node=_no_per(),
+        capable_hosts=15,
+        keep_for_ordinary=0,
+        max_draining=20,
+        per_consumer=_no_per(),
+    )
+    assert_equal(_verdict(_counts(0, 0, 0), l), "ok")
+    assert_equal(_verdict(_counts(14, 0, 0), l), "ok")
+    assert_equal(_verdict(_counts(15, 0, 0), l), "Ceiling")
+    assert_equal(_verdict(_counts(16, 0, 0), l), "Ceiling")
 
 
 def test_max_draining_blocks_at_the_limit_and_not_below() raises:
@@ -312,7 +335,7 @@ def test_the_records_equal_their_copies_until_a_field_differs() raises:
     var l = _limits()
     assert_true(l == l.copy())
     var m = l.copy()
-    m.max_whole_node = 4
+    m.max_whole_node = Optional[UInt64](4)
     assert_false(l == m)
     m = l.copy()
     m.capable_hosts = 9
@@ -341,6 +364,7 @@ def test_the_records_equal_their_copies_until_a_field_differs() raises:
 def main() raises:
     test_capable_count_excludes_tainted_denied_releasing_and_counts_lost()
     test_ceiling_is_the_smaller_of_the_two()
+    test_with_no_max_whole_node_the_capable_hosts_are_the_ceiling()
     test_ceiling_saturates_at_zero()
     test_below_every_limit_is_allowed()
     test_ceiling_blocks_at_the_limit_and_not_below()
@@ -348,6 +372,7 @@ def main() raises:
     test_keeping_more_than_the_capable_hosts_blocks_everything_as_keep_for_ordinary()
     test_with_nothing_kept_the_capable_hosts_bound_is_the_ceiling()
     test_max_whole_node_wins_the_name_when_both_bind()
+    test_with_no_max_whole_node_the_capable_hosts_block_at_the_limit_and_not_below()
     test_max_draining_blocks_at_the_limit_and_not_below()
     test_per_consumer_blocks_at_the_limit_and_not_below()
     test_no_per_consumer_limit_never_blocks()

@@ -52,8 +52,8 @@ from js_whole.caps import (
     may_reserve,
 )
 
-assert_equal(ceiling(10, 4, 1), UInt64(3))
-var limits = Limits(10, 4, 1, 2, Optional[UInt64]())
+assert_equal(ceiling(Optional[UInt64](10), 4, 1), UInt64(3))
+var limits = Limits(Optional[UInt64](10), 4, 1, 2, Optional[UInt64]())
 var blocked = may_reserve(Counts(3, 0, 0), limits)
 assert_true(blocked.value() == Blocked.KeepForOrdinary())
 assert_false(Bool(may_reserve(Counts(2, 0, 0), limits)))
