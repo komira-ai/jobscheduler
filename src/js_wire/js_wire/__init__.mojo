@@ -22,7 +22,7 @@ from .dispatch import DISPATCH_CAPABILITY, DISPATCH_PATH, DispatchAck, DispatchK
 from .env import check_env
 from .error import Rule, ValidationError
 from .files import RunFile, validate_files
-from .heartbeat import Heartbeat
+from .heartbeat import Heartbeat, swap_claim
 from .held import HeldRun
 from .hello import Hello, HelloReply, InstanceIdentity, Refused, Welcome
 from .identity import SignedIdentity

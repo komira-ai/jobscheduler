@@ -1,8 +1,10 @@
 # =============================================================================
-# heartbeat.mojo: the periodic message, agent to server: `Heartbeat`, and the
-# check of its `providers_down` list (`check_providers_down`).
+# heartbeat.mojo: the periodic message, agent to server: `Heartbeat`, the
+# check of its `providers_down` list (`check_providers_down`), and the claim a
+# beat's swap facts make of a host's (`swap_claim`).
 #
-# The port of `Heartbeat`, its `Debug` and `check_providers_down` of
+# The port of `Heartbeat`, its `Debug`, `check_providers_down` and
+# `swap_claim` of
 # crates/js-agent-wire/src/heartbeat.rs. `HeartbeatReply` is in reply.mojo;
 # `HeldRun`/`check_held` are in held.mojo; `RunResult`, `Taint` and
 # `ExclusiveRefusal` are in run_result.mojo.
@@ -20,6 +22,7 @@
 
 from json import JsonValue
 
+from js_types import SWAP_BYTES_KEY, ZSWAP_KEY, Shape
 from js_types._debug import debug_quoted
 
 from .check import At, count, distinct_strings, host_id, in_range, opt_ident, session
@@ -55,7 +58,7 @@ from .codec import (
 )
 from .error import Rule, ValidationError
 from .held import HeldRun, check_held
-from .limits import MAX_CAPABILITIES, MAX_DISK_GIB, MAX_RESULTS
+from .limits import MAX_CAPABILITIES, MAX_DISK_GIB, MAX_MEMORY_BYTES, MAX_RESULTS
 from .load import NodeLoad, lenient_load
 from .log_sink import LogGrantState, lenient_log_grant_state
 from .per_job import HeldJob, check_ids, check_jobs
@@ -123,6 +126,12 @@ struct Heartbeat(Copyable, Movable, Writable):
     # The beat's sequence in its session: the agent raises it for every
     # heartbeat it sends, and starts it again at 1 after each welcome.
     var seq: Optional[UInt64]
+    # The host's swap size in bytes as the agent reads it now, at most
+    # `MAX_MEMORY_BYTES`; absent means what the session's hello said.
+    var swap_bytes: Optional[UInt64]
+    # Whether zswap is on, as the agent reads it now; absent means what the
+    # session's hello said.
+    var zswap: Optional[Bool]
 
     def __init__(out self, var host_id: String, epoch: UInt64, var session: String, phase: Phase):
         """A heartbeat of the four required members; the lists are empty and
@@ -145,6 +154,8 @@ struct Heartbeat(Copyable, Movable, Writable):
         self.retired_jobs = List[String]()
         self.log_grant_state = None
         self.seq = None
+        self.swap_bytes = None
+        self.zswap = None
 
     @staticmethod
     def from_json(v: JsonValue) raises DecodeError -> Self:
@@ -189,6 +200,8 @@ struct Heartbeat(Copyable, Movable, Writable):
         if grant_at >= 0:
             out.log_grant_state = lenient_log_grant_state(v.children[grant_at])
         out.seq = opt_u64(v, "seq")
+        out.swap_bytes = opt_u64(v, "swap_bytes")
+        out.zswap = opt_bool(v, "zswap")
         return out^
 
     @staticmethod
@@ -249,6 +262,9 @@ struct Heartbeat(Copyable, Movable, Writable):
             member(buf, sep, "log_grant_state")
             self.log_grant_state.value().write_json(buf)
         put_opt_u64(buf, sep, "seq", self.seq)
+        put_opt_u64(buf, sep, "swap_bytes", self.swap_bytes)
+        if self.zswap:
+            put_bool(buf, sep, "zswap", self.zswap.value())
         end_object(buf)
 
     def encode(self) -> String:
@@ -260,7 +276,7 @@ struct Heartbeat(Copyable, Movable, Writable):
     def validate(self) raises ValidationError:
         """Checks the heartbeat against every bound of `limits`: the host id,
         the session when present, the held runs and results (no run id twice
-        in either), the taints, the disk, the providers down, the jobs and
+        in either), the taints, the disk, the swap size, the providers down, the jobs and
         the retired job ids, and the exclusive reports. It reads no state:
         whether the epoch is current and whether the host is known is the
         server's."""
@@ -283,6 +299,8 @@ struct Heartbeat(Copyable, Movable, Writable):
             self.taint_cleared.value().check_at(at)
         if self.disk_gib:
             in_range(at.at("disk_gib"), self.disk_gib.value(), 0, MAX_DISK_GIB)
+        if self.swap_bytes:
+            in_range(at.at("swap_bytes"), self.swap_bytes.value(), 0, MAX_MEMORY_BYTES)
         if self.providers_down:
             check_providers_down(at.at("providers_down"), self.providers_down.value())
         check_jobs(at, self.jobs)
@@ -378,6 +396,8 @@ struct Heartbeat(Copyable, Movable, Writable):
             )
         else:
             writer.write("None")
+        writer.write(", swap_bytes: ", _debug_opt_u64(self.swap_bytes))
+        writer.write(", zswap: ", _debug_opt_bool(self.zswap))
         writer.write(" }")
 
 
@@ -484,3 +504,22 @@ def _debug_result(r: RunResult) -> String:
         + tail
         + " }"
     )
+
+
+def swap_claim(claim: Shape, swap_bytes: Optional[UInt64], zswap: Optional[Bool]) -> Optional[Shape]:
+    """The claim a host whose last claim was `claim` has after a heartbeat
+    that reported `swap_bytes` and `zswap`: `claim` with each reported fact
+    written over it as a hello writes it (`swap-bytes` the size in decimal
+    bytes, `zswap` `true` when on and absent when off), or none when that
+    changes nothing."""
+    var capabilities = claim.capabilities()
+    if swap_bytes:
+        _ = capabilities.insert(String(SWAP_BYTES_KEY), String(swap_bytes.value()))
+    if zswap:
+        if zswap.value():
+            _ = capabilities.insert(String(ZSWAP_KEY), "true")
+        else:
+            _ = capabilities.remove(String(ZSWAP_KEY))
+    if capabilities == claim.capabilities():
+        return None
+    return Shape(claim.resources(), capabilities^)

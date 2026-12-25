@@ -42,6 +42,7 @@ mojo_library(
         "tests/test_env.mojo",
         "tests/test_fixtures.mojo",
         "tests/test_heartbeat_check.mojo",
+        "tests/test_heartbeat_swap.mojo",
         "tests/test_heartbeat_wire.mojo",
         "tests/test_hello.mojo",
         "tests/test_hello_wire.mojo",

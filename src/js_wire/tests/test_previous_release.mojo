@@ -153,7 +153,8 @@ def test_a_v0_1_208_heartbeat_with_held_runs_results_and_jobs_decodes_with_every
     and a retired job decodes, passes the checks, reads each part as the
     release wrote it and encodes back to the same JSON. Catches a heartbeat
     field the current types drop or refuse: a refused heartbeat is an agent
-    the server can no longer hear."""
+    the server can no longer hear. It carries no swap facts, and reads with
+    none."""
     var text = _read("v0.1.208/heartbeat.json")
     var beat = Heartbeat.decode(text)
     beat.validate()
@@ -177,6 +178,8 @@ def test_a_v0_1_208_heartbeat_with_held_runs_results_and_jobs_decodes_with_every
     assert_equal(beat.jobs[1].result.value().job_id, "job-2")
     assert_equal(len(beat.retired_jobs), 1)
     assert_equal(beat.retired_jobs[0], "job-0")
+    assert_false(Bool(beat.swap_bytes))
+    assert_false(Bool(beat.zswap))
     _same_text(beat.encode(), text, Dict[String, String]())
 
 
