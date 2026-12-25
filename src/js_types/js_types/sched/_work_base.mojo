@@ -691,9 +691,10 @@ struct ResultRef(Copyable, Movable, Equatable, Comparable, Writable):
     digest. Two refs order by identity, then size, as the digests do. It
     writes as Rust's `{:?}` does.
 
-    Built only through `new`. The initializer is internal to the package, and
-    it takes the identity as a vector of exactly `RESULT_REF_ID_LEN` bytes, so
-    no `ResultRef` holds an identity of another length."""
+    Build one with `new`, which takes the identity as a `List` of any length.
+    The keyword initializer takes it as a `SIMD[DType.uint8,
+    RESULT_REF_ID_LEN]`, so no `ResultRef` can hold an identity of another
+    length."""
 
     var _id: SIMD[DType.uint8, RESULT_REF_ID_LEN]
     var _size: UInt64

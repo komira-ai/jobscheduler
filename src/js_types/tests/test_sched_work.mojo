@@ -848,6 +848,7 @@ def test_a_long_id_keeps_its_first_32_bytes() raises:
     assert_true(cut.id() == _bytes(0, 32))
     assert_true(cut == ResultRef.new(_bytes(0, 32), UInt64(9)))
     assert_true(ResultRef.new(_bytes(0, 33), UInt64(9)) == cut)
+    assert_true(ResultRef.new(_bytes(0, 32), UInt64(9)).id() == _bytes(0, 32))
     assert_equal(String(cut), _ref_text(_bytes(0, 32), UInt64(9)))
 
 
@@ -924,6 +925,11 @@ def test_equal_failures_hash_alike_and_a_set_keeps_each_once() raises:
     assert_equal(len(seen), len(once))
     for i in range(len(once)):
         assert_true(once[i] in seen)
+    # A variant other than `Lost` ignores its cause, in equality and in hash.
+    var timeout_with_cause = Failure(tag=UInt8(0), value=LostWhy.Fenced)
+    assert_true(timeout_with_cause == Failure.Timeout())
+    assert_equal(hash(timeout_with_cause), hash(Failure.Timeout()))
+    assert_true(timeout_with_cause in seen)
 
 
 def main() raises:
