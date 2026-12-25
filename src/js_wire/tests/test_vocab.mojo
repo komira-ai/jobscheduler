@@ -28,7 +28,8 @@ def _written_isolation(v: Isolation) -> String:
 def test_every_isolation_reads_and_an_unknown_one_is_refused() raises:
     """`contained` and `host` read and write as themselves, `is_contained`
     holds for the first alone, and a text this version does not know is a
-    decode error: an agent never runs a job it cannot classify. Catches an
+    decode error, as are a number and the object form `{"host":null}`: an
+    agent never runs a job it cannot classify. Catches an
     unknown isolation read as contained."""
     assert_true(Isolation.from_json(parse_document('"contained"')) == Isolation.Contained)
     assert_true(Isolation.from_json(parse_document('"host"')) == Isolation.Host)
@@ -43,12 +44,13 @@ def test_every_isolation_reads_and_an_unknown_one_is_refused() raises:
     except e:
         refused = String(e)
     assert_equal(refused, "unknown variant `vm` for `isolation`")
-    var wrong_kind = False
-    try:
-        _ = Isolation.from_json(parse_document("1"))
-    except e:
-        wrong_kind = True
-    assert_true(wrong_kind)
+    for body in ["1", '{"host":null}']:
+        var wrong_kind = False
+        try:
+            _ = Isolation.from_json(parse_document(body))
+        except e:
+            wrong_kind = True
+        assert_true(wrong_kind, body)
 
 
 def test_an_unknown_held_state_reads_as_unknown() raises:
@@ -119,8 +121,8 @@ def test_an_unknown_ack_reads_as_unknown() raises:
 
 def test_an_unknown_phase_reads_as_quarantined() raises:
     """Each phase reads and writes its text; an unknown phase reads as
-    `Quarantined`, which takes no work, and a number is refused. Catches an
-    unknown phase read as serving."""
+    `Quarantined`, which takes no work, and `null` or a number is refused.
+    Catches an unknown phase read as serving."""
     var names: List[String] = ["serving", "preparing", "restoring", "memory-pressure", "draining", "quarantined", "tainted"]
     var phases: List[Phase] = [
         Phase.Serving, Phase.Preparing, Phase.Restoring, Phase.MemoryPressure, Phase.Draining, Phase.Quarantined,
@@ -135,12 +137,13 @@ def test_an_unknown_phase_reads_as_quarantined() raises:
         assert_equal(String(got), names[i])
     assert_true(Phase.parse("rebooting") == Phase.Quarantined)
     assert_false(Phase.parse("rebooting") != Phase.Quarantined)
-    var refused = False
-    try:
-        _ = Phase.from_json(parse_document("null"))
-    except e:
-        refused = True
-    assert_true(refused)
+    for body in ["null", "1"]:
+        var refused = False
+        try:
+            _ = Phase.from_json(parse_document(body))
+        except e:
+            refused = True
+        assert_true(refused, body)
 
 
 def test_an_unknown_stop_reason_reads_as_unknown() raises:

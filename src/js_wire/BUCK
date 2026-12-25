@@ -48,6 +48,7 @@ mojo_library(
         "tests/test_identity.mojo",
         "tests/test_image.mojo",
         "tests/test_job_usage.mojo",
+        "tests/test_last_wins.mojo",
         "tests/test_load.mojo",
         "tests/test_load_vet.mojo",
         "tests/test_log_sink.mojo",
