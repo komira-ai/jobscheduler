@@ -11,10 +11,13 @@
 //! binds and no other program can take it first. The ports its clients dial (the agents', the
 //! job service's) are relays of the driver's ([`js_testkit::relay::Relay`]), bound once when the
 //! files are written and kept across restarts; each start points them at where the server
-//! listens now.
+//! listens now. A running server holds the relays too, so they stay bound for as long as the
+//! files or any server started from them lives: a driver that keeps the server and lets the
+//! files go still has its clients reach it.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -65,10 +68,11 @@ pub struct Files {
     pub client_token: PathBuf,
     /// The server's certificate (public, PEM), which the driver and the agent trust.
     pub pem: PathBuf,
-    /// The relay in front of the server's agents' listener (`--listen`).
-    agents: Relay,
-    /// The relay in front of the server's job service (`--job-listen`).
-    jobs: Relay,
+    /// The relay in front of the server's agents' listener (`--listen`), shared with every
+    /// server started from these files.
+    agents: Arc<Relay>,
+    /// The relay in front of the server's job service (`--job-listen`), shared the same way.
+    jobs: Arc<Relay>,
 }
 
 impl Files {
@@ -154,7 +158,7 @@ impl Files {
     /// `client_token`; `pem` is its certificate, empty for a server without TLS. The relays its
     /// clients dial are bound here.
     pub fn new(argv: Vec<String>, client_token: PathBuf, pem: PathBuf) -> Files {
-        let (agents, jobs) = (Relay::start(), Relay::start());
+        let (agents, jobs) = (Arc::new(Relay::start()), Arc::new(Relay::start()));
         Files {
             argv,
             agent_port: agents.addr().port(),
@@ -172,11 +176,14 @@ pub struct Server {
     running: Option<Running>,
     pump: Option<Pump>,
     runtime: Runtime,
+    /// The relays of the files it was started from (agents', job service's), held so that its
+    /// clients' ports stay bound while it runs, whether or not the files are kept.
+    _relays: [Arc<Relay>; 2],
 }
 
 impl Server {
-    /// Starts the server with the command line of `files`, and points the relays of `files` at
-    /// where its listeners are.
+    /// Starts the server with the command line of `files`, points the relays of `files` at
+    /// where its listeners are, and holds those relays for as long as it runs.
     pub fn start(files: &Files) -> Server {
         let cli = Cli::try_parse_from(files.argv.clone())
             .unwrap_or_else(|e| panic!("the server refuses the control host's command line: {e}"));
@@ -201,6 +208,7 @@ impl Server {
             running: Some(running),
             pump: Some(pump),
             runtime,
+            _relays: [Arc::clone(&files.agents), Arc::clone(&files.jobs)],
         }
     }
 
