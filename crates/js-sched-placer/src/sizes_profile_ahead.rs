@@ -6,11 +6,16 @@
 //! what a job is charged at a moment of its age does not change as it ages. CPU in millicores,
 //! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling.
 //!
-//! A CPU curve is the job's class's, else (under [`KindCurves::On`]) its kind's; a job whose
-//! class and kind have kept no CPU run, or that has outlived every run of the one it is read by,
-//! has no curve and is charged its flat CPU (the CPU of the first of its class, its kind and its
-//! client that has a CPU sample, the cold CPU of the server when none has, never more than the
-//! cores of a host) for [`FLAT_TERM_MS`] ([`Ahead::term`]).
+//! A CPU curve is the first that has kept a CPU run of the job's class's, its target class's (its
+//! sibling actions', in every kind mode) and (under [`KindCurves::On`]) its kind's: a new action
+//! is read by what its siblings used, and by its kind, which mixes every target of the kind, the
+//! largest compiles with the smallest, only when its target has kept no run. Read at the job's age
+//! a mixed kind is the mean of its runs at least that long, which past the short compiles are the
+//! long ones alone, whatever the job's own target uses. A job none of whose classes has kept a CPU
+//! run, or that has outlived every run of the one it is read by, has no curve and is charged its
+//! flat CPU (the CPU of the first of its class, its target class, its kind and its client that has
+//! a CPU sample, the cold CPU of the server when none has, never more than the cores of a host)
+//! for [`FLAT_TERM_MS`] ([`Ahead::term`]).
 //!
 //! A memory curve is the first, of its class's, its target class's and (under [`KindCurves::On`])
 //! its kind's, that has a point at the job's age: a job that has outlived every run of its class
@@ -27,6 +32,7 @@ use js_types::sched::FarmTime;
 use js_types::{PREDICTION_SLOTS, Slots};
 
 use super::super::{JobSizes, KindCurves, MeanKeys, day_of};
+use crate::curves::TermSource;
 
 /// How long a job with no CPU curve is charged its flat CPU, in milliseconds: as long as a reading
 /// of the host carries what its jobs do not account for (the span of the fade, 62 s). A job with no
@@ -49,14 +55,15 @@ pub(crate) struct Ahead {
     /// The job's curve from the class's: `None` when the class has no curve or the job has
     /// outlived every run it keeps; empty for a job as old as the longest of them (its term is 0).
     pub(crate) curve: Option<JobCurve>,
-    /// Whether the class has a curve: a kept run of the resource, its own or, for CPU, its kind's
-    /// under [`KindCurves::On`] and, for memory, its target class's or (under [`KindCurves::On`])
-    /// its kind's.
+    /// Whether the class has a curve: a kept run of the resource, its own, its target class's or
+    /// (under [`KindCurves::On`]) its kind's.
     pub(crate) has_run: bool,
     /// What the job is charged flat when it has no curve: in millicores for CPU, in bytes for
     /// memory. A CPU figure the history learned is as it learned it, not held to a host's cores
     /// (the caller holds it, per host); the cold CPU is held to the largest host's.
     pub(crate) flat: u64,
+    /// The class [`Ahead::curve`] is read from, [`TermSource::Flat`] when the job has no curve.
+    pub(crate) source: TermSource,
 }
 
 impl Ahead {
@@ -102,11 +109,12 @@ impl JobSizes {
     /// ([`Ahead`]); `None` while no host's bounds are known. `cache` holds the curves read so far
     /// at `now`.
     ///
-    /// A CPU curve is its own class's, else its kind's when the kind mode is [`KindCurves::On`]. A
-    /// memory curve is the first of its own class's, its target class's and (under
-    /// [`KindCurves::On`]) its kind's that has a point at `age_ms`: one the job has outlived, or
-    /// whose last point it has reached, is passed over for the next. Whatever a class's checks
-    /// say, a class that has kept a run has its curve.
+    /// A CPU curve is the first of its own class's, its target class's and (under
+    /// [`KindCurves::On`]) its kind's that has kept a CPU run, read at `age_ms`: a job that has
+    /// outlived that one's runs has no curve, and is not read by the next. A memory curve is the
+    /// first of the same three that has a point at `age_ms`: one the job has outlived, or whose
+    /// last point it has reached, is passed over for the next. Whatever a class's checks say, a
+    /// class that has kept a run has its curve.
     pub(crate) fn ahead_of(
         &self,
         keys: &MeanKeys,
@@ -129,10 +137,12 @@ impl JobSizes {
         };
         let (curve, has_run, flat) = match resource {
             Resource::Cpu => {
-                let held = self.curve_key(keys, kind, (resource, now), cache);
+                let chain = [keys.target.as_ref(), kind];
+                let held = self.curve_key(keys, chain, (resource, now), cache);
                 let curve = held.and_then(|key| cache.get(key, resource));
+                let read = curve.and_then(at).zip(held);
                 let flat = self.flat_cpu_of(keys, day_of(now), bounds);
-                (curve.and_then(at), curve.is_some(), flat)
+                (read, curve.is_some(), flat)
             }
             Resource::Memory => {
                 let chain = [Some(&keys.own), keys.target.as_ref(), kind];
@@ -140,28 +150,36 @@ impl JobSizes {
                 for key in &chain {
                     self.load(key, resource, now, cache);
                 }
-                let kept = chain.iter().filter_map(|key| cache.get(key, resource));
-                let kept: Vec<&ClassCurve> = kept.collect();
+                let kept = chain
+                    .iter()
+                    .filter_map(|key| Some((*key, cache.get(key, resource)?)));
+                let kept: Vec<(&Key, &ClassCurve)> = kept.collect();
                 // The first curve with a point at the job's age: one the job has outlived, or
                 // whose last point it is past, says nothing of what it holds now.
-                let read = kept.iter().map(|curve| at(curve));
-                let curve = read.flatten().find(|curve| !curve.is_empty());
+                let mut read = kept
+                    .iter()
+                    .filter_map(|(key, curve)| Some((at(curve)?, *key)));
+                let curve = read.find(|(curve, _)| !curve.is_empty());
                 let flat = self.mean_memory_under(keys, day_of(now), bounds);
                 (curve, !kept.is_empty(), flat)
             }
         };
+        let source = curve
+            .as_ref()
+            .map_or(TermSource::Flat, |(_, key)| source_of(keys, key));
         Some(Ahead {
-            curve,
+            curve: curve.map(|(curve, _)| curve),
             has_run,
             flat,
+            source,
         })
     }
 
-    /// The curve of the kind of a job of `keys` when the job's class has no CPU curve of its own
-    /// and its kind has one, read at age 0, while kinds are taught ([`KindCurves::Off`] teaches
-    /// none): the curve a job falls back to under [`KindCurves::On`] and the one a placement
-    /// records beside the flat booking under [`KindCurves::Shadow`]. `None` while no host's bounds
-    /// are known.
+    /// The curve of the kind of a job of `keys` when neither the job's class nor its target class
+    /// has a CPU curve and its kind has one, read at age 0, while kinds are taught
+    /// ([`KindCurves::Off`] teaches none): the curve a job falls back to under [`KindCurves::On`]
+    /// and the one a placement records beside the flat booking under [`KindCurves::Shadow`]. `None`
+    /// while no host's bounds are known.
     pub(crate) fn kind_curve_of(
         &self,
         keys: &MeanKeys,
@@ -170,8 +188,8 @@ impl JobSizes {
     ) -> Option<JobCurve> {
         self.bounds.as_ref()?;
         let kind = keys.fallback.as_ref().filter(|_| self.teaches_kinds())?;
-        self.load(&keys.own, Resource::Cpu, now, cache);
-        if cache.get(&keys.own, Resource::Cpu).is_some() {
+        let read_by = self.curve_key(keys, [keys.target.as_ref()], (Resource::Cpu, now), cache);
+        if read_by.is_some() {
             return None;
         }
         self.load(kind, Resource::Cpu, now, cache);
@@ -179,19 +197,17 @@ impl JobSizes {
     }
 
     /// The key whose curve a job of `keys` is read by: its own class's when that has a curve of
-    /// `resource`, else `stand_in`'s when that has one; every curve it looked at is in `cache`.
-    fn curve_key<'k>(
+    /// `resource`, else the first of `stand_ins` (in order, `None` skipped) that has one; every
+    /// curve it looked at is in `cache`.
+    fn curve_key<'k, const N: usize>(
         &self,
         keys: &'k MeanKeys,
-        stand_in: Option<&'k Key>,
+        stand_ins: [Option<&'k Key>; N],
         (resource, now): (Resource, FarmTime),
         cache: &mut CurveCache,
     ) -> Option<&'k Key> {
-        self.load(&keys.own, resource, now, cache);
-        if cache.get(&keys.own, resource).is_some() {
-            return Some(&keys.own);
-        }
-        stand_in.filter(|key| {
+        let mut chain = std::iter::once(&keys.own).chain(stand_ins.into_iter().flatten());
+        chain.find(|key| {
             self.load(key, resource, now, cache);
             cache.get(key, resource).is_some()
         })
@@ -223,11 +239,17 @@ impl JobSizes {
 
     /// What a job whose keys are `keys` is charged flat for its CPU on `day`, in millicores: the
     /// median of the means of the recent runs ([`js_sizing::Summary::curve_cpu_millis`]) of the
-    /// first of its class, its fallback class and its client's whole history that has a CPU sample;
-    /// else the cold CPU set for its operating system, else the server's, held at the cores of the
-    /// largest host. No step, no least booking and no share of a host is applied.
+    /// first of its class, its target class, its fallback class and its client's whole history
+    /// that has a CPU sample; else the cold CPU set for its operating system, else the server's,
+    /// held at the cores of the largest host. No step, no least booking and no share of a host is
+    /// applied.
     fn flat_cpu_of(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
-        let chain = [Some(&keys.own), keys.fallback.as_ref(), Some(&keys.client)];
+        let chain = [
+            Some(&keys.own),
+            keys.target.as_ref(),
+            keys.fallback.as_ref(),
+            Some(&keys.client),
+        ];
         let summaries = self.sizing();
         let learned = chain
             .into_iter()
@@ -241,6 +263,18 @@ impl JobSizes {
             },
             u64::from,
         )
+    }
+}
+
+/// Which of a job's classes, whose keys are `keys`, `key` is: its own, its target class or (any
+/// other) its kind.
+fn source_of(keys: &MeanKeys, key: &Key) -> TermSource {
+    if *key == keys.own {
+        TermSource::Class
+    } else if keys.target.as_ref() == Some(key) {
+        TermSource::Target
+    } else {
+        TermSource::Kind
     }
 }
 
