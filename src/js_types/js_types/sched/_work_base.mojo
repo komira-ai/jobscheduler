@@ -11,6 +11,8 @@
 # differently from Rust.
 # =============================================================================
 
+from std.hashlib import Hashable, Hasher
+
 
 # The length of a `ResultRef`'s identity, in bytes.
 comptime RESULT_REF_ID_LEN: Int = 32
@@ -446,10 +448,14 @@ comptime _F_MISSING_INPUT: UInt8 = 5
 comptime _F_LOST: UInt8 = 6
 
 
-struct Failure(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
+struct Failure(ImplicitlyCopyable, Copyable, Movable, Equatable, Comparable, Hashable, Writable):
     """Why an attempt failed. It writes as its variant, as Rust's `{:?}`
     does (`Timeout`, `Lost(Fenced)`). `value` is the cause, meaningful only for
-    `Lost`."""
+    `Lost`.
+
+    Failures order as Rust's derived `Ord` orders them: by variant, in
+    declaration order, then two `Lost` by their cause. Equal failures hash
+    alike, so a failure can key a `Dict` or a `Set`."""
 
     var _tag: UInt8
     var value: LostWhy
@@ -543,12 +549,39 @@ struct Failure(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
         """Whether this is `Lost`."""
         return self._tag == _F_LOST
 
-    def __eq__(self, other: Self) -> Bool:
+    def _cmp(self, other: Self) -> Int:
+        """-1, 0 or 1 as `self` orders before, with or after `other`: by
+        variant, then a `Lost`'s cause."""
         if self._tag != other._tag:
-            return False
+            if self._tag < other._tag:
+                return -1
+            return 1
         if self._tag == _F_LOST:
-            return self.value == other.value
-        return True
+            return _cmp_u64(UInt64(self.value._v), UInt64(other.value._v))
+        return 0
+
+    def __eq__(self, other: Self) -> Bool:
+        return self._cmp(other) == 0
+
+    def __lt__(self, other: Self) -> Bool:
+        return self._cmp(other) < 0
+
+    def __le__(self, other: Self) -> Bool:
+        return self._cmp(other) <= 0
+
+    def __gt__(self, other: Self) -> Bool:
+        return self._cmp(other) > 0
+
+    def __ge__(self, other: Self) -> Bool:
+        return self._cmp(other) >= 0
+
+    def __hash__[H: Hasher](self, mut hasher: H):
+        """Hashes the variant, and a `Lost`'s cause: what `__eq__` reads."""
+        var cause = UInt8(0)
+        if self._tag == _F_LOST:
+            cause = self.value._v
+        var key: List[UInt8] = [self._tag, cause]
+        hasher.update(Span(key))
 
     def write_to(self, mut writer: Some[Writer]):
         if self._tag == _F_TIMEOUT:
@@ -656,13 +689,17 @@ struct ResultRef(Copyable, Movable, Equatable, Comparable, Writable):
     from a `ResultRef`, and the log codec writes a `ResultRef` through that
     conversion, so the bytes on the log and in the rows are those of the
     digest. Two refs order by identity, then size, as the digests do. It
-    writes as Rust's `{:?}` does."""
+    writes as Rust's `{:?}` does.
 
-    var _id: List[UInt8]
+    Built only through `new`. The initializer is internal to the package, and
+    it takes the identity as a vector of exactly `RESULT_REF_ID_LEN` bytes, so
+    no `ResultRef` holds an identity of another length."""
+
+    var _id: SIMD[DType.uint8, RESULT_REF_ID_LEN]
     var _size: UInt64
 
-    def __init__(out self, *, _id: List[UInt8], _size: UInt64):
-        self._id = _id.copy()
+    def __init__(out self, *, _id: SIMD[DType.uint8, RESULT_REF_ID_LEN], _size: UInt64):
+        self._id = _id
         self._size = _size
 
     @staticmethod
@@ -670,17 +707,17 @@ struct ResultRef(Copyable, Movable, Equatable, Comparable, Writable):
         """The reference to the `size` bytes stored under `id`. The identity
         is 32 bytes: the first 32 of `id`, with zero bytes after a shorter
         one."""
-        var bytes = List[UInt8]()
-        for i in range(RESULT_REF_ID_LEN):
-            if i < len(id):
-                bytes.append(id[i])
-            else:
-                bytes.append(UInt8(0))
+        var bytes = SIMD[DType.uint8, RESULT_REF_ID_LEN](0)
+        for i in range(min(len(id), RESULT_REF_ID_LEN)):
+            bytes[i] = id[i]
         return Self(_id=bytes, _size=size)
 
     def id(self) -> List[UInt8]:
         """The identity of what is stored: 32 bytes."""
-        return self._id.copy()
+        var out = List[UInt8](capacity=RESULT_REF_ID_LEN)
+        for i in range(RESULT_REF_ID_LEN):
+            out.append(self._id[i])
+        return out^
 
     def size(self) -> UInt64:
         """The size of what is stored, in bytes."""
