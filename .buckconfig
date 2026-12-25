@@ -39,20 +39,24 @@
 # of the pages and the site built behind them, with check-dist and the publish bundle on it, the API
 # reference of the protos, the CLI reference of `js` and the skill bundle that docs/docs.toml's [api] and
 # [skill] ask for, and `:docs_mcp`, the site's MCP server (protomcp and the catalog `protodoc catalog`
-# writes, docs/mcp.md), which the root BUCK calls; no release tag holds it yet. A bump is one change: this
+# writes, docs/mcp.md), which the root BUCK calls; no release tag holds it yet. Its Mojo rules compile
+# every program and test for a fixed CPU, `--target-cpu x86-64-v3` on linux x86_64 (its rules/isa.bzl,
+# MOJO_DEFAULT_CPU); without that flag a test is compiled for the CPU of whichever worker compiles it, and
+# its result can depend on the worker. Here that is the tests of the komira packages src/ builds on; the
+# packages of src/ use komira's Mojo rules, whose toolchain names the same CPU. A bump is one change: this
 # line, then the generated tables if `buildrules check` finds them stale (docs/farm.md, "A stale table: the
 # fix is a patch of the run", takes them from the farm), and the farm lane's run of the new pin.
 [external_cell_buildrules]
   git_origin = https://github.com/komira-ai/buildrules
-  commit_hash = e4921f02fb38a4bdd8b00b6bcc0c9329afb2575d
+  commit_hash = fbb876ccbb57b9b4055947b82349224517b683a4
 
 # komira main at the commit below, the one tierstore pins, which has `json` (src/js_types depends on
 # komira//src/json:json) and loads under the buck2 release farm.yml installs. komira's own .buckconfig
-# pins buildrules at an ancestor of the commit above; the commits between them only add to the Mojo and
-# mopm rules (a newer unit-graph format, new pins), and change none that komira's packages use. Only the
-# pin above is read (buildrules is one cell, and the root's pin wins). A bump is one change: this
-# line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
-# at the new commit.
+# pins buildrules at an ancestor of the commit above; the commits between them add to the Mojo and mopm
+# rules (a newer unit-graph format, new pins), and change one thing for komira's packages: the fixed CPU
+# their tests are compiled for (above). Only the pin above is read (buildrules is one cell, and the root's
+# pin wins). A bump is one change: this line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's
+# tools/build/cells/toolchains/ at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
   commit_hash = f8ec3efe1b50f5ca5b21af72da7fe99e7394a46a
