@@ -150,6 +150,28 @@
 #   RequiresMountsFor=, ConditionPathIsMountPoint=/var/lib/js-agent/scratch
 #                         the agent starts only on a mount there, whoever made it: a host with no
 #                         scratch setting and no mount is skipped, as before the oneshot
+#   After=tierstore@a.service tierstore@b.service
+#                         the node's tierstore (the two instances of its update hook) serves the
+#                         FUSE mount the flags file's mount roots are in (/run/tierstore/fs: on a
+#                         farm node --mount-root put and --mount-root-ro trees), and the agent's
+#                         start check exits 2 when a root is not an existing directory. The order
+#                         holds the agent's start job while a start job of either instance is
+#                         queued: at boot, where both are enabled (WantedBy=multi-user.target of
+#                         tierstore's template), both are in multi-user.target's transaction with
+#                         the agent, so the agent starts after each has finished starting.
+#                         That is after the mount when tierstore's unit counts a start finished at
+#                         the READY=1 its process sends once the mount is served (Type=notify); of
+#                         a Type=simple unit, a start is finished when its process runs. After=
+#                         alone, no Wants=: either instance may start at any time, and a start of
+#                         the idle one is the start of a hand-over (the header of tierstore's
+#                         tierstore@.service says both), so a Wants= would hand
+#                         tierstore over at every start of the agent (Restart=always among them).
+#                         No Requires=, BindsTo= or PartOf=: an instance stops at the end of each
+#                         hand-over, and those would stop the agent with it, which drains its
+#                         jobs. Not RequiresMountsFor=/run/tierstore/fs either: systemd knows a
+#                         mount a process makes only once it is there, as a mount with no unit
+#                         file, so that line would wait for nothing. On a host without tierstore
+#                         the two names are of no unit and order nothing
 # No container engine is in After= and none is pulled in.
 #
 # Like js-agent.service, the unit runs as root with no sandboxing (the agent reads /proc/1/ns and
@@ -158,7 +180,7 @@
 [Unit]
 Description=jobscheduler agent (crun runtime)
 Documentation=https://github.com/komira-ai/jobscheduler
-After=network-online.target js-agent-crun-gpu.service js-agent-crun-scratch.service
+After=network-online.target js-agent-crun-gpu.service js-agent-crun-scratch.service tierstore@a.service tierstore@b.service
 Wants=network-online.target js-agent-crun-gpu.service
 Requires=js-agent-crun-scratch.service
 Conflicts=js-agent.service

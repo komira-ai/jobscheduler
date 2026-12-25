@@ -264,6 +264,8 @@ impl Cell {
             providers_down: None,
             jobs,
             retired_jobs: Vec::new(),
+            swap_bytes: None,
+            zswap: None,
             log_grant_state: Some(self.grant.state()),
         };
         let body = serde_json::to_value(&beat).expect("a heartbeat");

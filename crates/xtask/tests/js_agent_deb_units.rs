@@ -35,6 +35,10 @@ const HEALTH: &str = "127.0.0.1:7311";
 const INSTALLED_UNIT: &str = "/usr/lib/systemd/system/js-agent-crun.service";
 /// The scratch oneshot's name, which the unit requires and starts after.
 const SCRATCH_NAME: &str = "js-agent-crun-scratch.service";
+/// The two instances of the node's tierstore, which serves the mount the agent's mount roots are in.
+const TIERSTORE_A: &str = "tierstore@a.service";
+/// The other instance; either may be the one that serves.
+const TIERSTORE_B: &str = "tierstore@b.service";
 /// The cutover bound of the hook manifest (`cargo xtask release desired`, `timeoutSecs.cutover`).
 const CUTOVER_SECS: u64 = 4320;
 /// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host a
@@ -366,7 +370,9 @@ fn the_unit_requires_and_starts_after_the_scratch_oneshot() {
     let after = unit_value(&unit, "[Unit]", "After");
     assert_eq!(
         after,
-        format!("network-online.target js-agent-crun-gpu.service {SCRATCH_NAME}")
+        format!(
+            "network-online.target js-agent-crun-gpu.service {SCRATCH_NAME} {TIERSTORE_A} {TIERSTORE_B}"
+        )
     );
     assert!(
         !unit_value(&unit, "[Unit]", "Wants").contains(SCRATCH_NAME),
@@ -439,6 +445,41 @@ fn the_unit_requires_and_starts_after_the_scratch_oneshot() {
         (packaged.text, packaged.mode),
         (Some(scratch.as_str()), 0o644)
     );
+}
+
+/// Both units, the package's and the farm's, start the agent after both instances of the node's
+/// tierstore, and name them in no other dependency: no `Wants=` (a start of the idle instance is
+/// the start of a hand-over, so a pull-in would hand tierstore over at every start of the agent),
+/// and no `Requires=`, `Requisite=`, `BindsTo=`, `PartOf=` or `Upholds=` (an instance stops at the
+/// end of each hand-over, and the agent must not stop with it). No unit line names tierstore's
+/// mount: systemd knows that mount only once tierstore has made it.
+///
+/// Catches an agent unit with no order on tierstore, which starts at boot beside it and exits 2
+/// on a mount root that is not there yet, an order on one instance alone, and a dependency that
+/// pulls in or stops with an instance.
+#[test]
+fn the_units_start_after_both_tierstore_instances_and_pull_in_or_stop_with_neither() {
+    for path in [UNIT, FARM_UNIT] {
+        let text = read(path);
+        let after = unit_value(&text, "[Unit]", "After");
+        let after: Vec<&str> = after.split_whitespace().collect();
+        for instance in [TIERSTORE_A, TIERSTORE_B] {
+            assert_eq!(
+                after.iter().filter(|name| **name == instance).count(),
+                1,
+                "{path}: After= names {instance} once"
+            );
+        }
+        for (section, key, value) in assignments(&text) {
+            if key == "After" {
+                continue;
+            }
+            assert!(
+                !value.contains("tierstore"),
+                "{path}: {section} {key}={value} names tierstore outside After="
+            );
+        }
+    }
 }
 
 /// The agent's parser takes the scratch volume in the flags file the unit expands, and gives it

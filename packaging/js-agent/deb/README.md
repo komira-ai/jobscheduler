@@ -80,8 +80,8 @@ two items, at the abort steps that put a configured package back):
    left, and its SHA-256 is named on standard error; a link or a directory there is left and
    named. None of these fails the install, and neither does a reload that fails nor a host
    without `systemctl` (each is said on standard error). No other file is touched, the drop-in
-   directory included, and a second install finds nothing to do. The agent does not rest on the
-   ordering: its start check waits for tierstore's mount root (below).
+   directory included, and a second install finds nothing to do. The unit's own `After=` on both
+   instances takes the drop-in's place, with no `Wants=` (below, "The order on tierstore").
 5. On `configure` only, on a host booted with systemd (`/run/systemd/system` exists), it runs
    `systemctl daemon-reload`, so systemd holds the slice drop-in, which sets `jobscheduler.slice`
    no memory limit, and then `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`,
@@ -170,6 +170,34 @@ pins the units against the farm unit and the hook's params.
 The unit is in `/usr/lib/systemd/system`, so an operator's override is a drop-in in
 `/etc/systemd/system/js-agent-crun.service.d` (`systemctl edit js-agent-crun`), and the GPU oneshot
 reads that directory for the `ExecStart=` it extends (`--dropin-dir`).
+
+## The order on tierstore
+
+On a farm node the flags file's mount roots are in tierstore's FUSE mount (`--mount-root
+put=/run/tierstore/fs/put`, `--mount-root-ro trees=/run/tierstore/fs/trees`), and the agent's
+start check exits 2 when a root is not an existing directory (`--mount-root put: not an existing
+directory`). So the unit starts after both instances of tierstore's update hook,
+`After=tierstore@a.service tierstore@b.service`. The order holds the agent's start job while a
+start job of either instance is queued: at boot, where both instances are enabled (tierstore's
+template `tierstore@.service` has `WantedBy=multi-user.target`), multi-user.target starts both
+instances and the agent in one transaction, so the agent starts once each instance has finished
+starting. A start of the agent at another time is held only by an instance that is starting then. A start of
+tierstore's unit is finished at the `READY=1` its process sends once the mount is served only when
+the unit is `Type=notify`; a `Type=simple` unit's start is finished when its process runs, before the
+mount, and the agent's first start can then still find no root and wait for `Restart=always`.
+
+The unit names the instances in no other line. `Wants=` would pull the idle instance in at every
+start of the agent (a restart by `Restart=always` among them), and a start of the idle instance is,
+to tierstore, the start of a hand-over: tierstore's template has no start condition, and either
+instance may be started at any time and takes the sockets and the mount of the one that serves
+(its header in tierstore's `packaging/hostkeeper/units/tierstore@.service`; the old drop-in's
+"only the one whose marker exists starts" was of the template before it). `Requires=`, `BindsTo=` and `PartOf=` would stop the agent,
+and drain its jobs, when an instance stops at the end of a hand-over. `RequiresMountsFor=/run/tierstore/fs`
+would wait for nothing: systemd knows a mount that a process makes only once it is there, as a mount
+with no unit file, and makes no unit wait for such a mount. On a host without tierstore the two names
+are of no unit and order nothing. `crates/js-agent/tests/crun_supervisor/tierstore_order.rs` applies
+the order in real systemd, against a stand-in tierstore template that reports its start finished once
+it has made the root.
 
 ## The scratch filesystem
 

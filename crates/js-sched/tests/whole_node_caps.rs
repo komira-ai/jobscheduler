@@ -31,7 +31,7 @@ fn cfg(edit: impl FnOnce(&mut WholeNodeConfig)) -> WholeNodeConfig {
     let mut c = WholeNodeConfig {
         max_draining: 9,
         drain_deadline_ms: Some(3_600_000),
-        ..WholeNodeConfig::dedicated(9)
+        ..WholeNodeConfig::dedicated(Some(9))
     };
     edit(&mut c);
     c
@@ -116,7 +116,7 @@ both_rules! {
 /// first two requests hold a worker each and the third, though a third worker is busy and
 /// free of holds, holds none and says the ceiling stopped it.
 fn max_whole_node_blocks_the_request_past_it() {
-    let (mut f, _) = busy(Some(cfg(|c| c.max_whole_node = 2)), &["a", "b", "c"]);
+    let (mut f, _) = busy(Some(cfg(|c| c.max_whole_node = Some(2))), &["a", "b", "c"]);
     let first = ask(&mut f);
     let second = ask(&mut f);
     let third = ask(&mut f);
@@ -129,7 +129,7 @@ fn max_whole_node_blocks_the_request_past_it() {
 both_rules! {
 /// Catches: the cap one too low: with three as the cap, all three requests hold a worker.
 fn one_below_max_whole_node_every_request_holds() {
-    let (mut f, _) = busy(Some(cfg(|c| c.max_whole_node = 3)), &["a", "b", "c"]);
+    let (mut f, _) = busy(Some(cfg(|c| c.max_whole_node = Some(3))), &["a", "b", "c"]);
     let asked: Vec<OperationId> = (0..3).map(|_| ask(&mut f)).collect();
     let mut held: Vec<WorkerId> = asked.iter().map(|op| marked(&f, *op)).collect();
     held.sort();
@@ -143,7 +143,7 @@ both_rules! {
 /// request holds empties and is granted to it, and with one as the cap the second
 /// request, though a worker is busy and free of holds, is stopped by the ceiling.
 fn a_held_whole_lease_counts_toward_max_whole_node() {
-    let (mut f, grants) = busy(Some(cfg(|c| c.max_whole_node = 1)), &["a", "b"]);
+    let (mut f, grants) = busy(Some(cfg(|c| c.max_whole_node = Some(1))), &["a", "b"]);
     let first = ask(&mut f);
     let at = marked(&f, first);
     let own = grants.iter().find(|g| g.worker == at).unwrap();
@@ -599,7 +599,7 @@ both_rules! {
 /// Catches: a head hold counted as a whole mark: with one whole worker allowed and a
 /// head holding `a`, the whole-machine request still holds `b`, not `a`, and has a mark.
 fn a_head_hold_is_not_a_whole_mark() {
-    let config = cfg(|c| c.max_whole_node = 1);
+    let config = cfg(|c| c.max_whole_node = Some(1));
     let (mut r, head) = head_held(config, &["a", "b"]);
     let op = whole_request(&mut r);
     assert_eq!(r.s.reservation(op), Some(&load_rig::w("b")));

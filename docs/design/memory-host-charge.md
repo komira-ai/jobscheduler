@@ -603,7 +603,7 @@ Built (the change after komira-ai/jobscheduler#1474).
   memory curve, and is charged by the mean charge when it is true.
 - **One charge.** Every judged host is charged by the mean charge. A judged host whose hello reports no swap behind
   its jobs (Linux: `swap-bytes` above 0 with `zswap` on is the swap; Mac: `compressor` true) is refused every queued
-  job as `memory-no-swap`, with the swap facts its hello stated. No margin takes the place of swap. A host that
+  job as `memory-no-swap`, with the swap facts its agent stated (in its hello or a heartbeat since). No margin takes the place of swap. A host that
   reports no cap (Linux) or no compressor fact (Mac) is not judged, and books flat as before.
 - **Deleted from the charge** (section 4): the 90th percentile by run, the margin x1.2 + 128 MiB, the thin-class
   largest run, the class live floor, the report at every slot, the largest of the ages a slot covers, and the cap at

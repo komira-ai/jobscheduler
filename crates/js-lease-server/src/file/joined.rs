@@ -477,7 +477,7 @@ mod tests {
     fn dedicated() -> WholeNodeConfig {
         WholeNodeConfig {
             regain_grace_ms: millis(PATH_GRACE),
-            ..WholeNodeConfig::dedicated(3)
+            ..WholeNodeConfig::dedicated(Some(3))
         }
     }
 
@@ -493,7 +493,7 @@ mod tests {
         let built = pool.validate().unwrap();
         assert_eq!(built, minimal_registry_pool(dedicated()));
         let whole = built.whole_node().unwrap();
-        assert_eq!(whole.max_whole_node, 3);
+        assert_eq!(whole.max_whole_node, Some(3));
         assert_eq!(whole.keep_for_ordinary, 0);
         assert_eq!(whole.prepare_timeout_ms, 600_000);
         assert_eq!(whole.regain_grace_ms, millis(PATH_GRACE));

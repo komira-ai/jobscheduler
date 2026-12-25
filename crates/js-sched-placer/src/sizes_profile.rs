@@ -11,8 +11,9 @@
 //! ([`JobSizes::sized`]) are the same in every mode, and no profile is read by anything that
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
 //! reads a class's CPU runs once it has kept one ([`JobSizes::ahead_of`]), to judge the job's CPU
-//! by its curve on the curve hosts (`docs/design/placement-profiles-live.md`), and its kind's when
-//! the class has none and the kind mode says so (`super::kind`); under [`Curves::Shadow`] it reads
+//! by its curve on the curve hosts (`docs/design/placement-profiles-live.md`), its target class's
+//! when the class has none, and its kind's when neither has one and the kind mode says so
+//! (`super::kind`); under [`Curves::Shadow`] it reads
 //! the same curve only to log each job the curve would place differently from the flat placement
 //! it makes. The four checks gate nothing: each class's are
 //! logged with its check line and counted on `/metrics` ([`JobSizes::curve_counts`]). Their
@@ -662,7 +663,8 @@ impl JobSizes {
     }
 
     /// What `key`'s class predicts of a job's CPU, for a job that left its CPU at 0, given
-    /// `curve`, the job's term at age 0 ([`JobSizes::ahead_of`]) when its class has a curve: that
+    /// `curve`, the job's term at age 0 ([`JobSizes::ahead_of`]) when its class, its target class
+    /// or (under `--placement-kind-curves on`) its kind has a curve: that
     /// curve in the slots of a prediction ([`prediction_slots`]) when there is one; else
     /// [`CpuBasis::NoProfile`] while no profiles are kept or the hosts' bounds are not known, or for
     /// a class with no profile; else (a class whose profile has kept no CPU run)

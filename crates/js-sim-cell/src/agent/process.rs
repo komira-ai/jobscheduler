@@ -331,6 +331,8 @@ impl Process {
             providers_down: None,
             jobs: listing.held.clone(),
             retired_jobs: listing.retired.clone(),
+            swap_bytes: None,
+            zswap: None,
             log_grant_state: None,
         };
         let beat = io.profile.shape_beat(beat);

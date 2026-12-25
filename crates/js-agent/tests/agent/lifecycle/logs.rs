@@ -264,6 +264,8 @@ fn a_full_beat_with_noisy_tails_fits_the_body_limit() {
         providers_down: None,
         jobs: h.life.held_jobs(),
         retired_jobs: Vec::new(),
+        swap_bytes: None,
+        zswap: None,
         log_grant_state: None,
     };
     let finished = beat.jobs.iter().filter(|job| job.result.is_some());

@@ -38,7 +38,7 @@ fn blocked_head(whole_node: bool, ends: Option<(&str, u64)>) -> (Rig, OperationI
     let given = Scheduler::new(1).with_backfill(Backfill::enforced(Duration::from_secs(86_400)));
     let mut r = Rig::on();
     r.s = if whole_node {
-        given.with_whole_node(WholeNodeConfig::dedicated(4))
+        given.with_whole_node(WholeNodeConfig::dedicated(Some(4)))
     } else {
         given
     };

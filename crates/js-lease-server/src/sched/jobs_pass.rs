@@ -82,7 +82,7 @@ impl Agents {
     /// prepare takes them.
     pub(crate) fn whole_rules(&self) -> WholeNodeConfig {
         let settings = self.registry.whole_node().cloned();
-        settings.unwrap_or_else(|| WholeNodeConfig::dedicated(1))
+        settings.unwrap_or_else(|| WholeNodeConfig::dedicated(Some(1)))
     }
 
     /// One pass over the queued jobs

@@ -109,15 +109,15 @@ pub const DISK_GIB: &str = js_types::DISK_GIB_KEY;
 /// (`docs/design/memory-over-time.md`, section 1). A request cannot name it.
 pub const MEMORY_CAP_BYTES: &str = "memory-cap-bytes";
 
-/// The capability key of the host's swap size, in whole bytes: `SwapTotal` of `/proc/meminfo`
-/// as the agent read it when it started, 0 for a host with no swap. Derived from the hello's
-/// `swap_bytes` when the server builds the host's shape; an agent cannot claim it any other way
-/// and a request cannot name it.
+/// The capability key of the host's swap size, in whole bytes: `SwapTotal` of `/proc/meminfo` as
+/// the agent last read it, 0 for a host with no swap. Derived from the hello's (or a later
+/// heartbeat's) `swap_bytes` when the server builds the host's shape; an agent cannot claim it any
+/// other way and a request cannot name it.
 pub const SWAP_BYTES: &str = js_types::SWAP_BYTES_KEY;
 
-/// The capability key of zswap being on: [`FLAG_SET`] when the agent's hello stated zswap on,
-/// absent otherwise. Derived from the hello's `zswap` when the server builds the host's shape; an
-/// agent cannot claim it any other way and a request cannot name it.
+/// The capability key of zswap being on: [`FLAG_SET`] when the agent last stated zswap on, absent
+/// otherwise. Derived from the hello's (or a later heartbeat's) `zswap` when the server builds the
+/// host's shape; an agent cannot claim it any other way and a request cannot name it.
 pub const ZSWAP: &str = js_types::ZSWAP_KEY;
 
 /// The capability key of macOS's compressor and swap: `true` when the agent's hello stated both

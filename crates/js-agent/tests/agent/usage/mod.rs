@@ -8,6 +8,7 @@ mod host;
 mod outbox;
 mod sampler;
 mod seconds;
+mod swap;
 mod tail;
 mod wiring;
 
