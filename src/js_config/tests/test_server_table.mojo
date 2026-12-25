@@ -20,6 +20,7 @@ from js_config.numbers import OsValue
 from js_config.server_table import (
     ServerKeys,
     SCHEDULER_ID_MUST,
+    _expanded,
     read_server,
     rust_float_text,
 )
@@ -653,6 +654,20 @@ def test_the_float_text_is_the_text_rust_writes() raises:
     assert_equal(rust_float_text(minus / zero), "-inf")
 
 
+def test_an_exponent_is_written_out_as_a_decimal_with_its_sign() raises:
+    # The point falls inside the digits, beyond them, and before them.
+    assert_equal(_expanded("1.2345", "+2"), "123.45")
+    assert_equal(_expanded("1.2345", "+0"), "1.2345")
+    assert_equal(_expanded("1.5", "+3"), "1500")
+    assert_equal(_expanded("1.5", "-7"), "0.00000015")
+    # A negative mantissa keeps its sign in each of them.
+    assert_equal(_expanded("-1.2345", "+2"), "-123.45")
+    assert_equal(_expanded("-1.5", "+3"), "-1500")
+    assert_equal(_expanded("-1.5", "-7"), "-0.00000015")
+    assert_equal(rust_float_text(-1.5e-7), "-0.00000015")
+    assert_equal(rust_float_text(-1e16), "-10000000000000000")
+
+
 def test_the_scoring_tunings_are_read_in_their_ranges() raises:
     var s = _read(
         "score_balance = 4\nscore_slack_tolerance_ppm = 1000000\nkey_share_percent = 100"
@@ -714,6 +729,7 @@ def main() raises:
     test_a_pack_limit_out_of_range_is_refused_with_its_text()
     test_a_pack_limit_that_is_not_a_number_is_refused()
     test_the_float_text_is_the_text_rust_writes()
+    test_an_exponent_is_written_out_as_a_decimal_with_its_sign()
     test_the_scoring_tunings_are_read_in_their_ranges()
     test_the_scoring_tunings_are_refused_one_past_their_ranges()
     print("test_server_table: PASS")

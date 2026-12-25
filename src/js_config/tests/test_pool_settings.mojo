@@ -478,6 +478,32 @@ def test_a_pool_name_the_wire_cannot_carry_is_refused_by_the_timing() raises:
     assert_equal(_timing_refusal(plain, 5000, 15000), "accepted")
 
 
+def _named_unchecked(name: String) raises -> PoolSettings:
+    """A pool whose name skipped the checks of `ProviderId.new`, as a name
+    read off a wire message would be."""
+    return PoolSettings.new(
+        ProviderId(_checked=name),
+        ResourceClass.whole_node(),
+        _shape(List[String](), 0),
+        Optional[UInt64](UInt64(1)),
+    )
+
+
+def test_an_empty_pool_name_and_one_over_the_wire_cap_are_refused_by_the_timing() raises:
+    assert_equal(
+        _timing_refusal(_named_unchecked(""), 5000, 15000),
+        "pool must not be empty",
+    )
+    assert_equal(
+        _timing_refusal(_named_unchecked(String("a") * 128), 5000, 15000),
+        "accepted",
+    )
+    assert_equal(
+        _timing_refusal(_named_unchecked(String("a") * 129), 5000, 15000),
+        "pool is longer than the cap",
+    )
+
+
 # --- the lost-host retention ----------------------------------------------------
 
 
@@ -692,6 +718,7 @@ def main() raises:
     test_the_grace_is_more_than_two_intervals_and_at_most_a_day()
     test_the_interval_is_judged_before_the_grace()
     test_a_pool_name_the_wire_cannot_carry_is_refused_by_the_timing()
+    test_an_empty_pool_name_and_one_over_the_wire_cap_are_refused_by_the_timing()
     test_the_lost_retention_is_from_a_minute_to_thirty_days()
     test_a_share_class_books_part_of_a_host_and_is_not_the_pools_own()
     test_a_named_share_class_books_part_of_a_host()

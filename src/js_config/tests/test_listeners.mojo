@@ -183,6 +183,25 @@ def test_plain_http_is_false_for_a_text_that_is_not_a_url() raises:
     assert_false(plain_http(String("httpx://js.example")))
 
 
+def test_plain_http_refuses_an_authority_that_does_not_read_as_one() raises:
+    # A character no authority may hold, text after a closing bracket that is
+    # not a port, and no host before the port.
+    assert_false(plain_http(String('http://js"example')))
+    assert_false(plain_http(String("http://js<example>")))
+    assert_false(plain_http(String("http://[::1]x")))
+    assert_false(plain_http(String("http://[::1]x:80")))
+    assert_false(plain_http(String("http://:80")))
+
+
+def test_plain_http_judges_an_address_that_is_no_ip_as_off_the_loopback() raises:
+    # A zone id, an out-of-range octet and a bracket text that is no IPv6
+    # address are not loopback addresses, so the URL is plain http off it.
+    assert_true(plain_http(String("http://[fe80::1%25eth0]:80")))
+    assert_true(plain_http(String("http://999.1.1.1")))
+    assert_true(plain_http(String("http://[zz::1]")))
+    assert_false(plain_http(String("http://[::1]:80")))
+
+
 # --- check_listeners ----------------------------------------------------------
 
 
@@ -345,6 +364,8 @@ def main() raises:
     test_plain_http_is_http_to_a_host_off_the_loopback()
     test_plain_http_is_false_for_https_and_loopback_hosts()
     test_plain_http_is_false_for_a_text_that_is_not_a_url()
+    test_plain_http_refuses_an_authority_that_does_not_read_as_one()
+    test_plain_http_judges_an_address_that_is_no_ip_as_off_the_loopback()
     test_the_agent_listener_must_be_given_and_must_differ_from_listen()
     test_the_agent_listener_is_checked_before_the_advertised_address()
     test_a_plain_http_advertised_address_is_refused()

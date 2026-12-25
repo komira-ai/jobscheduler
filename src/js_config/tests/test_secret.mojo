@@ -26,6 +26,7 @@ from js_config.secret import (
     token_at,
     trusted,
     untrusted_reason,
+    _errno_in,
 )
 
 comptime M0000: UInt32 = 0
@@ -499,6 +500,68 @@ def test_a_plain_read_refuses_bytes_that_are_not_utf8() raises:
         rmdir(dir)
 
 
+# ---- errors the path walk gives, and files that open fails on ------------------
+
+
+def test_a_path_below_a_file_is_named_not_a_directory_with_its_errno() raises:
+    var dir = mkdtemp()
+    var file = dir + "/token"
+    try:
+        _write(file, GOOD)
+        _chmod(file, 384)
+        assert_equal(
+            _private_reason(file + "/below"),
+            file + "/below: Not a directory (os error 20)",
+        )
+        assert_equal(
+            _plain_reason(file + "/below"), "Not a directory (os error 20)"
+        )
+    finally:
+        remove(file)
+        rmdir(dir)
+
+
+def test_a_plain_read_of_a_file_nobody_can_read_is_permission_denied() raises:
+    var dir = mkdtemp()
+    var path = dir + "/pool.toml"
+    try:
+        _write(path, "x")
+        _chmod(path, 0)
+        if _uid_of(path) == 0:
+            print("test_secret: skipped the unreadable plain file: running as root reads it")
+        else:
+            assert_equal(
+                _plain_reason(path), "Permission denied (os error 13)"
+            )
+    finally:
+        _chmod(path, 384)
+        remove(path)
+        rmdir(dir)
+
+
+def test_the_errno_is_the_number_after_the_first_errno_mark() raises:
+    assert_equal(_errno_in("lstat('x'): ENOTDIR (errno 20)", 13), 20)
+    assert_equal(_errno_in("(errno 7) and (errno 9)", 13), 7)
+    assert_equal(_errno_in("(errno 123)", 13), 123)
+    assert_equal(_errno_in("(errno 5", 13), 5)
+
+
+def test_the_errno_falls_back_when_no_number_follows_the_mark() raises:
+    assert_equal(_errno_in("", 13), 13)
+    assert_equal(_errno_in("no mark here", 13), 13)
+    assert_equal(_errno_in("(errno )", 13), 13)
+    assert_equal(_errno_in("(errno x1)", 13), 13)
+    assert_equal(_errno_in("(errno", 13), 13)
+    assert_equal(_errno_in("(errn (errno 4)", 13), 4)
+
+
+def test_text_with_a_bad_continuation_after_the_second_byte_is_not_utf8() raises:
+    assert_false(is_utf8(_raw(0xE1, 0x80, 0x41)))
+    assert_false(is_utf8(_raw(0xE1, 0x80, 0xC0)))
+    assert_false(is_utf8(_raw(0xF1, 0x80, 0x80, 0x41)))
+    assert_true(is_utf8(_raw(0xE1, 0x80, 0x80)))
+
+
 def main() raises:
     test_a_token_file_must_be_the_servers_own_private_file()
     test_no_other_mode_than_0600_and_0400_is_trusted()
@@ -524,4 +587,9 @@ def main() raises:
     test_a_plain_read_gives_the_text_of_any_readable_file()
     test_a_plain_read_gives_the_io_error_alone_without_the_path()
     test_a_plain_read_refuses_bytes_that_are_not_utf8()
+    test_a_path_below_a_file_is_named_not_a_directory_with_its_errno()
+    test_a_plain_read_of_a_file_nobody_can_read_is_permission_denied()
+    test_the_errno_is_the_number_after_the_first_errno_mark()
+    test_the_errno_falls_back_when_no_number_follows_the_mark()
+    test_text_with_a_bad_continuation_after_the_second_byte_is_not_utf8()
     print("test_secret: PASS")

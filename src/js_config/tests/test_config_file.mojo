@@ -563,6 +563,18 @@ def test_the_removed_agentless_pool_is_refused_with_its_own_reason() raises:
     )
 
 
+def test_a_provider_table_without_a_string_kind_is_an_elastic_pool_not_the_agentless_one() raises:
+    _expect(
+        _server("")
+        + '[[pool]]\nname = "old"\nprovider = { hosts_file = "/etc/js/hosts" }\n',
+        String('pool "old": provider: an elastic pool') + String(NOT_SERVED),
+    )
+    _expect(
+        _server("") + '[[pool]]\nname = "old"\nprovider = { kind = 5 }\n',
+        String('pool "old": provider: an elastic pool') + String(NOT_SERVED),
+    )
+
+
 def test_a_pool_name_may_not_be_used_twice() raises:
     _expect(
         _server("") + _pool("dup", "whole-node", "") + _pool("dup", "mac-host", ""),
@@ -947,6 +959,7 @@ def main() raises:
     test_a_file_needs_pools_written_as_tables()
     test_an_elastic_pool_is_refused_by_name_after_the_agentless_check()
     test_the_removed_agentless_pool_is_refused_with_its_own_reason()
+    test_a_provider_table_without_a_string_kind_is_an_elastic_pool_not_the_agentless_one()
     test_a_pool_name_may_not_be_used_twice()
     test_joined_pools_load_together_and_the_later_ones_are_not_whole_node()
     test_a_later_pool_books_the_first_pools_share_of_memory()

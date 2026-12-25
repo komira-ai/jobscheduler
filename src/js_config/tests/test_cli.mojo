@@ -490,6 +490,14 @@ def _flag_of(arg: String) -> String:
     return String(arg[byte=0:eq])
 
 
+def test_given_flags_passes_over_words_that_are_not_flags_of_the_command() raises:
+    # A word that does not start with two dashes, a bare `--`, and a long flag
+    # the command does not declare are not recorded.
+    assert_equal(_given(["word", "--tick", "3s", "-x", "--"]), "--tick")
+    assert_equal(_given(["--not-a-flag", "--listen", "a"]), "--listen")
+    assert_equal(_given(["--not-a-flag=1", "--tick=3s"]), "--tick")
+
+
 def test_the_beside_config_table_names_every_flag_but_config_once() raises:
     var rows = _beside()
     var command = _command()
@@ -548,6 +556,7 @@ def main() raises:
     test_given_flags_records_a_flag_typed_twice_once_in_its_first_place()
     test_given_flags_counts_a_flag_typed_with_its_default_value()
     test_given_flags_records_a_switch_and_the_hidden_flags()
+    test_given_flags_passes_over_words_that_are_not_flags_of_the_command()
     test_the_beside_config_table_names_every_flag_but_config_once()
     test_each_flag_beside_config_is_recorded_before_and_after_it()
     test_the_first_flag_typed_is_the_first_recorded()

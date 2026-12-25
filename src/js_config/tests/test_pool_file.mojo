@@ -611,6 +611,96 @@ def test_the_lost_retention_is_held_between_a_minute_and_thirty_days() raises:
     assert_equal(_refusal(_with('lost_retention = "2592001s"')), reason)
 
 
+def test_a_crlf_file_shows_the_line_without_its_carriage_return() raises:
+    var text = String(MINIMAL).replace("\n", "\r\n").replace('"mac"', "5")
+    assert_equal(
+        _refusal(text),
+        _snip(1, 8, "name = 5", 1, "invalid type: integer `5`, expected a string"),
+    )
+
+
+def test_a_string_value_is_marked_whole_with_its_escapes_and_its_quotes() raises:
+    var key = "max_machines = "
+    var escaped = '"a\\"b"'
+    assert_equal(
+        _refusal(String(MINIMAL).replace(key + "4", key + escaped)),
+        _snip(3, 16, key + escaped, 6, 'invalid type: string "a\\"b", expected usize'),
+    )
+    var slash = '"a\\\\"'
+    assert_equal(
+        _refusal(String(MINIMAL).replace(key + "4", key + slash)),
+        _snip(3, 16, key + slash, 5, 'invalid type: string "a\\\\", expected usize'),
+    )
+    var literal = "'x y'"
+    assert_equal(
+        _refusal(String(MINIMAL).replace(key + "4", key + literal)),
+        _snip(3, 16, key + literal, 5, 'invalid type: string "x y", expected usize'),
+    )
+
+
+def test_an_indented_key_and_a_table_header_with_a_blank_are_found() raises:
+    var indented = "  max_machines = \"x\""
+    assert_equal(
+        _refusal(String(MINIMAL).replace("max_machines = 4", indented)),
+        _snip(3, 18, indented, 3, 'invalid type: string "x", expected usize'),
+    )
+    var padded = String(MINIMAL).replace("[shape]", "[shape ]").replace(
+        "cpu_millis = 4000", 'cpu_millis = "x"'
+    )
+    assert_equal(
+        _refusal(padded),
+        _snip(5, 14, 'cpu_millis = "x"', 3, 'invalid type: string "x", expected u64'),
+    )
+
+
+def test_a_line_of_text_that_only_looks_like_the_key_is_passed_over() raises:
+    var text = 'name = """\nmax_machines\n"""\nclass = "mac-host"\nmax_machines = "x"\n[shape]\ncpu_millis = 4000\nmemory_bytes = 8589934592\n'
+    assert_equal(
+        _refusal(text),
+        _snip(5, 16, 'max_machines = "x"', 3, 'invalid type: string "x", expected usize'),
+    )
+
+
+def test_a_dotted_key_and_an_inline_table_are_found_as_text() raises:
+    var head = 'name = "mac"\nclass = "mac-host"\nmax_machines = 4\n'
+    var dotted = 'shape.cpu_millis = "x"'
+    assert_equal(
+        _refusal(head + dotted + "\nshape.memory_bytes = 8589934592\n"),
+        _snip(4, 7, dotted, 10, 'invalid type: string "x", expected u64'),
+    )
+    var inline = "shape = { cpu_millis = 1, memory_bytes = 2, bogus = 3 }"
+    assert_equal(
+        _refusal(head + inline + "\n"),
+        _snip(4, 45, inline, 5, _unknown("bogus", KNOWN_SHAPE)),
+    )
+
+
+def test_a_key_the_text_does_not_spell_is_refused_without_a_place() raises:
+    var text = String(MINIMAL).replace("name =", '"n\\u0061me" =').replace(
+        '"mac"', "5"
+    )
+    assert_equal(
+        _refusal(text),
+        "invalid type: integer `5`, expected a string\n",
+    )
+
+
+def test_an_array_a_table_and_a_date_are_named_as_serde_names_them() raises:
+    var key = "max_machines = "
+    assert_equal(
+        _refusal(String(MINIMAL).replace(key + "4", key + "[1]")),
+        _snip(3, 16, key + "[1]", 3, "invalid type: sequence, expected usize"),
+    )
+    assert_equal(
+        _refusal(String(MINIMAL).replace(key + "4", key + "{a=1}")),
+        _snip(3, 16, key + "{a=1}", 5, "invalid type: map, expected usize"),
+    )
+    assert_equal(
+        _refusal(String(MINIMAL).replace(key + "4", key + "1979-05-27")),
+        _snip(3, 16, key + "1979-05-27", 10, "invalid type: datetime, expected usize"),
+    )
+
+
 def main() raises:
     test_the_smallest_pool_file_loads_with_the_wire_defaults()
     test_a_full_pool_file_carries_each_setting()
@@ -646,3 +736,10 @@ def main() raises:
     test_the_grace_must_be_more_than_two_intervals_and_at_most_a_day()
     test_the_lost_retention_is_held_between_a_minute_and_thirty_days()
     print("test_pool_file: PASS")
+    test_a_crlf_file_shows_the_line_without_its_carriage_return()
+    test_a_string_value_is_marked_whole_with_its_escapes_and_its_quotes()
+    test_an_indented_key_and_a_table_header_with_a_blank_are_found()
+    test_a_line_of_text_that_only_looks_like_the_key_is_passed_over()
+    test_a_dotted_key_and_an_inline_table_are_found_as_text()
+    test_a_key_the_text_does_not_spell_is_refused_without_a_place()
+    test_an_array_a_table_and_a_date_are_named_as_serde_names_them()

@@ -253,6 +253,21 @@ def test_the_job_retention_ends_are_one_minute_and_the_largest_millisecond_count
     assert_equal(_retention_refusal("213503982335d"), String(JOB_RETENTION_MUST))
 
 
+def test_a_day_count_that_overflows_while_it_is_read_is_refused() raises:
+    # Twenty digits that do not fit a u64 before the last digit is read, and
+    # a longer count.
+    assert_equal(
+        _retention_refusal("99999999999999999999d"), String(JOB_RETENTION_MUST)
+    )
+    assert_equal(
+        _retention_refusal("184467440737095516160d"), String(JOB_RETENTION_MUST)
+    )
+    assert_equal(
+        _retention_refusal("1000000000000000000000000d"),
+        String(JOB_RETENTION_MUST),
+    )
+
+
 # ---------------------------------------------------------------------------
 # parse_job_feed_retention
 # ---------------------------------------------------------------------------
@@ -354,6 +369,7 @@ def main() raises:
     test_a_job_retention_is_days_or_a_duration_of_at_least_a_minute()
     test_a_job_retention_below_a_minute_or_malformed_is_refused()
     test_the_job_retention_ends_are_one_minute_and_the_largest_millisecond_count()
+    test_a_day_count_that_overflows_while_it_is_read_is_refused()
     test_job_feed_retention_defaults_to_one_hundred_thousand_changes()
     test_a_feed_retention_is_a_whole_number_of_at_least_one()
     test_a_feed_retention_of_zero_or_a_non_number_is_refused()
