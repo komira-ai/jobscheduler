@@ -26,8 +26,8 @@ fn cfg(max_whole_node: usize) -> WholeNodeConfig {
     WholeNodeConfig {
         max_draining: 9,
         drain_deadline_ms: Some(3_600_000),
-        max_whole_node,
-        ..WholeNodeConfig::dedicated(9)
+        max_whole_node: Some(max_whole_node),
+        ..WholeNodeConfig::dedicated(Some(9))
     }
 }
 

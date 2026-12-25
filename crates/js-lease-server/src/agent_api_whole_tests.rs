@@ -36,7 +36,7 @@ const BEAT_ROW: Duration = Duration::from_millis(2);
 pub(super) fn rules() -> WholeNodeConfig {
     WholeNodeConfig {
         max_replace: 2,
-        ..WholeNodeConfig::dedicated(2)
+        ..WholeNodeConfig::dedicated(Some(2))
     }
 }
 
@@ -554,7 +554,7 @@ async fn a_host_unsafe_refusal_places_the_job_on_the_other_host() {
 async fn a_job_every_host_refused_host_unsafe_stays_queued_and_writes_nothing() {
     let rules = WholeNodeConfig {
         max_replace: 3,
-        ..WholeNodeConfig::dedicated(2)
+        ..WholeNodeConfig::dedicated(Some(2))
     };
     let mut rig = whole_rig("whole_host_unsafe_every", rules, None);
     rig.register("host-a", true);

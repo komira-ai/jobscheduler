@@ -128,8 +128,8 @@ pub struct HostView {
     /// The host's swap in use, in bytes, as of the same reading as `load`: `None` exactly when
     /// `load` is `None` or the agent sent none.
     pub host_swap_used_bytes: Option<u64>,
-    /// The host's swap size, in bytes, as its last hello reported it (or the hello its row
-    /// holds, for a host adopted from its row); `None` for a host that has not said hello since
+    /// The host's swap size, in bytes, as its last hello reported it, or a heartbeat of that
+    /// session since (or the row, for a host adopted from its row); `None` for a host that has not said hello since
     /// a restart and for an agent that reports none. Swap is never room.
     pub swap_bytes: Option<u64>,
     /// The agent process's own resident memory, in bytes, as of the same reading as `load`:
@@ -463,6 +463,13 @@ impl Registry {
     /// (its sequence number no newer than the newest taken in the session), what each job it
     /// lists as running holds now ([`crate::Placer::jobs_memory`]).
     ///
+    /// **Swap facts.** A beat that is not late and carries a swap size or zswap
+    /// ([`Heartbeat::swap_bytes`], [`Heartbeat::zswap`]) that changes the host's claim writes
+    /// them over it ([`js_agent_wire::swap_claim`]), so the host is listed and placed by them as by
+    /// a hello that claimed them, and the placer is told the new shape
+    /// ([`crate::Placer::host_reshaped`]) before the beat. A host whose agent set up its swap
+    /// after its hello is then placed by that swap without a new hello.
+    ///
     /// **Taint.** The first taint report a host sends is kept, and the reply says
     /// `taint_ack` whenever the heartbeat carries one, and `taint_cleared_ack` whenever it
     /// carries a cleared taint (`taint_cleared`). The caller must make the taint (or its clearing) durable
@@ -496,7 +503,8 @@ impl Registry {
         let host = beat::parse(heartbeat)?;
         let now = self.shared.clock.now();
         let mut guard = self.lock_at(now);
-        let record = beat::admitted(guard.records.get_mut(&host), heartbeat, credential)?;
+        let State { book, records, .. } = &mut *guard;
+        let record = beat::admitted(records.get_mut(&host), heartbeat, credential)?;
         let taint = beat::taint_after(record, heartbeat);
         let down = beat::providers_down_after(record, heartbeat);
         let late = beat::overtaken(record, heartbeat);
@@ -504,6 +512,12 @@ impl Registry {
         record.phase = heartbeat.phase;
         record.beats = record.beats.saturating_add(1);
         record.last_seq = heartbeat.seq.into_iter().chain(record.last_seq).max();
+        if !late {
+            let config = self.pool_of(record);
+            if let Some(told) = beat::reshape((&host, record, book), heartbeat, config) {
+                self.tell_reshaped(&host, &told);
+            }
+        }
         let reading = record.load.take(heartbeat.load.as_ref());
         self.tell_heard(&host, reading);
         if !late {

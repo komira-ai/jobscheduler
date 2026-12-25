@@ -652,33 +652,6 @@ impl Rig {
         answer.await.map(|Json(reply)| reply)
     }
 
-    /// The next heartbeat of `agent`'s host reporting `taint`, as [`Rig::beat_reporting`] sends it.
-    pub(crate) fn heartbeat(&self, agent: &FakeAgent, taint: Option<Taint>) -> Heartbeat {
-        let (epoch, session) = self.sessions[&agent.host].clone();
-        let seq = self.seq.as_ref();
-        let seq = seq.map(|seq| seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
-        Heartbeat {
-            seq,
-            host_id: agent.host.clone(),
-            epoch,
-            session,
-            phase: agent.phase,
-            held: Vec::new(),
-            results: Vec::new(),
-            taint,
-            taint_cleared: None,
-            tainted: agent.tainted,
-            exclusive_ready: agent.ready.clone(),
-            exclusive_refused: agent.refused.clone(),
-            load: None,
-            disk_gib: None,
-            providers_down: None,
-            jobs: agent.listing(),
-            retired_jobs: agent.retired.iter().cloned().collect(),
-            log_grant_state: agent.log_state(),
-        }
-    }
-
     /// Records the job `id` and places it on `host` with [`BOOKED`].
     pub(crate) fn place(&self, id: &str, host: &str) -> JobId {
         placed(&self.jobs, id, host, spec(), BOOKED).0.id
@@ -998,3 +971,6 @@ pub(crate) fn result(
         host_memory: false,
     }
 }
+
+#[path = "agent_api_job_rig_heartbeat.rs"]
+mod heartbeat;

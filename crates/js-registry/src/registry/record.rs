@@ -23,7 +23,8 @@ pub(super) struct Record {
     /// has said hello. It is what an awaiting host's retention counts from.
     pub(super) seated: Option<Timestamp>,
     pub(super) agent_version: Option<String>,
-    /// The swap size the hello that began this epoch reported, in bytes; `None` for a host
+    /// The swap size the hello that began this epoch reported, in bytes, or the last one a
+    /// heartbeat of the epoch reported since ([`Heartbeat::swap_bytes`]); `None` for a host
     /// that has not said hello since a restart and for an agent that reports none.
     pub(super) swap_bytes: Option<u64>,
     /// The agent start time the hello that began this epoch reported, in whole seconds since
@@ -60,7 +61,8 @@ pub(super) struct Record {
     /// Whether the host is being scaled away (see [`Registry::drain`]). It outlives a
     /// session and is held in memory only.
     pub(super) leaving: Option<marks::Leaving>,
-    /// The shape the host announced at its last hello.
+    /// The shape the host announced at its last hello, with the swap facts a heartbeat of the
+    /// session reported since written over it ([`js_agent_wire::swap_claim`]).
     pub(super) claim: Option<Shape>,
     /// The load of the host's latest accepted reading, see [`HostView::load`].
     pub(super) load: load::Kept,

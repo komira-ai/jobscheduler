@@ -25,7 +25,7 @@ fn with_settings() -> Farm {
     Farm::new(
         Scheduler::new(1)
             .with_load_config(booked::booked())
-            .with_whole_node(WholeNodeConfig::dedicated(4)),
+            .with_whole_node(WholeNodeConfig::dedicated(Some(4))),
     )
 }
 

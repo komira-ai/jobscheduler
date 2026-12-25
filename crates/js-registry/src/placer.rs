@@ -10,7 +10,7 @@ use js_types::{HostId, Shape};
 /// The registry keeps the admission of hosts, their sessions, taints, cordons and marks; the
 /// placer keeps the picture of the hosts that placing jobs needs. The registry tells it when a
 /// host says hello ([`Placer::host_up`]), when a heartbeat is accepted ([`Placer::heard`],
-/// [`Placer::jobs_memory`]) and
+/// [`Placer::jobs_memory`], and [`Placer::host_reshaped`] when it changes the host's swap facts) and
 /// when a host is forgotten or given back ([`Placer::host_gone`]), always under the
 /// registry's own lock; and it asks which hosts the placer holds work on
 /// ([`Placer::holds_work_on`]), so that such a host is not forgotten for being silent. Every
@@ -25,6 +25,16 @@ pub trait Placer: Send + Sync {
     /// pool's shape for a host that reported nothing), with the
     /// capabilities it is placed by. A new host, or one that comes back. Told under the registry's lock. The default does nothing.
     fn host_up(&self, host: &HostId, shape: &Shape) {
+        let _ = (host, shape);
+    }
+
+    /// A heartbeat of `host` that is not a late one told the registry new swap facts
+    /// ([`js_agent_wire::swap_claim`]): the host, listed since its hello, is now
+    /// placed as `shape`, the shape [`Placer::host_up`] would be told for a hello that claimed
+    /// what the host's claim now says. The same session and the same agent process: what the
+    /// placer holds on the host stands. Told under the registry's lock, before [`Placer::heard`]
+    /// for the same beat. The default does nothing.
+    fn host_reshaped(&self, host: &HostId, shape: &Shape) {
         let _ = (host, shape);
     }
 

@@ -897,8 +897,10 @@ fn execute(
     let cell = dispatch::Cell::new();
     let health = Health::default();
     let host_id = offer.hello.host_id.clone();
+    let swap = usage::HostSwap::new(platform, files, services.machine.clock());
     let mut session = Session::new(offer.hello, &mut *transport, &mut *services.jitter)
-        .with_agent_process(agent_process::at_start(leftover.map(StateRoot::path), err));
+        .with_agent_process(agent_process::at_start(leftover.map(StateRoot::path), err))
+        .with_swap(&swap);
     if let Some((worker, drain, outbox)) = &jobs {
         // The worker rings the sleeper's bell when it has news, so a start taken and its
         // `running` are reported at once (`Session::beats_on_news`).

@@ -382,7 +382,7 @@ fn a_whole_worker_request_holds_a_worker_beside_a_whole_node_pool() {
         drain_deadline_ms: Some(60_000),
         reserve_backoff_ms: 10_000,
         max_reserve_attempts: 2,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     };
     let mut r = Rig::with_whole_node(config);
     r.worker_with("a", SMALL, &["container", "native-whole-machine"]);

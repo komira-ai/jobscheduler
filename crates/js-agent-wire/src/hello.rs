@@ -345,14 +345,16 @@ pub struct Hello {
     /// the field, and a server from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_process: Option<String>,
-    /// The host's swap size, in bytes, as the agent read it when it started: `SwapTotal` of
+    /// The host's swap size, in bytes, as the agent last read it (when it started, or before a
+    /// heartbeat since: [`crate::Heartbeat::swap_bytes`]): `SwapTotal` of
     /// `/proc/meminfo`, 0 for a host with no swap. At most [`limits::MAX_MEMORY_BYTES`]. Swap
     /// is never room: nothing books it. Absent from an agent that predates the field, from one
     /// that could not read the figure, and from a Mac's agent, which does not read it; a server
     /// from before the field ignores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swap_bytes: Option<u64>,
-    /// Whether zswap is on, as the agent read it when it started: zswap's `enabled` parameter
+    /// Whether zswap is on, as the agent last read it (when it started, or before a heartbeat
+    /// since: [`crate::Heartbeat::zswap`]): zswap's `enabled` parameter
     /// (`/sys/module/zswap/parameters/enabled`) reads `Y` (true) or `N` (false). Absent from an
     /// agent that predates the field, from one that could not read it, and from a Mac's agent; a
     /// server from before the field ignores it.

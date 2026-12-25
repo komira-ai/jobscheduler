@@ -24,11 +24,13 @@ pub const DEFAULT_REGAIN_GRACE_MS: u64 = 15_000;
 /// default; a value is checked when it is put on a pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WholeNodeConfig {
-    /// Most hosts whole (reserved plus held) at once.
-    pub max_whole_node: usize,
+    /// Most hosts whole (reserved plus held) at once; `None` sets no count of its own: every
+    /// capable host of the pool may be whole, as many as are counted when a whole-node
+    /// request is decided.
+    pub max_whole_node: Option<usize>,
     /// Most hosts reserved and not yet held at once.
     pub max_draining: usize,
-    /// Most hosts one consumer has whole at once; `None` is no limit (the merged
+    /// Most hosts one consumer has whole at once; `None` is `max_whole_node` (the merged
     /// service has one bearer token, so every client is one consumer).
     pub max_whole_node_per_consumer: Option<usize>,
     /// Fewest hosts of a mixed pool left neither reserved nor held.
@@ -60,18 +62,19 @@ pub struct WholeNodeConfig {
 
 impl WholeNodeConfig {
     /// The defaults of a dedicated pool of `max_machines` hosts: every host may be
-    /// whole, none is kept for ordinary work.
-    pub fn dedicated(max_machines: usize) -> Self {
+    /// whole, none is kept for ordinary work. A pool with no machine cap (`None`) sets
+    /// no `max_whole_node`, so the hosts that joined it bound its whole hosts.
+    pub fn dedicated(max_machines: Option<usize>) -> Self {
         Self::with_ceiling(max_machines, 0)
     }
 
     /// The defaults of a mixed pool that gives up to `max_whole_node` hosts, keeping
     /// one for ordinary work.
     pub fn mixed(max_whole_node: usize) -> Self {
-        Self::with_ceiling(max_whole_node, 1)
+        Self::with_ceiling(Some(max_whole_node), 1)
     }
 
-    fn with_ceiling(max_whole_node: usize, keep_for_ordinary: usize) -> Self {
+    fn with_ceiling(max_whole_node: Option<usize>, keep_for_ordinary: usize) -> Self {
         Self {
             max_whole_node,
             max_draining: 1,
@@ -94,20 +97,22 @@ impl WholeNodeConfig {
         self.drain_deadline_ms.unwrap_or(max_wall_ms)
     }
 
-    /// The most hosts one consumer may have whole at once.
-    pub fn per_consumer_limit(&self) -> usize {
-        self.max_whole_node_per_consumer
-            .unwrap_or(self.max_whole_node)
+    /// The most hosts one consumer may have whole at once: `max_whole_node_per_consumer`,
+    /// else `max_whole_node`; `None` when neither is set (every capable host).
+    pub fn per_consumer_limit(&self) -> Option<usize> {
+        self.max_whole_node_per_consumer.or(self.max_whole_node)
     }
 
-    /// The first setting that is zero where zero is meaningless, by key name.
+    /// The first setting that is zero where zero is meaningless, by key name. A count that
+    /// is not set is not zero.
     pub fn zero_key(&self) -> Option<&'static str> {
+        let set = |count: Option<usize>| count.map_or(1, |count| count as u64);
         let counts = [
-            ("max_whole_node", self.max_whole_node as u64),
+            ("max_whole_node", set(self.max_whole_node)),
             ("max_draining", self.max_draining as u64),
             (
                 "max_whole_node_per_consumer",
-                self.per_consumer_limit() as u64,
+                set(self.per_consumer_limit()),
             ),
             ("max_reserve_attempts", u64::from(self.max_reserve_attempts)),
             ("max_replace", u64::from(self.max_replace)),
@@ -133,16 +138,70 @@ mod tests {
         // is set: no count of attempts changes it, and nothing caps it.
         let set = |ms| WholeNodeConfig {
             drain_deadline_ms: Some(ms),
-            ..WholeNodeConfig::dedicated(2)
+            ..WholeNodeConfig::dedicated(Some(2))
         };
         assert_eq!(set(60).drain_deadline_ms(1_000), 60);
         assert_eq!(set(5_000).drain_deadline_ms(1_000), 5_000);
     }
 
     #[test]
+    fn a_dedicated_pool_with_no_machine_count_sets_no_whole_count() {
+        // Catches: an uncapped pool given a count of its own (zero, or some fixed number),
+        // which would bound its whole hosts by something other than the hosts that joined.
+        let open = WholeNodeConfig::dedicated(None);
+        assert_eq!(open.max_whole_node, None);
+        assert_eq!(open.keep_for_ordinary, 0);
+        assert_eq!(open.per_consumer_limit(), None);
+        assert_eq!(open.zero_key(), None);
+        let capped = WholeNodeConfig::dedicated(Some(15));
+        assert_eq!(capped.max_whole_node, Some(15));
+        assert_eq!(capped.per_consumer_limit(), Some(15));
+    }
+
+    #[test]
+    fn the_per_consumer_limit_is_its_own_then_max_whole_node() {
+        // Catches: the consumer's own limit ignored when the pool sets no count, or
+        // max_whole_node taken over it.
+        let own = WholeNodeConfig {
+            max_whole_node_per_consumer: Some(1),
+            ..WholeNodeConfig::dedicated(None)
+        };
+        assert_eq!(own.per_consumer_limit(), Some(1));
+        let both = WholeNodeConfig {
+            max_whole_node_per_consumer: Some(1),
+            ..WholeNodeConfig::dedicated(Some(4))
+        };
+        assert_eq!(both.per_consumer_limit(), Some(1));
+    }
+
+    #[test]
+    fn a_set_zero_count_is_named_and_an_unset_one_is_not() {
+        // Catches: an unset count read as zero (every uncapped pool refused), and a set
+        // zero let through because the field is optional.
+        let zero_whole = WholeNodeConfig {
+            max_whole_node: Some(0),
+            ..WholeNodeConfig::dedicated(None)
+        };
+        assert_eq!(zero_whole.zero_key(), Some("max_whole_node"));
+        let zero_consumer = WholeNodeConfig {
+            max_whole_node_per_consumer: Some(0),
+            ..WholeNodeConfig::dedicated(None)
+        };
+        assert_eq!(
+            zero_consumer.zero_key(),
+            Some("max_whole_node_per_consumer")
+        );
+        let zero_draining = WholeNodeConfig {
+            max_draining: 0,
+            ..WholeNodeConfig::dedicated(None)
+        };
+        assert_eq!(zero_draining.zero_key(), Some("max_draining"));
+    }
+
+    #[test]
     fn an_unset_drain_deadline_is_the_wall_limit() {
         // Catches: treating `None` as zero, or as a default of its own.
-        let cfg = WholeNodeConfig::dedicated(2);
+        let cfg = WholeNodeConfig::dedicated(Some(2));
         assert_eq!(cfg.drain_deadline_ms, None);
         assert_eq!(cfg.drain_deadline_ms(1_000), 1_000);
         assert_eq!(cfg.drain_deadline_ms(u64::MAX), u64::MAX);
