@@ -122,7 +122,11 @@ fn a_pool_with_no_cap_takes_whole_node_settings_with_no_count_to_check() {
         assert_eq!(taken.whole_node(), Some(&rules));
         assert_eq!(taken.whole_surplus(), 0);
         let capped = PoolConfig::new(name(), class, pool_shape(), 4);
-        assert_eq!(capped.with_whole_node(rules).err(), over_four);
+        let capped = capped.with_whole_node(rules);
+        match over_four {
+            Some(refusal) => assert_eq!(capped.unwrap_err(), refusal),
+            None => assert_eq!(capped.unwrap().whole_surplus(), 0),
+        }
     }
     let open = || PoolConfig::uncapped(name(), whole.clone(), pool_shape());
     let zero = WholeNodeConfig {
