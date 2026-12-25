@@ -306,15 +306,33 @@ def test_a_missing_required_key_is_named() raises:
     assert_equal(_refusal(""), "missing field `name`\n")
 
 
-def test_a_missing_key_of_the_shape_is_named_with_its_table() raises:
-    var head = 'name = "a"\nclass = "b"\n[shape]\n'
+def test_a_missing_key_of_the_shape_is_shown_at_the_shape_table() raises:
+    var head = 'name = "a"\nclass = "b"\n'
     assert_equal(
-        _refusal(head + "memory_bytes = 1\n"),
-        "missing field `cpu_millis`\nin `shape`\n",
+        _refusal(head + "[shape]\nmemory_bytes = 1\n"),
+        _snip(3, 1, "[shape]", 7, "missing field `cpu_millis`"),
     )
     assert_equal(
-        _refusal(head + "cpu_millis = 1\n"),
-        "missing field `memory_bytes`\nin `shape`\n",
+        _refusal(head + "[shape] # the shape\ncpu_millis = 1\n"),
+        _snip(3, 1, "[shape] # the shape", 7, "missing field `memory_bytes`"),
+    )
+    assert_equal(
+        _refusal(head + "[ shape ]\ncpu_millis = 1\n"),
+        _snip(3, 1, "[ shape ]", 9, "missing field `memory_bytes`"),
+    )
+    assert_equal(
+        _refusal(head + "shape = { memory_bytes = 1 }\n"),
+        _snip(
+            3,
+            9,
+            "shape = { memory_bytes = 1 }",
+            20,
+            "missing field `cpu_millis`",
+        ),
+    )
+    assert_equal(
+        _refusal(head + "shape.cpu_millis = 1\n"),
+        _snip(3, 1, "shape.cpu_millis = 1", 5, "missing field `memory_bytes`"),
     )
 
 
@@ -714,7 +732,7 @@ def main() raises:
     test_a_refusal_at_line_ten_has_a_gutter_of_two_digits()
     test_the_first_mistake_in_the_file_wins()
     test_a_missing_required_key_is_named()
-    test_a_missing_key_of_the_shape_is_named_with_its_table()
+    test_a_missing_key_of_the_shape_is_shown_at_the_shape_table()
     test_a_syntax_error_is_shown_at_its_line_and_column()
     test_a_value_of_the_wrong_type_is_refused_at_its_value()
     test_a_table_where_a_value_belongs_and_a_value_where_a_table_belongs()

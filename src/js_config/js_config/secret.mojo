@@ -25,11 +25,14 @@
 #     there and could not be opened is 13 (permission denied).
 #
 # FFI-BOUNDARY: `geteuid` (`_effective_uid`) takes nothing and returns the
-# user id by value; no pointer is passed, owned or kept.
+# user id by value; no pointer is passed, owned or kept. `faccessat`
+# (`_can_read`) is given the NUL-terminated path of a local `String` that
+# outlives the synchronous call; the callee reads it and keeps no pointer.
 # =============================================================================
 
 from std.ffi import ErrNo, external_call
 from std.os import stat
+from std.sys import CompilationTarget
 
 from libc.path_calls import FileKind, lstat
 
@@ -44,8 +47,8 @@ comptime _TYPE_REGULAR: Int = 0x8000
 """The type bits of a regular file: 0o100000."""
 comptime _TYPE_DIRECTORY: Int = 0x4000
 """The type bits of a directory: 0o040000."""
-comptime _READ_ANY: UInt32 = 0x124
-"""The read bits of owner, group and other: 0o444."""
+comptime _R_OK: Int32 = 4
+"""`faccessat`'s mode for read access."""
 comptime _OWNER_ONLY_RW: UInt32 = 0x180
 """Mode 0600."""
 comptime _OWNER_ONLY_R: UInt32 = 0x100
@@ -109,6 +112,25 @@ def _effective_uid() -> UInt32:
     """The user id the server runs as."""
     # FFI-BOUNDARY: geteuid takes no argument and returns the id by value.
     return external_call["geteuid", UInt32]()
+
+
+def _can_read(path: String) -> Bool:
+    """Whether the effective user can open `path` for reading, as the open of
+    Rust (`O_RDONLY | O_NONBLOCK`) would find: the answer of the kernel for
+    this user (owner, group, other, root and ACLs), not of the mode bits."""
+    var p = path
+    # `faccessat(AT_FDCWD, path, R_OK, AT_EACCESS)`: the constants differ
+    # between Linux and macOS.
+    var cwd = Int32(-2) if CompilationTarget.is_macos() else Int32(-100)
+    var eaccess = Int32(0x10) if CompilationTarget.is_macos() else Int32(0x200)
+    # FFI-BOUNDARY: `p` owns the NUL-terminated path; faccessat reads it
+    # during the call and keeps no pointer; nothing is returned but the status.
+    # SAFETY: `p` is a local that outlives the synchronous call, and the
+    # pointer does not escape this function.
+    var rc = external_call["faccessat", Int32](
+        cwd, p.as_c_string_slice().unsafe_ptr(), _R_OK, eaccess
+    )
+    return rc == 0
 
 
 def _os_error(errno: Int) -> String:
@@ -258,8 +280,8 @@ struct HostFiles(SecretFiles, Copyable, Movable):
         if not facts.found:
             raise BadValue(path + ": " + _os_error(facts.errno))
         var euid = _effective_uid()
-        if euid != 0 and (facts.mode & _READ_ANY) == 0:
-            # Nobody can read it: the open of Rust fails before any check.
+        if not _can_read(path):
+            # The open of Rust fails before any check of the file's facts.
             raise BadValue(path + ": " + _os_error(_EACCES))
         if not trusted(facts.is_file, facts.mode, facts.owner, euid):
             raise BadValue(untrusted_reason(path, facts.mode, facts.owner))
@@ -274,6 +296,8 @@ struct HostFiles(SecretFiles, Copyable, Movable):
         var facts = _facts(path)
         if not facts.found:
             raise BadValue(_os_error(facts.errno))
+        if not _can_read(path):
+            raise BadValue(_os_error(_EACCES))
         if facts.is_dir:
             raise BadValue(_os_error(_EISDIR))
         var bytes = _read_bytes(path)

@@ -362,14 +362,15 @@ def test_the_alert_keys_need_the_alert_address() raises:
     assert_equal(_refusal("alert_webhook_url = 5"), "server.alert_webhook_url: must be a string")
 
 
-def test_an_alert_address_is_refused_by_name_as_this_release_does_not_serve_it() raises:
-    var said = (
-        "server.alert_webhook_url: an alert webhook is not served by this"
-        " release yet; the Rust release of js-lease-server serves it"
-    )
-    assert_equal(_refusal('alert_webhook_url = "https://hooks.example/x"'), said)
+def test_an_alert_address_is_kept_for_the_file_loader_to_refuse() raises:
+    var s = _read('alert_webhook_url = "https://hooks.example/x"')
+    assert_equal(s.alert_webhook_url.value(), "https://hooks.example/x")
     assert_equal(
-        _refusal('alert_webhook_url = "https://h/x"\nalert_repeat_after = "5m"'), said
+        _refusal(
+            'alert_webhook_url = "https://h/x"\nalert_repeat_after = "soon"'
+        ),
+        "server.alert_repeat_after: must be a positive duration such as 600s,"
+        " 10m or 1h",
     )
 
 
@@ -508,7 +509,7 @@ def main() raises:
     test_a_month_total_below_the_day_total_is_refused()
     test_a_spend_total_is_refused_when_not_a_decimal_above_zero()
     test_the_alert_keys_need_the_alert_address()
-    test_an_alert_address_is_refused_by_name_as_this_release_does_not_serve_it()
+    test_an_alert_address_is_kept_for_the_file_loader_to_refuse()
     test_the_job_retention_keys_are_read_in_milliseconds()
     test_the_job_retention_keys_are_refused_with_what_they_must_be()
     test_the_sqlite_gate_needs_a_store()

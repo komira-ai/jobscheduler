@@ -583,6 +583,70 @@ def test_an_alert_webhook_is_refused_by_name() raises:
     )
 
 
+def test_an_alert_webhook_is_refused_where_the_alert_sink_is_built() raises:
+    # Rust reads the URL in `[server]` and builds the sink after the file is
+    # loaded: any other refusal of the file is named first.
+    var url = 'alert_webhook_url = "https://alerts.example/hook"\n'
+    _expect(
+        _file(url + 'log_level = "bogus"'),
+        "server.log_level: must be error, warn, info, debug or trace",
+    )
+    _expect(
+        _file(url) + "\n[budget]\nec2 = 5\n",
+        "budget.ec2: must be a table",
+    )
+    _expect(
+        _file(url),
+        String("server.alert_webhook_url: an alert webhook") + String(NOT_SERVED),
+    )
+
+
+def test_an_empty_budget_table_loads_and_a_budget_is_checked_before_it_is_refused() raises:
+    var served = String("budget: the [budget] table") + String(NOT_SERVED)
+    assert_equal(_refusal(_file("") + "\n[budget]\n"), "accepted")
+    _expect(
+        _file("") + "\n[budget.azure]\nmax_spend_per_day_total = \"1.00\"\n",
+        "budget.azure: not a provider kind; known: ec2, gce, lambdalabs",
+    )
+    _expect(
+        _file("") + "\n[budget]\nec2 = 5\n", "budget.ec2: must be a table"
+    )
+    _expect(
+        _file("") + "\n[budget.gce]\nmax_spend = \"1.00\"\n",
+        "budget.gce.max_spend: unknown field; known: max_spend_per_day_total,"
+        " max_spend_per_month_total, max_spend_since_go_total",
+    )
+    _expect(_file("") + "\n[budget.gce]\n", "budget.gce: sets no total")
+    _expect(
+        _file("") + "\n[budget.gce]\nmax_spend_per_day_total = \"0.00\"\n",
+        "budget.gce.max_spend_per_day_total: must be above zero",
+    )
+    _expect(
+        _file("")
+        + '\n[budget.gce]\nmax_spend_per_day_total = "2.00"\n'
+        + 'max_spend_per_month_total = "1.00"\n',
+        "budget.gce.max_spend_per_month_total: must not be below"
+        " max_spend_per_day_total",
+    )
+    _expect(
+        _file('max_spend_per_day_total = "5.00"')
+        + '\n[budget.gce]\nmax_spend_per_month_total = "4.00"\n',
+        "budget.gce.max_spend_per_month_total: must not be below"
+        " server.max_spend_per_day_total",
+    )
+    _expect(
+        _file("") + '\n[budget.ec2]\nmax_spend_since_go_total = "9.00"\n',
+        served,
+    )
+    # Every kind is checked before the first valid one is refused.
+    _expect(
+        _file("")
+        + '\n[budget.ec2]\nmax_spend_since_go_total = "9.00"\n'
+        + "\n[budget.gce]\n",
+        "budget.gce: sets no total",
+    )
+
+
 def test_the_sqlite_gate_needs_a_store() raises:
     _expect(
         _file('allow_sqlite_store = true'),
@@ -607,5 +671,7 @@ def main() raises:
     test_the_tls_files_and_the_agent_client_ca_are_carried()
     test_a_metrics_or_ready_listener_is_held_to_its_address_class()
     test_an_alert_webhook_is_refused_by_name()
+    test_an_alert_webhook_is_refused_where_the_alert_sink_is_built()
+    test_an_empty_budget_table_loads_and_a_budget_is_checked_before_it_is_refused()
     test_the_sqlite_gate_needs_a_store()
     print("test_config_values: PASS")

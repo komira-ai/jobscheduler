@@ -27,7 +27,7 @@ mojo_library(
         "komira//src/protobuf:protobuf",
         "komira//src/toml:toml",
     ],
-    # The pages of the documentation, as test_docs.mojo reads them: README.md and docs/ under pages/.
+    # The repository's pages (README.md and docs/**/*.md), staged as pages/README.md and pages/docs/... in the directory test_docs.mojo runs in; the test scans them and fails when pages/README.md or pages/docs is missing.
     test_data = {
         "tests/test_docs.mojo": {"pages": "//:docs_pages"},
     },

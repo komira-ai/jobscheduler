@@ -232,25 +232,67 @@ struct UsageSetup(Copyable, Movable):
     """How many days the record of an ended allocation is kept."""
 
 
-def _beside(state_file: String) -> String:
-    """`usage.db` in the directory of `state_file`, as Rust's
-    `Path::with_file_name("usage.db")` makes it for a plain path: the last
-    component is replaced, a trailing slash is not a component, and a path
-    that ends in `..` or in nothing but slashes gets the file after it."""
-    var bytes = state_file.as_bytes()
-    var end = len(bytes)
-    while end > 1 and bytes[end - 1] == UInt8(ord("/")):
-        end -= 1
+def _segment_start(bytes: Span[UInt8, _], end: Int) -> Int:
+    """The index where the run of non-slash bytes that ends at `end` starts."""
     var start = end
     while start > 0 and bytes[start - 1] != UInt8(ord("/")):
         start -= 1
-    var last = String(state_file[byte=start:end])
-    var head = String(state_file[byte=0:start])
-    if end == 1 and bytes[0] == UInt8(ord("/")):
-        return String("/usage.db")
-    if last == "..":
-        return String(state_file[byte=0:end]) + "/usage.db"
-    return head + "usage.db"
+    return start
+
+
+def _is_dot(bytes: Span[UInt8, _], start: Int, end: Int) -> Bool:
+    """Whether `bytes[start:end]` is the single byte `.`."""
+    return end - start == 1 and bytes[start] == UInt8(ord("."))
+
+
+def _is_dot_dot(bytes: Span[UInt8, _], start: Int, end: Int) -> Bool:
+    """Whether `bytes[start:end]` is `..`."""
+    return (
+        end - start == 2
+        and bytes[start] == UInt8(ord("."))
+        and bytes[start + 1] == UInt8(ord("."))
+    )
+
+
+def _trim_end(bytes: Span[UInt8, _], end: Int, floor: Int) -> Int:
+    """The end of `bytes[:end]` once the trailing slashes and the `.`
+    components are dropped, as `Components::as_path` drops them: a `.` at the
+    very start of the path stays, and so does the root slash (`floor`)."""
+    var stop = end
+    while True:
+        while stop > floor and bytes[stop - 1] == UInt8(ord("/")):
+            stop -= 1
+        var start = _segment_start(bytes, stop)
+        if stop > floor and start > 0 and _is_dot(bytes, start, stop):
+            stop = start
+            continue
+        return stop
+
+
+def _beside(state_file: String) -> String:
+    """`usage.db` in the directory of `state_file`, as Rust's
+    `Path::with_file_name("usage.db")` makes it: when the last component is a
+    name (`file_name()` is some) it is replaced, where repeated slashes, a
+    trailing slash and `.` components (but a leading one) are no component;
+    when it is `..`, a leading `.` or the root (or the path is empty) nothing
+    is removed and the file is pushed after the whole path, with a slash
+    between unless the path is empty or ends in one."""
+    var bytes = state_file.as_bytes()
+    var n = len(bytes)
+    var floor = 1 if n > 0 and bytes[0] == UInt8(ord("/")) else 0
+    var end = _trim_end(bytes, n, floor)
+    var start = _segment_start(bytes, end)
+    var named = end > floor and not _is_dot_dot(bytes, start, end)
+    if named and _is_dot(bytes, start, end):
+        named = False
+    var prefix = String(state_file)
+    if named:
+        var cut = _trim_end(bytes, start, floor)
+        prefix = String(state_file[byte=0:cut])
+    var m = prefix.byte_length()
+    if m == 0 or prefix.as_bytes()[m - 1] == UInt8(ord("/")):
+        return prefix + "usage.db"
+    return prefix + "/usage.db"
 
 
 def usage_setup(

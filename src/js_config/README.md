@@ -4,7 +4,7 @@ The server's configuration, in Mojo (`docs/design/mojo-jobscheduler.md`, step J2
 flags (on komira's `cli_flags`), its `--config` file and its pool file (`--agent-pool-config`, on komira's `toml`).
 Every flag and key of the Rust release is known, and every refusal and warning is the Rust release's, word for word.
 A refusal of a flag or a key names it, and the process exits with status 2, the status of a bad flag. A part this
-release does not serve yet (an elastic pool, `[budget]`, `[[machine_provider]]`, `[[platform]]`, a live-log sink, an
+release does not serve yet (an elastic pool, a `[budget]` that holds a provider kind, `[[machine_provider]]`, `[[platform]]`, a live-log sink, an
 alert webhook, a Postgres store) is refused by name, the same way, so a server whose configuration asks for one stays
 on the Rust release.
 

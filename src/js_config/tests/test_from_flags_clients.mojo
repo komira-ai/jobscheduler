@@ -668,6 +668,14 @@ def test_usage_setup_replaces_the_last_component_of_the_state_file() raises:
     cases.append(["", "usage.db"])
     cases.append(["rel/dir/state", "rel/dir/usage.db"])
     cases.append(["a/..", "a/../usage.db"])
+    cases.append(["a/b/.", "a/usage.db"])
+    cases.append(["a/b/", "a/usage.db"])
+    cases.append(["a//b", "a/usage.db"])
+    cases.append(["a/./b", "a/usage.db"])
+    cases.append(["./state", "./usage.db"])
+    cases.append([".", "./usage.db"])
+    cases.append(["a/..//", "a/..//usage.db"])
+    cases.append(["a/../.", "a/.././usage.db"])
     for entry in cases:
         var setup = usage_setup(
             Optional[String](), False, UInt64(1), UInt64(2), entry[0]

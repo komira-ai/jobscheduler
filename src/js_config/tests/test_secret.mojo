@@ -455,6 +455,33 @@ def test_the_host_names_permission_denied_for_a_file_nobody_can_read() raises:
         rmdir(dir)
 
 
+def test_a_file_only_its_group_can_read_is_permission_denied_not_untrusted() raises:
+    var dir = mkdtemp()
+    var path = dir + "/token"
+    var plain = dir + "/plain"
+    try:
+        _write(path, GOOD)
+        _write(plain, "x")
+        _chmod(path, 32)  # 0o040
+        _chmod(plain, 32)  # 0o040
+        if _uid_of(path) == 0:
+            print("test_secret: skipped the group-only file: running as root reads it")
+        else:
+            assert_equal(
+                _private_reason(path),
+                path + ": Permission denied (os error 13)",
+            )
+            assert_equal(
+                _plain_reason(plain), "Permission denied (os error 13)"
+            )
+    finally:
+        _chmod(path, 384)
+        _chmod(plain, 384)
+        remove(path)
+        remove(plain)
+        rmdir(dir)
+
+
 # ---- read_plain --------------------------------------------------------------
 
 
@@ -584,6 +611,7 @@ def main() raises:
     test_the_host_names_a_missing_file_by_its_path_and_the_system_error()
     test_the_host_follows_a_link_and_judges_the_file_it_leads_to()
     test_the_host_names_permission_denied_for_a_file_nobody_can_read()
+    test_a_file_only_its_group_can_read_is_permission_denied_not_untrusted()
     test_a_plain_read_gives_the_text_of_any_readable_file()
     test_a_plain_read_gives_the_io_error_alone_without_the_path()
     test_a_plain_read_refuses_bytes_that_are_not_utf8()

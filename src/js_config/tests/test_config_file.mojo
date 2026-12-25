@@ -660,10 +660,6 @@ def test_a_budget_table_is_refused_by_name_after_its_shape() raises:
         _file("") + "\n[budget.lambdalabs]\nmax_spend_per_day_total = \"1.00\"\n",
         String("budget: the [budget] table") + String(NOT_SERVED),
     )
-    _expect(
-        _file("") + "\n[budget]\n",
-        String("budget: the [budget] table") + String(NOT_SERVED),
-    )
     _expect(String("budget = 5\n") + _file(""), "budget: must be a table")
 
 
@@ -727,7 +723,9 @@ def test_the_parts_not_served_are_refused_in_the_order_the_file_is_read() raises
         _file('tick = "0s"') + "\n[budget]\n",
         "server.tick: must be a positive duration such as 600s, 10m or 1h",
     )
-    var short = _files(_file("") + "\n[budget]\n")
+    var short = _files(
+        _file("") + '\n[budget.ec2]\nmax_spend_per_day_total = "1.00"\n'
+    )
     short.add(CLIENT_TOKEN, "short")
     assert_equal(
         _refusal_in(short), String("budget: the [budget] table") + String(NOT_SERVED)

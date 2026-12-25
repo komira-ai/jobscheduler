@@ -42,7 +42,7 @@ from js_config.config import (
 )
 from js_config.duration import DEFAULT_MAX_JOB_WALL_MS
 from js_config.joined import read_joined
-from js_config.keys import logs_keys, root_keys
+from js_config.keys import logs_keys, root_keys, total_keys
 from js_config.listeners import check_listeners, status_policy
 from js_config.node_report import check_pool
 from js_config.numbers import (
@@ -62,10 +62,59 @@ from js_config.secret import SecretFiles, Token, token_at
 from js_config.section import Section
 from js_config.server_table import ServerKeys, read_server
 from js_config.store import store_from_file
-from js_config.text import quoted
+from js_config.text import contains_word, quoted
 
 comptime _NO_POOL = "required: add a [[pool]] whose hosts register agents (a joined or an elastic pool)"
 comptime _FIRST_ALONE = "whole-node settings are the first pool's alone: give this pool a class that is not whole-node, and no whole-node keys"
+
+
+comptime _PROVIDER_KINDS = "ec2, gce, lambdalabs"
+"""The provider kinds the Rust server builds, in order: the kinds of
+`[budget]`."""
+
+
+def _check_budgets(
+    table: TomlValue, server_day: Optional[UInt64]
+) raises StartupError:
+    """`read_budgets` of Rust (file/budget.rs): each kind of `[budget]`, in
+    sorted order, is a known provider kind whose table has known keys, at
+    least one total, and a month total not below the server's day total. This
+    release serves no budget, so a `[budget]` that holds a kind is refused by
+    name after those checks; an empty one loads."""
+    var budget = Section(table.copy(), String("budget."))
+    var known = List[String]()
+    known.append("ec2")
+    known.append("gce")
+    known.append("lambdalabs")
+    var kinds = budget.keys()
+    for kind in kinds:
+        var place = String("budget.") + kind
+        if not contains_word(known, kind):
+            raise StartupError.at(
+                place, String("not a provider kind; known: ") + _PROVIDER_KINDS
+            )
+        var inner = budget.raw(kind).value().copy()
+        if inner.kind() != TomlKind.TABLE:
+            raise StartupError.at(place, "must be a table")
+        var s = Section(inner^, place + ".")
+        s.only(total_keys())
+        var day = s.spend("max_spend_per_day_total")
+        var month = s.spend("max_spend_per_month_total")
+        var since_go = s.spend("max_spend_since_go_total")
+        if Bool(day) and Bool(month) and month.value() < day.value():
+            raise s.fail(
+                "max_spend_per_month_total",
+                "must not be below max_spend_per_day_total",
+            )
+        if not day and not month and not since_go:
+            raise StartupError.at(place, "sets no total")
+        if Bool(server_day) and Bool(month) and month.value() < server_day.value():
+            raise s.fail(
+                "max_spend_per_month_total",
+                "must not be below server.max_spend_per_day_total",
+            )
+    if len(kinds) > 0:
+        raise not_served("budget", "the [budget] table")
 
 
 def load_config_file[
@@ -93,7 +142,7 @@ def load_config_file[
     var logs = root.table("logs")
     var server = read_server(server_table.value().copy())
     if budget:
-        raise not_served("budget", "the [budget] table")
+        _check_budgets(budget.value().copy(), server.max_spend_per_day_total)
     var token = _client_token(server.client_token_file, files)
     var job_listen_set = False
     if server.job_listen:
@@ -149,6 +198,8 @@ def load_config_file[
     var feed = estimate_feed_deprecated(feed_on, "server.estimate_feed")
     if feed:
         warnings.append(feed.value().copy())
+    if server.alert_webhook_url:
+        raise not_served("server.alert_webhook_url", "an alert webhook")
     var store = store_from_file(
         server.store, server.allow_sqlite_store, files
     )

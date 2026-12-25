@@ -7,8 +7,8 @@
 # (head `server.`), which visits keys in sorted byte order as Rust's
 # `toml::Table` does.
 #
-# What this release does not serve is refused by name, at the point Rust reads
-# the key: `alert_webhook_url` (alerts are js_alert's, a later step).
+# `alert_webhook_url` is read and kept; `config_file.mojo` refuses it by name
+# where Rust builds the alert sink (alerts are js_alert's, a later step).
 #
 # Durations are `UInt64` milliseconds. `dispatch_lease_secs` stays in seconds,
 # as its key says.
@@ -62,7 +62,7 @@ from js_config.numbers import (
     parse_kind_curves,
     placement_given,
 )
-from js_config.refusal import StartupError, not_served
+from js_config.refusal import StartupError
 from js_config.section import Section
 from js_config.text import sorted_words
 
@@ -206,8 +206,8 @@ struct ServerKeys(Copyable, Movable):
     var max_spend_since_go_total: Optional[UInt64]
     """`max_spend_since_go_total` in cents, above zero, when given."""
     var alert_webhook_url: Optional[String]
-    """`alert_webhook_url`: always none here; a given one is refused by
-    name."""
+    """`alert_webhook_url`, when given: the file loader refuses it by name
+    where the Rust server builds the alert sink, after the other checks."""
     var alert_webhook_token_file: Optional[String]
     """`alert_webhook_token_file`: always none here."""
     var alert_repeat_after: UInt64
@@ -656,8 +656,6 @@ def read_server(var table: TomlValue) raises StartupError -> ServerKeys:
             raise s.fail(
                 "alert_repeat_after", String("needs server.alert_webhook_url")
             )
-    else:
-        raise not_served(String("server.alert_webhook_url"), String("an alert webhook"))
 
     var job_retention = UInt64(DEFAULT_JOB_RETENTION_MS)
     var retention_text = s.string("job_retention")
@@ -773,7 +771,7 @@ def read_server(var table: TomlValue) raises StartupError -> ServerKeys:
         max_spend_per_day_total=max_spend_per_day_total^,
         max_spend_per_month_total=max_spend_per_month_total^,
         max_spend_since_go_total=max_spend_since_go_total^,
-        alert_webhook_url=Optional[String](),
+        alert_webhook_url=alert_url^,
         alert_webhook_token_file=Optional[String](),
         alert_repeat_after=UInt64(DEFAULT_ALERT_REPEAT_MS),
         job_retention=job_retention,

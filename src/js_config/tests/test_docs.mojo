@@ -20,9 +20,10 @@
 # field with; a pool file is read by `parse_pool_file`, and only its refusal of
 # an unknown field is reported.
 #
-# The scan of the repository's own pages runs when the pages are staged beside
-# the test (`README.md` and `docs/` in the directory the test runs in); the
-# scan of a tree the test writes itself always runs.
+# The repository's own pages are staged under `pages/` in the directory the
+# test runs in (`pages/README.md`, `pages/docs/...`); the scan of them fails
+# when either is missing. The scan of a tree the test writes itself always
+# runs.
 # =============================================================================
 
 from std.os import listdir, mkdir, remove, rmdir
@@ -230,25 +231,27 @@ def _walk(
                 _walk(inner, which, head + key + ".", found)
 
 
+def _is_space(b: UInt8) -> Bool:
+    """Whether `b` is ASCII white space, as Rust's `trim` counts it: space,
+    tab, line feed, vertical tab, form feed and carriage return."""
+    return b == UInt8(32) or (b >= UInt8(9) and b <= UInt8(13))
+
+
 def _trim_start(text: String) -> String:
-    """`text` without its leading spaces and tabs."""
+    """`text` without its leading white space."""
     var bytes = text.as_bytes()
     var i = 0
-    while i < len(bytes) and (
-        bytes[i] == UInt8(ord(" ")) or bytes[i] == UInt8(ord("\t"))
-    ):
+    while i < len(bytes) and _is_space(bytes[i]):
         i += 1
     return String(text[byte=i:])
 
 
 def _trim(text: String) -> String:
-    """`text` without its leading and trailing spaces and tabs."""
+    """`text` without its leading and trailing white space."""
     var start = _trim_start(text)
     var bytes = start.as_bytes()
     var end = len(bytes)
-    while end > 0 and (
-        bytes[end - 1] == UInt8(ord(" ")) or bytes[end - 1] == UInt8(ord("\t"))
-    ):
+    while end > 0 and _is_space(bytes[end - 1]):
         end -= 1
     return String(start[byte=0:end])
 
@@ -307,6 +310,11 @@ def _blocks(text: String) -> List[Block]:
     var pieces = text.split("\n")
     for index in range(len(pieces)):
         var line = String(pieces[index])
+        # As `str::lines` does: a line ends at `\n`, and one `\r` before it
+        # goes too (not on the last piece, which no `\n` ends).
+        if index + 1 < len(pieces) and line.endswith("\r"):
+            var bare = String(line[byte = 0 : line.byte_length() - 1])
+            line = bare^
         var trimmed = _trim_start(line)
         if trimmed.startswith("```"):
             if is_open:
@@ -441,10 +449,19 @@ def pages(root: String) raises -> List[String]:
     return sorted_words(found^)
 
 
+def require_pages(root: String) raises:
+    """Raises unless `root` holds `README.md` and a `docs` directory."""
+    if not exists(root + "/README.md"):
+        raise Error("the pages are not staged: " + root + "/README.md is missing")
+    if not isdir(root + "/docs"):
+        raise Error("the pages are not staged: " + root + "/docs is missing")
+
+
 def scan(root: String) raises -> PageResult:
     """The tally of every page under `root` and the failures of all of them;
     a page is named by its path from `root`."""
     var total = PageResult()
+    require_pages(root)
     var listing = pages(root)
     var cut = root.byte_length() + 1
     for p in range(len(listing)):
@@ -555,14 +572,48 @@ def test_the_pages_are_the_front_page_and_the_docs_but_those_of_agents() raises:
     )
 
 
+def _named(found: List[String], name: String) -> Bool:
+    """Whether `name` is among the pages `found`."""
+    for i in range(len(found)):
+        if found[i] == name:
+            return True
+    return False
+
+
+def _refusal(root: String) -> String:
+    """The reason scanning `root` raises with, empty when it does not."""
+    try:
+        _ = scan(root)
+    except e:
+        return String(e)
+    return String()
+
+
+def test_a_missing_front_page_or_docs_directory_fails_the_scan() raises:
+    var empty = mkdtemp()
+    assert_equal(
+        _refusal(empty),
+        "the pages are not staged: " + empty + "/README.md is missing",
+    )
+    _write(empty + "/README.md", "# Page\n")
+    assert_equal(
+        _refusal(empty),
+        "the pages are not staged: " + empty + "/docs is missing",
+    )
+    remove(empty + "/README.md")
+    rmdir(empty)
+
+
 def test_the_toml_blocks_of_the_pages_hold_only_keys_the_loaders_know() raises:
-    if not exists("README.md") or not isdir("docs"):
-        print(
-            "test_docs: the repository pages are not staged beside this test;"
-            " the scan of the real pages is not run"
-        )
-        return
-    var total = scan(".")
+    var found = pages("pages")
+    assert_true(_named(found, "pages/README.md"))
+    assert_true(_named(found, "pages/docs/design/configuration.md"))
+    assert_true(_named(found, "pages/docs/runbooks/first-live-launch.md"))
+    assert_false(_named(found, "pages/docs/agents/shared-core.md"))
+    for i in range(len(found)):
+        assert_false(found[i].startswith("pages/docs/agents/"))
+        assert_true(found[i].endswith(".md"))
+    var total = scan("pages")
     assert_equal(join_words(total.failures, "\n"), "")
     assert_true(total.tally.server >= 8)
     assert_true(total.tally.pool >= 2)
@@ -752,6 +803,27 @@ def test_the_blocks_are_classified_by_their_top_level_keys() raises:
     )
 
 
+def test_a_page_with_crlf_line_ends_is_read_like_one_with_lf() raises:
+    var lf = String(
+        "# Page\n\n```toml\n[server]\nlisten = \"127.0.0.1:7300\"\nbogus = 1\n```\n"
+    )
+    var crlf = lf.replace("\n", "\r\n")
+    var want = List[String]()
+    want.append("docs/a.md:6: " + _unknown("server.bogus", server_keys()))
+    _expect(_failures("docs/a.md", lf), want.copy())
+    var result = check_page("docs/a.md", crlf)
+    assert_equal(result.tally.server, 1)
+    assert_equal(result.tally.skipped, 0)
+    _expect(result.failures, want.copy())
+    # An info string is trimmed of all white space, a carriage return too.
+    var padded = check_page(
+        "docs/b.md",
+        "```toml \t\r\n[server]\r\nbogus = 1\r\n```\r\n",
+    )
+    assert_equal(padded.tally.server, 1)
+    assert_equal(len(padded.failures), 1)
+
+
 def test_an_empty_block_is_neither_a_server_file_nor_a_pool_file() raises:
     var result = check_page("docs/a.md", _one(""))
     assert_equal(result.tally.server, 0)
@@ -779,6 +851,8 @@ def test_a_key_is_found_on_the_line_that_holds_it_when_none_starts_with_it() rai
 
 def main() raises:
     test_the_pages_are_the_front_page_and_the_docs_but_those_of_agents()
+    test_a_missing_front_page_or_docs_directory_fails_the_scan()
+    test_a_page_with_crlf_line_ends_is_read_like_one_with_lf()
     test_the_toml_blocks_of_the_pages_hold_only_keys_the_loaders_know()
     test_an_unknown_key_of_a_server_file_is_named_with_its_page_and_line()
     test_an_unknown_key_of_a_pool_table_is_named_with_its_page_and_line()

@@ -19,7 +19,9 @@
 #           |  ^^^
 #         the message
 #     A syntax error keeps komira's message; unknown field, missing field and
-#     type errors have serde's messages. A missing field has no line to show.
+#     type errors have serde's messages. A missing field of the file has no line
+#     to show; one of `[shape]` is shown at the shape table, as the toml crate
+#     gives a spanless error the span of its table.
 #   - Rust logs the surplus and deprecated-key warnings when it reads the
 #     file. This module has no log: the `PoolFile` carries them
 #     (`surplus`, `deprecated`) for the caller to print.
@@ -515,6 +517,91 @@ struct _Raw(Copyable, Movable):
         )
 
 
+def _brace_end(bytes: Span[UInt8, _], open: Int) -> Int:
+    """The byte after the `}` that closes the `{` at `open` on this line, or
+    the end of the line when the table goes on past it."""
+    var n = len(bytes)
+    var depth = 0
+    var j = open
+    while j < n:
+        var b = bytes[j]
+        if b == 34 or b == 39:
+            j += 1
+            while j < n and bytes[j] != b:
+                if b == 34 and bytes[j] == 92:
+                    j += 1
+                j += 1
+        elif b == 123:
+            depth += 1
+        elif b == 125:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        j += 1
+    return n
+
+
+def _shape_spot(src: _Source) -> Optional[_Spot]:
+    """The span the toml crate gives the `shape` table: a `[shape]` header
+    from its `[` to its `]`, an inline table from its `{` to its `}` (or the
+    end of its first line, where the mark stops), and a table made by dotted
+    keys the `shape` of the first of them."""
+    var headed = False
+    for i in range(len(src.lines)):
+        var line = src.lines[i].copy()
+        var bytes = line.as_bytes()
+        var n = len(bytes)
+        var p = 0
+        while p < n and _is_blank(bytes[p]):
+            p += 1
+        if p >= n or bytes[p] == 35:
+            continue
+        if bytes[p] == 91:
+            headed = True
+            if p + 1 < n and bytes[p + 1] == 91:
+                continue
+            var q = p + 1
+            while q < n and bytes[q] != 93 and bytes[q] != 35:
+                q += 1
+            var stop = q
+            while stop > p + 1 and _is_blank(bytes[stop - 1]):
+                stop -= 1
+            var start = p + 1
+            while start < stop and _is_blank(bytes[start]):
+                start += 1
+            if q < n and bytes[q] == 93 and _slice(line, start, stop) == "shape":
+                return _Spot(i, _chars_before(bytes, p) + 1, _chars(_slice(line, p, q + 1)))
+            continue
+        if headed or _slice(line, p, min(p + 5, n)) != "shape":
+            continue
+        var k = p + 5
+        if k < n and bytes[k] == 46:
+            return _Spot(i, _chars_before(bytes, p) + 1, 5)
+        while k < n and _is_blank(bytes[k]):
+            k += 1
+        if k >= n or bytes[k] != 61:
+            continue
+        k += 1
+        while k < n and _is_blank(bytes[k]):
+            k += 1
+        if k < n and bytes[k] == 123:
+            var stop = _brace_end(bytes, k)
+            return _Spot(i, _chars_before(bytes, k) + 1, _chars(_slice(line, k, stop)))
+    return None
+
+
+def _shape_missing(src: _Source, key: String) -> BadValue:
+    """The refusal of a `[shape]` without `key`: serde's error has no span, so
+    the toml crate gives it the span of the shape table, and a refusal with a
+    snippet leaves out the `in `shape`` line."""
+    var said = "missing field `" + key + "`"
+    var spot = _shape_spot(src)
+    if spot:
+        var at = spot.value().copy()
+        return BadValue(_snippet(src, at.line, at.column, at.length, said))
+    return BadValue(said + "\nin `shape`\n")
+
+
 def _read_shape(
     value: TomlValue, src: _Source, mut raw: _Raw
 ) raises BadValue:
@@ -540,9 +627,9 @@ def _read_shape(
         else:
             raise _fail(src, "shape", key, False, _unknown_field(key, known))
     if not raw.cpu_millis:
-        raise BadValue("missing field `cpu_millis`\nin `shape`\n")
+        raise _shape_missing(src, "cpu_millis")
     if not raw.memory_bytes:
-        raise BadValue("missing field `memory_bytes`\nin `shape`\n")
+        raise _shape_missing(src, "memory_bytes")
 
 
 def _read_capabilities(
