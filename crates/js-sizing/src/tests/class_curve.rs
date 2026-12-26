@@ -307,7 +307,7 @@ fn cpu_of_a_run_folded_several_times_is_the_largest_of_its_points_in_each_period
 /// sixteenths in the one and 0 and 2 in the other (each period reads its larger point, 125 m), and
 /// one of 400 s at 4 s points at 1 sixteenth (62.5 m) there, have a mean of 104.17 m, which reads
 /// 104 m; with the long run at 5 sixteenths (312.5 m) the mean is exactly 187.5 m, which reads
-/// 188 m. Catches a point rounded before the mean, or a tie rounded down.
+/// 188 m. Catches a tie rounded down, or a mean rounded to the nearest before the weights sum.
 #[test]
 fn a_mean_of_exactly_half_a_millicore_over_points_folded_to_the_period_rounds_up() {
     for (long_at, want) in [(1u32, 104u64), (5, 188)] {

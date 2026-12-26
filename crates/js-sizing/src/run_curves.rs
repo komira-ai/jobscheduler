@@ -37,9 +37,10 @@ pub(crate) struct RunPoints {
     pub(crate) points: Vec<u32>,
 }
 
-/// A point of a run at some granularity: its value is `num / den`. A CPU point holds the sum of
-/// its sixteenths over the milliseconds each covers and those milliseconds; a memory point its
-/// maximum over 1.
+/// A point of a run at some granularity: its value is `num / den`. A point folded by the mean (the
+/// agent's pairing, which the conversion of a run with no series repeats) holds the sum of its
+/// sixteenths over the milliseconds each covers and those milliseconds; a point folded to its
+/// largest (memory, and every run at a class's period) holds that point over 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pt {
     pub(crate) num: u128,
@@ -114,10 +115,11 @@ impl RunPoints {
     /// The series as the agent sent it, kept whole; `None` for one a class cannot keep: no point,
     /// more than [`MAX_POINTS`], a granularity that is not a power of two (0 reads as 1) or is past
     /// [`MAX_GRANULARITY_SECS`]. The run's length is its wall time rounded up to a millisecond,
-    /// within its last point's span: a CPU point is weighed by the milliseconds it covers, so a
-    /// last point of a fraction of a millisecond weighs a whole one, and a memory series whose
-    /// last sampled point ends before the run did (the agent samples at its own interval) gives a
-    /// run as long as that point's span, so a job older than that is read as past the run.
+    /// within its last point's span: a CPU point folded by the mean is weighed by the milliseconds
+    /// it covers, so a last point of a fraction of a millisecond weighs a whole one, and a memory
+    /// series whose last sampled point ends before the run did (the agent samples at its own
+    /// interval) gives a run as long as that point's span, so a job older than that is read as past
+    /// the run.
     fn of(run: RunSeries<'_>) -> Option<Self> {
         if run.points.len() > MAX_POINTS {
             return None;
@@ -160,7 +162,9 @@ impl RunPoints {
     /// The series at a period of `period_secs` seconds, as a class's curve reads it: its points
     /// folded in pairs, each pair to its larger point whatever the resource, until each covers the
     /// period (a period under the series' granularity folds nothing). A CPU point the agent sent
-    /// is the mean over its own span, so a burst it holds stays whole at the period.
+    /// is the mean over its own span, so a burst it holds stays whole at the period. Points are
+    /// taken as stored, with no cap: the agent's CPU points are 16 bits, and a job's term is
+    /// capped at its host's cores.
     pub(crate) fn at_period(&self, period_secs: u32) -> Vec<Pt> {
         let fold = (period_secs / self.granularity_secs).max(1) as usize;
         fold_points(
