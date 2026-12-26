@@ -333,9 +333,10 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
     // call without its inputs, or with an input renamed, missing, required (the switch for the VM
     // files too, which every other caller leaves out), of another type, with another default or
     // none, out of order, or beside another.
-    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci; empty when vm_files is true.\n        type: string\n        required: false\n        default: ''\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: false\n        default: ''\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n      vm_files:\n        description: Build the VM files of js-agent's amd64 package in place of building //:ci; the directory is uploaded as the artifact js-agent-vm-files.\n        type: boolean\n        required: false\n        default: false\n";
+    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci; empty when vm_files is true or js_release_version is given.\n        type: string\n        required: false\n        default: ''\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: false\n        default: ''\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n      vm_files:\n        description: Build the VM files of js-agent's amd64 package in place of building //:ci; the directory is uploaded as the artifact js-agent-vm-files.\n        type: boolean\n        required: false\n        default: false\n      js_release_version:\n        description: The release version; when given, build the Mojo js's release archive (//src/js_cli:js_release, komira's bundle tarball of the program) in place of building //:ci, and upload it as the artifact dist-js-mojo.\n        type: string\n        required: false\n        default: ''\n";
     let size = "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n";
     let vm_files = "      vm_files:\n        description: Build the VM files of js-agent's amd64 package in place of building //:ci; the directory is uploaded as the artifact js-agent-vm-files.\n        type: boolean\n        required: false\n        default: false\n";
+    let release = "      js_release_version:\n        description: The release version; when given, build the Mojo js's release archive (//src/js_cli:js_release, komira's bundle tarball of the program) in place of building //:ci, and upload it as the artifact dist-js-mojo.\n        type: string\n        required: false\n        default: ''\n";
     let on = format!("on:\n  pull_request:\n  push:\n    branches: [main]\n{call}");
     for other in [
         format!(
@@ -357,6 +358,15 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
         on.replace(size, ""),
         on.replace(vm_files, ""),
         on.replace("      vm_files:\n", "      vm_file:\n"),
+        on.replace(release, ""),
+        on.replace("      js_release_version:\n", "      js_release:\n"),
+        on.replace(
+            release,
+            &release.replace("required: false", "required: true"),
+        ),
+        on.replace(release, &release.replace("type: string", "type: boolean")),
+        on.replace(release, &release.replace("default: ''", "default: 1.2.3")),
+        on.replace(release, &release.replace("        default: ''\n", "")),
         on.replacen("        required: false\n", "        required: true\n", 1),
         on.replace(
             vm_files,
@@ -452,6 +462,11 @@ fn no_other_workflow_holds_the_token_on_a_pull_request_but_under_a_push() {
             below_a_call(
                 "release.yml",
                 "artifacts -> artifacts.yml/vm-files -> farm.yml/build"
+            ),
+            below_a_call("release.yml", "artifacts -> artifacts.yml/js-mojo"),
+            below_a_call(
+                "release.yml",
+                "artifacts -> artifacts.yml/js-mojo -> farm.yml/build"
             ),
         ]
     );
@@ -776,6 +791,16 @@ fn artifacts_yml_lets_only_attest_and_the_calls_of_other_files_hold_the_token() 
             "    runs-on: ubuntu-24.04\n"
         )),
         [refused("vm-files")]
+    );
+    // The same for the call that builds the Mojo js's archive.
+    assert_eq!(
+        token_problems(&changed_job(
+            "artifacts.yml",
+            "js-mojo",
+            "    uses: ./.github/workflows/farm.yml\n",
+            "    runs-on: ubuntu-24.04\n"
+        )),
+        [refused("js-mojo")]
     );
     // Another call, of this repository or another, may hold it; a call of the file itself may not.
     let other = |uses: &str| {

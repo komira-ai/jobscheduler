@@ -20,7 +20,8 @@
 //!   defaults to false; release.yml's `blackbox` calls it with the target it tests in place of
 //!   building `//:ci`, and the address, SHA-256 and size of the js-agent package the target's
 //!   tests run on; artifacts.yml's `vm-files` calls it with `vm_files: true`, to build the VM
-//!   files of js-agent's amd64 package), and its top-level `permissions` are `{}`;
+//!   files of js-agent's amd64 package, and its `js-mojo` with `js_release_version`, the release
+//!   version, to build the Mojo js's archive), and its top-level `permissions` are `{}`;
 //! - its jobs are exactly [`JOB`], on [`RUNNER`], under [`JOB_IF`], with `permissions` exactly
 //!   `contents: read` and `id-token: write`;
 //! - farm-connect is used by exactly one step, pinned by a 40-digit commit, whose `with:` is
@@ -38,7 +39,13 @@
 //!   build step wrote to the runner's temporary directory (`--out` of [`CI_ARGS`]), under exactly
 //!   [`VM_UPLOAD_IF`] (only when artifacts.yml gave `vm_files`: a pull request's run has it
 //!   false, so it uploads nothing), with `actions/upload-artifact` and a `with:` of exactly
-//!   [`vm_upload_inputs`]; its place after the build is `super::farm_steps`'.
+//!   [`vm_upload_inputs`]; its place after the build is `super::farm_steps`';
+//! - exactly one step uploads the artifact [`MOJO_ARTIFACT`], the archive the build step wrote to
+//!   the runner's temporary directory (`--out` of [`CI_ARGS`]), under exactly [`MOJO_UPLOAD_IF`]
+//!   (only when artifacts.yml gave `js_release_version`: a pull request's run has it empty, so it
+//!   uploads nothing), with `actions/upload-artifact` and a `with:` of exactly
+//!   [`mojo_upload_inputs`]. The name starts with `dist-`, so artifacts.yml's `sums` takes the
+//!   archive as a release file; its place after the build is `super::farm_steps`'.
 //!
 //! [`token_problems`] holds every other workflow to the same scope: in a workflow that starts on
 //! `pull_request`, `pull_request_target` or `merge_group` (a merge group of the merge queue runs a
@@ -90,6 +97,12 @@ pub const VM_ARTIFACT: &str = "js-agent-vm-files";
 /// The exact `if:` of the upload of the VM files: artifacts.yml asked for them.
 pub const VM_UPLOAD_IF: &str = "${{ inputs.vm_files }}";
 
+/// The artifact the Mojo js's archive is uploaded as. Its name starts with `dist-`, so
+/// artifacts.yml's `sums`, which takes every `dist-*`, takes the archive as a release file.
+pub const MOJO_ARTIFACT: &str = "dist-js-mojo";
+/// The exact `if:` of the upload of the Mojo js's archive: artifacts.yml gave a release version.
+pub const MOJO_UPLOAD_IF: &str = "${{ inputs.js_release_version != '' }}";
+
 /// The patch file the table's check writes, below the runner's temporary directory, as its step's
 /// shell names it and as the upload's `with:` does.
 pub fn patch_file(shell: bool) -> String {
@@ -122,18 +135,35 @@ pub fn vm_upload_inputs() -> BTreeMap<&'static str, String> {
     ])
 }
 
+/// The `with:` of the upload of the Mojo js's archive, exactly: the file the build step wrote with
+/// `--out`, kept for the days the release needs it.
+pub fn mojo_upload_inputs() -> BTreeMap<&'static str, String> {
+    BTreeMap::from([
+        ("name", MOJO_ARTIFACT.to_owned()),
+        (
+            "path",
+            "${{ runner.temp }}/js-mojo/js-${{ inputs.js_release_version }}-linux-x86_64.tar.gz"
+                .to_owned(),
+        ),
+        ("if-no-files-found", "error".to_owned()),
+        ("retention-days", "7".to_owned()),
+    ])
+}
+
 /// The inputs of `workflow_call`, in the file's order, each with its type and default: the target
-/// the last step tests, the js-agent package its black-box tests run on, and whether the last
-/// step builds the VM files in place of `//:ci`.
-pub const CALL_INPUTS: [(&str, &str, &str); 5] = [
+/// the last step tests, the js-agent package its black-box tests run on, whether the last step
+/// builds the VM files in place of `//:ci`, and the release version for which it builds the Mojo
+/// js's archive in place of `//:ci`.
+pub const CALL_INPUTS: [(&str, &str, &str); 6] = [
     ("target", "string", ""),
     ("js_agent_url", "string", ""),
     ("js_agent_sha256", "string", ""),
     ("js_agent_size", "string", ""),
     ("vm_files", "boolean", "false"),
+    ("js_release_version", "string", ""),
 ];
 /// What a [`FILE`] whose `on` is anything else is refused with.
-pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the optional inputs target, js_agent_url, js_agent_sha256 and js_agent_size (strings defaulting to the empty string) and vm_files (a boolean defaulting to false), alone";
+pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the optional inputs target, js_agent_url, js_agent_sha256 and js_agent_size (strings defaulting to the empty string) vm_files (a boolean defaulting to false) and js_release_version (a string defaulting to the empty string), alone";
 /// What a [`FILE`] with any top-level permission is refused with.
 pub const TOP_PERMISSIONS_PROBLEM: &str = "farm.yml: the top-level permissions must be `{}`";
 
@@ -282,6 +312,7 @@ fn job_problems(job: &Node) -> Vec<String> {
         .position(|s| entry(s, "run").and_then(Node::as_str) == Some(super::farm_steps::TABLE_RUN));
     problems.extend(upload_problems(all, table));
     problems.extend(vm_upload_problems(all));
+    problems.extend(mojo_upload_problems(all));
     problems
 }
 
@@ -321,6 +352,31 @@ fn vm_upload_problems(all: &[Node]) -> Vec<String> {
     if with.as_ref() != Some(&wanted) {
         problems.push(format!(
             "job {JOB}: the upload of {VM_ARTIFACT}'s `with:` must be exactly {wanted:?}"
+        ));
+    }
+    problems
+}
+
+/// What is wrong with the upload of the Mojo js's archive among the steps `all`.
+fn mojo_upload_problems(all: &[Node]) -> Vec<String> {
+    let found: Vec<&Node> = all.iter().filter(|s| uploads(s, MOJO_ARTIFACT)).collect();
+    let [step] = found[..] else {
+        return vec![format!(
+            "job {JOB}: exactly one step must upload the artifact {MOJO_ARTIFACT} with {UPLOAD}<commit>"
+        )];
+    };
+    let mut problems = Vec::new();
+    if entry(step, "if").and_then(Node::as_str) != Some(MOJO_UPLOAD_IF) {
+        problems.push(format!(
+            "job {JOB}: the upload of {MOJO_ARTIFACT} must run under exactly `if: {MOJO_UPLOAD_IF}`"
+        ));
+    }
+    let with = entry(step, "with").and_then(scalar_map);
+    let wanted = mojo_upload_inputs();
+    let wanted: BTreeMap<&str, &str> = wanted.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    if with.as_ref() != Some(&wanted) {
+        problems.push(format!(
+            "job {JOB}: the upload of {MOJO_ARTIFACT}'s `with:` must be exactly {wanted:?}"
         ));
     }
     problems

@@ -76,12 +76,13 @@ pub const HOSTED_MACOS_IF: &str = "    if: ${{ vars.MACOS_ON_FARM != 'true' }}";
 /// [`HOSTED_MACOS_IF`], so one of the two jobs runs and never both.
 pub const FARM_MACOS_IF: &str = "    if: ${{ vars.MACOS_ON_FARM == 'true' }}";
 
-/// The condition of `sums`: the Linux legs built, the amd64 package was made, and one of the two
+/// The condition of `sums`: the Linux legs built, the amd64 package was made, the Mojo js's archive was built, and one of the two
 /// Apple silicon builds did.
-pub(super) const SUMS_IF: &str = "    if: ${{ !cancelled() && needs.build.result == 'success' && needs.deb-amd64.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}";
+pub(super) const SUMS_IF: &str = "    if: ${{ !cancelled() && needs.build.result == 'success' && needs.deb-amd64.result == 'success' && needs.js-mojo.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}";
 
 /// The `needs:` of `sums`: every job that makes a file it lists.
-pub(super) const SUMS_NEEDS: &str = "    needs: [build, build-macos, macos-farm, deb-amd64]";
+pub(super) const SUMS_NEEDS: &str =
+    "    needs: [build, build-macos, macos-farm, deb-amd64, js-mojo]";
 
 /// Asserts that `attest` and `verify` each run only for a push to main and only after the job
 /// before them passed (one `if:`, [`ATTEST_IF`] and [`VERIFY_IF`]), in that order after `sums`,

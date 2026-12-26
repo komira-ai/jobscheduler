@@ -109,13 +109,17 @@ filegroup(
 
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
 # `:ci` (.github/workflows/farm.yml). Building a package runs its tests and its README's examples first,
-# and the package exists only when they all pass. One line per package, sorted.
+# and the package exists only when they all pass. With them, the release's archive of the Mojo `js`
+# (`//src/js_cli:js_release`, written only once its checks passed) and the job service's client cases run by
+# that program against the Rust server (`//src/js_cli:client_cases`). One line per target, sorted.
 filegroup(
     name = "mojo",
     srcs = [
         "//src/js_caps:js_caps",
+        "//src/js_cli:client_cases",
         "//src/js_cli:js",
         "//src/js_cli:js_cli",
+        "//src/js_cli:js_release",
         "//src/js_client:js_client",
         "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",

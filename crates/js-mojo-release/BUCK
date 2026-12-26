@@ -1,0 +1,31 @@
+load("//:buildrules.bzl", "cargo_package")
+load("//crates/js-blackbox:driver.bzl", "bin_unit", "program")
+
+cargo_package(path = ".")
+
+# The programs of the release's checks of a Mojo program (defs.bzl), each one binary with RunInfo: the
+# checker of the archive (src/main.rs), the driver of the client cases (tests/bin/client_cases.rs), and the
+# two Rust programs the client cases run, the server and the reference client.
+program(
+    name = "checker",
+    exe = bin_unit("js-mojo-release", "js-mojo-release"),
+    visibility = ["PUBLIC"],
+)
+
+program(
+    name = "client_cases_driver",
+    exe = bin_unit("js-mojo-release", "js-mojo-release-client-cases"),
+    visibility = ["PUBLIC"],
+)
+
+program(
+    name = "js_lease_server",
+    exe = "//crates/js-lease-server" + bin_unit("js-lease-server", "js-lease-server"),
+    visibility = ["PUBLIC"],
+)
+
+program(
+    name = "rust_js",
+    exe = "//crates/js-cli" + bin_unit("js-cli", "js"),
+    visibility = ["PUBLIC"],
+)

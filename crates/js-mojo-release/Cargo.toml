@@ -1,0 +1,51 @@
+[package]
+name = "js-mojo-release"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# What the release holds a Mojo program to before it ships it (src/lib.rs): the program's archive,
+# komira's bundle as a tarball, ships every library an ELF file of it needs beyond glibc's, every run
+# path stays inside the archive, and its program prints the release's version. The checker runs as
+# the build action of `//src/js_cli:js_release` (BUCK, defs.bzl), so the archive exists only once it
+# passed. Not shipped.
+#
+# `js-mojo-release-client-cases` (tests/bin/client_cases.rs) is the client cases of the job service
+# run against the real js-lease-server, started with the install page's command line, by one `js`
+# program after another: the Rust `js` first, whose output is the reference, then the program under
+# test, the Mojo `js` of the bundle (target `//src/js_cli:client_cases`). A program of the tests, not
+# shipped, outside the measured set like every file under `tests/`.
+[[bin]]
+name = "js-mojo-release"
+path = "src/main.rs"
+
+[[bin]]
+name = "js-mojo-release-client-cases"
+path = "tests/bin/client_cases.rs"
+
+[dependencies]
+clap.workspace = true
+# The archive: a gzip'd tar, read into memory.
+flate2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+
+# The client cases' driver alone, for Linux, where the farm runs it.
+[target.'cfg(target_os = "linux")'.dependencies]
+# The install page's command line of the server and its pool file, what fills them in, and where
+# the server says its listeners are.
+js-blackbox = { path = "../js-blackbox" }
+# The stand-in host's hello, over the agent wire with a host certificate.
+js-client = { path = "../js-client" }
+# The server's process, stopped when the driver ends.
+js-testkit = { path = "../js-testkit" }
+# The test CA, the server's certificate and the stand-in host's.
+rcgen.workspace = true
+# The hello's body, and the JSON the programs print.
+serde_json.workspace = true
+
+[lints]
+workspace = true

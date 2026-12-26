@@ -21,6 +21,7 @@ mod calls;
 mod debs;
 mod fast_lane;
 mod images;
+mod js_mojo;
 mod macos_farm;
 mod secrets;
 mod skip_rule;
@@ -602,7 +603,8 @@ fn expected_assets(sums: &[String]) -> Vec<String> {
 
 /// Asserts that `sums` expects exactly the archives (each of `js-lease-server`, `js`,
 /// `js-agent`, `js-bundle` and `js-mdm` for both Linux targets, `js`, `js-agent` and `js-bundle`
-/// for darwin, which is also what the matrix builds), the two .debs
+/// for darwin, which is also what the matrix builds), the Mojo js's archive
+/// (`js-<version>-linux-x86_64.tar.gz`, built on the farm), the two .debs
 /// of js-agent (`js-agent_<version>_amd64.deb` and `js-agent_<version>_arm64.deb`) and the two
 /// images of js-lease-server (`js-lease-server-<version>-<target>.oci.tar`); and that the
 /// list is in `LC_ALL=C` order once `$VERSION` is a version, as `ls | LC_ALL=C sort` prints the
@@ -624,6 +626,9 @@ fn the_sums_job_expects_every_linux_binary_for_both_architectures_and_the_list_i
         wanted.push(format!("{bin}-$VERSION-aarch64-apple-darwin.tar.gz"));
     }
     let archives = wanted.clone();
+    // The Mojo js's archive is built on the farm, not by `build` or `build-macos`, so it is not
+    // among the archives the matrix builds.
+    wanted.push("js-$VERSION-linux-x86_64.tar.gz".to_owned());
     // The two .debs, whose names the shell spells with braces (`$VERSION_amd64` would be another
     // variable).
     for arch in ["amd64", "arm64"] {

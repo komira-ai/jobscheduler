@@ -26,6 +26,7 @@ mod cp_deploy_tests;
 mod desired;
 mod desired_tests;
 mod farm;
+mod farm_mojo_tests;
 mod farm_steps;
 mod farm_steps_tests;
 mod farm_tests;
