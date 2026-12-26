@@ -96,12 +96,24 @@ test_suite(
     tests = BLACKBOX_BOOKED,
 )
 
+# The pages of the documentation, README.md and every page of docs/, which js_config's test_docs.mojo reads: every
+# TOML block of a page holds only keys the server knows, and every pool file of a page loads.
+filegroup(
+    name = "docs_pages",
+    srcs = glob([
+        "README.md",
+        "docs/**/*.md",
+    ]),
+    visibility = ["//src/js_config:"],
+)
+
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
 # `:ci` (.github/workflows/farm.yml). Building a package runs its tests and its README's examples first,
 # and the package exists only when they all pass. One line per package, sorted.
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",
         "//src/js_elastic_conformance:js_elastic_conformance",
         "//src/js_elastic_fake:js_elastic_fake",
