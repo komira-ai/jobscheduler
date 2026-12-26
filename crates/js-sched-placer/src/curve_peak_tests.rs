@@ -132,7 +132,7 @@ fn the_jobs_a_host_holds_are_summed_at_their_ages_with_the_bursts_of_the_jobs_pl
         let (found, waiting) = walk(&mut engine, &jobs, (&["a"], NOW_MS));
         assert_eq!(on_host(&found, "a"), placed, "{age_ms:?}");
         let last = format!("compile-job-{}", queued - 1);
-        assert_eq!(names(&waiting), [last.clone()], "{age_ms:?}");
+        assert_eq!(names(&waiting), std::slice::from_ref(&last), "{age_ms:?}");
         let refused = refusal(&mut engine, "a", RefusalKind::CpuCurve);
         assert_eq!(
             refused,
