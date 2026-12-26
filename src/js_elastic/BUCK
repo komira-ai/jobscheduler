@@ -1,0 +1,42 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The provider-neutral contract of jobscheduler's elastic capacity, in Mojo (docs/design/mojo-jobscheduler.md): the
+# port of the Rust crate `js-elastic` (without its live-cloud runner): ids, offers and their fit, the answers of a
+# provider, boot plans, secrets, the catalog cache and cooldowns, the `CapacityProvider` trait and the read handle,
+# on `js_types` and komira's `async_api` (the cancellation token of a catalog call) and `crypto` (the SHA-256 of a
+# host name's prefix).
+#
+# `buck2 build //src/js_elastic:js_elastic` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_elastic",
+    srcs = glob(["js_elastic/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_types:js_types",
+        "komira//src/async_api:async_api",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    test_srcs = [
+        "tests/test_accelerator.mojo",
+        "tests/test_answer.mojo",
+        "tests/test_boot.mojo",
+        "tests/test_cache.mojo",
+        "tests/test_cache_cooldowns.mojo",
+        "tests/test_caps.mojo",
+        "tests/test_ids.mojo",
+        "tests/test_offer.mojo",
+        "tests/test_provider.mojo",
+        "tests/test_read.mojo",
+        "tests/test_secret.mojo",
+        "tests/test_wait.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

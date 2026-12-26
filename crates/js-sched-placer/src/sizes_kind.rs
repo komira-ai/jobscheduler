@@ -1,14 +1,17 @@
-//! The kind's curve, the CPU curve a job falls back to when its own class has none
-//! (`docs/design/placement-profiles-live.md`, "The kind's curve"), as flat sizing falls back
-//! from a class to its kind (`docs/design/sizing.md`, section 7.8): the server's
+//! The kind's curve, the CPU curve a job falls back to when neither its own class nor its target
+//! class has one (`docs/design/placement-profiles-live.md`, "The kind's curve"), as flat sizing
+//! falls back from a class to its kind (`docs/design/sizing.md`, section 7.8): the server's
 //! `--placement-kind-curves`.
 //!
 //! A job's kind is the class its `size-fallback` label names ([`JobSizes::fallback_key_of`]).
 //! While the kind mode is not [`KindCurves::Off`] and profiles are kept, every run is taught to
 //! its kind's profiles as well as to its class's, so the kind's curve and its four checks measure
 //! the kind itself, every target of it mixed. A job whose class has a curve (it has kept a CPU
-//! run, [`JobSizes::ahead_of`]) is judged by its class's curve in every kind mode. One whose class
-//! has none, whose kind has one, has that curve as its kind curve
+//! run, [`JobSizes::ahead_of`]) is judged by its class's curve in every kind mode, and one whose
+//! class has none by its target class's (its sibling actions') when that has one, also in every
+//! kind mode: the kind mixes the largest compiles with the smallest, and a new action is like its
+//! siblings, not like its kind. One whose class and target class have none, whose kind has one,
+//! has that curve as its kind curve
 //! ([`JobSizes::kind_curve_of`]): under [`KindCurves::Shadow`] it is judged by its flat figure as
 //! before and the placement records the kind curve beside it
 //! (`js_types::CpuPrediction::kind_curve`), for a report to lay against what the job used; under
@@ -21,7 +24,8 @@
 
 use super::JobSizes;
 
-/// Whether a job whose class has no CPU or memory curve falls back to its kind's: the server's
+/// Whether a job whose class and target class have no CPU or memory curve falls back to its
+/// kind's: the server's
 /// `--placement-kind-curves`. Nothing of it is read under `--placement-curves off`, which keeps
 /// no profiles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -29,11 +33,12 @@ pub enum KindCurves {
     /// Teaches the kinds nothing and reads no kind curve.
     Off,
     /// Teaches each run to its kind's profiles too, and records with each placement the kind
-    /// curve a job whose class has no curve would have booked; books nothing by it.
+    /// curve a job whose class and target class have no curve would have booked; books nothing by
+    /// it.
     Shadow,
-    /// Teaches as [`KindCurves::Shadow`] does, and a job whose class has no curve books its
-    /// kind's curve when the kind has one, as its class's would be booked: the default, so a job
-    /// is booked by a curve from the first run of its kind.
+    /// Teaches as [`KindCurves::Shadow`] does, and a job whose class and target class have no
+    /// curve books its kind's curve when the kind has one, as its class's would be booked: the
+    /// default, so a job is booked by a curve from the first run of its kind.
     #[default]
     On,
 }

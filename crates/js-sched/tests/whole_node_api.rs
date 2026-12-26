@@ -357,7 +357,7 @@ fn whole_marked_worker_holder_and_room_read_the_last_round() {
 fn the_mark_keeps_the_tail_it_was_chosen_on() {
     let s = Scheduler::new(1)
         .with_load_config(booked::booked())
-        .with_whole_node(WholeNodeConfig::dedicated(4))
+        .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
         .with_backfill(Backfill::enforced(DAY));
     let mut f = Farm::new(s);
     f.worker("a");

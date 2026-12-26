@@ -24,16 +24,24 @@ pub fn capable_hosts(hosts: &[Capability]) -> usize {
         .count()
 }
 
-/// `min(max_whole_node, capable_hosts - keep_for_ordinary)`, saturating at zero.
-pub fn ceiling(max_whole_node: usize, capable_hosts: usize, keep_for_ordinary: usize) -> usize {
-    max_whole_node.min(capable_hosts.saturating_sub(keep_for_ordinary))
+/// `min(max_whole_node, capable_hosts - keep_for_ordinary)`, saturating at zero; with no
+/// `max_whole_node` (`None`), `capable_hosts - keep_for_ordinary`: the hosts counted now
+/// are the only bound.
+pub fn ceiling(
+    max_whole_node: Option<usize>,
+    capable_hosts: usize,
+    keep_for_ordinary: usize,
+) -> usize {
+    let open = capable_hosts.saturating_sub(keep_for_ordinary);
+    max_whole_node.map_or(open, |most| most.min(open))
 }
 
 /// The limits a reservation is checked against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// `max_whole_node`.
-    pub max_whole_node: usize,
+    /// `max_whole_node`; `None` sets no count of its own, so [`ceiling`] is the capable
+    /// hosts less `keep_for_ordinary`.
+    pub max_whole_node: Option<usize>,
     /// The capable hosts, as [`capable_hosts`] counts them.
     pub capable_hosts: usize,
     /// `keep_for_ordinary`.
@@ -59,7 +67,7 @@ pub struct Counts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Blocked {
     /// Whole hosts are at `max_whole_node`, or at the capable hosts when nothing is kept
-    /// for ordinary work.
+    /// for ordinary work (always the capable hosts when `max_whole_node` is not set).
     Ceiling,
     /// Whole hosts are at what the pool keeps for ordinary work: capable hosts minus
     /// `keep_for_ordinary`.
@@ -73,7 +81,10 @@ pub enum Blocked {
 /// `Ok` when a reservation may start, else the first cap that blocks it, checked in the
 /// order ceiling, keep for ordinary, draining, consumer.
 pub fn may_reserve(counts: Counts, limits: Limits) -> Result<(), Blocked> {
-    if counts.whole >= limits.max_whole_node {
+    if limits
+        .max_whole_node
+        .is_some_and(|most| counts.whole >= most)
+    {
         return Err(Blocked::Ceiling);
     }
     if counts.whole
@@ -185,22 +196,32 @@ mod tests {
     #[test]
     fn ceiling_is_the_smaller_of_the_two() {
         // Kills: max for min, and forgetting keep_for_ordinary.
-        assert_eq!(ceiling(2, 10, 1), 2);
-        assert_eq!(ceiling(10, 4, 1), 3);
-        assert_eq!(ceiling(3, 4, 1), 3);
-        assert_eq!(ceiling(4, 4, 0), 4);
+        assert_eq!(ceiling(Some(2), 10, 1), 2);
+        assert_eq!(ceiling(Some(10), 4, 1), 3);
+        assert_eq!(ceiling(Some(3), 4, 1), 3);
+        assert_eq!(ceiling(Some(4), 4, 0), 4);
+    }
+
+    #[test]
+    fn with_no_max_whole_node_the_capable_hosts_are_the_ceiling() {
+        // Catches: an unset count read as zero (no host whole) or as a fixed number, and
+        // keep_for_ordinary forgotten when no count is set.
+        assert_eq!(ceiling(None, 15, 0), 15);
+        assert_eq!(ceiling(None, 15, 2), 13);
+        assert_eq!(ceiling(None, 0, 0), 0);
+        assert_eq!(ceiling(None, 1, 3), 0);
     }
 
     #[test]
     fn ceiling_saturates_at_zero() {
         // Kills: underflow when keep exceeds the capable hosts.
-        assert_eq!(ceiling(5, 1, 3), 0);
-        assert_eq!(ceiling(5, 0, 1), 0);
+        assert_eq!(ceiling(Some(5), 1, 3), 0);
+        assert_eq!(ceiling(Some(5), 0, 1), 0);
     }
 
     fn limits() -> Limits {
         Limits {
-            max_whole_node: 3,
+            max_whole_node: Some(3),
             capable_hosts: 10,
             keep_for_ordinary: 1,
             max_draining: 2,
@@ -235,7 +256,7 @@ mod tests {
     fn keep_for_ordinary_blocks_when_it_is_what_binds() {
         // capable 4, keep 1: three hosts may be whole although max_whole_node is 10.
         let l = Limits {
-            max_whole_node: 10,
+            max_whole_node: Some(10),
             capable_hosts: 4,
             keep_for_ordinary: 1,
             ..limits()
@@ -252,7 +273,7 @@ mod tests {
         // capable 1, keep 3: the ceiling saturates at zero, so even the first whole host
         // is refused, and the cap named is the keep.
         let l = Limits {
-            max_whole_node: 10,
+            max_whole_node: Some(10),
             capable_hosts: 1,
             keep_for_ordinary: 3,
             ..limits()
@@ -267,7 +288,7 @@ mod tests {
     fn with_nothing_kept_the_capable_hosts_bound_is_the_ceiling() {
         // Kills: reporting keep_for_ordinary when keep is zero.
         let l = Limits {
-            max_whole_node: 10,
+            max_whole_node: Some(10),
             capable_hosts: 4,
             keep_for_ordinary: 0,
             ..limits()
@@ -280,12 +301,30 @@ mod tests {
     fn max_whole_node_wins_the_name_when_both_bind() {
         // Kills: swapping the order of the two ceiling checks.
         let l = Limits {
-            max_whole_node: 3,
+            max_whole_node: Some(3),
             capable_hosts: 4,
             keep_for_ordinary: 1,
             ..limits()
         };
         assert_eq!(may_reserve(counts(3, 0, 0), l), Err(Blocked::Ceiling));
+    }
+
+    #[test]
+    fn with_no_max_whole_node_the_capable_hosts_block_at_the_limit_and_not_below() {
+        // 15 capable hosts and no count set: the 15th host may be whole, a 16th may not,
+        // and the cap named is the ceiling. Catches: an unset count that blocks the first
+        // host, or one that lets more hosts be whole than are counted.
+        let l = Limits {
+            max_whole_node: None,
+            capable_hosts: 15,
+            keep_for_ordinary: 0,
+            max_draining: 20,
+            per_consumer: None,
+        };
+        assert_eq!(may_reserve(counts(0, 0, 0), l), Ok(()));
+        assert_eq!(may_reserve(counts(14, 0, 0), l), Ok(()));
+        assert_eq!(may_reserve(counts(15, 0, 0), l), Err(Blocked::Ceiling));
+        assert_eq!(may_reserve(counts(16, 0, 0), l), Err(Blocked::Ceiling));
     }
 
     #[test]

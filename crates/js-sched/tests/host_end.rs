@@ -201,7 +201,7 @@ fn cfg() -> WholeNodeConfig {
         drain_deadline_ms: Some(60_000),
         reserve_backoff_ms: 10_000,
         max_reserve_attempts: 2,
-        ..WholeNodeConfig::dedicated(4)
+        ..WholeNodeConfig::dedicated(Some(4))
     }
 }
 

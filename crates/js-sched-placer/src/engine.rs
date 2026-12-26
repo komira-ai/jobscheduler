@@ -79,6 +79,8 @@ mod jobs_retry;
 pub(crate) mod jobs_seen;
 #[path = "jobs_walker.rs"]
 mod jobs_walker;
+#[path = "memory_no_swap.rs"]
+mod memory_no_swap;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]
@@ -357,6 +359,7 @@ impl Engine {
         self.window_from.remove(host);
         self.forget_terms_said(&worker);
         self.forget_memory_reading(host);
+        self.forget_no_swap(host);
         self.hosts.remove(host);
         self.sizes.host_forgotten(host);
     }

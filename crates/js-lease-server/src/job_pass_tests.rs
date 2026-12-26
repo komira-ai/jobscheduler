@@ -143,7 +143,7 @@ fn pass(rig: &Rig, limits: JobLimits, provider: &Provider) -> Passed {
     let now = store_time(now_ms(rig));
     run(
         &rig.jobs,
-        (limits, &WholeNodeConfig::dedicated(1)),
+        (limits, &WholeNodeConfig::dedicated(Some(1))),
         (provider, &NoMetrics),
         (now, now),
     )
@@ -749,7 +749,7 @@ fn a_host_with_no_row_is_lost_once_by_the_pass_that_claims_the_period() {
     let now = store_time(now_ms(&rig));
     let again = run(
         &rig.jobs,
-        (NEVER, &WholeNodeConfig::dedicated(1)),
+        (NEVER, &WholeNodeConfig::dedicated(Some(1))),
         (&Rows, &NoMetrics),
         (now, now),
     );

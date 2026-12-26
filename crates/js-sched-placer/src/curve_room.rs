@@ -74,7 +74,7 @@ use super::jobs::JobHosts;
 use super::jobs_walker::Walker;
 use super::memory_room::FOR_LIFE_MS;
 use super::{Engine, jobs};
-use crate::curves::{CurveView, SumView};
+use crate::curves::{CurveView, SumView, TERM_OFFSETS_MS, TermSource, TermTotals};
 use crate::map;
 use crate::place::SchedPlacer;
 use crate::sizes::{
@@ -94,11 +94,11 @@ pub(super) struct LiveJob {
     pub(super) flat_millis: u64,
     /// What its allocation books of memory, in bytes: its flat memory booking.
     pub(super) memory_bytes: u64,
-    /// The keys of its class and kind, once its record is read, when it left its CPU at 0
-    /// ([`leaves_cpu`]): it is read by its class's curve at its age, or under
-    /// `--placement-kind-curves on` its kind's while its class has none
-    /// ([`JobSizes::ahead_of`]). A job that named its CPU, or whose record is unread, is charged
-    /// its flat number for its life ([`FOR_LIFE_MS`]), as it was booked.
+    /// The keys of its class, target class and kind, once its record is read, when it left its
+    /// CPU at 0 ([`leaves_cpu`]): it is read by its class's curve at its age, its target class's
+    /// while its class has none, or under `--placement-kind-curves on` its kind's while neither
+    /// has one ([`JobSizes::ahead_of`]). A job that named its CPU, or whose record is unread, is
+    /// charged its flat number for its life ([`FOR_LIFE_MS`]), as it was booked.
     pub(super) cpu_keys: Option<MeanKeys>,
     /// Its class, once its record is read, when it left its memory at 0 ([`leaves_memory`]):
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
@@ -120,8 +120,8 @@ pub(super) struct Shaped {
     pub(super) curve: JobCurve,
 }
 
-/// The curve of a queued job's kind, when its class has no curve and its kind has one
-/// ([`JobSizes::kind_curve_of`]), for the prediction its placement keeps.
+/// The curve of a queued job's kind, when its class and target class have no curve and its kind
+/// has one ([`JobSizes::kind_curve_of`]), for the prediction its placement keeps.
 #[derive(Debug, Clone)]
 pub(super) struct KindCurve {
     /// The kind's name, its `size-fallback` label.
@@ -150,6 +150,9 @@ pub(super) struct CurveBook {
     /// Each curve host's sum as the last walk ended: its total now, the largest total it reaches
     /// ahead and where.
     sums: BTreeMap<HostId, SumView>,
+    /// What each curve host's live jobs' terms added up to as the last walk began, by the history
+    /// each is read from.
+    terms: BTreeMap<HostId, TermTotals>,
     /// Under [`Curves::Shadow`], the queued jobs logged as placed by their curve while the flat
     /// placement placed them nowhere: logged once while they wait, until placed or gone from the
     /// queue ([`shadow`]).
@@ -266,9 +269,9 @@ impl Engine {
         let (curve_classes, flat_classes, checks) = self.sizes.curve_counts();
         let (memory_curve_classes, memory_flat_classes, memory_checks) =
             self.sizes.memory_curve_counts();
-        let host_sums = match self.curves {
-            Curves::On => self.book.sums.clone(),
-            Curves::Shadow | Curves::Off => BTreeMap::new(),
+        let (host_sums, host_terms) = match self.curves {
+            Curves::On => (self.book.sums.clone(), self.book.terms.clone()),
+            Curves::Shadow | Curves::Off => (BTreeMap::new(), BTreeMap::new()),
         };
         let host_peaks = host_sums.iter().map(|(host, sum)| (host.clone(), sum.max));
         let view = CurveView {
@@ -277,6 +280,7 @@ impl Engine {
             checks,
             host_peaks: host_peaks.collect(),
             host_sums,
+            host_terms,
             predictions: self.records.view.clone(),
             memory_curve_classes,
             memory_flat_classes,
@@ -412,7 +416,8 @@ impl Engine {
     }
 
     /// The table of `host` as the walk at `now` finds it: a term for each of its live jobs, held to
-    /// the host's cores, `L` and the host term of its reading ([`reading`]).
+    /// the host's cores, `L` and the host term of its reading ([`reading`]), with what the terms
+    /// add up to by the history each is read from ([`TermTotals`]).
     pub(super) fn table_of(&mut self, host: &HostId, now: FarmTime) -> HostTable {
         let worker = map::worker(host);
         let (cores, _) = self.limit_of(&worker);
@@ -423,9 +428,15 @@ impl Engine {
         let mut terms = Vec::with_capacity(live.len());
         let mut started_at = Vec::with_capacity(live.len());
         let mut flat_sum = 0u64;
+        let mut by_source = TermTotals::new();
         for (flat, keys, started) in live {
-            let curve = self.live_curve((flat, keys.as_ref(), started), now);
-            terms.push(JobTerm::new(curve.capped(cores)));
+            let (curve, source) = self.live_curve((flat, keys.as_ref(), started), now);
+            let term = JobTerm::new(curve.capped(cores));
+            let totals = by_source.entry(source).or_insert([0; 2]);
+            for (total, offset) in totals.iter_mut().zip(TERM_OFFSETS_MS) {
+                *total = total.saturating_add(term.at(offset));
+            }
+            terms.push(term);
             started_at.push(started);
             flat_sum = flat_sum.saturating_add(flat);
         }
@@ -447,34 +458,36 @@ impl Engine {
             let signed = reading::host_term(read, held, leases, ran);
             signed.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
         });
-        HostTable::new(HostSum::new(terms, leases, host_term), cores)
+        HostTable::new(HostSum::new(terms, leases, host_term), cores).with_terms(by_source)
     }
 
     /// What a live job is predicted to use from now, in millicores, not yet held to the host's
-    /// cores: its class's curve read from its age (age 0 for a job placed and not started), its
-    /// flat figure for the first 62 s when its class has no run or it has outlived every kept run
-    /// ([`JobSizes::ahead_of`]), and its booked flat number for its life ([`FOR_LIFE_MS`]) when it
-    /// named its CPU or its record is not read (`keys` is `None`), as the memory sum charges a job
-    /// that named its memory.
+    /// cores, and the history it is read from: its class's curve read from its age (age 0 for a
+    /// job placed and not started), its target class's or its kind's while its class has none, its
+    /// flat figure for the first 62 s when none of them has a run or it has outlived every kept run
+    /// of the one it is read by ([`JobSizes::ahead_of`]), and its booked flat number for its life
+    /// ([`FOR_LIFE_MS`]) when it named its CPU or its record is not read (`keys` is `None`), as the
+    /// memory sum charges a job that named its memory.
     fn live_curve(
         &mut self,
         (flat, keys, started): (u64, Option<&MeanKeys>, Option<u64>),
         now: FarmTime,
-    ) -> JobCurve {
+    ) -> (JobCurve, TermSource) {
         let Some(keys) = keys else {
-            return JobCurve::held(flat, FOR_LIFE_MS);
+            return (JobCurve::held(flat, FOR_LIFE_MS), TermSource::Named);
         };
-        let held = || JobCurve::held(flat, FLAT_TERM_MS);
+        let held = || (JobCurve::held(flat, FLAT_TERM_MS), TermSource::Flat);
         let age = started.map_or(0, |at| now.as_millis().saturating_sub(at));
         let curves = &mut self.book.curves;
         let ahead = self.sizes.ahead_of(keys, Resource::Cpu, (age, now), curves);
-        ahead.map_or_else(held, |ahead| ahead.term())
+        ahead.map_or_else(held, |ahead| (ahead.term(), ahead.source))
     }
 
     /// `walker` with the CPU curve it is judged by, when it has one: its job left its CPU at 0 (it
     /// is `job`'s sized form), the mode is on (or shadow, which only judges by it) and its class
-    /// has a curve (it has kept a CPU run), or (under `--placement-kind-curves on`) its class has
-    /// none and its kind has one ([`JobSizes::ahead_of`]), however long the job has waited; with the
+    /// has a curve (it has kept a CPU run), or its class has none and its target class has one, or
+    /// (under `--placement-kind-curves on`) neither has one and its kind has one
+    /// ([`JobSizes::ahead_of`]), however long the job has waited; with the
     /// flat figure it is charged for the first 62 s when it has none ([`Walker::cpu_flat`]); with
     /// its kind's curve when that is the one it has, judged by it or not; and with its class's name
     /// unless the mode is off.
@@ -646,25 +659,30 @@ impl Engine {
     }
 
     /// Keeps each curve host's sum as the walk ended (its total now, its largest total and where
-    /// that is first reached), for `/metrics`, and ends the memory shadow's walk. A host the walk
+    /// that is first reached) and what its live jobs' terms added up to by source, for
+    /// `/metrics`, and ends the memory shadow's walk. A host the walk
     /// did not offer (cordoned, draining or held) that books by curve has its table built at the
     /// walk's time all the same ([`Engine::table_of`]): what `/metrics` books of it is its sum, as
     /// of every curve host, not its flat bookings.
     pub(super) fn end_curve_walk(&mut self) {
         let (offered, now) = self.book.walked.clone();
         self.end_memory_walk(&offered, now);
-        let sums = self.book.tables.iter();
-        let mut sums: BTreeMap<HostId, SumView> = sums
-            .map(|(host, table)| (host.clone(), table.view()))
-            .collect();
+        let mut sums = BTreeMap::new();
+        let mut terms = BTreeMap::new();
+        for (host, table) in &self.book.tables {
+            sums.insert(host.clone(), table.view());
+            terms.insert(host.clone(), table.terms().clone());
+        }
         let unoffered = self.hosts.keys().filter(|host| !offered.contains(*host));
         let unoffered = unoffered.filter(|host| self.books_by_curve(host));
         let unoffered: Vec<HostId> = unoffered.cloned().collect();
         for host in unoffered {
-            let view = self.table_of(&host, now).view();
-            sums.insert(host, view);
+            let table = self.table_of(&host, now);
+            sums.insert(host.clone(), table.view());
+            terms.insert(host, table.terms().clone());
         }
         self.book.sums = sums;
+        self.book.terms = terms;
     }
 }
 

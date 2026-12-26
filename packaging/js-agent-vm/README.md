@@ -89,3 +89,6 @@ and js-agent's package is made on a hosted runner, where the release's js-agent 
   makes the amd64 package without `--vm`: js-agent alone, as the arm64 package.
 - **glibc.** buildrules links the farm's `js-vmm` for `x86_64-linux-gnu.2.34`, so the VM files need
   a host with glibc 2.34 or newer. No musl driver is built.
+- **CPU.** buildrules compiles the farm's Rust for x86-64-v3, so `js-vmm` needs a host whose CPU has
+  that level (AVX2, BMI1, BMI2, FMA, MOVBE). The js-agent program of the package comes from the release's
+  cargo build and does not need it.

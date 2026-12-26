@@ -123,7 +123,6 @@ exist.
 # agent-pool.toml: the pool the agents join
 name = "hosts"
 class = "whole-node"
-max_machines = 4
 [shape]
 cpu_millis = 8000
 memory_bytes = 17179869184

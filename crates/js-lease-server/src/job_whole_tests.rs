@@ -126,7 +126,7 @@ fn rules() -> WholeNodeConfig {
     WholeNodeConfig {
         max_replace: 2,
         prepare_timeout_ms: 600_000,
-        ..WholeNodeConfig::dedicated(1)
+        ..WholeNodeConfig::dedicated(Some(1))
     }
 }
 

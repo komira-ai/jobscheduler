@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use js_sched_placer::curves::{
     CurveView, HostErrors, HostMemoryShadow, MemoryShadowView, RecordDefinition, RecordResource,
-    SumView,
+    SumView, TermSource,
 };
 use js_types::HostId;
 
@@ -301,4 +301,59 @@ fn a_hosts_booked_is_read_from_the_views_sum_now_and_the_allocations_stay_its_fl
     assert_eq!(none.cpu, Split::of(8_000, 3_000));
     assert_eq!(none.memory, Split::of(16 * GIB, 2 * GIB));
     assert_eq!((none.cpu_sum, none.memory_sum), (None, None));
+}
+
+/// Asserts `js_host_cpu_terms_millicores`: for each curve host in host order, a line for each
+/// source a job is read from, in the order class, target, kind, flat, named, at 0 and 60 s ahead,
+/// each with its own figure; a source no job is read from has no line, and a view with no host
+/// writes the family's HELP and TYPE and no line. Catches a source or an offset left out, swapped
+/// or given another's figure, and a host's figures written under another host.
+#[test]
+fn each_curve_hosts_cpu_terms_are_written_by_source_and_offset() {
+    let terms = BTreeMap::from([
+        (TermSource::Named, [2_000, 1_999]),
+        (TermSource::Kind, [87_500, 87_499]),
+        (TermSource::Class, [4_000, 1_000]),
+        (TermSource::Target, [10_000, 6_000]),
+        (TermSource::Flat, [3_000, 2_999]),
+    ]);
+    let lighter = BTreeMap::from([(TermSource::Kind, [5, 6])]);
+    let view = CurveView {
+        host_terms: BTreeMap::from([
+            (HostId::new("host-b").unwrap(), lighter),
+            (HostId::new("host-a").unwrap(), terms),
+        ]),
+        ..CurveView::default()
+    };
+    let seen = |curves| Snapshot {
+        jobs: None,
+        hosts: Vec::new(),
+        curves: Some(curves),
+        telemetry: None,
+        memory: None,
+    };
+    let text = render(&seen(view), &Recorder::default());
+    let name = "js_host_cpu_terms_millicores";
+    let line = |host: &str, source: &str, offset: u64, total: u64| {
+        format!(
+            "{name}{{host=\"{host}\",source=\"{source}\",offset_seconds=\"{offset}\"}} {total}\n"
+        )
+    };
+    let mut expected = format!("# TYPE {name} gauge\n");
+    for (source, now, ahead) in [
+        ("class", 4_000, 1_000),
+        ("target", 10_000, 6_000),
+        ("kind", 87_500, 87_499),
+        ("flat", 3_000, 2_999),
+        ("named", 2_000, 1_999),
+    ] {
+        expected.push_str(&line("host-a", source, 0, now));
+        expected.push_str(&line("host-a", source, 60, ahead));
+    }
+    expected.push_str(&line("host-b", "kind", 0, 5));
+    expected.push_str(&line("host-b", "kind", 60, 6));
+    assert!(text.contains(&expected), "{text}");
+    let empty = render(&seen(CurveView::default()), &Recorder::default());
+    assert!(empty.contains(&format!("# TYPE {name} gauge\n")), "{empty}");
+    assert!(!empty.contains(&format!("{name}{{")), "{empty}");
 }

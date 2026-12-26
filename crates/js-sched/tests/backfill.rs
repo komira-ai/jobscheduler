@@ -38,7 +38,7 @@ const DAY: Duration = Duration::from_secs(86_400);
 fn farm(backfill: Option<Backfill>) -> Farm {
     let s = Scheduler::new(1)
         .with_load_config(booked::booked())
-        .with_whole_node(WholeNodeConfig::dedicated(4));
+        .with_whole_node(WholeNodeConfig::dedicated(Some(4)));
     Farm::new(match backfill {
         Some(backfill) => s.with_backfill(backfill),
         None => s,
@@ -530,7 +530,7 @@ fn a_lease_that_outlives_its_p90_stops_backfill_and_the_request_waits_for_it() {
     curves.set_life_all(1);
     let s = Scheduler::new(1)
         .with_load_config(booked::booked())
-        .with_whole_node(WholeNodeConfig::dedicated(4))
+        .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
         .with_curves(curves)
         .with_backfill(Backfill::enforced(DAY));
     let mut f = Farm::new(s);
@@ -575,7 +575,7 @@ fn backfill_that_outlives_its_p90_admits_no_more_and_the_request_waits_for_it() 
     let third = request(3, LeaseKind::Action).key;
     let s = Scheduler::new(1)
         .with_load_config(booked::booked())
-        .with_whole_node(WholeNodeConfig::dedicated(4))
+        .with_whole_node(WholeNodeConfig::dedicated(Some(4)))
         .with_curves(std::sync::Arc::new(OneP90(third, 1)))
         .with_backfill(Backfill::enforced(DAY));
     let mut f = Farm::new(s);

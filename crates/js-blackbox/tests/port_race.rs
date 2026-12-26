@@ -6,7 +6,8 @@
 //!
 //! Each test here is that program: it binds, at the worst moment, every port the driver tells
 //! its clients to dial (`Files::agent_port`, `Files::job_port`) that it still can, and the server
-//! must start all the same and answer on those ports. The driver's own module (tests/bin/driver/)
+//! must start all the same and answer on those ports. The same holds for as long as the server
+//! runs, even once the driver has let its files go. The driver's own module (tests/bin/driver/)
 //! is the code under test, with the farm's command line and a SQLite store, as the black-box test
 //! runs it.
 
@@ -56,11 +57,15 @@ fn files(dir: &Path) -> Files {
     Files::write(dir, &ca.pem(), (&identity.pem, &identity.key_pem))
 }
 
-/// Binds each port the driver gives the server's clients (`files`) that is free now: what any
-/// other program on the host can do while the server is not listening on it yet. The listeners
-/// it got.
-fn take_ports(files: &Files) -> Vec<TcpListener> {
+/// The ports the driver gives the server's clients (`files`): the agents' and the job service's.
+fn dialed(files: &Files) -> [u16; 2] {
     [files.agent_port, files.job_port]
+}
+
+/// Binds each of `ports` that is free now: what any other program on the host can do while
+/// nothing is listening on it. The listeners it got.
+fn take_ports(ports: [u16; 2]) -> Vec<TcpListener> {
+    ports
         .into_iter()
         .filter_map(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok())
         .collect()
@@ -93,7 +98,7 @@ fn answers(files: &Files) -> Result<(), String> {
 fn a_program_that_binds_the_ports_before_the_server_starts_does_not_stop_it() {
     let dir = TestDir::under(env!("CARGO_TARGET_TMPDIR"), "port-race-start");
     let files = files(dir.path());
-    let taken = take_ports(&files);
+    let taken = take_ports(dialed(&files));
     let _server = Server::start(&files);
     assert!(
         taken.is_empty(),
@@ -114,11 +119,44 @@ fn a_program_that_binds_the_ports_while_the_server_restarts_does_not_stop_it() {
     let server = Server::start(&files);
     answers(&files).expect("the job service before the restart");
     drop(server);
-    let taken = take_ports(&files);
+    let taken = take_ports(dialed(&files));
     let _server = Server::start(&files);
     assert!(
         taken.is_empty(),
         "another program bound a port the driver gives the clients: {taken:?}"
     );
     answers(&files).expect("the job service after the restart, on the same port");
+}
+
+/// The driver keeps the server and lets the files it was started from go, as a rig that keeps
+/// only the server does: for as long as the server runs, no other program can bind a port the
+/// clients dial, and the job service still answers there. Catches a server that leaves its
+/// clients' relays to the files alone: their drop closes both ports, and every call of the
+/// agent and the job service's client is refused, as the release run's `update_hook` was.
+#[test]
+fn the_ports_the_clients_dial_stay_held_while_the_server_runs_without_its_files() {
+    let dir = TestDir::under(env!("CARGO_TARGET_TMPDIR"), "port-race-files-dropped");
+    let files = files(dir.path());
+    let server = Server::start(&files);
+    let (ports, token, pem) = (
+        dialed(&files),
+        files.client_token.clone(),
+        files.pem.clone(),
+    );
+    drop(files);
+    let taken = take_ports(ports);
+    assert!(
+        taken.is_empty(),
+        "another program bound a port the driver gives the clients: {taken:?}"
+    );
+    let client = Client::connect(
+        &format!("https://127.0.0.1:{}", ports[1]),
+        &token,
+        Some(pem.as_path()),
+        LIMIT,
+    )
+    .expect("the job service's client");
+    let reply = client.get("/v1/hosts").expect("GET /v1/hosts");
+    assert_eq!(reply.status, 200, "GET /v1/hosts: {}", reply.body);
+    drop(server);
 }

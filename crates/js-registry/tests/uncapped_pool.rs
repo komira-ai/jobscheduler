@@ -1,6 +1,7 @@
 //! A pool with no machine cap (`PoolConfig::uncapped`): bounded by what its hosts report, it
-//! refuses no new host for the number of hosts it holds, its cap reads as none, it takes no
-//! whole-node settings, and a lost host of it is forgotten as in a capped pool.
+//! refuses no new host for the number of hosts it holds, its cap reads as none, it takes
+//! whole-node settings bounded by the hosts that joined it, and a lost host of it is
+//! forgotten as in a capped pool.
 
 mod support;
 
@@ -87,12 +88,14 @@ fn the_cap_of_a_pool_with_no_cap_is_none_beside_a_capped_pool() {
     }
 }
 
-/// Asserts that a pool with no machine cap takes no whole-node settings, dedicated or mixed,
-/// with the exact refusal naming `max_machines`, and that the same settings are taken once the
-/// pool has a cap; and that such a pool has no whole-node surplus. It catches whole-node
-/// settings whose ceiling is checked against no count at all.
+/// Asserts that a pool with no machine cap takes whole-node settings, dedicated or mixed, with
+/// no machine count to check `max_whole_node` against: the dedicated defaults with no count,
+/// and counts that would be refused above a cap of four (five whole hosts, or three plus two
+/// kept). It still refuses a zero count by name and a dedicated pool that keeps hosts for
+/// ordinary work, and has no whole-node surplus. It catches the old refusal of an uncapped
+/// pool, and a check against a cap the pool does not have.
 #[test]
-fn a_pool_with_no_cap_takes_no_whole_node_settings() {
+fn a_pool_with_no_cap_takes_whole_node_settings_with_no_count_to_check() {
     let name = || ProviderId::new("whole").unwrap();
     let whole = ResourceClass::whole_node();
     let mixed = ResourceClass::new(
@@ -100,22 +103,44 @@ fn a_pool_with_no_cap_takes_no_whole_node_settings() {
         Admission::Book(Dims::new()),
         0,
     );
+    let five = WholeNodeConfig {
+        max_whole_node: Some(5),
+        ..WholeNodeConfig::dedicated(None)
+    };
+    let kept = WholeNodeConfig {
+        keep_for_ordinary: 2,
+        ..WholeNodeConfig::mixed(3)
+    };
     let settings = [
-        (whole, WholeNodeConfig::dedicated(4)),
-        (mixed, WholeNodeConfig::mixed(2)),
+        (whole.clone(), WholeNodeConfig::dedicated(None), None),
+        (whole.clone(), five, Some(ConfigError::WholeAboveMachines)),
+        (mixed.clone(), kept, Some(ConfigError::WholeCeiling)),
     ];
-    for (class, rules) in settings {
+    for (class, rules, over_four) in settings {
         let open = PoolConfig::uncapped(name(), class.clone(), pool_shape());
-        assert_eq!(open.whole_surplus(), 0);
-        let refused = open.with_whole_node(rules.clone()).unwrap_err();
-        assert_eq!(refused, ConfigError::WholeWithoutMachines);
-        assert_eq!(
-            refused.to_string(),
-            "whole-node settings need a pool with max_machines"
-        );
+        let taken = open.with_whole_node(rules.clone()).unwrap();
+        assert_eq!(taken.whole_node(), Some(&rules));
+        assert_eq!(taken.whole_surplus(), 0);
         let capped = PoolConfig::new(name(), class, pool_shape(), 4);
-        assert!(capped.with_whole_node(rules).is_ok());
+        let capped = capped.with_whole_node(rules);
+        match over_four {
+            Some(refusal) => assert_eq!(capped.unwrap_err(), refusal),
+            None => assert_eq!(capped.unwrap().whole_surplus(), 0),
+        }
     }
+    let open = || PoolConfig::uncapped(name(), whole.clone(), pool_shape());
+    let zero = WholeNodeConfig {
+        max_whole_node: Some(0),
+        ..WholeNodeConfig::dedicated(None)
+    };
+    let refused = open().with_whole_node(zero).unwrap_err();
+    assert_eq!(refused, ConfigError::WholeZero("max_whole_node"));
+    let keeping = WholeNodeConfig {
+        keep_for_ordinary: 1,
+        ..WholeNodeConfig::dedicated(None)
+    };
+    let refused = open().with_whole_node(keeping).unwrap_err();
+    assert_eq!(refused, ConfigError::DedicatedKeep);
 }
 
 /// Asserts that a lost host of a pool with no machine cap is forgotten (`forget_host`, the

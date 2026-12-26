@@ -120,11 +120,12 @@ pub struct WholeSummary {
     /// The marks on a worker that still has leases: what `max_draining` bounds.
     pub draining: usize,
     /// The most workers that may be whole: `max_whole_node`, or the capable hosts less
-    /// `keep_for_ordinary` if that is fewer. It falls when workers leave the pool; held
-    /// leases stay above it until they end, so `whole` can exceed it for a time.
+    /// `keep_for_ordinary` if that is fewer (always the latter when `max_whole_node` is not
+    /// set). It falls when workers leave the pool; held leases stay above it until they
+    /// end, so `whole` can exceed it for a time.
     pub ceiling: usize,
-    /// `max_whole_node` as set.
-    pub max_whole_node: usize,
+    /// `max_whole_node` as set; `None` when the settings set none.
+    pub max_whole_node: Option<usize>,
     /// The workers that serve whole-machine leases, less those leaving the pool
     /// (draining) or quarantined; a silent one still counts.
     pub capable_hosts: usize,
