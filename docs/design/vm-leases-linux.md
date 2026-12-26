@@ -656,7 +656,8 @@ Linux body behind a `cfg`, or an additive field the Mac does not use.
 
 `images/vm-guest/` keeps its kernel: the pinned Linux 6.18.62, configured from Firecracker's published guest config
 plus `fragment.config`, which the image test checks is set in the built `.config` (`images/vm-guest/BUCK`,
-`:vmlinux`, Read). The fragment gains what an initrd boot and a guest agent as PID 1 need: `CONFIG_BLK_DEV_INITRD`,
+`:vmlinux`, Read). The test also checks that the built `.config` has what js-agent's egress ruleset uses
+(`images/vm-guest/README.md`). The fragment gains what an initrd boot and a guest agent as PID 1 need: `CONFIG_BLK_DEV_INITRD`,
 `CONFIG_DEVTMPFS`, `CONFIG_PID_NS`, `CONFIG_CGROUP_NS`, `CONFIG_UTS_NS` and `CONFIG_IPC_NS`. Whether Firecracker's
 published config already sets each of them is **UNVERIFIED**; step I1's test reads the built config either way. The
 kernel loads no modules: every option a job needs is built in, as today.

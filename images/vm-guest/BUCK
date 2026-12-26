@@ -145,6 +145,8 @@ vm_image_test(
     reference = ":blackbox[reference]",
     config = ":vmlinux[config]",
     fragment = "fragment.config",
+    # What js-agent loads when it runs jobs behind an egress allow-list (crates/js-agent/src/egress/ruleset.rs).
+    ruleset = "//crates/js-agent:egress_ruleset.nft",
     e2fsprogs = ":e2fsprogs",
     unit = "/etc/systemd/system/kbf-guest.service",
     # kbf-guest gains the flag in step 2 (docs/design/vm-leases-linux.md, section 5); until then the test holds the unit to it.
