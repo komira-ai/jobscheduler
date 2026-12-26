@@ -383,6 +383,73 @@ fn memory_points_combine_to_the_period_by_their_maximum() {
     assert_eq!(job.values(), &[mib(29), mib(40)]);
 }
 
+/// Asserts a CPU burst a run recorded in points finer than the class's period is held whole at the
+/// period, as a memory peak is: a run of 200 s in 2 s points at 4 sixteenths (250 m) but for 640
+/// (40 cores) at its points 11 and 12 (22 s to 26 s), beside a run of 300 s in 4 s points (which
+/// makes the period 4 s) at 250 m but for 40 cores at its points 5 and 6 (20 s to 28 s), reads
+/// 40 000 m at the class's points 5 and 6, each of which holds one 2 s point of the first run's
+/// burst, and 250 m around them. Catches a fold that averages the burst with the idle point beside
+/// it (20 125 m for the first run, 30 063 m for the class), under which a host's sum admits jobs
+/// started together whose bursts then pass its cores.
+#[test]
+fn a_cpu_burst_recorded_finer_than_the_period_is_held_whole_at_the_period() {
+    let mut fine = vec![4u32; 100];
+    fine[11..13].fill(640);
+    let mut coarse = vec![4u32; 75];
+    coarse[5..7].fill(640);
+    let runs = [(whole(&fine, 2), E), (whole(&coarse, 4), E)];
+    let curve = curve_of(CPU_UNIT, &runs, E);
+    assert_eq!(curve.period_secs(), 4);
+    let job = curve.at(0).expect("a curve");
+    assert_eq!(&job.values()[3..9], &[250, 250, 40_000, 40_000, 250, 250]);
+    assert_eq!(job.values().len(), 75);
+}
+
+/// Asserts that jobs of a class started together are refused by a host's sum once their summed
+/// burst passes its limit, for CPU and for memory alike: the class of the two runs of
+/// [`a_cpu_burst_recorded_finer_than_the_period_is_held_whole_at_the_period`] (40 cores from 20 s
+/// to 28 s, 250 m around it), and a memory class of the same shape (100 GiB, 1 GiB around it),
+/// summed on a host of 88 cores and 256 GiB. The first two jobs fit; the third does not, at its
+/// point 5 (20 s), where the sum holds the two bursts (80 000 m, 200 GiB) and it adds its own.
+/// Catches a class curve whose burst is averaged with the idle point beside it, under which the
+/// third job's CPU fits a sum that holds 60 126 m there.
+#[test]
+fn jobs_started_together_are_refused_once_their_summed_burst_passes_the_limit() {
+    for (unit, (idle, burst), (one, limit)) in [
+        (CPU_UNIT, (4u32, 640u32), (40_000u64, 88_000u64)),
+        (
+            MEMORY_UNIT,
+            (1 << 10, 100 << 10),
+            (mib(100 << 10), 256 * GIB),
+        ),
+    ] {
+        let mut fine = vec![idle; 100];
+        fine[11..13].fill(burst);
+        let mut coarse = vec![idle; 75];
+        coarse[5..7].fill(burst);
+        let runs = [(whole(&fine, 2), E), (whole(&coarse, 4), E)];
+        let job = curve_of(unit, &runs, E).at(0).expect("a curve");
+        let mut sum = HostSum::new(Vec::new(), 0, 0);
+        for _ in 0..2 {
+            assert_eq!(sum.fit(&job, 0, limit), Ok(()), "{unit:?}");
+            sum.add(JobTerm::new(job.clone()));
+        }
+        let refused = sum
+            .fit(&job, 0, limit)
+            .expect_err("the third burst is over");
+        let want = Binding {
+            point: 5,
+            from_ms: 20_000,
+            at_ms: 20_000,
+            total: 2 * one,
+            new_term: one,
+            correction: 0,
+            limit,
+        };
+        assert_eq!(refused, want, "{unit:?}");
+    }
+}
+
 /// Asserts there is no floor, margin or step on a figure: a CPU point of 1 sixteenth (62.5 m) reads
 /// 63 m (to the nearest, a half up), 3 sixteenths 188 m (187.5 up), and 8 sixteenths 500 m, where
 /// the flat booking floors at 250 m and steps by 250 m; a memory point is its MiB exactly, with no

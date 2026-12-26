@@ -767,6 +767,10 @@ mod kind_tests;
 mod pass_tests;
 
 #[cfg(test)]
+#[path = "curve_peak_tests.rs"]
+mod peak_tests;
+
+#[cfg(test)]
 #[path = "curve_canary_tests.rs"]
 mod canary_tests;
 
