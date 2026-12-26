@@ -48,7 +48,7 @@ def test_each_reason_reads_differently() raises:
     for reason in all:
         text.append(String(reason))
     for i in range(len(text)):
-        assert_true(len(text[i]) > 0)
+        assert_true(text[i].byte_length() > 0)
         for j in range(i + 1, len(text)):
             assert_true(text[i] != text[j], text[i])
     assert_true("silent" in text[0], text[0])
@@ -103,6 +103,8 @@ def test_sizes_round_to_the_nearest_hundredth_with_two_digits() raises:
     assert_equal(String(Gib(7 * GIB // 4)), "1.75 GiB")
     assert_true(Gib(GIB) == Gib(GIB))
     assert_false(Gib(GIB) == Gib(GIB + 1))
+    assert_true(Gib(GIB) != Gib(GIB + 1))
+    assert_false(Gib(GIB) != Gib(GIB))
     assert_equal(Gib(GIB).value, GIB)
 
 

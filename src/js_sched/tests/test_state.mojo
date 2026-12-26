@@ -54,7 +54,7 @@ def test_a_leased_or_running_operation_holds_its_lease_on_its_worker() raises:
     var committed = OpState.Leased(_lease(5), WorkerId.new("b"), committed=True)
     assert_true(committed.holding().value() == Holding(lease=_lease(5), worker=WorkerId.new("b")))
     var running = OpState.Running(_lease(6), WorkerId.new("c"))
-    var h = running.holding().value()
+    var h = running.holding().value().copy()
     assert_true(h.lease == _lease(6))
     assert_true(h.worker == WorkerId.new("c"))
 
