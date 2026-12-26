@@ -1,3 +1,100 @@
 load("//:buildrules.bzl", "cargo_package")
 
-cargo_package(path = ".")
+# What this package reads beyond what buildrules gives each of its units (a library src/ and
+# build.rs, a test target tests/), which a Buck2 action sees only when declared: src/tests/fixtures.rs
+# includes the stored-record fixtures.
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "tests/fixtures/class.bin",
+        "tests/fixtures/key_cfg.bin",
+        "tests/fixtures/key_no_cfg.bin",
+        "tests/fixtures/memory_checks.bin",
+        "tests/fixtures/run_curves.bin",
+        "tests/fixtures/summary_v1.bin",
+        "tests/fixtures/summary_v2.bin",
+        "tests/fixtures/summary_v3.bin",
+        "tests/fixtures/tail_spans.bin",
+    ],
+)
+
+# The stored record `class.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/class.bin",
+    src = "tests/fixtures/class.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `key_cfg.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/key_cfg.bin",
+    src = "tests/fixtures/key_cfg.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `key_no_cfg.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/key_no_cfg.bin",
+    src = "tests/fixtures/key_no_cfg.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `memory_checks.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/memory_checks.bin",
+    src = "tests/fixtures/memory_checks.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `run_curves.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/run_curves.bin",
+    src = "tests/fixtures/run_curves.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `summary_v1.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/summary_v1.bin",
+    src = "tests/fixtures/summary_v1.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `summary_v2.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/summary_v2.bin",
+    src = "tests/fixtures/summary_v2.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `summary_v3.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/summary_v3.bin",
+    src = "tests/fixtures/summary_v3.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)
+
+# The stored record `tail_spans.bin`, which the Mojo package src/js_sizing reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/tail_spans.bin",
+    src = "tests/fixtures/tail_spans.bin",
+    mode = "reference",
+    visibility = ["//src/js_sizing:"],
+)

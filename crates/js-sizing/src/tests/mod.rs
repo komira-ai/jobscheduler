@@ -6,6 +6,7 @@ mod class_curve;
 mod class_curve_convert;
 mod cpu;
 mod curve;
+mod fixtures;
 mod flat_cpu;
 mod host_sum;
 mod host_sum_fit;
