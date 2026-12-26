@@ -7,8 +7,8 @@ frontends share), the in-memory back end `Fake` with its deliberately flawed var
 `WriterLock`, and, as the subpackage `js_state.sqlite`, the SQLite back end.
 
 The modules: `clock` (`StoreTime`, `SystemClock`), `types` (revisions, versions, rows, transactions, the change
-feed), `scan` (the C8 range scan values), `store` (the traits and `Claim`), `shared`, `fake` and `writer_lock`.
-The root re-exports their public names; the SQLite names are imported from `js_state.sqlite`. Time is an input:
+feed), `scan` (the C8 range scan values), `store` (the traits and `Claim`), `shared`, `fake`, `recording` (`RecordingStore`, which records what it was asked for, for tests) and
+`writer_lock`. The root re-exports their public names; the SQLite names are imported from `js_state.sqlite`. Time is an input:
 a back end owns a komira `clock.Clock`, and tests inject `clock.ManualClock`. Durations are `UInt64`
 nanoseconds.
 
@@ -26,6 +26,7 @@ from .fake import (
     Flaw,
     RACE_KEY,
 )
+from .recording import Read, RecordingStore, Write, WriteKind
 from .scan import Bound, Direction, ResumeToken, ScanPage, ScanRange
 from .shared import GENERATION, SHARED_WRITERS_TEXT, share, shared_writers
 from .store import Claim, ClaimDecider, Store, TxnBuilder, TxnRead
