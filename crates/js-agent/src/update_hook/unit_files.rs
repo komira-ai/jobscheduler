@@ -35,6 +35,8 @@
 //! - `Service.MemoryMin`, `Service.MemoryLow`, `Service.MemoryHigh` and `Service.MemoryMax`
 //!   ([`START_KEYS`]): systemd writes them to the unit's cgroup where it is, and they move no
 //!   process and name no root;
+//! - `Service.LimitNOFILE` ([`START_KEYS`]): systemd sets it on the agent's process when it
+//!   starts it, and the jobs left running keep the limit they started with;
 //! - `Service.ExecStart`, when each command line differs only in the flags of [`START_FLAGS`] and
 //!   their values (the flag and the next word, or `flag=value`), the other words the same and in
 //!   the same order and as many command lines on each side. A command line that quotes or escapes
@@ -56,7 +58,13 @@ use super::record::UnitRestart;
 pub const INSTALLED_MISSING: &str = "(installed unit missing)";
 
 /// The `[Service]` keys whose change the agent takes up at a plain start (see the module header).
-const START_KEYS: [&str; 4] = ["MemoryHigh", "MemoryLow", "MemoryMax", "MemoryMin"];
+const START_KEYS: [&str; 5] = [
+    "LimitNOFILE",
+    "MemoryHigh",
+    "MemoryLow",
+    "MemoryMax",
+    "MemoryMin",
+];
 
 /// The flags of `ExecStart` whose change the agent takes up at a plain start: each takes a value
 /// and names no root or runtime path (see the module header).

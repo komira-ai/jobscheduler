@@ -303,6 +303,30 @@ fn the_unit_equals_the_farm_unit_except_program_flags_file_health_route_and_stop
     assert!(stop_farm.starts_with(FARM_PROGRAM));
 }
 
+/// The agent's open-file limit, soft and hard, that both units set (`LimitNOFILE=`): the lowest
+/// `fs.nr_open` of the Linux hosts the package supports (the kernel's default, 1024 * 1024),
+/// which the kernel's `setrlimit` never refuses on any of them. Every job of the agent is given
+/// its hard limit as its own `RLIMIT_NOFILE`.
+const OPEN_FILES: &str = "1048576";
+
+/// Both units give the agent `LimitNOFILE=1048576`, so the limit its jobs get comes from the
+/// package and is the same on every host, a new one included.
+///
+/// Catches a unit that leaves the agent at systemd's default (1024 soft, 524288 hard), a value
+/// one unit has and the other does not, and a value above the lowest `fs.nr_open`, at which
+/// systemd could not start the agent on an older host.
+#[test]
+fn both_units_give_the_agent_the_lowest_nr_open_as_its_open_file_limit() {
+    for path in [UNIT, FARM_UNIT] {
+        assert_eq!(
+            unit_value(&read(path), "[Service]", "LimitNOFILE"),
+            OPEN_FILES,
+            "{path}"
+        );
+    }
+    assert_eq!(OPEN_FILES.parse::<u64>().ok(), Some(1024 * 1024));
+}
+
 /// Neither unit runs a step before the agent starts: no process is spawned into the unit's cgroup
 /// ahead of the agent's own, which systemd 258 or newer refuses while runs are left in it.
 ///

@@ -212,6 +212,16 @@ a boot. To see the limit: `systemctl show -p MemoryMax jobscheduler.slice` print
 `cat /sys/fs/cgroup/jobscheduler.slice/memory.max` the same, and `js host list` the host's
 `memory-cap-bytes`.
 
+## Open files of the jobs
+
+The unit sets `LimitNOFILE=1048576`, the agent's open-file limit, soft and hard; each job's processes start with the
+agent's hard limit as theirs (a host job's too; the job user's `crun` could not raise it). 1,048,576 is the lowest `fs.nr_open` of the
+Linux hosts, so the one value is one every host can give. Read what a running agent has with
+`grep 'open files' /proc/$(systemctl show -p MainPID --value js-agent-crun)/limits`; an agent started before the unit
+had the line shows 1024 and 524288 until the unit's next start. What bounds all of a job's open files together is its
+memory, which the kernel charges to the job's lease cgroup and to `jobscheduler.slice`
+(docs/design/linux-job-open-files.md).
+
 ## CPU share of the agent
 
 When it sets its cgroups up, the agent also writes `cpu.weight` 1000 to `supervisor/`, and leaves
@@ -336,7 +346,9 @@ for no lease, stop):
 - the runtime is crun and the unit manager systemd;
 - the new release's unit is the same as the installed one, or differs from it only in keys the
   new agent takes up at its start with the jobs left where they are: `MemoryMin=`, `MemoryLow=`,
-  `MemoryHigh=` and `MemoryMax=` (systemd writes them to the unit's cgroup where it is), and
+  `MemoryHigh=` and `MemoryMax=` (systemd writes them to the unit's cgroup where it is),
+  `LimitNOFILE=` (systemd sets it on the agent's process as it starts it; the jobs left running
+  keep the limit they started with, and the jobs the new agent starts get its new one), and
   `ExecStart=` when its command line differs only in `--supervisor-memory-min` and its value (the
   other words the same, in the same order; a line with quotes or backslashes is not split, and
   counts as another change). Such an update is handed over by stop and start, never in place
