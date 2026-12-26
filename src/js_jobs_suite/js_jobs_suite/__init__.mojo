@@ -19,7 +19,8 @@ one host, claiming one dispatch queue, admitting hosts to one pool) join them
 with `fork_join`.
 
 The package's tests run every check on the in-memory back end and on the SQLite
-back end, run the checks that Rust runs on a flawed fake against that fake,
+back end, run the whole suite on the Postgres back end (on a server of the test's
+own, src/js_state_testdb), run the checks that Rust runs on a flawed fake against that fake,
 requiring each to fail with the Rust text, and run the tests of `js_jobs` that
 need a `Rig`.
 """
@@ -51,6 +52,7 @@ from .fixtures import (
 from .harness import Rig, Snapshot, rig
 from .hooks import Hook, HookOut, run_hook
 from .interfere import INJECTED, Interfere, Read
+from .postgres_backend import PostgresBackend
 from .say import SpinBarrier, check, expect_eq, expect_ne, expect_opt_eq, fail
 from .shared import Shared
 from .sqlite_backend import SqliteBackend

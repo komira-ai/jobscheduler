@@ -1,6 +1,7 @@
 # The tests of src/js_jobs_suite that src/js_jobs counts for its coverage (its `coverage_tests`), one per line, sorted:
-# every test file of the suite package but `test_check_names` (it reads the Rust suite's list and runs no store) and
-# `test_flawed_fake` (its whole suite run is the same checks the per-check tests run). Each is also a `mojo_test`
+# every test file of the suite package but `test_check_names` (it reads the Rust suite's list and runs no store),
+# `test_flawed_fake` (its whole suite run is the checks the per-check tests run) and `test_postgres_jobs` (the same
+# checks again, which need a server of their own and the test-only packages that start it). Each is also a `mojo_test`
 # `jobs_cov_<name>` of src/js_jobs_suite/BUCK, built from the same file as the package's welded test.
 JOBS_COVERAGE_TESTS = [
     "test_attempt_rows",

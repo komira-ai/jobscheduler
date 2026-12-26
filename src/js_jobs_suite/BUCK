@@ -56,11 +56,16 @@ _DEPS = [
 ]
 
 # The stored-format goldens of the Rust crate (crates/js-jobs/tests/golden), which the checks of retention and rows
-# read, and the whole suite run of test_flawed_fake.mojo (`fixtures.golden`); and the Rust suite's list of checks,
-# which test_check_names.mojo holds the package's list to.
+# read, and the whole suite runs of test_flawed_fake.mojo and test_postgres_jobs.mojo (`fixtures.golden`); the
+# PostgreSQL build the Postgres run's server runs as `postgres`; and the Rust suite's list of checks, which
+# test_check_names.mojo holds the package's list to.
 _TEST_DATA = {
     "tests/test_check_names.mojo": {"suite_mod.rs": "//crates/js-jobs:src/suite/mod.rs"},
     "tests/test_flawed_fake.mojo": {"golden": "//crates/js-jobs:tests/golden"},
+    "tests/test_postgres_jobs.mojo": {
+        "golden": "//crates/js-jobs:tests/golden",
+        "postgres": "//src/js_state_testdb:postgres",
+    },
     "tests/test_retention.mojo": {"golden": "//crates/js-jobs:tests/golden"},
     "tests/test_rows.mojo": {"golden": "//crates/js-jobs:tests/golden"},
 }
@@ -80,6 +85,12 @@ mojo_library(
     conda = False,
     deps = _DEPS,
     test_data = _TEST_DATA,
+    # The test server of the Postgres run (src/js_state_testdb), with what it builds on beyond `deps`: supervisor (initdb
+    # and the server are its children).
+    test_deps = [
+        "//src/js_state_testdb:js_state_testdb",
+        "komira//src/supervisor:supervisor",
+    ],
     test_srcs = [
         "tests/test_attempt_rows.mojo",
         "tests/test_attempt_sweep.mojo",
@@ -118,6 +129,7 @@ mojo_library(
         "tests/test_paging.mojo",
         "tests/test_placement.mojo",
         "tests/test_pools.mojo",
+        "tests/test_postgres_jobs.mojo",
         "tests/test_prepare.mojo",
         "tests/test_queue.mojo",
         "tests/test_queued_index.mojo",

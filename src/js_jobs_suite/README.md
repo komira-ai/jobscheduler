@@ -7,7 +7,8 @@ store over a store that `Interfere` can fail or race at its next commit, with a 
 so no check reads a clock of its own or sleeps. A check raises an error whose text starts with the check's name and
 says what went wrong. `run_job_store_suite` runs them all, and `check_names` lists them.
 
-The package's tests run every check on the in-memory back end and on the SQLite back end, run each check that Rust runs
+The package's tests run every check on the in-memory back end and on the SQLite back end, run the whole suite on the
+Postgres back end (`PostgresBackend`, on a server the test starts, src/js_state_testdb), run each check that Rust runs
 on a flawed fake against that fake (so each is shown able to fail), and run the tests of `js_jobs` that need a `Rig`.
 
 The examples below are built and run as tests with the package.
