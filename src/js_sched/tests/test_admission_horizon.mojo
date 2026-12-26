@@ -444,6 +444,15 @@ def test_the_flat_memory_guard_refuses_over_the_workers_memory_by_its_slack() ra
     _refused(over_slack, RefusalKind.BookedMemory, 7 * GIB, 5 * GIB + 1, 12 * GIB)
 
 
+# Catches: a charge equality that ignores the CPU or the memory.
+def test_charges_are_equal_only_when_both_figures_are() raises:
+    var c = Charge(cpu_millis=1, memory_bytes=2)
+    assert_true(c == Charge(cpu_millis=1, memory_bytes=2))
+    assert_false(c != Charge(cpu_millis=1, memory_bytes=2))
+    assert_true(c != Charge(cpu_millis=9, memory_bytes=2))
+    assert_true(c != Charge(cpu_millis=1, memory_bytes=9))
+    assert_true(Charge.default() == Charge(cpu_millis=0, memory_bytes=0))
+
 def main() raises:
     test_cpu_at_slot_zero_adds_the_seen_leases_to_the_larger_of_before_and_covered()
     test_cpu_at_a_later_slot_is_the_covered_plus_the_uncovered_plus_the_vms()
@@ -463,4 +472,5 @@ def main() raises:
     test_cpu_is_judged_before_memory()
     test_the_flat_memory_guard_is_off_when_its_slack_is_none()
     test_the_flat_memory_guard_refuses_over_the_workers_memory_by_its_slack()
+    test_charges_are_equal_only_when_both_figures_are()
     print("test_admission_horizon: PASS")

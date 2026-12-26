@@ -321,6 +321,8 @@ def test_a_lane_sets_a_slot_and_compares_every_slot() raises:
     _is(a.at(PROFILE_H_PLUS), 9)
     _is(a.at(PROFILE_H_PLUS - 1), 0)
     assert_false(a == Lane())
+    assert_true(a != Lane())
+    assert_false(Lane() != Lane())
     var b = Lane()
     assert_false(a == b)
     b.set(PROFILE_H_PLUS, 9)
@@ -392,7 +394,7 @@ def test_a_profile_keeps_the_choices_it_was_made_from() raises:
 # curve, or (for CPU) with a curve whose cores are unknown; `by_curve` and
 # `timed` ignoring either resource or the life.
 def test_which_resources_are_charged_by_curve_and_which_are_timed() raises:
-    var pts = [_pt(1_000, GIB)]
+    var pts: List[MinutePoint] = [_pt(1_000, GIB)]
     var both = Profile.new(
         _choice(Optional[Curve](_curve(pts.copy())), True, True, _no_life()),
         _cost(1_000, GIB),
@@ -590,7 +592,7 @@ def test_the_first_minutes_rule_takes_the_larger_of_minutes_zero_and_one() raise
 # Catches: a floor rounded down, a floor that ignores its permille, and a
 # floor above the charge when the curve is higher.
 def test_the_floor_is_the_flat_cores_scaled_up_to_the_next_millicore() raises:
-    var quiet = [_pt(0, 0)]
+    var quiet: List[MinutePoint] = [_pt(0, 0)]
     var p = Profile.new(
         _choice(Optional[Curve](_curve(quiet.copy())), True, True, _no_life()),
         _cost(10, GIB),

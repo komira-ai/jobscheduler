@@ -38,6 +38,8 @@ def _r(n: UInt64) -> Refusal:
     return Refusal.of(RefusalKind.Cpu, n, 1, 2)
 
 
+# Catches: a kind spelled differently from the logs and metrics of the Rust
+# release.
 def test_each_kind_is_spelled_as_logs_and_metrics_spell_it() raises:
     assert_equal(RefusalKind.Cpu.as_str(), "cpu")
     assert_equal(RefusalKind.PredictedMemory.as_str(), "predicted-memory")
@@ -48,11 +50,13 @@ def test_each_kind_is_spelled_as_logs_and_metrics_spell_it() raises:
     assert_equal(RefusalKind.MemoryCurve.as_str(), "memory-curve")
 
 
+# Catches: a kind that writes something other than its name.
 def test_a_kind_writes_its_name() raises:
     assert_equal(String(RefusalKind.Cpu), "cpu")
     assert_equal(String(RefusalKind.MemoryCurve), "memory-curve")
 
 
+# Catches: a kind missing from `all()`, listed twice, or out of order.
 def test_all_lists_every_kind_in_declaration_order() raises:
     var all = RefusalKind.all()
     assert_equal(len(all), 7)
@@ -65,6 +69,8 @@ def test_all_lists_every_kind_in_declaration_order() raises:
     assert_true(all[6] == RefusalKind.MemoryCurve)
 
 
+# Catches: two kinds taken for equal, or kinds that do not order by
+# declaration.
 def test_kinds_are_equal_only_with_themselves_and_order_by_declaration() raises:
     var all = RefusalKind.all()
     for i in range(len(all)):
@@ -77,6 +83,8 @@ def test_kinds_are_equal_only_with_themselves_and_order_by_declaration() raises:
             assert_equal(all[i] >= all[j], i >= j)
 
 
+# Catches: `Refusal.of` that swaps a figure or sets the measurement or the
+# terms.
 def test_a_new_refusal_carries_its_figures_and_no_measurement_or_terms() raises:
     var r = Refusal.of(RefusalKind.ColdCap, 3, 1, 4)
     assert_true(r.kind == RefusalKind.ColdCap)
@@ -87,6 +95,7 @@ def test_a_new_refusal_carries_its_figures_and_no_measurement_or_terms() raises:
     assert_false(Bool(r.terms))
 
 
+# Catches: `measured` that changes another field or keeps the old measurement.
 def test_measured_sets_only_the_measurement() raises:
     var r = Refusal.of(RefusalKind.Cpu, 7, 8, 9)
     var m = r.measured(Optional[UInt64](UInt64(2500)))
@@ -104,6 +113,7 @@ def test_measured_sets_only_the_measurement() raises:
     assert_true(cleared == r)
 
 
+# Catches: a refusal equality that ignores a field.
 def test_refusals_are_equal_only_when_every_field_is() raises:
     var base = Refusal.of(RefusalKind.Cpu, 1, 2, 3)
     assert_true(base == Refusal.of(RefusalKind.Cpu, 1, 2, 3))
@@ -130,6 +140,7 @@ def test_refusals_are_equal_only_when_every_field_is() raises:
     assert_true(with_terms != other_terms)
 
 
+# Catches: a curve-terms equality that ignores the offset or the correction.
 def test_curve_terms_are_equal_only_when_both_fields_are() raises:
     var a = CurveTerms(offset_ms=UInt64(10), correction=Int128(-4))
     assert_true(a == CurveTerms(offset_ms=UInt64(10), correction=Int128(-4)))
@@ -138,6 +149,7 @@ def test_curve_terms_are_equal_only_when_both_fields_are() raises:
     assert_false(a == CurveTerms(offset_ms=UInt64(10), correction=Int128(5)))
 
 
+# Catches: a host-refusal equality that ignores the worker or the refusal.
 def test_host_refusals_are_equal_only_when_worker_and_refusal_are() raises:
     var a = HostRefusal(worker=_w("a"), refusal=_r(1))
     assert_true(a == HostRefusal(worker=_w("a"), refusal=_r(1)))
@@ -146,6 +158,8 @@ def test_host_refusals_are_equal_only_when_worker_and_refusal_are() raises:
     assert_false(a == HostRefusal(worker=_w("b"), refusal=_r(2)))
 
 
+# Catches: refusals that start non-empty, or an equality that ignores what is
+# kept or the dropped count.
 def test_refusals_start_empty_and_compare_by_kept_and_dropped() raises:
     var empty = Refusals()
     assert_equal(len(empty.kept), 0)
@@ -164,10 +178,12 @@ def test_refusals_start_empty_and_compare_by_kept_and_dropped() raises:
     assert_false(with_kept == other_kept)
 
 
+# Catches: a cap on kept refusals other than the Rust release's 1024.
 def test_the_cap_on_kept_refusals_is_1024() raises:
     assert_equal(MAX_KEPT_REFUSALS, 1024)
 
 
+# Catches: a log that reorders its refusals, or keeps them after a take.
 def test_a_log_keeps_refusals_oldest_first_and_a_take_empties_it() raises:
     var log = RefusalLog()
     var none = log.take()
@@ -185,6 +201,8 @@ def test_a_log_keeps_refusals_oldest_first_and_a_take_empties_it() raises:
     assert_equal(again.dropped, UInt64(0))
 
 
+# Catches: a log that keeps more than the cap, drops one too early, loses the
+# dropped count, or keeps it after a take.
 def test_a_log_drops_and_counts_refusals_past_the_cap() raises:
     var log = RefusalLog()
     for i in range(MAX_KEPT_REFUSALS - 1):

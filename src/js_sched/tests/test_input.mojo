@@ -38,6 +38,8 @@ def _req(kind: LeaseKind) -> Request:
     return Request.new(WorkKey.new("c", "d"), kind, _res())
 
 
+# Catches: a test request that is not a plain hermetic, cacheable, unpinned
+# action.
 def test_new_defaults() raises:
     var r = _req(LeaseKind.Vm)
     assert_true(r.key == WorkKey.new("c", "d"))
@@ -51,6 +53,8 @@ def test_new_defaults() raises:
     assert_false(Bool(r.pin))
 
 
+# Catches: a hermetic request that self-fences, or a networked one that runs
+# on through a lost connection.
 def test_a_hermetic_request_runs_on_and_a_networked_one_self_fences() raises:
     var r = _req(LeaseKind.Action)
     assert_true(r.fence() == FencePolicy.RunOn)
@@ -58,6 +62,8 @@ def test_a_hermetic_request_runs_on_and_a_networked_one_self_fences() raises:
     assert_true(r.fence() == FencePolicy.SelfFence)
 
 
+# Catches: `whole_worker` honoured for a lease kind other than an action, or
+# an action that owns its worker without it.
 def test_only_an_action_with_whole_worker_owns_its_worker() raises:
     var kinds = LeaseKind.all()
     for k in kinds:
@@ -71,6 +77,8 @@ def test_only_an_action_with_whole_worker_owns_its_worker() raises:
     assert_true(action.owns_worker())
 
 
+# Catches: a demand that zeroes the wrong fields or none, or zeroes a request
+# that owns no worker.
 def test_demand_leaves_out_cpu_and_memory_only_for_a_request_that_owns_its_worker() raises:
     var r = _req(LeaseKind.Action)
     assert_true(r.demand() == _res())
@@ -91,6 +99,7 @@ def test_demand_leaves_out_cpu_and_memory_only_for_a_request_that_owns_its_worke
     assert_true(whole.demand() == _res())
 
 
+# Catches: a joinable test that ignores `hermetic`, `do_not_cache` or `pin`.
 def test_joinable_needs_hermetic_cacheable_and_unpinned() raises:
     var r = _req(LeaseKind.Action)
     assert_true(r.joinable())
@@ -110,6 +119,7 @@ def test_joinable_needs_hermetic_cacheable_and_unpinned() raises:
     assert_false(all_three.joinable())
 
 
+# Catches: a request equality that ignores a field.
 def test_requests_are_equal_only_when_every_field_is() raises:
     var base = _req(LeaseKind.Action)
     assert_true(base == _req(LeaseKind.Action))

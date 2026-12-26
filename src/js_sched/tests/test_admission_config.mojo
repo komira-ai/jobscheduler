@@ -326,7 +326,7 @@ def test_placement_load_equality() raises:
     assert_true(PlacementLoad.Off == PlacementLoad.Off)
     assert_false(PlacementLoad.On == PlacementLoad.Off)
     assert_true(PlacementLoad.On != PlacementLoad.Off)
-    assert_true(PlacementLoad() == PlacementLoad.On)
+    assert_true(PlacementLoad.default() == PlacementLoad.On)
 
 
 def test_normalised_window_bound() raises:
@@ -700,6 +700,16 @@ def test_flag_error_text_by_exact_equality() raises:
     )
     assert_equal(
         String(FlagError.Invalid("--f", "it's")), "--f: invalid value \"it's\""
+    )
+    # Control characters as Rust's `{:?}` writes them: NUL as `\0`, the rest
+    # as `\u{..}` in lowercase hex, one digit or two.
+    assert_equal(
+        String(FlagError.Invalid("--f", "a" + chr(0) + "b")),
+        '--f: invalid value "a\\0b"',
+    )
+    assert_equal(
+        String(FlagError.Invalid("--f", chr(1) + chr(0x1B) + chr(0x7F))),
+        '--f: invalid value "\\u{1}\\u{1b}\\u{7f}"',
     )
     assert_equal(
         String(FlagError.Invalid("--f", "\\\"\n\r\t")),

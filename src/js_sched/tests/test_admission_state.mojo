@@ -375,10 +375,11 @@ def test_a_demoted_resource_is_charged_flat_and_only_that_one() raises:
     var other = adm.profile_of(source, _op(1), _request(LeaseKind.Action), _cost(adm), 43)
     assert_false(other.value().demoted_cpu)
     assert_true(other.value().cpu_by_curve())
-    # Now memory too.
+    # Now memory too. The two runs that demote it ran with CPU demoted, so
+    # each counts one of CPU's flat runs off.
     _demote(adm, source, False, True)
     left = adm.shape_runs_left(KEY)
-    assert_true(left.cpu == DEMOTED_RUNS and left.mem == DEMOTED_RUNS)
+    assert_true(left.cpu == DEMOTED_RUNS - 2 and left.mem == DEMOTED_RUNS)
     var both = _chosen(adm, source)
     assert_true(both.demoted_cpu and both.demoted_mem)
     assert_false(both.by_curve())

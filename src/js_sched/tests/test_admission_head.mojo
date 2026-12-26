@@ -445,6 +445,16 @@ def test_sums_and_differences_saturate() raises:
     )
 
 
+# Catches: a lease-end equality that ignores the lease, the end, or whether
+# there is an end.
+def test_lease_ends_are_equal_only_when_lease_and_end_are() raises:
+    var e = LeaseEnd(lease=_lease(1), end=Optional[UInt64](5))
+    assert_true(e == LeaseEnd(lease=_lease(1), end=Optional[UInt64](5)))
+    assert_false(e != LeaseEnd(lease=_lease(1), end=Optional[UInt64](5)))
+    assert_true(e != LeaseEnd(lease=_lease(2), end=Optional[UInt64](5)))
+    assert_true(e != LeaseEnd(lease=_lease(1), end=Optional[UInt64](6)))
+    assert_true(e != LeaseEnd(lease=_lease(1), end=Optional[UInt64]()))
+
 def main() raises:
     test_the_binding_ratio_is_the_larger_share()
     test_ratios_compare_exactly()
@@ -466,4 +476,5 @@ def main() raises:
     test_the_working_set_stays_while_leases_end()
     test_a_need_that_exactly_fills_the_caps_fits()
     test_sums_and_differences_saturate()
+    test_lease_ends_are_equal_only_when_lease_and_end_are()
     print("test_admission_head: PASS")

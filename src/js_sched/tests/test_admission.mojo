@@ -8,9 +8,10 @@
 # Ports four of the six tests of crates/js-sched/src/admission.rs, under their
 # Rust names: `the_fit_reads_the_life_only_where_a_curve_charges`,
 # `the_fit_looks_at_the_keys_life_only_for_a_lease_charged_by_a_curve`,
-# `predictions_come_from_the_estimator` and `a_cost_with_no_key_hash_takes_the_
-# requests`. Left for the load-and-scoring step, which brings the load score
-# they read: `only_a_scored_choice_counts_how_it_was_decided` and
+# `predictions_come_from_the_estimator` and
+# `a_cost_with_no_key_hash_takes_the_requests`. Left for the load-and-scoring
+# step, which brings the load score they read:
+# `only_a_scored_choice_counts_how_it_was_decided` and
 # `a_config_reports_its_fit_shape`.
 #
 # Then tests of what those leave unrun: each field of `LoadCounters` in its

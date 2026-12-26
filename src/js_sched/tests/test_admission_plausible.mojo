@@ -400,6 +400,8 @@ def test_marks_are_equal_only_when_every_field_is() raises:
     assert_true(a == Mark.new(_at(1), 5, 7))
     assert_false(a == Mark.new(_at(2), 5, 7))
     assert_false(a == Mark.new(_at(1), 6, 7))
+    assert_true(a != Mark.new(_at(1), 6, 7))
+    assert_false(a != Mark.new(_at(1), 5, 7))
     assert_false(a == Mark.new(_at(1), 5, 8))
 
 
