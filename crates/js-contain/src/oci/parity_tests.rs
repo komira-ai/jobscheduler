@@ -303,22 +303,34 @@ fn the_process_limit_never_exceeds_what_the_daemon_may_give() {
     );
 }
 
-/// Catches the daemon's ceiling read from the wrong place: it is the hard `Max processes`
-/// of this process, as `/proc/self/limits` prints it (`unlimited` is the largest value).
+/// Catches the daemon's ceilings read from the wrong place: each is the hard limit of this
+/// process, as `/proc/self/limits` prints it (`unlimited` is the largest value), the process
+/// limit from `Max processes` and the open-file limit from `Max open files`.
 #[test]
-fn the_ceiling_is_the_daemons_hard_process_limit() {
+fn the_ceilings_are_the_daemons_hard_limits() {
+    use rustix::process::{Resource, getrlimit};
     let limits = std::fs::read_to_string("/proc/self/limits").expect("limits");
-    let line = limits
-        .lines()
-        .find(|l| l.starts_with("Max processes"))
-        .expect("Max processes");
-    let hard = line.split_whitespace().nth(3).expect("hard column");
-    let want = if hard == "unlimited" {
-        u64::MAX
-    } else {
-        hard.parse().expect("number")
-    };
-    assert_eq!(crate::container::own_nproc_hard_limit(), want);
+    for (name, resource) in [
+        ("Max processes", Resource::Nproc),
+        ("Max open files", Resource::Nofile),
+    ] {
+        let line = limits
+            .lines()
+            .find_map(|l| l.strip_prefix(name))
+            .unwrap_or_else(|| panic!("{name}"));
+        // The soft limit, the hard limit, the units.
+        let hard = line.split_whitespace().nth(1).expect("hard column");
+        let want = if hard == "unlimited" {
+            u64::MAX
+        } else {
+            hard.parse().expect("number")
+        };
+        assert_eq!(
+            crate::container::own_hard_limit(getrlimit, resource),
+            want,
+            "{name}"
+        );
+    }
 }
 
 /// The node `/dev/<name>` of device `major`:`minor`, owned by `uid`:`gid`, mode `mode`.

@@ -11,9 +11,7 @@ use super::image::{ImageCheckError, PinnedImage, hex_of};
 use super::logs::{self, Capture, Launch};
 use super::words::{crun_words, init_words};
 use super::{JobError, Mapping, Oci, at, helper, init, mounts, spec};
-use crate::container::{
-    CONTAINER_OWNER, ContainerSpec, Dirs, Ended, Isolation, own_nproc_hard_limit,
-};
+use crate::container::{CONTAINER_OWNER, ContainerSpec, Dirs, Ended, Isolation, own_hard_limit};
 use crate::running::Running;
 
 /// The files in which `crun` and the container's init say why a container did not run.
@@ -216,7 +214,10 @@ impl Oci {
         };
         // A rootless daemon cannot give a job a process limit above its own hard one.
         let mut job = spec.clone();
-        job.limits = spec.limits.within_nproc(own_nproc_hard_limit());
+        let own = |resource| own_hard_limit(self.getrlimit, resource);
+        job.limits = spec
+            .limits
+            .within_nproc(own(rustix::process::Resource::Nproc));
         let bytes = spec::render(&spec::action_config(&job, &placement)?)?;
         let bundle = spec.dir.join("bundle");
         at(&bundle, tokio::fs::create_dir_all(&bundle).await)?;

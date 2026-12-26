@@ -58,7 +58,7 @@ pub struct ContainerLimits {
 /// The `RLIMIT_NPROC` a job is given unless the caller says otherwise: the kernel's
 /// largest pid (`PID_MAX_LIMIT` on a 64-bit machine), so that the lease's `pids.max` is
 /// the only bound on a job's processes. A rootless daemon cannot raise a hard limit above
-/// its own ([`own_nproc_hard_limit`]; a root daemon, holding `CAP_SYS_RESOURCE`, can), so
+/// its own (`own_hard_limit`; a root daemon, holding `CAP_SYS_RESOURCE`, can), so
 /// [`ContainerLimits::within_nproc`] cuts this to what the daemon may give: a cap at the
 /// agent's own hard limit, harmless for a root agent.
 pub const NPROC_HIGH: u64 = 4_194_304;
@@ -89,15 +89,17 @@ impl ContainerLimits {
     }
 }
 
-/// The hard `RLIMIT_NPROC` of this process: the most a rootless daemon can give a job.
-/// Raising a hard limit takes `CAP_SYS_RESOURCE` in the initial user namespace
-/// (`setrlimit(2)`), which a rootless daemon does not have, so a container asking for more
-/// fails to start in `crun`'s `setrlimit`. `u64::MAX` when there is no limit.
+/// The hard limit of `resource` that `getrlimit` reads (`rustix::process::getrlimit`: this
+/// process's own), the most a rootless daemon can give a job. Raising a hard limit takes
+/// `CAP_SYS_RESOURCE` in the initial user namespace (`setrlimit(2)`), which a rootless daemon
+/// does not have, so a container asking for more fails to start in `crun`'s `setrlimit`.
+/// `u64::MAX` when there is no limit.
 #[must_use]
-pub fn own_nproc_hard_limit() -> u64 {
-    rustix::process::getrlimit(rustix::process::Resource::Nproc)
-        .maximum
-        .unwrap_or(u64::MAX)
+pub(crate) fn own_hard_limit(
+    getrlimit: fn(rustix::process::Resource) -> rustix::process::Rlimit,
+    resource: rustix::process::Resource,
+) -> u64 {
+    getrlimit(resource).maximum.unwrap_or(u64::MAX)
 }
 
 /// How far a job's container is set apart from the host.

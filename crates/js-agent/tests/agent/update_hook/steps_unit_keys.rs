@@ -1,6 +1,6 @@
 //! Which unit changes hand the runs over and which drain: a staged unit that differs from the
 //! installed one only in keys the new agent takes up at its start (`MemoryMin=`, `MemoryLow=`,
-//! `MemoryHigh=`, `MemoryMax=`, and an `ExecStart=` that differs only in
+//! `MemoryHigh=`, `MemoryMax=`, `LimitNOFILE=`, and an `ExecStart=` that differs only in
 //! `--supervisor-memory-min` and its value) hands over by stop and start on a systemd older than
 //! 258, never in place; any other key, any other `ExecStart` difference, and a command line this
 //! hook cannot split into its words drain
@@ -44,7 +44,8 @@ fn case(
     }
 }
 
-/// Every boundary of the rule: each memory key, the flag in either spelling, its value changed,
+/// Every boundary of the rule: each memory key, the open-file limit (and the process limit, which
+/// is not on the list), the flag in either spelling, its value changed,
 /// added and taken away, and each way an `ExecStart` or another key can differ beyond it.
 fn cases() -> Vec<Case> {
     let base = || crun_unit(EXEC_START, "");
@@ -71,6 +72,34 @@ fn cases() -> Vec<Case> {
             crun_unit(EXEC_START, "MemoryMin=512M\n"),
             true,
             &["Service.MemoryMin"],
+        ),
+        case(
+            "open-file-limit",
+            base(),
+            crun_unit(EXEC_START, "LimitNOFILE=1048576\n"),
+            true,
+            &["Service.LimitNOFILE"],
+        ),
+        case(
+            "open-file-limit-value",
+            crun_unit(EXEC_START, "LimitNOFILE=65536\n"),
+            crun_unit(EXEC_START, "LimitNOFILE=1048576\n"),
+            true,
+            &["Service.LimitNOFILE"],
+        ),
+        case(
+            "open-file-limit-and-memory",
+            base(),
+            crun_unit(EXEC_START, "LimitNOFILE=1048576\nMemoryMin=512M\n"),
+            true,
+            &["Service.LimitNOFILE", "Service.MemoryMin"],
+        ),
+        case(
+            "process-limit",
+            base(),
+            crun_unit(EXEC_START, "LimitNPROC=1048576\n"),
+            false,
+            &["Service.LimitNPROC"],
         ),
         case(
             "flag-equals",
