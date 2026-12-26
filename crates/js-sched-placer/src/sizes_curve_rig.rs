@@ -358,3 +358,31 @@ pub(crate) fn teach_shaped(
         assert!(sizes.observe(&job, booked(2000, 4 * GIB)), "{}", job.id);
     }
 }
+
+/// The CPU of the burst of [`teach_brief_burst`], in sixteenths of a core: 40 cores.
+const BRIEF_BURST: u16 = 640;
+
+/// The points of a run of a compile that bursts briefly, as its agent records them: `coarse`, a run
+/// of 300 s at 4 s a point (75 points, which makes its class's period 4 s), at `idle` but for
+/// `burst` over its points 5 and 6 (20 s to 28 s); else a run of 200 s at 2 s a point (100 points)
+/// at `idle` but for `burst` over its points 11 and 12 (22 s to 26 s). Each 4 s point of the class
+/// from 20 s to 28 s holds one 2 s point of the burst of a run of 2 s points and one idle one.
+fn brief_points(coarse: bool, (idle, burst): (u16, u16)) -> (Vec<u16>, u32) {
+    let (len, from, every) = if coarse { (75, 5, 4) } else { (100, 11, 2) };
+    let mut points = vec![idle; len];
+    points[from..from + 2].fill(burst);
+    (points, every)
+}
+
+/// Teaches `sizes` the class `class` of a compile whose CPU bursts briefly to 40 cores
+/// ([`BRIEF_BURST`]) and idles at [`IDLE`] otherwise: first a run of [`brief_points`] at 4 s a point,
+/// then seven at 2 s a point. Every run holds 40 cores somewhere in each of the class's 4 s points
+/// from 20 s to 28 s.
+pub(crate) fn teach_brief_burst(sizes: &mut JobSizes, tables: &Tables, class: &str) {
+    for at in 0..8 {
+        let id = format!("{class}-{at:02}");
+        let (points, every) = brief_points(at == 0, (IDLE, BRIEF_BURST));
+        let job = series_run(tables, (&id, class), (&points, every));
+        assert!(sizes.observe(&job, run_booking()), "{}", job.id);
+    }
+}

@@ -1,0 +1,99 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The state store of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, step J9): the port of the Rust crate
+# `js-state` without its Postgres back end (step J10). The `Store` trait and the values it speaks, the store clock,
+# `share`, the in-memory back end `Fake` (with the deliberate flaws the conformance suite must reject), the SQLite back
+# end `js_state.sqlite` on komira's `db_sqlite` (one writer, `BEGIN IMMEDIATE`, WAL with a sync on every commit, the
+# lock file, `VACUUM INTO` backups and restores), and the writer lock. The conformance suite C1 to C8 is the package
+# src/js_state_conformance, whose tests run it on both back ends.
+#
+# `buck2 build //src/js_state:js_state` runs every test of `test_srcs` and the examples of README.md, and makes the
+# package only once they all pass.
+mojo_library(
+    name = "js_state",
+    srcs = glob(["js_state/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on: db_sqlite and what it builds on (sync,
+    # clock, libc, log and containers among them).
+    deps = [
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/datetime:datetime",
+        "komira//src/db:db",
+        "komira//src/db_sqlite:db_sqlite",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/retry:retry",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+    ],
+    # A state file the Rust store wrote (crates/js-state/tests/mojo_fixture/mod.rs holds it to what the
+    # Rust store writes), which test_rust_file.mojo opens.
+    test_data = {
+        "tests/test_rust_file.mojo": {"golden/state_db.hex": "//crates/js-state:state_db.hex"},
+    },
+    # The threads of the concurrency tests (the group commit and the feed under writers).
+    test_deps = [
+        "komira//src/fork_join:fork_join",
+    ],
+    test_srcs = [
+        "tests/test_fake.mojo",
+        "tests/test_fake_flaws.mojo",
+        "tests/test_fake_flaws_scan.mojo",
+        "tests/test_fake_races.mojo",
+        "tests/test_rust_file.mojo",
+        "tests/test_scan.mojo",
+        "tests/test_shared.mojo",
+        "tests/test_sqlite_backup.mojo",
+        "tests/test_sqlite_backup_errors.mojo",
+        "tests/test_sqlite_claim.mojo",
+        "tests/test_sqlite_feed.mojo",
+        "tests/test_sqlite_groups.mojo",
+        "tests/test_sqlite_guard.mojo",
+        "tests/test_sqlite_restore.mojo",
+        "tests/test_sqlite_schema.mojo",
+        "tests/test_sqlite_store.mojo",
+        "tests/test_sqlite_store_failures.mojo",
+        "tests/test_sqlite_store_more.mojo",
+        "tests/test_sqlite_writer.mojo",
+        "tests/test_system_clock.mojo",
+        "tests/test_texts.mojo",
+        "tests/test_texts_sqlite.mojo",
+        "tests/test_types.mojo",
+        "tests/test_writer_lock.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

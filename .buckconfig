@@ -50,7 +50,9 @@
 # (src/js_types depends on them, and on what they depend on: atomic_alias, awslc, encoding), `cli_flags`
 # and `http_client` with a given trust and a client certificate (src/js_cli and src/js_client), and loads under
 # the buck2 release farm.yml installs. komira's own .buckconfig pins a newer buildrules than the one above;
-# the packages src/js_types builds analyze and build with the pin above. Only the pin above is read
+# the packages src/js_types builds analyze and build with the pin above. The commit has the change that makes
+# simd_ops's tests pass at a 64-byte SIMD width (the farm's x86_64 workers): src/js_state depends on db_sqlite,
+# whose closure holds simd_ops, so its tests run in that build. Only the pin above is read
 # (buildrules is one cell, and the root's pin wins). A bump is one change: this
 # line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
 # at the new commit.

@@ -9,3 +9,12 @@ cargo_package(
         "src/postgres/migrations",
     ],
 )
+
+# The golden the Mojo package src/js_state reads in its tests (its `test_data`): a state file the
+# Rust store wrote, as hex, which the Mojo store opens.
+export_file(
+    name = "state_db.hex",
+    src = "tests/golden/state_db.hex",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
