@@ -14,8 +14,7 @@
 # - `queue_of` answers the ids as text, and a list of ids is compared as a
 #   list of text.
 # - The race of the third check (a second writer rewrites the job row after the
-#   call read it) is `Hook.put("job/wr-raced", row)`, as HOOKS.md maps
-#   suite/queued_index.rs:175.
+#   call read it) is `Hook.put("job/wr-raced", row)`.
 # - `JobStore::new(Arc::clone(&rig.store), RandomIds)` is
 #   `JobStore[..].new(rig.store.copy(), RandomIds())` of the same type as the
 #   rig's job store.

@@ -279,7 +279,7 @@ def retry_note(
     says how the attempt ended and the wait in whole seconds, rounded up. A
     retry is no placement attempt."""
     var how = String("it ended")
-    if end.reason and end.reason.value() == ResultReason.HostMemory:
+    if end.reason is not None and end.reason.value() == ResultReason.HostMemory:
         how = String("the kernel ended it for its host's memory")
     elif end.outcome == AttemptOutcome.HostLost:
         how = String("its host was lost")
@@ -476,7 +476,7 @@ struct AttemptTrail(Copyable, Equatable, Movable):
         var counted = 0
         for i in range(len(self._history)):
             var reason = self._history[i].end.reason
-            if reason and reason.value() == ResultReason.HostMemory:
+            if reason is not None and reason.value() == ResultReason.HostMemory:
                 counted += 1
         return _saturate_u32(UInt64(counted))
 
@@ -490,7 +490,7 @@ struct AttemptTrail(Copyable, Equatable, Movable):
         for i in range(len(self._history)):
             var attempt = self._history[i].copy()
             var reason = attempt.end.reason
-            if attempt.retried and reason:
+            if attempt.retried and reason is not None:
                 var why = reason.value()
                 if why == ResultReason.Memory or why == ResultReason.HostMemory:
                     retried += 1

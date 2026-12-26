@@ -63,6 +63,6 @@ def take_files(mut fields: Fields) raises DecodeError -> JobFiles:
             return JobFiles.of_contents(contents.take())
         return JobFiles()
     var digests = _digests_of(JOB_FILE_DIGESTS, raw.value())
-    if contents and len(contents.value()) != 0:
+    if contents is not None and len(contents.value()) != 0:
         raise DecodeError.bad_value(JOB_FILES)
     return JobFiles.of_digests(digests^)

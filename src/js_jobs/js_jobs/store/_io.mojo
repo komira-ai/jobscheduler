@@ -565,11 +565,16 @@ struct Decided[D: CheckedDecider](ClaimDecider):
 def claim_decide[
     S: Store, I: IdSource, D: CheckedDecider
 ](
-    core: _Core[S, I], claim: List[String], mut decided: Decided[D]
+    core: _Core[S, I],
+    claim: List[String],
+    mut decided: Decided[D],
+    counted: Bool = True,
 ) raises JobStoreError -> Claim:
-    """`Store.claim_decide` over `claim` with the adapted decider, counted as
-    one write before a store failure is raised (as Rust counts it before its
-    `?`). Not guarded, and no wake is told: claim transactions are neither.
+    """`Store.claim_decide` over `claim` with the adapted decider. When
+    `counted`, it counts as one write before a store failure is raised (as the
+    dispatch, callback and whole paths of Rust count it before their `?`); the
+    node paths pass `counted=False`, as Rust's count nothing. Not guarded, and
+    no wake is told: claim transactions are neither.
     The caller combines `decided.failed` and the returned claim as its Rust
     `match` does (the two claim paths differ)."""
     var result = Optional[Claim]()
@@ -578,7 +583,8 @@ def claim_decide[
         result = Optional[Claim](core.store[].claim_decide(claim, decided))
     except e:
         failure = Optional[StoreError](e.copy())
-    _ = core.writes_add(1)
+    if counted:
+        _ = core.writes_add(1)
     if failure:
         raise JobStoreError.store(failure.value())
     return result.value().copy()

@@ -11,8 +11,7 @@
 #
 # Differences from the Rust code:
 # - A race that Rust arms with a closure over `rig.other()` or over
-#   `rig.store.inner()` is armed with a `Hook` (HOOKS.md, suite/prepare.rs:337,
-#   :365, :411, :436, :588 and :613).
+#   `rig.store.inner()` is armed with a `Hook`.
 # - `rig.snapshot()` is compared whole (rows and commit counters), as Rust
 #   compares the tuple.
 # - A `Result` that Rust compares with `Err(x)` after `.map(drop)` is the

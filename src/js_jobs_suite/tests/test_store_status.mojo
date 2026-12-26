@@ -7,7 +7,7 @@
 #
 # Differences from the Rust tests:
 # - The second writer of `note_queue_is_not_found_or_stale_as_any_write` is a
-#   `Hook.request_cancel` (HOOKS.md), armed with `before_next`.
+#   `Hook.request_cancel`, armed with `before_next`.
 # - A result that Rust compares whole (`Ok(None)`, `Err(..)`) is read as the
 #   optional or the `JobStoreError` the call answered or raised.
 # - `fail_prepare_with` is given a `Beside` that gives no row (`NoRows`).

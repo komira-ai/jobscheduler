@@ -18,3 +18,12 @@ export_file(
     mode = "reference",
     visibility = ["PUBLIC"],
 )
+
+# The Rust suite's list of checks (the `job_store_tests!` macro), which the Mojo test package src/js_jobs_suite reads in
+# its test `test_check_names.mojo` (its `test_data`) to hold its own list of check names to Rust's.
+export_file(
+    name = "src/suite/mod.rs",
+    src = "src/suite/mod.rs",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)

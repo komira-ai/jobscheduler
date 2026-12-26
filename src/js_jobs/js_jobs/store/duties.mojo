@@ -68,7 +68,7 @@ def claim_duty[
     var cond = Cond.absent()
     if row:
         var due = due_at(row.value().value)
-        if due and at < due.value():
+        if due is not None and at < due.value():
             return False
         cond = Cond.version(row.value().version)
     var next = encode_due(at.saturating_add(period_ns))

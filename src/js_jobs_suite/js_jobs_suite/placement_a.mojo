@@ -17,7 +17,7 @@
 # - Every message that Rust prefixes with the check's name is prefixed in the
 #   same way; an answer that Rust compares as a whole `Result` is compared as
 #   the error that was raised (`Optional[JobStoreError]`).
-# - A hook (HOOKS.md) takes the place of the closure that writes through a
+# - A hook (hooks.mojo) takes the place of the closure that writes through a
 #   second handle of the store.
 # - The fresh store of the last part of `a_failed_commit_changes_nothing` is a
 #   `Shared[B.S]` wrapped by an `Interfere`, as `rig` makes one.

@@ -9,7 +9,8 @@
 # codec/*_fields.rs files). Each value keeps the code the codec writes in `_v`,
 # so `code()` is the byte of the row and `from_code` is its reader: a byte that
 # names no value answers nothing, and the codec turns that into
-# `DecodeError.bad_value`. Each value writes the name of its variant, which is
+# `DecodeError.newer()`, or reads it as unspecified or as the default where
+# the Rust codec does. Each value writes the name of its variant, which is
 # Rust's `Debug` text (the texts of `JobStoreError` use it).
 #
 # Differences from the Rust code:

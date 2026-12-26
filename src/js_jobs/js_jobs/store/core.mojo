@@ -501,11 +501,12 @@ struct _Core[S: Store, I: IdSource](Copyable, Movable):
         cell.sweeps.mutex.unlock()
         return out^
 
-    def sweeps_set(self, var sweeps: Sweeps):
-        """Sets where the tick's sweeps stand."""
+    def sweeps_set_pass(self, var pass_: Pass):
+        """Sets where the pass over the tables stands, under the lock, leaving
+        the other sweeps' places as they are."""
         ref cell = self.shared[]
         cell.sweeps.mutex.lock()
-        cell.sweeps.value = sweeps^
+        cell.sweeps.value.pass_ = pass_^
         cell.sweeps.mutex.unlock()
 
     def orphans_get(self) -> Optional[ResumeToken]:

@@ -17,7 +17,7 @@
 #   joined.
 # - The closures `tally`, `counted` and `loaded` are `CountedBeat` (whose
 #   `calls` is `tally`'s count) and `_Loaded`; a hook that beats or says hello
-#   on a second writer is a `Hook` (HOOKS.md), and the check builds no second
+#   on a second writer is a `Hook` (hooks.mojo), and the check builds no second
 #   writer for it.
 # - `assert_eq!` on a tuple is one assertion per member with the same message,
 #   and an answer is compared with `==`, which the failure message does not

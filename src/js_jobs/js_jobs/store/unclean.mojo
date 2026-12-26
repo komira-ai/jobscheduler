@@ -78,7 +78,7 @@ def _refresh[
         return core.shared[].unclean.value.hosts.copy()
     var seen = core.shared[].unclean.value.seen.copy()
     var changed = Optional[OrderedSet[HostId]]()
-    if seen and tip:
+    if seen is not None and tip is not None:
         changed = _node_keys_since(core, seen.value(), tip.value())
     if changed:
         var hosts = changed.value().keys()
@@ -122,7 +122,7 @@ def note_node[
     does, which reads the row again from the feed. For the store."""
     core.lock_unclean()
     if core.shared[].unclean.value.ready:
-        if clean and not clean.value():
+        if clean is not None and not clean.value():
             _ = core.shared[].unclean.value.hosts.insert(host.copy())
         else:
             _ = core.shared[].unclean.value.hosts.remove(host)

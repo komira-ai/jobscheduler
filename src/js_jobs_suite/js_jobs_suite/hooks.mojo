@@ -3,9 +3,8 @@
 # `Interfere`, as a value.
 #
 # The port of the closures that crates/js-jobs/src/suite/*.rs and the tests of
-# crates/js-jobs/src/store/*_tests.rs give to `Interfere::before_next` (85
-# sites: scratchpad HOOKS.md maps every one to the constructor below that
-# replaces it). A Rust hook is a `Box<dyn FnOnce() + Send>` that captured a
+# crates/js-jobs/src/store/*_tests.rs give to `Interfere::before_next` (each
+# site is one of the constructors below). A Rust hook is a `Box<dyn FnOnce() + Send>` that captured a
 # second `JobStore` over the wrapped store, its ids and keys; Mojo has no
 # closures that can be stored, so a `Hook` is a list of steps, each of one of a
 # closed set of kinds with its arguments:

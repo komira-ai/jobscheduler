@@ -11,7 +11,7 @@
 #   raises `Error("<name>: <what>: <error>")`.
 # - The second writer of the stale end is a `Hook` (`Hook.put`) the interference
 #   runs before the end's commit, with the row's bytes read when the hook is
-#   built (HOOKS.md, suite/lifecycle.rs:272).
+#   built.
 # - Rust's `{state:?}` is `String(state)` (the `JobState` Debug text).
 # - The arrays of `(id, state)` and `(key, id)` pairs of Rust's loops are two
 #   lists, built in the order Rust evaluates the array.

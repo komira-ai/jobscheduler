@@ -73,6 +73,7 @@ from js_jobs.store.nodes_forget import (
     forget_txn,
     retire_node,
 )
+from js_jobs.store.unclean import unclean_nodes
 
 comptime Core = _Core[Fake, RandomIds]
 comptime _SEC: UInt64 = 1_000_000_000
@@ -460,6 +461,73 @@ def test_retire_node_answers_absent_live_kept_or_retired() raises:
     assert_false(_row_exists(core, node_key(host)))
 
 
+def test_forgetting_and_retiring_nodes_count_no_write_of_the_job_tables() raises:
+    """A forget of a silent host and the retirement of an idle one each commit
+    a claim transaction, and neither counts as a write of the job tables (the
+    count `written()` reports), as in Rust, where only the dispatch, callback
+    and whole claim paths count one. Catches a node claim counted as a job-table
+    write, which moves `written()` and makes a caller's earlier `Written` read
+    as stale."""
+    var clock = ManualClock()
+    var core = _core(clock)
+    _ = hello_node(core, _host("gone"), _plain())
+    _ = hello_node(core, _host("idle"), _plain())
+    clock.advance_ns(100 * _SEC)
+    var before = core.writes_load()
+    var forgotten = forget_silent_nodes(core, 50 * _SEC)
+    assert_equal(len(forgotten), 2)
+    assert_equal(core.writes_load(), before)
+    _ = hello_node(core, _host("idle"), _plain())
+    clock.advance_ns(100 * _SEC)
+    var after_hello = core.writes_load()
+    assert_true(retire_node(core, _host("idle"), 30 * _SEC).is_retired())
+    assert_equal(core.writes_load(), after_hello)
+
+
+def test_a_host_settled_clean_again_leaves_the_unclean_set() raises:
+    """A host whose row is settled unclean, then clean again, reads clean
+    from its row and leaves the set `unclean_nodes` answers, both through the
+    set kept by the job store's own write and through the store's feed.
+    Catches a clean listing that is not written to the row, or one the kept
+    set never drops (a host that would take no job again)."""
+    var clock = ManualClock()
+    var core = _core(clock)
+    var early = _host("early")
+    var late = _host("late")
+    var row = hello_node(core, early, _plain())
+    var unclean = row.record.state.copy()
+    unclean.last_listing_clean = False
+    var settled = settle_node(core, row, unclean^)
+    assert_true(Bool(settled), "settled unclean")
+    assert_false(
+        read_node(core, early).value().record.state.last_listing_clean,
+        "the row reads unclean",
+    )
+    var first = unclean_nodes(core)
+    assert_equal(len(first), 1, "the first call")
+    var late_row = hello_node(core, late, _plain())
+    var late_state = late_row.record.state.copy()
+    late_state.last_listing_clean = False
+    _ = settle_node(core, late_row, late_state^)
+    assert_equal(len(unclean_nodes(core)), 2, "a new unclean")
+    var now_row = read_node(core, early).value().copy()
+    var clean = now_row.record.state.copy()
+    clean.last_listing_clean = True
+    var cleaned = settle_node(core, now_row, clean^)
+    assert_true(Bool(cleaned), "settled clean")
+    assert_true(
+        cleaned.value().record.state.last_listing_clean,
+        "the written row says clean",
+    )
+    assert_true(
+        read_node(core, early).value().record.state.last_listing_clean,
+        "the row reads clean",
+    )
+    var after = unclean_nodes(core)
+    assert_false(after.contains(early), "clean again")
+    assert_true(after.contains(late), "the other host stays")
+
+
 def main() raises:
     test_a_refused_beat_is_answered_by_the_epoch_first_then_the_sequence()
     test_the_applied_beat_keeps_the_highest_sequence_of_its_epoch()
@@ -475,4 +543,6 @@ def main() raises:
     test_forget_node_deletes_the_row_and_its_reservation_only_at_the_version_read()
     test_forget_silent_nodes_forgets_a_silent_host_that_holds_nothing()
     test_retire_node_answers_absent_live_kept_or_retired()
+    test_forgetting_and_retiring_nodes_count_no_write_of_the_job_tables()
+    test_a_host_settled_clean_again_leaves_the_unclean_set()
     print("test_store_nodes: PASS")

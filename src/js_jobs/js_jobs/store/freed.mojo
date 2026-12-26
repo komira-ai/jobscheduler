@@ -138,7 +138,7 @@ def _freed_page_of[
     for i in range(len(allocations)):
         var key = allocations[i].key.copy()
         var allocation = _readable_allocation(core, key, allocations[i].row.value)
-        if allocation and allocation.value().step == AllocationStep.Freed:
+        if allocation is not None and allocation.value().step == AllocationStep.Freed:
             var freed = allocation.take()
             _ = booked.insert(freed.job.copy(), freed.booked)
     var job_keys = List[String]()
@@ -156,7 +156,7 @@ def _freed_page_of[
         for i in range(len(rows)):
             var key = rows[i].key.copy()
             var job = _readable_job(core, key, rows[i].row.value)
-            if job and job.value().result:
+            if job is not None and job.value().result is not None:
                 var share = booked.get(job.value().id)
                 if share:
                     runs.append(FreedRun(job.take(), share.value()))

@@ -16,8 +16,8 @@
 #   assertion raises an `Error` whose text is `"<name>: <message of Rust>"`.
 # - A `Duration` is a `UInt64` of nanoseconds (`secs` makes one).
 # - The closures `before_next` runs on a second writer are `Hook`s (see
-#   HOOKS.md): the beat of silence.rs:204 is `Hook.beat_node`, the delete of
-#   silence.rs:222 is `Hook.forget_node` (which asserts it returned true).
+#   hooks.mojo): the beat is `Hook.beat_node`, the delete is
+#   `Hook.forget_node` (which asserts it returned true).
 # - Rust's `Result` comparisons are made on the error a call raised: an
 #   `Ok(x)` is the call returning `x`, an `Err(e)` is `expect_opt_eq` of the
 #   raised error and `e`. A list of hosts is compared by its names, and

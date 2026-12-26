@@ -10,7 +10,7 @@
 # - The second server of the first check is the hook of `Hook`: the closure
 #   that rewrites the queued job, starts the placed one, places and runs the
 #   queued one and sweeps the ended one is one `Hook` chain
-#   (docs of HOOKS.md, site suite/boot.rs:59), run before the next commit; its
+#   (hooks.mojo), run before the next commit; its
 #   own asserts are checks of its steps.
 # - A `Duration` is `UInt64` nanoseconds; `PAST_A_WEEK_NS` is `PAST_A_WEEK`.
 # - A store error where Rust unwraps raises an `Error` naming the step; a store

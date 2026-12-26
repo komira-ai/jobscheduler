@@ -361,7 +361,7 @@ def decide_placement[
     # The host's live allocations are read once, for the capacity and the
     # picture both, and only when one of them is to be checked.
     var live = List[AllocationRecord]()
-    if capacity or placement.seen:
+    if capacity is not None or placement.seen is not None:
         live = live_in(host, live_rows_in(read, host))
     if capacity:
         var booking = booking_of(host, live)

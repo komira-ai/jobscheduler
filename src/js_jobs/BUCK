@@ -45,6 +45,7 @@ mojo_library(
         "komira//src/json:json",
         "komira//src/libc:libc",
         "komira//src/log:log",
+        "komira//src/lz4:lz4",
         "komira//src/metrics:metrics",
         "komira//src/name_registry:name_registry",
         "komira//src/net:net",

@@ -14,8 +14,7 @@
 # Differences from the Rust code:
 # - Rust's `rewrite(store, key, value)` (a closure that puts the row back) is
 #   `Hook.put(key, value)`, and a closure over `rig.other()` is the hook of
-#   the operation it runs (HOOKS.md, suite/races.rs:42, :69, :111, :142, :186,
-#   :225 and :263).
+#   the operation it runs.
 # - A `Result` that Rust compares with `Err(x)` after `.map(drop)` is the
 #   `Optional[JobStoreError]` the call raised, compared with `Some(x)`.
 # - A tuple of fields that Rust compares in one assertion is one `check` of

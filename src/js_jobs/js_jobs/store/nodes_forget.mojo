@@ -247,7 +247,7 @@ def forget_silent_nodes[
         var decided = Decided[_ForgetDecider[S, I]](
             _ForgetDecider[S, I](core.copy(), host.copy(), version)
         )
-        var outcome = claim_decide(core, claim, decided)
+        var outcome = claim_decide(core, claim, decided, counted=False)
         if decided.failed:
             var fields = List[LogField]()
             fields.append(LogField("host", host.as_str()))
@@ -309,7 +309,7 @@ def retire_node[
         var decided = Decided[_RetireDecider[S, I]](
             _RetireDecider[S, I](core.copy(), host.copy(), version)
         )
-        var outcome = claim_decide(core, claim, decided)
+        var outcome = claim_decide(core, claim, decided, counted=False)
         if outcome.is_committed():
             note_node(core, host, Optional[Bool]())
             return Retire.retired()

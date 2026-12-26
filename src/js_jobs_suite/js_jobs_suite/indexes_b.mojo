@@ -15,8 +15,7 @@
 # - A failed assertion raises `Error("<name>: <what>")`; a refused store call
 #   raises `Error("<name>: <what>: <error>")`.
 # - The second writer of the two backfill checks is a `Hook` (`Hook.put` and
-#   `Hook.delete`) the interference runs before the backfill's next commit
-#   (HOOKS.md, suite/indexes.rs:570 and :631).
+#   `Hook.delete`) the interference runs before the backfill's next commit.
 # - The job store of `an_indexed_read_judges_the_row_not_the_entry` that keeps
 #   allocations for an hour is `rig.minting(RandomIds())` with
 #   `with_allocation_retention`.

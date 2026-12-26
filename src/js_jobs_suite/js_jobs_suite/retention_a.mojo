@@ -23,7 +23,7 @@
 #   store out of the shared slot and opens the job store again over the
 #   restarted store.
 # - `the_result_and_the_state_change_commit_together` arms the cancel of the
-#   second writer as `Hook.request_cancel` (HOOKS.md, retention.rs:465).
+#   second writer as `Hook.request_cancel`.
 # - A check is generic over the back end only; Rust's `B::Store: 'static`
 #   bound has no Mojo counterpart.
 # =============================================================================

@@ -53,7 +53,7 @@ def after_kill(booked: UInt64, held: Optional[UInt64]) -> UInt64:
     twice the larger of what the killed attempt booked (`booked`) and the most
     it held (`held`, when its host reported it), saturating."""
     var most = booked
-    if held and held.value() > most:
+    if held is not None and held.value() > most:
         most = held.value()
     return sat_mul(most, 2)
 
@@ -334,9 +334,12 @@ def memory_retry(
     if _names_memory(job) or not shaped:
         return MemoryRetry.end(MemoryEnd.named())
     var memory = shaped.value()
-    if held and held.value() < memory:
+    if held is not None and held.value() < memory:
         return MemoryRetry.end(MemoryEnd.below_booking(memory, held.value()))
-    if job.retry_memory_bytes and memory < job.retry_memory_bytes.value():
+    if (
+        job.retry_memory_bytes is not None
+        and memory < job.retry_memory_bytes.value()
+    ):
         return MemoryRetry.end(
             MemoryEnd.no_larger_host(memory, job.retry_memory_bytes.value())
         )

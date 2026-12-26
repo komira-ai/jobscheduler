@@ -23,7 +23,7 @@ from js_wire import Phase
 
 from .fixtures import host
 from .harness import Rig, rig
-from .say import check
+from .say import check, debug_quoted
 
 
 def _hello() -> NodeHello:
@@ -108,7 +108,28 @@ def _expect_unclean[
         got = rig.jobs.unclean_nodes()
     except e:
         raise Error(name + ": " + what + ": " + String(e))
-    check(got == want, name, what)
+    if not (got == want):
+        raise Error(
+            name
+            + ": "
+            + what
+            + " (left: "
+            + _hosts_text(got)
+            + ", right: "
+            + _hosts_text(want)
+            + ")"
+        )
+
+
+def _hosts_text(hosts: OrderedSet[HostId]) -> String:
+    """Rust's `Debug` of a set of hosts: `{"a", "b"}`."""
+    var out = String("{")
+    var keys = hosts.keys()
+    for i in range(len(keys)):
+        if i > 0:
+            out += ", "
+        out += debug_quoted(keys[i].as_str())
+    return out + "}"
 
 
 def the_unclean_hosts_follow_the_rows_between_calls[B: Backend](backend: B) raises:

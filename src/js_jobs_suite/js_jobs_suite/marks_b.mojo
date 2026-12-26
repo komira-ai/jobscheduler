@@ -16,7 +16,7 @@
 #   says what was compared.
 # - A hook that Rust builds as a closure over `rig.other()` is a `Hook` (hooks
 #   .mojo): `Hook.put_mark` and `Hook.end_job` open their own second writer
-#   when they run (HOOKS.md).
+#   when they run.
 # - Rust's `after` (the commit counters) is `counted`, as `after` is the
 #   function of common_marks.mojo.
 # =============================================================================

@@ -104,7 +104,7 @@ def _retryable_host(job: JobRecord, retryable: Bool) raises JobStoreError -> Hos
     asked for (a cancel wins: the job never starts another attempt). Raises
     `IllegalTransition` from the job's state to queued otherwise, or when the
     job holds no host."""
-    if job.host and retryable and not job.cancel_requested:
+    if job.host is not None and retryable and not job.cancel_requested:
         return job.host.value().copy()
     raise JobStoreError.illegal_transition(
         job.id.copy(), job.state, JobState.Queued
@@ -139,7 +139,7 @@ def retry_txn[
     var read = job_row(core, id)
     var live = _is_live(read[0].state)
     var left = False
-    if end.reason and end.reason.value() == ResultReason.HostMemory:
+    if end.reason is not None and end.reason.value() == ResultReason.HostMemory:
         # Run again outside the policy, however often: the kill was the host's.
         left = True
     else:

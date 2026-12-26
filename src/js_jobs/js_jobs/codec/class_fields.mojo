@@ -48,7 +48,7 @@ def take_job(mut fields: Fields) -> JobClass:
     if len(bytes) != 1:
         return JobClass.Default
     var class_ = JobClass.of_code(bytes[0])
-    if class_ and class_.value() != JobClass.Default:
+    if class_ is not None and class_.value() != JobClass.Default:
         _ = fields.take_raw(CLASS)
         return class_.value()
     return JobClass.Default

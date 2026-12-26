@@ -14,8 +14,8 @@
 # - A `Duration` is a `UInt64` of nanoseconds (`GRACE_NS`); the clock moves
 #   with `advance_ns`.
 # - The two second-writer races of the last check are the hooks
-#   `Hook.beat_node` (retire.rs:263) and `Hook.forget_node` (retire.rs:282),
-#   which open the second writer themselves (HOOKS.md).
+#   `Hook.beat_node` and `Hook.forget_node`, which open the second writer
+#   themselves.
 # - A `Result` that Rust compares is a `Tried` (retention_support.mojo).
 # - The Rust list of hosts and the reasons they are kept for is two lists.
 # - A check is generic over the back end only; Rust's `B::Store: 'static`

@@ -3,7 +3,7 @@
 # (`Interfere`).
 #
 # The port of the `tests` module of crates/js-jobs/src/interfere.rs (its eleven
-# tests; `Interfere` is in js_jobs_suite/interfere.mojo).
+# tests, and one more; `Interfere` is in js_jobs_suite/interfere.mojo).
 #
 # Differences from the Rust tests:
 # - A `Result` that Rust compares whole (`Err(StoreError::Failed(..))`) is the
@@ -17,7 +17,10 @@
 #   store's clock from inside the decision.
 # - `store.into_inner()` (the wrapper gives the store back when nothing else
 #   holds it) has no counterpart: the wrapper holds its store in an
-#   `ArcPointer`; its last assertion is not ported.
+#   `ArcPointer`, which gives no store back, so the last assertion of
+#   `every_other_call_reaches_the_wrapped_store` is not ported.
+# - `a_failing_hook_fails_the_commit_it_ran_before` has no Rust twin (a Rust
+#   hook panics); it shows a failed `Hook` failing the commit it ran before.
 # =============================================================================
 
 from std.memory import ArcPointer
@@ -36,8 +39,10 @@ from js_state import (
     StoreError,
     TxnRead,
     Txn,
+    Version,
 )
 
+from js_jobs_suite.fixtures import host
 from js_jobs_suite.hooks import Hook
 from js_jobs_suite.interfere import INJECTED, Interfere, Read
 
@@ -373,6 +378,33 @@ def test_the_hook_runs_once_before_the_next_commit() raises:
         raise Error("the hook failed")
 
 
+def test_a_failing_hook_fails_the_commit_it_ran_before() raises:
+    """A hook whose step fails (here the forget of a host with no row, which
+    answers false where the step wants true) raises its failure, prefixed
+    `hook failed: `, out of the commit it ran before; that commit writes
+    nothing, `take_hook_failure` answers the same text once, and the next
+    commit runs as usual. Catches a failed hook that lets the check go on as
+    if the race had happened, or a failure kept for a later call."""
+    var store = _wrapped()
+    store[].before_next(Hook.forget_node(host("absent"), Version(1)))
+    var failed = _put_error(store, "a")
+    if failed is None:
+        raise Error("the commit after a failing hook did not fail")
+    var text = String(failed.value())
+    if "hook failed: " not in text:
+        raise Error("the failure does not name the hook: " + text)
+    if store[].get("a") is not None:
+        raise Error("the commit after a failing hook wrote its row")
+    var kept = store[].take_hook_failure()
+    if kept is None or kept.value() != text:
+        raise Error("take_hook_failure did not answer the hook's failure")
+    if store[].take_hook_failure() is not None:
+        raise Error("take_hook_failure answered the failure twice")
+    _put(store, "b")
+    if store[].get("b") is None:
+        raise Error("the commit after the failed one did not write")
+
+
 def test_every_other_call_reaches_the_wrapped_store() raises:
     """A read, the feed, the reaper and the counters are the wrapped store's.
     Catches a wrapper that answers one of them itself instead of passing it
@@ -423,6 +455,7 @@ def main() raises:
     test_a_call_made_while_a_decision_runs_is_noted()
     test_a_failed_call_answers_the_error_it_was_told()
     test_the_hook_runs_once_before_the_next_commit()
+    test_a_failing_hook_fails_the_commit_it_ran_before()
     test_every_other_call_reaches_the_wrapped_store()
     test_a_failed_clock_answers_its_error_and_nothing_else_fails()
     print("test_interfere: PASS")

@@ -322,7 +322,7 @@ def ack_dispatch[
         for j in range(len(acks)):
             if acks[j][0] == message.allocation_id and acks[j][1] == message.kind:
                 named = True
-        if message.claimed_by and named:
+        if message.claimed_by is not None and named:
             # A message's key is never used again, so whatever claim it holds
             # now, it is the message the agent saw: the delete needs no
             # precondition.

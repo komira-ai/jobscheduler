@@ -215,7 +215,7 @@ struct CallbackRecord(Copyable, Equatable, Movable):
         if self._past_deadline(now):
             return _finished(self^, CallbackState.Expired)
         var next = now.saturating_add(wait_after_ns(self.tries))
-        if self.deadline_at and self.deadline_at.value() < next:
+        if self.deadline_at is not None and self.deadline_at.value() < next:
             next = self.deadline_at.value()
         self.next_try_at = Optional[StoreTime](next)
         self.claimed_by = Optional[InstanceId]()

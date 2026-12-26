@@ -9,7 +9,7 @@
 # Differences from the Rust code:
 # - The second writer of the two racing checks is the hook of `Hook`
 #   (`Hook.insert_queued`, `Hook.beat_node`), run before the guarded view's next
-#   commit: no `rig.other()` is built (HOOKS.md, suite/guarded.rs:173 and 200).
+#   commit: no `rig.other()` is built.
 # - Rust's `|row| row.state.clone()` beat update is `KeepState`.
 # - `Result<_, JobStoreError>` comparisons are made on an `Optional` of the
 #   error the call raised (`_insert_error`, `_claimed_error`); the records and

@@ -48,6 +48,7 @@ mojo_library(
         "komira//src/json:json",
         "komira//src/libc:libc",
         "komira//src/log:log",
+        "komira//src/lz4:lz4",
         "komira//src/metrics:metrics",
         "komira//src/name_registry:name_registry",
         "komira//src/net:net",
@@ -67,6 +68,7 @@ mojo_library(
     # The stored-format goldens of the Rust crate (crates/js-jobs/tests/golden), which the checks of retention and
     # rows read, and the whole suite run of test_flawed_fake.mojo (`fixtures.golden`).
     test_data = {
+        "tests/test_check_names.mojo": {"suite_mod.rs": "//crates/js-jobs:src/suite/mod.rs"},
         "tests/test_flawed_fake.mojo": {"golden": "//crates/js-jobs:tests/golden"},
         "tests/test_retention.mojo": {"golden": "//crates/js-jobs:tests/golden"},
         "tests/test_rows.mojo": {"golden": "//crates/js-jobs:tests/golden"},
@@ -81,6 +83,7 @@ mojo_library(
         "tests/test_callback_claims.mojo",
         "tests/test_callback_rows.mojo",
         "tests/test_callbacks.mojo",
+        "tests/test_check_names.mojo",
         "tests/test_claimed.mojo",
         "tests/test_clock.mojo",
         "tests/test_collect.mojo",

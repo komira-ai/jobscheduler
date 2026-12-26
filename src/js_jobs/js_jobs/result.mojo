@@ -300,7 +300,7 @@ def most_memory(
     var peak = Optional[UInt64]()
     if series:
         peak = series.value().peak_bytes()
-    if group and peak:
+    if group is not None and peak is not None:
         if peak.value() > group.value():
             return peak
         return group

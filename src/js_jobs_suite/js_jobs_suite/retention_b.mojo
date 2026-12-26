@@ -29,7 +29,7 @@
 #   cases of one function (`_failing`) chosen by number, where Rust boxes five
 #   closures.
 # - `a_sweep_that_loses_to_a_raise_is_stale` arms the second writer's raise as
-#   `Hook.raise_deadlines_at_boot` (HOOKS.md, retention.rs:861).
+#   `Hook.raise_deadlines_at_boot`.
 # - A check is generic over the back end only; Rust's `B::Store: 'static`
 #   bound has no Mojo counterpart.
 # =============================================================================

@@ -12,7 +12,7 @@
 # Differences from the Rust code:
 # - A hook that builds a second writer in Rust (`rig.other()` moved into a
 #   `before_next` closure) is `Hook.hello_node_in_pool(..)`, which opens its
-#   own second writer when it runs (HOOKS.md, suite/pools.rs:157 and :173).
+#   own second writer when it runs.
 # - The two racing hellos of the third check are the two bodies of a
 #   `fork_join` of two threads, which wait on a `SpinBarrier`; their answers
 #   are kept in a slot each. The message of the round names the answers as

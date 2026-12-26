@@ -21,8 +21,7 @@
 #   answers `Optional[JobStoreError]`, and compared with the error Rust's
 #   `assert_eq!(.., Err(..))` names.
 # - The closure that claims on a second writer (`rig.other()`) is
-#   `Hook.claim_callbacks`; the one that puts a row back is `Hook.put`
-#   (HOOKS.md).
+#   `Hook.claim_callbacks`; the one that puts a row back is `Hook.put`.
 # - A `Duration` is a `UInt64` of nanoseconds (`secs`); `usize::MAX` is
 #   `Int.MAX`; a `u64` count of seconds is passed to `after` as it is.
 # - The claim of a lapsed answer (`first.into_iter().next()`) is `first[0]`.

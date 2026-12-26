@@ -17,7 +17,7 @@
 # - A `Result` of a store call is an `Optional[JobStoreError]` (nothing when the
 #   call succeeded); `_expect_refused` is `assert_eq!(result, Err(..), msg)`.
 # - The closure of `rig.store.before_next` that makes the other writer place
-#   the job is the hook `Hook.place_claimed` (HOOKS.md, claimed.rs:244); the
+#   the job is the hook `Hook.place_claimed`; the
 #   other writer's placement runs on the inner store when the hook runs.
 # - `Placement { seen: Some(..), ..Placement::default() }` is `_picture`; the
 #   `Debug` text of a capacity in a message is written by `_debug_room`.

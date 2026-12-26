@@ -117,7 +117,7 @@ def pass_for(marked: Optional[Versioned]) -> Pass:
     """Where the tick's pass starts on a store whose layout row is `marked`:
     done when the row holds this build's layout, else at the start of the job
     table. For the store."""
-    if marked and marked.value().value == _bytes(index_layout()):
+    if marked is not None and marked.value().value == _bytes(index_layout()):
         return Pass.done()
     return stage_start(Stage.Jobs)
 
@@ -151,9 +151,7 @@ def open_indexes[
     tick's pass over the tables starts. For the store."""
     var pass_ = pass_for(get_row(core, String(INDEXED)))
     _ = backfill_live(core)
-    var sweeps = core.sweeps_get()
-    sweeps.pass_ = pass_^
-    core.sweeps_set(sweeps^)
+    core.sweeps_set_pass(pass_^)
 
 
 def index_pass[
@@ -168,9 +166,7 @@ def index_pass[
         if not pass_.is_running:
             break
         pass_ = pass_page(core, pass_.stage, pass_.resume)
-        var sweeps = core.sweeps_get()
-        sweeps.pass_ = pass_.copy()
-        core.sweeps_set(sweeps^)
+        core.sweeps_set_pass(pass_.copy())
 
 
 def pass_page[

@@ -12,7 +12,7 @@
 #   (the values of the two sides are not appended).
 # - The closure that puts a row back is `Hook.put`; the one that records a job
 #   on a second writer and deletes a row is `Hook.insert_queued(.., want_created
-#   =True).then(Hook.delete(..))` (HOOKS.md).
+#   =True).then(Hook.delete(..))`.
 # - The helpers shared with callback_claims_a.mojo (`_claim`, `_expect_error`,
 #   `_injected`, `_spec_with_deadline`) are imported from it.
 # - `usize::MAX` is `Int.MAX`; `Retention::DEFAULT.window()` is

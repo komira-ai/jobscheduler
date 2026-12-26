@@ -10,8 +10,7 @@
 # src/js_jobs/tests/test_store_wake.mojo.
 #
 # Differences from the Rust tests:
-# - The second writer of the second test is a `Hook.insert_queued` (HOOKS.md,
-#   store/wake_tests.rs:108), which opens a job store over the recording store
+# - The second writer of the second test is a `Hook.insert_queued`, which opens a job store over the recording store
 #   under the interference, so the winner's notices are recorded.
 # - A submit answers whether it recorded the job, or the error it raised (an
 #   empty `Optional[Bool]` for an error).

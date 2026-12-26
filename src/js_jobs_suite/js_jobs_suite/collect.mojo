@@ -20,7 +20,7 @@
 #   number 1 and `rig.clock.advance(d)` is `rig.clock.advance_ns(d)`.
 # - The closure that `free_with` takes to write the usage history beside a free
 #   is the `Beside` struct `_History`.
-# - The racing placement is the hook `Hook.place` (HOOKS.md, collect.rs:235);
+# - The racing placement is the hook `Hook.place`;
 #   the other writer places the requeued job again when the hook runs.
 # - A tick that cleared nothing would repeat for ever in Rust's backlog loop; the
 #   loop here stops with a failure after 16 ticks.

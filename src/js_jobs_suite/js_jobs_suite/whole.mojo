@@ -12,8 +12,7 @@
 #
 # Differences from the Rust code:
 # - A race that Rust arms with a closure over `rig.other()` or over
-#   `rig.store.inner()` is armed with a `Hook` (HOOKS.md, suite/whole.rs:276,
-#   :311, :328, :359, :431 and :519).
+#   `rig.store.inner()` is armed with a `Hook`.
 # - A `Result` that Rust compares with `Err(x)` after `.map(drop)` is the
 #   `Optional[JobStoreError]` the call raised, compared with `Some(x)`.
 # - A tuple that Rust compares whole is compared member by member, each with

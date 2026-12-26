@@ -450,7 +450,7 @@ def _drop_entry[
     read) no longer calls for, or which has no row: at that version, so a row
     written since keeps an entry it may call for again."""
     var txn = Txn()
-    if key and version:
+    if key is not None and version is not None:
         txn = txn^.check(key.value().copy(), Cond.version(version.value()))
     # A row written since keeps its entry: the next claim decides it again.
     _ = write(core, txn^.delete(entry.copy(), Cond.any()))

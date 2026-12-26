@@ -119,7 +119,7 @@ struct HeldRequeue(Copyable, Equatable, Movable):
             return False
         if Bool(self.queue) != Bool(other.queue):
             return False
-        if self.queue and self.queue.value() != other.queue.value():
+        if self.queue is not None and self.queue.value() != other.queue.value():
             return False
         return True
 
