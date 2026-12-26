@@ -47,7 +47,8 @@
   commit_hash = e4921f02fb38a4bdd8b00b6bcc0c9329afb2575d
 
 # komira main at the commit below, which has `json`, `crypto` and `containers` with its sorted map and set
-# (src/js_types depends on them, and on what they depend on: atomic_alias, awslc, encoding) and loads under
+# (src/js_types depends on them, and on what they depend on: atomic_alias, awslc, encoding), `cli_flags`
+# and `http_client` with a given trust and a client certificate (src/js_cli and src/js_client), and loads under
 # the buck2 release farm.yml installs. komira's own .buckconfig pins a newer buildrules than the one above;
 # the packages src/js_types builds analyze and build with the pin above. Only the pin above is read
 # (buildrules is one cell, and the root's pin wins). A bump is one change: this
@@ -55,7 +56,7 @@
 # at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  commit_hash = 280bc80e2693bc0574eac9447ee52fff82fb93cb
+  commit_hash = 1294d3b5fe6290790c98bbf1825d14790d16d65c
 
 # The farm's linux x86_64 worker property set, for buildrules, which reads it from this (the root)
 # cell. In CI, komira's farm-connect action (.github/workflows/farm.yml) writes it under
