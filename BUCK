@@ -113,6 +113,7 @@ filegroup(
         "//src/js_sizing:js_sizing",
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",
+        "//src/js_state_testdb:js_state_testdb",
         "//src/js_types:js_types",
         "//src/js_whole:js_whole",
         "//src/js_wire:js_wire",
