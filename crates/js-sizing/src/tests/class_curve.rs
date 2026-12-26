@@ -250,17 +250,15 @@ fn runs_still_running_weigh_alike_when_none_has_a_weight() {
     );
 }
 
-/// Asserts CPU points are combined to the class period as the agent does: in pairs, the mean of the
-/// pair weighted by the time each point covers, the last point of a run covering only what the run
-/// lived. A run of 7 s in points of 2 s, the last 1 s long, at 2, 4, 6 and 12 sixteenths, read at
-/// a 4 s period (a second run of one 4 s point makes it) has 3 sixteenths (187.5 m) for its first 4 s
-/// and (6 x 2 s + 12 x 1 s) / 3 s = 8 sixteenths (500 m) for the last 3 s, not the mean of the
-/// points (9 sixteenths) and not the last point over a whole 4 s; with the other run at 2000 m
-/// the class reads (187.5 + 2000) / 2 = 1094 m (rounded half up), then 500 m (the other run has
-/// ended). Catches a pair
-/// averaged without the time each covers and a last point stretched past the run.
+/// Asserts CPU points are combined to the class period by the largest of the points each period
+/// covers, as memory points are, the last point of a run counting though it covers only part of its
+/// period. A run of 7 s in points of 2 s, the last 1 s long, at 2, 4, 6 and 12 sixteenths, read at
+/// a 4 s period (a second run of one 4 s point makes it) has 4 sixteenths (250 m) for its first 4 s
+/// and 12 sixteenths (750 m) for the last 3 s, not the time-weighted means (187.5 m and 500 m);
+/// with the other run at 2000 m the class reads (250 + 2000) / 2 = 1125 m, then 750 m (the other run
+/// has ended). Catches a pair averaged, which halves a burst the run recorded in one of its points.
 #[test]
-fn cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point() {
+fn cpu_points_combine_to_the_period_by_their_largest_with_a_partial_last_point() {
     let (first, second) = ([2, 4, 6, 12], [32]);
     let runs = [
         (lasting(&first, 2, 7_000_000), E),
@@ -269,18 +267,18 @@ fn cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point(
     let curve = curve_of(CPU_UNIT, &runs, E);
     assert_eq!(curve.period_secs(), 4);
     let job = curve.at(0).expect("a curve");
-    assert_eq!(job.values(), &[1_094, 500]);
+    assert_eq!(job.values(), &[1_125, 750]);
     assert_eq!(job.period_ms(), 4_000);
 }
 
 /// Asserts a CPU run that the agent folded several times is folded again to the period exactly:
 /// a run of 149 s in 75 points of 2 s (the last covers 1 s), at (n % 5 + 1) sixteenths, and a run
-/// of 400 s in 100 points of 4 s at 1 core, read at a 4 s period, gives for each 4 s the mean of the
-/// run's seconds in it with the last point (point 37, second 148 only, 5 sixteenths = 312.5 m) read
-/// over the 1 s it covers, and the other run alone for the points after the run ended. Catches a
-/// last point averaged over time the run did not live.
+/// of 400 s in 100 points of 4 s at 1 core, read at a 4 s period, gives for each 4 s the larger of
+/// the run's two points in it, with the last point (point 37, second 148 only, 5 sixteenths =
+/// 312.5 m) as it is, and the other run alone for the points after the run ended. Catches a point
+/// read past the run's end or a pair that is not reduced to its larger point.
 #[test]
-fn cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived() {
+fn cpu_of_a_run_folded_several_times_is_the_largest_of_its_points_in_each_period() {
     let points: Vec<u32> = (0..75).map(|n| n % 5 + 1).collect();
     let long = vec![16u32; 100];
     let runs = [
@@ -288,10 +286,10 @@ fn cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived
         (lasting(&long, 4, 400_000_000), E),
     ];
     let job = curve_of(CPU_UNIT, &runs, E).at(0).expect("a curve");
-    // 4 s point k is the mean of 2 s points 2k and 2k + 1 (both whole), in sixteenths.
-    let mean = |k: u32| f64::from((2 * k) % 5 + 1 + (2 * k + 1) % 5 + 1) / 2.0;
+    // 4 s point k is the larger of 2 s points 2k and 2k + 1 (both whole), in sixteenths.
+    let largest = |k: u32| f64::from(((2 * k) % 5 + 1).max((2 * k + 1) % 5 + 1));
     for k in 0..37u32 {
-        let want = ((mean(k) * 1_000.0 / 16.0 + 1_000.0) / 2.0 + 0.5).floor() as u64;
+        let want = ((largest(k) * 1_000.0 / 16.0 + 1_000.0) / 2.0 + 0.5).floor() as u64;
         assert_eq!(job.values()[k as usize], want, "point {k}");
     }
     assert_eq!(job.values()[37], 656, "(312.5 + 1000) / 2, rounded half up");
@@ -304,29 +302,31 @@ fn cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived
     assert_eq!(job.values().len(), 100);
 }
 
-/// Asserts a mean that is exactly half a millicore rounds up though its runs' points are not whole
-/// millicores: three runs of equal weight, two of 151 s at 2 s points whose last 4 s point at the
-/// class's 4 s period covers 3 s (2 s of one 2 s point, 1 s of the last) at 4/3 and at 2/3 of a
-/// sixteenth (83.33 m and 41.67 m) and one of 400 s at 4 s points at 1 sixteenth (62.5 m) have a
-/// mean of exactly 62.5 m, which reads 63 m. Catches a point rounded down before the mean, which
-/// leaves a mean that is a tie just under it, 62 m.
+/// Asserts a mean that is exactly half a millicore rounds up: three runs of equal weight, two of
+/// 151 s at 2 s points whose last 4 s point at the class's 4 s period covers 3 s, at 1 and 2
+/// sixteenths in the one and 0 and 2 in the other (each period reads its larger point, 125 m), and
+/// one of 400 s at 4 s points at 1 sixteenth (62.5 m) there, have a mean of 104.17 m, which reads
+/// 104 m; with the long run at 5 sixteenths (312.5 m) the mean is exactly 187.5 m, which reads
+/// 188 m. Catches a point rounded before the mean, or a tie rounded down.
 #[test]
-fn a_mean_of_exactly_half_a_millicore_over_points_that_are_not_whole_rounds_up() {
-    let (mut one, mut other) = (vec![0u32; 76], vec![0u32; 76]);
-    (one[74], one[75]) = (1, 2);
-    (other[74], other[75]) = (0, 2);
-    let mut long = vec![0u32; 100];
-    long[37] = 1;
-    let runs = [
-        (lasting(&one, 2, 151_000_000), E),
-        (lasting(&other, 2, 151_000_000), E),
-        (lasting(&long, 4, 400_000_000), E),
-    ];
-    let curve = curve_of(CPU_UNIT, &runs, E);
-    assert_eq!(curve.period_secs(), 4);
-    let job = curve.at(0).expect("a curve");
-    assert_eq!(job.values().len(), 38);
-    assert_eq!(job.values()[37], 63);
+fn a_mean_of_exactly_half_a_millicore_over_points_folded_to_the_period_rounds_up() {
+    for (long_at, want) in [(1u32, 104u64), (5, 188)] {
+        let (mut one, mut other) = (vec![0u32; 76], vec![0u32; 76]);
+        (one[74], one[75]) = (1, 2);
+        (other[74], other[75]) = (0, 2);
+        let mut long = vec![0u32; 100];
+        long[37] = long_at;
+        let runs = [
+            (lasting(&one, 2, 151_000_000), E),
+            (lasting(&other, 2, 151_000_000), E),
+            (lasting(&long, 4, 400_000_000), E),
+        ];
+        let curve = curve_of(CPU_UNIT, &runs, E);
+        assert_eq!(curve.period_secs(), 4);
+        let job = curve.at(0).expect("a curve");
+        assert_eq!(job.values().len(), 38);
+        assert_eq!(job.values()[37], want, "{long_at}");
+    }
 }
 
 /// Asserts jobs of a class at different ages are summed at their own ages for CPU and memory: a

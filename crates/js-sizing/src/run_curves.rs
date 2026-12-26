@@ -7,8 +7,10 @@
 //! combined in pairs and the granularity doubles. CPU points combine by their mean (the agent
 //! keeps sums, so a pair's mean is weighted by the time each point covers, and the last point of
 //! a run covers only the part of it the run lived) and memory points by their maximum; a lone
-//! last point stays as it is. A run is brought to a longer granularity (a class's period,
-//! [`crate::ClassCurve`]) by the same pairing, repeated, and never by interpolation: [`fold_points`].
+//! last point stays as it is. A run is brought to a longer granularity by pairing too, repeated,
+//! and never by interpolation ([`fold_points`]): a class's period ([`crate::ClassCurve`]) takes
+//! the larger point of each pair for CPU as for memory, so a burst the agent recorded in a point
+//! finer than the period is not averaged away.
 
 use std::collections::VecDeque;
 
@@ -155,17 +157,18 @@ impl RunPoints {
         .all(|ok| ok)
     }
 
-    /// The series at a period of `period_secs` seconds: its points folded in pairs, as the agent
-    /// folds them, until each covers the period (a period under the series' granularity folds
-    /// nothing).
-    pub(crate) fn at_period(&self, period_secs: u32, combine: Combine) -> Vec<Pt> {
+    /// The series at a period of `period_secs` seconds, as a class's curve reads it: its points
+    /// folded in pairs, each pair to its larger point whatever the resource, until each covers the
+    /// period (a period under the series' granularity folds nothing). A CPU point the agent sent
+    /// is the mean over its own span, so a burst it holds stays whole at the period.
+    pub(crate) fn at_period(&self, period_secs: u32) -> Vec<Pt> {
         let fold = (period_secs / self.granularity_secs).max(1) as usize;
         fold_points(
             self.points.len(),
             self.granularity_secs,
             self.run_ms,
             fold,
-            combine,
+            Combine::Max,
             |i| self.points[i],
         )
     }
