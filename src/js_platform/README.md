@@ -67,3 +67,60 @@ assert_equal(len(both.os), 2)
 assert_true(both.whole_host)
 assert_equal(String(PlatformId("ours")), "ours")
 ```
+
+## A platform behind the trait
+
+A platform is a struct that implements the three required calls of `ContainerPlatform`; a function bounded by the trait
+asks any platform the same three questions. Here a platform that could never serve a job answers `False`.
+
+```mojo module
+from std.testing import assert_false, assert_true
+
+from js_platform import ContainerPlatform, PlatformCaps, PlatformId
+from js_types import JobNetwork, Requirements, Resources
+
+
+@fieldwise_init
+struct Idle(ContainerPlatform, Copyable, Movable):
+    def id(self) -> PlatformId:
+        return PlatformId("idle")
+
+    def capabilities(self) -> PlatformCaps:
+        return PlatformCaps()
+
+    def can_ever_serve(self, r: Requirements) -> Bool:
+        return False
+
+
+def name_of[P: ContainerPlatform](platform: P) -> PlatformId:
+    return platform.id()
+
+
+def caps_of[P: ContainerPlatform](platform: P) -> PlatformCaps:
+    return platform.capabilities()
+
+
+def serves[P: ContainerPlatform](platform: P, r: Requirements) -> Bool:
+    return platform.can_ever_serve(r)
+
+
+def main() raises:
+    var asked = Requirements(
+        resources=Resources.new(1000, UInt64(1) << 30, 0, Optional[String]()),
+        disk_bytes=None,
+        os=None,
+        arch=None,
+        isa_level=None,
+        os_version=None,
+        exec=None,
+        accelerator=None,
+        network=JobNetwork.None_,
+        host_ports=List[UInt16](),
+        layered_rootfs=False,
+        vm_mounts=False,
+        mount_providers=List[String](),
+    )
+    assert_true(name_of(Idle()) == PlatformId("idle"))
+    assert_true(caps_of(Idle()) == PlatformCaps())
+    assert_false(serves(Idle(), asked))
+```

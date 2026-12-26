@@ -44,6 +44,7 @@ mojo_library(
         "tests/test_scratch_keys.mojo",
         "tests/test_unknown_key.mojo",
         "tests/test_values.mojo",
+        "tests/test_variants.mojo",
         "tests/test_vm.mojo",
         "tests/test_vm_mounts_keys.mojo",
         "tests/test_xcode_keys.mojo",

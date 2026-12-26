@@ -43,6 +43,7 @@ mojo_library(
         "tests/test_memory_remaining.mojo",
         "tests/test_memory_spans.mojo",
         "tests/test_memory_windows.mojo",
+        "tests/test_orderings.mojo",
         "tests/test_profile.mojo",
         "tests/test_profile_check.mojo",
         "tests/test_recent_peak.mojo",
