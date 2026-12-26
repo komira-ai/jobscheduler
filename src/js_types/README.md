@@ -467,6 +467,29 @@ assert_equal(
 )
 ```
 
+A `ResultRef` is built only through `new`, which keeps the first 32 bytes of the id it is given and pads a shorter
+one with zero bytes. `Failure` orders as the Rust enum does, by variant in declaration order, then a `Lost` by its
+cause, and equal failures hash alike, so a failure can key a `Set` or a `Dict`:
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from std.collections import Set
+from js_types.sched import Failure, LostWhy, ResultRef
+
+var short: List[UInt8] = [UInt8(1), UInt8(2)]
+var stored = ResultRef.new(short, UInt64(10))
+assert_equal(len(stored.id()), 32)
+assert_equal(stored.id()[31], UInt8(0))
+
+assert_true(Failure.Timeout() < Failure.Infra())
+assert_true(Failure.MissingInput() < Failure.Lost(LostWhy.DaemonRestarted))
+assert_true(Failure.Lost(LostWhy.DaemonRestarted) < Failure.Lost(LostWhy.Fenced))
+var seen = Set[Failure]()
+seen.add(Failure.Lost(LostWhy.Fenced))
+seen.add(Failure.Lost(LostWhy.Fenced))
+assert_equal(len(seen), 1)
+```
+
 ## Load readings and learned curves
 
 `js_types.sched.usage` holds `NodeLoad`, one reading an agent takes of its node. Two readings give the cores busy
