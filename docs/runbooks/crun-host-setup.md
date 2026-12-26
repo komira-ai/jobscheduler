@@ -143,74 +143,63 @@ a node it alone set up the agent warns at start that `jobscheduler.slice` keeps 
 
 ## Memory of the jobs together
 
-The same drop-in gives `jobscheduler.slice` `MemoryMax=85%`: the jobs together, with the agent,
-may use 85% of the host's memory, and the other 15% stays for the rest of the host. The value is a
-share because systemd takes no "memory less a reserve"; on a farm node (`MemTotal` 263974932 kB,
-251.7 GiB) the arithmetic is:
+The package sets no memory limit on the jobs: its drop-in gives `jobscheduler.slice` its
+`MemoryMin=` and nothing else, so the slice's `memory.max` reads `max`, and neither the agent's
+unit, its `actions/` cgroup nor a lease has a `memory.max`, `memory.high`, `memory.swap.max` or
+`memory.zswap.max`. The host's swap is the jobs' margin. When the jobs together use more than the
+host's memory, reclaim compresses their pages into zswap and, for the pages zswap cannot keep
+(its pool is full, at most `max_pool_percent` of the host's memory, 10% on a farm node, or a page
+does not compress), writes them to the swap file (`/swap.img`, 64 GiB on a farm node). The jobs
+slow down while that happens; the kernel ends none of them for it.
 
-| | GiB |
-|---|---|
-| `MemTotal` | 251.7 |
-| `MemoryMax=85%` of `jobscheduler.slice` (`memory.max` 229763780608) | 214.0 |
-| left to the rest of the host (15%) | 37.8 |
-| what the scheduler books at most (`memory_schedulable_percent`, default 100%, of the 214.0 the agent reports as the host's memory) | 214.0 |
-| room above the bookings before the slice's limit | 0 |
+That needs zswap's writeback on for the jobs. When the agent sets its cgroups up it writes 1 to
+`actions/memory.zswap.writeback`, which every lease below inherits. It writes 1, and not only
+leaves the file alone, because an agent of an earlier release wrote 0 there and the kernel keeps
+the value while `actions/` lives, which an agent restart does not end. A kernel without the file
+(before Linux 6.8, or without zswap) writes zswap's pages back as the 1 does, and the agent starts
+there and says nothing of it. To see it on a host:
+`cat /sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service/actions/memory.zswap.writeback`
+prints 1, and `cat /sys/fs/cgroup/jobscheduler.slice/memory.max` prints `max`.
 
-The 37.8 GiB is for what runs beside the jobs, measured on the build nodes (2026-12-02). At a
-host-wide OOM of a farm node, tierstore (8.4 GiB), SeaweedFS (8.1 GiB) and kbf (7.5 GiB) held
-24 GiB of RSS, the other services about 1 GiB and the kernel's unreclaimable slab 2 GiB: about
-27 GiB, more than the 17.6 GiB the earlier `MemoryMax=93%` left, so the jobs filled the host
-before they reached the slice's limit and the OOM killer ran for the whole host, stalling
-hostkeeper. Peaks seen since are higher: SeaweedFS up to 15.6 + 11.0 GiB on one node, and
-tierstore up to 10.1 GiB with two instances during a switch. The package's test holds the share
-to leave at least 36 GiB of a 251.7 GiB host. The limit is at or above the bookings; it is in bytes only, with no CPU setting and no `MemoryHigh=`. A
-`MemoryHigh=` below it would slow every process of the slice, the agent and its crun supervisors
-among them, with reclaim once the jobs passed it, so a host over its bookings would stall its
-builds and its heartbeats instead of ending one job that the job service runs again elsewhere.
+What keeps the jobs within the host's memory is the scheduler's placement, not a limit: it books
+a job on a host only when the host's jobs, by their memory curves, and what the host holds
+outside its jobs (the agent's non-job reading) fit in its memory together. What keeps
+the rest of the host's memory resident when the jobs press it is that memory's own protection: the
+`MemoryMin=` of the host's daemons and their slices, which the kernel does not reclaim from them
+while they use no more, and their `OOMScoreAdjust=`, which makes the kernel's OOM killer, if the
+whole host ever runs out of memory and swap, end a job (score 0) before a daemon (-900). Neither is
+this package's: the host's swap package and the services' own packages set them.
 
-When the jobs reach it, the kernel's OOM killer runs inside `jobscheduler.slice`, not for the
-whole host: it ends one job (the lease's `memory.oom.group` takes all its processes), and the
-host's daemons keep their memory. The lease's `memory.events` then counts a kill (`oom_kill`) but
-no OOM of its own (`oom` 0), since the limit that ran out is the slice's, so the agent classifies
-the end as a kill for the node's memory (`OomOutcome::BusyNode`, `end_of` in
-`crates/js-agent/src/crun/spec.rs`), not as the job running out of memory, and the job service
-ends the attempt `HostMemory` and runs the job again on another host with more memory
-(`crates/js-lease-server/src/job_retry.rs`). Without the limit the same overrun is a host-wide
-OOM, which can stall `systemd-networkd` and hostkeeper until the node drops its address and
-leaves the pool. Protecting the host's own daemons (`system.slice`, `systemd-networkd`,
-hostkeeper) is hostkeeper's, not this package's.
+If the whole host does run out (the jobs and everything else past its memory and its swap), the
+kernel's OOM killer ends a process host-wide. A lease's `memory.oom.group` is 1, so a job it picks
+ends whole; the lease has no limit of its own, so its `memory.events` counts a kill (`oom_kill`)
+but no OOM of its own (`oom` 0), and the agent classifies the end as a kill for the node's memory
+(`OomOutcome::BusyNode`, `end_of` in `crates/js-agent/src/crun/spec.rs`), not as the job running
+out of memory. The job service ends the attempt `HostMemory` and runs the job again on another
+host (`crates/js-lease-server/src/job_retry.rs`). With the swap as the margin that is an incident
+of placement or of the daemons' protection, and the retry counter
+(`js_job_retries_total{outcome="host-memory"}`) and the slice's `memory.events` `oom_kill` stay at 0.
 
-The limit holds only because the jobs' pages in zswap stay in memory. When the agent sets its
-cgroups up it writes 0 to `actions/memory.zswap.writeback`, which the kernel applies to every
-lease below: reclaim compresses a job's pages into zswap, charged to the job, and never writes
-them back to the swap file. zswap's writeback runs inside reclaim, and the kernel charges the page
-it decompresses into past any `memory.max`, so with writeback on, jobs that outgrew the slice
-filled the swap file and held up to 25 GiB more than the slice's limit (the kernel's OOM report
-read a usage of 233.5 GiB against 214 GiB): the host's free memory fell below its minimum, every
-process that needed a page waited in reclaim, new TCP connections failed, and the SeaweedFS filer
-beside the jobs stopped answering until the kernel ended a job. With writeback off, the jobs slow
-down while zswap takes their pages, and once zswap takes no more (its pool is at most
-`max_pool_percent` of the host's memory, 10% on a farm node) the kernel ends a job inside the slice.
-The swap file and its disk stay for the rest of the host. To see it on a host:
-`cat /sys/fs/cgroup/jobscheduler.slice/js-agent-crun.service/actions/memory.zswap.writeback` prints 0.
-A kernel without the file (before Linux 6.8) leaves writeback on, and the agent warns at start:
-`warning: <actions> has no memory.zswap.writeback ...`.
+An upgrade from a package whose drop-in gave the slice `MemoryMax=85%` clears that limit at once:
+the package's postinst, on `configure`, runs `systemctl daemon-reload` and then
+`systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which writes
+`/run/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf` and applies it to the running
+slice. That file is gone at the next boot, when the package's drop-in, with no limit, is what
+systemd reads. A failed call is said on standard error and fails nothing; the host's next restart
+clears the limit then. The agent then offers the host's whole memory and reports no
+`memory-cap-bytes`, since its cgroup path has no `memory.max` but `max`.
 
 systemd reads a unit's drop-ins in the order of their file names, whatever their directory, and a
-later one wins; the package's is named `10-js-agent.conf` so that a host's own sorts after it. To
-change the share on a host, write a drop-in of the slice whose name sorts after `10-js-agent.conf`
-(`/etc/systemd/system/jobscheduler.slice.d/90-memory.conf`) with `[Slice]` and `MemoryMax=`, or
-run `systemctl set-property jobscheduler.slice MemoryMax=<value>`, which writes
-`/etc/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf` (it sorts after the
-package's too) and applies it to the running slice.
-`systemctl set-property --runtime` writes the same file below `/run/systemd/system.control`
-instead: the value applies to the running slice at once and takes precedence over the package's
-drop-in until the host restarts, when it is gone and the drop-in's value applies again. The
-package's drop-in reaches a host with the js-agent `.deb`, which hostkeeper installs; systemd
-reads it at its next reload (the GPU oneshot reloads before every start of the crun unit) or at
-a boot. To see the limit: `systemctl show -p MemoryMax jobscheduler.slice` prints the bytes,
-`cat /sys/fs/cgroup/jobscheduler.slice/memory.max` the same, and `js host list` the host's
-`memory-cap-bytes`.
+later one wins; the package's is named `10-js-agent.conf` so that a host's own sorts after it.
+Rule B14 allows no limit on the jobs' slice. The postinst's runtime setting does not clear every
+limit set by hand, though. A limit a person set by hand with `systemctl set-property` on the
+slice (without `--runtime`) is kept in
+`/etc/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf`, which takes precedence over
+the postinst's runtime file of the same name. A drop-in of the slice under
+`/etc/systemd/system/jobscheduler.slice.d/` with `MemoryMax=` keeps its limit if its name sorts
+after `50-MemoryMax.conf`, and is cleared until the next boot if it sorts before. Remove such a
+file and run `systemctl daemon-reload` to take the limit away. Once no limit is left,
+`systemctl show -p MemoryMax -p MemoryMin jobscheduler.slice` prints `infinity` and the floor, and `js host list` shows no `memory-cap-bytes` for the host.
 
 ## CPU share of the agent
 

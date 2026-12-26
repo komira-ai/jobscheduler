@@ -41,15 +41,21 @@ const TIERSTORE_A: &str = "tierstore@a.service";
 const TIERSTORE_B: &str = "tierstore@b.service";
 /// The cutover bound of the hook manifest (`cargo xtask release desired`, `timeoutSecs.cutover`).
 const CUTOVER_SECS: u64 = 4320;
-/// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host the slice's
-/// limit is checked against.
+/// `MemTotal` of a farm node in bytes (`/proc/meminfo` reads 263974932 kB): the host a
+/// percentage of the memory is read against.
 const FARM_MEMTOTAL: u64 = 263_974_932 * 1024;
-/// The least memory the jobs' slice leaves to the rest of the host: what runs beside the jobs on
-/// a build node at its peak, rounded up. At a host-wide OOM of a farm node (2026-12-02) tierstore,
-/// SeaweedFS and kbf held 24 GiB of RSS, the other services about 1 GiB and the kernel's
-/// unreclaimable slab 2 GiB, about 27 GiB together; tierstore runs two instances during a switch
-/// (up to 10.1 GiB at its peak) and SeaweedFS has reached 15.6 + 11.0 GiB on one node.
-const SYSTEM_RESERVE: u64 = 36 << 30;
+/// The settings by which systemd limits a unit's or a slice's memory (`MemoryLimit=` is the
+/// cgroup v1 name of `MemoryMax=`), or keeps its pages from the swap disk: none is on the jobs or
+/// their slice. Swap and zswap, which writes back to the swap disk, are the jobs' margin, and the
+/// scheduler's placement keeps the jobs within the host's memory.
+const MEMORY_LIMITS: [&str; 6] = [
+    "MemoryHigh",
+    "MemoryLimit",
+    "MemoryMax",
+    "MemorySwapMax",
+    "MemoryZSwapMax",
+    "MemoryZSwapWriteback",
+];
 /// The flags file of a host, as an operator writes it.
 const SAMPLE_FLAGS: &str = "# this host's own flags\n--server=https://js.example.com:8443\n--pool=farm\n--host-cert=/var/lib/hostkeeper/identity/host.crt\n--host-key=/var/lib/hostkeeper/identity/host.key\n--host-id=node-5\n";
 
@@ -649,24 +655,18 @@ fn memory_bytes(value: &str, total: u64) -> Option<u64> {
     Some(n << shift)
 }
 
-/// The agent's leaf keeps its memory and the jobs together cannot take the host: the packaged
-/// command line carries `--supervisor-memory-min`, the unit and its slice each have a
-/// `MemoryMin=` of at least that much (the kernel protects the leaf no further than its
-/// ancestors), and the slice, through the drop-in the package installs for it, has a
-/// `MemoryMax=` that leaves the rest of a farm node at least [`SYSTEM_RESERVE`]. The bookings
-/// stay at or below that limit by construction, so nothing here checks them: the agent offers
-/// the lowest `memory.max` on its path (this one) as the host's memory and reports it as
-/// `memory-cap-bytes`, and the scheduler books `memory_schedulable_percent` (all of it by
-/// default) of that. The unit itself has no memory limit, and the slice none but
-/// `MemoryMax=` (no `MemoryHigh=`, no CPU setting): the limit is bytes, on all the jobs
-/// together.
+/// The agent's leaf keeps its memory, and nothing limits the jobs' memory: the packaged command
+/// line carries `--supervisor-memory-min`, the unit and its slice each have a `MemoryMin=` of at
+/// least that much (the kernel protects the leaf no further than its ancestors), and the
+/// drop-in the package installs for the slice sets that floor and nothing else. The unit's only
+/// memory setting is its `MemoryMin=` as well.
 ///
 /// Catches a unit or slice without the protection the agent asks for (the agent's leaf is then
-/// reclaimed when the jobs fill the host), a slice with no limit or one that leaves the host's
-/// daemons less than the reserve (a global OOM, which stalls them), and a drop-in the package
-/// does not install for the unit's slice.
+/// reclaimed when the jobs fill the host), a slice drop-in that brings back a limit on the jobs
+/// (`MemoryMax=`, at which the kernel ends a job) or adds any other setting, and a drop-in the
+/// package does not install for the unit's slice.
 #[test]
-fn js_agent_units_protect_agent_and_cap_jobs_slice() {
+fn js_agent_units_protect_the_agent_and_the_slice_keeps_only_its_floor() {
     let unit = read(UNIT);
     let exec = unit_value(&unit, "[Service]", "ExecStart");
     let words: Vec<&str> = exec.split_whitespace().collect();
@@ -718,23 +718,84 @@ fn js_agent_units_protect_agent_and_cap_jobs_slice() {
         .map(|(section, key, _)| (section, key))
         .collect();
     keys.sort();
-    assert_eq!(
-        keys,
-        [
-            ("[Slice]".to_owned(), "MemoryMax".to_owned()),
-            ("[Slice]".to_owned(), "MemoryMin".to_owned())
-        ]
-    );
+    assert_eq!(keys, [("[Slice]".to_owned(), "MemoryMin".to_owned())]);
     let slice_min = memory_bytes(&unit_value(&dropin, "[Slice]", "MemoryMin"), FARM_MEMTOTAL);
     assert!(
         slice_min >= Some(kept),
         "the slice's MemoryMin= {slice_min:?} < {kept}"
     );
-    let max = memory_bytes(&unit_value(&dropin, "[Slice]", "MemoryMax"), FARM_MEMTOTAL)
-        .expect("a MemoryMax= of the slice that is not infinity");
-    assert!(
-        max <= FARM_MEMTOTAL - SYSTEM_RESERVE,
-        "the slice's MemoryMax= {max} leaves the host less than {SYSTEM_RESERVE}"
+}
+
+/// The `section` and `key=value` of every assignment of `unit` that limits memory
+/// ([`MEMORY_LIMITS`]).
+fn memory_limits(unit: &str) -> Vec<String> {
+    assignments(unit)
+        .into_iter()
+        .filter(|(_, key, _)| MEMORY_LIMITS.contains(&key.as_str()))
+        .map(|(section, key, value)| format!("{section} {key}={value}"))
+        .collect()
+}
+
+/// No file the package installs for systemd, and no unit of the farm's layout, limits memory or
+/// keeps pages from the swap disk ([`MEMORY_LIMITS`]): not the jobs' slice, not the agent's unit,
+/// not the GPU unit or the scratch oneshot. Each such setting is found where a unit file would
+/// hold it, a value of `infinity` included (still a setting the file should not carry).
+///
+/// Catches the slice's `MemoryMax=` brought back (the kernel then ends a job when the jobs reach
+/// it, though the host has swap left), a `MemoryHigh=` in its place (which stalls the jobs and the
+/// agent at it instead), and a `MemorySwapMax=`, `MemoryZSwapMax=` or `MemoryZSwapWriteback=no`
+/// that would keep the jobs' pages from the swap file the host keeps as their margin.
+#[test]
+fn no_packaged_unit_limits_the_jobs_memory() {
+    let mut units: Vec<(String, String)> = xtask::release::deb::FILES
+        .iter()
+        .filter(|file| file.path.starts_with("/usr/lib/systemd/"))
+        .map(|file| {
+            let text = file
+                .text
+                .unwrap_or_else(|| panic!("{} has no text", file.path));
+            (file.path.to_owned(), text.to_owned())
+        })
+        .collect();
+    for farm in [FARM_UNIT, FARM_GPU_UNIT] {
+        units.push((farm.to_owned(), read(farm)));
+    }
+    let installed: Vec<&str> = units.iter().map(|(path, _)| path.as_str()).collect();
+    for path in [
+        INSTALLED_UNIT,
+        "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
+    ] {
+        assert!(installed.contains(&path), "{installed:?}");
+    }
+    let limited: Vec<(String, Vec<String>)> = units
+        .iter()
+        .map(|(path, text)| (path.clone(), memory_limits(text)))
+        .filter(|(_, limits)| !limits.is_empty())
+        .collect();
+    assert_eq!(limited, Vec::<(String, Vec<String>)>::new());
+
+    // Each setting is found, in a slice's section and a service's, and a comment is not one.
+    let mut every = String::from("# MemoryMax=85%\n[Slice]\nMemoryMin=512M\n");
+    for (n, key) in MEMORY_LIMITS.iter().enumerate() {
+        let section = if n % 2 == 0 { "[Slice]" } else { "[Service]" };
+        let value = if key.ends_with("Writeback") {
+            "no"
+        } else {
+            "infinity"
+        };
+        every.push_str(&format!("{section}\n{key}={value}\n"));
+    }
+    let found = memory_limits(&every);
+    assert_eq!(
+        found,
+        [
+            "[Slice] MemoryHigh=infinity",
+            "[Service] MemoryLimit=infinity",
+            "[Slice] MemoryMax=infinity",
+            "[Service] MemorySwapMax=infinity",
+            "[Slice] MemoryZSwapMax=infinity",
+            "[Service] MemoryZSwapWriteback=no",
+        ]
     );
 }
 

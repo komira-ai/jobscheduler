@@ -128,8 +128,8 @@ pub const FILES: &[PackagedFile] = &[
             "../../../../packaging/js-agent/deb/js-agent-crun-scratch.service"
         )),
     },
-    // The memory settings of the slice the crun unit runs in: a cap on the jobs together and the
-    // protection the agent's leaf asks for (see the file).
+    // The memory settings of the slice the crun unit runs in: the protection the agent's leaf asks
+    // for, and no limit on the jobs (see the file).
     PackagedFile {
         path: "/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf",
         mode: 0o644,

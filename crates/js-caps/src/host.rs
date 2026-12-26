@@ -11,7 +11,7 @@
 //! | [`GPU_PASSTHROUGH`] | [`FLAG_SET`] | the crun runtime gives a job the device nodes of the GPUs it booked |
 //! | [`EXEC`] | an [`ExecMode`] name | the agent runs jobs, in that mode |
 //! | [`DISK_GIB`] | whole GiB | the agent has a work volume (`--scratch-root`) and could read its free space |
-//! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (`jobscheduler.slice`, which the js-agent package caps at 85% of the host) has a `memory.max` other than `max`: the lowest such value |
+//! | [`MEMORY_CAP_BYTES`] | whole bytes | the agent runs on Linux and a cgroup on its own path (the js-agent package sets no `memory.max` there; a host may set one by hand) has a `memory.max` other than `max`: the lowest such value |
 //! | [`SWAP_BYTES`] | whole bytes | the agent runs on Linux and read `SwapTotal` of `/proc/meminfo` |
 //! | [`ZSWAP`] | [`FLAG_SET`] | the agent runs on Linux and zswap's `enabled` parameter (`/sys/module/zswap/parameters/enabled`) reads `Y` |
 //! | [`COMPRESSOR`] | `true` or `false` | the agent runs on macOS and read `vm.compressor.config.compressor_active` and `vm.compressor.config.swap_active`: `true` when both are 1 |
@@ -101,8 +101,8 @@ pub const FULL_DISK_ACCESS: &str = "full-disk-access";
 pub const DISK_GIB: &str = js_types::DISK_GIB_KEY;
 
 /// The capability key of the memory cap of the jobs together, in bytes: the lowest `memory.max`
-/// of the cgroup the agent runs in and of each cgroup above it (the js-agent package gives
-/// `jobscheduler.slice` `MemoryMax=85%`), which the kernel holds the agent and every job it starts
+/// of the cgroup the agent runs in and of each cgroup above it (the js-agent package sets none; a
+/// host may set one by hand), which the kernel holds the agent and every job it starts
 /// to. An agent on Linux reports it when that path has a limit, and never on a Mac. The placer
 /// judges a host's memory by its jobs' memory curves only when the host reports a cap at or
 /// below its memory; every other host keeps the flat memory test

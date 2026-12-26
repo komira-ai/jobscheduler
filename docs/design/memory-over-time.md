@@ -56,11 +56,13 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   (`nonjob_memory_bytes`, with `jobs_memory_bytes`) and whose shape the engine knows is judged by its jobs' memory curves
   whenever a swap backs it, with no memory-cap requirement: its sum charges the non-job memory (`N`, section 2). A Linux
   host whose agent lacks the field keeps the earlier rule: it is judged only when its agent
-  reports a memory cap on its jobs together (`memory-cap-bytes`: the lowest `memory.max` on the agent's cgroup path,
-  the js-agent package's `MemoryMax=` on `jobscheduler.slice`) at or below the host's memory, which is its
-  schedulable memory plus the share `memory_schedulable_percent` leaves for the system. Every other host keeps
+  reports a memory cap on its jobs together (`memory-cap-bytes`: the lowest `memory.max` on the agent's cgroup path)
+  at or below the host's memory, which is its
+  schedulable memory plus the share `memory_schedulable_percent` leaves for the system. The js-agent package no
+  longer sets such a cap (it sets no `MemoryMax=` on `jobscheduler.slice`), so such a cap exists only where someone
+  set one by hand. Every other host keeps
   the flat memory test and js-sched's flat memory guard, whatever the curve mode: a host whose agent reports no
-  cap (an agent of an earlier release, a host without the package's slice), a value that is not a number of
+  cap (an agent of an earlier release, a host without a cap on its jobs), a value that is not a number of
   bytes, or a cap above its memory, which bounds nothing it could hold. A Mac whose agent predates the field books flat. The reason: on a capped host a wrong curve
   ends one job inside the slice, which is retried; on a host with no cap it takes the whole host. The cap is read
   from the host's last hello at each pass (`js host list` lists it), so a host whose agent is updated to report one
@@ -76,8 +78,8 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
     run above the mean shows in the next reading, and a held-out check of the class's last 16 runs is measured and gates
     nothing (section 4);
   - the canary is one host, and the first such kill stops it;
-  - the kernel's cap on the jobs' slice (section 3, step 5), which a host must report to be judged by curve at
-    all.
+  - a cap on the jobs' slice (section 3, step 5), which a host must report to be judged by curve at all and which
+    the js-agent package no longer sets.
 - **A job the kernel ends for host memory is retried on another host, not failed.** It was not its fault. Its
   class is taught from the run. The job service has no such path today. Build step 1 adds it, and it is useful on
   flat hosts now.
@@ -110,8 +112,8 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 - **A job has no memory limit of its own.** Since komira-ai/jobscheduler#1027 the agent's leases (`TrackedMemory`)
   get no `memory.max`, `memory.high` or `memory.swap.max` (`crates/js-contain/src/cgroup.rs:313-315`). They get
   `memory.oom.group`, so a kernel kill takes the whole job (`cgroup.rs:306`). The only memory bound placement applies
-  is the booking test against `memory_schedulable_percent` (rule B14); the kernel's one bound is the host backstop of
-  section 3, step 5, on all the jobs together. A job above its booking runs on, and its class books higher
+  is the booking test against `memory_schedulable_percent` (rule B14); the jobs' slice has no memory limit either
+  (section 3, step 5). A job above its booking runs on, and its class books higher
   next time. A kill at a job's own limit (`OomOutcome::OwnLimit`, the agent's `out-of-memory`) therefore comes only
   from a lease an agent of an earlier release made with its booking as `memory.max` and this one adopted, or from a
   limit the job put on a cgroup of its own (`crates/js-agent/src/crun/spec.rs`, `exit_of`). The service used to end
@@ -383,7 +385,7 @@ for the recorder alone.
   points around 20 s its curve holds that peak, so it counts there; before and after, it counts less.
 - **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report replaces its term
   now and fades to its curve over 62 s, and the host term takes in the rest of what the host holds beyond its jobs. Where
-  the jobs together hold more than they were charged, the jobs' slice (on a Mac, the whole host) gives their memory to zswap
+  the jobs together hold more than they were charged, reclaim gives their memory to zswap and the host's swap
   (on a Mac, the compressor and its swap files) and the jobs slow down. Nothing of the scheduler's ends a job for it.
 - **It does not cover a slow job.**
   - A job running behind its class has its peak ahead of it in its own work, but behind its age on the clock.
@@ -517,12 +519,14 @@ From the first defence to the last.
      hello (`swap-bytes`, `zswap`), and a judged host that reports both is charged by the mean charge (section 2):
      where its jobs then hold more than they were charged, the jobs' slice reclaims their memory into zswap, and the
      jobs slow down. Nothing of ours ends a job for it.
-   - **The jobs' pages in zswap stay in memory: the agent turns zswap writeback off for them**
-     (`memory.zswap.writeback` 0 on `actions/`, `crates/js-contain/src/delegate.rs`, step 8). Their compressed pages
-     are charged to the slice and never written to the swap file; the swap file's slots hold their place, and its
-     disk is the rest of the host's. With writeback off the kernel writes none of the jobs' pages to a swap device:
-     a page zswap refuses (incompressible, or its pool full) stays in memory, and on a host with zswap off the jobs
-     swap nothing, which is what `memory-no-swap` already assumes of such a host.
+   - **The jobs' pages that zswap cannot keep go to the swap file: the agent keeps zswap writeback on for them**
+     (`memory.zswap.writeback` 1 on `actions/`, `crates/js-contain/src/delegate.rs`, step 8). The agent writes 1
+     whenever the file exists, even when it reads 0, because an older agent's 0 persists in the live cgroup. Reclaim
+     compresses the jobs' pages into zswap, and writes a page zswap cannot keep (its pool full, at most
+     `max_pool_percent` of memory, 10% on a farm node; or incompressible) to the swap file, 64 GiB on a farm node.
+     The jobs slow down; nothing ends a job for it. On a kernel without the file (before Linux 6.8, or no zswap)
+     the agent leaves it alone and does not warn. The runbook's section "Memory of the jobs together" in
+     `docs/runbooks/crun-host-setup.md` has the figures.
    - Why: on 2026-12-16 (two nodes) and 2026-12-17 (one node) the jobs filled a node's 64 GiB swap through zswap's
      writeback. Writeback runs inside reclaim, and the kernel charges the page it decompresses into past the slice's
      `memory.max` (reclaim's own allocations may exceed the limit rather than fail). The kernel's OOM report for the
@@ -530,6 +534,8 @@ From the first defence to the last.
      in the stacks of failing allocations. The host's free memory fell below its minimum, new TCP connections
      failed, and the SeaweedFS filer beside the jobs stopped answering for about 25 minutes, until the kernel ended
      a job. Its own `memory.min` did not help: it keeps pages from reclaim, it does not make room for new ones.
+     The agent turned writeback off for the jobs then. That was removed with the limit: the slice has no
+     `memory.max` now, so reclaim has no limit to be charged past, and the host's swap is the jobs' margin.
    - **A Mac does the same through macOS's compressor and its swap files,** which its agent reports as `compressor`
      (`memory-host-charge.md`, section 3.6).
    - **A judged host that reports no swap is not charged: it is refused every queued job as `memory-no-swap`.** No
@@ -546,27 +552,28 @@ From the first defence to the last.
      8 GiB, the cushion grows to match. If it is above 16 GiB, the step stops.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
-5. **The kernel, inside the jobs' slice.** If all of these fail, the kernel ends a job, as it can on a flat host today;
-   on a host with swap, only once the slice's memory, zswap's pages included, is full and zswap takes no more of it. The job is retried on another host
-   and its class is taught (build step 1). One such end on a named host means the lead turns memory curves off
-   (section 6), and on a host charged by the mean charge it stops the switch of the next node
-   ([memory-host-charge.md](memory-host-charge.md), step C).
-   - The js-agent package gives `jobscheduler.slice` `MemoryMax=85%` (`packaging/js-agent/deb/jobscheduler-slice.conf`),
-     the one host-level backstop B14 allows. It is a cap on all the jobs together, above the share of it that is booked,
-     and it leaves the daemons beside the jobs what they use at their peak (93% left 17.6 GiB of 251.7, less than
-     that), so
-     the kernel's OOM runs inside the slice and never for the whole host. A job it ends has no OOM of its own in its
-     lease, so the agent reports it `BusyNode` and the job service retries it as a host-memory end.
+5. **The kernel, for the whole host.** If all of these fail, the host runs out of memory and swap, and the kernel's
+   host-wide OOM killer ends a job (its score is 0, before the daemons at -900), as it can on a flat host today. The
+   lease's `memory.oom.group` 1 makes the job end whole. The agent reports it `BusyNode` and the job service retries it
+   on another host as a host-memory end, and its class is taught (build step 1). One such end on a named host means
+   the lead turns memory curves off (section 6), and on a host charged by the mean charge it stops the switch of the
+   next node ([memory-host-charge.md](memory-host-charge.md), step C).
+   - The js-agent package sets no memory limit on the jobs or their slice. `jobscheduler-slice.conf` gives
+     `jobscheduler.slice` only `MemoryMin=512M`, so the slice's `memory.max` reads "max". The jobs' margin is the
+     host's swap (step 4). The host is protected by placement, which charges the real non-job reading, and by floors
+     (`MemoryMin=`) and OOM scores (`OOMScoreAdjust=`) on the host's daemons, which are the host's own
+     configuration, not this package's. On upgrade the package's `postinst` clears the old live limit with
+     `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`.
    - Why: on 2026-12-01 at 21:32Z a farm node's jobs slice reached 250 GB of a 251 GiB host with no swap. The host
      thrashed, `systemd-networkd` put the link in `Failed`, and the node lost its address and left the pool for
-     five hours. With the backstop the same overrun is an OOM inside the jobs' slice.
-   - The cap is not removed by the non-job reading. Once agents report `nonjob_memory_bytes`, a Linux host no longer
-     needs the cap to be judged by curve.
-   - Placement still books by `memory_schedulable_percent` and the curves. The backstop is not a booking input.
+     five hours. The package then gave the slice `MemoryMax=85%` so that an overrun was an OOM inside the slice.
+     That limit was removed: a limit makes the kernel end a job while the host's swap is still free, and the farm
+     nodes now have swap behind the jobs.
+   - Placement books by `memory_schedulable_percent` and the curves. Nothing here is a booking input.
      The figures and the reserve arithmetic are in `docs/runbooks/crun-host-setup.md`.
 
-**No per-job limit.** Each job keeps today's limit, which is none. A `memory.max` at the charge would turn a wrong
-estimate into a kill. A `memory.high` would throttle. B14 forbids both.
+**No per-job limit.** Each job keeps today's limit, which is none, and so does the jobs' slice. A `memory.max` at the
+charge would turn a wrong estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 
 **What replaces the flat memory guard on a named host.**
 - js-sched's flat guard keeps the sum of every lease's flat memory within the host's memory
@@ -574,9 +581,10 @@ estimate into a kill. A `memory.high` would throttle. B14 forbids both.
 - It is skipped only on a host judged by curve: one whose agent reports a memory cap at or below the host's memory
   (`memory-cap-bytes`) or the host's non-job memory (`nonjob_memory_bytes`), "Which hosts are judged by curve"
   above. Without the cap, runs that hold more than
-  their curve charges have nothing to bound them: the host runs out of memory as a whole. With it, the jobs together
-  stay within the slice and the host stays up: what they hold beyond their charge goes to zswap where the host has
-  it, and the kernel ends a job inside the slice only when its memory, zswap's pages included, is full.
+  their curve charges have nothing to bound them but the host's swap. With the non-job reading, the sum holds the jobs
+  and the rest of the host together within the host's memory, and what the jobs hold beyond their charge goes to
+  zswap and the swap file. The js-agent package no longer sets a cap, so a packaged host is judged by curve through
+  its non-job reading and swap, or keeps the flat guard where its agent reports neither.
 - It exists to bound a memory misfit shared by many keys, which the curves cannot see (`horizon.rs:34-41`), such as
   a toolchain change that raises every class at once.
 - It must be skipped on a named host. Left on, it holds the flat sum to the host's memory, and curves give nothing
@@ -830,10 +838,9 @@ The minimum, in the repository's simulator and unit tests:
 
 ## 8. Considered and not chosen
 - **A per-job limit, `memory.high`, or evicting or moving a job when a host runs short.** Each kills, throttles or
-  moves a running job on an estimate. B14 forbids a per-job, per-lease or per-pod memory limit. It allows one
-  host-level backstop, the `MemoryMax=` of `jobscheduler.slice` (section 3, step 5): that limit is on all the jobs
-  together, above the booked share, and turns a host-wide OOM, which stalled a node's network daemon until the node
-  left the pool, into an OOM inside the jobs' slice.
+  moves a running job on an estimate. B14 forbids a per-job, per-lease or per-pod memory limit, and any
+  limit on the jobs' slice. The package once gave the slice `MemoryMax=85%` as a backstop (section 3, step 5). It
+  was removed: the host's swap is the jobs' margin, and the host is protected by placement, floors and OOM scores.
 - **One remaining-peak number per job** (the first build of section 2). It charged a job its late peak from its
   first second: five compiles that will each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host
   while holding far less. The per-slot charge replaced it, and the exact sum of [curve-sum.md](curve-sum.md) that.

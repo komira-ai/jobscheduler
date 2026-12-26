@@ -7,7 +7,8 @@
 //! them reads as room.
 //!
 //! The figures are the farm's (MEASURED: an all-in-one Linux node of 251 GiB, read on the node):
-//! the jobs' slice is held to 219,119 MiB (`MemoryMax=85%`), it held 213 GiB, and 63 of the
+//! the jobs' slice was held to 219,119 MiB (`MemoryMax=85%`, a limit the package no longer
+//! sets), it held 213 GiB, and 63 of the
 //! node's 64 GiB of swap were in use. The rig is `memory_room_tests`'s: one job of `compile` 30 s
 //! old runs on host `a` (1 GiB for its next 30 s), and each queued job of `compile` is tested by
 //! its curve, 10 GiB for its first 20 s, and books 12.25 GiB flat, so the flat

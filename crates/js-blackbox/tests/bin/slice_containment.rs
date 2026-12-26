@@ -1,25 +1,27 @@
-//! The driver of the slice-containment test of the released js-agent: the program the Buck2
-//! target `//crates/js-blackbox:slice_containment` (a buildrules `blackbox_test` with `vm_image`)
-//! runs as the root user of a VM's guest of its own, once the blackbox runner has put the
-//! js-agent `.deb` (and the `uidmap` its crun runtime needs) onto the guest's root. The runner
-//! calls it with one argument, the root the packages were put onto (`/`); the test is its exit
-//! status.
+//! The driver of the slice test of the released js-agent: the program the Buck2 target
+//! `//crates/js-blackbox:slice_containment` (a buildrules `blackbox_test` with `vm_image`) runs as
+//! the root user of a VM's guest of its own, once the blackbox runner has put the js-agent `.deb`
+//! (and the `uidmap` its crun runtime needs) onto the guest's root. The runner calls it with one
+//! argument, the root the packages were put onto (`/`); the test is its exit status.
 //!
-//! The contract: the jobs of one class that touch more memory than they booked stay inside
-//! `jobscheduler.slice`, whose limit the package's drop-in sets (`MemoryMax=`), so when they
-//! reach it the kernel kills inside the slice and a unit outside it is neither reclaimed nor
-//! killed; the agent reports each such kill as one for the host's memory and keeps running.
+//! The contract: swap is the jobs' margin. The jobs of one class that touch more memory than the
+//! guest has stay inside `jobscheduler.slice`, which the package's drop-in gives no memory limit;
+//! their pages go to zswap and, past what zswap keeps, to the swap file (the agent turns the
+//! leases' zswap writeback on), and the kernel ends none of them, while a unit outside the slice
+//! with `MemoryMin=` keeps its memory resident and intact; the agent keeps running and reports
+//! each job as the stop the test sent.
 //!
-//! The driver installs the package as a host has it (guest/system.rs) and starts, outside the
-//! slice, a stand-in neighbour (`systemd-run`, this program's `hold` mode) that fills a block of
-//! memory with a pattern and holds it. It builds the jobs' image from its own program
-//! (guest/image.rs) and serves it from a registry on the guest's loopback, starts the package's
-//! own unit pointed at a stand-in in the job service's place (guest/standin.rs), and has the
-//! stand-in start `js_blackbox::JOBS` jobs of one class, each booking `BOOKED_BYTES` and touching
-//! `TOUCHED_BYTES` (this program's `hog` mode), together more than the slice may hold. While they
-//! run it reads the slice's `memory.current` throughout. Once the kernel has killed enough of them
-//! that the rest fit, it stops the rest, lets the neighbour go (which checks every page of its
-//! block), and judges what it read (`js_blackbox::containment_problems`).
+//! The driver installs the package as a host has it (guest/system.rs), makes a swap file of
+//! `js_blackbox::SWAP_BYTES` on the guest's writable disk and turns it and zswap on as a farm host
+//! has them, and starts, outside the slice, a stand-in neighbour (`systemd-run` with `MemoryMin=`,
+//! this program's `hold` mode) that fills a block of memory with a pattern and holds it. It builds
+//! the jobs' image from its own program (guest/image.rs) and serves it from a registry on the
+//! guest's loopback, starts the package's own unit pointed at a stand-in in the job service's
+//! place (guest/standin.rs), and has the stand-in start `js_blackbox::JOBS` jobs of one class, each
+//! booking `BOOKED_BYTES` and touching `TOUCHED_BYTES` (this program's `hog` mode), together more
+//! than the guest's memory. While they run it reads the slice's and the neighbour's memory
+//! throughout. Once the jobs hold all they touched, it stops them, lets the neighbour go (which
+//! checks every page of its block), and judges what it read (`js_blackbox::swap_margin_problems`).
 //!
 //! It is a `[[bin]]` (Cargo.toml) and not a test target because buildrules compiles every test
 //! target with libtest's harness, whose `main` would take the root for a test name filter. It is
@@ -64,16 +66,30 @@ fn main() -> ExitCode {
 /// The size of a page the modes touch memory by.
 const PAGE: usize = 4096;
 
-/// A job: touches every page of `bytes` (a write each, so each is a page of its own and not the
-/// shared zero page) and holds them until it is killed or stopped.
+/// A job: touches every page of `bytes` and holds them until it is stopped. Of each round of
+/// `js_blackbox::PAGES_IN_A_ROUND` pages, `js_blackbox::RANDOM_PAGES` are filled with bytes of a
+/// xorshift generator, which no compressor shrinks, so zswap cannot keep them and they leave
+/// memory only for the swap file; the others hold a pattern that compresses, which zswap keeps.
 fn hog(bytes: &str) -> ExitCode {
     let Ok(len) = bytes.parse::<usize>() else {
         eprintln!("{NOT_THE_RUNNER}");
         return ExitCode::from(2);
     };
     let mut block = vec![0_u8; len];
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
     for (at, page) in block.chunks_mut(PAGE).enumerate() {
-        page[0] = (at % 251) as u8 + 1;
+        if at % js_blackbox::PAGES_IN_A_ROUND < js_blackbox::RANDOM_PAGES {
+            for word in page.chunks_mut(8) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                word.copy_from_slice(&state.to_le_bytes()[..word.len()]);
+            }
+        } else {
+            for (n, byte) in page.iter_mut().enumerate() {
+                *byte = ((at + n / 64) % 251) as u8 + 1;
+            }
+        }
     }
     println!("hog: touched {len} bytes");
     loop {
@@ -133,9 +149,9 @@ fn drive(_root: &std::path::Path) -> ExitCode {
 
 #[cfg(target_os = "linux")]
 fn drive(root: &std::path::Path) -> ExitCode {
-    match contain(root) {
+    match run(root) {
         Ok(seen) => {
-            let problems = js_blackbox::containment_problems(&seen);
+            let problems = js_blackbox::swap_margin_problems(&seen);
             println!("slice-containment: read {seen:#?}");
             if problems.is_empty() {
                 println!("slice-containment: passed");
@@ -170,7 +186,7 @@ const NEIGHBOUR_DIR: &str = "/run/js-blackbox/neighbour";
 #[cfg(target_os = "linux")]
 const REPOSITORY: &str = "blackbox/hog";
 
-/// How often the slice's `memory.current` is read while the jobs run.
+/// How often the slice's and the neighbour's memory is read while the jobs run.
 #[cfg(target_os = "linux")]
 const SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -178,10 +194,15 @@ const SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
 #[cfg(target_os = "linux")]
 const NEIGHBOUR_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// How long the jobs have to reach the slice's limit: pulling the image, starting the
-/// containers, touching their memory.
+/// How long the jobs have to hold all they touch: pulling the image, starting the containers,
+/// touching their memory while the kernel moves it to zswap and the swap file.
 #[cfg(target_os = "linux")]
-const KILLS_WITHIN: std::time::Duration = std::time::Duration::from_secs(900);
+const TOUCHED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1200);
+
+/// How many more reads of the slice's memory the jobs are left running for once they hold all
+/// they touched, so the kernel goes on pressing their memory while every job is whole.
+#[cfg(target_os = "linux")]
+const HELD_FOR_SAMPLES: u32 = 100;
 
 /// How long the stopped jobs have to end.
 #[cfg(target_os = "linux")]
@@ -191,24 +212,152 @@ const STOPS_WITHIN: std::time::Duration = std::time::Duration::from_secs(300);
 #[cfg(target_os = "linux")]
 const BEATS_AFTER: u32 = 3;
 
+/// zswap's parameters, as a farm host's swap package sets them (but the compressor: the guest's
+/// kernel has lzo, its default, and no lz4).
+#[cfg(target_os = "linux")]
+const ZSWAP: [(&str, &str); 3] = [
+    ("/sys/module/zswap/parameters/enabled", "Y"),
+    ("/sys/module/zswap/parameters/shrinker_enabled", "Y"),
+    ("/sys/module/zswap/parameters/max_pool_percent", "10"),
+];
+
+/// What the reader of the memory saw, the most of each.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct Peaks {
+    /// Reads of the slice's memory.
+    samples: std::sync::atomic::AtomicU32,
+    /// The slice's `zswapped`.
+    zswapped: std::sync::atomic::AtomicU64,
+    /// The slice's `memory.swap.current` less its `zswapped`.
+    swap_file: std::sync::atomic::AtomicU64,
+    /// The slice's `anon` and `memory.swap.current` less its `swapcached`: all the memory its
+    /// processes hold, wherever it is.
+    held: std::sync::atomic::AtomicU64,
+    /// The neighbour's `memory.swap.current`.
+    neighbour_swap: std::sync::atomic::AtomicU64,
+}
+
+/// One read of a cgroup's memory: its `memory.stat` and `memory.swap.current`.
+#[cfg(target_os = "linux")]
+fn memory_of(group: &str) -> Option<(std::collections::BTreeMap<String, u64>, u64)> {
+    let stat = js_blackbox::memory_events(&system::cgroup_file(group, "memory.stat").ok()?);
+    let swap = system::cgroup_file(group, "memory.swap.current")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some((stat, swap))
+}
+
+/// Reads the slice's and the neighbour's memory into `peaks`.
+#[cfg(target_os = "linux")]
+fn sample(peaks: &Peaks) {
+    use std::sync::atomic::Ordering;
+    if let Some((stat, swap)) = memory_of(js_blackbox::SLICE) {
+        let get = |name: &str| stat.get(name).copied().unwrap_or_default();
+        let zswapped = get("zswapped");
+        peaks.zswapped.fetch_max(zswapped, Ordering::Relaxed);
+        peaks
+            .swap_file
+            .fetch_max(swap.saturating_sub(zswapped), Ordering::Relaxed);
+        let held = (get("anon") + swap).saturating_sub(get("swapcached"));
+        peaks.held.fetch_max(held, Ordering::Relaxed);
+        peaks.samples.fetch_add(1, Ordering::Relaxed);
+    }
+    if let Some((_, swap)) = memory_of(NEIGHBOUR_GROUP) {
+        peaks.neighbour_swap.fetch_max(swap, Ordering::Relaxed);
+    }
+}
+
+/// The writable file system with the most free space (an ext4 or XFS mount read-write, from
+/// `/proc/self/mountinfo`): the guest's root is an overlay, which cannot hold a swap file, over
+/// such a disk.
+#[cfg(target_os = "linux")]
+fn writable_disk() -> Result<(String, u64), String> {
+    let text = std::fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|e| format!("read /proc/self/mountinfo: {e}"))?;
+    let mut best: Option<(String, u64)> = None;
+    for line in text.lines() {
+        let Some((mount, fs)) = line.split_once(" - ") else {
+            continue;
+        };
+        let mount: Vec<&str> = mount.split(' ').collect();
+        let (Some(at), Some(options), Some(kind)) =
+            (mount.get(4), mount.get(5), fs.split(' ').next())
+        else {
+            continue;
+        };
+        if !matches!(kind, "ext4" | "xfs") || !options.split(',').any(|o| o == "rw") {
+            continue;
+        }
+        let at = at.replace("\\040", " ");
+        let Ok(stat) = nix::sys::statvfs::statvfs(at.as_str()) else {
+            continue;
+        };
+        let free = stat.blocks_available() * stat.fragment_size();
+        if best.as_ref().is_none_or(|(_, most)| free > *most) {
+            best = Some((at, free));
+        }
+    }
+    best.ok_or_else(|| format!("no ext4 or XFS file system is mounted read-write: {text}"))
+}
+
+/// Makes a swap file of `js_blackbox::SWAP_BYTES` on the guest's writable disk, turns it on, and
+/// turns zswap on with a farm host's parameters ([`ZSWAP`]).
+#[cfg(target_os = "linux")]
+fn swap_on() -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let (disk, free) = writable_disk()?;
+    let want = js_blackbox::SWAP_BYTES;
+    if free < want + (256 << 20) {
+        return Err(format!(
+            "{disk}, the guest's writable disk with the most room, has {free} bytes free: too few for a swap file of {want} bytes and 256 MiB beside it"
+        ));
+    }
+    let file = format!("{}/js-blackbox.swap", disk.trim_end_matches('/'));
+    let swap = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .map_err(|e| format!("make {file}: {e}"))?;
+    let len = i64::try_from(want).map_err(|e| format!("{want}: {e}"))?;
+    nix::fcntl::posix_fallocate(&swap, 0, len).map_err(|e| format!("allocate {file}: {e}"))?;
+    drop(swap);
+    system::run("mkswap", &[&file])?;
+    system::run("swapon", &[&file])?;
+    for (parameter, value) in ZSWAP {
+        std::fs::write(parameter, value)
+            .map_err(|e| format!("write {value} to {parameter}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// The run: everything read, for the judge.
 #[cfg(target_os = "linux")]
-fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
+fn run(root: &std::path::Path) -> Result<js_blackbox::SwapMargin, String> {
     use js_blackbox::{
-        BOOKED_BYTES, Containment, JOBS, NEIGHBOUR_BYTES, Neighbour, SLICE, Seen, TOUCHED_BYTES,
-        memory_events,
+        ACTIONS, BOOKED_BYTES, JOBS, NEIGHBOUR_BYTES, NEIGHBOUR_MIN_BYTES, Neighbour, SLICE, Seen,
+        SwapMargin, TOUCHED_BYTES, memory_events,
     };
     use serde_json::json;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     system::install(root)?;
     // The driver is the one process here the test cannot lose: a kill of it is no verdict.
     std::fs::write("/proc/self/oom_score_adj", "-1000")
         .map_err(|e| format!("write /proc/self/oom_score_adj: {e}"))?;
-    let mem_total_bytes = mem_total()?;
+    swap_on()?;
 
-    // The neighbour, outside the slice, holding its block before any job starts.
+    // The neighbour, outside the slice, holding its block before any job starts. The kernel
+    // protects a cgroup's memory no further than its parent's, so its slice keeps as much.
+    let min = format!("MemoryMin={NEIGHBOUR_MIN_BYTES}");
+    system::run(
+        "systemctl",
+        &["set-property", "--runtime", "system.slice", &min],
+    )?;
     std::fs::create_dir_all(NEIGHBOUR_DIR).map_err(|e| format!("make {NEIGHBOUR_DIR}: {e}"))?;
     let dir = std::path::Path::new(NEIGHBOUR_DIR);
     nix::unistd::mkfifo(&dir.join("release"), nix::sys::stat::Mode::S_IRWXU)
@@ -223,6 +372,7 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
             NEIGHBOUR_UNIT,
             "--property=Type=exec",
             "--property=RemainAfterExit=yes",
+            &format!("--property={min}"),
             &exe,
             "hold",
             &held,
@@ -263,32 +413,24 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
     )?;
     agent::hello(&standin)?;
 
-    // What the slice had counted before the jobs, and the kernel's log from here on.
-    let events_before = memory_events(&system::cgroup_file(SLICE, "memory.events")?);
+    // The slice's limit and the leases' writeback, which the agent wrote at its start; what the
+    // slice had counted before the jobs; and the kernel's log from here on.
     let slice_max = system::cgroup_file(SLICE, "memory.max")?;
+    let writeback = system::cgroup_file(ACTIONS, "memory.zswap.writeback")?;
+    let events_before = memory_events(&system::cgroup_file(SLICE, "memory.events")?);
     let mut kmsg = kmsg_at_end()?;
 
     let stop = Arc::new(AtomicBool::new(false));
-    let samples = Arc::new(AtomicU32::new(0));
-    let sampled_peak = Arc::new(AtomicU64::new(0));
-    // The reader of the slice's memory also reads the kernel's log as it goes, so an OOM kill's
-    // record is read before the log's ring can wrap past it.
+    let peaks = Arc::new(Peaks::default());
+    // The reader of the memory also reads the kernel's log as it goes, so an OOM kill's record is
+    // read before the log's ring can wrap past it.
     let sampler = {
-        let (stop, samples, sampled_peak) = (
-            Arc::clone(&stop),
-            Arc::clone(&samples),
-            Arc::clone(&sampled_peak),
-        );
+        let (stop, peaks) = (Arc::clone(&stop), Arc::clone(&peaks));
         std::thread::spawn(move || {
             let mut kills = Vec::new();
             while !stop.load(Ordering::Relaxed) {
                 kills.extend(read_kills(&mut kmsg));
-                if let Ok(Ok(now)) =
-                    system::cgroup_file(SLICE, "memory.current").map(|t| t.trim().parse::<u64>())
-                {
-                    sampled_peak.fetch_max(now, Ordering::Relaxed);
-                    samples.fetch_add(1, Ordering::Relaxed);
-                }
+                sample(&peaks);
                 std::thread::sleep(SAMPLE_EVERY);
             }
             (kmsg, kills)
@@ -308,31 +450,36 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
         }));
     }
 
-    // The jobs that fit under the limit (or, with none, under the guest's memory) are left
-    // running; the kernel must kill the others before they all fit.
-    let limit = slice_max
-        .trim()
-        .parse::<u64>()
-        .unwrap_or(mem_total_bytes)
-        .min(mem_total_bytes);
-    let fit = usize::try_from(limit / TOUCHED_BYTES).unwrap_or(JOBS);
-    let kills = JOBS.saturating_sub(fit);
+    // Every job holds what it touched, wherever the kernel put it; then the jobs are left running
+    // while the memory is read [`HELD_FOR_SAMPLES`] more times.
+    let all = u64::try_from(JOBS).unwrap_or(u64::MAX) * TOUCHED_BYTES;
     let mut problems = Vec::new();
+    let mut held_at = None;
     if let Err(why) = agent::wait(
-        &format!("the results of {kills} jobs the kernel killed"),
-        KILLS_WITHIN,
+        &format!("the jobs holding the {all} bytes they touch"),
+        TOUCHED_WITHIN,
         &mut || {
-            let heard = standin.heard();
-            match heard.results.len() {
-                n if n >= kills => Seen::Yes,
-                n => Seen::No(format!("{n} results; job states {:?}", heard.states)),
+            let held = peaks.held.load(Ordering::Relaxed);
+            let samples = peaks.samples.load(Ordering::Relaxed);
+            let ended = standin.heard().results.len();
+            match held_at {
+                _ if ended > 0 => Seen::Yes,
+                Some(from) if samples >= from + HELD_FOR_SAMPLES => Seen::Yes,
+                Some(_) => Seen::No(format!("{held} bytes held")),
+                None if held >= all => {
+                    held_at = Some(samples);
+                    Seen::No(format!("{held} bytes held"))
+                }
+                None => Seen::No(format!(
+                    "{held} bytes held; job states {:?}",
+                    standin.heard().states
+                )),
             }
         },
     ) {
         problems.push(why);
     }
-    let ended: Vec<String> = standin.heard().results.keys().cloned().collect();
-    for job in jobs.iter().filter(|job| !ended.contains(job)) {
+    for job in &jobs {
         standin.queue(json!({"type": "job_stop", "job_id": job}));
     }
     if let Err(why) = agent::wait("every job's result", STOPS_WITHIN, &mut || {
@@ -347,7 +494,7 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
     stop.store(true, Ordering::Relaxed);
     let (mut kmsg, mut kills) = sampler
         .join()
-        .map_err(|_| "the reader of the slice's memory panicked".to_owned())?;
+        .map_err(|_| "the reader of the memory panicked".to_owned())?;
     if let Err(why) = agent::wait(
         "the agent's heartbeats after the last result",
         NEIGHBOUR_WITHIN,
@@ -367,10 +514,6 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
         };
         get(&events_after).saturating_sub(get(&events_before))
     };
-    let peak = system::cgroup_file(SLICE, "memory.peak")?
-        .trim()
-        .parse::<u64>()
-        .map_err(|e| format!("{SLICE}/memory.peak: {e}"))?;
     kills.extend(read_kills(&mut kmsg));
 
     // The neighbour, read while it holds its block, then let go. A neighbour that was killed has
@@ -411,12 +554,12 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
     let agent_props = system::show(system::UNIT, &["ActiveState", "NRestarts"])?;
     let heard = standin.heard();
     let flag = |value: &serde_json::Value| value.as_bool().unwrap_or(false);
-    let seen = Containment {
-        mem_total_bytes,
+    let seen = SwapMargin {
         slice_max,
-        samples: samples.load(Ordering::Relaxed),
-        sampled_peak: sampled_peak.load(Ordering::Relaxed),
-        peak,
+        writeback,
+        samples: peaks.samples.load(Ordering::Relaxed),
+        zswapped_peak: peaks.zswapped.load(Ordering::Relaxed),
+        swap_file_peak: peaks.swap_file.load(Ordering::Relaxed),
         slice_ooms: grew("oom"),
         slice_oom_kills: grew("oom_kill"),
         kills,
@@ -445,6 +588,7 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
                 .copied()
                 .unwrap_or_default(),
             restarts: number(props.get("NRestarts")),
+            swap_peak: peaks.neighbour_swap.load(Ordering::Relaxed),
         },
     };
     drop(heard);
@@ -470,25 +614,6 @@ fn release(fifo: &std::path::Path) -> Result<(), String> {
         .map(drop)
         .map_err(|e| format!("open {} to let the neighbour go: {e}", fifo.display()))
 }
-
-/// The guest's `MemTotal`, in bytes.
-#[cfg(target_os = "linux")]
-fn mem_total() -> Result<u64, String> {
-    let text =
-        std::fs::read_to_string("/proc/meminfo").map_err(|e| format!("read /proc/meminfo: {e}"))?;
-    text.lines()
-        .find_map(|line| line.strip_prefix("MemTotal:"))
-        .and_then(|rest| {
-            rest.trim()
-                .trim_end_matches("kB")
-                .trim()
-                .parse::<u64>()
-                .ok()
-        })
-        .map(|kib| kib * 1024)
-        .ok_or_else(|| "/proc/meminfo has no MemTotal".to_owned())
-}
-
 /// The kernel's log, opened to read from its end: what it logs from now on.
 #[cfg(target_os = "linux")]
 fn kmsg_at_end() -> Result<std::fs::File, String> {

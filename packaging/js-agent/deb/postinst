@@ -26,10 +26,18 @@
 #    any other text is left, and its SHA-256 is named on standard error; a link or a directory
 #    there is left and named. Neither a file left, nor a reload that fails, nor a host without
 #    systemctl fails the install. No other file is touched, the directory included.
+# 5. On configure, on a host booted with systemd ($DPKG_ROOT/run/systemd/system, which systemd
+#    makes at boot): `systemctl daemon-reload`, so systemd holds the slice drop-in this package
+#    installs, which sets jobscheduler.slice no memory limit, and then
+#    `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which clears the
+#    MemoryMax=85% an older package's drop-in gave the running slice until the next boot, when the
+#    drop-in alone applies. Each call that fails is said on standard error, and so is a host
+#    without systemctl; none fails the install, and a limit left is gone at the next boot.
 #
 # Everything is read and written below $DPKG_ROOT when dpkg sets it. Only shell built-ins,
-# systemd-sysusers, sha256sum, and for the old drop-in alone rm and systemctl daemon-reload run.
-# Nothing is started or enabled, and nothing is removed at purge.
+# systemd-sysusers, sha256sum, for the old drop-in rm and systemctl daemon-reload, and for the
+# slice systemctl daemon-reload and systemctl set-property run. Nothing is started or enabled,
+# and nothing is removed at purge.
 set -e
 
 JOB_USER=jsjob
@@ -204,6 +212,28 @@ old_dropin() {
 	fi
 }
 
+# The slice the agent's unit runs in, whose drop-in this package installs.
+SLICE=jobscheduler.slice
+
+# slice_limit ROOT: on a host booted with systemd (ROOT/run/systemd/system, which systemd makes at
+# boot), systemd reads the units again, so the slice's drop-in, which sets no memory limit, is
+# what it holds, and the running slice's MemoryMax= is cleared until the next boot: the
+# MemoryMax=85% an older package's drop-in gave it stays in the running slice's memory.max
+# otherwise. Nothing here fails the install: a limit left is cleared at the host's next boot.
+slice_limit() {
+	[ -d "$1/run/systemd/system" ] || return 0
+	if ! command -v systemctl >/dev/null; then
+		echo "js-agent: no systemctl to clear the memory limit of $SLICE" >&2
+		return 0
+	fi
+	if ! systemctl daemon-reload; then
+		echo "js-agent: systemctl daemon-reload failed; systemd reads the units again at its next reload" >&2
+	fi
+	if ! systemctl set-property --runtime "$SLICE" MemoryMax=infinity; then
+		echo "js-agent: systemctl set-property --runtime $SLICE MemoryMax=infinity failed; the running slice keeps the memory limit an older package gave it until the host restarts" >&2
+	fi
+}
+
 case "$1" in
 configure | abort-upgrade | abort-deconfigure | abort-remove)
 	systemd-sysusers ${DPKG_ROOT:+--root="$DPKG_ROOT"} js-agent.conf
@@ -213,6 +243,7 @@ esac
 if [ "$1" = configure ]; then
 	old_dropin "${DPKG_ROOT:-}"
 	vm_store "${DPKG_ROOT:-}"
+	slice_limit "${DPKG_ROOT:-}"
 fi
 
 exit 0

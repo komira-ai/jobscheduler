@@ -31,18 +31,14 @@
 //! 7. writes `actions/memory.max` when given one (the actions memory limit): the most
 //!    memory all leases together may use, so the rest of the node stays for what else
 //!    runs on it;
-//! 8. writes `actions/memory.zswap.writeback` = 0 ([`ZswapWriteback`]): the leases' pages
-//!    that reclaim swaps out stay compressed in zswap, in memory charged to the leases, and
-//!    are never written back to the swap disk. Writeback runs inside reclaim, where the
-//!    kernel charges the page it decompresses into past any `memory.max` (it lets reclaim's
-//!    own allocations exceed the limit rather than fail them), so leases that outgrow the
-//!    node would otherwise push their slice past its `memory.max` and take the memory the
-//!    rest of the node was left. With it off, leases that outgrow their slice slow down
-//!    while zswap takes their pages, then the kernel ends one inside the slice. The kernel
-//!    honours an ancestor's 0 for every cgroup below it, so it holds for every lease (a
-//!    lease's own file still reads 1). It stops every write of the leases' pages to a swap
-//!    device: a page zswap refuses stays in memory, and with zswap off the leases swap
-//!    nothing.
+//! 8. writes `actions/memory.zswap.writeback` = 1 ([`ZswapWriteback`]): the leases' pages
+//!    that zswap cannot keep (its pool full, or a page that does not compress) are written to
+//!    the swap disk, so the host's swap is the leases' margin and a node short of memory slows
+//!    them down instead of ending one. The kernel honours an ancestor's 0 for every cgroup below
+//!    it, and keeps a cgroup's value while the cgroup lives, so the 1 is written whatever the file
+//!    reads: an agent of an earlier release wrote 0 there, and a restart of the agent keeps
+//!    `actions/`. A kernel without the file (before Linux 6.8, or without zswap) writes zswap's
+//!    pages back as a 1 does.
 //!
 //! [`limit_cpus`] then writes `actions/cpu.max`: the leases' CPUs, which is the CPUs the
 //! daemon may use minus the reserved CPUs. It is a bandwidth limit on all leases together,
@@ -126,12 +122,11 @@ pub struct Delegation {
 /// module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ZswapWriteback {
-    /// Written 0: the leases' pages in zswap stay in memory charged to the leases, and none
-    /// is written to the swap disk.
-    Off,
+    /// Written 1: the leases' pages that zswap cannot keep are written to the swap disk.
+    On,
     /// The kernel shows no `memory.zswap.writeback` (a kernel before Linux 6.8, or one built
     /// without zswap): nothing was written, and the leases' pages in zswap may be written
-    /// back to the swap disk in reclaim.
+    /// back to the swap disk in reclaim, as with [`ZswapWriteback::On`].
     NotOffered,
 }
 
@@ -256,7 +251,7 @@ impl CgroupFs for Mount<'_> {
 /// Sets up the daemon's delegated cgroup under the cgroup v2 mount `mount`, from the
 /// text of `/proc/self/cgroup` (see the module docs). Writes `supervisor_memory_min`
 /// (bytes) to `supervisor/memory.min`, 1000 to `supervisor/cpu.weight`,
-/// `actions/memory.max` when `actions_memory_max` (bytes) is given, and 0 to
+/// `actions/memory.max` when `actions_memory_max` (bytes) is given, and 1 to
 /// `actions/memory.zswap.writeback` where the kernel shows it.
 ///
 /// # Errors
@@ -476,7 +471,7 @@ pub fn delegate_in(
     if let Some(max) = actions_memory_max {
         write_memory_max(fs, &actions, max)?;
     }
-    let zswap_writeback = zswap_writeback_off(fs, &actions)?;
+    let zswap_writeback = zswap_writeback_on(fs, &actions)?;
     Ok(Delegation {
         root: root.to_owned(),
         actions,
@@ -485,11 +480,11 @@ pub fn delegate_in(
     })
 }
 
-/// Writes 0 to `cgroup`'s [`ZSWAP_WRITEBACK`]; [`ZswapWriteback::NotOffered`] when the
-/// kernel shows no such file.
-fn zswap_writeback_off(fs: &dyn CgroupFs, cgroup: &str) -> Result<ZswapWriteback, DelegateError> {
-    match fs.write(cgroup, ZSWAP_WRITEBACK, "0") {
-        Ok(()) => Ok(ZswapWriteback::Off),
+/// Writes 1 to `cgroup`'s [`ZSWAP_WRITEBACK`], whatever it reads; [`ZswapWriteback::NotOffered`]
+/// when the kernel shows no such file.
+fn zswap_writeback_on(fs: &dyn CgroupFs, cgroup: &str) -> Result<ZswapWriteback, DelegateError> {
+    match fs.write(cgroup, ZSWAP_WRITEBACK, "1") {
+        Ok(()) => Ok(ZswapWriteback::On),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ZswapWriteback::NotOffered),
         Err(e) => Err(io_err(fs, "write", cgroup, ZSWAP_WRITEBACK)(e)),
     }
