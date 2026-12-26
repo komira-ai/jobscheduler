@@ -170,7 +170,8 @@ fn main_exits_zero_for_a_passing_archive() {
     let code = release_main(
         command_line(&dir, NAME, VERSION)
             .into_iter()
-            .map(Into::into),
+            .map(Into::into)
+            .collect(),
     );
     assert_eq!(exit_text(code), exit_text(ExitCode::SUCCESS));
     assert!(dir.join("out.tar.gz").exists());
@@ -185,7 +186,8 @@ fn main_exits_one_for_a_refused_archive() {
     let code = release_main(
         command_line(&dir, NAME, "9.9.9")
             .into_iter()
-            .map(Into::into),
+            .map(Into::into)
+            .collect(),
     );
     assert_eq!(exit_text(code), exit_text(ExitCode::FAILURE));
 }
@@ -193,9 +195,9 @@ fn main_exits_one_for_a_refused_archive() {
 /// `main` exits 2 when a flag is missing, and 0 for `--help`.
 #[test]
 fn main_follows_the_parser_for_usage_errors_and_help() {
-    let usage = release_main([NAME, "--program", "js"].map(Into::into));
+    let usage = release_main(Vec::from([NAME, "--program", "js"].map(Into::into)));
     assert_eq!(exit_text(usage), exit_text(ExitCode::from(2)));
-    let help = release_main([NAME, "--help"].map(Into::into));
+    let help = release_main(Vec::from([NAME, "--help"].map(Into::into)));
     assert_eq!(exit_text(help), exit_text(ExitCode::SUCCESS));
 }
 
@@ -211,7 +213,7 @@ fn the_bare_version_flag_prints_the_name_and_version() {
         format!("{NAME} {VERSION}\n")
     );
     assert_eq!(
-        exit_text(release_main([NAME, "--version"].map(Into::into))),
+        exit_text(release_main(Vec::from([NAME, "--version"].map(Into::into)))),
         exit_text(ExitCode::SUCCESS)
     );
 }
@@ -233,7 +235,7 @@ fn check_unpacks_the_program_for_the_run_and_removes_the_tree() {
     let archive = stub_archive();
     fs::write(dir.join("in.tar.gz"), &archive).unwrap();
     let args = args(&dir, "p", "1.0.0");
-    let summary = check_with(&args, |path| {
+    let summary = check_with(&args, &|path| {
         assert_eq!(path, dir.join("scratch/p-1.0.0/bin/p"));
         assert_eq!(fs::read(path).unwrap(), b"#!stub");
         assert_eq!(
@@ -261,7 +263,7 @@ fn check_names_every_layout_defect_at_once() {
         tarball("p-1.0.0", &[("share/x", 0o644, vec![])]),
     )
     .unwrap();
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| panic!("not to run")).unwrap_err();
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| panic!("not to run")).unwrap_err();
     assert!(matches!(error, Error::Problems(_)));
     assert_eq!(error.to_string(), "VERSION is missing\nbin/p is missing");
     assert!(!dir.join("out.tar.gz").exists());
@@ -273,7 +275,7 @@ fn check_names_every_layout_defect_at_once() {
 fn check_refuses_when_the_run_prints_another_line() {
     let dir = scratch("check_run_refuses");
     fs::write(dir.join("in.tar.gz"), stub_archive()).unwrap();
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| stub_output("q 2\n")).unwrap_err();
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| stub_output("q 2\n")).unwrap_err();
     assert_eq!(
         error.to_string(),
         "bin/p --version prints 'q 2', not 'p 1.0.0'"
@@ -285,7 +287,7 @@ fn check_refuses_when_the_run_prints_another_line() {
 #[test]
 fn check_reports_an_archive_file_that_does_not_exist() {
     let dir = scratch("check_no_file");
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| stub_output("")).unwrap_err();
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| stub_output("")).unwrap_err();
     assert_eq!(
         error.to_string(),
         format!(
@@ -300,7 +302,7 @@ fn check_reports_an_archive_file_that_does_not_exist() {
 fn check_reports_a_file_that_is_not_an_archive() {
     let dir = scratch("check_garbage");
     fs::write(dir.join("in.tar.gz"), b"not an archive").unwrap();
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| stub_output("")).unwrap_err();
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| stub_output("")).unwrap_err();
     assert!(
         error
             .to_string()
@@ -315,7 +317,7 @@ fn check_reports_a_scratch_directory_that_cannot_be_made() {
     let dir = scratch("check_scratch_file");
     fs::write(dir.join("in.tar.gz"), stub_archive()).unwrap();
     fs::write(dir.join("scratch"), b"a file").unwrap();
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| stub_output("")).unwrap_err();
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| stub_output("")).unwrap_err();
     let bin = dir.join("scratch/p-1.0.0");
     assert!(
         error
@@ -331,7 +333,7 @@ fn check_reports_a_file_that_cannot_be_written() {
     let dir = scratch("check_file_blocked");
     fs::write(dir.join("in.tar.gz"), stub_archive()).unwrap();
     fs::create_dir_all(dir.join("scratch/p-1.0.0/VERSION")).unwrap();
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| stub_output("")).unwrap_err();
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| stub_output("")).unwrap_err();
     let version = dir.join("scratch/p-1.0.0/VERSION");
     assert!(
         error
@@ -347,7 +349,7 @@ fn check_reports_an_unpacked_tree_that_cannot_be_removed() {
     let dir = scratch("check_remove");
     fs::write(dir.join("in.tar.gz"), stub_archive()).unwrap();
     let root = dir.join("scratch/p-1.0.0");
-    let error = check_with(&args(&dir, "p", "1.0.0"), |_| {
+    let error = check_with(&args(&dir, "p", "1.0.0"), &|_| {
         fs::remove_dir_all(&root).unwrap();
         stub_output("p 1.0.0\n")
     })
@@ -367,7 +369,7 @@ fn check_reports_an_output_that_cannot_be_written() {
     fs::write(dir.join("in.tar.gz"), stub_archive()).unwrap();
     let mut args = args(&dir, "p", "1.0.0");
     args.out = dir.join("missing/out.tar.gz");
-    let error = check_with(&args, |_| stub_output("p 1.0.0\n")).unwrap_err();
+    let error = check_with(&args, &|_| stub_output("p 1.0.0\n")).unwrap_err();
     assert!(
         error
             .to_string()

@@ -235,11 +235,9 @@ fn write_tree(root: &Path, files: &Files) -> Result<(), Error> {
 /// Checks the archive named by `args`, running the unpacked program through `run`, and copies
 /// it to `args.out` when it passed. Returns the summary to print. Nothing is copied when there
 /// is a problem, and what was unpacked under `args.scratch` is removed again once the program
-/// ran, or once writing it failed.
-pub fn check_with(
-    args: &Args,
-    run: impl FnOnce(&Path) -> io::Result<Output>,
-) -> Result<String, Error> {
+/// ran, or once writing it failed. `run` is a trait object, so every caller runs one copy of this
+/// function.
+pub fn check_with(args: &Args, run: &dyn Fn(&Path) -> io::Result<Output>) -> Result<String, Error> {
     let dir = format!("{}-{}", args.program, args.version);
     let bytes = fs::read(&args.tarball).map_err(|source| Error::Read {
         path: args.tarball.display().to_string(),
@@ -272,16 +270,16 @@ pub fn check_with(
 
 /// [`check_with`], running the unpacked program for real.
 pub fn check(args: &Args) -> Result<String, Error> {
-    check_with(args, run_version)
+    check_with(args, &run_version)
 }
 
 /// The program's entry: parses `args` (the program's name first), checks the archive, prints
 /// the summary on stdout or the problems on stderr, one `js-mojo-release: <line>` each. Exits
 /// 0 on a pass, 1 on a refusal, and what the command line parser says (0 for help, 2 for a
 /// usage error) when the arguments do not parse. `--version` alone prints this program's own
-/// version, which is what the checker's own `--version` check of a program calls for.
-pub fn main(args: impl IntoIterator<Item = OsString>) -> ExitCode {
-    let args: Vec<OsString> = args.into_iter().collect();
+/// version, which is what the checker's own `--version` check of a program calls for. It takes a
+/// `Vec`, not any iterator, so the program and the tests run one copy of it.
+pub fn main(args: Vec<OsString>) -> ExitCode {
     // The checker's own `--version` flag takes a value, so the bare flag is answered here.
     if args
         .iter()

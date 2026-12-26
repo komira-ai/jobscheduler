@@ -383,3 +383,27 @@ fn problems_display_one_per_line() {
     let error = Error::Problems(vec!["a".to_owned(), "b".to_owned()]);
     assert_eq!(error.to_string(), "a\nb");
 }
+
+/// An error of the system names that error as its source, and a refusal has none: the chain a
+/// caller walks ends at the system's reason.
+#[test]
+fn system_errors_are_the_source_and_a_refusal_has_none() {
+    use std::error::Error as _;
+    let io = || io::Error::new(io::ErrorKind::NotFound, "gone");
+    let read = Error::Read {
+        path: "in.tar.gz".to_owned(),
+        source: io(),
+    };
+    let write = Error::Write {
+        path: "out".to_owned(),
+        source: io(),
+    };
+    for error in [read, Error::Archive(io()), write] {
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            Some("gone"),
+            "{error:?}"
+        );
+    }
+    assert!(Error::Problems(vec!["a".to_owned()]).source().is_none());
+}

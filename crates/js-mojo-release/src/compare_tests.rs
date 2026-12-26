@@ -96,7 +96,8 @@ fn text_times_are_left_out_by_their_value() {
 }
 
 /// The refusal code the Mojo `js` cannot read may be left out of a refusal or rejection line on
-/// standard error, in text and in JSON, and the verdict says so.
+/// standard error, in text and in JSON, with a code of letters, digits and dashes, and the
+/// verdict says so.
 #[test]
 fn the_refusal_code_may_be_left_out_on_standard_error() {
     let text = outcome(
@@ -133,6 +134,15 @@ fn the_refusal_code_may_be_left_out_on_standard_error() {
         verdict(
             &json,
             &outcome(3, "", "{\"message\":\"no host\",\"error\":\"refused\"}\n")
+        )
+        .0,
+        "same but the refusal code"
+    );
+    let digits = outcome(1, "", "js: refused: http2-reset: the stream was reset\n");
+    assert_eq!(
+        verdict(
+            &digits,
+            &outcome(1, "", "js: refused: the stream was reset\n")
         )
         .0,
         "same but the refusal code"
