@@ -49,13 +49,15 @@
 # komira main at the commit below, which has `json`, `crypto` and `containers` with its sorted map and set
 # (src/js_types depends on them, and on what they depend on: atomic_alias, awslc, encoding) and loads under
 # the buck2 release farm.yml installs. komira's own .buckconfig pins a newer buildrules than the one above;
-# the packages src/js_types builds analyze and build with the pin above. Only the pin above is read
+# the packages src/js_types builds analyze and build with the pin above. The commit is the one that makes
+# simd_ops's tests pass at a 64-byte SIMD width (the farm's x86_64 workers): src/js_state depends on db_sqlite,
+# whose closure holds simd_ops, so its tests run in that build. Only the pin above is read
 # (buildrules is one cell, and the root's pin wins). A bump is one change: this
 # line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
 # at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  commit_hash = 280bc80e2693bc0574eac9447ee52fff82fb93cb
+  commit_hash = 5d9d66e3016a49c99093a4e67cde98a1b94e82ef
 
 # The farm's linux x86_64 worker property set, for buildrules, which reads it from this (the root)
 # cell. In CI, komira's farm-connect action (.github/workflows/farm.yml) writes it under
