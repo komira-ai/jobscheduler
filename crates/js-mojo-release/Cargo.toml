@@ -31,6 +31,9 @@ clap.workspace = true
 # The archive: a gzip'd tar, read into memory.
 flate2.workspace = true
 tar.workspace = true
+# The JSON the programs of the client cases print, compared as values (src/compare.rs), and the
+# stand-in host's hello.
+serde_json.workspace = true
 thiserror.workspace = true
 
 # The client cases' driver alone, for Linux, where the farm runs it.
@@ -44,8 +47,6 @@ js-client = { path = "../js-client" }
 js-testkit = { path = "../js-testkit" }
 # The test CA, the server's certificate and the stand-in host's.
 rcgen.workspace = true
-# The hello's body, and the JSON the programs print.
-serde_json.workspace = true
 
 [lints]
 workspace = true

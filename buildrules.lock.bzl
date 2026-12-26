@@ -47,7 +47,7 @@ MANIFEST_SHA256 = {
     "crates/js-mdm/Cargo.toml": "4190ce953da0ef63c121fb995486980d85d5b364de7eda7d14d2ee919785f700",
     "crates/js-measure/Cargo.toml": "c6fc9b8d6b881e14fe2d9885d40fba747f8b9583c6994e011595c0037343c721",
     "crates/js-mojo-protoc/Cargo.toml": "156d4cb77f12619c943d6b7bc1d9af7aa1c70682a5e070a4b0712b79bc527583",
-    "crates/js-mojo-release/Cargo.toml": "fcf695132eecc5f190455e59b95bd1f9f3e42d04ca6dac6d49fc1b89c4418467",
+    "crates/js-mojo-release/Cargo.toml": "40f0630f33c1898c9126b269529bda2aa402fffe47fd1f306bc71d8d8c271feb",
     "crates/js-oci/Cargo.toml": "f11c6a3b325bf8a26e781531fd765bf5dc15b226982d42cc1e4b9a1e3814adb7",
     "crates/js-platform/Cargo.toml": "be6b79aa756ecdd57ddcd41437f9a6667565632aa06081d7d2538f0ad490b1c2",
     "crates/js-pool-fake/Cargo.toml": "8a2e4fc73e157feedcc5e517256efc4b1ed8bdf15d3c11a992cecba729d1d1de",

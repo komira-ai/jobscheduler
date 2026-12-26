@@ -1,3 +1,5 @@
-//! The checker of a Mojo program's release archive; it follows.
+//! The `js-mojo-release` program: forwards to the library.
 
-fn main() {}
+fn main() -> std::process::ExitCode {
+    js_mojo_release::main(std::env::args_os())
+}

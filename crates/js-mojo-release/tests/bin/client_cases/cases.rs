@@ -6,6 +6,8 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+pub use js_mojo_release::compare::Outcome;
+
 use crate::rig::{HOST_ID, Rig};
 
 /// The image the cases' jobs name: pinned by digest, as the service requires, and never pulled
@@ -37,16 +39,6 @@ pub struct Case {
     /// Whether the command is given no flag but its own: `--version` needs no server.
     bare: bool,
     token: Token,
-}
-
-/// What a program did with a case.
-pub struct Outcome {
-    /// The exit status, or -1 for a program a signal ended.
-    pub code: i32,
-    /// What it wrote on standard output.
-    pub stdout: String,
-    /// What it wrote on standard error.
-    pub stderr: String,
 }
 
 fn words(list: &[&str]) -> Vec<String> {

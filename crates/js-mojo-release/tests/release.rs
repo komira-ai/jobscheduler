@@ -219,6 +219,7 @@ fn the_bare_version_flag_prints_the_name_and_version() {
 /// A program that cannot be started is an error of the standard library, not a panic.
 #[test]
 fn run_version_reports_a_program_that_does_not_exist() {
+    let _guard = serial();
     let dir = scratch("run_version_missing");
     let error = run_version(&dir.join("nothing")).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::NotFound);

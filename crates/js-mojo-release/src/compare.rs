@@ -1,4 +1,5 @@
-//! How the program under test's output is held against the reference's: line by line, with the
+//! How the client cases (tests/bin/client_cases.rs) hold the output of the `js` under test
+//! against the reference's, the Rust `js`'s: line by line, with the
 //! times of a run left out and one documented allowance for the refusal codes.
 //!
 //! A line that parses as a JSON object or array has the value of every key ending in `Ms` (proto3
@@ -15,7 +16,16 @@
 
 use serde_json::Value;
 
-use crate::cases::Outcome;
+/// What a program did with a case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// The exit status, or -1 for a program a signal ended.
+    pub code: i32,
+    /// What it wrote on standard output.
+    pub stdout: String,
+    /// What it wrote on standard error.
+    pub stderr: String,
+}
 
 /// What the comparison of one case found.
 pub enum Verdict {
@@ -176,3 +186,7 @@ pub fn compare(reference: &Outcome, candidate: &Outcome) -> Verdict {
         (true, false) => Verdict::Same,
     }
 }
+
+#[cfg(test)]
+#[path = "compare_tests.rs"]
+mod tests;

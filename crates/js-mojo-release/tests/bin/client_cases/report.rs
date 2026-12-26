@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::cases::{Case, Outcome, expectation_problems};
-use crate::compare::{Verdict, compare};
+use js_mojo_release::compare::{Verdict, compare};
 
 /// Judges the run and renders its report. Returns the report's text and the problems that fail
 /// the run: a reference that is not as the cases expect, and every difference of the program

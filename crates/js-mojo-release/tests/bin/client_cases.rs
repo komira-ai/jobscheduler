@@ -20,7 +20,7 @@
 //!   output), so a server or setup that is not what the cases assume is told apart from a
 //!   program that differs;
 //! - the program under test to the reference, case by case: the same exit status, standard
-//!   output and standard error, as `compare.rs` defines "the same".
+//!   output and standard error, as `js_mojo_release::compare` (src/compare.rs) defines "the same".
 //!
 //! The report (`--report`) holds every case with both programs' exit status and output as they
 //! were, and the verdict; it is written whether the run passes or fails. The exit status is 0
@@ -32,9 +32,6 @@ use std::process::ExitCode;
 #[cfg(target_os = "linux")]
 #[path = "client_cases/cases.rs"]
 mod cases;
-#[cfg(target_os = "linux")]
-#[path = "client_cases/compare.rs"]
-mod compare;
 #[cfg(target_os = "linux")]
 #[path = "client_cases/pki.rs"]
 mod pki;
@@ -139,7 +136,7 @@ fn execute(args: &Args) -> Result<(), String> {
         Err(why) => {
             // The run stopped before the cases could be compared: the report says why.
             let text = format!("the run failed before the comparison:\n{why}\n");
-            report::write(&args.report, &text).and_then(|()| Err(why))
+            report::write(&args.report, &text).and(Err(why))
         }
     };
     // The run directories hold keys and the server's state, of no use once the report is
