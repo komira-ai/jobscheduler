@@ -28,7 +28,10 @@
 //!
 //! [`timeout_problems`] holds every step of the job to a `timeout-minutes` of its own, a whole
 //! number of minutes from 1, under the job's own `timeout-minutes`: a step the watchdog does not
-//! cover (no step but the two builds is under it) still cannot hang to the job's limit.
+//! cover (no step but the two builds is under it) still cannot hang to the job's limit. The build of
+//! the `buildrules` command line gets at least [`TOOL_COLD_MINUTES`], what it takes on the farm
+//! after a buildrules move, and the job's limit is above those of the two builds together, so a
+//! slow first build does not take the second one's time.
 
 use std::collections::BTreeMap;
 
@@ -51,6 +54,10 @@ pub const WORKERS_RUN: &str = "cargo xtask farm-workers --buck2 \"$RUNNER_TEMP/b
 /// The `args` of the build of the `buildrules` command line.
 pub const TOOL_ARGS: &str =
     "build buildrules//cli:buildrules --out ${{ runner.temp }}/bin/buildrules";
+/// The least `timeout-minutes` of that build, the time it takes when no result of buildrules is in
+/// the farm's cache, as after a move of the buildrules pin: its engine's tests run one after
+/// another. docs/farm.md, "Time limits", has the measurement.
+pub const TOOL_COLD_MINUTES: u32 = 184;
 /// The check of the generated build table with that command line.
 pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/buck2\" --buildrules \"$RUNNER_TEMP/bin/buildrules\" --patch \"$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch\" --summary \"$GITHUB_STEP_SUMMARY\" --repo \"$GITHUB_REPOSITORY\" --run-id \"$GITHUB_RUN_ID\"";
 /// The `args` of the lane's last buck2 command: `build //:ci //:mojo //:docs //:docs_check_dist
@@ -269,8 +276,9 @@ fn minutes(node: &Node) -> Option<u32> {
         .filter(|&m| m >= 1)
 }
 
-/// What is wrong with the time limits of the job `job`: it has one, and every step has one of
-/// its own, under the job's.
+/// What is wrong with the time limits of the job `job`: it has one, every step has one of its own,
+/// under the job's, the build of the `buildrules` command line has at least [`TOOL_COLD_MINUTES`],
+/// and the job's is above those of its buck2-farm steps together.
 pub fn timeout_problems(job: &Node) -> Vec<String> {
     let job_name = super::farm::JOB;
     let Some(limit) = minutes(job) else {
@@ -294,8 +302,28 @@ pub fn timeout_problems(job: &Node) -> Vec<String> {
                 "job {job_name}: step {} ({what}) may run {m} minutes, not under the job's {limit}",
                 i + 1
             )),
+            Some(m) if m < TOOL_COLD_MINUTES && is_tool_build(step) => problems.push(format!(
+                "job {job_name}: step {} ({what}) may run {m} minutes, under the {TOOL_COLD_MINUTES} it takes after a buildrules move",
+                i + 1
+            )),
             Some(_) => {}
         }
     }
+    let builds: u32 = steps(job)
+        .iter()
+        .filter(|s| ref_of(s, BUCK2_FARM).is_some())
+        .filter_map(minutes)
+        .sum();
+    if builds >= limit {
+        problems.push(format!(
+            "job {job_name}: its buck2-farm steps may run {builds} minutes together, not under the job's {limit}"
+        ));
+    }
     problems
+}
+
+/// Whether `step` is the build of the `buildrules` command line.
+fn is_tool_build(step: &Node) -> bool {
+    ref_of(step, BUCK2_FARM).is_some()
+        && scalars_at(step, "with").is_some_and(|with| with.get("args") == Some(&TOOL_ARGS))
 }
