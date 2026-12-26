@@ -128,12 +128,20 @@ fn files_under(root: &Path, dir: &str) -> Vec<String> {
     found
 }
 
+/// The label of js-agent's egress ruleset, which the guest image's test reads, and the file
+/// that `crates/js-agent/BUCK` exports under it.
+const RULESET: (&str, &str) = (
+    "//crates/js-agent:egress_ruleset.nft",
+    "src/egress/ruleset.nft",
+);
+
 /// Catches the VM files of this repository's js-agent package being built from something the
 /// plan does not ship: the build names js-vmm, the guest agent's crate and the image's tool,
 /// which ship with their dependencies (source, not tests); every other package its build
 /// files name by a `//` label is one of the build's own directories, but for the root's
 /// `buildrules.lock.bzl`, which `buildrules sync` writes from the shipped `Cargo.toml` and
-/// `Cargo.lock`. A label into another directory fails here until that directory ships.
+/// `Cargo.lock`, and js-agent's [`RULESET`], a file of a released crate's source, which ships as
+/// that crate does. A label into another directory fails here until that directory ships.
 #[test]
 fn this_repositorys_vm_files_are_built_from_what_ships() {
     let root = repo_root();
@@ -167,7 +175,9 @@ fn this_repositorys_vm_files_are_built_from_what_ships() {
         let (package, target) = label.split_once(':').expect("a label has a target");
         let dir = format!("{}/", package.trim_start_matches('/'));
         assert!(
-            (package == "//" && target == "buildrules.lock.bzl") || DIRS.contains(&dir.as_str()),
+            (package == "//" && target == "buildrules.lock.bzl")
+                || label == RULESET.0
+                || DIRS.contains(&dir.as_str()),
             "{label} is outside the VM files' build"
         );
     }
@@ -179,6 +189,7 @@ fn this_repositorys_vm_files_are_built_from_what_ships() {
         .expect("cargo metadata");
     assert!(out.status.success());
     let json = String::from_utf8(out.stdout).expect("utf-8");
+    named.insert("js-agent".to_owned());
     let roots: Vec<String> = named.into_iter().collect();
     let shipped = Metadata::parse(&json)
         .expect("metadata")
@@ -192,6 +203,12 @@ fn this_repositorys_vm_files_are_built_from_what_ships() {
     }
     assert!(is_shipped("crates/js-vmm/src/lib.rs", &shipped));
     assert!(is_shipped("crates/js-guest/src/main.rs", &shipped));
+    assert!(labels.contains(RULESET.0), "{labels:?}");
+    let exports = read(&root.join("crates/js-agent/BUCK")).expect("js-agent's BUCK");
+    assert!(exports.contains(&format!("src = \"{}\"", RULESET.1)));
+    let ruleset = format!("crates/js-agent/{}", RULESET.1);
+    assert!(root.join(&ruleset).is_file(), "{ruleset} exists");
+    assert!(is_shipped(&ruleset, &shipped), "{ruleset} ships");
     assert!(!is_shipped(
         "crates/js-vmm/tests/payload_store.rs",
         &shipped
