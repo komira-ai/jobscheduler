@@ -355,7 +355,9 @@ The same step builds `//images/vm-guest:test`. Its inputs are pinned, so it come
 unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either builds the kernel,
 the toolchain and the root again, which took 76 minutes on the farm in one build of the branch
 that added it (the build's log, from its start to the image action, queueing included), alongside
-`//:ci` and within the step's 120. It builds `//packaging/js-agent-vm:files` (the VM files) too, from that image,
+`//:ci` and within the step's 120. A change to js-agent's egress ruleset
+(`crates/js-agent/src/egress/ruleset.nft`), which the test also reads, runs the test again and
+builds no kernel. It builds `//packaging/js-agent-vm:files` (the VM files) too, from that image,
 js-vmm and Firecracker's pinned release; it is built again when one of them or `crates/js-vm-image`
 changed.
 
