@@ -171,7 +171,11 @@ fn assert_fixture_content(store: &PostgresStore) {
             expires_at: Some(StoreTime::from_duration(Duration::from_secs(4600))),
         })
     );
-    assert_eq!(store.get("t/gone").expect("get"), None, "expired and reaped");
+    assert_eq!(
+        store.get("t/gone").expect("get"),
+        None,
+        "expired and reaped"
+    );
 
     let keys = |prefix: &str| -> Vec<String> {
         store

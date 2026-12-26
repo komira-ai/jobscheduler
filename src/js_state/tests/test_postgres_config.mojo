@@ -305,7 +305,7 @@ def test_several_hosts_are_refused() raises:
     Catches the first host of a list taken and the rest dropped without a word."""
     var text = "the state store URL names more than one host; this client connects to one"
     for url in [
-        "postgres://10.0.0.7,db-b.example/kbf",
+        "postgres://192.0.2.7,db-b.example/kbf",
         "postgres://u@a:5432,b:5433/kbf",
         "postgres://h/kbf?host=a,b",
     ]:
@@ -515,7 +515,7 @@ def test_a_root_certificate_file_that_cannot_be_used_is_refused() raises:
         var head = _BASE + "?sslmode=" + String(mode) + "&sslrootcert="
         var gone = _refused_text(head + missing)
         assert_true(gone.startswith(prefix + missing + ": "), gone)
-        assert_true(len(gone) > len(prefix + missing + ": "), gone)
+        assert_true(gone.byte_length() > (prefix + missing + ": ").byte_length(), gone)
         for file in [empty, text]:
             assert_equal(
                 _refused_text(head + file),

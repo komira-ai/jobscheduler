@@ -479,7 +479,7 @@ def test_the_database_clock_judges_expiry(server: TestServer) raises:
         "the database's now is the wall clock, not the origin",
     )
     assert_equal(store.reap_expired(), 1, "only d/zero is due")
-    var rows = store.changes(Revision.ZERO, 100).rows
+    var rows = store.changes(Revision.ZERO, 100).rows.copy()
     var expired = List[String]()
     for row in rows:
         if row.event.is_expire():

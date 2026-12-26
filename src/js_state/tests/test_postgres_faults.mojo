@@ -79,7 +79,7 @@ def _config(server: TestServer, db: String, schema: String) raises -> PostgresCo
     var config = PostgresConfig.parse(server.config_url(db))
     config = config^.with_schema(schema)
     config = config^.with_application_name(schema)
-    apply(config.copy(), embedded(), latest())
+    _ = apply(config.copy(), embedded(), latest())
     return config^
 
 
@@ -272,10 +272,12 @@ struct _Cells(Movable):
         self.third = AtomicI32(Int32(0))
 
 
-def _spin(flag: AtomicI32, what: String) raises:
-    """Polls until `flag` is set; fails after a bound of polls."""
+def _spin[o: Origin[mut=True]](flag: Pointer[AtomicI32, o], what: String) raises:
+    """Polls until `flag` is set; fails after a bound of polls. The flag is
+    read through a pointer on every poll: a reference argument may be read
+    once for the whole loop, and the other thread's store never seen."""
     for _ in range(_POLLS):
-        if flag.load() != Int32(0):
+        if flag[].load() != Int32(0):
             return
         sleep(_POLL_S)
     raise Error(what + ": never happened")
@@ -316,7 +318,7 @@ struct _PoolRun[so: Origin[mut=False], to: Origin[mut=False], wo: Origin[mut=Tru
         ref cells = self.cells[]
         var queued = _named(self.app) + " AND wait_event_type = 'Lock'"
         if tid == 0:
-            _spin(cells.held, "the held transaction")
+            _spin(Pointer(to=cells.held), "the held transaction")
             _commit_put(store, "second")
         elif tid == 1:
             var pending = store.begin(_put("held"))
@@ -327,10 +329,10 @@ struct _PoolRun[so: Origin[mut=False], to: Origin[mut=False], wo: Origin[mut=Tru
                 2,
                 "the pool grew to two",
             )
-            _spin(cells.third, "the third call")
+            _spin(Pointer(to=cells.third), "the third call")
             _ = pending^.commit()
         else:
-            _spin(cells.held, "the held transaction")
+            _spin(Pointer(to=cells.held), "the held transaction")
             _until(server, self.db, "the second call queued on the commit head", queued, 1)
             cells.third.store(Int32(1))
             _ = store.get("held")
@@ -386,7 +388,7 @@ struct _RefusedRun[so: Origin[mut=False], to: Origin[mut=False], wo: Origin[mut=
         ref store = self.store[]
         ref cells = self.cells[]
         if tid == 0:
-            _spin(cells.held, "the held transaction")
+            _spin(Pointer(to=cells.held), "the held transaction")
             _commit_put(store, "second")
             return
         var pending = store.begin(_put("held"))
@@ -453,7 +455,7 @@ def test_a_connection_the_server_refuses_does_not_take_a_pool_slot(
     var config = PostgresConfig.parse(url)
     config = config^.with_schema("s_refused")
     config = config^.with_application_name("s_refused")
-    apply(config.copy(), embedded(), latest())
+    _ = apply(config.copy(), embedded(), latest())
     _until(server, db, "the installer's backends to exit", "usename = 'kbf_fault_pool'", 0)
     config = config^.with_max_connections(3)
     var store = _open_when_the_slot_is_free(config)
@@ -485,8 +487,8 @@ def test_a_store_whose_tables_were_dropped_fails_its_calls_and_recovers_when_the
         assert_true(Bool(said), "a call on dropped tables fails")
         var error = said.value().copy()
         assert_true(error.is_failed(), "a failure: " + String(error))
-        assert_true(len(error.message) > 0, "the failure says why")
-    apply(config.copy(), embedded(), latest())
+        assert_true(error.message.byte_length() > 0, "the failure says why")
+    _ = apply(config.copy(), embedded(), latest())
     _commit_put(store, "k")
     assert_true(_has(store, "k"), "the store recovered")
 

@@ -168,16 +168,18 @@ def _until_waiting(
     raise Error(what + ": never happened")
 
 
-def _spin(mut flag: AtomicI64) -> Bool:
-    """Polls until `flag` is raised; false after a bound of polls."""
+def _spin[o: Origin[mut=True]](flag: Pointer[AtomicI64, o]) -> Bool:
+    """Polls until `flag` is raised; false after a bound of polls. The flag is
+    read through a pointer on every poll: a reference argument may be read
+    once for the whole loop, and the other thread's store never seen."""
     for _ in range(_FLAG_TRIES):
-        if flag.load() != 0:
+        if flag[].load() != 0:
             return True
         sleep(_FLAG_NAP)
     return False
 
 
-def _wait_for(mut flag: AtomicI64, what: String) raises:
+def _wait_for[o: Origin[mut=True]](flag: Pointer[AtomicI64, o], what: String) raises:
     """`_spin`, raising when the flag never rose."""
     if not _spin(flag):
         raise Error(what + ": never happened")
@@ -226,7 +228,7 @@ struct _Hold[wo: Origin[mut=True]](ClaimDecider):
     def decide[R: TxnRead](mut self, mut view: R) -> Optional[Txn]:
         ref cells = self.cells[]
         _raise(cells.held)
-        if not _spin(cells.queued):
+        if not _spin(Pointer(to=cells.queued)):
             self.failure = "the batch never queued"
         return Optional[Txn](self.txn.copy())
 
@@ -254,16 +256,21 @@ struct _Declines(ClaimDecider):
 struct _Stamp(TxnBuilder):
     """A stamped transaction that creates `w/a`."""
 
+    def __init__(out self):
+        pass
+
     def build(mut self, now: StoreTime) -> Optional[Txn]:
         return Optional[Txn](Txn().put("w/a", "1", Cond.absent()))
 
 
-struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
+struct _Scene[
+    so: Origin[mut=False], vo: Origin[mut=False], wo: Origin[mut=True]
+](ForkJoinBody):
     """One scene of threads on one store: thread 0 holds and polls, the others
     write."""
 
     var store: Pointer[_Db, Self.so]
-    var server: Pointer[TestServer, Self.so]
+    var server: Pointer[TestServer, Self.vo]
     var cells: Pointer[_Cells, Self.wo]
     var scene: Int
     var db: String
@@ -271,7 +278,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
     def __init__(
         out self,
         store: Pointer[_Db, Self.so],
-        server: Pointer[TestServer, Self.so],
+        server: Pointer[TestServer, Self.vo],
         cells: Pointer[_Cells, Self.wo],
         scene: Int,
         var db: String,
@@ -313,7 +320,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
             var out = held^.commit()
             assert_true(len(out) == 1 and out[0].is_ok(), "A commits")
             return
-        _wait_for(cells.held, "A holds the head")
+        _wait_for(Pointer(to=cells.held), "A holds the head")
         var outcome = store.txn(
             Txn().put(String("w/") + String(tid - 1), "v", Cond.any())
         )
@@ -334,7 +341,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
             assert_true(result.is_committed(), String(result))
             _ = cells.rev.fetch_add(Int64(result.commit_value().revision.n))
         elif tid == 1:
-            _wait_for(cells.held, "the decision is under way")
+            _wait_for(Pointer(to=cells.held), "the decision is under way")
             var outcome = store.txn(Txn().put("other", "v", Cond.absent()))
             assert_true(
                 outcome.is_ok(),
@@ -343,7 +350,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
             _ = cells.ok.fetch_add(Int64(outcome.commit().revision.n))
             _raise(cells.done)
         else:
-            _wait_for(cells.held, "the decision is under way")
+            _wait_for(Pointer(to=cells.held), "the decision is under way")
             _until_waiting(
                 self.server[], self.db, 1, "the batch queues behind the decision"
             )
@@ -364,7 +371,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
             else:
                 _ = a^
             return
-        _wait_for(cells.held, "A holds its reservation")
+        _wait_for(Pointer(to=cells.held), "A holds its reservation")
         var b = store.txn(Txn().put("k", "b", Cond.absent()))
         if self.scene == _ABSENT:
             if b == Outcome.err(Conflict(0, String("k"))):
@@ -406,7 +413,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
                 raise e^
             conn.close()
             return
-        _wait_for(cells.held, "the old writer holds the head")
+        _wait_for(Pointer(to=cells.held), "the old writer holds the head")
         var outcome = store.txn(Txn().put("new", "n", Cond.any()))
         assert_true(outcome.is_ok(), "the batch commits: " + String(outcome))
         _ = cells.rev.fetch_add(Int64(outcome.commit().revision.n))
@@ -428,12 +435,12 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
             assert_equal(hold.failure, "", "the decision waited for the batch")
             assert_true(result.is_committed(), String(result))
         elif tid == 1:
-            _wait_for(cells.held, "the decision is under way")
+            _wait_for(Pointer(to=cells.held), "the decision is under way")
             var outcome = store.txn(Txn().put("shared", "batch", Cond.any()))
             assert_true(outcome.is_ok(), "the batch commits: " + String(outcome))
             _raise(cells.done)
         else:
-            _wait_for(cells.held, "the decision is under way")
+            _wait_for(Pointer(to=cells.held), "the decision is under way")
             _until_waiting(
                 self.server[], self.db, 1, "the batch waits for the head at its tail"
             )
@@ -454,7 +461,7 @@ struct _Scene[so: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
             var out = held^.commit()
             assert_true(len(out) == 1 and out[0].is_ok(), "the holder commits")
             return
-        _wait_for(cells.held, "the holder holds the head")
+        _wait_for(Pointer(to=cells.held), "the holder holds the head")
         var stamp = _Stamp()
         var result = store.txn_stamped(stamp)
         assert_true(Bool(result), "the stamped transaction built a write")

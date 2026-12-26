@@ -498,7 +498,7 @@ def test_a_contract_row_names_the_first_contract_version_above_the_range() raise
         " version 4 removed something this kbf uses: run the kbf release that"
         " matches the database",
     )
-    assert_equal(_judged(_rows(kinds[:3]), Supported(2, 3)), "3")
+    assert_equal(_judged(_rows(List[String](kinds[:3])), Supported(2, 3)), "3")
 
 
 def test_contiguous_names_the_version_the_rows_skip() raises:

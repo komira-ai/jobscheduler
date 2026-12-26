@@ -140,22 +140,24 @@ def _applied(config: PostgresConfig, set: List[Migration], upto: UInt32) raises 
 
 def _apply_refusal(config: PostgresConfig, set: List[Migration], upto: UInt32) raises -> String:
     """The text of the error `apply` fails with."""
+    var ran = String()
     try:
-        var out = apply(config, set, upto)
-        raise Error("apply was expected to fail and ran: " + String(out))
+        ran = String(apply(config, set, upto))
     except e:
         return String(e)
+    raise Error("apply was expected to fail and ran: " + ran)
 
 
 def _within_refusal(
     config: PostgresConfig, set: List[Migration], upto: UInt32, wait_ns: UInt64
 ) raises -> String:
     """The text of the error `apply_within` fails with."""
+    var ran = String()
     try:
-        var out = apply_within(config, set, upto, wait_ns)
-        raise Error("apply_within was expected to fail and ran: " + String(out))
+        ran = String(apply_within(config, set, upto, wait_ns))
     except e:
         return String(e)
+    raise Error("apply_within was expected to fail and ran: " + ran)
 
 
 def _current(config: PostgresConfig) raises -> UInt32:
@@ -168,11 +170,12 @@ def _current(config: PostgresConfig) raises -> UInt32:
 
 def _current_refusal(config: PostgresConfig) raises -> String:
     """The text of the error `current` fails with."""
+    var said = String()
     try:
-        var v = current(config)
-        raise Error("current was expected to fail and said " + String(v))
+        said = String(current(config))
     except e:
         return String(e)
+    raise Error("current was expected to fail and said " + said)
 
 
 def _open(config: PostgresConfig) raises -> _Pg:
@@ -197,12 +200,16 @@ def _refusal(config: PostgresConfig) raises -> String:
 
 def _put(store: _Pg, key: String) raises:
     """An unconditional put that must commit."""
+    var committed = False
+    var said = String()
     try:
         var outcome = store.txn(Txn().put(key, "v", Cond.any()))
-        if not outcome.is_ok():
-            raise Error("an unconditional put did not commit: " + String(outcome))
+        committed = outcome.is_ok()
+        said = String(outcome)
     except e:
         raise Error("put " + key + ": " + String(e))
+    if not committed:
+        raise Error("put " + key + ": an unconditional put did not commit: " + said)
 
 
 def _has(store: _Pg, key: String) raises -> Bool:
@@ -238,14 +245,14 @@ def _pack(from_version: Optional[UInt32], to: UInt32, ran: List[UInt32]) -> Int6
     return Int64((1 << 40) | (_mask(ran) << 16) | (Int(to) << 8) | _from_code(from_version))
 
 
-def _packed(out: Outcome) -> Int64:
-    """`out` as `_pack` writes it."""
-    return _pack(out.from_version, out.to, out.ran)
+def _packed(outcome: Outcome) -> Int64:
+    """`outcome` as `_pack` writes it."""
+    return _pack(outcome.from_version, outcome.to, outcome.ran)
 
 
-def _assert_outcome(out: Outcome, from_version: Optional[UInt32], to: UInt32, ran: List[UInt32], what: String) raises:
-    """`out` is the outcome of `from_version`, `to` and `ran`."""
-    assert_equal(_packed(out), _pack(from_version, to, ran), what + ": " + String(out))
+def _assert_outcome(outcome: Outcome, from_version: Optional[UInt32], to: UInt32, ran: List[UInt32], what: String) raises:
+    """`outcome` is the outcome of `from_version`, `to` and `ran`."""
+    assert_equal(_packed(outcome), _pack(from_version, to, ran), what + ": " + String(outcome))
 
 
 def _versions(*vs: UInt32) -> List[UInt32]:
@@ -372,6 +379,10 @@ struct _Fixed(Movable):
         self.n = n
         self.child = child^
 
+    def into_child(deinit self) -> _Pg:
+        """The serving child, the rest dropped."""
+        return self.child^
+
 
 struct _Cells(Movable):
     """What the threads of the migration test change."""
@@ -389,15 +400,18 @@ struct _Cells(Movable):
         self.migrated = AtomicI64(Int64(0))
         self.abort = AtomicI64(Int64(0))
 
-    def await_migrated(self) raises:
-        """Returns once the migration is done; fails if it never is."""
-        for _ in range(_POLLS):
-            if self.migrated.load() != Int64(0):
-                return
-            if self.abort.load() != Int64(0):
-                raise Error("the migration thread failed")
-            sleep(0.01)
-        raise Error("the migration never finished")
+
+
+def _await_migrated[o: Origin[mut=True]](cells: Pointer[_Cells, o]) raises:
+    """Returns once the migration is done; fails if it never is. Read through
+    the pointer each poll: a reference argument can be read once per loop."""
+    for _ in range(_POLLS):
+        if cells[].migrated.load() != Int64(0):
+            return
+        if cells[].abort.load() != Int64(0):
+            raise Error("the migration thread failed")
+        sleep(0.01)
+    raise Error("the migration never finished")
 
 
 comptime _WORKERS = 4
@@ -458,7 +472,7 @@ struct _Under[fo: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
         """Writes after the migration."""
         ref fixed = self.fixed[]
         ref cells = self.cells[]
-        cells.await_migrated()
+        _await_migrated(self.cells)
         for i in range(_WRITES_EACH):
             _put(fixed.child, "after" + String(tid) + "_" + String(i))
         _ = cells.finished.fetch_add(Int64(1))
@@ -492,7 +506,7 @@ def test_migrating_to_n_plus_1_leaves_the_serving_n_child_working(server: TestSe
     assert_equal(counts[1], 0, String(counts[1]) + " writes failed while the schema was migrated")
     assert_equal(_current(installer), n + 1)
     assert_true(_has(fixed.child, "before"), "the child still reads its rows")
-    var restarted = fixed.child^.reopen()
+    var restarted = fixed^.into_child().reopen()
     _put(restarted, "restarted")
     var next = _open(_with_supported(installer, 1, n + 1))
     _put(next, "child_n_plus_1")
@@ -598,7 +612,7 @@ def test_a_migration_that_fails_is_rolled_back_whole(server: TestServer) raises:
     assert_true(why.startswith(prefix), why)
     assert_true("nosuch" in why, why)
     assert_equal(_current(config), n)
-    var half = server.column("schema_rolled_back", "SELECT to_regclass('kbf_state.half')::text")
+    var half = server.column("schema_rolled_back", "SELECT coalesce(to_regclass('kbf_state.half')::text, '')")
     assert_equal(half[0], "", "the first statement of the failed migration remained")
 
 
@@ -734,7 +748,7 @@ struct _Held(Movable):
         self.first = AtomicI64(Int64(0))
         self.second = AtomicI64(Int64(0))
 
-    def answer(self, tid: Int, value: Int64):
+    def answer(mut self, tid: Int, value: Int64):
         """Records the answer of applier `tid`."""
         if tid == 0:
             self.first.store(value)
@@ -748,7 +762,9 @@ struct _Held(Movable):
         return self.second.load()
 
 
-struct _Queued[fo: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
+struct _Queued[
+    fo: Origin[mut=False], so: Origin[mut=False], wo: Origin[mut=True]
+](ForkJoinBody):
     """Threads 0 to `appliers - 1` apply the embedded set up to `upto` with a
     long wait; the last thread polls the server until `waiters` sessions queue
     for the schema lock (the applier threads must not have answered by then),
@@ -756,7 +772,7 @@ struct _Queued[fo: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
 
     var config: Pointer[PostgresConfig, Self.fo]
     var held: Pointer[_Held, Self.wo]
-    var set: Pointer[List[Migration], Self.fo]
+    var set: Pointer[List[Migration], Self.so]
     var appliers: Int
     var waiters: Int64
     var upto: UInt32
@@ -764,7 +780,7 @@ struct _Queued[fo: Origin[mut=False], wo: Origin[mut=True]](ForkJoinBody):
     def __init__(
         out self,
         config: Pointer[PostgresConfig, Self.fo],
-        set: Pointer[List[Migration], Self.fo],
+        set: Pointer[List[Migration], Self.so],
         held: Pointer[_Held, Self.wo],
         appliers: Int,
         upto: UInt32,
@@ -893,9 +909,6 @@ def test_a_migration_gives_up_when_a_table_it_alters_is_in_use(server: TestServe
     assert_equal(half[0], "0", "the first statement of the rolled back migration remained")
 
 
-# ---- refused connections --------------------------------------------------------
-
-
 def test_a_refused_connection_does_not_name_the_database(server: TestServer) raises:
     """A database that does not exist is refused with the fixed phrase and its
     SQLSTATE, not the server's FATAL text that quotes the database: in `apply`
@@ -932,9 +945,6 @@ def test_a_refusal_of_the_opening_statements_is_not_busy(server: TestServer) rai
     var why = _within_refusal(config, embedded(), 1, 5_000_000_000)
     assert_true(why.startswith("state database: "), why)
     assert_true(why != _BUSY, why)
-
-
-# ---- the test database ---------------------------------------------------------
 
 
 def test_a_test_database_has_the_state_schema_and_a_store_runs_on_it(server: TestServer) raises:

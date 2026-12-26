@@ -89,9 +89,11 @@ def _fresh_name() raises -> String:
     return name^
 
 
-def _waiters(conn: PgConnection, app: String) raises -> Int:
-    """How many sessions named `app` wait on a lock, read on `conn`."""
-    var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
+def _waiters(
+    mut conn: PgConnection, mut rt: BlockingRuntime[NoopSink], app: String
+) raises -> Int:
+    """How many sessions named `app` wait on a lock, read on `conn`, which
+    `rt` drives."""
     ref reactor = rt.reactor()
     var rows = conn.query[BlockingRuntime[NoopSink]](
         reactor,
@@ -177,7 +179,7 @@ struct _Interleave[
             var queued = False
             for _ in range(WAIT_POLLS):
                 sleep(POLL_S)
-                if _waiters(conn, app) > 0:
+                if _waiters(conn, rt, app) > 0:
                     queued = True
                     break
             conn.close()
@@ -219,14 +221,21 @@ struct PostgresBackend(Backend):
     def open(self, clock: ManualClock) raises -> Self.S:
         """Opens an empty store in a new schema on a copy of `clock`."""
         var name = _fresh_name()
+        var config: PostgresConfig
         try:
-            var config = (
+            config = (
                 PostgresConfig.parse(self.url)
                 .with_schema(name)
                 .with_application_name(name)
             )
-            var set = embedded()
+        except e:
+            raise Error(String(e))
+        var set = embedded()
+        try:
             _ = apply(config, set, latest_of(set))
+        except e:
+            raise Error(String(e))
+        try:
             return (
                 PostgresStore[ManualClock]
                 .open(config^)
@@ -294,11 +303,11 @@ struct PostgresBackend(Backend):
             second^,
         )
         fork_join(body, 2)
-        if len(cells.failure) > 0:
+        if cells.failure.byte_length() > 0:
             raise Error(cells.failure)
         if cells.first:
-            return cells.first
-        return cells.second
+            return cells.first.copy()
+        return cells.second.copy()
 
 
 def test_c1_cas_is_linearizable(url: String) raises:
@@ -421,4 +430,6 @@ def main() raises:
     test_a_stamped_transaction_is_built_from_the_store_clock(url)
     test_a_batched_get_reads_each_live_key_once_in_key_order(url)
     test_sequence_revisions_fail_c5(url)
+    # The server lives to here: a value ends after its last use.
+    server.stop()
     print("test_postgres_conformance: PASS")
