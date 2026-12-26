@@ -1,0 +1,78 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The size estimator of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust
+# crate `js-sizing`. The package holds the keys and runs, the per-key summary with its stored form, the map of
+# summaries that answers an estimate, the profile with its CPU and memory curves, the tail spans, the run curves,
+# the class curve, the job curve and the host sum, on komira's `containers` (the sorted map the tables keep their keys
+# in) and `hashing` (the checksum of a stored summary).
+#
+# `buck2 build //src/js_sizing:js_sizing` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_sizing",
+    srcs = glob(["js_sizing/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/containers:containers",
+        "komira//src/hashing:hashing",
+    ],
+    test_srcs = [
+        "tests/test_calibration.mojo",
+        "tests/test_class_curve.mojo",
+        "tests/test_class_curve_convert.mojo",
+        "tests/test_cpu.mojo",
+        "tests/test_curve.mojo",
+        "tests/test_equality.mojo",
+        "tests/test_flat_cpu.mojo",
+        "tests/test_host_sum.mojo",
+        "tests/test_host_sum_fit.mojo",
+        "tests/test_job_curve.mojo",
+        "tests/test_life.mojo",
+        "tests/test_median.mojo",
+        "tests/test_memory.mojo",
+        "tests/test_memory_agree.mojo",
+        "tests/test_memory_ahead.mojo",
+        "tests/test_memory_curve.mojo",
+        "tests/test_memory_first_run.mojo",
+        "tests/test_memory_mean.mojo",
+        "tests/test_memory_mean_at.mojo",
+        "tests/test_memory_mixed.mojo",
+        "tests/test_memory_remaining.mojo",
+        "tests/test_memory_spans.mojo",
+        "tests/test_memory_windows.mojo",
+        "tests/test_orderings.mojo",
+        "tests/test_profile.mojo",
+        "tests/test_profile_check.mojo",
+        "tests/test_recent_peak.mojo",
+        "tests/test_reference.mojo",
+        "tests/test_run_curves.mojo",
+        "tests/test_run_curves_stored.mojo",
+        "tests/test_safety.mojo",
+        "tests/test_stand_in.mojo",
+        "tests/test_storage.mojo",
+        "tests/test_stored_class.mojo",
+        "tests/test_stored_fixtures.mojo",
+        "tests/test_stored_key.mojo",
+        "tests/test_surface.mojo",
+        "tests/test_swap.mojo",
+        "tests/test_tail.mojo",
+    ],
+    # The stored-record fixtures of the Rust crate, staged for the one test that reads them.
+    test_data = {
+        "tests/test_stored_fixtures.mojo": {
+            "src/js_sizing/tests/fixtures/class.bin": "//crates/js-sizing:tests/fixtures/class.bin",
+            "src/js_sizing/tests/fixtures/key_cfg.bin": "//crates/js-sizing:tests/fixtures/key_cfg.bin",
+            "src/js_sizing/tests/fixtures/key_no_cfg.bin": "//crates/js-sizing:tests/fixtures/key_no_cfg.bin",
+            "src/js_sizing/tests/fixtures/memory_checks.bin": "//crates/js-sizing:tests/fixtures/memory_checks.bin",
+            "src/js_sizing/tests/fixtures/run_curves.bin": "//crates/js-sizing:tests/fixtures/run_curves.bin",
+            "src/js_sizing/tests/fixtures/summary_v1.bin": "//crates/js-sizing:tests/fixtures/summary_v1.bin",
+            "src/js_sizing/tests/fixtures/summary_v2.bin": "//crates/js-sizing:tests/fixtures/summary_v2.bin",
+            "src/js_sizing/tests/fixtures/summary_v3.bin": "//crates/js-sizing:tests/fixtures/summary_v3.bin",
+            "src/js_sizing/tests/fixtures/tail_spans.bin": "//crates/js-sizing:tests/fixtures/tail_spans.bin",
+        },
+    },
+    visibility = ["PUBLIC"],
+)
