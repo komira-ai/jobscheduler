@@ -1,0 +1,85 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The client of the job service, in Mojo (docs/design/mojo-jobscheduler.md, step J4): the port of the parts of the Rust
+# crate `js-client` that `js` uses: the `--server` rule, the owner-only token file, `JobClient` (one unary gRPC call at
+# a time, on komira's `grpc` and `http_client`), how a failed call is classified (did it reach the server?), and the
+# loops over the calls (wait for a job, follow its logs, submit with retries).
+#
+# `buck2 build //src/js_client:js_client` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_client",
+    srcs = glob(["js_client/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_job_surface:js_job_surface",
+        "//src/js_proto:js_proto",
+        "//src/js_types:js_types",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/connect:connect",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
+        "komira//src/grpc:grpc",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/http_server:http_server",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/retry:retry",
+        "komira//src/runtime_paths:runtime_paths",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+        "komira//third_party/s2n-tls:s2n",
+    ],
+    test_srcs = [
+        "tests/test_connect.mojo",
+        "tests/test_dropped.mojo",
+        "tests/test_error.mojo",
+        "tests/test_job_client.mojo",
+        "tests/test_loops.mojo",
+        "tests/test_server_url.mojo",
+        "tests/test_token.mojo",
+    ],
+    test_data = {
+        "tests/test_job_client.mojo": {
+            "src/http_core/tests/fixtures/tls/leaf_cert.pem": "komira//src/http_core:tests/fixtures/tls/leaf_cert.pem",
+            "src/http_core/tests/fixtures/tls/leaf_key.pem": "komira//src/http_core:tests/fixtures/tls/leaf_key.pem",
+            "src/http_core/tests/fixtures/tls/root_ca.pem": "komira//src/http_core:tests/fixtures/tls/root_ca.pem",
+        },
+    },
+    visibility = ["PUBLIC"],
+)
