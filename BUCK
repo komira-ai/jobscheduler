@@ -106,6 +106,8 @@ filegroup(
         "//src/js_elastic_conformance:js_elastic_conformance",
         "//src/js_elastic_fake:js_elastic_fake",
         "//src/js_job_surface:js_job_surface",
+        "//src/js_jobs:js_jobs",
+        "//src/js_jobs_suite:js_jobs_suite",
         "//src/js_proto:js_proto",
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",

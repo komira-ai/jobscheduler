@@ -74,6 +74,7 @@ mojo_library(
         "tests/test_fake_flaws.mojo",
         "tests/test_fake_flaws_scan.mojo",
         "tests/test_fake_races.mojo",
+        "tests/test_recording.mojo",
         "tests/test_rust_file.mojo",
         "tests/test_scan.mojo",
         "tests/test_shared.mojo",

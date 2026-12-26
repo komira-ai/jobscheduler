@@ -9,3 +9,12 @@ cargo_package(
         "tests/golden",
     ],
 )
+
+# The stored-format goldens (job rows an earlier release wrote), which the Mojo package src/js_jobs decodes in its tests
+# (its `test_data`); exported by reference, so the directory stays at its path.
+export_file(
+    name = "tests/golden",
+    src = "tests/golden",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
