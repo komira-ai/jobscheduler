@@ -39,19 +39,25 @@
 # of the pages and the site built behind them, with check-dist and the publish bundle on it, the API
 # reference of the protos, the CLI reference of `js` and the skill bundle that docs/docs.toml's [api] and
 # [skill] ask for, and `:docs_mcp`, the site's MCP server (protomcp and the catalog `protodoc catalog`
-# writes, docs/mcp.md), which the root BUCK calls; no release tag holds it yet. A bump is one change: this
+# writes, docs/mcp.md), which the root BUCK calls; no release tag holds it yet. On a platform with no ISA
+# level, which platforms/BUCK's is, its rules compile x86-64 code for one fixed CPU level, x86-64-v3, in
+# Mojo, Rust, Zig and C (its rules/isa.bzl, DEFAULT_X86_64_LEVEL). Mojo needs it: without `--target-cpu` a
+# test is compiled for the CPU of whichever worker compiles it, and its result can depend on the worker.
+# The Mojo here is that of the komira packages src/ builds on; the packages of src/ use komira's Mojo
+# rules, whose toolchain names the same CPU. The commit is also the first with that level in Mojo whose
+# `//cli:buildrules`, which the farm lane builds, loads from another repository. A bump is one change: this
 # line, then the generated tables if `buildrules check` finds them stale (docs/farm.md, "A stale table: the
 # fix is a patch of the run", takes them from the farm), and the farm lane's run of the new pin.
 [external_cell_buildrules]
   git_origin = https://github.com/komira-ai/buildrules
-  commit_hash = e4921f02fb38a4bdd8b00b6bcc0c9329afb2575d
+  commit_hash = 51aa2c3ea4af06b5781f5c4914fa001ae6359f83
 
 # komira main at the commit below, which has `json`, `crypto` and `containers` with its sorted map and set
 # (src/js_types depends on them, and on what they depend on: atomic_alias, awslc, encoding) and loads under
-# the buck2 release farm.yml installs. komira's own .buckconfig pins a newer buildrules than the one above;
-# the packages src/js_types builds analyze and build with the pin above. The commit is the one that makes
-# simd_ops's tests pass at a 64-byte SIMD width (the farm's x86_64 workers): src/js_state depends on db_sqlite,
-# whose closure holds simd_ops, so its tests run in that build. Only the pin above is read
+# the buck2 release farm.yml installs. komira's own .buckconfig pins buildrules at an ancestor of the commit
+# above; the packages src/ builds on build with the pin above. The commit is the one that makes simd_ops's
+# tests pass at a 64-byte SIMD width as well as at the 32 bytes of the CPU level above: src/js_state depends
+# on db_sqlite, whose closure holds simd_ops, so its tests run in that build. Only the pin above is read
 # (buildrules is one cell, and the root's pin wins). A bump is one change: this
 # line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
 # at the new commit.
