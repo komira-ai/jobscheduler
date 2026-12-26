@@ -417,15 +417,12 @@ def list_live_jobs_judges_the_row_not_the_entry[B: Backend](backend: B) raises:
     expect_strings(
         _page_ids(page), kept, name, "an entry trusted over its row"
     )
+    var entry_kept = False
     try:
-        var entries = rig.jobs.index_entries()
-        check(
-            entries.contains(active_key(gone)),
-            name,
-            "the check's entry is gone",
-        )
+        entry_kept = rig.jobs.index_entries().contains(active_key(gone))
     except e:
         raise Error(name + ": reads: " + String(e))
+    check(entry_kept, name, "the check's entry is gone")
 
     var short = List[UInt8]()
     short.append(FORMAT)

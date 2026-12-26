@@ -428,7 +428,7 @@ def retention_ends_are_raised_at_boot_after_a_long_outage[
     var queued_row = r.raw("job/o-queued")
     var later_row = r.raw("job/o-zz-later")
 
-    var txn = raise_txn(r, boot, name)
+    var txn = raise_txn(r.jobs, boot, name)
     var committed = False
     try:
         committed = r.store[].txn(txn^).is_ok()
@@ -472,7 +472,7 @@ def retention_ends_are_raised_at_boot_after_a_long_outage[
         name,
         "a queued job was given an end",
     )
-    var again = raise_txn(r, boot, name)
+    var again = raise_txn(r.jobs, boot, name)
     check(
         len(again.ops) == 0,
         name,

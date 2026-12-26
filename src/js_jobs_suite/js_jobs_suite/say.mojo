@@ -234,3 +234,15 @@ struct SpinBarrier(Copyable, Movable):
         var target = ((n + parties - 1) // parties) * parties
         while Int(cell.arrived.load()) < target:
             pass
+
+
+def sort_strings(mut items: List[String]):
+    """Sorts `items` in bytewise order, in place (Rust's `Vec::sort` of
+    strings); a stable insertion sort, the lists being a few entries long."""
+    for i in range(1, len(items)):
+        var j = i
+        while j > 0 and items[j] < items[j - 1]:
+            var held = items[j].copy()
+            items[j] = items[j - 1].copy()
+            items[j - 1] = held^
+            j -= 1

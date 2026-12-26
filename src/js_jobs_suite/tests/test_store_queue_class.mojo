@@ -232,10 +232,11 @@ def test_a_lost_job_without_a_policy_is_requeued_in_place_three_times() raises:
     )
     var now = opened.jobs.now()
     var refused = Optional[JobStoreError]()
+    var lost_id = _id("lost")
     try:
-        _ = opened.jobs.retry_txn(_id("lost"), lost^, now)
+        _ = opened.jobs.retry_txn(lost_id, lost^, now)
     except e:
-        refused = Optional[JobStoreError](e.copy())
+        refused = Optional[JobStoreError](e^)
     if refused is None or not refused.value().is_illegal_transition():
         raise Error("a fourth requeue: it was not refused as an illegal transition")
 

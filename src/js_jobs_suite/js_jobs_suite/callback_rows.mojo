@@ -19,8 +19,6 @@
 #   `Retention.DEFAULT.window_ns()`; the swept ids are sorted as text.
 # =============================================================================
 
-from std.sort import sort
-
 from js_jobs._eq import _opt_eq
 from js_jobs.callback import CallbackState
 from js_jobs.callback_record import CallbackRecord
@@ -58,7 +56,7 @@ from .common_marks import after, now
 from .fixtures import callback_spec, secs
 from .harness import Rig, rig
 from .hooks import Hook
-from .say import check
+from .say import check, sort_strings
 
 
 def _later_row() -> List[UInt8]:
@@ -73,7 +71,7 @@ def _texts(ids: List[JobId]) -> List[String]:
     var out = List[String]()
     for i in range(len(ids)):
         out.append(ids[i].as_str())
-    sort(out)
+    sort_strings(out)
     return out^
 
 
@@ -321,7 +319,7 @@ def the_boot_deletes_an_orphan_callback[B: Backend](backend: B) raises:
     left.append(callback_due(reused_at, reused))
     left.append(callback_due(vanished_at, vanished))
     left.append(callback_due(at, kept))
-    sort(left)
+    sort_strings(left)
     check(due_entries(r) == left, name, "the entries left")
 
 

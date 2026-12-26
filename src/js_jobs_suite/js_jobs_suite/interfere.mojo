@@ -446,7 +446,9 @@ struct Interfere[S: Store](Store):
         hook's own commits (which go to the wrapped store) never find it."""
         ref s = self._state[]
         s.mutex.lock()
-        var hook = s.before.take()
+        var hook = Optional[Hook]()
+        if s.before is not None:
+            hook = Optional[Hook](s.before.take())
         s.mutex.unlock()
         if hook is not None:
             self._run_hook(hook.take())
@@ -460,7 +462,7 @@ struct Interfere[S: Store](Store):
         if s.before_scan is not None:
             if s.before_scan.value().prefix == prefix:
                 var armed = s.before_scan.take()
-                hook = Optional[Hook](armed.value().hook.copy())
+                hook = Optional[Hook](armed.hook.copy())
         s.mutex.unlock()
         if hook is not None:
             self._run_hook(hook.take())

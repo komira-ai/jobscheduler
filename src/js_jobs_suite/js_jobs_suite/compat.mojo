@@ -111,7 +111,7 @@ def _framed(items: List[List[UInt8]]) -> List[UInt8]:
         out.append(UInt8((n >> 16) & 0xFF))
         out.append(UInt8((n >> 8) & 0xFF))
         out.append(UInt8(n & 0xFF))
-        out.extend(items[i])
+        out.extend(items[i].copy())
     return out^
 
 

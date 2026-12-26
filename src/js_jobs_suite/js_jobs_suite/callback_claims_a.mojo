@@ -28,8 +28,6 @@
 # - The claim of a lapsed answer (`first.into_iter().next()`) is `first[0]`.
 # =============================================================================
 
-from std.sort import sort
-
 from js_jobs._eq import _opt_eq
 from js_jobs.callback import (
     CallbackClaim,
@@ -71,7 +69,7 @@ from .fixtures import (
 from .harness import Rig, Snapshot, rig
 from .hooks import Hook
 from .interfere import INJECTED
-from .say import check
+from .say import check, sort_strings
 
 
 def _instance(name: String) -> InstanceId:
@@ -444,7 +442,7 @@ def a_claim_drops_the_entries_no_row_calls_for[B: Backend](backend: B) raises:
     kept.append(nameless)
     kept.append(callback_due(ended_at(r, unread), unread))
     kept.append(callback_due(held.value(), moved))
-    sort(kept)
+    sort_strings(kept)
     check(due_entries(r) == kept, name, "the entries left")
     var row = r.raw(callback_key(unread))
     check(

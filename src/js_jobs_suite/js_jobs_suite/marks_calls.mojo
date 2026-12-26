@@ -75,14 +75,16 @@ def view[
     """The view of `jobs`: every job (one page of 100), the queue and every
     live allocation."""
     var page = List[JobRecord]()
+    var one_page = False
     try:
         var listed = jobs.list_jobs(
             Optional[JobState](), Optional[ResumeToken](), 100
         )
-        check(listed.resume is None, name, "the view is one page")
+        one_page = listed.resume is None
         page = listed.jobs.copy()
     except e:
         raise Error(name + ": lists: " + String(e))
+    check(one_page, name, "the view is one page")
     var queued: List[JobRecord]
     try:
         queued = jobs.queued()

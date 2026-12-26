@@ -235,6 +235,7 @@ def test_each_read_that_reaches_the_store_is_logged_once() raises:
         raise Error("the log was not emptied by taking it")
 
 
+@fieldwise_init
 struct _Place(ClaimDecider, Copyable, Movable):
     """A decision that puts the row `p` where there is none."""
 
@@ -245,6 +246,7 @@ struct _Place(ClaimDecider, Copyable, Movable):
         return Optional[Txn](Txn().put(String("p"), value^, Cond.absent()))
 
 
+@fieldwise_init
 struct _Decline(ClaimDecider, Copyable, Movable):
     """A decision that writes nothing."""
 

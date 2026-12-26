@@ -322,7 +322,7 @@ def push_field(mut row: List[UInt8], tag: UInt16, value: List[UInt8]):
     var length = UInt32(len(value))
     for shift in range(4):
         row.append(UInt8((length >> UInt32(24 - 8 * shift)) & 0xFF))
-    row.extend(value)
+    row.extend(value.copy())
 
 
 def u64_bytes(value: UInt64) -> List[UInt8]:
