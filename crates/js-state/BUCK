@@ -10,6 +10,32 @@ cargo_package(
     ],
 )
 
+# The migrations, which the Mojo package src/js_state embeds and checks byte for byte in its tests
+# (its `test_data`).
+export_file(
+    name = "0001_state.sql",
+    src = "src/postgres/migrations/0001_state.sql",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "0002_writer_generation.sql",
+    src = "src/postgres/migrations/0002_writer_generation.sql",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+# The golden rows the Mojo package src/js_state loads and writes in its tests (its `test_data`): the
+# content of the Postgres store's tables after the fixture of tests/mojo_postgres_fixture, as the SQL
+# that puts it back.
+export_file(
+    name = "postgres_rows.sql",
+    src = "tests/golden/postgres_rows.sql",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
 # The golden the Mojo package src/js_state reads in its tests (its `test_data`): a state file the
 # Rust store wrote, as hex, which the Mojo store opens.
 export_file(

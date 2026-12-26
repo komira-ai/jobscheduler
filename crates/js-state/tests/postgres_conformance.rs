@@ -22,6 +22,8 @@ use js_state::postgres::{
 use js_state::{Cond, Event, Revision, Store, StoreError, StoreTime, Txn};
 use postgres::{Client, NoTls};
 
+mod mojo_postgres_fixture;
+
 fn url() -> String {
     js_testkit::database::server_url()
 }

@@ -1,10 +1,13 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
-# The state store of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, step J9): the port of the Rust crate
-# `js-state` without its Postgres back end (step J10). The `Store` trait and the values it speaks, the store clock,
+# The state store of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, steps J9 and J10): the port of the Rust
+# crate `js-state`. The `Store` trait and the values it speaks, the store clock,
 # `share`, the in-memory back end `Fake` (with the deliberate flaws the conformance suite must reject), the SQLite back
 # end `js_state.sqlite` on komira's `db_sqlite` (one writer, `BEGIN IMMEDIATE`, WAL with a sync on every commit, the
-# lock file, `VACUUM INTO` backups and restores), and the writer lock. The conformance suite C1 to C8 is the package
+# lock file, `VACUUM INTO` backups and restores), the Postgres back end `js_state.postgres` on komira's `db_postgres`
+# (the tables, migrations and rows of the Rust back end, LISTEN/NOTIFY, sslmode, the session time limits), and the
+# writer lock. The tests of the Postgres back end run against a server of their own (src/js_state_testdb). The
+# conformance suite C1 to C8 is the package
 # src/js_state_conformance, whose tests run it on both back ends.
 #
 # `buck2 build //src/js_state:js_state` runs every test of `test_srcs` and the examples of README.md, and makes the
@@ -14,8 +17,8 @@ mojo_library(
     srcs = glob(["js_state/**/*.mojo"]),
     # Nothing publishes this package: it is built into the programs of this repository.
     conda = False,
-    # The full transitive closure of the Mojo libraries this package builds on: db_sqlite and what it builds on (sync,
-    # clock, libc, log and containers among them).
+    # The full transitive closure of the Mojo libraries this package builds on: db_sqlite, db_postgres and what they
+    # build on (sync, clock, libc, log and containers among them).
     deps = [
         "komira//src/arrow:arrow",
         "komira//src/arrow_ipc:arrow_ipc",
@@ -32,6 +35,7 @@ mojo_library(
         "komira//src/crypto:crypto",
         "komira//src/datetime:datetime",
         "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
         "komira//src/db_sqlite:db_sqlite",
         "komira//src/dynamic_filter:dynamic_filter",
         "komira//src/encoding:encoding",
@@ -62,18 +66,44 @@ mojo_library(
     ],
     # A state file the Rust store wrote (crates/js-state/tests/mojo_fixture/mod.rs holds it to what the
     # Rust store writes), which test_rust_file.mojo opens.
+    # The Postgres tests stage the PostgreSQL build their server runs as `postgres` (src/js_state_testdb); the rows
+    # test reads the rows the Rust store wrote (crates/js-state/tests/mojo_postgres_fixture/mod.rs holds them to what
+    # the Rust store writes); the lint test compares the embedded migrations with the files.
     test_data = {
+        "tests/test_postgres_concurrency.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+        "tests/test_postgres_faults.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+        "tests/test_postgres_lint.mojo": {
+            "migrations/0001_state.sql": "//crates/js-state:0001_state.sql",
+            "migrations/0002_writer_generation.sql": "//crates/js-state:0002_writer_generation.sql",
+        },
+        "tests/test_postgres_listen_rows.mojo": {
+            "golden/postgres_rows.sql": "//crates/js-state:postgres_rows.sql",
+            "postgres": "//src/js_state_testdb:postgres",
+        },
+        "tests/test_postgres_schema.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+        "tests/test_postgres_store.mojo": {"postgres": "//src/js_state_testdb:postgres"},
         "tests/test_rust_file.mojo": {"golden/state_db.hex": "//crates/js-state:state_db.hex"},
     },
-    # The threads of the concurrency tests (the group commit and the feed under writers).
+    # The threads of the concurrency tests (the group commit and the feed under writers, the writers queued on the
+    # Postgres commit head), and the test server of the Postgres tests with what it builds on beyond `deps`.
     test_deps = [
+        "//src/js_state_testdb:js_state_testdb",
         "komira//src/fork_join:fork_join",
+        "komira//src/supervisor:supervisor",
     ],
     test_srcs = [
         "tests/test_fake.mojo",
         "tests/test_fake_flaws.mojo",
         "tests/test_fake_flaws_scan.mojo",
         "tests/test_fake_races.mojo",
+        "tests/test_postgres_concurrency.mojo",
+        "tests/test_postgres_config.mojo",
+        "tests/test_postgres_fail.mojo",
+        "tests/test_postgres_faults.mojo",
+        "tests/test_postgres_lint.mojo",
+        "tests/test_postgres_listen_rows.mojo",
+        "tests/test_postgres_schema.mojo",
+        "tests/test_postgres_store.mojo",
         "tests/test_rust_file.mojo",
         "tests/test_scan.mojo",
         "tests/test_shared.mojo",

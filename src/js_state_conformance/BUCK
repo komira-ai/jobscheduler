@@ -4,7 +4,7 @@ load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 # `js_state::conformance` (crates/js-state/src/conformance.rs and its modules), clauses C1 to C8 with C5's prefix edges
 # and trim, the batched read and the stamped transaction, generic over a `Backend` factory, and `FakeBackend`. Its tests
 # run every clause on the in-memory back end, every flawed fake against the clause it breaks, and every clause on the
-# SQLite back end.
+# SQLite and the Postgres back ends (the Postgres clauses against a server of their own, src/js_state_testdb).
 #
 # `buck2 build //src/js_state_conformance:js_state_conformance` runs every test of `test_srcs` and the examples of
 # README.md, and makes the package only once they all pass.
@@ -32,6 +32,7 @@ mojo_library(
         "komira//src/crypto:crypto",
         "komira//src/datetime:datetime",
         "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
         "komira//src/db_sqlite:db_sqlite",
         "komira//src/dynamic_filter:dynamic_filter",
         "komira//src/encoding:encoding",
@@ -61,12 +62,22 @@ mojo_library(
         "komira//src/uuid:uuid",
         "komira//src/zlib:zlib",
     ],
+    # The Postgres clauses stage the PostgreSQL build their server runs as `postgres`.
+    test_data = {
+        "tests/test_postgres_conformance.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+    },
+    # The test server of the Postgres clauses, with what it builds on beyond `deps`.
+    test_deps = [
+        "//src/js_state_testdb:js_state_testdb",
+        "komira//src/supervisor:supervisor",
+    ],
     test_srcs = [
         "tests/test_fake_conformance.mojo",
         "tests/test_fake_flaws_c1_c4.mojo",
         "tests/test_fake_flaws_c5_c7.mojo",
         "tests/test_fake_flaws_c8.mojo",
         "tests/test_fake_flaws_c8_more.mojo",
+        "tests/test_postgres_conformance.mojo",
         "tests/test_say.mojo",
         "tests/test_sqlite_conformance.mojo",
         "tests/test_support.mojo",
