@@ -103,13 +103,19 @@ filegroup(
     name = "mojo",
     srcs = [
         "//src/js_caps:js_caps",
+        "//src/js_elastic:js_elastic",
+        "//src/js_elastic_conformance:js_elastic_conformance",
+        "//src/js_elastic_fake:js_elastic_fake",
         "//src/js_hostbook:js_hostbook",
         "//src/js_job_surface:js_job_surface",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
         "//src/js_sizing:js_sizing",
+        "//src/js_state:js_state",
+        "//src/js_state_conformance:js_state_conformance",
         "//src/js_types:js_types",
         "//src/js_whole:js_whole",
+        "//src/js_wire:js_wire",
     ],
 )
 
