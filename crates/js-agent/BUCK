@@ -1,3 +1,12 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The egress ruleset with every part rendered, which the VM guest image's test reads
+# (images/vm-guest/BUCK, `:test`): what it uses, the guest's kernel must have built in.
+export_file(
+    name = "egress_ruleset.nft",
+    src = "src/egress/ruleset.nft",
+    mode = "reference",
+    visibility = ["//images/vm-guest:"],
+)

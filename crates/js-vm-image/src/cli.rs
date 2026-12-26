@@ -11,7 +11,7 @@
 //!     --work <dir> --out <file>
 //! js-vm-image image --name <name> --kernel <file> --rootfs <file> --out <dir> --reference <file>
 //! js-vm-image check --image <dir> --reference <file> --config <file> --fragment <file>
-//!     --e2fsprogs <dir> --unit <path> --flag <flag> --marker <file>
+//!     --ruleset <file> --e2fsprogs <dir> --unit <path> --flag <flag> --marker <file>
 //! js-vm-image payload --driver <file> --firecracker <tgz> --firecracker-version <vX.Y.Z>
 //!     --image <dir> --work <dir> --out <dir>
 //! ```
@@ -145,6 +145,9 @@ enum Command {
         /// The image's config fragment.
         #[arg(long)]
         fragment: PathBuf,
+        /// The job agent's egress ruleset (nftables text), which the kernel must be able to load.
+        #[arg(long)]
+        ruleset: PathBuf,
         /// e2fsprogs's files (a deb-tree).
         #[arg(long)]
         e2fsprogs: PathBuf,
@@ -326,6 +329,7 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
             reference,
             config,
             fragment,
+            ruleset,
             e2fsprogs,
             unit,
             flag,
@@ -336,6 +340,7 @@ pub fn run(cli: Cli, exec: &mut dyn Exec) -> Result<(), Error> {
                 reference,
                 config,
                 fragment,
+                ruleset,
                 e2fsprogs,
                 unit,
                 flag,
@@ -532,7 +537,12 @@ mod tests {
     fn kernel_image_and_check_actions() {
         let dir = TestDir::under(std::env::temp_dir(), "cli-actions");
         let p = |name: &str| dir.join(name).display().to_string();
-        fs::write(dir.join("base"), "CONFIG_A=y\n").expect("base");
+        fs::write(
+            dir.join("base"),
+            "CONFIG_A=y\nCONFIG_NF_TABLES=y\nCONFIG_NF_TABLES_INET=y\n",
+        )
+        .expect("base");
+        fs::write(dir.join("ruleset"), "add table inet t\n").expect("ruleset");
         fs::write(dir.join("frag"), "CONFIG_A=y\n").expect("frag");
         let mut fake = Fake::default();
         let kernel_args = [
@@ -624,6 +634,8 @@ mod tests {
             &p("config"),
             "--fragment",
             &p("frag"),
+            "--ruleset",
+            &p("ruleset"),
             "--e2fsprogs",
             &p("e2fs"),
             "--unit",
