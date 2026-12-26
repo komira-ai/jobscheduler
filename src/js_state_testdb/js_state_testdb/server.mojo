@@ -21,6 +21,7 @@
 # gone after the stop's bound) when the `TestServer` is destroyed.
 # =============================================================================
 
+from std.os.path import realpath
 from std.pathlib import Path
 from std.tempfile import mkdtemp
 from std.time import sleep
@@ -92,7 +93,10 @@ struct TestServer(Movable):
         starts it, and returns once it takes connections. Raises with what
         failed: the server program missing, `initdb` failing (its output), or
         the server failing to start (its log)."""
-        var bin = String(Path(postgres_dir).absolute() / "bin")
+        var root = postgres_dir
+        if not postgres_dir.startswith("/"):
+            root = realpath(".") + "/" + postgres_dir
+        var bin = root + "/bin"
         if not Path(bin + "/postgres").exists():
             raise Error(
                 "the test server needs PostgreSQL at "
@@ -183,7 +187,7 @@ struct TestServer(Movable):
         var out = List[String]()
         try:
             var rows = conn.query[BlockingRuntime[NoopSink]](reactor, sql)
-            for i in range(len(rows)):
+            for i in range(rows.__len__()):
                 out.append(rows.row(i).get_text(0))
         except e:
             conn.close()
@@ -198,7 +202,7 @@ struct TestServer(Movable):
         self._stopped = True
         _stop(self._child)
 
-    def __del__(deinit self):
+    def __deinit__(deinit self):
         if not self._stopped:
             _stop(self._child)
 
