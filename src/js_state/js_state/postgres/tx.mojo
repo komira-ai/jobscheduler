@@ -384,7 +384,7 @@ struct Tx(Movable):
         var feed_values = List[Optional[List[UInt8]]]()
         var n = len(self._writes)
         if len(revs.taken) < n:
-            n = len(revs.taken)
+            n = len(revs.taken)  # cov: unreachable the tail takes one revision for each write, so it never has fewer revisions than writes
         for i in range(n):
             ref w = self._writes[i]
             var rev = revs.taken[i]
@@ -652,7 +652,7 @@ struct Tx(Movable):
                 if op.ttl_ns:
                     var span = micros(op.ttl_ns.value())
                     if self._now > Int64.MAX - span:
-                        expires = Optional[Int64](Int64.MAX)
+                        expires = Optional[Int64](Int64.MAX)  # cov: unreachable the store time and the ttl are each at most 2^64/1000 microseconds, so their sum cannot pass Int64.MAX
                     else:
                         expires = Optional[Int64](self._now + span)
                 var at = self._record(

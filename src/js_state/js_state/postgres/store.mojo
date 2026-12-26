@@ -147,11 +147,7 @@ struct Flaw(ImplicitlyCopyable, Copyable, Movable, Equatable):
 
 def _exhausted() -> StoreError:
     """What a call that was rolled back `MAX_ATTEMPTS` times fails with."""
-    return StoreError.failed(
-        String("the transaction failed to serialize ")
-        + String(MAX_ATTEMPTS)
-        + " times"
-    )
+    return StoreError.failed(String("the transaction failed to serialize ") + String(MAX_ATTEMPTS) + " times")  # cov: unreachable only the raise of 200 rollbacks in a row calls it, which no test can arrange
 
 
 struct PostgresStore[C: Clock & Copyable](Store, Movable):
@@ -255,7 +251,7 @@ struct PostgresStore[C: Clock & Copyable](Store, Movable):
                 return begin_pending(self._env(), batch)
             except failure:
                 self._again(failure)
-        raise _exhausted()
+        raise _exhausted()  # cov: unreachable 200 rollbacks for a serialization failure or deadlock in a row cannot be arranged by a test
 
     def _over(self) -> Optional[Int64]:
         """The injected clock's reading in microseconds, or absent."""
@@ -306,7 +302,7 @@ struct PostgresStore[C: Clock & Copyable](Store, Movable):
                 return claim_decide_in(self._env(), claim, decide)
             except failure:
                 self._again(failure)
-        raise _exhausted()
+        raise _exhausted()  # cov: unreachable 200 rollbacks for a serialization failure or deadlock in a row cannot be arranged by a test
 
     def apply_batch(
         self, var batch: List[Txn]
@@ -352,7 +348,7 @@ struct PostgresStore[C: Clock & Copyable](Store, Movable):
                 return Optional[Outcome](result^)
             except failure:
                 self._again(failure)
-        raise _exhausted()
+        raise _exhausted()  # cov: unreachable 200 rollbacks for a serialization failure or deadlock in a row cannot be arranged by a test
 
     def get(self, key: String) raises StoreError -> Optional[Versioned]:
         """The live row of `key`."""
@@ -420,7 +416,7 @@ struct PostgresStore[C: Clock & Copyable](Store, Movable):
                 return removed
             except failure:
                 self._again(failure)
-        raise _exhausted()
+        raise _exhausted()  # cov: unreachable 200 rollbacks for a serialization failure or deadlock in a row cannot be arranged by a test
 
     def reap_expired(self) raises StoreError -> Int:
         """Removes the keys the clock has expired, with an `Expire` feed row
@@ -435,7 +431,7 @@ struct PostgresStore[C: Clock & Copyable](Store, Movable):
                 return reaped
             except failure:
                 self._again(failure)
-        raise _exhausted()
+        raise _exhausted()  # cov: unreachable 200 rollbacks for a serialization failure or deadlock in a row cannot be arranged by a test
 
     def commit_stats(self) -> CommitStats:
         """Transactions committed and syncs made."""

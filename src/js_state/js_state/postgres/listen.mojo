@@ -149,7 +149,7 @@ struct Listener(Movable):
             self._rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
             self._inner = PgListener(config.pg_config(), channels)
         except e:
-            raise StoreError.failed(String(e))
+            raise StoreError.failed(String(e))  # cov: unreachable BlockingRuntime.new and PgListener's constructor do not fail on this host
 
     def next(mut self, wait_ns: UInt64) -> Heard:
         """The next thing heard, waiting at most `wait_ns` for a notice. With

@@ -71,6 +71,7 @@ mojo_library(
     # the Rust store writes); the lint test compares the embedded migrations with the files.
     test_data = {
         "tests/test_postgres_concurrency.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+        "tests/test_postgres_edges.mojo": {"postgres": "//src/js_state_testdb:postgres"},
         "tests/test_postgres_faults.mojo": {"postgres": "//src/js_state_testdb:postgres"},
         "tests/test_postgres_lint.mojo": {
             "migrations/0001_state.sql": "//crates/js-state:0001_state.sql",
@@ -81,6 +82,7 @@ mojo_library(
             "postgres": "//src/js_state_testdb:postgres",
         },
         "tests/test_postgres_schema.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+        "tests/test_postgres_schema_edges.mojo": {"postgres": "//src/js_state_testdb:postgres"},
         "tests/test_postgres_store.mojo": {"postgres": "//src/js_state_testdb:postgres"},
         "tests/test_rust_file.mojo": {"golden/state_db.hex": "//crates/js-state:state_db.hex"},
     },
@@ -98,12 +100,16 @@ mojo_library(
         "tests/test_fake_races.mojo",
         "tests/test_postgres_concurrency.mojo",
         "tests/test_postgres_config.mojo",
+        "tests/test_postgres_corners.mojo",
+        "tests/test_postgres_edges.mojo",
         "tests/test_postgres_fail.mojo",
         "tests/test_postgres_faults.mojo",
         "tests/test_postgres_lint.mojo",
         "tests/test_postgres_listen_rows.mojo",
         "tests/test_postgres_schema.mojo",
+        "tests/test_postgres_schema_edges.mojo",
         "tests/test_postgres_store.mojo",
+        "tests/test_postgres_url.mojo",
         "tests/test_rust_file.mojo",
         "tests/test_scan.mojo",
         "tests/test_shared.mojo",

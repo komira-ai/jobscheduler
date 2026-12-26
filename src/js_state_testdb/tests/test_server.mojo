@@ -10,6 +10,8 @@ What each test holds:
   3. A stopped server takes no connection, and a second stop does nothing.
   4. Two servers run side by side, each on a port of its own, each with its own databases.
   5. A directory with no PostgreSQL in it is refused, naming the program it looked for.
+  6. A statement that fails raises the server's error, and the server takes the next call.
+  7. A server dropped without a stop is stopped by its destruction.
 """
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -124,10 +126,54 @@ def test_a_directory_without_postgresql_is_refused_by_name() raises:
     assert_true(refused.endswith("/no-such-postgres/bin/postgres is not there"), refused)
 
 
+def test_a_failing_statement_raises_the_servers_error_and_the_server_goes_on() raises:
+    """A statement or query the server refuses raises with the server's code,
+    and the server answers the next call. Catches an `execute` or `column`
+    that swallows the server's error, or leaves the server unable to take the
+    next call after one."""
+    var server = TestServer.start()
+    var failed = String()
+    try:
+        server.execute("postgres", "SELECT * FROM no_such_table_here")
+    except e:
+        failed = String(e)
+    assert_true("42P01" in failed, "the server's own error (undefined_table): " + failed)
+    server.execute("postgres", "SELECT 1")
+    var asked = String()
+    try:
+        _ = server.column("postgres", "SELECT name FROM no_such_table_here")
+    except e:
+        asked = String(e)
+    assert_true("42P01" in asked, "a query's error is the server's too: " + asked)
+    assert_equal(server.column("postgres", "SELECT 2::text")[0], "2")
+    server.stop()
+
+
+def _start_and_drop(mut config: PgConfig) raises:
+    """Starts a server, records its client configuration in `config`, and
+    returns without stopping it."""
+    var server = TestServer.start()
+    config = server.config("postgres")
+    # The server's last use, so it lives until the query has answered.
+    assert_equal(server.column("postgres", "SELECT 1::text")[0], "1")
+
+
+def test_a_server_dropped_without_a_stop_is_stopped() raises:
+    """A server that goes out of use without `stop()` is stopped by its
+    destruction: its port refuses a connection afterwards. Catches a
+    destructor that leaves a server running when the test never stopped it."""
+    var config = PgConfig(String("127.0.0.1"), UInt16(0), USER, PASSWORD, String("postgres"))
+    _start_and_drop(config)
+    assert_true(config.port > 0, "the dropped server's port was recorded")
+    assert_true(_connect_refusal(config).byte_length() > 0, "the dropped server took a connection")
+
+
 def main() raises:
     test_a_started_server_takes_a_scram_session_in_a_database_it_made()
     test_a_wrong_password_is_refused()
     test_a_stopped_server_takes_no_connection_and_stops_once()
     test_two_servers_run_side_by_side()
     test_a_directory_without_postgresql_is_refused_by_name()
+    test_a_failing_statement_raises_the_servers_error_and_the_server_goes_on()
+    test_a_server_dropped_without_a_stop_is_stopped()
     print("test_server: PASS")

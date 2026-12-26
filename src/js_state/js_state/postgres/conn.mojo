@@ -57,7 +57,7 @@ struct Conn(Movable):
         try:
             self._rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
         except e:
-            raise Fail.pg(String(e), False)
+            raise Fail.pg(String(e), False)  # cov: unreachable BlockingRuntime.new with a no-op sink does not fail on this host
         self._sent = 0
         ref reactor = self._rt.reactor()
         try:

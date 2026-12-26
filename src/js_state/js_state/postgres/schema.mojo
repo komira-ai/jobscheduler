@@ -542,7 +542,7 @@ def embedded() -> List[Migration]:
         out.append(Migration(1, "state", MIGRATION_0001))
         out.append(Migration(2, "writer_generation", MIGRATION_0002))
     except e:
-        abort(String("an embedded migration lints: ") + String(e))
+        abort(String("an embedded migration lints: ") + String(e))  # cov: unreachable the two embedded migrations lint, which test_postgres_lint holds
     return out^
 
 
@@ -645,9 +645,7 @@ def _one_row(rows: PgRows) raises SchemaError:
     """Refuses an answer that is not exactly one row (what the client's
     `query_one` refuses)."""
     if rows.__len__() != 1:
-        raise SchemaError.database(
-            "query returned an unexpected number of rows"
-        )
+        raise SchemaError.database("query returned an unexpected number of rows")  # cov: unreachable the statements asked here (SHOW, to_regclass) always answer exactly one row
 
 
 def require_durable(mut conn: Conn) raises SchemaError:
@@ -658,7 +656,7 @@ def require_durable(mut conn: Conn) raises SchemaError:
     try:
         setting = rows.row(0).get_text(0)
     except e:
-        raise SchemaError.database(String(e))
+        raise SchemaError.database(String(e))  # cov: unreachable reading the text of the one cell of SHOW synchronous_commit cannot fail
     if setting == "on" or setting == "remote_apply":
         return
     raise SchemaError.database(
@@ -680,7 +678,7 @@ def _rows(mut conn: Conn, schema: String) raises SchemaError -> List[SchemaRow]:
     try:
         exists = asked.row(0).get_opt_text(0)
     except e:
-        raise SchemaError.database(String(e))
+        raise SchemaError.database(String(e))  # cov: unreachable reading the text of a to_regclass(...)::text cell, one fixed statement, cannot fail
     var out = List[SchemaRow]()
     if not exists:
         return out^

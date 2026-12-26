@@ -10,8 +10,9 @@ with a resume token (C8). The suite that holds a back end to those clauses is `j
 Three back ends implement it: `Fake`, in memory, the executable spec (built with a `Flaw`, it breaks one clause on
 purpose, so the suite can show it fails); `js_state.sqlite.SqliteStore`, one SQLite file in WAL mode with one
 writer, which reads and writes the files the Rust store does; and `js_state.postgres.PostgresStore`, on komira's
-`db_postgres`, which reads and writes the tables and rows the Rust Postgres back end does (`kv`, `feed`, `counters`,
-`head`, `writer_generation`, the same migrations), with LISTEN/NOTIFY, `sslmode` and the session time limits. A
+`db_postgres`, which reads and writes the tables and rows the Rust Postgres back end does (`kv`, `feed`, `counters`
+and `head`, with the same migrations, which also create `writer_generation`), with LISTEN/NOTIFY, `sslmode` and the
+session time limits. A
 store's calls take it immutably, so threads share one store. Time is the store's clock: komira's `ManualClock` in
 tests, `SystemClock` in a server.
 

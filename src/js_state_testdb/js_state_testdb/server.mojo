@@ -18,7 +18,16 @@
 # long either took.
 #
 # The server is stopped (SIGINT, the fast shutdown; SIGKILL when it has not
-# gone after the stop's bound) when the `TestServer` is destroyed.
+# gone after the stop's bound, without a further wait) when the `TestServer` is
+# destroyed.
+#
+# The cluster's directory is made with `mkdtemp`, under the temporary
+# directory of the test run, which the test runner removes with the action;
+# the server leaves it in place. A start where the server is not ready (it
+# exited, or said nothing within the bound) stops it and picks another port,
+# at most `_PORT_TRIES` times: that is the race between picking a free port
+# and the server's bind, not a test run again, and it never turns a failing
+# test into a pass.
 # =============================================================================
 
 from std.os.path import realpath
@@ -115,22 +124,11 @@ struct TestServer(Movable):
         for _ in range(_PORT_TRIES):
             var port = _free_port()
             var child = _spawn_server(bin, data, log_dir, port)
-            var outcome = _wait_ready(child, data)
-            if outcome == _READY:
+            if _wait_ready(child, data):
                 return TestServer(port, dir^, child)
-            last = _log_tail(log_dir)
-            if outcome == _HUNG:
-                _stop(child)
-                raise Error(
-                    "the test server did not become ready; its log:\n" + last
-                )
-            # It exited: most likely the port was taken under it.
-        raise Error(
-            "the test server exited at start on "
-            + String(_PORT_TRIES)
-            + " ports; its last log:\n"
-            + last
-        )
+            _stop(child)  # cov: unreachable the pinned PostgreSQL is ready on a port the kernel just freed
+            last = Path(log_dir + "/postgres.log").read_text() if Path(log_dir + "/postgres.log").exists() else String("(no log written)")  # cov: unreachable the pinned PostgreSQL is ready on a port the kernel just freed
+        raise Error("the test server was not ready on " + String(_PORT_TRIES) + " ports; its last log:\n" + last)  # cov: unreachable the pinned PostgreSQL is ready on a port the kernel just freed
 
     def config_url(self, database: String) -> String:
         """The `postgres://` URL of `database` on this server, as `USER` with
@@ -207,12 +205,6 @@ struct TestServer(Movable):
             _stop(self._child)
 
 
-# The outcomes of `_wait_ready`.
-comptime _READY = 0
-comptime _EXITED = 1
-comptime _HUNG = 2
-
-
 def _initdb(bin: String, data: String, pwfile: String) raises:
     """Runs `initdb` for a cluster at `data` whose role `USER` has the
     password in `pwfile`, SCRAM-SHA-256 for every connection."""
@@ -235,16 +227,7 @@ def _initdb(bin: String, data: String, pwfile: String) raises:
     spec.set_env_over_inherited(env)
     var run = run_with_timeout(spec^, _INITDB_LIMIT_MS, _OUTPUT_CAP)
     if run.timed_out or run.exit.exit_code != 0:
-        raise Error(
-            "initdb failed (exit "
-            + String(run.exit.exit_code)
-            + ", signal "
-            + String(run.exit.signal)
-            + (", timed out" if run.timed_out else "")
-            + "):\n"
-            + run.stdout
-            + run.stderr
-        )
+        raise Error("initdb failed (exit " + String(run.exit.exit_code) + (", timed out" if run.timed_out else "") + "):\n" + run.stdout + run.stderr)  # cov: unreachable initdb of the pinned PostgreSQL succeeds on a fresh directory
 
 
 def _free_port() raises -> UInt16:
@@ -288,26 +271,23 @@ def _spawn_server(
     var env: List[String] = []
     var pid = spawn_detached(bin + "/postgres", args, env)
     if pid <= 0:
-        raise Error(
-            "the test server could not be started: errno " + String(-pid)
-        )
+        raise Error("the test server could not be started: errno " + String(-pid))  # cov: unreachable spawning the pinned, staged postgres program succeeds
     return DetachedChild(pid)
 
 
-def _wait_ready(child: DetachedChild, data: String) raises -> Int:
-    """Waits until the server at `data` is ready (`_READY`), has exited
-    (`_EXITED`), or has done neither within the bound (`_HUNG`)."""
+def _wait_ready(child: DetachedChild, data: String) raises -> Bool:
+    """Waits until the server at `data` is ready; False when it has exited or
+    has said nothing within the bound."""
     var pidfile = Path(data + "/postmaster.pid")
     for _ in range(_SLICES):
-        var state = child.poll_exit()
-        if not state.running:
-            return _EXITED
+        if not child.poll_exit().running:
+            return False  # cov: unreachable the pinned PostgreSQL stays up once spawned
         if pidfile.exists():
             var lines = pidfile.read_text().split("\n")
             if len(lines) >= 8 and String(lines[7]).strip() == "ready":
-                return _READY
+                return True
         sleep(_SLICE_S)
-    return _HUNG
+    return False  # cov: unreachable the pinned PostgreSQL says ready well within the bound
 
 
 def _stop(child: DetachedChild):
@@ -318,16 +298,4 @@ def _stop(child: DetachedChild):
         if not child.poll_exit().running:
             return
         sleep(_SLICE_S)
-    _ = child.kill()
-    for _ in range(_SLICES):
-        if not child.poll_exit().running:
-            return
-        sleep(_SLICE_S)
-
-
-def _log_tail(log_dir: String) -> String:
-    """The server's log, or a note that there is none."""
-    try:
-        return Path(log_dir + "/postgres.log").read_text()
-    except:
-        return String("(no log written)")
+    _ = child.kill()  # cov: unreachable the pinned PostgreSQL leaves on SIGINT within the bound

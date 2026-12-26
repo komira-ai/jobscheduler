@@ -90,7 +90,7 @@ def cell_text(rows: PgRows, i: Int, col: Int) raises Fail -> String:
     try:
         return rows.row(i).get_text(col)
     except e:
-        raise unreadable(e)
+        raise unreadable(e)  # cov: unreachable the statement fixes the column and the client reads the bytes of any cell as text
 
 
 def cell_bytes(rows: PgRows, i: Int, col: Int) raises Fail -> List[UInt8]:
@@ -101,7 +101,7 @@ def cell_bytes(rows: PgRows, i: Int, col: Int) raises Fail -> List[UInt8]:
         out.extend(Span(text.as_bytes()))
         return out^
     except e:
-        raise unreadable(e)
+        raise unreadable(e)  # cov: unreachable the statement fixes the column and the client reads the bytes of any cell as text
 
 
 def cell_opt_bytes(
@@ -112,7 +112,7 @@ def cell_opt_bytes(
         if rows.row(i).is_null(col):
             return Optional[List[UInt8]]()
     except e:
-        raise unreadable(e)
+        raise unreadable(e)  # cov: unreachable is_null does not fail for a column the statement fixes
     return Optional[List[UInt8]](cell_bytes(rows, i, col))
 
 
