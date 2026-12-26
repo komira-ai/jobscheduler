@@ -32,8 +32,12 @@ pub struct ContainerLimits {
     pub pids: u64,
     /// The size of the container's `/dev/shm` tmpfs, in MiB.
     pub shm_mib: u64,
-    /// `RLIMIT_NOFILE`, soft and hard. Rootless, it cannot exceed the daemon's own hard
-    /// limit.
+    /// `RLIMIT_NOFILE`, soft and hard ([`ContainerLimits::within_nofile`] cuts it to the
+    /// daemon's own hard limit, so [`NOFILE_HIGH`], the default, gives a job the daemon's
+    /// limit). Rootless, it cannot exceed the daemon's own hard limit: the job user's `crun`
+    /// inherits it and cannot raise it. The limit is per process; what all of a job's open
+    /// files hold is kernel memory charged to its lease's memory cgroup
+    /// (docs/design/linux-job-open-files.md).
     pub nofile: u64,
     /// `RLIMIT_NPROC`, soft and hard ([`ContainerLimits::within_nproc`] cuts it to the
     /// daemon's own hard limit). Rootless, the daemon cannot raise a hard limit and the
@@ -63,13 +67,21 @@ pub struct ContainerLimits {
 /// agent's own hard limit, harmless for a root agent.
 pub const NPROC_HIGH: u64 = 4_194_304;
 
+/// The `RLIMIT_NOFILE` a job is given unless the caller says otherwise: the kernel's largest
+/// `fs.nr_open` (`sysctl_nr_open_max`, `INT_MAX` rounded down to a multiple of 64 on a 64-bit
+/// machine), above which `setrlimit` refuses any open-file limit.
+/// [`ContainerLimits::within_nofile`] cuts it to the daemon's own hard limit, which the kernel
+/// already holds to the host's `fs.nr_open`, so a job gets the agent's real limit (the
+/// package's unit sets it, `LimitNOFILE=`) and never a number of this crate's choosing.
+pub const NOFILE_HIGH: u64 = 2_147_483_584;
+
 impl ContainerLimits {
-    /// 8192 pids, a 64 MiB `/dev/shm`, 65,536 open files, [`NPROC_HIGH`] processes, a
-    /// 64 MiB `/run`, and no memory limit or CPU ceiling on the container's own cgroup.
+    /// 8192 pids, a 64 MiB `/dev/shm`, [`NOFILE_HIGH`] open files, [`NPROC_HIGH`] processes,
+    /// a 64 MiB `/run`, and no memory limit or CPU ceiling on the container's own cgroup.
     pub const DEFAULT: Self = Self {
         pids: 8192,
         shm_mib: 64,
-        nofile: 65_536,
+        nofile: NOFILE_HIGH,
         nproc: NPROC_HIGH,
         run_mib: 64,
         cpu_ceiling_millis: None,
@@ -81,6 +93,19 @@ impl ContainerLimits {
         if self.nproc > ceiling {
             Self {
                 nproc: ceiling,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+
+    /// `self` with `nofile` no higher than `ceiling`.
+    #[must_use]
+    pub const fn within_nofile(self, ceiling: u64) -> Self {
+        if self.nofile > ceiling {
+            Self {
+                nofile: ceiling,
                 ..self
             }
         } else {

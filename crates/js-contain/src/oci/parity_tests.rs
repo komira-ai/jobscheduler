@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::spec::{Placement, SpecError, action_config, render};
 use crate::container::tests::spec;
-use crate::container::{ContainerSpec, DeviceNode, HostMount, NPROC_HIGH};
+use crate::container::{ContainerSpec, DeviceNode, HostMount, NOFILE_HIGH, NPROC_HIGH};
 use crate::subids::DaemonIds;
 
 fn config_with(spec: &ContainerSpec) -> Result<Value, SpecError> {
@@ -300,6 +300,43 @@ fn the_process_limit_never_exceeds_what_the_daemon_may_give() {
     assert_eq!(
         (cut.pids, cut.nofile, cut.run_mib),
         (limits.pids, limits.nofile, limits.run_mib)
+    );
+}
+
+/// Catches a default open-file limit that is a number of this crate's choosing rather than
+/// the kernel's own ceiling: the default is `sysctl_nr_open_max` on a 64-bit machine, `INT_MAX`
+/// rounded down to a multiple of 64, so the daemon's hard limit, which the kernel holds to
+/// `fs.nr_open`, is always the lower and is what a job gets.
+#[test]
+fn the_default_open_file_limit_is_the_kernels_largest_nr_open() {
+    assert_eq!(NOFILE_HIGH, u64::from(i32::MAX.unsigned_abs() & !63));
+    assert_eq!(NOFILE_HIGH, 2_147_483_584);
+    assert_eq!(
+        crate::container::ContainerLimits::DEFAULT.nofile,
+        NOFILE_HIGH
+    );
+}
+
+/// Catches an open-file limit above the daemon's own hard limit reaching the bundle (the
+/// job user's `crun` cannot raise it, so its `setrlimit` would fail and the container never
+/// start), and a fixed limit put in place of the daemon's: the default is cut to the ceiling
+/// whatever it is, a limit below the ceiling is kept, a ceiling of "no limit" leaves the
+/// default, and nothing else changes.
+#[test]
+fn the_open_file_limit_is_the_daemons_hard_limit() {
+    let limits = crate::container::ContainerLimits::DEFAULT;
+    assert_eq!(limits.within_nofile(1_048_576).nofile, 1_048_576);
+    assert_eq!(limits.within_nofile(524_288).nofile, 524_288);
+    assert_eq!(limits.within_nofile(NOFILE_HIGH).nofile, NOFILE_HIGH);
+    assert_eq!(limits.within_nofile(u64::MAX).nofile, NOFILE_HIGH);
+    let mut low = limits;
+    low.nofile = 4096;
+    assert_eq!(low.within_nofile(1_048_576).nofile, 4096);
+    assert_eq!(low.within_nofile(4096).nofile, 4096);
+    let cut = limits.within_nofile(1000);
+    assert_eq!(
+        (cut.pids, cut.nproc, cut.run_mib, cut.shm_mib),
+        (limits.pids, limits.nproc, limits.run_mib, limits.shm_mib)
     );
 }
 

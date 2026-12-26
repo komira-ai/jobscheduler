@@ -21,21 +21,23 @@ fn limit(soft: Option<u64>, hard: Option<u64>) -> Rlimit {
 }
 
 /// An agent its package started: the unit's `LimitNOFILE=1048576` (soft and hard), and a
-/// process limit below [`NPROC_HIGH`].
+/// process limit below [`NPROC_HIGH`]. A bundle is written after both are read.
 fn packaged(resource: Resource) -> Rlimit {
-    match resource {
-        Resource::Nofile => limit(Some(1_048_576), Some(1_048_576)),
-        Resource::Nproc => limit(Some(1_029_574), Some(1_029_574)),
-        _ => limit(None, None),
-    }
+    let both = if resource == Resource::Nofile {
+        1_048_576
+    } else {
+        1_029_574
+    };
+    limit(Some(both), Some(both))
 }
 
 /// An agent whose unit sets no `LimitNOFILE=`: systemd's default for a service, 1024 soft and
-/// 524288 hard.
+/// 524288 hard, and no process limit.
 fn os_default(resource: Resource) -> Rlimit {
-    match resource {
-        Resource::Nofile => limit(Some(1024), Some(524_288)),
-        _ => limit(None, None),
+    if resource == Resource::Nofile {
+        limit(Some(1024), Some(524_288))
+    } else {
+        limit(None, None)
     }
 }
 

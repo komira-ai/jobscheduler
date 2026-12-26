@@ -131,6 +131,7 @@ pages = [
     "docs/design/job-rootfs.md",
     "docs/design/jobscheduler-design.md",
     "docs/design/lease-limits.md",
+    "docs/design/linux-job-open-files.md",
     "docs/design/live-logs.md",
     "docs/design/mac-account-per-job.md",
     "docs/design/mac-hostkeeper-package.md",

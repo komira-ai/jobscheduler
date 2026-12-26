@@ -212,12 +212,15 @@ impl Oci {
             init_dest: &self.init_dest,
             route_wait_secs,
         };
-        // A rootless daemon cannot give a job a process limit above its own hard one.
+        // A rootless daemon cannot give a job a process or open-file limit above its own hard
+        // one; the default open-file limit is above every hard limit, so a job gets the
+        // daemon's own.
         let mut job = spec.clone();
         let own = |resource| own_hard_limit(self.getrlimit, resource);
         job.limits = spec
             .limits
-            .within_nproc(own(rustix::process::Resource::Nproc));
+            .within_nproc(own(rustix::process::Resource::Nproc))
+            .within_nofile(own(rustix::process::Resource::Nofile));
         let bytes = spec::render(&spec::action_config(&job, &placement)?)?;
         let bundle = spec.dir.join("bundle");
         at(&bundle, tokio::fs::create_dir_all(&bundle).await)?;
