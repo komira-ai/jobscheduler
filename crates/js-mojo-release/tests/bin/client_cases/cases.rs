@@ -39,6 +39,9 @@ pub struct Case {
     /// Whether the command is given no flag but its own: `--version` needs no server.
     bare: bool,
     token: Token,
+    /// Whether the server writes more of the job after this case answered (the placement poller
+    /// records that no host can take it), so the run waits for that before the next case.
+    pub settles: bool,
 }
 
 fn words(list: &[&str]) -> Vec<String> {
@@ -53,6 +56,7 @@ fn case(id: &'static str, argv: Vec<String>, expect: i32) -> Case {
         fields: &[],
         bare: false,
         token: Token::Known,
+        settles: false,
     }
 }
 
@@ -87,6 +91,8 @@ pub fn all() -> Vec<Case> {
         }
         argv
     };
+    let mut submit_case = case("submit", submit(), 0);
+    submit_case.settles = true;
     let mut version = case("version", words(&["--version"]), 0);
     version.bare = true;
     let mut get_json = case("get", get(true), 0);
@@ -116,7 +122,7 @@ pub fn all() -> Vec<Case> {
             0,
         ),
         case("list-empty", words(&["job", "list", "--json"]), 0),
-        case("submit", submit(), 0),
+        submit_case,
         case("submit-again", submit(), 0),
         case("submit-other-spec", other_spec, 3),
         case("get-text", get(false), 0),
@@ -170,6 +176,36 @@ pub fn command_line(case: &Case, rig: &Rig) -> Vec<String> {
     line.push(token.display().to_string());
     line.extend(case.argv.iter().cloned());
     line
+}
+
+/// How many times [`settle`] reads the job, 100 ms apart.
+const SETTLE_READS: u32 = 300;
+
+/// Waits until the server has written what it writes of the case job after its submit answered:
+/// the placement poller's queue status, which says no host can take it (the host is cordoned).
+/// Each run waits for it before the cases that read the job, so both programs read the job in
+/// the same state. The reads are the Rust `js`'s, `reference`.
+pub fn settle(reference: &Path, rig: &Rig) -> Result<(), String> {
+    let read = case(
+        "settle",
+        words(&["job", "get", "--job-id", "client-case-1", "--json"]),
+        0,
+    );
+    let mut last = String::new();
+    for _ in 0..SETTLE_READS {
+        let outcome = run(reference, &read, rig)?;
+        if outcome.code == 0 && outcome.stdout.contains("\"queueStatus\"") {
+            return Ok(());
+        }
+        last = format!(
+            "exit {}: {}{}",
+            outcome.code, outcome.stdout, outcome.stderr
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Err(format!(
+        "the server wrote no queue status of client-case-1 after {SETTLE_READS} reads, the last: {last}"
+    ))
 }
 
 /// Runs `case` with `program`, whose environment is empty so nothing of this host's reaches it.

@@ -3,7 +3,9 @@
 //!
 //! The host says hello once and is then left alone: it sends no heartbeat, so it goes lost, but a
 //! lost host still counts for admission. The first case cordons it, so placement never takes a
-//! job onto it and every job stays queued; no case depends on how long anything takes.
+//! job onto it and every job stays queued. The placement poller then records, once, that no host
+//! can take the job; the run waits for that record after the submit (`cases::settle`), so the
+//! cases that read the job see it in one state whichever program runs them.
 
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};

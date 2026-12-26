@@ -107,10 +107,14 @@ fn run_program(
     }
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let rig = rig::start(&args.server_program, dir)?;
-    cases
-        .iter()
-        .map(|case| cases::run(program, case, &rig))
-        .collect()
+    let mut outcomes = Vec::new();
+    for case in cases {
+        outcomes.push(cases::run(program, case, &rig)?);
+        if case.settles {
+            cases::settle(&args.reference, &rig)?;
+        }
+    }
+    Ok(outcomes)
 }
 
 /// Runs the cases with both programs and judges them; the report is written either way.
