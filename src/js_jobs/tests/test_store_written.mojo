@@ -253,6 +253,20 @@ def test_a_feed_trimmed_past_the_last_reading_moves_it() raises:
     assert_true(_reading(core) != before)
 
 
+def test_a_reading_writes_as_rusts_debug_does() raises:
+    """A reading writes as Rust's derived `Debug`, with its head or `None`.
+    Catches a field left out of the text, or a missing head written as a
+    revision."""
+    assert_equal(
+        String(Written(1, 2, Optional[Revision](Revision(3)))),
+        String("Written { instance: 1, writes: 2, head: Some(Revision(3)) }"),
+    )
+    assert_equal(
+        String(Written(4, 0, Optional[Revision]())),
+        String("Written { instance: 4, writes: 0, head: None }"),
+    )
+
+
 def main() raises:
     test_a_step_follows_the_reading_just_before_its_commit_and_answers_the_one_after()
     test_readings_tell_whether_they_are_of_the_same_job_store()
@@ -262,4 +276,5 @@ def main() raises:
     test_node_rows_leave_the_reading_and_a_job_table_moves_it()
     test_more_rows_than_a_page_move_the_reading()
     test_a_feed_trimmed_past_the_last_reading_moves_it()
+    test_a_reading_writes_as_rusts_debug_does()
     print("test_store_written.mojo: PASS")

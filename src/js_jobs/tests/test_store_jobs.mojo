@@ -33,6 +33,7 @@ from js_jobs.ids import IdSource, MintError, RandomIds
 from js_jobs.record import Booked
 from js_jobs.store._io import StampedBuild, stamped, stamped_run
 from js_jobs.store.core import SCHEMA_VERSION, _Core
+from js_jobs.store.index import Backfill
 from js_jobs.store.job_store import JobStore
 from js_jobs.store.jobs import NewJob, get_job, schema_of
 
@@ -244,6 +245,15 @@ def test_a_stamped_write_whose_build_fails_answers_its_error_and_writes_nothing(
     assert_true(not Bool(get_job(core, id)))
 
 
+def test_a_backfill_writes_as_rusts_debug_does() raises:
+    """What a backfill changed writes as Rust's derived `Debug`. Catches the two
+    counts swapped or one left out of the text a failed check prints."""
+    assert_equal(
+        String(Backfill(added=7, removed=2)),
+        String("Backfill { added: 7, removed: 2 }"),
+    )
+
+
 def main() raises:
     test_the_schema_row_is_written_once_and_a_higher_version_is_accepted()
     test_a_schema_row_that_is_not_four_bytes_is_corrupt()
@@ -251,4 +261,5 @@ def main() raises:
     test_a_tick_logs_each_row_it_leaves()
     test_a_list_logs_each_row_it_skips()
     test_a_stamped_write_whose_build_fails_answers_its_error_and_writes_nothing()
+    test_a_backfill_writes_as_rusts_debug_does()
     print("test_store_jobs: PASS")

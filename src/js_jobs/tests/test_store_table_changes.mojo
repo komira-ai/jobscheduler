@@ -35,6 +35,8 @@ from js_jobs._ordered import OrderedMap
 from js_jobs.codec.core import FORMAT
 from js_jobs.codec.fixtures import (
     LATER_FORMAT,
+    allocation,
+    full_job,
     full_spec,
     shape,
     whole_host_spec,
@@ -384,10 +386,51 @@ def test_the_rows_are_judged_as_a_read_of_the_tables_judges_them() raises:
     assert_false(Bool(gone.value()), "a deleted allocation row is not live")
 
 
+def test_changes_are_equal_only_when_every_part_is() raises:
+    """Two answers are equal when their head, flags and entries (keys, order and
+    values) all are, and differ when any one does. Catches an equality that
+    leaves a part out, which would let a check pass on an answer that tells
+    the wrong jobs."""
+    var base = TableChanges(Revision(5))
+    assert_true(base == TableChanges(Revision(5)))
+    assert_false(base == TableChanges(Revision(6)))
+    var marked = TableChanges(Revision(5))
+    marked.marks = True
+    assert_false(base == marked)
+    var cordoned = TableChanges(Revision(5))
+    cordoned.cordons = True
+    assert_false(base == cordoned)
+
+    var a = _id("job-a")
+    var b = _id("job-b")
+    var gone_a = TableChanges(Revision(5))
+    _ = gone_a.queued.insert(a.copy(), Optional[JobRecord]())
+    assert_false(base == gone_a)
+    assert_true(gone_a == gone_a.copy())
+    var gone_b = TableChanges(Revision(5))
+    _ = gone_b.queued.insert(b.copy(), Optional[JobRecord]())
+    assert_false(gone_a == gone_b)
+    var queued_a = TableChanges(Revision(5))
+    _ = queued_a.queued.insert(a.copy(), Optional[JobRecord](full_job()))
+    assert_false(gone_a == queued_a)
+
+    var freed_a = TableChanges(Revision(5))
+    _ = freed_a.live.insert(a.copy(), Optional[AllocationRecord]())
+    assert_false(base == freed_a)
+    assert_true(freed_a == freed_a.copy())
+    var freed_b = TableChanges(Revision(5))
+    _ = freed_b.live.insert(b.copy(), Optional[AllocationRecord]())
+    assert_false(freed_a == freed_b)
+    var live_a = TableChanges(Revision(5))
+    _ = live_a.live.insert(a.copy(), Optional[AllocationRecord](allocation(shape())))
+    assert_false(freed_a == live_a)
+
+
 def main() raises:
     test_the_changes_after_a_read_bring_it_to_the_tables_as_they_stand()
     test_marks_and_cordons_are_told_and_other_rows_are_passed_over()
     test_the_changes_are_not_told_where_the_feed_cannot_tell_them()
+    test_changes_are_equal_only_when_every_part_is()
     test_a_feed_short_of_the_head_is_read_on_by_the_next_call()
     test_the_rows_are_judged_as_a_read_of_the_tables_judges_them()
     print("test_store_table_changes.mojo: PASS")

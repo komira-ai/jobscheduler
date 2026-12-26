@@ -23,6 +23,7 @@ from js_jobs.callback import (
     Held,
     JobCallback,
     LONGEST_CALLBACK_WAIT_NS,
+    quoted,
 )
 from js_jobs.callback_record import CallbackRecord, wait_after_ns
 from js_jobs.ids import InstanceId
@@ -351,6 +352,32 @@ def test_the_callback_states_have_the_codes_the_row_writes() raises:
     assert_false(Bool(CallbackState.from_code(UInt8.MAX)))
 
 
+def test_quoted_escapes_a_string_as_rusts_debug_does() raises:
+    """`quoted` writes a string in double quotes with `"`, `\\`, newline, return,
+    tab and NUL escaped as Rust's `escape_debug` writes them, any other control
+    byte as `\\u{..}` in lowercase hex without leading zeros, and every other byte
+    as it is. Catches a NUL written as `\\u{0}`, a control byte written raw (a log
+    line split by a callback URL), an escape left out, and text dropped beside
+    an escape."""
+    assert_equal(quoted(String("")), String('""'))
+    assert_equal(quoted(String("plain é")), String('"plain é"'))
+    var text = (
+        String('a"b\\c\nd\re\tf')
+        + chr(1)
+        + "g"
+        + chr(0x1F)
+        + "h"
+        + chr(0x7F)
+        + "i"
+        + chr(0)
+        + "j"
+    )
+    assert_equal(
+        quoted(text),
+        String('"a\\"b\\\\c\\nd\\re\\tf\\u{1}g\\u{1f}h\\u{7f}i\\0j"'),
+    )
+
+
 def main() raises:
     test_a_claims_debug_shows_its_job_and_webhook_id_alone()
     test_a_callbacks_debug_shows_its_deadline_alone()
@@ -362,4 +389,5 @@ def main() raises:
     test_a_boot_raises_only_a_pending_deadline_below_it()
     test_a_status_reads_the_row()
     test_the_callback_states_have_the_codes_the_row_writes()
+    test_quoted_escapes_a_string_as_rusts_debug_does()
     print("test_callback: PASS")

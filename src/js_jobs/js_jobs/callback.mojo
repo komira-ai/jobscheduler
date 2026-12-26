@@ -53,7 +53,7 @@ comptime LONGEST_CALLBACK_WAIT_NS: UInt64 = 600 * 1_000_000_000
 
 def quoted(text: String) -> String:
     """`text` as Rust's `{:?}` writes a string: in double quotes, with `"`, `\\`,
-    newline, return and tab escaped, and any other control byte as `\\u{..}`."""
+    newline, return, tab and NUL escaped, and any other control byte as `\\u{..}`."""
     var out = String("\"")
     var bytes = text.as_bytes()
     var start = 0
@@ -70,6 +70,8 @@ def quoted(text: String) -> String:
             piece = String("\\r")
         elif b == 0x09:
             piece = String("\\t")
+        elif b == 0x00:
+            piece = String("\\0")
         elif b < 0x20 or b == 0x7F:
             var digits = String("0123456789abcdef")
             var d = digits.as_bytes()
