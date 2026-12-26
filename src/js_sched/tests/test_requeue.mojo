@@ -43,8 +43,9 @@ def _all() -> List[RequeueReason]:
 
 
 def test_each_reason_reads_differently() raises:
+    var all = _all()
     var text = List[String]()
-    for reason in _all():
+    for reason in all:
         text.append(String(reason))
     for i in range(len(text)):
         assert_true(len(text[i]) > 0)

@@ -162,10 +162,13 @@ def test_a_drain_restarts_with_its_new_deadline() raises:
     c.progress(_secs(20), _only("a"))
     assert_true(_is(c, "a", Cordon.Paused(_secs(5))))
     # A drain after a drained one starts over.
-    c.progress(_secs(21), _none())
     c.drain(_w("a"), _secs(40))
-    assert_false(_is(c, "a", Cordon.Paused(_secs(5))))
-    assert_true(_is(c, "a", Cordon.Draining(_secs(40))))
+    c.progress(_secs(21), _none())
+    assert_true(_is(c, "a", Cordon.Drained))
+    c.drain(_w("a"), _secs(60))
+    assert_true(_is(c, "a", Cordon.Draining(_secs(60))))
+    c.progress(_secs(60), _only("a"))
+    assert_true(_is(c, "a", Cordon.Paused(_secs(60))))
 
 
 def test_an_uncordon_ends_any_cordon_and_of_an_uncordoned_worker_changes_nothing() raises:
