@@ -58,6 +58,7 @@ mojo_library(
         "tests/test_per_job.mojo",
         "tests/test_platform.mojo",
         "tests/test_previous_release.mojo",
+        "tests/test_refusal.mojo",
         "tests/test_reply.mojo",
         "tests/test_reply_golden.mojo",
         "tests/test_reply_wire.mojo",

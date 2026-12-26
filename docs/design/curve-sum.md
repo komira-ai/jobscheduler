@@ -28,9 +28,12 @@ same end time and evicted with the same run, so at most 64 runs of 128 points).
 
 A class's curve is 128 points and `period_secs`: the smallest power of two `p` of seconds with `128 * p` at least the longest
 kept run's length (rounded up to a second), and never below the largest granularity among the kept runs. Each kept run is
-brought to the period by combining its points in pairs exactly as the agent does, and never by interpolation: a CPU point is the
-mean of the points it replaces, weighted by the time each covers, a memory point their maximum. A run reaches point `j` when
-`j * p` is less than its length. A run has no figure at a point past its end, and the class's curve does not count it there.
+brought to the period by combining its points in pairs, never by interpolation, and a point at the period is the largest of the
+run's points it covers, for CPU as for memory. A CPU point the agent sent is already the mean over its own span; averaging it
+again with its neighbours would halve a burst that a shorter run of the class recorded in one point finer than the period (a
+longer run sets the period), and jobs of the class started together, such as the retries of jobs an agent's restart stopped,
+would be summed without the bursts they then make together. A run reaches point `j` when `j * p` is less than its length. A run
+has no figure at a point past its end, and the class's curve does not count it there.
 
 So a class whose runs last twenty minutes has a period of 16 s (128 x 16 = 2,048 s), and a class of 3 s runs has a period of
 1 s and three points above 0, which a 2 s layout would have smeared.
@@ -204,5 +207,11 @@ has no curve and is charged its flat figure, for 62 s for CPU and for as long as
   unread-work bound that once held a host back for this was removed with the slot rows, and the test records the overbooking
   (`a_burst_of_a_class_learned_without_a_reading_overbooks_a_host_until_a_reading_shows_it`). The owner decides whether a pass
   with no reading should limit what it places.
+- **A CPU point is a mean over its span.** The agent combines a long run's CPU points in pairs by their mean, so a run of
+  twenty minutes reports means over 16 s, and a burst of a few seconds is held at that span's mean, not its height; the class
+  curve keeps each such point whole (section 2) but cannot recover the burst inside it. And a point of the class's curve is the
+  mean over the runs still running there, so bursts that its runs made at different ages are spread over those ages. Both
+  hold for jobs started together as for any other. A curve that holds a burst at its height needs the agent to send each span's
+  largest second beside its mean, an addition to `cpu_series` ([agent-wire.md](agent-wire.md)).
 - **The sum is as old as the walk.** The table is rebuilt for each host at every walk, and a job is as old as the server's
   record of its start, which trails the container's by the time the server takes to hear `running`.

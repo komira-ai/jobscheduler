@@ -39,6 +39,7 @@ mojo_library(
         "komira//src/crypto:crypto",
         "komira//src/datetime:datetime",
         "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
         "komira//src/db_sqlite:db_sqlite",
         "komira//src/dynamic_filter:dynamic_filter",
         "komira//src/encoding:encoding",

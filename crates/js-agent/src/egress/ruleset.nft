@@ -1,0 +1,49 @@
+add table inet js_crun_egress
+delete table inet js_crun_egress
+add table ip js_crun_egress_nat
+delete table ip js_crun_egress_nat
+table inet js_crun_egress {
+	set jobifs {
+		type ifname
+	}
+	set targetifs {
+		type ifname
+	}
+	set openifs {
+		type ifname
+	}
+	chain forward {
+		type filter hook forward priority -10; policy accept;
+		oifname "jsv*" ct state established,related counter accept comment "reply"
+		oifname "jsv*" counter drop comment "inbound"
+		iifname "jsv*" meta nfproto ipv6 counter drop comment "ipv6"
+		iifname "jsv*" meta nfproto ipv4 fib saddr . iif oif missing counter drop comment "spoof"
+		iifname "jsv*" ip daddr 169.254.0.0/16 counter reject with icmp type admin-prohibited comment "metadata"
+		iifname "jsv*" ct direction reply ct status dnat counter accept comment "forward-reply"
+		iifname @jobifs ip daddr 192.0.2.53 udp dport 53 counter accept comment "dns-udp-0"
+		iifname @jobifs ip daddr 192.0.2.53 tcp dport 53 counter accept comment "dns-tcp-0"
+		iifname @jobifs ip daddr 203.0.113.0/24 tcp dport 443 counter accept comment "allow-0"
+		iifname @targetifs ip daddr 192.0.2.53 udp dport 53 counter accept comment "target-dns-udp-0"
+		iifname @targetifs ip daddr 192.0.2.53 tcp dport 53 counter accept comment "target-dns-tcp-0"
+		iifname @targetifs ip daddr 192.0.2.20 tcp dport 9300 counter accept comment "target-allow-0"
+		iifname @openifs meta nfproto ipv4 counter accept comment "open"
+		iifname "jsv*" meta nfproto ipv4 counter reject with icmp type admin-prohibited comment "default-reject"
+		iifname "jsv*" counter drop comment "default-drop"
+	}
+	chain input {
+		type filter hook input priority -10; policy accept;
+		iifname "jsv*" meta nfproto ipv4 counter reject with icmp type admin-prohibited comment "input"
+		iifname "jsv*" counter drop comment "input-other"
+	}
+}
+table ip js_crun_egress_nat {
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+	}
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 198.18.0.0/16 ip daddr != 198.18.0.0/16 counter masquerade comment "masquerade"
+	}
+}
+add rule ip js_crun_egress_nat prerouting iifname != "jsv*" fib daddr type local tcp dport 8080 counter dnat to 198.18.0.2:80 comment "fwd-8080"
+insert rule inet js_crun_egress forward oifname "jsv0" ip daddr 198.18.0.2 tcp dport 80 ct status dnat counter accept comment "fwd-8080"

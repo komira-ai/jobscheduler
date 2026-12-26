@@ -99,6 +99,8 @@ mod pin_fault_tests;
 #[cfg(test)]
 mod pin_tests;
 #[cfg(test)]
+mod rlimit_tests;
+#[cfg(test)]
 mod rootfs_spec_tests;
 #[cfg(test)]
 mod tests;
@@ -425,6 +427,9 @@ pub struct Oci {
     route_wait_secs: u64,
     /// The daemon's own uid and gid.
     own: (u32, u32),
+    /// Reads a limit of the daemon's own process (`rustix::process::getrlimit` outside a
+    /// test): a job's bundle is held to the daemon's hard limits (`lease::write_config`).
+    getrlimit: fn(rustix::process::Resource) -> rustix::process::Rlimit,
 }
 
 /// The file a host lease's directory holds ([`Isolation::Host`]): written by the daemon with
@@ -498,7 +503,30 @@ impl Oci {
         scratch: &Path,
         cgroup_parent: &str,
         rust_arch: &str,
+        daemon: (u32, u32),
+    ) -> Result<Arc<Self>, OciError> {
+        let getrlimit = rustix::process::getrlimit;
+        Self::on_with(
+            config,
+            source,
+            scratch,
+            cgroup_parent,
+            rust_arch,
+            daemon,
+            getrlimit,
+        )
+    }
+
+    /// [`Oci::on_as`] reading the daemon's own limits with `getrlimit` (rustix's, except in a
+    /// test, which stands in for the limits of an agent the package started).
+    fn on_with(
+        config: &OciConfig,
+        source: Arc<dyn image::ImageSource>,
+        scratch: &Path,
+        cgroup_parent: &str,
+        rust_arch: &str,
         (daemon_uid, daemon_gid): (u32, u32),
+        getrlimit: fn(rustix::process::Resource) -> rustix::process::Rlimit,
     ) -> Result<Arc<Self>, OciError> {
         let ids = run_ids(config, daemon_uid, daemon_gid)?;
         let job = crun::JobDrop::new(config.job_user, config.id_tool_path.as_deref(), daemon_uid);
@@ -554,6 +582,7 @@ impl Oci {
                 .route_wait
                 .map_or(0, |limit| limit.as_secs().clamp(1, 3600)),
             own: (daemon_uid, daemon_gid),
+            getrlimit,
         });
         // The stages of an unpack under way in another agent are not leftovers: only a
         // backend that has the directory to itself sweeps them.

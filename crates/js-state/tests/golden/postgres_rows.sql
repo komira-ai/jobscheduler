@@ -1,0 +1,12 @@
+UPDATE head SET rev = 7;
+UPDATE writer_generation SET generation = 0;
+INSERT INTO counters (name, value) VALUES ('jobs', 3);
+INSERT INTO kv (key, value, version, expires_us) VALUES ('a/2', decode('', 'hex'), 2, NULL);
+INSERT INTO kv (key, value, version, expires_us) VALUES ('a/3', decode('000102030405060708090a0b0c0d0e0f', 'hex'), 3, NULL);
+INSERT INTO kv (key, value, version, expires_us) VALUES ('t/live', decode('7374617973', 'hex'), 4, 4600000000);
+INSERT INTO feed (rev, key, kind, value) VALUES (2, 'a/2', 0, decode('', 'hex'));
+INSERT INTO feed (rev, key, kind, value) VALUES (3, 'a/3', 0, decode('000102030405060708090a0b0c0d0e0f', 'hex'));
+INSERT INTO feed (rev, key, kind, value) VALUES (4, 't/live', 0, decode('7374617973', 'hex'));
+INSERT INTO feed (rev, key, kind, value) VALUES (5, 't/gone', 0, decode('676f6573', 'hex'));
+INSERT INTO feed (rev, key, kind, value) VALUES (6, 'a/1', 1, NULL);
+INSERT INTO feed (rev, key, kind, value) VALUES (7, 't/gone', 2, NULL);

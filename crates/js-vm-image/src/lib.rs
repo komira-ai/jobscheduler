@@ -25,6 +25,7 @@ pub mod exec;
 pub mod kconfig;
 pub mod kernel;
 pub mod manifest;
+pub mod nft;
 pub mod overlay;
 pub mod payload;
 pub mod payload_read;

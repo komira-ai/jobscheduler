@@ -404,8 +404,8 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   and waits until the new process has taken the file, and the unit is not stopped, so systemd
   starts nothing. Otherwise, on systemd 258 or newer, or when its version cannot be read, the
   update drains instead of handing over, because the start after a stop is refused while runs are
-  left. A unit that changes only in `MemoryMin=`, `MemoryLow=`, `MemoryHigh=` or `MemoryMax=`, or
-  in `ExecStart=` only by `--supervisor-memory-min` and its value, is handed over by the stop and
+  left. A unit that changes only in `LimitNOFILE=`, `MemoryMin=`, `MemoryLow=`, `MemoryHigh=` or
+  `MemoryMax=`, or in `ExecStart=` only by `--supervisor-memory-min` and its value, is handed over by the stop and
   start, never in place, with no wait for the unit's cgroup to empty; any other unit change drains
   (the hook's `Drain::UnitChanges`) whatever the agents list, as the first update after the unit
   lost its `ExecStartPre=` and gained its `ExecStopPost=` did (docs/runbooks/crun-host-setup.md,
