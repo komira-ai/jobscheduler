@@ -4,10 +4,12 @@
 //! A class's curve is its kept runs' own series ([`RunCurves`]) at one period: 128 points of
 //! `period_secs` seconds, the smallest power of two that covers the longest kept run in 128 points
 //! and is no finer than any kept run's own granularity. A run is brought to the period by
-//! combining its points in pairs as the agent does, never by interpolation: a CPU point is the
-//! mean of the points it replaces, weighted by the time each covers (the last covers only what the
-//! run lived), a memory point their maximum. A run has a point at the period for each period it
-//! reached, and none after: it reaches point `j` when `j` periods are less than its length.
+//! combining its points in pairs, never by interpolation, and a point at the period is the largest
+//! of the run's points it covers, for CPU as for memory: a CPU point the agent sent is already the
+//! mean over its own span, so a burst a run recorded in points finer than the period stays whole
+//! there instead of being averaged with the idle seconds beside it, and jobs started together
+//! are summed with the bursts their runs recorded. A run has a point at the period for each period
+//! it reached, and none after: it reaches point `j` when `j` periods are less than its length.
 //!
 //! Each point of the curve is the mean of the kept runs still running there, each by the decay
 //! weight its profile gives it (the most recent run weighs most): a run counts at point `j` when it
@@ -24,11 +26,10 @@
 //! placement reads.
 //!
 //! A CPU figure leaves in millicores and a memory figure in bytes, rounded to the nearest (half
-//! up) once, from the weighted mean; there is no floor, margin or percentile. A run's CPU point
-//! enters the mean to 2^-32 of a millicore, rounded up: the mean is exact whenever the points are
-//! (the agent's sixteenths over whole periods are), and a mean that is exactly half a millicore
-//! of points that are not rounds up as it should; a mean that falls short of a half by less than
-//! the 2^-32 of a millicore a point can be off by also rounds up.
+//! up) once, from the weighted mean; there is no floor, margin or percentile. A run's CPU point at
+//! the period is one of the points the agent sent, a whole number of sixteenths of a core, and
+//! enters the mean exactly, to 2^-32 of a millicore, so a mean that is exactly half a millicore
+//! rounds up.
 
 use crate::job_curve::JobCurve;
 use crate::profile::{Combine, Profile};
@@ -76,7 +77,7 @@ impl ClassCurve {
             .map(|((_, run), weight)| CurveRun {
                 weight,
                 length_ms: run.run_ms,
-                points: run.at_period(u32::from(period_secs), combine),
+                points: run.at_period(u32::from(period_secs)),
             })
             .collect();
         Some(Self {
@@ -166,9 +167,8 @@ impl ClassCurve {
     }
 
     /// A point's figure in the output unit (millicores or bytes) to [`FRACTION_BITS`] fraction bits,
-    /// a CPU figure that is not a whole number of them rounded up: a mean that is exactly half a
-    /// millicore over such figures then reaches the half and rounds up, where figures rounded down
-    /// would leave it just below.
+    /// a CPU figure that is not a whole number of them rounded up (a whole number of sixteenths of a
+    /// core is one).
     fn figure(&self, point: Pt) -> u128 {
         match self.combine {
             Combine::Mean => ((point.num * 1_000) << FRACTION_BITS).div_ceil(point.den * 16),

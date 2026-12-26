@@ -1,0 +1,29 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The host table of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, sections 1.2 and 2.2): the port of the Rust
+# crate `js-provider`, renamed by the design: `HostBook`, the table of hosts the registry lists, and `StartAck` and
+# `Observed`, on `js_types` and komira's `containers` (the sorted map of the hosts). Its booking calls are not ported.
+#
+# `buck2 build //src/js_hostbook:js_hostbook` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_hostbook",
+    srcs = glob(["js_hostbook/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_types:js_types",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    test_srcs = [
+        "tests/test_ack.mojo",
+        "tests/test_book.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
