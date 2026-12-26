@@ -205,6 +205,8 @@ def _vm_image_test_impl(ctx):
             ctx.attrs.config,
             "--fragment",
             ctx.attrs.fragment,
+            "--ruleset",
+            ctx.attrs.ruleset,
             "--e2fsprogs",
             ctx.attrs.e2fsprogs,
             "--unit",
@@ -218,7 +220,8 @@ def _vm_image_test_impl(ctx):
     )
     return [DefaultInfo(default_output = marker)]
 
-# The image's test, run when the target is built: the built kernel config holds the fragment,
+# The image's test, run when the target is built: the built kernel config holds the fragment
+# and what the job agent's egress ruleset uses,
 # the manifest names both files by their SHA-256 and the reference is the manifest's, and the
 # guest agent's unit in rootfs.ext4 passes `flag`.
 vm_image_test = rule(
@@ -230,6 +233,7 @@ vm_image_test = rule(
         "fragment": attrs.source(),
         "image": attrs.source(),
         "reference": attrs.source(),
+        "ruleset": attrs.source(),
         "unit": attrs.string(),
         "_tool": attrs.dep(default = _TOOL),
     },

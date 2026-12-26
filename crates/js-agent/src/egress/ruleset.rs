@@ -42,6 +42,10 @@
 //! another job (`inbound`) or the host (`input`). Under the ceiling `allow-list`, with no
 //! target endpoint, the text is what it was before `open` and the class `target` existed.
 //!
+//! `ruleset.nft`, beside this file, is the text with every part rendered, and a forward's two
+//! rules after it. A test holds it to what [`render`] writes, and the VM guest image's test
+//! (`//images/vm-guest:test`) reads from it what the guest's kernel must have built in.
+//!
 //! Every rule sits in the host's initial network namespace, which a job cannot reach: the
 //! job's own namespace has its end of a veth pair and no firewall at all.
 
@@ -536,6 +540,37 @@ mod tests {
         let listed_lines: Vec<&str> = lines.lines().collect();
         // The set's own two closing lines (`type ifname`, `}`) are the only other extra.
         assert_eq!(without.len(), listed_lines.len() + 2, "{text}");
+    }
+
+    /// Catches a ruleset or a forward that changed while `ruleset.nft`, from which the VM guest
+    /// image's test reads what its kernel needs, did not: the file is, byte for byte, the text
+    /// of a configuration that renders every part (the ceiling `open`, a resolver, a host and a
+    /// target endpoint) and the two rules of a forward.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_file_the_guest_image_reads_is_every_part_of_the_text() {
+        let stand_in = crate::egress::stand_in::StandIn::new("ruleset-file");
+        let program = stand_in.path();
+        let every = Config::from_flags(&Flags {
+            mode: Some("open"),
+            allow: &["203.0.113.0/24:443".to_owned()],
+            target_allow: &["192.0.2.20:9300".to_owned()],
+            dns: &["192.0.2.53".to_owned()],
+            pool: Some("198.18.0.0/16"),
+            ip: Some(&program),
+            nft: Some(&program),
+            nsenter: Some(&program),
+            ..Flags::default()
+        })
+        .expect("a sound configuration");
+        let forward = crate::egress::forward::Forward {
+            host: 8080,
+            job: std::net::Ipv4Addr::new(198, 18, 0, 2),
+            container: 80,
+            iface: "jsv0".to_owned(),
+        };
+        let text = render(&every) + &crate::egress::forward::transaction(&[forward]);
+        assert_eq!(text, include_str!("ruleset.nft"));
     }
 
     /// Catches a listing compared with counters, handles or the members of the set in it:
