@@ -103,6 +103,8 @@ fn a_run_that_ends_inside_a_second_agrees_by_the_time_it_ran() {
     let coarse = series(4, &[16, 48], 4_500_000);
     assert!(series_agrees(coarse, 5_500_000));
     assert!(!series_agrees(coarse, 7_000_000));
+    // A granularity of 0 reads as a second, and a point the run ended before counts for nothing.
+    assert!(series_agrees(series(0, &[16, 16], 1_000_000), 1_000_000));
 }
 
 /// A point is rounded to a sixteenth of a core, so a series may be off by half a sixteenth over

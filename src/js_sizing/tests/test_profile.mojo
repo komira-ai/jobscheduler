@@ -171,6 +171,9 @@ def test_a_run_that_ends_inside_a_second_agrees_by_the_time_it_ran() raises:
     var coarse = _series(4, _v(16, 48), 4500000)
     assert_true(series_agrees(coarse, 5500000))
     assert_false(series_agrees(coarse, 7000000))
+    # A granularity of 0 reads as a second, and a point the run ended before
+    # counts for nothing.
+    assert_true(series_agrees(_series(0, _v(16, 16), 1000000), 1000000))
 
 
 def test_a_light_run_agrees_within_the_rounding_of_its_points() raises:
