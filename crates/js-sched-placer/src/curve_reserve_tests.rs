@@ -12,7 +12,7 @@ use js_types::HostId;
 
 use super::{MEASURED, NOW_MS, Scene, at, host, mode};
 use crate::engine::jobs_walker::walker;
-use crate::sizes::curve_rig::{queued_of, spec_of_class, teach_ends};
+use crate::sizes::curve_rig::{busy_until, queued_of, spec_of_class, teach, teach_ends};
 use crate::sizes::{Curves, bounds_of};
 
 /// The farm time of the walks, in milliseconds: not a whole second after [`NOW_MS`].
@@ -178,4 +178,30 @@ fn a_job_ends_where_the_later_of_its_cpu_and_memory_curves_ends_whatever_their_l
     let pin = queued_of(&off.tables, "pin-job", "pin");
     begin(&mut off, std::slice::from_ref(&pin));
     assert_eq!(ended(&mut off, &pin).0, None, "no curves");
+}
+
+/// Asserts that a job that waits behind one that holds a curve host is told it holds nothing with
+/// no search for its start: over the three hosts of the measured shape, the first of `n` compiles
+/// that fit no host now searches the three, and each compile behind it, of a class of its own so
+/// that none waits as the size of another, searches none, whether 1 or 30 wait behind it. Catches a
+/// walk that searches every host's sums for each job that waits and then holds nothing with what it
+/// found, which makes a pass over a long queue so slow that its placements are committed on sums
+/// taken many seconds before.
+#[test]
+fn a_job_behind_one_that_holds_searches_no_host_for_its_start() {
+    for behind in [1, 30] {
+        let mut scene = Scene::new(mode(Curves::On), &MEASURED);
+        let mut queue = scene.queue(("compile", 1), "compile");
+        for at in 0..behind {
+            let class = format!("large-{at:02}");
+            // Each class runs one point (2 s) longer than the one before: no two are the same size.
+            let points = busy_until(60, 352, 142 + 2 * at);
+            teach(scene.engine.sizes(), &scene.tables, (&class, 2), &points);
+            queue.push(queued_of(&scene.tables, &format!("behind-{at:02}"), &class));
+        }
+        let (placed, waiting) = scene.pass(&mut queue, NOW_MS, None);
+        assert_eq!(placed, Vec::new(), "{behind}");
+        assert_eq!(waiting.len(), behind + 1, "{behind}");
+        assert_eq!(scene.engine.start_searches, 3, "{behind}");
+    }
 }

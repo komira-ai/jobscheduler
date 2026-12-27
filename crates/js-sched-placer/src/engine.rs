@@ -208,6 +208,10 @@ pub struct Engine {
     /// count them ([`jobs`]).
     #[cfg(any(test, feature = "test-support"))]
     job_rounds: u64,
+    /// How many hosts the walks searched for a waiting job's earliest start, for the tests that
+    /// count them ([`Engine::reservation`]).
+    #[cfg(test)]
+    start_searches: u64,
 }
 
 impl Engine {
@@ -243,6 +247,8 @@ impl Engine {
             records: recorder::RecordBook::default(),
             #[cfg(any(test, feature = "test-support"))]
             job_rounds: 0,
+            #[cfg(test)]
+            start_searches: 0,
         }
     }
 

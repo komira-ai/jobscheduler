@@ -167,6 +167,10 @@ impl Engine {
         let hosts: Vec<&HostId> = hosts.collect();
         let mut starts: Vec<(&HostId, Option<u64>, bool, Fill)> = Vec::new();
         for host in hosts {
+            #[cfg(test)]
+            {
+                self.start_searches += 1;
+            }
             let (curved, start) = self.told_start(walker, host);
             let fill = self.fill_of(walker, host);
             starts.push((host, start, curved, fill));
