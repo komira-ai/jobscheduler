@@ -37,11 +37,13 @@ fn placer() -> SchedPlacer {
     placer
 }
 
-/// Moves the store's clock to `ms`, which it must not have passed.
+/// Moves the store's clock to `ms`, which it must not have passed by more than the millisecond each
+/// commit of the events of one instant takes.
 fn clock_to(tables: &Tables, ms: u64) {
     tables.set_ms(ms);
     let now = tables.clock.now().as_duration().as_millis();
-    assert_eq!(now, u128::from(ms), "the store's clock is past it");
+    let past = now.checked_sub(u128::from(ms));
+    assert!(past.is_some_and(|past| past < 50), "{now} for {ms}");
 }
 
 /// Records the running job `id` of `compile` on `a`, started at the store's time now: its
@@ -163,7 +165,7 @@ fn jobs_whose_exit_the_host_reported_are_not_charged_and_a_waiting_job_takes_the
 /// Asserts that what an ended job used of the newest window is taken out of the reading by its own
 /// measured CPU time, so it stays in no part of the sum: beside a running compile (4000 m), `long`
 /// ran 57.5 s at a mean of 6000 m and ended halfway through the 5 s window (3000 m of it), `short`
-/// used 2 s of CPU time in the one second it ran inside the window (400 m of it), and `before`
+/// used 2.001 s of CPU time in the one second it ran inside the window (400 m of it), and `before`
 /// ended as the window opened (none of it). The window reads 8400 m and the sum is the running
 /// compile's 4000 m with the 1000 m the window shows beyond the jobs, now, and 4020 m 60 s ahead
 /// (2 % of the 1000 m). Catches an ended job's past use left in the correction,
@@ -176,16 +178,16 @@ fn what_an_ended_job_used_of_the_window_is_taken_out_of_the_reading() {
     for id in ["before", "long", "runs"] {
         compile(&tables, id);
     }
-    let end = |id: &str, at_ms: u64, cpu_secs: u64| {
+    let end = |id: &str, at_ms: u64, cpu_ms: u64| {
         clock_to(&tables, at_ms);
-        let cpu = Some(Duration::from_secs(cpu_secs));
+        let cpu = Some(Duration::from_millis(cpu_ms));
         tables.jobs.end_job(&job(id), exit(cpu)).unwrap();
     };
-    end("before", NOW_MS - 5_000, 330);
+    end("before", NOW_MS - 5_000, 330_000);
     clock_to(&tables, NOW_MS - 4_000);
     compile(&tables, "short");
-    end("short", NOW_MS - 3_000, 2);
-    end("long", NOW_MS - 2_500, 345);
+    end("short", NOW_MS - 3_000, 2_001);
+    end("long", NOW_MS - 2_500, 345_000);
     clock_to(&tables, NOW_MS);
     read(&placer, 8_400);
     assert!(pass(&placer, &tables, offering(96_800), &Silent).is_empty());
