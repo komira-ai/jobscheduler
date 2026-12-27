@@ -1,4 +1,7 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_binary", "mojo_library")
+load("@komira//tools/build/package:defs.bzl", "bundle_tarball", "mojo_bundle")
+load("//:buildrules.lock.bzl", "PACKAGES")
+load("//crates/js-mojo-release:defs.bzl", "client_cases", "mojo_release")
 
 # The `js` program, in Mojo (docs/design/mojo-jobscheduler.md, step J4): the port of the Rust crate `js-cli`. The
 # library `js_cli` holds all of it: the command line (komira's `cli_flags` with what clap does and it does not), the
@@ -133,10 +136,54 @@ mojo_library(
     visibility = ["PUBLIC"],
 )
 
+# The version `js --version` prints (js_cli/version.mojo reads it as the define JS_VERSION): the release's,
+# which the release's build gives as `-c js.release_version=X.Y.Z` (farm.yml, input `js_release_version`),
+# and otherwise the workspace version of Cargo.toml, which the Rust `js` prints, read from the generated table.
+JS_VERSION = read_config("js", "release_version", PACKAGES["js-cli"]["version"])
+
 # The program: `main.mojo` forwards to `js_cli` and holds nothing else.
 mojo_binary(
     name = "js",
     srcs = ["main.mojo"],
+    defines = ["JS_VERSION=" + JS_VERSION],
     deps = [":js_cli"],
+    visibility = ["PUBLIC"],
+)
+
+# The release's shape of the program (docs/design/mojo-jobscheduler.md, step J5 and open question 3): komira's
+# bundle, the launcher bin/js, the program as lib/glibc-hwcaps/x86-64-v3/libjs.so and the libraries it needs
+# (Mojo's runtime and the C++ runtime) under lib/, and its tarball, js-<version>-linux-x86_64.tar.gz. The
+# program links those libraries dynamically and ships them, where the Rust programs are static: it needs
+# glibc 2.34 or newer and an x86-64-v3 CPU, which its launcher checks (exit 126 below it).
+mojo_bundle(
+    name = "js_bundle",
+    binary = ":js",
+    version = JS_VERSION,
+)
+
+bundle_tarball(
+    name = "js_tarball",
+    bundle = ":js_bundle",
+)
+
+# The archive the release ships (crates/js-mojo-release): the tarball, written only once its checks passed:
+# every library an ELF file of it needs beyond glibc's is in it, every run path stays inside it, and its
+# bin/js prints `js <version>`. The release builds it on the build farm, `buck2 build //src/js_cli:js_release
+# -c js.release_version=X.Y.Z`; the farm lane of a pull request builds it at the workspace version (`//:mojo`).
+mojo_release(
+    name = "js_release",
+    program = "js",
+    tarball = ":js_tarball",
+    version = JS_VERSION,
+    visibility = ["PUBLIC"],
+)
+
+# The job service's client cases run by this program against the real Rust js-lease-server, started with the
+# install page's command line, beside the Rust `js`, whose answers are the reference (crates/js-mojo-release,
+# tests/bin/client_cases.rs). The report of both runs exists only when this program answered as the Rust one.
+client_cases(
+    name = "client_cases",
+    bundle = ":js_bundle",
+    program = "js",
     visibility = ["PUBLIC"],
 )

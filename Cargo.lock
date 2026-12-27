@@ -1789,6 +1789,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "js-mojo-release"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "flate2",
+ "js-blackbox",
+ "js-client",
+ "js-testkit",
+ "rcgen",
+ "serde_json",
+ "tar",
+ "thiserror",
+]
+
+[[package]]
 name = "js-oci"
 version = "0.1.0"
 dependencies = [

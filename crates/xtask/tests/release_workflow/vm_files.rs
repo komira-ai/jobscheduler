@@ -390,12 +390,12 @@ fn sums_waits_for_the_amd64_deb_and_does_not_take_the_vm_files() {
     assert_eq!(sums_problems(&text), Vec::<String>::new());
     for (from, to) in [
         (
-            "    needs: [build, build-macos, macos-farm, deb-amd64]\n",
-            "    needs: [build, build-macos, macos-farm]\n",
+            "    needs: [build, build-macos, macos-farm, deb-amd64, js-mojo]\n",
+            "    needs: [build, build-macos, macos-farm, js-mojo]\n",
         ),
         (
-            "    needs: [build, build-macos, macos-farm, deb-amd64]\n",
-            "    needs: [build, build-macos, macos-farm, vm-files]\n",
+            "    needs: [build, build-macos, macos-farm, deb-amd64, js-mojo]\n",
+            "    needs: [build, build-macos, macos-farm, vm-files, js-mojo]\n",
         ),
         (" && needs.deb-amd64.result == 'success'", ""),
         (" js-agent_${VERSION}_amd64.deb", ""),

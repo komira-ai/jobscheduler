@@ -32,7 +32,7 @@
 #
 # Of the jobs of this file, only `attest` holds `id-token: write` and `attestations: write` to
 # sign, and only for a push to main (its `if:`; crates/xtask/tests/release_workflow holds both).
-# The two other jobs that hold `id-token: write` are `macos-farm` and `vm-files`, because a call
+# The other jobs that hold `id-token: write` are `macos-farm`, `vm-files` and `js-mojo`, because a call
 # grants the token that the jobs of the file it calls hold (to join the farm's network). Those are
 # jobs of macos-farm.yml and farm.yml, whose tokens name those files as their workflow, so no
 # token of theirs can sign as this file; crates/xtask/tests/apt_workflow refuses `id-token: write`
@@ -316,6 +316,26 @@ jobs:
     with:
       vm_files: true
 
+  # The Mojo js (step J5 of docs/design/mojo-jobscheduler.md), komira's bundle of the program as a
+  # tarball, js-<version>-linux-x86_64.tar.gz: the launcher bin/js, the program and the libraries it
+  # needs (Mojo's runtime and the C++ runtime) under lib/. It is built on the build farm by farm.yml
+  # as `buck2 build //src/js_cli:js_release`, which writes the archive only once its checks passed
+  # (crates/js-mojo-release), and uploaded as `dist-js-mojo`, so `sums` takes it with the other
+  # release files. The Rust binaries keep the static check of `build`; the Mojo program links its
+  # libraries dynamically and ships them, so it is checked by what it ships instead. It needs glibc
+  # 2.34 or newer and an x86-64-v3 CPU (its launcher refuses an older CPU, exit 126). The call
+  # grants `id-token: write`, which farm.yml's job holds for the farm's network, as `vm-files`'s
+  # does; its token names farm.yml, not this file, as the workflow (see the top of this file).
+  # farm.yml's concurrency group of a call is this run's id, so this build and `vm-files`'s run
+  # one after the other; `sums` waits for both either way.
+  js-mojo:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/farm.yml
+    with:
+      js_release_version: ${{ inputs.version }}
+
   # The Debian package of js-agent for amd64, with the VM files. It is made here and not in
   # `build`, because a leg of a matrix cannot wait for another job and the arm64 leg and the
   # archives must not wait for the farm. The js-agent binary is the released one: the one in the
@@ -359,12 +379,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # One SHA256SUMS over every asset (the archives, the two .debs and the two images), checked before anything is
+  # One SHA256SUMS over every asset (the archives, the Mojo js's archive, the two .debs and the two images), checked before anything is
   # attested or published. No repository code runs here.
   sums:
-    needs: [build, build-macos, macos-farm, deb-amd64]
+    needs: [build, build-macos, macos-farm, deb-amd64, js-mojo]
     # The Apple silicon archives come from whichever of `build-macos` and `macos-farm` ran.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.deb-amd64.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.deb-amd64.result == 'success' && needs.js-mojo.result == 'success' && (needs.build-macos.result == 'success' || needs.macos-farm.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -384,7 +404,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          expected="js-$VERSION-aarch64-apple-darwin.tar.gz js-$VERSION-aarch64-unknown-linux-musl.tar.gz js-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent-$VERSION-aarch64-apple-darwin.tar.gz js-agent-$VERSION-aarch64-unknown-linux-musl.tar.gz js-agent-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent_${VERSION}_amd64.deb js-agent_${VERSION}_arm64.deb js-bundle-$VERSION-aarch64-apple-darwin.tar.gz js-bundle-$VERSION-aarch64-unknown-linux-musl.tar.gz js-bundle-$VERSION-x86_64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-aarch64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-aarch64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-x86_64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-x86_64-unknown-linux-musl.tar.gz js-mdm-$VERSION-aarch64-unknown-linux-musl.tar.gz js-mdm-$VERSION-x86_64-unknown-linux-musl.tar.gz"
+          expected="js-$VERSION-aarch64-apple-darwin.tar.gz js-$VERSION-aarch64-unknown-linux-musl.tar.gz js-$VERSION-linux-x86_64.tar.gz js-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent-$VERSION-aarch64-apple-darwin.tar.gz js-agent-$VERSION-aarch64-unknown-linux-musl.tar.gz js-agent-$VERSION-x86_64-unknown-linux-musl.tar.gz js-agent_${VERSION}_amd64.deb js-agent_${VERSION}_arm64.deb js-bundle-$VERSION-aarch64-apple-darwin.tar.gz js-bundle-$VERSION-aarch64-unknown-linux-musl.tar.gz js-bundle-$VERSION-x86_64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-aarch64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-aarch64-unknown-linux-musl.tar.gz js-lease-server-$VERSION-x86_64-unknown-linux-musl.oci.tar js-lease-server-$VERSION-x86_64-unknown-linux-musl.tar.gz js-mdm-$VERSION-aarch64-unknown-linux-musl.tar.gz js-mdm-$VERSION-x86_64-unknown-linux-musl.tar.gz"
           actual="$(ls | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
           if [ "$actual" != "$expected" ]; then
             echo "::error::unexpected assets: '$actual' (expected '$expected')"
