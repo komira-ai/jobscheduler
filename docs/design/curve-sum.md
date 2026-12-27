@@ -60,7 +60,11 @@ cancelled and one queued again after its attempt was stopped may still have a co
 their allocation is freed. For memory every job stays a term until then.
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its target class's runs, else its
-kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). A job that **has no curve** has, for
+kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job read by its target class's curve is read by its kind's from where the target's
+ends, when the kind's lasts longer: that is the curve it is read by once it is that old, so it is tested and charged by it
+from the walk that places it. The first of a target's actions to finish are its shortest, and an action that outlives them
+would otherwise be placed as if it ended with them. The joined curve has the longer of the two periods, each point the
+largest figure in it. A job read by its own class's curve is 0 past that class's runs, whatever its kin's last. A job that **has no curve** has, for
 CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
 a job none of whose class, target class and kind has a kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
 `None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of

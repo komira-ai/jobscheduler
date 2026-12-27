@@ -20,7 +20,11 @@
 //! A memory curve is the first, of its class's, its target class's and (under [`KindCurves::On`])
 //! its kind's, that has a point at the job's age: a job that has outlived every run of its class
 //! is read by its target class's or its kind's curve at its age when one of them has kept a run
-//! that long. A job none of them has a point for has no curve: its memory is its flat figure (its
+//! that long. A job read by one of those two is read, past that curve's end, by the next of them
+//! that lasts longer ([`followed_by`]), the curve it is read by once it is that old: a target's
+//! first runs to finish are its shortest, and a job of a new action that outlives them would
+//! otherwise be placed as if it ended with them. A job read by its own class's curve ends where its
+//! class's runs end. A job none of them has a point for has no curve: its memory is its flat figure (its
 //! class's last 32 samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the server
 //! when no history has one), which the host's memory sum charges for as long as the job runs
 //! (`crate::engine`'s `memory_sum`).
@@ -62,7 +66,7 @@ pub(crate) struct Ahead {
     /// memory. A CPU figure the history learned is as it learned it, not held to a host's cores
     /// (the caller holds it, per host); the cold CPU is held to the largest host's.
     pub(crate) flat: u64,
-    /// The class [`Ahead::curve`] is read from, [`TermSource::Flat`] when the job has no curve.
+    /// The class [`Ahead::curve`] is read from now, [`TermSource::Flat`] when the job has no curve.
     pub(crate) source: TermSource,
 }
 
@@ -113,7 +117,8 @@ impl JobSizes {
     /// [`KindCurves::On`]) its kind's that has kept a CPU run, read at `age_ms`: a job that has
     /// outlived that one's runs has no curve, and is not read by the next. A memory curve is the
     /// first of the same three that has a point at `age_ms`: one the job has outlived, or whose
-    /// last point it has reached, is passed over for the next. Whatever a class's checks say, a
+    /// last point it has reached, is passed over for the next; where that is its target class's,
+    /// its kind's follows from its end ([`followed_by`]). Whatever a class's checks say, a
     /// class that has kept a run has its curve.
     pub(crate) fn ahead_of(
         &self,
@@ -158,8 +163,17 @@ impl JobSizes {
                 // whose last point it is past, says nothing of what it holds now.
                 let mut read = kept
                     .iter()
-                    .filter_map(|(key, curve)| Some((at(curve)?, *key)));
-                let curve = read.find(|(curve, _)| !curve.is_empty());
+                    .filter_map(|(key, curve)| Some((at(curve)?, *key)))
+                    .filter(|(curve, _)| !curve.is_empty());
+                let first = read.next();
+                // A job read by its kin runs on past their shorter runs, and is then read by the
+                // next of them that has a point: it is charged so from now. Its own class's runs
+                // say where it ends.
+                let curve = first.map(|(first, by)| {
+                    let kin = read.filter(|_| *by != keys.own);
+                    let whole = kin.fold(first, |near, (far, _)| followed_by(near, &far, age_ms));
+                    (whole, by)
+                });
                 let flat = self.mean_memory_under(keys, day_of(now), bounds);
                 (curve, !kept.is_empty(), flat)
             }
@@ -264,6 +278,31 @@ impl JobSizes {
             u64::from,
         )
     }
+}
+
+/// What a job `age_ms` old is read by when the curve `near` ends before `far` does, both read at its
+/// age: `near` to its end and `far` from there on; `near` alone when `far` ends no later. The points
+/// are of the longer of the two periods, counted from the job's start, each the largest figure of
+/// what it covers, as a run is brought to its class's period: the point `near` ends in may hold
+/// `far`'s figure for the whole of it.
+fn followed_by(near: JobCurve, far: &JobCurve, age_ms: u64) -> JobCurve {
+    let (near_ends, ends) = (near.end_ms(), far.end_ms());
+    if ends <= near_ends {
+        return near;
+    }
+    let period = near.period_ms().max(far.period_ms());
+    let into = age_ms % period;
+    let mut values = vec![0; (ends + into).div_ceil(period) as usize];
+    let after = far.steps().filter(|(_, to, _)| *to > near_ends);
+    let after = after.map(|(from, to, value)| (from.max(near_ends), to, value));
+    for (from, to, value) in near.steps().chain(after) {
+        let covered = (from + into) / period..=(to - 1 + into) / period;
+        for point in covered {
+            let held = &mut values[point as usize];
+            *held = value.max(*held);
+        }
+    }
+    JobCurve::new(period, into, values)
 }
 
 /// Which of a job's classes, whose keys are `keys`, `key` is: its own, its target class or (any

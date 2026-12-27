@@ -81,7 +81,7 @@ const TAKEN: [&str; 10] = [
 /// The offset the longest finished run of the target ended at: 13 points of 8 s.
 const TARGET_ENDS_MS: u64 = 104_000;
 
-/// The end of the kind's long runs: 176 points of 8 s.
+/// The offset the kind's long runs ended at: 88 points of 16 s.
 const KIND_ENDS_MS: u64 = 1_408_000;
 
 /// Teaches the engine the run `id` of the action `key` of target class `class`.
