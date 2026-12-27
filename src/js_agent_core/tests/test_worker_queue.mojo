@@ -7,16 +7,18 @@
 # measured time.
 #
 # Catches: a delivery that blocks on a full queue (the session's thread would wait on the
-# lifecycle), a queue that grows past 16, and a worker that steps once per order instead of once per
-# batch.
+# lifecycle), a queue that grows past 16, a worker that steps once per order instead of once per
+# batch, and a whole-node question the full queue refused that is still taken as queued, so it is
+# never asked again.
 
 from std.testing import assert_equal, assert_false, assert_true
 
 from clock import ManualClock
 
+from js_agent_core.exclusive import Quiet
 from js_agent_core.fake import FakeChecks, FakeRuntime, FakeWorker, boot, fresh_config, job_start, reply_of
 from js_agent_core.worker import QUEUE, Handoff
-from js_wire import Command, HeartbeatReply
+from js_wire import Ack, Command, HeartbeatReply, JobResultAck
 
 
 def test_a_full_queue_refuses_the_next_reply_without_waiting() raises:
@@ -69,8 +71,43 @@ def test_a_worker_that_ended_refuses_deliveries_and_settles_nothing() raises:
     assert_false(worker.settle())
 
 
+def _whole(var commands: List[Command], var acks: List[JobResultAck]) -> HeartbeatReply:
+    return HeartbeatReply(commands=commands^, exclusive=String("whole"), job_acks=acks^)
+
+
+def test_a_whole_node_question_refused_by_a_full_queue_is_asked_again() raises:
+    var fake = FakeRuntime()
+    var clock = ManualClock(start_ns=UInt64(1) << 50)
+    var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
+    assert_true(worker.try_deliver(_whole(List[Command](), List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.settle())
+    fake.hold_creates()
+    var start = List[Command]()
+    start.append(Command.job_start(job_start("r1", "a")))
+    assert_true(worker.try_deliver(_whole(start^, List[JobResultAck]())) == Handoff.Taken)
+    assert_true(fake.wait_entered(1), "the worker is inside the create")
+    for _ in range(QUEUE):
+        assert_true(worker.try_deliver(_whole(List[Command](), List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.ask_prepare("whole") == Quiet.busy(), "a question the full queue refuses is busy")
+    fake.release_creates()
+    assert_true(worker.settle())
+    assert_true(fake.exit("r1", 0))
+    assert_true(worker.try_deliver(_whole(List[Command](), List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.settle())
+    var acks = List[JobResultAck]()
+    acks.append(JobResultAck("r1", Ack.Accepted))
+    assert_true(worker.try_deliver(_whole(List[Command](), acks^)) == Handoff.Taken)
+    assert_true(worker.settle())
+    assert_equal(len(worker.snapshot().jobs), 0)
+    assert_true(worker.ask_prepare("whole") == Quiet.busy(), "the refused question is not taken as queued")
+    assert_true(worker.settle())
+    assert_true(worker.ask_prepare("whole") == Quiet.ready(), "the question asked again is answered")
+    worker.shutdown()
+
+
 def main() raises:
     test_a_full_queue_refuses_the_next_reply_without_waiting()
     test_the_orders_queued_behind_an_order_are_taken_before_one_step()
     test_a_worker_that_ended_refuses_deliveries_and_settles_nothing()
+    test_a_whole_node_question_refused_by_a_full_queue_is_asked_again()
     print("test_worker_queue: PASS")
