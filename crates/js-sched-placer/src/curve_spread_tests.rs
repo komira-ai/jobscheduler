@@ -165,6 +165,7 @@ fn started(
         memory_key: Some(JobSizes::key_of(record)),
         mean_keys: Some(JobSizes::mean_keys_of(record)),
         started_ms: Some(start_ms),
+        ended: None,
         cpu_keys: Some(JobSizes::mean_keys_of(record)),
     };
     engine.book.live.insert(job.clone(), held);

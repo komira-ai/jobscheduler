@@ -175,6 +175,7 @@ pub(super) fn started(
         memory_key: None,
         mean_keys: None,
         started_ms: Some(start_ms),
+        ended: None,
         cpu_keys: Some(JobSizes::mean_keys_of(record)),
     };
     engine.book.live.insert(job.clone(), held);
@@ -196,6 +197,7 @@ pub(super) fn keeper(engine: &mut Engine, on: &str) {
         memory_key: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 60_000),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(JobId::parse(&name).unwrap(), held);

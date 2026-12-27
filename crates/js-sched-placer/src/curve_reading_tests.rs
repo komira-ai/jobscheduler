@@ -3,7 +3,7 @@
 
 use js_sched::LoadView;
 
-use super::{host_term, in_reading, leases_of, ran_in, reading_of};
+use super::{ended_in_reading, host_term, in_reading, leases_of, ran_in, ran_ms, reading_of};
 
 /// A host charged by its bookings (`predicted` CPU of its leases, `left` the CPU the predicate
 /// charges before a new lease, `vm` of VMs), whose newest window demanded `newest` millicores
@@ -143,4 +143,28 @@ fn a_job_ran_in_the_window_when_it_started_before_the_window_closed() {
     assert!(!ran_in(None, window));
     assert!(ran_in(Some(7_000), (7_000, 7_000)), "a window of no length");
     assert!(!ran_in(Some(7_001), (7_000, 7_000)));
+}
+
+/// Asserts how much of a window `(opened, closed)` a job that ended ran in, and the share of its
+/// mean the reading holds: the whole window for one that ran through it, also when its end was
+/// recorded after the window closed; the part before its end or after its start for one that ended
+/// or started inside it, both for one that did both; nothing for one that ended by the time it
+/// opened or started once it closed; and nothing, with no division by zero, in a window of no
+/// length. Catches an ended job subtracted for time it did not run in the window.
+#[test]
+fn an_ended_job_is_in_the_reading_by_the_part_of_the_window_it_ran() {
+    let window = (5_000, 10_000);
+    for (run, ms, held) in [
+        ((0, 10_000), 5_000, 10_000),
+        ((0, 12_000), 5_000, 10_000),
+        ((0, 6_000), 1_000, 2_000),
+        ((9_000, 12_000), 1_000, 2_000),
+        ((6_000, 8_000), 2_000, 4_000),
+        ((0, 5_000), 0, 0),
+        ((10_000, 12_000), 0, 0),
+    ] {
+        assert_eq!(ran_ms(run, window), ms, "{run:?}");
+        assert_eq!(ended_in_reading(10_000, run, window), held, "{run:?}");
+    }
+    assert_eq!(ended_in_reading(10_000, (0, 12_000), (7_000, 7_000)), 0);
 }

@@ -12,7 +12,7 @@
 //!
 //! The curve rule's round, as it is judged here:
 //! - **The tables** are those `on` would build ([`super::CurveBook`]): every host the settings
-//!   name (all when none is named), each live job a term by its class's curve at its age (a job
+//!   name (all when none is named), each running job a term by its class's curve at its age (a job
 //!   with no curve, by its flat figure for the first 62 s), the host's reading one host term faded
 //!   into the sum over the next 62 s (`js_sizing::FADE_PERMILLE`). Under shadow they follow the
 //!   flat placements, since those are the placements made.
