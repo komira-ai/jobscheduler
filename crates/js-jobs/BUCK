@@ -9,3 +9,21 @@ cargo_package(
         "tests/golden",
     ],
 )
+
+# The stored-format goldens (job rows an earlier release wrote), which the Mojo package src/js_jobs decodes in its tests
+# (its `test_data`); exported by reference, so the directory stays at its path.
+export_file(
+    name = "tests/golden",
+    src = "tests/golden",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+# The Rust suite's list of checks (the `job_store_tests!` macro), which the Mojo test package src/js_jobs_suite reads in
+# its test `test_check_names.mojo` (its `test_data`) to hold its own list of check names to Rust's.
+export_file(
+    name = "src/suite/mod.rs",
+    src = "src/suite/mod.rs",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
