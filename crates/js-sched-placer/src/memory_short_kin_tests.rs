@@ -128,8 +128,8 @@ fn queued(tables: &Tables, test: &str) -> JobRecord {
 
 /// Asserts the walk that offers `skylake-9` the ten compiles it took places the seven that fit it
 /// by what their kind's long runs held (7 x 13,202 MiB beside the 117,890 MiB of the host's other
-/// jobs is 210,304 MiB of 218,052) and refuses the rest as `memory-curve` 112 s ahead, where the
-/// kind's curve is its long runs alone. Catches a job of a new action counted 0 from the 104th
+/// jobs is 210,304 MiB of 218,052) and refuses the eighth as `memory-curve` 112 s ahead, where the
+/// kind's curve is its long runs alone; the host is then held for it, and the last two wait. Catches a job of a new action counted 0 from the 104th
 /// second on, where its target's short runs end, which placed all ten: the host's jobs then held
 /// 131,210 MiB more than their curves said, and its swap filled.
 #[test]
@@ -151,7 +151,7 @@ fn a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs(
         .collect();
     assert_eq!(placed_on(&decided), first);
     let long = u64::from(LONG_MIB) * MIB;
-    let figures = ("cli".to_owned(), OTHERS + 7 * long, long, ROOM);
+    let figures = (TAKEN[7].to_owned(), OTHERS + 7 * long, long, ROOM);
     let refused = memory_refusal_at(&mut engine, "skylake-9");
     assert_eq!(refused, Some((figures, (112_000, 0))));
 }
