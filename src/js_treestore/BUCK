@@ -1,0 +1,42 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The tree store of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, step J35): the port of the Rust crate
+# `js-treestore`. The extractor is not in this package: the store takes an `Unpacker` (step J33 supplies the real one).
+#
+# `buck2 build //src/js_treestore:js_treestore` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_treestore",
+    srcs = glob(["js_treestore/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_bundle:js_bundle",
+        "komira//src/awslc:awslc",
+        "komira//src/clock:clock",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/macos_sys:macos_sys",
+        "komira//src/tar:tar",
+    ],
+    test_srcs = [
+        "tests/test_crash.mojo",
+        "tests/test_edges.mojo",
+        "tests/test_ensure.mojo",
+        "tests/test_evict.mojo",
+        "tests/test_fakes.mojo",
+        "tests/test_flight.mojo",
+        "tests/test_labels.mojo",
+        "tests/test_mac_checks.mojo",
+        "tests/test_mac_seal.mojo",
+        "tests/test_mac_sys.mojo",
+        "tests/test_placement.mojo",
+        "tests/test_record.mojo",
+        "tests/test_restart.mojo",
+        "tests/test_review.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

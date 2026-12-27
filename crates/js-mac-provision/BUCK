@@ -2,10 +2,64 @@ load("//:buildrules.bzl", "cargo_package")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared: the library
-# includes a pfctl golden of tests/golden.
+# includes a pfctl golden of tests/golden, and tests/anchor_golden.rs the anchor goldens there.
 cargo_package(
     path = ".",
     extra_srcs = [
         "tests/golden",
     ],
+)
+
+# The golden file `agent.plist`, which the Mojo package src/js_mac_provision reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/golden/agent.plist",
+    src = "tests/golden/agent.plist",
+    mode = "reference",
+    visibility = ["//src/js_mac_provision:"],
+)
+
+# The golden file `anchor-no-endpoint.pf`, which the Mojo package src/js_mac_provision reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/golden/anchor-no-endpoint.pf",
+    src = "tests/golden/anchor-no-endpoint.pf",
+    mode = "reference",
+    visibility = ["//src/js_mac_provision:"],
+)
+
+# The golden file `anchor-one-uid.pf`, which the Mojo package src/js_mac_provision reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/golden/anchor-one-uid.pf",
+    src = "tests/golden/anchor-one-uid.pf",
+    mode = "reference",
+    visibility = ["//src/js_mac_provision:"],
+)
+
+# The golden file `anchor-two-endpoints.pf`, which the Mojo package src/js_mac_provision reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/golden/anchor-two-endpoints.pf",
+    src = "tests/golden/anchor-two-endpoints.pf",
+    mode = "reference",
+    visibility = ["//src/js_mac_provision:"],
+)
+
+# The golden file `pf-pool.plist`, which the Mojo package src/js_mac_provision reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/golden/pf-pool.plist",
+    src = "tests/golden/pf-pool.plist",
+    mode = "reference",
+    visibility = ["//src/js_mac_provision:"],
+)
+
+# The golden file `pfctl_sr_vv.txt`, which the Mojo package src/js_mac_provision reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/golden/pfctl_sr_vv.txt",
+    src = "tests/golden/pfctl_sr_vv.txt",
+    mode = "reference",
+    visibility = ["//src/js_mac_provision:"],
 )
