@@ -265,11 +265,13 @@ fn the_request_asks_for_the_vm_runs_to_be_stopped_when_the_vm_backend_is_on() {
             let rig = busy(&format!("hook-vm-request-{way}-{vms}"));
             let spy = || {
                 let spy = with_vms(&rig, words);
-                *spy.version.borrow_mut() = Ok(words.to_owned());
+                // The staged agent takes the hand-over as the previous one does, and is the target.
+                *spy.version.borrow_mut() = Ok(words.replace("1.3.0", "1.4.0"));
                 spy.vms.set(vms);
                 spy
             };
-            assert_eq!(spy().prepare(&rig).outcome, Outcome::Success);
+            let done = spy().prepare(&rig);
+            assert_eq!(done.outcome, Outcome::Success, "{way} prepare: {done:?}");
             for step in ["cutover", "rollback"] {
                 let spy = spy();
                 let read = reading(&rig, &spy);
