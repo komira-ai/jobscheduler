@@ -253,6 +253,30 @@ def test_the_whole_node_is_ready_only_when_quiet_and_clean() raises:
     assert_false(life.adopted())
 
 
+def test_a_run_taken_over_at_a_restart_keeps_its_whole_node_lease_adopted() raises:
+    var config = fresh_config()
+    var fake = FakeRuntime()
+    var checks = FakeChecks()
+    var first = _boot(config, fake, checks, _clock())
+    _ = first.apply(reply_of(job_start("r1", "whole")))
+    var life = _boot(config, fake, checks, _clock())
+    assert_equal(len(life.held_jobs()), 1, "the run is taken over")
+    assert_false(life.adopted(), "no reply named the lease yet")
+    checks.find("whole", CheckFinding.found_residue("process-as-job-user", "pid 3"))
+    _ = life.apply(HeartbeatReply(exclusive=String("whole")))
+    assert_equal(life.exclusive().value(), "whole")
+    assert_true(life.adopted(), "the reply that names the lease of a run taken over keeps it adopted")
+    var events = List[Event]()
+    assert_true(life.prepare("whole", events) == Quiet.ready(), "a lease taken over is ready while its run is held")
+    assert_false(life.is_tainted(), "the checks did not run")
+    _ = life.apply(HeartbeatReply(exclusive=String("whole")))
+    assert_true(life.adopted(), "a later reply naming the same lease keeps it adopted")
+    _ = life.apply(HeartbeatReply())
+    assert_false(life.adopted(), "a reply with no lease ends the hold")
+    _ = life.apply(HeartbeatReply(exclusive=String("whole")))
+    assert_false(life.adopted(), "the restart's leases are taken by the first reply that names a lease")
+
+
 def test_a_check_finding_blocks_the_run_and_quarantines_its_slot() raises:
     var fake = FakeRuntime()
     var checks = FakeChecks()
@@ -307,6 +331,7 @@ def main() raises:
     test_a_replaced_stop_of_a_job_with_a_retired_attempt_keeps_its_other_allocations()
     test_the_agents_own_end_stops_every_job_with_host_stop()
     test_the_whole_node_is_ready_only_when_quiet_and_clean()
+    test_a_run_taken_over_at_a_restart_keeps_its_whole_node_lease_adopted()
     test_a_check_finding_blocks_the_run_and_quarantines_its_slot()
     test_an_unknown_verdict_keeps_the_result_and_a_known_one_frees_the_job()
     test_a_run_spec_started_directly_follows_the_same_rules()

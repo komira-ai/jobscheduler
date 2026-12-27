@@ -12,6 +12,7 @@ from std.testing import assert_equal, assert_false, assert_true
 
 from clock import ManualClock
 
+from js_agent_core.checks import CheckFinding
 from js_agent_core.exclusive import Quiet
 from js_agent_core.fake import (
     FakeChecks,
@@ -149,6 +150,57 @@ def test_the_whole_node_question_is_answered_for_the_held_lease_only() raises:
     worker.shutdown()
 
 
+def _held_whole(var acks: List[JobResultAck]) -> HeartbeatReply:
+    return HeartbeatReply(job_acks=acks^, exclusive=String("whole"))
+
+
+def test_a_busy_whole_node_answer_is_asked_again() raises:
+    var fake = FakeRuntime()
+    var clock = ManualClock(start_ns=UInt64(1) << 50)
+    var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
+    assert_true(worker.try_deliver(reply_of(job_start("r1", "a"))) == Handoff.Taken)
+    assert_true(worker.settle())
+    assert_true(worker.try_deliver(_held_whole(List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.settle())
+    assert_true(worker.ask_prepare("whole") == Quiet.busy(), "the first question is queued")
+    assert_true(worker.settle())
+    assert_true(worker.ask_prepare("whole") == Quiet.busy(), "the host is busy while the job is held")
+    assert_true(fake.exit("r1", 0))
+    assert_true(worker.try_deliver(_held_whole(List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.settle())
+    var acks = List[JobResultAck]()
+    acks.append(JobResultAck("r1", Ack.Accepted))
+    assert_true(worker.try_deliver(_held_whole(acks^)) == Handoff.Taken)
+    assert_true(worker.settle())
+    assert_equal(len(worker.snapshot().jobs), 0)
+    assert_equal(worker.snapshot().exclusive.value(), "whole")
+    _ = worker.ask_prepare("whole")
+    assert_true(worker.settle())
+    assert_true(worker.ask_prepare("whole") == Quiet.ready(), "a busy answer is asked again, and the quiet host is ready")
+    worker.shutdown()
+
+
+def test_an_answer_for_a_lease_that_ended_is_not_given_when_it_is_held_again() raises:
+    var fake = FakeRuntime()
+    var checks = FakeChecks()
+    var clock = ManualClock(start_ns=UInt64(1) << 50)
+    var worker = FakeWorker.start(boot(fresh_config(), fake, checks, clock), clock, UInt64.MAX)
+    assert_true(worker.try_deliver(_held_whole(List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.settle())
+    _ = worker.ask_prepare("whole")
+    assert_true(worker.settle())
+    assert_true(worker.ask_prepare("whole") == Quiet.ready())
+    assert_true(worker.try_deliver(HeartbeatReply()) == Handoff.Taken)
+    assert_true(worker.settle())
+    checks.find("whole", CheckFinding.found_residue("process-as-job-user", "pid 3"))
+    assert_true(worker.try_deliver(_held_whole(List[JobResultAck]())) == Handoff.Taken)
+    assert_true(worker.settle())
+    assert_true(worker.ask_prepare("whole") == Quiet.busy(), "the answer of the lease that ended is dropped")
+    assert_true(worker.settle())
+    assert_equal(String(worker.ask_prepare("whole")), "unsafe: pid 3", "the checks run again for the new hold")
+    worker.shutdown()
+
+
 def main() raises:
     test_a_result_stays_published_until_it_is_acknowledged()
     test_the_containers_of_an_earlier_process_are_held_at_start()
@@ -156,4 +208,6 @@ def main() raises:
     test_stop_all_stops_every_run()
     test_lines_over_the_cap_are_counted()
     test_the_whole_node_question_is_answered_for_the_held_lease_only()
+    test_a_busy_whole_node_answer_is_asked_again()
+    test_an_answer_for_a_lease_that_ended_is_not_given_when_it_is_held_again()
     print("test_worker_lifecycle: PASS")
