@@ -12,6 +12,7 @@
 //! what it uses, which is what the `wns` compiles used, 2 cores.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use js_jobs::{JobRecord, JobSpec};
 
@@ -33,6 +34,12 @@ const JSON: &str = "json.mojo-compile.build";
 
 /// The `size-class` label of `komira`'s compile, the largest of the kind.
 const KOMIRA: &str = "komira.mojo-compile.build";
+
+/// The history key, the `size-class` label and the `size-fallback` label of an index step, which
+/// ends in a second or two.
+const INDEX_KEY: &str = "komira//src/json:json graph_index json.graph/files";
+const INDEX: &str = "json.index.build";
+const INDEX_KIND: &str = "index.build.kind";
 
 /// The history key of `komira`'s compile.
 const KOMIRA_KEY: &str = "komira//src/komira:komira mojo_compile komira.mojoc";
@@ -222,4 +229,41 @@ fn the_view_adds_up_a_curve_hosts_cpu_terms_by_the_history_each_is_read_from() {
     ]);
     let view = engine.curve_view().unwrap();
     assert_eq!(view.host_terms, BTreeMap::from([(host("a"), expected)]));
+}
+
+/// A run of an index step that ended inside a second: 1.3 s at one core, as its agent sends it (two
+/// points of one second, the last the mean over the 0.3 s it covers) with its exact CPU time.
+fn index_run(tables: &Tables, id: &str) -> JobRecord {
+    let spec = spec_of_action(INDEX_KEY, (INDEX, INDEX_KIND));
+    let mut job = series_run_of(tables, (id, spec), (&[16, 16], 1));
+    let result = job.result.as_mut().unwrap();
+    result.cpu_series.as_mut().unwrap().run_usec = 1_300_000;
+    result.usage.as_mut().unwrap().cpu_time = Duration::from_micros(1_300_000);
+    job
+}
+
+/// Asserts that jobs of a class whose every run lasted 1.3 s are in their host's sum for as long as
+/// those runs lasted: twenty of them placed and not started are 20 cores now and nothing 10 s
+/// ahead, though the one other run of their kind used 4 cores for a minute. A class whose short
+/// runs are refused has no curve, and its jobs are read by that kind's long run: 80 cores of the
+/// host's 88, 10 s ahead of jobs that end in 1.3 s.
+#[test]
+fn a_class_of_runs_that_end_inside_a_second_fills_its_host_no_longer_than_they_ran() {
+    let tables = Tables::new();
+    let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
+    let long = spec_of_action("other index", ("other.index.build", INDEX_KIND));
+    teach_run(&mut engine, &tables, ("long", long), (&[64; 60], 1));
+    for n in 0..3 {
+        let job = index_run(&tables, &format!("index-{n}"));
+        assert!(engine.sizes().observe(&job, run_booking()), "{}", job.id);
+    }
+    for n in 0..20 {
+        let name = format!("placed-{n}");
+        let spec = spec_of_action(INDEX_KEY, (INDEX, INDEX_KIND));
+        let record = queued_spec(&tables, &name, spec);
+        live(&mut engine, "a", (&name, 1_000), (Some(&record), None));
+    }
+    let bounds = crate::sizes::bounds_of(engine.capacities());
+    engine.sizes().set_bounds(bounds);
+    assert_eq!(totals(&mut engine, &[0, 10_000]), vec![20_000, 0]);
 }

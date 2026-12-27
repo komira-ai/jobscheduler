@@ -838,14 +838,27 @@ pub(crate) fn slot_values(unit: Unit, run: RunSeries<'_>) -> Option<(Vec<u32>, O
     Some((parsed.kept.slots, tail))
 }
 
-/// Whether a CPU series agrees with the run's exact CPU time: its total (sum of point x
-/// span seconds, in sixteenths of a core-second) differs from `cpu_usage_usec` by at most
-/// 5% of `cpu_usage_usec` (a zero usage agrees only with a zero total).
+/// Whether a CPU series agrees with the run's exact CPU time: its total (the sum of each point
+/// times the time it covers) differs from `cpu_usage_usec` by at most the larger of 5% of
+/// `cpu_usage_usec` and what the points' rounding can make of the run, half a sixteenth of a
+/// core over the time they cover. The last point is the mean over the part of its span the run
+/// lived, so it counts for that part, to the microsecond, and not for a whole second: a run of
+/// 1.3 s at one core used 1.3 s of CPU.
 pub fn series_agrees(run: RunSeries<'_>, cpu_usage_usec: u64) -> bool {
-    let total: u128 = spans(run)
-        .iter()
-        .map(|&(_, len, v)| u128::from(len) * u128::from(v))
-        .sum();
+    let width = u64::from(run.granularity_secs.max(1)) * 1_000_000;
+    let last = (run.points.len() as u64).saturating_sub(1);
+    // The microseconds covered, and the total in sixteenths of a core times microseconds.
+    let (mut covered, mut total) = (0u128, 0u128);
+    for (at, &value) in (0u64..).zip(run.points) {
+        let covers = if at == last {
+            u128::from(run.run_usec.saturating_sub(at * width).min(width))
+        } else {
+            u128::from(width)
+        };
+        covered += covers;
+        total += covers * u128::from(value);
+    }
     let exact = u128::from(cpu_usage_usec) * 16;
-    (total * 1_000_000).abs_diff(exact) * 20 <= exact
+    let off = total.abs_diff(exact);
+    (off * 20 <= exact) | (off * 2 <= covered)
 }

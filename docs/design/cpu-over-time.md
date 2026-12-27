@@ -203,7 +203,9 @@ new recorder beside `PeakWindow` receives the same `(monotonic time, usage_usec)
   7% more on average. **Recommended.**
 - Also sent: the agent's own run length, and a flag when the series is partial (an adopted run after an agent
   restart, never learned from).
-- **Guard:** the server ignores a series whose total CPU differs from the exact `cpu_usage_usec` by more than 5%.
+- **Guard:** the server ignores a series whose total CPU differs from the exact `cpu_usage_usec` by more than 5%
+  and by more than the rounding of its points can account for (half a sixteenth of a core over the run). The last point
+  counts for the part of its span the run lived, to the microsecond.
 
 **Per host, on the agent: the whole host** (the owner's ruling). Today the heartbeat carries the jobs' group's CPU
 time every 5 s (READ: `NodeLoad.cpu_usage_usec`, the actions cgroup). It becomes the whole host's: five per-second
@@ -432,9 +434,9 @@ accepts. What corrects is the next placement:
   29,256 check lines over 5,335 classes, 330 of them with at least 16 lines. Of those 330, 28 (8.4%) were shaped by
   CPU and 38 (11.5%) by memory. Over their scored runs the curve's CPU error was 95.4% of the flat line's: it removed
   56,920 core-seconds of 1,217,183 (4.6%), and the 28 CPU-shaped classes 2,908 of them. Not every run is in it: 44%
-  of the lines' CPU series disagree with the run's exact CPU time by more than 5% (they are mostly short runs, which
-  a per-second series cannot match that closely: INFERRED), and 17% carry no series (the Macs record none). The
-  check lines were 16% of the server's log bytes. These were the measurements the four checks were set from, while
+  of the lines' CPU series disagree with the run's exact CPU time by more than 5% (mostly short runs: the check then
+  counted a run's last point for a whole second, and made no allowance for the points' rounding; it has since done both), and
+  17% carry no series (the Macs record none). The check lines were 16% of the server's log bytes. These were the measurements the four checks were set from, while
   they gated the curve; they now measure it and gate nothing (`placement-profiles-live.md` sections 2 and 4).
 - **Shapes:** each job's CPU is bracketed by a "blip" (five seconds at its peak) and a "burst" (its peak while its
   CPU lasts). Without a recorded peak both are flat.

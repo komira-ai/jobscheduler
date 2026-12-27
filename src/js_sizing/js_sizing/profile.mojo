@@ -362,19 +362,36 @@ def slot_values(unit: Unit, run: RunSeries) -> Optional[SlotValues]:
 
 def series_agrees(run: RunSeries, cpu_usage_usec: UInt64) -> Bool:
     """Whether a CPU series agrees with the run's exact CPU time: its total
-    (sum of point x span seconds, in sixteenths of a core-second) differs from
-    `cpu_usage_usec` by at most 5% of `cpu_usage_usec` (a zero usage agrees
-    only with a zero total)."""
-    var spans = run_spans(run)
+    (the sum of each point times the time it covers) differs from
+    `cpu_usage_usec` by at most the larger of 5% of `cpu_usage_usec` and what
+    the points' rounding can make of the run, half a sixteenth of a core over
+    the time they cover. The last point is the mean over the part of its span
+    the run lived, so it counts for that part, to the microsecond, and not for
+    a whole second."""
+    var width = UInt64(run.granularity_secs)
+    if width < 1:
+        width = 1
+    width *= 1000000
+    # The microseconds covered, and the total in sixteenths of a core times
+    # microseconds.
+    var covered = UInt128(0)
     var total = UInt128(0)
-    for i in range(len(spans)):
-        total += UInt128(spans[i].secs) * UInt128(spans[i].value)
+    for i in range(len(run.points)):
+        var covers = width
+        if i + 1 == len(run.points):
+            var start = UInt64(i) * width
+            var lived = UInt64(0)
+            if run.run_usec > start:
+                lived = run.run_usec - start
+            if lived < covers:
+                covers = lived
+        covered += UInt128(covers)
+        total += UInt128(covers) * UInt128(run.points[i])
     var exact = UInt128(cpu_usage_usec) * 16
-    var scaled = total * 1000000
-    var diff = scaled - exact
-    if exact > scaled:
-        diff = exact - scaled
-    return diff * 20 <= exact
+    var off = total - exact
+    if exact > total:
+        off = exact - total
+    return off * 20 <= exact or off * 2 <= covered
 
 
 def shaped_by(runs: Int, window: Window) -> Bool:
