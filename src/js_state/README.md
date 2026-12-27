@@ -1,16 +1,20 @@
 # js_state
 
-The state store of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, step J9): the port of the Rust crate
-`js-state` without its Postgres back end. The scheduler writes every change through the `Store` trait: compare-and-set
+The state store of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, steps J9 and J10): the port of the Rust
+crate `js-state`. The scheduler writes every change through the `Store` trait: compare-and-set
 per key with a version (C1), atomic transactions over several keys (C2), counters that never go back (C3), keys a
 time to live expires by the store's own clock (C4), ordered prefix scans and a change feed a poller resumes without
 skipping a row (C5), acknowledgements that survive a restart (C6), group commit (C7) and bounded range scans that page
 with a resume token (C8). The suite that holds a back end to those clauses is `js_state_conformance`.
 
-Two back ends implement it: `Fake`, in memory, the executable spec (built with a `Flaw`, it breaks one clause on
-purpose, so the suite can show it fails), and `js_state.sqlite.SqliteStore`, one SQLite file in WAL mode with one
-writer, which reads and writes the files the Rust store does. A store's calls take it immutably, so threads share one
-store. Time is the store's clock: komira's `ManualClock` in tests, `SystemClock` in a server.
+Three back ends implement it: `Fake`, in memory, the executable spec (built with a `Flaw`, it breaks one clause on
+purpose, so the suite can show it fails); `js_state.sqlite.SqliteStore`, one SQLite file in WAL mode with one
+writer, which reads and writes the files the Rust store does; and `js_state.postgres.PostgresStore`, on komira's
+`db_postgres`, which reads and writes the tables and rows the Rust Postgres back end does (`kv`, `feed`, `counters`
+and `head`, with the same migrations, which also create `writer_generation`), with LISTEN/NOTIFY, `sslmode` and the
+session time limits. A
+store's calls take it immutably, so threads share one store. Time is the store's clock: komira's `ManualClock` in
+tests, `SystemClock` in a server.
 
 The examples below are built and run as tests with the package.
 
@@ -298,4 +302,41 @@ assert_true(StoreLock.is_held(path))
 assert_equal(store.epoch(), UInt64(1))
 _ = store^
 assert_false(StoreLock.is_held(path))
+```
+
+## A Postgres configuration
+
+`PostgresConfig.parse` reads the `postgres://` URL of the Postgres back end: the host, port, user and database, and
+`sslmode`. The schema, the pool's size and the session time limits start at the Rust back end's defaults, and every
+new session sets the server's limits with `Timeouts.session_sql()`. The URL names one host on TCP. A Unix socket,
+several hosts, or a verify mode with no root certificate are refused by name, before any connection:
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_state.postgres import PostgresConfig, TlsMode
+
+var config = PostgresConfig.parse("postgres://svc@db.example:5433/state?sslmode=require")
+assert_equal(config.host(), "db.example")
+assert_equal(config.port(), UInt16(5433))
+assert_equal(config.dbname().value(), "state")
+assert_true(config.tls_mode() == TlsMode.REQUIRE)
+assert_equal(config.schema(), "kbf_state")
+assert_equal(
+    config.timeouts().session_sql(),
+    "SET statement_timeout = 30000; SET idle_in_transaction_session_timeout = 60000",
+)
+
+var socket = False
+try:
+    _ = PostgresConfig.parse("postgres:///state?host=/run/postgresql")
+except e:
+    socket = e.is_unix_socket()
+assert_true(socket)
+
+var no_root = False
+try:
+    _ = PostgresConfig.parse("postgres://db.example/state?sslmode=verify-full")
+except e:
+    no_root = e.is_no_root_cert()
+assert_true(no_root)
 ```

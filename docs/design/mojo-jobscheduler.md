@@ -47,8 +47,9 @@ have a thing, the search is named. Paths of komira are under its `src/`; paths o
   mount-provider client protocol (`jobscheduler.provider.v1`), the guest frames (`crates/js-guest-wire`).
 - The store: the Postgres tables and their migrations (`crates/js-state/src/postgres/migrations/`), the SQLite files, and
   every row codec on top of them.
-- The configuration: every flag and every key of the server's file (`--config`) and of the pool file. New keys are optional
-  and additive (rule B8); the Rust release warns about them and goes on.
+- The configuration: every flag and every key of the server's file (`--config`) and of the pool file. The Rust release
+  refuses an unknown key, so while a switch back to Rust is possible the Mojo release adds no new configuration key or
+  flag; adding one first needs a Rust release that warns about it and goes on, as its own change.
 - The update-hook contract with hostkeeper: the steps, the exit codes 0, 1, 75 and 76, the JSON last line, the locked record
   (`crates/js-update-hook`).
 
@@ -423,7 +424,9 @@ themselves to 32 calls at once; in Mojo a call waits for a free session thread, 
 pool. komira's `db_postgres` also has a reactor-driven query (`PgQueryOp`); the store lane keeps the synchronous `Store`
 trait that `js-jobs` and the passes are written against, so the port does not change their shape (open question 5).
 
-A new configuration key is additive. The Rust release warns about it and goes on.
+The Rust release refuses an unknown configuration key, so while a switch back to Rust is possible the Mojo release adds
+no new configuration key or flag. Adding one first needs a Rust release that warns about it and goes on, as its own
+change.
 
 ### 3.3 Memory
 
