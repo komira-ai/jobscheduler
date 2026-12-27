@@ -511,8 +511,8 @@ for a curve from the first run, with more runs adding fidelity. Each class's are
   - 3 in 16 with a 25% margin is ASSUMED, to be set from the decide-in-shadow days.
 - **Check 4, ASSUMED.** In the measured window, 44% of the lines' series disagreed with the exact CPU time
   (MEASURED, komira-ai/jobscheduler#1077), before the check counted a run's last point for the time it covers and
-  allowed for the points' rounding (`js_sizing::series_agrees`). A class that learns from only a minority of its runs learns from a biased minority, for
-  example only its long runs.
+  allowed for the points' rounding (`js_sizing::series_agrees`). A class that learns from only a minority
+  of its runs learns from a biased minority, for example only its long runs.
 - **`shadow` gains three columns:** `CPU peak over %`, `CPU series usable %`, and `CPU checks hold`, which is `yes`
   when all four hold at the class's last line (it was `CPU curve` while the checks gated the curve).
 

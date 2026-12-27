@@ -435,8 +435,8 @@ accepts. What corrects is the next placement:
   CPU and 38 (11.5%) by memory. Over their scored runs the curve's CPU error was 95.4% of the flat line's: it removed
   56,920 core-seconds of 1,217,183 (4.6%), and the 28 CPU-shaped classes 2,908 of them. Not every run is in it: 44%
   of the lines' CPU series disagree with the run's exact CPU time by more than 5% (mostly short runs: the check then
-  counted a run's last point for a whole second, and made no allowance for the points' rounding; it has since done both), and 17% carry no series (the Macs record none). The
-  check lines were 16% of the server's log bytes. These were the measurements the four checks were set from, while
+  counted a run's last point for a whole second, and made no allowance for the points' rounding; it has since done both), and
+  17% carry no series (the Macs record none). The check lines were 16% of the server's log bytes. These were the measurements the four checks were set from, while
   they gated the curve; they now measure it and gate nothing (`placement-profiles-live.md` sections 2 and 4).
 - **Shapes:** each job's CPU is bracketed by a "blip" (five seconds at its peak) and a "burst" (its peak while its
   CPU lasts). Without a recorded peak both are flat.
