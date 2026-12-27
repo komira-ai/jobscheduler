@@ -175,6 +175,7 @@ mojo_release(
     program = "js",
     tarball = ":js_tarball",
     version = JS_VERSION,
+    visibility = ["PUBLIC"],
 )
 
 # The job service's client cases run by this program against the real Rust js-lease-server, started with the
@@ -184,4 +185,5 @@ client_cases(
     name = "client_cases",
     bundle = ":js_bundle",
     program = "js",
+    visibility = ["PUBLIC"],
 )
