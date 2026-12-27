@@ -22,12 +22,25 @@ use crate::sizes::curve_rig::{busy_until, spec_of_class, teach};
 /// What a job of `compile` is charged in its first 200 s, in millicores.
 const COMPILE: u64 = 4_000;
 
-/// A placer that books the host `a` by curve, with `compile` taught (24 runs).
-fn placer(tables: &Tables) -> SchedPlacer {
+/// A placer that books the host `a` by curve, with `compile` taught (24 runs). The runs are recorded
+/// in tables of their own: they take longer than the store's clock may run before [`NOW_MS`].
+fn placer() -> SchedPlacer {
     let (placer, _clock) = placer_in(Curves::On, CurveSettings::default());
     let points = busy_until(200, 64, 240);
-    teach(placer.engine().sizes(), tables, ("compile", 24), &points);
+    teach(
+        placer.engine().sizes(),
+        &Tables::new(),
+        ("compile", 24),
+        &points,
+    );
     placer
+}
+
+/// Moves the store's clock to `ms`, which it must not have passed.
+fn clock_to(tables: &Tables, ms: u64) {
+    tables.set_ms(ms);
+    let now = tables.clock.now().as_duration().as_millis();
+    assert_eq!(now, u128::from(ms), "the store's clock is past it");
 }
 
 /// Records the running job `id` of `compile` on `a`, started at the store's time now: its
@@ -117,7 +130,7 @@ const RECORDED: [(u64, u64); 16] = [
 #[test]
 fn jobs_whose_exit_the_host_reported_are_not_charged_and_a_waiting_job_takes_their_room() {
     let tables = Tables::new();
-    let placer = placer(&tables);
+    let placer = placer();
     // The starts and the ends in the order of the clock: (when, the job, whether it ends).
     let mut events: Vec<(u64, String, bool)> = Vec::new();
     for (index, (ran, ago)) in RECORDED.into_iter().enumerate() {
@@ -128,7 +141,7 @@ fn jobs_whose_exit_the_host_reported_are_not_charged_and_a_waiting_job_takes_the
     events.extend((0..5).map(|index| (NOW_MS - 20_000, format!("runs-{index}"), false)));
     events.sort();
     for (when, id, ends) in events {
-        tables.set_ms(when);
+        clock_to(&tables, when);
         if ends {
             let cpu = Duration::from_secs(200);
             tables.jobs.end_job(&job(&id), exit(Some(cpu))).unwrap();
@@ -136,7 +149,7 @@ fn jobs_whose_exit_the_host_reported_are_not_charged_and_a_waiting_job_takes_the
             compile(&tables, &id);
         }
     }
-    tables.set_ms(NOW_MS);
+    clock_to(&tables, NOW_MS);
     queue(&tables, "next", 30_000);
     let placed = pass(&placer, &tables, offering(96_800), &Silent);
     assert_eq!(placed, [job("next")]);
@@ -150,31 +163,32 @@ fn jobs_whose_exit_the_host_reported_are_not_charged_and_a_waiting_job_takes_the
 /// measured CPU time, so it stays in no part of the sum: beside a running compile (4000 m), `long`
 /// ran 57.5 s at a mean of 6000 m and ended halfway through the 5 s window (3000 m of it), `short`
 /// used 2 s of CPU time in the one second it ran inside the window (400 m of it), and `before`
-/// ended as the window opened (none of it). The window reads 7400 m and the sum is the running
-/// compile's 4000 m, now and 60 s ahead. Catches an ended job's past use left in the correction,
+/// ended as the window opened (none of it). The window reads 8400 m and the sum is the running
+/// compile's 4000 m with the 1000 m the window shows beyond the jobs, now, and 4020 m 60 s ahead
+/// (2 % of the 1000 m). Catches an ended job's past use left in the correction,
 /// its mean charged for the whole window, and use of before the window taken out of it.
 #[test]
 fn what_an_ended_job_used_of_the_window_is_taken_out_of_the_reading() {
     let tables = Tables::new();
-    let placer = placer(&tables);
-    tables.set_ms(NOW_MS - 60_000);
+    let placer = placer();
+    clock_to(&tables, NOW_MS - 60_000);
     for id in ["before", "long", "runs"] {
         compile(&tables, id);
     }
     let end = |id: &str, at_ms: u64, cpu_secs: u64| {
-        tables.set_ms(at_ms);
+        clock_to(&tables, at_ms);
         let cpu = Some(Duration::from_secs(cpu_secs));
         tables.jobs.end_job(&job(id), exit(cpu)).unwrap();
     };
     end("before", NOW_MS - 5_000, 330);
-    tables.set_ms(NOW_MS - 4_000);
+    clock_to(&tables, NOW_MS - 4_000);
     compile(&tables, "short");
     end("short", NOW_MS - 3_000, 2);
     end("long", NOW_MS - 2_500, 345);
-    tables.set_ms(NOW_MS);
-    read(&placer, 7_400);
+    clock_to(&tables, NOW_MS);
+    read(&placer, 8_400);
     assert!(pass(&placer, &tables, offering(96_800), &Silent).is_empty());
-    assert_eq!(sum(&placer), [COMPILE; 2]);
+    assert_eq!(sum(&placer), [5_000, 4_020]);
 }
 
 /// Asserts that an ended job that reported no usage is no term either, and that its unknown use of
@@ -185,17 +199,20 @@ fn what_an_ended_job_used_of_the_window_is_taken_out_of_the_reading() {
 #[test]
 fn an_ended_job_with_no_usage_is_not_charged_and_its_use_stays_in_the_reading() {
     let tables = Tables::new();
-    let placer = placer(&tables);
-    tables.set_ms(NOW_MS - 60_000);
+    let placer = placer();
+    clock_to(&tables, NOW_MS - 60_000);
     compile(&tables, "runs");
     compile(&tables, "silent");
-    tables.set_ms(NOW_MS - 2_500);
+    clock_to(&tables, NOW_MS - 2_500);
     tables.jobs.end_job(&job("silent"), exit(None)).unwrap();
-    tables.set_ms(NOW_MS);
+    clock_to(&tables, NOW_MS);
     read(&placer, 7_000);
     assert!(pass(&placer, &tables, offering(96_800), &Silent).is_empty());
     assert_eq!(sum(&placer), [7_000, 4_060]);
 }
+
+/// What a test does to a job that runs, so its allocation is releasing.
+type Act = Box<dyn Fn(&Tables, &JobId)>;
 
 /// Asserts that a job whose host has not said it ended stays charged while its allocation is
 /// releasing: one asked to be cancelled, one lost, one whose host was silent, one cancelled, and
@@ -216,7 +233,7 @@ fn a_releasing_job_its_host_has_not_reported_ended_stays_charged() {
         exit_code: None,
         output: Output::default(),
     };
-    let cases: [(&str, Box<dyn Fn(&Tables, &JobId)>); 5] = [
+    let cases: [(&str, Act); 5] = [
         (
             "cancel asked",
             Box::new(|tables, id| {
@@ -249,12 +266,12 @@ fn a_releasing_job_its_host_has_not_reported_ended_stays_charged() {
     ];
     for (case, act) in cases {
         let tables = Tables::new();
-        let placer = placer(&tables);
-        tables.set_ms(NOW_MS - 60_000);
+        let placer = placer();
+        clock_to(&tables, NOW_MS - 60_000);
         compile(&tables, "releasing");
-        tables.set_ms(NOW_MS - 10_000);
+        clock_to(&tables, NOW_MS - 10_000);
         act(&tables, &job("releasing"));
-        tables.set_ms(NOW_MS);
+        clock_to(&tables, NOW_MS);
         assert!(pass(&placer, &tables, offering(96_800), &Silent).is_empty());
         assert_eq!(sum(&placer), [COMPILE; 2], "{case}");
     }
@@ -269,8 +286,8 @@ fn a_releasing_job_its_host_has_not_reported_ended_stays_charged() {
 #[test]
 fn an_ended_jobs_record_is_read_again_until_its_end_is_found() {
     let tables = Tables::new();
-    let placer = placer(&tables);
-    tables.set_ms(NOW_MS - 60_000);
+    let placer = placer();
+    clock_to(&tables, NOW_MS - 60_000);
     let booked = compile(&tables, "ends");
     placer.read_live_curves(&tables.jobs, std::slice::from_ref(&booked));
     let charged = || {
@@ -283,7 +300,7 @@ fn an_ended_jobs_record_is_read_again_until_its_end_is_found() {
         tables.store.take_reads().len()
     };
     assert_eq!((reads(&booked), charged()), (0, [COMPILE; 2]));
-    tables.set_ms(NOW_MS - 10_000);
+    clock_to(&tables, NOW_MS - 10_000);
     let failed = JobEnd::Exited {
         exit_code: 1,
         output: Output::default(),
