@@ -1,10 +1,16 @@
 # js_sched
 
 The scheduler core of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3): the port of the Rust
-crate `js-sched`, in several steps. This package holds its leases and fencing so far, one module for each Rust file:
-`fence` (`src/fence.rs`), `state` (`src/scheduler/state.rs`), `requeue` (`src/requeue.rs`) and `cordon`
-(`src/cordon.rs`). Admission and profiles, load and scoring, and backfill and whole-host placement come in later
-steps, and the scheduler that uses these modules with them.
+crate `js-sched`, in several steps. So far it holds, one module for each Rust file:
+
+- its leases and fencing: `fence` (`src/fence.rs`), `state` (`src/scheduler/state.rs`), `requeue` (`src/requeue.rs`)
+  and `cordon` (`src/cordon.rs`);
+- its admission by load with time profiles: the package `admission` (`src/admission.rs` and `src/admission/`, its
+  `__init__` lists the modules), with `refusal` (`src/refusal.rs`), the struct `Request` of `input` (`src/input.rs`)
+  and the constants and `Charge` of `load` (`src/load.rs`) that admission reads.
+
+Load and scoring, and backfill and whole-host placement come in later steps, and the scheduler that uses these
+modules with them.
 
 It is pure: it reads no clock, sleeps nowhere and opens no socket. Every time is a `FarmTime` the caller passes in,
 and every duration is `UInt64` nanoseconds, as in `js_types.sched`. A Rust `Option` is an `Optional`. The public
@@ -81,4 +87,39 @@ holding.append(WorkerId.new("a"))
 cordons.progress(FarmTime.from_millis(10_000), holding)
 assert_true(cordons.get(WorkerId.new("a")).value() == Cordon.Paused(FarmTime.from_millis(10_000)))
 assert_true(cordons.skips(WorkerId.new("a")))
+```
+
+## Admission by load
+
+An action is admitted to a worker when what the worker is charged, plus the new lease, stays within its CPU times
+one plus the CPU slack (1.1x by default, `--placement-cpu-slack`) and within its memory. The placement flags are set
+by name, and a value out of range is refused rather than clamped. A worker that never sent an accepted reading charges
+each lease at least one core.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_sched import LoadConfig
+from js_sched.admission import WorkerLoad
+from js_types.sched import FarmTime, LeaseId, Resources
+from js_types.sched.usage import LeaseCost
+
+var cfg = LoadConfig()
+var capacity = Resources.new(8_000, 16 << 30)
+assert_equal(cfg.cpu_limit(capacity), 8_800)
+cfg.apply_flag("--placement-cpu-slack", "0")
+assert_equal(cfg.cpu_limit(capacity), 8_000)
+try:
+    cfg.apply_flag("--placement-cpu-slack", "1001")
+except e:
+    assert_equal(String(e), '--placement-cpu-slack: invalid value "1001"')
+
+var load = WorkerLoad()
+var cost = LeaseCost(
+    cpu_millis=250, memory_bytes=1 << 30, limit_bytes=4 << 30, cold=False, retry=False, key_hash=0
+)
+load.insert(LeaseId.new(1, 1), cost, False, None)
+var left = load.left(FarmTime.from_millis(0), capacity, cfg)
+assert_true(left.fallback)
+assert_equal(left.cpu, 1_000)
+assert_equal(left.mem, 1 << 30)
 ```

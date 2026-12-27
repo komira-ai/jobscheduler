@@ -1,10 +1,11 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
 # The scheduler core of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust
-# crate `js-sched`, in several steps. This step holds its leases and fencing: the worker's self-fence clock and the
-# lease timing, where an operation is and which lease it holds, the requeues of leases given up, and the cordons and
-# drains that keep new leases off a worker while its leases run on. It builds on `js_types` and that package's
-# closure.
+# crate `js-sched`, in several steps. So far it holds its leases and fencing (the worker's self-fence clock and the
+# lease timing, where an operation is and which lease it holds, the requeues of leases given up, the cordons and
+# drains), and its admission by load with time profiles (the load settings and flags, each worker's ledger and the
+# predicate over the horizon, the shape guard, the plausibility check, the head reservation's start time, the
+# refusals and the counters). It builds on `js_types`, `js_caps` and `js_sizing` and their closures.
 #
 # `buck2 build //src/js_sched:js_sched` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
@@ -15,17 +16,34 @@ mojo_library(
     conda = False,
     # The full transitive closure of the Mojo libraries this package builds on.
     deps = [
+        "//src/js_caps:js_caps",
+        "//src/js_sizing:js_sizing",
         "//src/js_types:js_types",
         "komira//src/atomic_alias:atomic_alias",
         "komira//src/awslc:awslc",
         "komira//src/containers:containers",
         "komira//src/crypto:crypto",
         "komira//src/encoding:encoding",
+        "komira//src/hashing:hashing",
         "komira//src/json:json",
     ],
     test_srcs = [
+        "tests/test_admission.mojo",
+        "tests/test_admission_config.mojo",
+        "tests/test_admission_guard.mojo",
+        "tests/test_admission_head.mojo",
+        "tests/test_admission_horizon.mojo",
+        "tests/test_admission_ledger.mojo",
+        "tests/test_admission_ledger_left.mojo",
+        "tests/test_admission_ledger_paths.mojo",
+        "tests/test_admission_plausible.mojo",
+        "tests/test_admission_profile.mojo",
+        "tests/test_admission_state.mojo",
+        "tests/test_admission_totals.mojo",
         "tests/test_cordon.mojo",
         "tests/test_fence.mojo",
+        "tests/test_input.mojo",
+        "tests/test_refusal.mojo",
         "tests/test_requeue.mojo",
         "tests/test_state.mojo",
     ],
