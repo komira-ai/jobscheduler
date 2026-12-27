@@ -873,6 +873,12 @@ impl StateView for Spy<'_> {
         StateView::request_handover(&self.state)
     }
 
+    fn request_handover_stopping_vms(&self) -> Result<(), PortError> {
+        self.act("handover.request".to_owned());
+        self.port_check("handover")?;
+        StateView::request_handover_stopping_vms(&self.state)
+    }
+
     fn withdraw_handover(&self) -> Result<(), PortError> {
         self.act("handover.withdraw".to_owned());
         self.port_check("withdraw")?;

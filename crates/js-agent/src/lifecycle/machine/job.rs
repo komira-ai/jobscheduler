@@ -225,8 +225,8 @@ pub(super) enum Cause {
     /// The server was not heard for the silence bound (see `silence`), or for the job bound
     /// (see `job_bound`).
     Silenced,
-    /// The agent stopped every job for its own end, not because the server asked: a drain
-    /// past its wait, a wind-down (see `silence`).
+    /// The agent stopped the job for its own end, not because the server asked: a drain past
+    /// its wait, a wind-down (see `silence`), a hand-over that stops its VM runs (`handover`).
     Withdrawn,
     /// A run adopted after a restart could not be offered its host ports again
     /// (`Runtime::host_port_lost`): its result's `input_failure` says `host-port-lost`.

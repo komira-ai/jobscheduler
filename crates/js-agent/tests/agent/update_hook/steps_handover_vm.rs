@@ -199,36 +199,43 @@ fn the_other_conditions_of_a_handover_hold_with_the_vm_backend_on() {
         };
         let rig = host("unit");
         fs::write(rig.unit_file(&rig.params.staged_release), NEW_UNIT_TEXT).unwrap();
-        cause(&rig, &with_vms(&rig, STOPS_VMS), "the unit changes");
+        cause(&rig, &with_vms(&rig, STOPS_VMS), "the unit changes (");
 
         let rig = host("no-handover");
         cause(
             &rig,
             &with_vms(&rig, DRAINS),
-            "the previous release's agent does not hand its jobs over",
+            "the cutover drains the host first: the previous release's agent does not hand its jobs over",
         );
 
         let rig = host("egress");
         let spy = with_vms(&rig, "js-agent 1.3.0\nstops: drain handover vm-stop\n");
         spy.egress.set(true);
-        cause(&rig, &spy, "the host has an egress ceiling");
+        cause(
+            &rig,
+            &spy,
+            "the cutover drains the host first: the host has an egress ceiling",
+        );
 
         let rig = host("systemd");
         let spy = with_vms(&rig, "js-agent 1.3.0\nstops: drain handover vm-stop\n");
         *spy.systemd.borrow_mut() = Ok(SYSTEMD_258.to_owned());
-        cause(&rig, &spy, "the host's systemd starts a service's first");
+        cause(
+            &rig,
+            &spy,
+            "the cutover drains the host first: the host's systemd starts a service's first",
+        );
     }
 }
 
-/// Asserts that `prepare` of `spy` drains for the cause whose text begins with `why`.
+/// Asserts that `prepare` of `spy` drains, with a detail that begins with `why`.
 #[track_caller]
 fn cause(rig: &Rig, spy: &Spy<'_>, why: &str) {
     rig.set_leases(0);
     let done = spy.prepare(rig);
     assert_eq!(done.outcome, Outcome::Success, "{done:?}");
     let detail = done.report.detail.unwrap();
-    let begins = format!("the cutover drains the host first: {why}");
-    assert!(detail.starts_with(&begins), "{detail}");
+    assert!(detail.starts_with(why), "{detail}");
     assert!(!rig.record().unwrap().handover);
 }
 

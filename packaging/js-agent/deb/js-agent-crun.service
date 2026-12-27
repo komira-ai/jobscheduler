@@ -103,7 +103,8 @@
 #                         (systemctl kill --kill-whom=main); the agent takes no new job, waits
 #                         until no start, stop or post-job check is under way (seconds;
 #                         --drain-wait at most) and no VM job runs (a VM run is never adopted:
-#                         the agent waits for each to end, however long that takes), and runs its
+#                         the agent stops each, and the server runs it again, or waits for it to
+#                         end when the request does not ask for the stop), and runs its
 #                         program again in the same process, which adopts every run, as after a
 #                         crash. The unit is not stopped and
 #                         systemd starts nothing, so it places no process in the unit's cgroup

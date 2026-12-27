@@ -446,6 +446,13 @@ impl<'a> Session<'a> {
         self.jobs.as_ref().map(|jobs| jobs.worker.park(wait))
     }
 
+    /// [`Session::park_jobs`], which also has the VM runs that keep the worker from parking
+    /// stopped ([`Worker::park_stopping_vms`]).
+    pub(crate) fn park_jobs_stopping_vms(&self, wait: Duration) -> Option<Parked> {
+        let jobs = self.jobs.as_ref();
+        jobs.map(|jobs| jobs.worker.park_stopping_vms(wait))
+    }
+
     /// The same session saying hello as agent process `id` in every hello it sends (see the
     /// module documentation), or naming no process when `id` is `None`. The id must pass
     /// [`Hello::validate`]; one that does not makes every hello unusable.

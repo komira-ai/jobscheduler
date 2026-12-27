@@ -82,14 +82,16 @@
 //! `handover` on its `stops:` line. A host whose flags file sets an egress ceiling (or cannot be
 //! read) hands over only when both the previous agent, which leaves the runs' network wiring in
 //! place, and the staged agent, which adopts it (and which the rollback stops in its turn), list
-//! `egress-handover` there too. On a Mac (launchd) an update hands over with the native runtime,
-//! the staged plist the same as the installed one, a previous agent and a staged agent that both
-//! list `native-handover` on their `stops:` line (the one the cutover stops leaves its runs, each
-//! under its own supervisor, and the one it starts adopts them; the rollback swaps the roles), and
-//! host flags that do not turn the VM backend on (`--vm-driver`; flags that cannot be read count as
-//! turning it on): a VM run is never adopted. Its record is written with no cordon and the step
-//! ends after 6, saying so in its detail; the owed checks of the running agent are not looked at
-//! (it finishes them before it hands over, see `cutover`).
+//! `egress-handover` there too. A host whose flags turn the VM backend on (or cannot be read)
+//! hands over but for one case, a VM run the previous agent cannot stop alone (see [`vm_runs`]).
+//! On a Mac (launchd) an update hands over with the native runtime, the staged plist the same as
+//! the installed one, a previous agent and a staged agent that both list `native-handover` on
+//! their `stops:` line (the one the cutover stops leaves its runs, each under its own supervisor,
+//! and the one it starts adopts them; the rollback swaps the roles), and host flags that do not
+//! turn the VM backend on (`--vm-driver`; flags that cannot be read count as turning it on): a VM
+//! run is never adopted. Its record is written with no cordon and the step ends after 6, saying so
+//! in its detail; the owed checks of the running agent are not looked at (it finishes them before
+//! it hands over, see `cutover`).
 //!
 //! The hand-over is made in place (decided at the same time, kept in the record as `in_place`,
 //! and only with `handover`) when both the previous release's agent and the staged release's
@@ -140,7 +142,7 @@ use crate::update_hook::{
 use super::host_setup::set_up;
 use super::supersede::{judge, noted, set_aside};
 use super::{Env, OnLease, check, failure, open_unchecked, save, success};
-use super::{bounded, package_setup};
+use super::{bounded, package_setup, vm_runs};
 
 /// The agent's name, the first word of its `--version`.
 const AGENT_NAME: &str = "js-agent";
@@ -314,8 +316,10 @@ enum Drain {
     PreviousKeepsNoNative,
     /// On launchd: the staged agent does not list `native-handover`.
     StagedAdoptsNoNative,
-    /// The host's flags turn the VM backend on (or, on launchd, cannot be read).
+    /// On launchd: the host's flags turn the VM backend on, or cannot be read.
     VmBackend,
+    /// On systemd: a VM run runs and the previous agent does not list `vm-stop`.
+    VmRun,
     /// A rerun of a prepare that began as a drain, whose conditions now allow a hand-over.
     Decided,
 }
@@ -366,6 +370,7 @@ impl Drain {
                 "the host's flags turn the VM backend on (`--vm-driver`), or its flags file \
                  cannot be read, and an agent never adopts a VM run"
             }
+            Self::VmRun => vm_runs::DRAINS,
             Self::Decided => "decided when the update began",
         }
     }
@@ -379,15 +384,16 @@ impl Drain {
 /// `Ok` when this update hands the agent's runs over to the new agent at the cutover, instead
 /// of draining the host, and otherwise the first condition, in a fixed order, that makes it
 /// drain. On launchd it is [`hands_over_native`]. On systemd: with the crun runtime, whose runs
-/// outlive the agent and are adopted by its next process, and no VM backend (`env.vms`: a VM run
-/// is never adopted); with the same unit, or one that differs only in keys a start takes up with
-/// the runs left in the unit's cgroup (see [`plan_change`]; any other change is started from an
-/// empty cgroup, see `cutover`); and with a previous agent that takes the request: the previous
-/// release's agent lists `handover` on its `stops:` line of `--version`. An agent from before
-/// the handover would read the stop as a drain and hold the cutover for its whole drain wait. On a host with an
-/// egress ceiling in its flags (`env.egress`) the runs have wiring, which the agent stopped must
-/// leave and the agent started must adopt: both list `egress-handover` (the staged agent starts,
-/// and a rollback stops it). One without the word would cut the runs' network or remove them.
+/// outlive the agent and are adopted by its next process; with the same unit, or one that differs
+/// only in keys a start takes up with the runs left in the unit's cgroup (see [`plan_change`]; any
+/// other change is started from an empty cgroup, see `cutover`); and with a previous agent that
+/// takes the request: the previous release's agent lists `handover` on its `stops:` line of
+/// `--version`. An agent from before the handover would read the stop as a drain and hold the
+/// cutover for its whole drain wait. On a host with an egress ceiling in its flags (`env.egress`)
+/// the runs have wiring, which the agent stopped must leave and the agent started must adopt: both
+/// list `egress-handover` (the staged agent starts, and a rollback stops it). One without the word
+/// would cut the runs' network or remove them. A VM run is never adopted, so one keeps the host
+/// from handing over unless the previous agent stops it alone ([`vm_runs::in_the_way`]).
 ///
 /// The way it hands over is then in place when both the previous and the staged agent list
 /// `in-place` and the unit is the same: the unit is signalled and never stopped, so systemd
@@ -406,10 +412,8 @@ fn hands_over(
     if env.manager == Manager::Launchd {
         return hands_over_native(env, params, change, previous);
     }
-    match (params.settings.runtime.as_str(), env.vms) {
-        ("crun", false) => {}
-        ("crun", true) => return Err(Drain::VmBackend),
-        _ => return Err(Drain::NotCrun),
+    if params.settings.runtime != "crun" {
+        return Err(Drain::NotCrun);
     }
     if change.is_some_and(|change| !change.at_start) {
         return Err(Drain::UnitChanges);
@@ -426,6 +430,9 @@ fn hands_over(
         if !staged.iter().any(|word| word == EGRESS_WORD) {
             return Err(Drain::StagedAdoptsNoEgress);
         }
+    }
+    if vm_runs::in_the_way(env, &params.settings.unit, previous) {
+        return Err(Drain::VmRun);
     }
     let lists = |words: &[String]| words.iter().any(|word| word == IN_PLACE_WORD);
     let in_place = lists(previous) && lists(&staged);

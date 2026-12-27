@@ -296,6 +296,35 @@ fn a_handover_asked_to_stop_the_vm_runs_stops_them_and_leaves_the_container_jobs
     }
 }
 
+/// Asserts that a hand-over that stops its VM runs is bounded by the drain wait even while a VM
+/// run holds it: with a wait of one heartbeat the agent asks for the stop, finds the wait passed
+/// at the same look, and ends (`Exit::Replaced`), saying that the VM run is left to be destroyed.
+/// Catches a VM run whose stop never succeeds holding an update for ever, as one that is waited
+/// for may.
+#[test]
+fn a_handover_that_stops_its_vm_runs_ends_at_the_drain_wait() {
+    let dir = Scratch::new("jobs-handover-vm-stop-bound");
+    let driver = Arc::new(FakeDriver::new().holding());
+    let machine = FakeMachine::new().with_vms(&driver);
+    let worker = running_vm(&dir, &machine, &driver, (&["r1"], "v1"));
+    handover::write_stopping_vms(&state(&dir)).unwrap();
+    let one_beat = Drain {
+        wait: Duration::from_secs(5),
+        settle: Duration::from_secs(30),
+    };
+    let (exit, log, _) = handed(&dir, &worker, replies(), one_beat, |_| Wake::Replace);
+
+    assert_eq!(exit, Exit::Replaced, "{log}");
+    assert!(
+        log.contains(
+            "js-agent: handing over: a VM run still runs; the next process cannot adopt it, and \
+             destroys it at its start"
+        ),
+        "{log}"
+    );
+    assert_eq!(machine.world.alive(), 1, "the container job runs on");
+}
+
 /// Asserts that a second stop request ends a hand-over the VM run holds (`Exit::Stopped`, the
 /// operator's way out), saying that the VM run is left to be destroyed, and that the next
 /// process then destroys that VM at its start (stopped, then destroyed: no VMM left) and holds
