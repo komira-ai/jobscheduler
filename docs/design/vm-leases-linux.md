@@ -632,13 +632,21 @@ helper started without it is today's), and from step I7 the agent starts it with
 - **An agent that restarts.** A VM does not survive its agent (vm-backend.md, restart sweep). At start, before the
   first heartbeat, the agent's sweep (`crates/js-agent/src/worker.rs:817-819`) lists the runs and the jail directories in the store,
   kills each run's cgroup, deletes every jail directory, destroys every run, and reports none as held.
-- **Updates.** The package update hook drains a host with the VM backend on, on macOS and on Linux
-  (`vms_of` in `crates/js-agent/src/update_hook/machine.rs`, `Drain::VmBackend`). A config change
-  (the config hook) hands over in place, and the agent's hand-over itself never leaves a VM run:
-  the worker parks only once no VM run runs (`Lifecycle::quiet_for_handover`,
-  `Runtime::adopted_by_next`), and the hand-over waits past `--drain-wait` for each to end, so the
-  VM job ends with its own result. The config hook hands a VM host over in place only to an agent
-  whose `stops:` line lists `vm-handover`, and defers its `cutover` while the agent waits.
+- **Updates.** The package update hook hands a Linux host with the VM backend on over like any
+  other, its container runs left to the new agent (`crates/js-agent/src/update_hook/step/vm_runs.rs`).
+  No agent adopts a VM run, so the hook asks the agent it stops to stop its VM runs at the hand-over
+  (the line `vm-runs: stop` of the handover file): each ends `killed` with the detail `host-stop`,
+  the server runs it again, and the container runs are not touched. An agent that does this lists
+  `vm-stop` on its `stops:` line. When the previous agent does not list it, the hook hands over if
+  no VM run runs, which it reads from the lease cgroups `vm-<run id>` (2.3) of the agent's unit, and
+  drains the host (`Drain::VmRun`) if one does or it cannot tell. On macOS a host with the VM
+  backend on is still drained (`Drain::VmBackend`).
+  A config change (the config hook) hands over in place and does not ask for the stop. The agent's
+  hand-over never leaves a VM run: the worker parks only once no VM run runs
+  (`Lifecycle::quiet_for_handover`, `Runtime::adopted_by_next`). When it is not asked to stop them,
+  the hand-over waits past `--drain-wait` for each to end, so the VM job ends with its own result.
+  The config hook hands a VM host over in place only to an agent whose `stops:` line lists
+  `vm-handover`, and defers its `cutover` while the agent waits.
 
 - **The root's hold.** The agent lets go of the run's hold on its root (2.7) after `destroy` has ended, and not
   before: until then the jail may still hold a link to the root disk. A run whose destroy failed keeps its hold, as

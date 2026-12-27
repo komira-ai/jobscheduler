@@ -56,6 +56,15 @@ pub trait StateView {
     /// The file could not be written.
     fn request_handover(&self) -> Result<(), PortError>;
 
+    /// [`StateView::request_handover`], asking the agent to stop its VM runs too, which the next
+    /// process does not adopt, instead of waiting for them to end (see
+    /// [`handover::write_stopping_vms`]). An agent that does not list `vm-stop` on its `stops:`
+    /// line takes it as the plain request.
+    ///
+    /// # Errors
+    /// The file could not be written.
+    fn request_handover_stopping_vms(&self) -> Result<(), PortError>;
+
     /// Withdraws the request: removes the handover file, if it is there.
     ///
     /// # Errors
@@ -100,6 +109,10 @@ impl StateView for StateRoot {
 
     fn request_handover(&self) -> Result<(), PortError> {
         handover::write(self.path()).map_err(PortError::from)
+    }
+
+    fn request_handover_stopping_vms(&self) -> Result<(), PortError> {
+        handover::write_stopping_vms(self.path()).map_err(PortError::from)
     }
 
     fn withdraw_handover(&self) -> Result<(), PortError> {

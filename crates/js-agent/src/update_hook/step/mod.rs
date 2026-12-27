@@ -30,6 +30,7 @@ mod rollback;
 mod subids;
 mod supersede;
 mod verify;
+mod vm_runs;
 
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -113,8 +114,10 @@ pub struct Env<'a> {
     /// agents that both list `egress-handover` on their `stops:` line, and drains the host
     /// otherwise (see `prepare`).
     pub egress: bool,
-    /// The host's flags file turns the VM backend on (`--vm-driver`), or, on a Mac, cannot be
-    /// read: the agent never adopts a VM run, so an update drains the host (see `prepare`).
+    /// The host's flags file turns the VM backend on (`--vm-driver`), or cannot be read: the
+    /// agent never adopts a VM run, so an update on a Mac drains the host, and one on Linux asks
+    /// the agent to stop its VM runs, and drains only for a VM run the agent cannot stop (see
+    /// `prepare`).
     pub vms: bool,
     /// How a directory of the state directory's path is looked at (see
     /// [`fd_stat`](super::fd_stat)).
@@ -134,7 +137,8 @@ pub struct Env<'a> {
     pub neighbours: Option<&'a str>,
     /// The root the first install's package setup of `prepare` works below (the id files it
     /// reads and writes, `crun` and the id tools it looks for, the `--root` of
-    /// `systemd-sysusers`): `/` on a machine.
+    /// `systemd-sysusers`), and the root the cgroup file system is looked for in when `prepare`
+    /// looks for VM runs (`sys/fs/cgroup`): `/` on a machine.
     pub host_root: &'a Path,
 }
 

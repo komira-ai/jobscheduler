@@ -728,6 +728,10 @@ impl StateView for FaultedState<'_> {
         self.root.request_handover()
     }
 
+    fn request_handover_stopping_vms(&self) -> Result<(), PortError> {
+        self.root.request_handover_stopping_vms()
+    }
+
     fn withdraw_handover(&self) -> Result<(), PortError> {
         self.root.withdraw_handover()
     }

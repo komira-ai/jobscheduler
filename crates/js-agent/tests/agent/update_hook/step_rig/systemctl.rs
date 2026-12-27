@@ -1,6 +1,6 @@
 //! What the spy answers to the unit manager's own command line (`systemctl`), by its arguments:
-//! the version, the signal that asks an agent to hand its runs over in place, and the reading of
-//! the unit's tasks.
+//! the version, the signal that asks an agent to hand its runs over in place, and the readings of
+//! the unit's cgroup and of its tasks.
 
 use js_agent::update_hook::StateView;
 
@@ -18,6 +18,9 @@ pub const SYSTEMD_257: &str = "systemd 257 (257.9)\n+PAM +AUDIT\n";
 /// What a version 258 prints.
 pub const SYSTEMD_258: &str = "systemd 258 (258.2)\n+PAM +AUDIT\n";
 
+/// The cgroup `systemctl` prints for the agent's unit by default, as the packaged unit has it.
+pub const UNIT_CGROUP: &str = "/jobscheduler.slice/js-agent-crun.service";
+
 /// What the agent does when the signal of the request reaches it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnSignal {
@@ -34,7 +37,8 @@ pub enum OnSignal {
 impl Spy<'_> {
     /// The answer to a `systemctl` run: `--version` prints [`Spy::systemd`]; `kill` is an act
     /// (it fails when the call `kill` is set to fail, leaving the unit as
-    /// [`Spy::kill_refused_leaves`] says) and the agent reacts as [`Spy::on_signal`] says;
+    /// [`Spy::kill_refused_leaves`] says) and the agent reacts as [`Spy::on_signal`] says; the
+    /// reading of a unit's cgroup prints [`Spy::control_group`];
     /// anything else, the reading of the unit's tasks, takes the next answer of
     /// [`Spy::tasks`], and `0` once they are used up.
     pub(super) fn systemctl(&self, args: &[&str]) -> Result<String, String> {
@@ -53,6 +57,7 @@ impl Spy<'_> {
                     .as_agent(|| self.agent_reacts(args.last().copied().unwrap_or_default()));
                 Ok(String::new())
             }
+            _ if args.contains(&"--property=ControlGroup") => self.control_group.borrow().clone(),
             _ => self
                 .tasks
                 .borrow_mut()

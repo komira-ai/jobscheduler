@@ -5,6 +5,10 @@
 //! (`docs/design/vm-leases-linux.md`, 2.3 and 2.8). Where the host has no cgroups (the
 //! Mac) no lease exists: [`Lease`] has no value there.
 
+/// What the name of a VM run's lease cgroup begins with, before the run id. No container's lease
+/// begins with it. The update hook finds the VM runs of a Linux host by it.
+pub(crate) const LEASE_PREFIX: &str = "vm-";
+
 #[cfg(not(target_os = "linux"))]
 pub(super) use absent::Lease;
 #[cfg(target_os = "linux")]
@@ -20,6 +24,7 @@ mod linux {
     use js_contain::cgroup_usage::NumaSample;
     use js_types::Resources;
 
+    use super::LEASE_PREFIX;
     use crate::vm::runtime::VmCgroups;
 
     /// One VM run's lease cgroup.
@@ -37,7 +42,7 @@ mod linux {
 
         /// The lease cgroup `vm-<name>` below the platform's parent.
         fn named(cgroups: &VmCgroups, name: &str) -> Self {
-            let leaf = format!("vm-{name}");
+            let leaf = format!("{LEASE_PREFIX}{name}");
             Self {
                 cgroup: LeaseCgroup::at(&cgroups.mount, &cgroups.parent, &leaf),
             }

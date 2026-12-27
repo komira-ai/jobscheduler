@@ -369,6 +369,12 @@ for no lease, stop):
   read is treated as having a ceiling. An `--egress` given only on the unit's command line is not
   seen by the hook, and such an agent does not read the file: it drains, and its jobs are
   stopped once `--drain-wait` has passed;
+- on a host whose flags file turns the VM backend on (`--vm-driver`) or cannot be read, either no VM
+  job runs, or the running agent lists `vm-stop` on the `stops:` line of `js-agent --version`. No
+  agent adopts a VM job, so at the hand-over such an agent stops its VM jobs, and no other: each
+  ends `killed` with the detail `host-stop`, and the server runs it again. A VM job runs while a
+  directory `vm-<job id>` is in the cgroup `actions` of the agent's unit; when that cannot be read
+  one is taken to run;
 - the running agent can hand over: `js-agent --version` prints `stops: drain handover` (and
   `egress-handover`, as above). The first update from a release without that line still drains;
 - the hand-over is made in place, or the host's systemd is older than 258: both the running and
