@@ -1,16 +1,19 @@
 # js_sched
 
 The scheduler core of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3): the port of the Rust
-crate `js-sched`, in several steps. So far it holds, one module for each Rust file:
+crate `js-sched`, in several steps. So far it holds, one module for each Rust file (`src/load.rs` is three):
 
 - its leases and fencing: `fence` (`src/fence.rs`), `state` (`src/scheduler/state.rs`), `requeue` (`src/requeue.rs`)
   and `cordon` (`src/cordon.rs`);
 - its admission by load with time profiles: the package `admission` (`src/admission.rs` and `src/admission/`, its
-  `__init__` lists the modules), with `refusal` (`src/refusal.rs`), the struct `Request` of `input` (`src/input.rs`)
-  and the constants and `Charge` of `load` (`src/load.rs`) that admission reads.
+  `__init__` lists the modules), with `refusal` (`src/refusal.rs`) and the struct `Request` of `input`
+  (`src/input.rs`);
+- its load and scoring (`src/load.rs`): `load` (the slot constants, `Charge`, the previous ranking `Load` and
+  `least_loaded`, and `Choice`), `score` (the facts the score reads through `PredictedLoad`, `ScoreConfig`,
+  `ScoreKey`, the pack limit and the tie-break hash) and `scorer` (`Scorer`, and `SlotLoad`, the model placement
+  hands it).
 
-Load and scoring, and backfill and whole-host placement come in later steps, and the scheduler that uses these
-modules with them.
+Backfill and whole-host placement come in a later step, and the scheduler that uses these modules with them.
 
 It is pure: it reads no clock, sleeps nowhere and opens no socket. Every time is a `FarmTime` the caller passes in,
 and every duration is `UInt64` nanoseconds, as in `js_types.sched`. A Rust `Option` is an `Optional`. The public
@@ -122,4 +125,51 @@ var left = load.left(FarmTime.from_millis(0), capacity, cfg)
 assert_true(left.fallback)
 assert_equal(left.cpu, 1_000)
 assert_equal(left.mem, 1 << 30)
+```
+
+## The load score
+
+Of the workers the predicate admitted, the score takes the one the lease fits most tightly, slot by slot over the
+horizon, as long as its bookings with the lease stay within the pack limit (half its capacity by default). Overshoot
+of a worker's capacity (key 1) and no room for a memory miss (key 2) come first; distrust (key 3), a key's share of a
+worker (key 4), then the fit (key 5), then the tie-breaks, the last of which is the worker. Here the lease fits the
+busier worker more tightly, and the scorer says the fit decided.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_sched import Charge, DecidedBy, HostFacts, LeaseFacts, SLOTS, Scorer
+from js_sched.scorer import SlotHost, SlotLoad
+from js_types.sched import LeaseId, Resources, WorkerId
+
+# The CPU the predicate charges each worker at every slot, and the lease's charge.
+var idle = List[Charge]()
+var busy = List[Charge]()
+var lease = List[Charge]()
+for _ in range(SLOTS):
+    idle.append(Charge(cpu_millis=0, memory_bytes=0))
+    busy.append(Charge(cpu_millis=40_000, memory_bytes=0))
+    lease.append(Charge(cpu_millis=10_000, memory_bytes=0))
+var facts = HostFacts(
+    cpu_capacity_millis=0,
+    memory_capacity_bytes=0,
+    fit_minutes=1,
+    fallback=False,
+    measured_above_predicted=False,
+    same_key_millis=0,
+    new_key_millis=0,
+    uncovered_leases=0,
+    booked_with_lease=Charge.default(),
+)
+var capacity = Resources.new(100_000, 1 << 40)
+var model = SlotLoad(LeaseFacts(lease=LeaseId.new(1, 2), cold=False, retry=False))
+model.insert(WorkerId.new("idle"), SlotHost.of(capacity, idle, lease, 10_000, facts))
+model.insert(WorkerId.new("busy"), SlotHost.of(capacity, busy, lease, 10_000, facts))
+var candidates = List[WorkerId]()
+candidates.append(WorkerId.new("idle"))
+candidates.append(WorkerId.new("busy"))
+var scorer = Scorer.default()
+var explained = scorer.choose_explained(model, candidates).value().copy()
+assert_true(explained.worker == WorkerId.new("busy"))
+assert_true(explained.by == DecidedBy.key(5))
+assert_equal(scorer.evaluations(), 128)
 ```
