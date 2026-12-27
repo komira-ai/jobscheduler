@@ -14,7 +14,8 @@
 # `u64::MAX` milliseconds); and the P90 is a value, so where Rust counts that
 # the closure is not read, the test asserts that the answer is the same
 # whatever the P90 when the bound does not count. Then tests of what those
-# leave unrun: the settings' equality, and the equality of an ask.
+# leave unrun: the settings' equality, the equality of an ask, and the
+# milliseconds of a duration in nanoseconds, truncated.
 #
 # Catches: a default margin other than one minute, a margin set on a setting
 # not kept by it, the margin dropped from the ask, a margin that changes
@@ -177,6 +178,20 @@ def test_asks_are_equal_only_with_the_same_duration_and_margin() raises:
     assert_true(ask != Ask(duration=_some(MIN), margin_ms=0))
 
 
+def test_nanoseconds_truncate_to_milliseconds() raises:
+    """A ceiling, a margin and a max wall time count their whole
+    milliseconds, as `Duration::as_millis` truncates: a wall time a
+    nanosecond short of a millisecond more still fits the ceiling it equals in
+    milliseconds only if its nanoseconds do. Catches milliseconds rounded up
+    or to the nearest."""
+    var ms: UInt64 = 1_000_000
+    assert_equal(_on(600).with_margin(2 * ms - 1).margin_ms(), 1)
+    assert_true(Backfill.enforced(600 * SEC + ms - 1).ceiling_ms() == _some(600_000))
+    var on = Backfill.enforced(600 * SEC + ms - 1)
+    assert_true(on.duration(_some(600 * SEC + ms - 1), _no_p90()) == _some(600_000))
+    assert_false(Bool(on.duration(_some(600 * SEC + ms), _no_p90())))
+
+
 def main() raises:
     test_the_margin_is_a_minute_unless_set_and_rides_in_the_ask()
     test_the_ceiling_counts_only_where_bounds_are_enforced()
@@ -187,4 +202,5 @@ def main() raises:
     test_a_kept_hold_never_starts_later()
     test_settings_are_equal_only_with_the_same_bounds_ceiling_and_margin()
     test_asks_are_equal_only_with_the_same_duration_and_margin()
+    test_nanoseconds_truncate_to_milliseconds()
     print("test_backfill: PASS")

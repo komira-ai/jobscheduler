@@ -11,9 +11,15 @@ crate `js-sched`, in several steps. So far it holds, one module for each Rust fi
 - its load and scoring (`src/load.rs`): `load` (the slot constants, `Charge`, the previous ranking `Load` and
   `least_loaded`, and `Choice`), `score` (the facts the score reads through `PredictedLoad`, `ScoreConfig`,
   `ScoreKey`, the pack limit and the tie-break hash) and `scorer` (`Scorer`, and `SlotLoad`, the model placement
-  hands it).
+  hands it);
+- its backfill and whole-host state: `backfill` (`src/backfill.rs`: `Backfill`, `Ask`, `kept`), `queue`
+  (`src/queue.rs`: the walk of a queue in order, with backfill) and the package `whole` (`bar`, `tie` and `drain`,
+  from `src/scheduler/whole/bar.rs`, `tie.rs` and the types of `src/scheduler/whole.rs`), with `ordered`, the map
+  and sets they keep their state in for Rust's `BTreeMap` and `BTreeSet`.
 
-Backfill and whole-host placement come in a later step, and the scheduler that uses these modules with them.
+The scheduler itself (`src/scheduler.rs` and `src/scheduler/`, with its own methods of whole-host placement: the
+drain order, the round and its caps, the hold, the restore) and the modules only it uses (servable work, probes,
+reservation records, the queue status, acquisition, failover) are not ported yet.
 
 It is pure: it reads no clock, sleeps nowhere and opens no socket. Every time is a `FarmTime` the caller passes in,
 and every duration is `UInt64` nanoseconds, as in `js_types.sched`. A Rust `Option` is an `Optional`. The public
@@ -172,4 +178,26 @@ var explained = scorer.choose_explained(model, candidates).value().copy()
 assert_true(explained.worker == WorkerId.new("busy"))
 assert_true(explained.by == DecidedBy.key(5))
 assert_equal(scorer.evaluations(), 128)
+```
+
+## Backfill on a held worker
+
+A worker held for a large request takes later work only if that work ends, with the margin kept spare (a minute by
+default), by the time the request is expected to start there. Work counts only with an enforced bound no longer
+than the ceiling: the P90 of its key's wall minutes cut to its max wall time, else that bound.
+
+<!-- mojo-hidden from std.testing import assert_true, assert_false -->
+```mojo
+from js_sched import Backfill
+
+comptime SEC: UInt64 = 1_000_000_000
+var on = Backfill.enforced(3_600 * SEC)
+# Ten minutes of wall time, a P90 of three minutes: the work counts three minutes.
+var ask = on.ask(Optional[UInt64](600 * SEC), Optional[UInt32](3))
+assert_true(ask.duration.value() == 180_000)
+# A start four minutes off fits it with the minute's margin; one a millisecond sooner does not.
+assert_true(ask.fits(0, Optional[UInt64](240_000)))
+assert_false(ask.fits(0, Optional[UInt64](239_999)))
+# With backfill off, nothing counts, so nothing fits.
+assert_false(Backfill.default().ask(Optional[UInt64](600 * SEC), Optional[UInt32](3)).fits(0, Optional[UInt64](1_000_000_000)))
 ```

@@ -81,6 +81,8 @@ def test_a_turn_past_the_deadline_keeps_the_mark_and_bars_nothing() raises:
     assert_true(turn.kept.value() == mark)
     assert_equal(len(turn.barred), 0)
     assert_equal(len(drain.bars_at(op, _t(0))), 0)
+    # The turn reads the bars and adds no entry for them.
+    assert_equal(len(drain._bars), 0)
     assert_false(drain.marks.contains(op))
 
 
@@ -102,6 +104,7 @@ def test_forget_drops_the_mark_the_backoff_and_the_wait() raises:
     drain.forget(op)
     assert_false(drain.marks.contains(op))
     assert_equal(len(drain.bars_at(op, _t(0))), 0)
+    assert_false(drain._bars.contains(op))
     assert_equal(len(drain.barred_operations(_w("b"), _t(0))), 0)
     assert_false(drain.waits.contains(op))
     assert_true(drain.marks.contains(other))
