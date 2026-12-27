@@ -1,3 +1,174 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The goldens the Mojo package src/js_cli reads in its tests (its `test_data`): the `--help` text of every command, and
+# the command table, as the Rust program prints and builds them. Exported by reference, so each stays at its path.
+
+export_file(
+    name = "job_help.js-call.txt",
+    src = "tests/cli/goldens/job_help/js-call.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-host-cordon.txt",
+    src = "tests/cli/goldens/job_help/js-host-cordon.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-host-host-taint.txt",
+    src = "tests/cli/goldens/job_help/js-host-host-taint.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-host-list.txt",
+    src = "tests/cli/goldens/job_help/js-host-list.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-host-retire.txt",
+    src = "tests/cli/goldens/job_help/js-host-retire.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-host-uncordon.txt",
+    src = "tests/cli/goldens/job_help/js-host-uncordon.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-host.txt",
+    src = "tests/cli/goldens/job_help/js-host.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-cancel.txt",
+    src = "tests/cli/goldens/job_help/js-job-cancel.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-follow.txt",
+    src = "tests/cli/goldens/job_help/js-job-follow.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-get.txt",
+    src = "tests/cli/goldens/job_help/js-job-get.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-list.txt",
+    src = "tests/cli/goldens/job_help/js-job-list.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-logs.txt",
+    src = "tests/cli/goldens/job_help/js-job-logs.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-result.txt",
+    src = "tests/cli/goldens/job_help/js-job-result.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-run.txt",
+    src = "tests/cli/goldens/job_help/js-job-run.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-submit.txt",
+    src = "tests/cli/goldens/job_help/js-job-submit.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job-wait.txt",
+    src = "tests/cli/goldens/job_help/js-job-wait.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-job.txt",
+    src = "tests/cli/goldens/job_help/js-job.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-pool-list.txt",
+    src = "tests/cli/goldens/job_help/js-pool-list.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-pool.txt",
+    src = "tests/cli/goldens/job_help/js-pool.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-provider-list.txt",
+    src = "tests/cli/goldens/job_help/js-provider-list.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-provider.txt",
+    src = "tests/cli/goldens/job_help/js-provider.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js-usage.txt",
+    src = "tests/cli/goldens/job_help/js-usage.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_help.js.txt",
+    src = "tests/cli/goldens/job_help/js.txt",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "job_surface.json",
+    src = "tests/cli/goldens/job_surface.json",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)

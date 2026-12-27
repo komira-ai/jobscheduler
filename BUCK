@@ -115,6 +115,9 @@ filegroup(
     srcs = [
         "//src/js_bundle:js_bundle",
         "//src/js_caps:js_caps",
+        "//src/js_cli:js",
+        "//src/js_cli:js_cli",
+        "//src/js_client:js_client",
         "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",
         "//src/js_elastic_conformance:js_elastic_conformance",
