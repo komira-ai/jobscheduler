@@ -141,11 +141,11 @@ def test_a_host_start_needs_consent_and_takes_no_run_files() raises:
 
 def test_a_host_held_whole_takes_only_its_ready_lease() raises:
     var standing = _standing()
-    standing.exclusive = Hold("whole", False)
+    standing.exclusive = Hold("whole", False, False)
     assert_equal(_why(_spec(), Given.nothing(), standing), "this host is held whole for another lease")
     var own = JobSpec("w1", "whole", Limits(1000, 1, None, None, 60_000), image="busybox")
     assert_equal(_why(own, Given.nothing(), standing), "this host is not ready for its whole-node lease")
-    standing.exclusive = Hold("whole", True)
+    standing.exclusive = Hold("whole", True, False)
     assert_equal(_code(own, Given.nothing(), standing), "taken")
 
 
