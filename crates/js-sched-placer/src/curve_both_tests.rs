@@ -67,6 +67,7 @@ fn keeper(engine: &mut Engine) {
         memory_key: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 10_000),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(job, held);
