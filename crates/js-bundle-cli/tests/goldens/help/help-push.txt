@@ -1,0 +1,14 @@
+Puts a bundle into a registry under a tag, and prints `pushed` or `unchanged` with the reference by digest. A tag that already names another manifest is refused and left as it is
+
+Usage: js-bundle push [OPTIONS] --to <TO> <LAYOUT>
+
+Arguments:
+  <LAYOUT>  The layout directory
+
+Options:
+      --digest <DIGEST>                The manifest digest. Without it the layout must list exactly one manifest
+      --to <TO>                        Where: `REGISTRY/REPOSITORY:TAG`, such as `ghcr.io/komira-ai/js/smoke:1`. Only this repository is reached
+      --user <USER>                    The user the registry's token realm is asked for a push token as (with `--password-file`). Without both, the token is asked for anonymously
+      --password-file <PASSWORD_FILE>  A file that holds the password or token of `--user`, one line (a trailing line end is dropped); `/dev/stdin` reads it from standard input. It goes to the registry's own token realm over https and nowhere else
+      --plain-http                     Push over plain http, with no TLS: honoured only for a registry at `127.0.0.1` or `[::1]` with a port (one on this machine), and never with the credentials
+  -h, --help                           Print help

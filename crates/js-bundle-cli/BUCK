@@ -1,3 +1,266 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The goldens the Mojo package src/js_bundle_cli reads in its tests (its `test_data`): the help pages and usage errors of
+# `js-bundle` as clap prints them (tests/help.rs holds the Rust program to them), and the config of the sample bundle as
+# `pack` writes it (tests/config_golden.rs). Exported by reference, so each stays at its path.
+
+export_file(
+    name = "help.help-pack.txt",
+    src = "tests/goldens/help/help-pack.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.help-push.txt",
+    src = "tests/goldens/help/help-push.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.help.txt",
+    src = "tests/goldens/help/help.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-inspect.short.txt",
+    src = "tests/goldens/help/js-bundle-inspect.short.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-inspect.txt",
+    src = "tests/goldens/help/js-bundle-inspect.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-pack.short.txt",
+    src = "tests/goldens/help/js-bundle-pack.short.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-pack.txt",
+    src = "tests/goldens/help/js-bundle-pack.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-push.short.txt",
+    src = "tests/goldens/help/js-bundle-push.short.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-push.txt",
+    src = "tests/goldens/help/js-bundle-push.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-verify.short.txt",
+    src = "tests/goldens/help/js-bundle-verify.short.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle-verify.txt",
+    src = "tests/goldens/help/js-bundle-verify.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle.short.txt",
+    src = "tests/goldens/help/js-bundle.short.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "help.js-bundle.txt",
+    src = "tests/goldens/help/js-bundle.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.inspect-digest-without-value.txt",
+    src = "tests/goldens/usage/inspect-digest-without-value.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.inspect-no-layout.txt",
+    src = "tests/goldens/usage/inspect-no-layout.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.inspect-two-layouts.txt",
+    src = "tests/goldens/usage/inspect-two-layouts.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.no-verb.txt",
+    src = "tests/goldens/usage/no-verb.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-annotation-shape.txt",
+    src = "tests/goldens/usage/pack-annotation-shape.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-entrypoint-shape.txt",
+    src = "tests/goldens/usage/pack-entrypoint-shape.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-env-no-op.txt",
+    src = "tests/goldens/usage/pack-env-no-op.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-env-no-value.txt",
+    src = "tests/goldens/usage/pack-env-no-value.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-env-unknown-op.txt",
+    src = "tests/goldens/usage/pack-env-unknown-op.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-license-shape.txt",
+    src = "tests/goldens/usage/pack-license-shape.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-missing-required.txt",
+    src = "tests/goldens/usage/pack-missing-required.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-network-twice.txt",
+    src = "tests/goldens/usage/pack-network-twice.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-network-unknown.txt",
+    src = "tests/goldens/usage/pack-network-unknown.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-out-twice.txt",
+    src = "tests/goldens/usage/pack-out-twice.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-read-unknown.txt",
+    src = "tests/goldens/usage/pack-read-unknown.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.pack-tree-shape.txt",
+    src = "tests/goldens/usage/pack-tree-shape.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.push-no-to.txt",
+    src = "tests/goldens/usage/push-no-to.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.push-password-file-without-user.txt",
+    src = "tests/goldens/usage/push-password-file-without-user.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.push-user-without-password-file.txt",
+    src = "tests/goldens/usage/push-user-without-password-file.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.unknown-flag.txt",
+    src = "tests/goldens/usage/unknown-flag.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.unknown-verb.txt",
+    src = "tests/goldens/usage/unknown-verb.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.verify-no-scratch.txt",
+    src = "tests/goldens/usage/verify-no-scratch.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "usage.verify-scratch-without-value.txt",
+    src = "tests/goldens/usage/verify-scratch-without-value.txt",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)
+
+export_file(
+    name = "config.json",
+    src = "tests/goldens/config.json",
+    mode = "reference",
+    visibility = ["//src/js_bundle_cli:"],
+)

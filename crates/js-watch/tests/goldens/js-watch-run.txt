@@ -1,0 +1,8 @@
+Compares the cloud with the lease server's status and alerts. Read-only
+
+Usage: js-watch run [OPTIONS] --config <CONFIG>
+
+Options:
+      --config <CONFIG>  The configuration file
+      --ticks <TICKS>    Stop after this many ticks (a cron job uses 1); without it, run until killed
+  -h, --help             Print help

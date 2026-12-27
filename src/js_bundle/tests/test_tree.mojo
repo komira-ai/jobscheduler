@@ -8,13 +8,21 @@
 # `names_outside_the_allowed_bytes_are_refused`,
 # `special_and_over_long_names_are_refused` and `bad_symlink_targets_are_refused`
 # (crates/js-bundle/tests/unpack_hostile.rs: the `NameDefect` each name gets).
-# What those tests assert about the file system, and the duplicate, case,
-# parent, walker and cap tests, stay for step J33 with the extractor.
+# What those tests assert about the file system is in test_unpack_names.mojo and
+# test_unpack_limits.mojo; the duplicate, case, parent, walker and cap tests are
+# in test_model.mojo. Step J33 adds here the error side of the model:
+# `a_refusal_shows_the_path_escaped` (crates/js-bundle/tests/names_rules.rs),
+# the messages of `EntryDefect`, `LinkDefect` and `TreeRefusal`, and `show`, the
+# escaped, cut text of a path in an error.
 # =============================================================================
 
 from std.testing import assert_equal, assert_true
 
 from js_bundle import (
+    EntryDefect,
+    LinkDefect,
+    TreeRefusal,
+    show,
     MAX_COMPONENT_BYTES,
     MAX_DEPTH,
     MAX_PATH_BYTES,
@@ -366,6 +374,64 @@ def test_a_refused_name_is_raised_as_the_typed_defect() raises:
     assert_true(seen_target)
 
 
+def test_a_refusal_shows_the_path_escaped() raises:
+    var refusal = TreeRefusal.path("a\nb", NameDefect.ForbiddenByte)
+    assert_equal(String(refusal), 'path "a\\nb" has a byte outside 0x21..=0x7e')
+
+
+def test_the_messages_of_the_entry_and_link_defects() raises:
+    assert_equal(String(EntryDefect.Duplicate), "appears twice")
+    assert_equal(String(EntryDefect.CaseCollision), "differs only in case from an earlier entry")
+    assert_equal(String(EntryDefect.ParentMissing), "comes before its parent directory")
+    assert_equal(String(EntryDefect.ParentNotDirectory), "has a parent that is not a directory")
+    assert_equal(String(EntryDefect.ModelTooLarge), "is past the cap on the bytes of paths the tree model holds")
+    assert_equal(String(LinkDefect.Escapes), "resolves above the tree root")
+    assert_equal(String(LinkDefect.NotDirectory), "resolves through a file")
+    assert_equal(String(LinkDefect.TooManyHops), "follows more than 8 symlinks")
+    assert_equal(String(LinkDefect.Dangling), "dangles and then climbs")
+    assert_equal(String(LinkDefect.OverBudget), "is where the walker ran out of steps")
+    assert_true(EntryDefect.Duplicate != EntryDefect.CaseCollision)
+    assert_true(LinkDefect.Escapes != LinkDefect.Dangling)
+
+
+def test_a_tree_refusal_reads_as_its_kind_and_compares_by_value() raises:
+    assert_equal(
+        String(TreeRefusal.target("l", NameDefect.Absolute)), 'target of the symlink "l" is absolute'
+    )
+    assert_equal(String(TreeRefusal.entry("a/b", EntryDefect.Duplicate)), 'entry "a/b" appears twice')
+    assert_equal(
+        String(TreeRefusal.link("t", LinkDefect.Escapes)), 'symlink "t" resolves above the tree root'
+    )
+    assert_equal(String(TreeRefusal.path("", NameDefect.Empty)), 'path "" is empty')
+    assert_true(TreeRefusal.path("a", NameDefect.Empty) == TreeRefusal.path("a", NameDefect.Empty))
+    assert_true(TreeRefusal.path("a", NameDefect.Empty) != TreeRefusal.path("b", NameDefect.Empty))
+    assert_true(TreeRefusal.path("a", NameDefect.Empty) != TreeRefusal.target("a", NameDefect.Empty))
+    assert_true(TreeRefusal.entry("a", EntryDefect.Duplicate) != TreeRefusal.entry("a", EntryDefect.CaseCollision))
+    var refusal = TreeRefusal.link("t", LinkDefect.TooManyHops)
+    assert_true(refusal.kind == TreeRefusal.LINK)
+    assert_equal(refusal.path_text, "t")
+    assert_true(refusal.link_defect == LinkDefect.TooManyHops)
+
+
+def test_show_keeps_a_short_path_and_cuts_a_long_one_at_128_bytes() raises:
+    assert_equal(show(String("bin/tool").as_bytes()), "bin/tool")
+    assert_equal(show(Span(_rep("a", 128).as_bytes())), _rep("a", 128))
+    assert_equal(show(Span(_rep("a", 129).as_bytes())), _rep("a", 128))
+    assert_equal(show(Span(_rep("a", 100_000).as_bytes())), _rep("a", 128))
+
+
+def test_show_reads_bytes_that_are_not_utf8_as_replacement_characters() raises:
+    var raw = _bytes(0x61, 0xFF, 0x62)
+    assert_equal(show(Span(raw)), "a\uFFFDb")
+    # a character cut in the middle by the 128-byte limit is a replacement character too
+    var cut = List[UInt8]()
+    for _ in range(127):
+        cut.append(UInt8(ord("a")))
+    cut.append(0xC3)
+    cut.append(0xA9)
+    assert_equal(show(Span(cut)), _rep("a", 127) + "\uFFFD")
+
+
 def main() raises:
     test_the_messages_of_the_defects()
     test_the_limits_are_the_documented_numbers()
@@ -382,4 +448,9 @@ def main() raises:
     test_bad_symlink_targets_are_refused()
     test_a_target_may_climb_and_stay()
     test_a_refused_name_is_raised_as_the_typed_defect()
+    test_a_refusal_shows_the_path_escaped()
+    test_the_messages_of_the_entry_and_link_defects()
+    test_a_tree_refusal_reads_as_its_kind_and_compares_by_value()
+    test_show_keeps_a_short_path_and_cuts_a_long_one_at_128_bytes()
+    test_show_reads_bytes_that_are_not_utf8_as_replacement_characters()
     print("test_tree: PASS")

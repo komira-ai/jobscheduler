@@ -1,0 +1,3 @@
+error: invalid value 'main' for '--tree <NAME=DIR>': expected NAME=VALUE
+
+For more information, try '--help'.

@@ -1,0 +1,99 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The settings, units, profiles and pins of the MDM kit of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md,
+# step J33): the port of the Rust crate `js-mdm-core`. Bytes in, bytes out: the settings file (`MdmConfig`, `Acme`), the
+# systemd units and the Caddyfile (`render`, `render_tls`, `manifest`), the enrollment profile (`enrollment`), the ADE
+# profile (`AdeProfile`), the pinned tools (`Pins`) and the arguments of the tools (`scep_ca_init_args`,
+# `dep_cert_request_path`). No dependency on another package of this repository: the IPv4 and socket-address readers it
+# needs are its own. The templates and `pins.txt` are text literals of the package, and `tests/test_embedded.mojo` holds
+# each to the file of the Rust crate.
+#
+# The goldens are the Rust crate's: the rendered files of the example site (crates/js-mdm-core/tests/golden/example) and
+# the files of the earlier installer (crates/js-mdm-core/tests/kbf_f89ed5c); BUCK stages them into the tests that read
+# them. The Rust test `installed_host.rs` is `#[ignore]`d and reads a real host, so it is not ported; its comparison is
+# the function `compare_with_installed`, which the tests run on the example site.
+#
+# `buck2 build //src/js_mdm_core:js_mdm_core` runs every test of `test_srcs` and the examples of README.md, and makes the
+# package only once they all pass.
+
+_CRATE = "//crates/js-mdm-core:"
+
+# The example settings, which every test that builds a `MdmConfig` or an `Acme` from `config.example` reads.
+_EXAMPLE = {"golden/config.example": _CRATE + "config.example"}
+
+# The files of tests/golden/example, by what a test reads.
+_UNITS = {"golden/example/" + name: _CRATE + "tests/golden/example/" + name for name in ["Caddyfile", "js-mdm-cert.service", "js-mdm-cert.timer", "js-mdm-depserver.service", "js-mdm-depsyncer.service", "js-mdm-nanohub.service", "js-mdm-proxy-reload.path", "js-mdm-proxy-reload.service", "js-mdm-proxy.service", "js-mdm-scep.service", "js-mdm.slice"]}
+_MANIFESTS = {"golden/example/" + name: _CRATE + "tests/golden/example/" + name for name in ["manifest.keep.sha256", "manifest.strip.sha256"]}
+_ENROLL = {"golden/example/enroll.mobileconfig": _CRATE + "tests/golden/example/enroll.mobileconfig"}
+_ADE = {"golden/example/ade_profile.json": _CRATE + "tests/golden/example/ade_profile.json"}
+
+# The files of tests/kbf_f89ed5c.
+_KBF_NAMES = {"golden/kbf/kbf_names.conf": _CRATE + "tests/kbf_f89ed5c/kbf_names.conf"}
+_KBF_TEMPLATES = {"golden/kbf/templates/" + name: _CRATE + "tests/kbf_f89ed5c/templates/" + name for name in ["Caddyfile", "kbf-mdm-cert.service", "kbf-mdm-cert.timer", "kbf-mdm-depserver.service", "kbf-mdm-depsyncer.service", "kbf-mdm-nanohub.service", "kbf-mdm-proxy-reload.path", "kbf-mdm-proxy-reload.service", "kbf-mdm-proxy.service", "kbf-mdm-scep.service", "kbf-mdm.slice"]}
+
+# The templates and pins.txt of the crate, which the package embeds and `test_embedded.mojo` checks against the files.
+_TEMPLATES = {"golden/templates/" + name: _CRATE + "templates/" + name for name in ["Caddyfile", "cert.service", "cert.timer", "depserver.service", "depsyncer.service", "nanohub.service", "proxy-reload.path", "proxy-reload.service", "proxy.service", "scep.service", "slice"]}
+_PINS = {"golden/pins.txt": _CRATE + "pins.txt"}
+
+mojo_library(
+    name = "js_mdm_core",
+    srcs = glob(["js_mdm_core/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on: crypto (the SHA-256 of a manifest, the SHA-1
+    # of a UUID, hex), plist and json (the property list and the JSON the tests read back), and what they build on.
+    deps = [
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+        "komira//src/plist:plist",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/xml:xml",
+    ],
+    test_data = {
+        "tests/test_acme.mojo": _EXAMPLE,
+        "tests/test_ade.mojo": {k: v for d in [_EXAMPLE, _ADE] for k, v in d.items()},
+        "tests/test_commands.mojo": _EXAMPLE,
+        "tests/test_config_example.mojo": _EXAMPLE,
+        "tests/test_config_network.mojo": _EXAMPLE,
+        "tests/test_config_refusals.mojo": _EXAMPLE,
+        "tests/test_embedded.mojo": {k: v for d in [_TEMPLATES, _PINS] for k, v in d.items()},
+        "tests/test_kbf_profiles.mojo": {
+            "golden/kbf/enroll.mobileconfig": _CRATE + "tests/kbf_f89ed5c/enroll.mobileconfig",
+            "golden/kbf/pins.txt": _CRATE + "tests/kbf_f89ed5c/pins.txt",
+            "golden/kbf/templates/dep_profile.json": _CRATE + "tests/kbf_f89ed5c/templates/dep_profile.json",
+            "golden/kbf/kbf_names.conf": _CRATE + "tests/kbf_f89ed5c/kbf_names.conf",
+        },
+        "tests/test_kbf_units.mojo": {k: v for d in [_KBF_NAMES, _KBF_TEMPLATES, {"golden/kbf/expected_installed.strip.sha256": _CRATE + "tests/kbf_f89ed5c/expected_installed.strip.sha256"}] for k, v in d.items()},
+        "tests/test_profile_golden.mojo": {k: v for d in [_EXAMPLE, _ENROLL] for k, v in d.items()},
+        "tests/test_profile_parts.mojo": _EXAMPLE,
+        "tests/test_render_golden.mojo": {k: v for d in [_EXAMPLE, _UNITS, _MANIFESTS] for k, v in d.items()},
+        "tests/test_render_names.mojo": {k: v for d in [_EXAMPLE, {"golden/example/manifest.strip.sha256": _CRATE + "tests/golden/example/manifest.strip.sha256"}] for k, v in d.items()},
+    },
+    test_srcs = [
+        "tests/test_acme.mojo",
+        "tests/test_ade.mojo",
+        "tests/test_commands.mojo",
+        "tests/test_config_example.mojo",
+        "tests/test_config_network.mojo",
+        "tests/test_config_refusals.mojo",
+        "tests/test_embedded.mojo",
+        "tests/test_ipv4.mojo",
+        "tests/test_kbf_profiles.mojo",
+        "tests/test_kbf_units.mojo",
+        "tests/test_path_https.mojo",
+        "tests/test_pins.mojo",
+        "tests/test_profile_golden.mojo",
+        "tests/test_profile_parts.mojo",
+        "tests/test_render_golden.mojo",
+        "tests/test_render_names.mojo",
+        "tests/test_settings.mojo",
+        "tests/test_template.mojo",
+        "tests/test_text.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

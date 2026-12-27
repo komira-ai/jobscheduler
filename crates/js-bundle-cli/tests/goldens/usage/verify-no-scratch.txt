@@ -1,0 +1,6 @@
+error: the following required arguments were not provided:
+  --scratch <SCRATCH>
+
+Usage: js-bundle verify --scratch <SCRATCH> <LAYOUT>
+
+For more information, try '--help'.
