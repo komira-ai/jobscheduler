@@ -15,8 +15,10 @@
 #   `Arc<Profile>`.
 # - `Admission` and its methods, crate-private in Rust, are public here: Mojo
 #   has no crate privacy.
-# - `scorer` and `count_scored` read the load score; they come with the
-#   load-and-scoring step.
+# - `scorer` (`Scorer.new(ScoreConfig.of(cfg))`) is not a method here: the
+#   score reads `LoadConfig`, so `admission` importing it would import itself.
+#   The scheduler builds the scorer from `cfg` in that one expression.
+#   `count_scored` reads only the score's `Choice`, which `load` holds.
 # =============================================================================
 
 from js_sched.admission.config import LoadConfig, PlacementLoad
@@ -31,6 +33,7 @@ from js_sched.admission.ledger import WorkerLoad
 from js_sched.admission.profile import MIN_RUNS, Choice, Profile
 from js_sched.admission.totals import Ended
 from js_sched.input import Request
+from js_sched.load import Choice as ScoreChoice
 from js_sched.refusal import Refusal, RefusalKind, RefusalLog, Refusals
 from js_types.sched import FarmTime, LeaseKind, OperationId, Resources, WorkerId
 from js_types.sched.usage import Curve, CurveSource, LeaseCost, RunEnd, key_hash
@@ -350,6 +353,17 @@ struct Admission(Copyable, Movable):
         self.counters.curve_flat += _flag(
             not cpu and not memory and Bool(curves.curve(key))
         )
+
+    def count_scored(mut self, evaluations: UInt64, choice: ScoreChoice):
+        """Counts a placement the score made: the evaluations it spent and how
+        it decided."""
+        self.counters.score_evaluations += evaluations
+        if choice.scored:
+            self.counters.scored += 1
+            self.counters.chose_slack += _flag(choice.slack_used)
+            self.counters.chose_distrusted += _flag(choice.distrusted)
+            self.counters.chose_concentrated += _flag(choice.concentrated)
+            self.counters.chose_by_tie_break += _flag(choice.tie_break)
 
     def note_refusal(mut self, worker: WorkerId, refusal: Refusal):
         """Counts a refusal by kind and keeps it for `take_refusals`."""
