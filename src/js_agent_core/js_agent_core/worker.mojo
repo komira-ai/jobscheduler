@@ -20,9 +20,10 @@
 # - `stop_all` stops every job for the agent's own end (`host-stop`).
 # - The whole node's readiness is asked with `ask_prepare`: an answer is given
 #   only for the lease the published snapshot names, the question is queued at
-#   most once at a time, and the answer is published for that lease. A busy
-#   answer is not final: the next question is queued again. An answer is
-#   dropped once the lifecycle no longer holds its lease (Rust's
+#   most once at a time (recorded before its order is sent, and the record
+#   dropped when the queue refuses it), and the answer is published for that
+#   lease. A busy answer is not final: the next question is queued again. An
+#   answer is dropped once the lifecycle no longer holds its lease (Rust's
 #   `LeaseAnswers::follow`).
 # - The log lines are kept up to `LINES_CAP`; past it they are counted, and
 #   the count is the first line taken.
@@ -383,16 +384,20 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
         if cell.answered_lease and cell.answered_lease.value() == lease and not cell.answer.is_busy():
             answer = cell.answer.copy()
         var queued = Bool(cell.asked) and cell.asked.value() == lease
+        var ask = Bool(held) and held.value() == lease and not answer and not queued
+        # The question is recorded before its order is sent: the thread can
+        # take the order and clear the record before `_send` returns.
+        if ask:
+            cell.asked = lease.copy()
         cell.mutex.unlock()
         if not held or held.value() != lease:
             return Quiet.busy()
         if answer:
             return answer.value().copy()
-        if not queued:
-            if self._send(Order(_PREPARE, None, 0, lease.copy())) == Handoff.Taken:
-                cell.mutex.lock()
-                cell.asked = lease.copy()
-                cell.mutex.unlock()
+        if ask and self._send(Order(_PREPARE, None, 0, lease.copy())) != Handoff.Taken:
+            cell.mutex.lock()
+            cell.asked = None
+            cell.mutex.unlock()
         return Quiet.busy()
 
     def snapshot(self) -> Snapshot:
