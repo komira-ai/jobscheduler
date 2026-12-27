@@ -7,8 +7,8 @@
 //! 15:24:06 to 15:27:21. The coverage compiles of one target, `sql_shell`, ran for the first time.
 //! The first to finish were the smallest, so the target class had kept five runs: 56 to 99 s long,
 //! 2,409 to 3,987 MiB at their most. In that time the host took ten more of the target's coverage
-//! compiles, each of an action that had never run; each was still running 11 minutes later and had
-//! held up to 18,754,314,240 bytes (17,885 MiB). The six longest of the kind's last 64 runs lasted
+//! compiles, each of an action that had never run; all ten still ran 14 minutes after the last was
+//! placed, and had held up to 18,869,325,824 bytes (17,995 MiB) each. The six longest of the kind's last 64 runs lasted
 //! 600 s and more, 1,413 s at most, and peaked at 13,202 MiB on average. The host's other jobs were
 //! counted at 117,890 MiB (the 249,100 MiB of the refusal at 15:27:21 less its correction of
 //! 131,210 MiB, which is what its jobs held beyond their curves), of the 218,052 MiB it books.
@@ -78,8 +78,9 @@ const TAKEN: [&str; 10] = [
     "cli",
 ];
 
-/// The offset the longest finished run of the target ended at: 13 points of 8 s.
-const TARGET_ENDS_MS: u64 = 104_000;
+/// The first age no finished run of the target reached, in points of the kind's 16 s: the longest
+/// ended at 104 s, so it is in the mean of the point from 96 s to 112 s.
+const PAST_TARGET_MS: u64 = 112_000;
 
 /// The offset the kind's long runs ended at: 88 points of 16 s.
 const KIND_ENDS_MS: u64 = 1_408_000;
@@ -127,10 +128,10 @@ fn queued(tables: &Tables, test: &str) -> JobRecord {
 
 /// Asserts the walk that offers `skylake-9` the ten compiles it took places the seven that fit it
 /// by what their kind's long runs held (7 x 13,202 MiB beside the 117,890 MiB of the host's other
-/// jobs is 210,304 MiB of 218,052) and refuses the eighth as `memory-curve` 96 s ahead, in the 16 s
-/// point of the kind's curve in which the target's longest finished run ends. Catches a job of a new
-/// action counted 0 from the 104th second on, where its target's short runs end, which placed all
-/// ten: they held 131,210 MiB more than they were charged, and the host's swap filled.
+/// jobs is 210,304 MiB of 218,052) and refuses the rest as `memory-curve` 112 s ahead, where the
+/// kind's curve is its long runs alone. Catches a job of a new action counted 0 from the 104th
+/// second on, where its target's short runs end, which placed all ten: the host's jobs then held
+/// 131,210 MiB more than their curves said, and its swap filled.
 #[test]
 fn a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs() {
     let (mut engine, tables) = farm();
@@ -152,13 +153,13 @@ fn a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs(
     let long = u64::from(LONG_MIB) * MIB;
     let figures = ("cli".to_owned(), OTHERS + 7 * long, long, ROOM);
     let refused = memory_refusal_at(&mut engine, "skylake-9");
-    assert_eq!(refused, Some((figures, (96_000, 0))));
+    assert_eq!(refused, Some((figures, (112_000, 0))));
 }
 
 /// Asserts a compile of a new action is charged the same at an age before it is placed, just
-/// started and once it has passed the target's runs: its kind's 13,202 MiB from the end of its
-/// target's runs to the end of its kind's, read by the walk that places it, by one 60 s later and by
-/// one 200 s later, and nothing after. Catches a charge that rises as the job ages with no new
+/// started and once it has passed the target's runs: its kind's 13,202 MiB from the 112th second,
+/// past its target's runs, to the end of its kind's, and nothing after, read by the walk that
+/// places it, by one 60 s later and by one 200 s later. Catches a charge that rises as the job ages with no new
 /// placement or reading: 0 at the walk that places it, 13,202 MiB at the one 200 s on.
 #[test]
 fn a_new_action_is_charged_at_an_age_what_it_is_charged_once_it_is_that_old() {
@@ -166,9 +167,15 @@ fn a_new_action_is_charged_at_an_age_what_it_is_charged_once_it_is_that_old() {
     let compile = queued(&tables, "union_all");
     let job = JobId::parse("union_all").unwrap();
     let open = open_of(&[("skylake-9", Some(ROOM))]);
-    let ages = [TARGET_ENDS_MS, 300_000, KIND_ENDS_MS - 1, KIND_ENDS_MS];
+    let ages = [PAST_TARGET_MS, 300_000, KIND_ENDS_MS - 1, KIND_ENDS_MS];
     let long = u64::from(LONG_MIB) * MIB;
-    let decided = walk(&mut engine, &[compile.clone()], &open, &[], NOW_MS);
+    let decided = walk(
+        &mut engine,
+        std::slice::from_ref(&compile),
+        &open,
+        &[],
+        NOW_MS,
+    );
     let held = charge(&engine, "skylake-9").unwrap();
     let placed = ages.map(|age| held.job_at(&job, age).unwrap());
     assert_eq!(placed, [long, long, long, 0], "placed");
@@ -180,7 +187,7 @@ fn a_new_action_is_charged_at_an_age_what_it_is_charged_once_it_is_that_old() {
         let held = charge(&engine, "skylake-9").unwrap();
         let left = ages.map(|age| age.checked_sub(age_ms));
         let now = left.map(|s| s.map(|s| held.job_at(&job, s).unwrap()));
-        let passed = (age_ms <= TARGET_ENDS_MS).then_some(long);
+        let passed = (age_ms <= PAST_TARGET_MS).then_some(long);
         assert_eq!(
             now,
             [passed, Some(long), Some(long), Some(0)],

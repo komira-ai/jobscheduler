@@ -24,10 +24,10 @@
 //! that lasts longer ([`followed_by`]), the curve it is read by once it is that old: a target's
 //! first runs to finish are its shortest, and a job of a new action that outlives them would
 //! otherwise be placed as if it ended with them. A job read by its own class's curve ends where its
-//! class's runs end. A job none of them has a point for has no curve: its memory is its flat figure (its
-//! class's last 32 samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the server
-//! when no history has one), which the host's memory sum charges for as long as the job runs
-//! (`crate::engine`'s `memory_sum`).
+//! class's runs end. A job none of them has a point for has no curve: its memory is its flat figure
+//! (its class's last 32 samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the
+//! server when no history has one), which the host's memory sum charges for as long as the job
+//! runs (`crate::engine`'s `memory_sum`).
 
 use std::collections::BTreeMap;
 
@@ -170,8 +170,10 @@ impl JobSizes {
                 // next of them that has a point: it is charged so from now. Its own class's runs
                 // say where it ends.
                 let curve = first.map(|(first, by)| {
-                    let kin = read.filter(|_| *by != keys.own);
-                    let whole = kin.fold(first, |near, (far, _)| followed_by(near, &far, age_ms));
+                    if *by == keys.own {
+                        return (first, by);
+                    }
+                    let whole = read.fold(first, |near, (far, _)| followed_by(near, &far, age_ms));
                     (whole, by)
                 });
                 let flat = self.mean_memory_under(keys, day_of(now), bounds);
