@@ -10,7 +10,7 @@ use js_testkit::dir::TestDir;
 use super::{
     HANDOVER_FILE, HANDOVER_TEMP_FILE, HANDOVER_TEXT, Handover, Left, PROCESS_FILE,
     PROCESS_TEMP_FILE, VERSION_FILE, VERSION_TEMP_FILE, leave_process, process_id, read, remove,
-    take_process, take_version, write,
+    take_process, take_version, write, write_stopping_vms,
 };
 
 fn scratch(name: &str) -> TestDir {
@@ -42,6 +42,44 @@ fn a_written_file_is_a_request_and_a_removed_one_is_none() {
     assert_eq!(read(root, me()), Handover::Absent);
     // Removing none is no error, and says there was none.
     assert!(!remove(root).unwrap());
+}
+
+/// Asserts that the request that asks for the VM runs to be stopped is read as such, that it is
+/// the plain request's text and one line, private as any, that the plain request written over it
+/// asks for no stop, and that the line counts wherever it stands but only whole. A file whose
+/// text cannot be read as text is still a request, one that stops nothing. Catches a VM run
+/// stopped by a request that did not ask for it.
+#[test]
+fn only_the_line_that_asks_for_it_has_the_vm_runs_stopped() {
+    let dir = scratch("handover-vms");
+    let root = dir.path();
+    let file = root.join(HANDOVER_FILE);
+    write_stopping_vms(root).unwrap();
+    assert_eq!(read(root, me()), Handover::AskedStoppingVms);
+    let text = fs::read_to_string(&file).unwrap();
+    assert_eq!(text, format!("{HANDOVER_TEXT}vm-runs: stop\n"));
+    let mode = fs::metadata(&file).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    write(root).unwrap();
+    assert_eq!(read(root, me()), Handover::Asked);
+
+    let cases: [(&[u8], Handover); 6] = [
+        (b"", Handover::Asked),
+        (b"vm-runs: stop", Handover::AskedStoppingVms),
+        (
+            b"vm-runs: stop\nanother: line\n",
+            Handover::AskedStoppingVms,
+        ),
+        (b"vm-runs: stopped\n", Handover::Asked),
+        (b"not vm-runs: stop\n", Handover::Asked),
+        (b"\xff\nvm-runs: stop\n", Handover::Asked),
+    ];
+    for (text, asks) in cases {
+        fs::write(&file, text).unwrap();
+        assert_eq!(read(root, me()), asks, "{text:?}");
+    }
+    fs::remove_file(&file).unwrap();
+    assert!(write_stopping_vms(&root.join("nowhere")).is_err());
 }
 
 #[test]

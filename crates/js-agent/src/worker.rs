@@ -447,8 +447,12 @@ enum Order {
     Nudge,
     /// Answer on `0` once every order before this one is done and one step more is.
     Settle(SyncSender<()>),
-    /// Stop for good if closed and quiet for a handover, answering on `0` (module `park`).
-    Park(SyncSender<Parked>),
+    /// Stop for good if closed and quiet for a handover, answering on `done`; one that holds a
+    /// VM run then stops it when `stop_vms` (module `park`).
+    Park {
+        done: SyncSender<Parked>,
+        stop_vms: bool,
+    },
     /// Find out whether the host is quiet for the lease asked about last (the order names
     /// none: see `Shared::asked_prepare`), run the readiness hook if there is one, and
     /// publish the answer.
@@ -927,7 +931,7 @@ fn work(
                     lines.extend(describe(&events));
                 }
                 Order::Settle(done) => queue.settled.push(done),
-                Order::Park(done) => {
+                Order::Park { done, stop_vms } => {
                     // A park follows a step: a process that adopted runs and is refused at its
                     // first hello parks within the first wait, and its step stops a run past its
                     // wall limit, which then holds the park until it is stopped.
@@ -936,8 +940,13 @@ fn work(
                     // when each order had its own step.
                     let said = std::mem::take(&mut lines);
                     shared.publish_news(&mut told, (Snapshot::of(&life), &answers, said));
-                    if park::park(&life, shared, &done, queue) {
-                        return;
+                    match park::park(&life, shared, &done, queue) {
+                        Parked::Parked => return,
+                        // The step below stops what this asks to stop.
+                        Parked::Holding if stop_vms => {
+                            lines.extend(describe(&life.stop_unadopted()));
+                        }
+                        _ => {}
                     }
                 }
                 Order::Prepare => {

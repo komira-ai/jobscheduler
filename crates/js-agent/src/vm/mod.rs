@@ -39,7 +39,7 @@ mod dirs;
 mod fs;
 mod helper;
 mod image;
-mod lease;
+pub(crate) mod lease;
 mod runtime;
 mod split;
 

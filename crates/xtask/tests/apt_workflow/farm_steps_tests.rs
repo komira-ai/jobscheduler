@@ -46,7 +46,7 @@ fn number(name: &str) -> usize {
 
 /// The names of the two buck2-farm steps of the committed file.
 const TOOL_STEP: &str = "buck2 build the buildrules command line on the build farm, local 0";
-const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM files, on the build farm, local 0";
+const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM files or the Mojo js's archive, on the build farm, local 0";
 
 /// The name of the upload step of the VM files.
 const VM_UPLOAD_NAME: &str = "Upload the VM files";
@@ -58,6 +58,20 @@ fn vm_upload_step() -> String {
     let start = text
         .find(&format!("      - name: {VM_UPLOAD_NAME}\n"))
         .expect("the upload of the VM files");
+    let end = start
+        + text[start..]
+            .find("      # The Mojo js's archive of the release")
+            .expect("the comment after it");
+    text[start..end].to_owned()
+}
+
+/// The upload step of the Mojo js's archive, as the committed file writes it: from its comment to
+/// the line before the stop of buck2's daemon.
+fn mojo_upload_step() -> String {
+    let text = text_of(FILE);
+    let start = text
+        .find("      # The Mojo js's archive of the release")
+        .expect("the comment before it");
     let end = start
         + text[start..]
             .find("      # No daemon outlives the job")
@@ -330,6 +344,28 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
             "{from}"
         );
     }
+    // The release's build of the Mojo js's archive without the version (the archive would carry
+    // none), without `--out` (the upload would find no file), into another file than the one the
+    // upload takes, and not as a build of the release target.
+    for (from, to) in [
+        (" -c js.release_version={0}", ""),
+        (" --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz", ""),
+        (
+            "{1}/js-mojo/js-{0}-linux-x86_64.tar.gz",
+            "{1}/js-mojo/js-{0}.tar.gz",
+        ),
+        ("build //src/js_cli:js_release", "build //src/js_cli:js"),
+    ] {
+        assert_eq!(CI_ARGS.matches(from).count(), 1, "{from}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(from, to)),
+            ),
+            [ci_with(number(CI_STEP))],
+            "{from}"
+        );
+    }
     // Tested on the package each test pins, not the caller's: the release's own bytes untested.
     assert_eq!(
         problems_with(
@@ -430,6 +466,27 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
     assert_eq!(
         problems_of(&after_stop),
         ["job build: the stop of buck2's daemon does not come after the upload of the VM files"]
+    );
+    // The upload of the Mojo js's archive before the build that writes it, and after the stop of
+    // the daemon.
+    let upload = mojo_upload_step();
+    let early = with(&upload, "").replace(
+        &format!("      - name: {CI_STEP}\n"),
+        &format!("{upload}      - name: {CI_STEP}\n"),
+    );
+    assert_eq!(
+        problems_of(&early),
+        ["job build: the upload of the Mojo js's archive does not come after the build of //:ci"]
+    );
+    let after_stop = with(&upload, "").replace(
+        "      # A stale table's fix, for the contributor",
+        &format!("{upload}      # A stale table's fix, for the contributor"),
+    );
+    assert_eq!(
+        problems_of(&after_stop),
+        [
+            "job build: the stop of buck2's daemon does not come after the upload of the Mojo js's archive"
+        ]
     );
     let kill_if = format!("        if: {KILL_IF}\n        continue-on-error: true\n");
     assert_eq!(

@@ -109,12 +109,20 @@ filegroup(
 
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
 # `:ci` (.github/workflows/farm.yml). Building a package runs its tests and its README's examples first,
-# and the package exists only when they all pass. One line per package, sorted.
+# and the package exists only when they all pass. With them, the release's archive of the Mojo `js`
+# (`//src/js_cli:js_release`, written only once its checks passed) and the job service's client cases run by
+# that program against the Rust server (`//src/js_cli:client_cases`). One line per target, sorted.
 filegroup(
     name = "mojo",
     srcs = [
         "//src/js_agent_core:js_agent_core",
+        "//src/js_bundle:js_bundle",
         "//src/js_caps:js_caps",
+        "//src/js_cli:client_cases",
+        "//src/js_cli:js",
+        "//src/js_cli:js_cli",
+        "//src/js_cli:js_release",
+        "//src/js_client:js_client",
         "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",
         "//src/js_elastic_conformance:js_elastic_conformance",
@@ -123,6 +131,8 @@ filegroup(
         "//src/js_job_surface:js_job_surface",
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_mac_pool:js_mac_pool",
+        "//src/js_mac_provision:js_mac_provision",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
         "//src/js_sched:js_sched",
@@ -130,6 +140,8 @@ filegroup(
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",
         "//src/js_state_testdb:js_state_testdb",
+        "//src/js_supervise:js_supervise",
+        "//src/js_treestore:js_treestore",
         "//src/js_types:js_types",
         "//src/js_whole:js_whole",
         "//src/js_wire:js_wire",

@@ -21,9 +21,10 @@
 # the 99% gate and the coverage ratchet are there, and so are the tests the build farm cannot run.
 # A farm outage turns its pull-request and push runs red and blocks no pull request; nothing here
 # is a required check, and the release (release.yml) builds and tests its other files with plain
-# cargo on GitHub's hosted runners. Two calls of it hold a release back. Called by artifacts.yml as
-# `vm-files` (below), it builds the VM files of the release's js-agent amd64 package:
-# while the farm cannot be reached, the release builds no SHA256SUMS and publishes nothing. Called
+# cargo on GitHub's hosted runners. Three calls of it hold a release back. Called by artifacts.yml as
+# `vm-files` (below), it builds the VM files of the release's js-agent amd64 package; called as
+# `js-mojo` (below), it builds the Mojo js's archive: while the farm cannot be reached, the
+# release builds no SHA256SUMS and publishes nothing. Called
 # by release.yml as `blackbox` (below), it holds back that release's control-plane deploy and
 # `desired`. A fix to the build farm's own setup is built and tested by ci.yml alone.
 #
@@ -50,6 +51,14 @@
 # lists in SHA256SUMS and `attest` signs. This job signs nothing: its token names this file, and
 # farm hosts trust attestations signed by artifacts.yml alone. A pull request's run never has the
 # input, so its build is never uploaded or published.
+#
+# artifacts.yml calls it a third time, as its job `js-mojo`, with `js_release_version` set to the
+# release version and no target: the last step runs `buck2 build //src/js_cli:js_release
+# -c js.release_version=<version> --out <runner temp>/js-mojo/js-<version>-linux-x86_64.tar.gz`,
+# komira's bundle tarball of the Mojo js. The archive exists only when its checks passed: every
+# library its ELF files need beyond glibc's is shipped, its run paths stay inside it, and its
+# bin/js --version prints the release version. The step after it uploads the file as the artifact
+# `dist-js-mojo`, a release file that `sums` takes.
 #
 # The build farm is reached through komira's farm-connect action, pinned by commit (komira tags
 # no release of it). It joins the farm's private network with this job's OIDC token (workload
@@ -93,7 +102,7 @@ on:
   workflow_call:
     inputs:
       target:
-        description: The one target the last step tests in place of building //:ci; empty when vm_files is true.
+        description: The one target the last step tests in place of building //:ci; empty when vm_files is true or js_release_version is given.
         type: string
         required: false
         default: ''
@@ -117,6 +126,11 @@ on:
         type: boolean
         required: false
         default: false
+      js_release_version:
+        description: The release version; when given, build the Mojo js's release archive (//src/js_cli:js_release, komira's bundle tarball of the program) in place of building //:ci, and upload it as the artifact dist-js-mojo.
+        type: string
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -266,12 +280,14 @@ jobs:
       # the farm's words for a VM (`[buildrules_re] vm_properties`) from the organisation variable
       # FARM_VM_PROPERTIES: empty while it is unset, and the suite then holds no VM test (BUCK);
       # or, when artifacts.yml calls it as `vm-files`, `buck2 build` of the VM files alone, the
-      # directory copied to the runner by `--out`.
-      - name: buck2 build //:ci, or test the caller's target, or build the VM files, on the build farm, local 0
+      # directory copied to the runner by `--out`;
+      # or, when artifacts.yml calls it as `js-mojo`, `buck2 build //src/js_cli:js_release` with
+      # the release version, the archive copied to the runner by `--out`.
+      - name: buck2 build //:ci, or test the caller's target, or build the VM files or the Mojo js's archive, on the build farm, local 0
         uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 120
         with:
-          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
+          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
           assert-remote: ${{ runner.temp }}/bin/assert_remote
           buck2: ${{ runner.temp }}/bin/buck2
       # The VM files of the release, for artifacts.yml's `deb-amd64`, which puts them into js-agent's
@@ -284,6 +300,18 @@ jobs:
         with:
           name: js-agent-vm-files
           path: ${{ runner.temp }}/js-agent-vm-files
+          if-no-files-found: error
+          retention-days: 7
+      # The Mojo js's archive of the release, for artifacts.yml's `sums`: only when artifacts.yml
+      # called this file with `js_release_version`. The archive exists only when its checks passed.
+      # The name is `dist-*`, so `sums` takes the file as a release file.
+      - name: Upload the Mojo js's archive
+        if: ${{ inputs.js_release_version != '' }}
+        timeout-minutes: 30
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist-js-mojo
+          path: ${{ runner.temp }}/js-mojo/js-${{ inputs.js_release_version }}-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 7
       # No daemon outlives the job, however the steps above ended; whether the stop itself

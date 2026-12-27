@@ -32,7 +32,8 @@ pub mod detail {
     /// [`js_agent_wire::refusal::SILENCE_STOP`].
     pub const SILENCE_STOP: &str = js_agent_wire::refusal::SILENCE_STOP;
     /// The detail of a `killed` result when the agent stopped the job for its own end (a
-    /// drain past its wait, a wind-down): [`js_agent_wire::refusal::HOST_STOP`].
+    /// drain past its wait, a wind-down, a VM run at a hand-over that stops them):
+    /// [`js_agent_wire::refusal::HOST_STOP`].
     pub const HOST_STOP: &str = js_agent_wire::refusal::HOST_STOP;
     /// The detail of a `killed` result when the agent stopped the job because its processes
     /// held more open files together than its share of the host's open-file table:
@@ -151,7 +152,7 @@ pub mod code {
     /// stops starting work at that earlier time; reported once for each such bound.
     pub const SILENCE_STOP_CLAMPED: &str = "silence-stop-clamped";
     /// The agent stopped the job for its own end and not because the server asked: a drain
-    /// past its wait, or a wind-down (its result says
+    /// past its wait, a wind-down, or a hand-over that stops its VM runs (its result says
     /// [`detail::HOST_STOP`](super::detail::HOST_STOP)).
     pub const HOST_STOP: &str = "host-stop";
     /// A run the agent adopted after a restart could not be offered its host ports again,

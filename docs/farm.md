@@ -10,14 +10,15 @@ The lane is additive and advisory. `.github/workflows/farm.yml` runs it on every
 on every pull request from a branch of this repository (not a fork's, not Dependabot's). No check
 of it is required, and a build farm outage turns it red and holds nothing.
 
-Two uses of it hold the release back. The first is the VM files of the release's js-agent amd64 package: `artifacts.yml` calls
+Three uses of it hold the release back. The first is the VM files of the release's js-agent amd64 package: `artifacts.yml` calls
 `farm.yml` as its job `vm-files` with `vm_files: true` and no target,
 and the last step runs `buck2 build //packaging/js-agent-vm:files --out <dir>`, which builds the
 files, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset;
 [release.md](release.md), step 4). The job `deb-amd64` needs it and `sums` needs `deb-amd64`, so while the build farm
 cannot be reached the release makes no `SHA256SUMS` and publishes nothing; re-run the failed jobs
 once the farm answers. The job signs nothing: `attest` of `artifacts.yml` attests the package. The
-second is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
+second is the Mojo `js`'s archive: `artifacts.yml` calls `farm.yml` as its job `js-mojo` with `js_release_version` set to the release version and no target, the last step runs `buck2 build //src/js_cli:js_release -c js.release_version=<version> --out <file>`, which writes komira's bundle tarball `js-<version>-linux-x86_64.tar.gz` only once its checks passed, and the step after it uploads the file as the artifact `dist-js-mojo`, a release file that `sums` takes; `sums` needs the job, so the farm's outage holds the release back here too. The
+third is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
 last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo //:docs
@@ -58,7 +59,8 @@ The members listed below leave out some of these steps. The summary line must re
    (`images/vm-guest/README.md`), and
    `//packaging/js-agent-vm:files`, the VM files of js-agent's amd64 package
    (`packaging/js-agent-vm/README.md`). A pull request's run
-   builds it and uploads nothing: only a call with `vm_files` uploads the directory.
+   builds it and uploads nothing: only a call uploads, with `vm_files` the directory of the VM files and with
+   `js_release_version` the Mojo `js`'s archive (`//src/js_cli:js_release` takes the place of the build above).
 
 `//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
 (komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
@@ -333,6 +335,7 @@ runs, the same query on `ci.yml`), or inferred.
 | the build of the `buildrules` command line (buck2-farm) | seconds from the cache; after a buildrules move, 184 min of tests and compiles one after another, and the farm's queue (below) | 230 |
 | `the generated build table is fresh` (a sync on a stale table builds a toolchain) | none yet | 30 |
 | `buck2 build //:ci` (buck2-farm) | 1891 s (31.5 min) as part of the former one build step, which also built the command line | 120 |
+| Upload the VM files, Upload the Mojo js's archive | none yet (one directory, one archive; inferred) | 30 |
 | Stop buck2's daemon | none yet | 5 |
 | Upload the regenerated build table as a patch | none (runs only on a failure) | 10 |
 

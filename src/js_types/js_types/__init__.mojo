@@ -15,6 +15,7 @@ The public API takes and returns owned values only (`String`, `List`, `Optional`
 no pointers.
 """
 
+from ._debug import debug_quoted
 from .accel import (
     ACCEL_COUNT_KEY,
     ACCEL_FORM_FACTOR_KEY,

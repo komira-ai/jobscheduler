@@ -77,7 +77,7 @@ fn the_apt_jobs_are_gated_on_the_release_and_the_promotion_on_the_install_check(
 /// deploy workflow) and the apt jobs that read and write (never the index jobs, which hold the
 /// signing key, nor `check-apt`), and `attestations: write` by `artifacts` alone; that in
 /// artifacts.yml both are held by `attest` and by no other job but that `id-token: write` is also
-/// held by the calls of macos-farm.yml, `macos-farm`, and of farm.yml, `vm-files`, whose jobs'
+/// held by the calls of macos-farm.yml, `macos-farm`, and of farm.yml, `vm-files` and `js-mojo`, whose jobs'
 /// tokens name those files and cannot sign as artifacts.yml; and that in js-agent-macos-pkg.yml the call `farm` alone holds it, and
 /// in macos-farm.yml the three jobs that join the farm's network.
 #[test]
@@ -103,7 +103,7 @@ fn only_attest_pkg_upload_gamma_cp_deploy_and_the_apt_read_and_write_jobs_hold_i
     let artifacts = artifacts_workflow();
     assert_eq!(
         holders(&artifacts, "id-token: write"),
-        ["macos-farm", "vm-files", "attest"]
+        ["macos-farm", "vm-files", "js-mojo", "attest"]
     );
     assert_eq!(holders(&artifacts, "attestations: write"), ["attest"]);
     assert!(holders(&artifacts, "contents: write").is_empty());

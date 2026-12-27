@@ -19,8 +19,15 @@
 //! of one at its start ([`Runtime::adopted_by_next`](super::Runtime::adopted_by_next)). So a
 //! hand-over also waits until no VM run runs, however long that takes (past `--drain-wait`;
 //! each run ends by itself or at its wall-time limit), heartbeating meanwhile so each one's
-//! result reaches the server: a hand-over never ends a VM job. Only a second stop request ends
-//! the wait, and the VM runs then go as at a crash.
+//! result reaches the server: such a hand-over never ends a VM job. Only a second stop request
+//! ends the wait, and the VM runs then go as at a crash.
+//!
+//! A request can ask for the VM runs to be stopped instead ([`write_stopping_vms`], which the
+//! update of the agent's own package makes on a host with the VM backend on). The agent then
+//! stops each VM run once it runs, and no other run: its result is `killed` with the detail
+//! `host-stop`, which the server runs again, and it is destroyed and cleaned up by this process.
+//! The other runs are handed over as ever. `--drain-wait` bounds the whole of it, a VM run that
+//! cannot be stopped included.
 //!
 //! Under an egress ceiling (`--egress allow-list` or `open`) the runs keep their network as it
 //! is: the wiring (each run's veth pair, its member of the firewall's set and its forwards) is
@@ -43,11 +50,14 @@
 //!
 //! # Its form
 //!
-//! Its presence is the request: the agent reads nothing in it ([`HANDOVER_TEXT`] is there for
-//! a person). It is written as the hold file is, through [`HANDOVER_TEMP_FILE`] with mode
-//! 0600, synced, renamed and the directory synced. It must be a regular file of the agent's
-//! user, not a link, that group and others have no permission on; a file that breaks this is
-//! not a request (the stop drains, the safe end), and the agent says why.
+//! Its presence is the request, and [`HANDOVER_TEXT`] is there for a person. One line of it is
+//! the agent's: [`STOP_VMS_LINE`], anywhere in the file, asks for the VM runs to be stopped. Any
+//! other text, or a text that cannot be read, asks for nothing more than a hand-over, and an agent
+//! from before the line reads the file as one (it waits for its VM runs). It is written as the hold
+//! file is, through [`HANDOVER_TEMP_FILE`] with mode 0600, synced, renamed and the directory
+//! synced. It must be a regular file of the agent's user, not a link, that group and others have no
+//! permission on; a file that breaks this is not a request (the stop drains, the safe end), and the
+//! agent says why.
 //!
 //! # The process id it leaves
 //!
@@ -98,6 +108,10 @@ pub const HANDOVER_TEMP_FILE: &str = "handover.tmp";
 pub const HANDOVER_TEXT: &str = "the next stop of js-agent leaves its runs to the next process of \
      the agent instead of draining the host; the update hook writes this file and removes it\n";
 
+/// The line of the handover file that asks the agent to stop its VM runs at the hand-over
+/// instead of waiting for them to end.
+pub const STOP_VMS_LINE: &str = "vm-runs: stop";
+
 /// The name of the file in the state root a process that hands its runs over leaves its agent
 /// process id in, for the next process to say hello as.
 pub(crate) const PROCESS_FILE: &str = "handover-process";
@@ -122,22 +136,34 @@ pub enum Handover {
     Absent,
     /// The file is there and of its form: a stop hands over.
     Asked,
+    /// As [`Handover::Asked`], and the file holds [`STOP_VMS_LINE`]: the hand-over stops the VM
+    /// runs, which the next process does not adopt, instead of waiting for them to end.
+    AskedStoppingVms,
     /// A file is there under the name that breaks the rule of its form, or that cannot be
     /// looked at; the text says why. A stop drains.
     Refused(String),
 }
 
 /// The handover of the state root `root`, whose files belong to the user `owner`: the file
-/// looked at without following a link.
+/// looked at without following a link, and then, when it is of its form, its text.
 #[must_use]
 pub fn read(root: &Path, owner: u32) -> Handover {
-    match fs::symlink_metadata(root.join(HANDOVER_FILE)) {
+    let file = root.join(HANDOVER_FILE);
+    match fs::symlink_metadata(&file) {
         Ok(meta) => match of_form(&meta, owner) {
-            Ok(()) => Handover::Asked,
+            Ok(()) => asked(&fs::read_to_string(&file).unwrap_or_default()),
             Err(why) => Handover::Refused(why),
         },
         Err(why) if why.kind() == io::ErrorKind::NotFound => Handover::Absent,
         Err(why) => Handover::Refused(format!("it cannot be looked at: {why}")),
+    }
+}
+
+/// What a handover file of its form that holds `text` asks for.
+fn asked(text: &str) -> Handover {
+    match text.lines().any(|line| line == STOP_VMS_LINE) {
+        true => Handover::AskedStoppingVms,
+        false => Handover::Asked,
     }
 }
 
@@ -171,6 +197,17 @@ pub(super) fn of_form(meta: &fs::Metadata, owner: u32) -> Result<(), String> {
 /// Any step failed. The file is then what it was before, or the new one: never a part of it.
 pub fn write(root: &Path) -> io::Result<()> {
     write_through(root, (HANDOVER_TEMP_FILE, HANDOVER_FILE), HANDOVER_TEXT)
+}
+
+/// Writes the handover file of `root` as [`write`] does, with [`STOP_VMS_LINE`] after its text:
+/// the agent that takes the request stops its VM runs and hands the others over.
+///
+/// # Errors
+///
+/// As [`write`].
+pub fn write_stopping_vms(root: &Path) -> io::Result<()> {
+    let text = format!("{HANDOVER_TEXT}{STOP_VMS_LINE}\n");
+    write_through(root, (HANDOVER_TEMP_FILE, HANDOVER_FILE), &text)
 }
 
 /// Leaves the agent process id `id` and the grace of its session in the process file of `root`

@@ -313,12 +313,19 @@ pub(super) fn vms_of(cli: &Cli) -> bool {
 }
 
 /// Whether the flags turn the VM backend on (`--vm-driver`): the agent never adopts a VM run, so
-/// an update on a Linux host with the backend on drains the host (see `prepare`), as on a Mac.
+/// an update on a Linux host with the backend on asks the agent to stop its VM runs, and drains
+/// the host when one runs and the agent cannot (see `prepare`).
 /// A host that fails the backend's start check still counts as on: the flags are the
 /// operator's, and the check may pass when the agent starts again.
 #[cfg(target_os = "linux")]
 pub(super) fn vms_of(cli: &Cli) -> bool {
     cli.os.vm.vm_driver.is_some()
+}
+
+/// Whether the VM backend is on by the host's flags `cli`; `None`, flags that could not be read,
+/// counts as on.
+fn vms_on(cli: Option<&Cli>) -> bool {
+    cli.is_none_or(vms_of)
 }
 
 /// The host's certificate and key when the flags name both. It does not depend on the host id:
@@ -466,6 +473,13 @@ impl StateView for Root {
         }
     }
 
+    fn request_handover_stopping_vms(&self) -> Result<(), PortError> {
+        match self.open() {
+            Some(root) => root.request_handover_stopping_vms(),
+            None => Err(PortError::Io("there is no state root".to_owned())),
+        }
+    }
+
     fn withdraw_handover(&self) -> Result<(), PortError> {
         self.open().map_or(Ok(()), StateView::withdraw_handover)
     }
@@ -551,9 +565,9 @@ pub fn run_step(invocation: &Invocation, params: &Params, machine: &Machine<'_>)
     // A flags file that cannot be read says nothing of the egress: it counts as one, and the
     // update hands over only between agents that both keep egress wiring.
     let egress = flags.as_ref().map_or(true, egress_of);
-    // Nor of the VM backend: on a Mac it counts as on, and the update drains. A Linux host whose
-    // flags cannot be read counts as off: its agent could not start on them either.
-    let vms = flags.as_ref().map_or(cfg!(target_os = "macos"), vms_of);
+    // Nor of the VM backend: it counts as on. On a Mac the update then drains; on Linux that
+    // matters only when a VM run runs (see `step::prepare`).
+    let vms = vms_on(flags.as_ref().ok());
     let connect = flags.and_then(|cli| connect_from(cli, machine));
     let lease = match &connect {
         Ok(connect) => MachineLease::connect(connect, machine.own_host_id, RequestLimit::DEFAULT),
@@ -841,15 +855,19 @@ mod tests {
 
     /// Asserts the handover request through the hook's state root: with no state root it
     /// cannot be made (the error says why) and withdrawing it is a no-op; with one, the request
-    /// writes the handover file and the withdrawal removes it, twice over. It catches a request
-    /// reported as made where no agent could read it.
+    /// writes the handover file, asking for the VM runs to be stopped or not as it was made, and
+    /// the withdrawal removes it, twice over. It catches a request reported as made where no
+    /// agent could read it.
     #[test]
     fn a_handover_is_asked_in_the_state_root_and_cannot_be_without_one() {
+        use crate::lifecycle::handover::Handover;
         let absent = Root::Absent;
         assert_eq!(
             absent.request_handover().unwrap_err().to_string(),
             "there is no state root"
         );
+        let stopping = absent.request_handover_stopping_vms().unwrap_err();
+        assert_eq!(stopping.to_string(), "there is no state root");
         assert!(absent.withdraw_handover().is_ok());
 
         let dir = js_testkit::dir::TestDir::under(std::env::temp_dir(), "hook-root-handover");
@@ -859,7 +877,12 @@ mod tests {
             .unwrap();
         let open = Root::Open(crate::lifecycle::StateRoot::open(&path).unwrap());
         let file = path.join(crate::lifecycle::handover::HANDOVER_FILE);
+        let owner = rustix::process::geteuid().as_raw();
+        let read = || crate::lifecycle::handover::read(&path, owner);
+        open.request_handover_stopping_vms().unwrap();
+        assert_eq!(read(), Handover::AskedStoppingVms);
         open.request_handover().unwrap();
+        assert_eq!(read(), Handover::Asked);
         assert!(file.is_file());
         open.withdraw_handover().unwrap();
         assert!(!file.exists());

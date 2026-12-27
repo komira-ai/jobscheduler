@@ -318,8 +318,9 @@ pub const HOST_PORT_LOST: &str = "host-port-lost";
 /// sake: its host lost the server, so the end is the host's (the server ends it as lost).
 pub const SILENCE_STOP: &str = "silence-stop";
 /// As the detail of a `killed` result: the agent stopped the job for its own end and not
-/// because the server asked: a drain past its wait, or a wind-down after the server refused
-/// the agent for good. The end is the host's (the server ends it as lost).
+/// because the server asked: a drain past its wait, a wind-down after the server refused the
+/// agent for good, or a VM run at a hand-over that stops them. The end is the host's (the server
+/// ends it as lost).
 pub const HOST_STOP: &str = "host-stop";
 /// As the detail of a `killed` result: the agent stopped the job because its processes held
 /// more open files together than its share of the host's open-file table (a macOS native
