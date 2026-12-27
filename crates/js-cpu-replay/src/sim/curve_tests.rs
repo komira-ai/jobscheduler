@@ -439,9 +439,10 @@ fn the_replay_teaches_a_class_what_its_hosts_recorded() {
             end: End::Failed,
             ..with(job(at(4), 10_000, 20_000, 2))
         },
-        // Half a second at 2 cores of class 3, its one point a core for a second.
+        // Half a second at 2 cores of class 3, its one point the mean over that half second, as
+        // its agent sends it.
         Job {
-            cpu_series: CpuSeries::new(1, vec![16], 500_000, false),
+            cpu_series: CpuSeries::new(1, vec![32], 500_000, false),
             ..job(at(5), 500, 1000, 3)
         },
         // A success of class 4 with no series.
