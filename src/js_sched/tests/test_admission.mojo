@@ -5,13 +5,12 @@
 # counts and the refusals). Its profile, run-end and `LoadView` tests are in
 # test_admission_state.mojo.
 #
-# Ports four of the six tests of crates/js-sched/src/admission.rs, under their
-# Rust names: `the_fit_reads_the_life_only_where_a_curve_charges`,
+# Ports the six tests of crates/js-sched/src/admission.rs, under their Rust
+# names: `the_fit_reads_the_life_only_where_a_curve_charges`,
 # `the_fit_looks_at_the_keys_life_only_for_a_lease_charged_by_a_curve`,
-# `predictions_come_from_the_estimator` and
-# `a_cost_with_no_key_hash_takes_the_requests`. Left for the load-and-scoring
-# step, which brings the load score they read:
-# `only_a_scored_choice_counts_how_it_was_decided` and
+# `predictions_come_from_the_estimator`,
+# `a_cost_with_no_key_hash_takes_the_requests`, and the two that read the load
+# score, `only_a_scored_choice_counts_how_it_was_decided` and
 # `a_config_reports_its_fit_shape`.
 #
 # Then tests of what those leave unrun: each field of `LoadCounters` in its
@@ -37,6 +36,8 @@ from js_sched.admission.profile import Choice, Profile
 from js_sched.admission.state import Admission
 from js_sched.input import Request
 from js_sched.load import Charge, HORIZON
+from js_sched.load import Choice as ScoreChoice
+from js_sched.score import FitShape, ScoreConfig
 from js_sched.refusal import HostRefusal, Refusal, RefusalKind, Refusals
 from js_sizing import COLD_CPU_MILLIS, LIFE_HORIZON, Estimate, Level
 from js_types.sched import LeaseKind, OperationId, Resources, WorkerId
@@ -833,11 +834,50 @@ def test_a_blocked_request_is_counted_and_a_cold_cap_block_is_counted_again() ra
     _eq(adm.counters.cold_deferred, 1)
 
 
+# Catches: a choice the score did not make (one candidate, taken unscored)
+# counted as scored or by its flags, the evaluations not added, or a flag of a
+# scored choice counted under another counter.
+def test_only_a_scored_choice_counts_how_it_was_decided() raises:
+    var choice = ScoreChoice(
+        worker=_w("a"),
+        scored=False,
+        slack_used=True,
+        distrusted=True,
+        concentrated=True,
+        tie_break=True,
+    )
+    var adm = Admission()
+    adm.count_scored(0, choice)
+    assert_true(adm.counters == LoadCounters())
+    var scored = choice.copy()
+    scored.scored = True
+    adm.count_scored(128, scored)
+    _eq(adm.counters.score_evaluations, 128)
+    _eq(adm.counters.scored, 1)
+    _eq(adm.counters.chose_slack, 1)
+    _eq(adm.counters.chose_distrusted, 1)
+    _eq(adm.counters.chose_concentrated, 1)
+    _eq(adm.counters.chose_by_tie_break, 1)
+
+
+# Catches: the fit shape a config is built with not being the one it reports.
+def test_a_config_reports_its_fit_shape() raises:
+    assert_true(ScoreConfig.default().fit() == FitShape.Squared)
+    var shapes = List[FitShape]()
+    shapes.append(FitShape.Squared)
+    shapes.append(FitShape.Linear)
+    shapes.append(FitShape.Flat)
+    for i in range(len(shapes)):
+        assert_true(ScoreConfig.default().with_fit(shapes[i]).fit() == shapes[i])
+
+
 def main() raises:
     test_the_fit_reads_the_life_only_where_a_curve_charges()
     test_the_fit_looks_at_the_keys_life_only_for_a_lease_charged_by_a_curve()
     test_predictions_come_from_the_estimator()
     test_a_cost_with_no_key_hash_takes_the_requests()
+    test_only_a_scored_choice_counts_how_it_was_decided()
+    test_a_config_reports_its_fit_shape()
     test_counters_start_at_zero()
     test_counters_are_equal_only_when_every_field_is_equal()
     test_predictions_are_equal_only_when_every_field_is_equal()

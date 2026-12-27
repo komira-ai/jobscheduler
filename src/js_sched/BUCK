@@ -3,9 +3,10 @@ load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 # The scheduler core of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust
 # crate `js-sched`, in several steps. So far it holds its leases and fencing (the worker's self-fence clock and the
 # lease timing, where an operation is and which lease it holds, the requeues of leases given up, the cordons and
-# drains), and its admission by load with time profiles (the load settings and flags, each worker's ledger and the
+# drains), its admission by load with time profiles (the load settings and flags, each worker's ledger and the
 # predicate over the horizon, the shape guard, the plausibility check, the head reservation's start time, the
-# refusals and the counters). It builds on `js_types`, `js_caps` and `js_sizing` and their closures.
+# refusals and the counters), and its load score (the previous ranking, the score's keys, pack limit and
+# tie-breaks, and the scorer). It builds on `js_types`, `js_caps` and `js_sizing` and their closures.
 #
 # `buck2 build //src/js_sched:js_sched` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
@@ -43,8 +44,14 @@ mojo_library(
         "tests/test_cordon.mojo",
         "tests/test_fence.mojo",
         "tests/test_input.mojo",
+        "tests/test_load_shares.mojo",
         "tests/test_refusal.mojo",
         "tests/test_requeue.mojo",
+        "tests/test_score.mojo",
+        "tests/test_score_explained.mojo",
+        "tests/test_score_model.mojo",
+        "tests/test_score_pack.mojo",
+        "tests/test_score_ranking.mojo",
         "tests/test_state.mojo",
     ],
     visibility = ["PUBLIC"],
