@@ -109,8 +109,12 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
     }
 
     fn same_size(&self, at: &usize, other: &usize) -> bool {
-        let walkers = (&self.walkers[*at], &self.walkers[*other]);
-        (self.ends[*at] == self.ends[*other]) & same_size(walkers)
+        // The ends are compared first: they tell most jobs apart, and the rest compares whole
+        // curves, for each job that waits against each that waited before it.
+        if self.ends[*at] != self.ends[*other] {
+            return false;
+        }
+        same_size((&self.walkers[*at], &self.walkers[*other]))
     }
 
     /// On a host the walk judges with its held job in its sums ([`Engine::judges_held`]), every
@@ -158,13 +162,20 @@ impl Engine {
     /// by the host's memory sum on a host whose memory the walk judges, from the first start its
     /// curve fits there with its CPU curve ([`Engine::start_on`]). Of the hosts with the earliest
     /// start, and of the curve hosts when none has a start it can tell, it holds the one it would
-    /// fill least ([`Engine::fill_of`]), the first in the walk's order on a tie.
+    /// fill least ([`Engine::fill_of`]), the first in the walk's order on a tie. A job behind another
+    /// with a curve host among `hosts` holds nothing, whatever its start, so none is searched for: a
+    /// search reads every step of a host's sums for each point of the job's curves, and a long queue
+    /// has thousands of such jobs in each walk.
     pub(super) fn reservation<'h>(
         &mut self,
         walker: &Walker,
         (hosts, behind): (impl Iterator<Item = &'h HostId>, bool),
     ) -> BTreeMap<HostId, u64> {
         let hosts: Vec<&HostId> = hosts.collect();
+        let curved = |host: &&HostId| (self.curves == Curves::On) & self.cpu_table(host).is_some();
+        if behind & hosts.iter().any(curved) {
+            return BTreeMap::new();
+        }
         let mut starts: Vec<(&HostId, Option<u64>, bool, Fill)> = Vec::new();
         for host in hosts {
             #[cfg(test)]
@@ -184,7 +195,6 @@ impl Engine {
         let earliest = earliest.map(|(start, _, host)| (start, host));
         let held = earliest.or(fewest.map(|(host, ..)| (0, *host)));
         match held {
-            Some(_) if behind => BTreeMap::new(),
             Some((start, host)) => BTreeMap::from([(host.clone(), start)]),
             None => starts
                 .iter()
