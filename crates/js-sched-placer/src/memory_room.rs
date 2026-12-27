@@ -672,6 +672,10 @@ mod tests;
 mod pass_tests;
 
 #[cfg(test)]
+#[path = "memory_short_kin_tests.rs"]
+mod short_kin_tests;
+
+#[cfg(test)]
 #[path = "memory_slots_tests.rs"]
 mod slots_tests;
 
