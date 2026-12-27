@@ -82,12 +82,13 @@ def test_a_whole_node_question_refused_by_a_full_queue_is_asked_again() raises:
     assert_true(worker.try_deliver(_whole(List[Command](), List[JobResultAck]())) == Handoff.Taken)
     assert_true(worker.settle())
     fake.hold_creates()
-    var start = List[Command]()
-    start.append(Command.job_start(job_start("r1", "a")))
-    assert_true(worker.try_deliver(_whole(start^, List[JobResultAck]())) == Handoff.Taken)
+    # This reply ends the hold and starts r1. The worker is held inside the create, so the
+    # published snapshot still names `whole`, with no answer.
+    assert_true(worker.try_deliver(reply_of(job_start("r1", "a"))) == Handoff.Taken)
     assert_true(fake.wait_entered(1), "the worker is inside the create")
     for _ in range(QUEUE):
         assert_true(worker.try_deliver(_whole(List[Command](), List[JobResultAck]())) == Handoff.Taken)
+    assert_equal(worker.snapshot().exclusive.value(), "whole")
     assert_true(worker.ask_prepare("whole") == Quiet.busy(), "a question the full queue refuses is busy")
     fake.release_creates()
     assert_true(worker.settle())
