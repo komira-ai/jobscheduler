@@ -110,6 +110,7 @@ mojo_library(
         "tests/test_postgres_schema_edges.mojo",
         "tests/test_postgres_store.mojo",
         "tests/test_postgres_url.mojo",
+        "tests/test_recording.mojo",
         "tests/test_rust_file.mojo",
         "tests/test_scan.mojo",
         "tests/test_shared.mojo",
