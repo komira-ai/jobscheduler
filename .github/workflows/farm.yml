@@ -129,7 +129,8 @@ jobs:
   build:
     if: ${{ github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'dependabot/')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    # GitHub's most for a hosted runner: room for the two builds on the farm, each at its limit.
+    timeout-minutes: 360
     permissions:
       contents: read
       # For farm-connect's tailnet join alone: the OIDC token the farm's network trusts.
@@ -240,9 +241,11 @@ jobs:
       - name: buildrules has the farm's worker property set
         timeout-minutes: 10
         run: cargo xtask farm-workers --buck2 "$RUNNER_TEMP/bin/buck2"
+      # Seconds from the cache; after a buildrules move, buildrules' engine tests run first, one after
+      # another, and the limit is for that (docs/farm.md, "Time limits").
       - name: buck2 build the buildrules command line on the build farm, local 0
         uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
-        timeout-minutes: 30
+        timeout-minutes: 230
         with:
           args: build buildrules//cli:buildrules --out ${{ runner.temp }}/bin/buildrules
           assert-remote: ${{ runner.temp }}/bin/assert_remote
