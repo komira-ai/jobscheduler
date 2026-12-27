@@ -6,6 +6,8 @@
 # spans_of_one_second_points, spans_clamp_the_last_point_both_ways,
 # spans_read_zero_granularity_as_one_and_empty_as_none,
 # a_series_agrees_within_five_percent,
+# a_run_that_ends_inside_a_second_agrees_by_the_time_it_ran,
+# a_light_run_agrees_within_the_rounding_of_its_points,
 # a_zero_usage_agrees_only_with_a_zero_total, weights_halve_every_half_life,
 # weights_of_a_fraction_use_the_factor_of_each_bit,
 # the_fraction_factors_chain_by_squaring,
@@ -156,6 +158,29 @@ def test_a_series_agrees_within_five_percent() raises:
     assert_true(series_agrees(more, 1250000))
     assert_false(series_agrees(more, 1249999))
     assert_true(series_agrees(_series(1, _v(16, 16), 2000000), 2000000))
+
+
+def test_a_run_that_ends_inside_a_second_agrees_by_the_time_it_ran() raises:
+    var partial = _series(1, _v(16, 16), 1300000)
+    assert_true(series_agrees(partial, 1300000))
+    assert_true(series_agrees(partial, 1368421))
+    assert_false(series_agrees(partial, 1368422))
+    assert_false(series_agrees(partial, 2000000))
+    assert_true(series_agrees(_series(1, _v(32), 200000), 400000))
+    # 4 s a point: 4 s at 1 core and 0.5 s at 3.
+    var coarse = _series(4, _v(16, 48), 4500000)
+    assert_true(series_agrees(coarse, 5500000))
+    assert_false(series_agrees(coarse, 7000000))
+
+
+def test_a_light_run_agrees_within_the_rounding_of_its_points() raises:
+    # 10 s at 0.1 core (1.6 sixteenths) is sent as 2 sixteenths.
+    var light = _series(1, _v(2, 2, 2, 2, 2, 2, 2, 2, 2, 2), 10000000)
+    assert_true(series_agrees(light, 1000000))
+    assert_true(series_agrees(light, 937500))
+    assert_false(series_agrees(light, 937499))
+    assert_true(series_agrees(light, 1562500))
+    assert_false(series_agrees(light, 1562501))
 
 
 def test_a_zero_usage_agrees_only_with_a_zero_total() raises:
@@ -458,6 +483,8 @@ def main() raises:
     test_spans_clamp_the_last_point_both_ways()
     test_spans_read_zero_granularity_as_one_and_empty_as_none()
     test_a_series_agrees_within_five_percent()
+    test_a_run_that_ends_inside_a_second_agrees_by_the_time_it_ran()
+    test_a_light_run_agrees_within_the_rounding_of_its_points()
     test_a_zero_usage_agrees_only_with_a_zero_total()
     test_weights_halve_every_half_life()
     test_weights_of_a_fraction_use_the_factor_of_each_bit()
