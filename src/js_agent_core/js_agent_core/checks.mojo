@@ -8,7 +8,8 @@
 # Differences from Rust: the hook is asked by run id alone (the Rust
 # `Finished` also carries the live containers, the slots and the held mounts
 # of the other runs, which the integrity checks of step J20 read); it answers
-# at once (no `Checked::Wait`) and keeps no notes. `run_restored` is the
+# at once (no `Checked::Wait`), keeps no notes and has no `idle` (the baseline
+# retake comes with step J20's checks). `run_restored` is the
 # baseline-free check of the owed runs of an earlier process.
 # =============================================================================
 

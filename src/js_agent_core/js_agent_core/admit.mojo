@@ -16,7 +16,10 @@
 # without it (`bundle-unsupported`, `files-unsupported`, `fuse-*-not-allowed`,
 # `rootfs-unsupported-here`, `input-not-allowed`, `egress-unchecked`,
 # `xcode-not-held`, `run-unsupported`, `native-unsupported`), never run with
-# the request ignored. The rules of the wire (no wall time, a reserved label, a
+# the request ignored. The job environment check (`check_env`) and the
+# refusal of named mounts by a runtime that cannot bind them
+# (`binds_named_mounts`) are not ported either: this step's runtime takes no
+# environment and binds every mount it is given. The rules of the wire (no wall time, a reserved label, a
 # fence with no allocation, ...) are the reply's check (`HeartbeatReply.
 # validate`), as in Rust, not this function's.
 # =============================================================================

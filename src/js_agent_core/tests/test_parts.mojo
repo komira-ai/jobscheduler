@@ -1,7 +1,9 @@
 # The lifecycle's parts, ported from the unit tests of crates/js-agent/src/lifecycle/machine/slots.rs,
 # job.rs (`Retired`), silence.rs (`Contact`), taint.rs (`StateRoot`, `TaintState`) and events.rs: the
 # slot table, the retired fences and their cap, the contact stamp, the state root's files, the taint's
-# report and acknowledgement, and the log line of each event.
+# report and acknowledgement, the log line of each event, the state root's refusals (a marker past its
+# size cap, a record that cannot be removed, too many owed records), and the suite harness's own
+# reports (a failed scenario names every expectation, what is sent while disconnected is lost).
 #
 # Catches: a slot freed out of quarantine, a retired list past its cap or that forgets a fence it
 # holds, a stamp that moves back, an unreadable marker taken for no taint, a held record read back
@@ -16,7 +18,7 @@ from std.testing import assert_equal, assert_false, assert_true
 from js_wire import Outcome, RunResult, StopReason, Taint
 from js_agent_core.checks import CheckFinding, CheckHook, NoChecks
 from js_agent_core.codes import cut_text, sort_strings
-from js_agent_core.config import Capacity, MountRoots, ScratchRoot, remove_tree
+from js_agent_core.config import Capacity, MountError, MountRoots, ScratchRoot, remove_tree
 from js_agent_core.contact import Contact, Watch
 from js_agent_core.event import Event, EventKind, run_ids_of
 from js_agent_core.exclusive import Quiet
@@ -24,7 +26,8 @@ from js_agent_core.job import Cause, Stage, outcome
 from js_agent_core.retired import Fence, Retired, RETIRED_CAP
 from js_agent_core.runtime import Exit
 from js_agent_core.slots import Slots
-from js_agent_core.state_root import HeldRecord, StateRoot
+from js_agent_core.state_root import HeldRecord, StateError, StateRoot
+from js_agent_core.suite import Answer, Delivery, Flaw, Notes, SuiteAgent
 from js_agent_core.taint import TaintState, taints_equal
 from js_agent_core.worker import Handoff
 
@@ -348,6 +351,77 @@ def test_the_small_values_write_their_names() raises:
     assert_true(Capacity(1, 1, 0, [UInt32(2)]).offers_gpu(2))
 
 
+def _block(path: String) raises:
+    mkdir(path)
+    _write(path + "/x", "x")
+
+
+def test_the_state_root_refuses_what_it_cannot_read_or_remove() raises:
+    var root = _root()
+    var big = String()
+    for _ in range(5000):
+        big += "x"
+    _write(root.path + "/taint.json", big)
+    assert_equal(root.read_taint().value().reason, "marker-unreadable", "a marker past its size cap is a taint")
+    _block(root.path + "/owed-r1")
+    var raised = String()
+    try:
+        root.settle("r1")
+    except e:
+        raised = String(e)
+    assert_true(raised.startswith("owed-r1: "), raised)
+    mkdir(root.path + "/held")
+    _block(root.path + "/held/j1.json")
+    raised = String()
+    try:
+        root.remove_held("j1")
+    except e:
+        raised = String(e)
+    assert_true(raised.startswith("held/j1.json: "), raised)
+    var many = _root()
+    for i in range(1025):
+        _write(many.path + "/owed-r" + String(i), "r" + String(i))
+    raised = String()
+    try:
+        _ = many.owed()
+    except e:
+        raised = String(e)
+    assert_equal(raised, "more than 1024 records of owed checks")
+    assert_equal(String(StateError("why")), "why")
+    assert_equal(String(MountError("why")), "why")
+
+
+def test_a_scenario_names_every_expectation_that_failed() raises:
+    var notes = Notes()
+    notes.expect(True, "kept")
+    notes.expect(False, "first")
+    notes.expect(False, "second")
+    var text = String()
+    try:
+        notes.verdict()
+    except e:
+        text = String(e)
+    assert_equal(text, "the scenario failed:\n  first\n  second")
+    assert_equal(String(Answer.Unrecognised.name()), "Unrecognised")
+
+
+def test_the_harness_loses_what_it_sends_while_disconnected() raises:
+    var harness = SuiteAgent()
+    assert_false(harness.whole_ready(), "a host held whole for no lease is not ready")
+    _ = harness.start("a")
+    harness.disconnect()
+    assert_true(harness.start("b") == Delivery.Lost)
+    assert_true(harness.start_flawed("c", Flaw.ReservedLabel) == Delivery.Lost)
+    harness.reconnect()
+    _ = harness.cancel("has space")
+    var seen = harness.observed()
+    assert_true(seen.is_running("a"))
+    assert_equal(seen.launches_of("b"), 0)
+    assert_false(seen.has_usage("a"), "a running job has no usage yet")
+    assert_false(seen.has_finding("a"))
+    assert_true(seen.is_refused("has space"), "a stop the reply's check refuses is reported refused")
+
+
 def main() raises:
     test_slots_are_taken_lowest_first_and_a_quarantined_one_is_never_freed()
     test_the_retired_fences_keep_the_newest_up_to_the_cap()
@@ -363,4 +437,7 @@ def main() raises:
     test_how_a_job_ended_follows_the_cause_then_the_exit()
     test_each_event_is_one_log_line()
     test_the_small_values_write_their_names()
+    test_the_state_root_refuses_what_it_cannot_read_or_remove()
+    test_a_scenario_names_every_expectation_that_failed()
+    test_the_harness_loses_what_it_sends_while_disconnected()
     print("test_parts: PASS")

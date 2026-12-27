@@ -33,7 +33,9 @@
 # Differences from Rust: see each module's header. In short, the runtime's
 # create is one synchronous call (no waiting starts, so the silence bound only
 # refuses starts here), and the providers, quota, VM, run files, job file
-# system, logs, telemetry and self-clearing taint are not in this step.
+# system, logs, telemetry and self-clearing taint are not in this step. The
+# hook's `idle` (a fresh baseline taken before a start on an idle host) comes
+# with the integrity checks of step J20, so a start here never calls one.
 # =============================================================================
 
 from clock import Clock
@@ -392,8 +394,7 @@ struct Lifecycle[R: Runtime, H: CheckHook, C: Clock](Movable):
                 return
         var taken = self.slots.take()
         if not taken:
-            self._refuse(spec, Refusal(String(NO_CAPACITY), "the job does not fit what is free"), events)
-            return
+            return self._refuse(spec, Refusal(String(NO_CAPACITY), "the job does not fit what is free"), events)
         var slot = taken.value()
         var disk = spec.limits.disk_bytes.value() if spec.limits.disk_bytes else UInt64(0)
         var booking = Booking(spec.limits.cpu_millis, spec.limits.memory_bytes, disk, spec.gpu_indices.copy())

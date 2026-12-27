@@ -5,10 +5,12 @@
 # held again.
 #
 # Catches: an adopted run launched again, a container of an older release or with unreadable labels
-# taken over, two containers of one run both held, a container that could not be removed forgotten
-# (its slot reused), a host-job container taken over without the taint, owed checks skipped at the
-# start, and an unacknowledged result lost through a restart.
+# taken over, two containers claiming one GPU both held, more containers or held results kept than a
+# heartbeat's listing holds, a container that could not be removed forgotten (its slot reused), a
+# host-job container taken over without the taint, owed checks skipped at the start, and an
+# unacknowledged result lost through a restart.
 
+from std.os import listdir
 from std.os.path import exists, realpath
 from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_false, assert_true
@@ -19,12 +21,12 @@ from js_types import TextMap
 from js_wire import HeldState, Isolation, Outcome, RunResult
 from js_agent_core.adopt import gpus_label, read_labels, run_labels
 from js_agent_core.checks import CheckFinding
-from js_agent_core.config import Config, ScratchRoot
+from js_agent_core.config import Capacity, Config, ScratchRoot
 from js_agent_core.event import Event, EventKind, run_ids_of
 from js_agent_core.restart import adopt
-from js_agent_core.fake import FakeChecks, FakeLifecycle, FakeRuntime, fresh_config
+from js_agent_core.fake import FakeChecks, FakeLifecycle, FakeRuntime, fresh_config, job_start, reply_of
 from js_agent_core.job import Booking
-from js_agent_core.runtime import Found, LABEL_CPU_MILLIS, LABEL_DISK_BYTES, LABEL_GPUS, LABEL_KEYING, LABEL_SLOT, RunHandle
+from js_agent_core.runtime import Found, LABEL_CPU_MILLIS, LABEL_DISK_BYTES, LABEL_GPUS, LABEL_KEYING, LABEL_RUN, LABEL_SLOT, RunHandle
 from js_agent_core.state_root import HeldRecord, StateRoot
 
 
@@ -157,6 +159,9 @@ def test_the_labels_say_what_a_container_booked() raises:
     var disk = labels.copy()
     _ = disk.insert(String(LABEL_DISK_BYTES), "-1")
     assert_false(Bool(read_labels(Found(RunHandle("c"), disk^, 0, False))))
+    var badrun = labels.copy()
+    _ = badrun.insert(String(LABEL_RUN), "has space")
+    assert_false(Bool(read_labels(Found(RunHandle("c"), badrun^, 0, False))), "a run id the wire would refuse does not read")
     var slot = labels.copy()
     _ = slot.insert(String(LABEL_SLOT), "99999999")
     assert_false(Bool(read_labels(Found(RunHandle("c"), slot^, 0, False))))
@@ -256,7 +261,89 @@ def test_the_unacknowledged_results_are_held_again() raises:
     assert_true(_has(_codes(events), "held-record-unreadable"), "an unreadable retired list is a finding")
 
 
+def _refusal(events: List[Event]) -> String:
+    for event in events:
+        if event.kind == EventKind.Refused:
+            return event.code.copy()
+    return String()
+
+
+def test_a_second_claim_on_a_gpu_is_evicted_and_kept_booked_when_it_cannot_be_removed() raises:
+    var config = fresh_config()
+    config.capacity = Capacity(4000, UInt64(8) << 30, UInt64(4) << 30, [UInt32(0)])
+    var booking = Booking(1000, UInt64(1) << 30, UInt64(1) << 30, [UInt32(0)])
+    var fake = FakeRuntime()
+    fake.plant(run_labels(TextMap(), "first", "lease-first", booking.copy(), 0, 60_000, Isolation.Contained), "first", True)
+    fake.plant(run_labels(TextMap(), "second", "lease-second", booking.copy(), 1, 60_000, Isolation.Contained), "second", False)
+    fake.stick("second")
+    var events = List[Event]()
+    var life = _adopt(config, fake, FakeChecks(), events)
+    var held = life.held_jobs()
+    assert_equal(len(held), 1)
+    assert_equal(held[0].job_id, "first", "the exited container is taken over first and keeps its GPU")
+    assert_equal(len(life.stuck), 1, "the second claim on GPU 0 is evicted, and kept when it cannot be removed")
+    assert_equal(len(life.stuck[0].booking.gpus), 1)
+    assert_equal(life.stuck[0].booking.disk_bytes, UInt64(1) << 30, "the stuck container stays booked as its labels say")
+    var events_of_start = life.apply(reply_of(job_start("next", "a")))
+    assert_equal(_refusal(events_of_start), "host-tainted", "a container that cannot be removed taints the host")
+    assert_equal(fake.launches("next"), 0)
+
+
+def test_an_owed_record_of_a_run_taken_over_is_not_judged_at_the_start() raises:
+    var config = fresh_config()
+    config.state.owe("running")
+    config.state.owe("gone")
+    var fake = FakeRuntime()
+    fake.plant(_labels("running", 0), "running", False)
+    var events = List[Event]()
+    var life = _adopt(config, fake, FakeChecks(), events)
+    assert_true(_has(_codes(events), "owed-checked"))
+    assert_false(life.is_tainted(), "the scratch of a run still held is not taken for one left behind")
+    assert_true(life.held_jobs()[0].state == HeldState.Running)
+
+
+def test_held_records_past_what_the_listing_holds_are_dropped_at_the_start() raises:
+    var config = fresh_config()
+    var id = String()
+    for _ in range(120):
+        id += "j"
+    for i in range(400):
+        config.state.write_held(HeldRecord(RunResult(id + String(i), "a1", Outcome.Succeeded, Int32(0), None, None), None, False))
+    with open(config.state.path + "/held/bad.json", "w") as f:
+        f.write("{}")
+    var events = List[Event]()
+    var life = _adopt(config, FakeRuntime(), FakeChecks(), events)
+    var unreadable = 0
+    for code in _codes(events):
+        if code == "held-record-unreadable":
+            unreadable += 1
+    var held = len(life.held_jobs())
+    assert_true(held > 0 and held < 400, "the listing holds some of the records, not all")
+    assert_equal(unreadable, 400 - held + 1, "each record dropped, and the unreadable one, is a finding")
+    assert_equal(len(listdir(config.state.path + "/held")), held, "a record dropped is removed")
+
+
+def test_containers_past_what_the_listing_holds_are_removed_at_the_start() raises:
+    var fake = FakeRuntime()
+    var id = String()
+    for _ in range(120):
+        id += "j"
+    for i in range(400):
+        var labels = run_labels(TextMap(), id + String(i), "lease", Booking(1, 1, 0, List[UInt32]()), 0, 60_000, Isolation.Contained)
+        _ = labels.remove(String(LABEL_SLOT))
+        fake.plant(labels^, id + String(i), False)
+    var events = List[Event]()
+    var life = _adopt(fresh_config(), fake, FakeChecks(), events)
+    var held = len(life.held_jobs())
+    assert_true(held > 0 and held < 400, "the listing holds some of the containers, not all")
+    assert_equal(fake.alive(), held, "a container the listing has no room for is stopped and removed")
+
+
 def main() raises:
+    test_containers_past_what_the_listing_holds_are_removed_at_the_start()
+    test_a_second_claim_on_a_gpu_is_evicted_and_kept_booked_when_it_cannot_be_removed()
+    test_an_owed_record_of_a_run_taken_over_is_not_judged_at_the_start()
+    test_held_records_past_what_the_listing_holds_are_dropped_at_the_start()
     test_the_containers_keyed_by_job_are_taken_over_exited_first()
     test_a_container_that_cannot_be_taken_over_is_stopped_and_removed()
     test_a_container_that_cannot_be_removed_stays_booked_and_its_slot_quarantined()

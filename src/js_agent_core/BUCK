@@ -70,6 +70,7 @@ mojo_library(
         "tests/test_retired_fence_is_refused.mojo",
         "tests/test_silence_keeps_running_leases.mojo",
         "tests/test_start_is_idempotent.mojo",
+        "tests/test_state_failures.mojo",
         "tests/test_taint_is_kept.mojo",
         "tests/test_tainting_check_taints_on_its_own.mojo",
         "tests/test_unacked_result_is_resent.mojo",

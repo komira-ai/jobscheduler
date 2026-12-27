@@ -207,6 +207,10 @@ def test_a_mount_resolves_under_its_root_and_any_other_is_refused() raises:
     missing.mounts.append(Mount("data", "absent", False))
     refused = admit(missing, Given.nothing(), _standing(), roots, resolved)
     assert_equal(refused.value().why, "the mount data/absent does not exist")
+    var above = _spec()
+    above.mounts.append(Mount("data", "..", True))
+    refused = admit(above, Given.nothing(), _standing(), roots, resolved)
+    assert_equal(refused.value().why, "the mount data/.. leaves its root")
 
 
 def main() raises:

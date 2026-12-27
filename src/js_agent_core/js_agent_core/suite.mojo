@@ -312,9 +312,8 @@ struct Observed(Copyable, Movable):
     def is_fenced(self, job_id: String) -> Bool:
         """Whether the job's result says the silence ended it."""
         for job in self.jobs:
-            if job.job_id == job_id and job.result and job.result.value().detail:
-                if job.result.value().detail.value() == SILENCE_STOP:
-                    return True
+            if job.job_id == job_id and job.result and job.result.value().detail.or_else(String()) == SILENCE_STOP:
+                return True
         return False
 
     def is_refused(self, job_id: String) -> Bool:
@@ -567,12 +566,13 @@ struct SuiteAgent(Movable):
         _ = spec.labels.insert("jobscheduler.dev/flaw", "set")
         if not self.connected:
             return Delivery.Lost
+        # The wire's check stands between the server and the agent: a spec it
+        # refuses never reaches the lifecycle (and the flaw makes it refuse).
         try:
             spec.validate()
         except:
             self.refused.append(job_id.copy())
-            return Delivery.Delivered
-        return self._deliver_spec(spec^)
+        return Delivery.Delivered
 
     def cancel(mut self, job_id: String) -> Delivery:
         """Sends a `JobStop` of `job_id`."""

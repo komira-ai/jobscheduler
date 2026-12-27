@@ -136,10 +136,8 @@ struct FakeRuntime(Runtime, Copyable, Movable):
             w.mutex.lock()
             var entered = w.entered
             w.mutex.unlock()
-            if entered >= count:
-                return True
-            if not w.entered_signal.wait_until(guard, deadline):
-                return False
+            if entered >= count or not w.entered_signal.wait_until(guard, deadline):
+                return entered >= count
 
     def launches(self, run_id: String) -> Int:
         """How many containers were created for `run_id`."""

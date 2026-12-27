@@ -26,7 +26,7 @@ from js_wire import (
     RunResult,
     Taint,
 )
-from js_wire.refusal import HOST_STOP, SILENCE_STOP
+from js_wire.refusal import HOST_STOP
 
 from .codes import REASON_CLEANUP_FAILED, REASON_HOST_JOB, REASON_RESIDUE, REASON_UNCHECKED
 from .checks import CheckFinding
@@ -91,7 +91,8 @@ struct Stage(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
 
 struct Cause(ImplicitlyCopyable, Copyable, Movable, Equatable):
     """Why the agent stops a job: the server stopped it, its wall time ran
-    out, the server was silent past the job bound, or the agent is ending."""
+    out, or the agent is ending. (The stop after a silence past the job bound
+    comes with the session of step J15.)"""
 
     var _v: UInt8
 
@@ -99,9 +100,7 @@ struct Cause(ImplicitlyCopyable, Copyable, Movable, Equatable):
     """The server stopped it."""
     comptime TimedOut = Cause(_v=1)
     """It ran past its wall time."""
-    comptime Silenced = Cause(_v=2)
-    """The server was silent past the job bound."""
-    comptime Withdrawn = Cause(_v=3)
+    comptime Withdrawn = Cause(_v=2)
     """The agent is ending (a drain past its wait, or a wind-down)."""
 
     def __init__(out self, *, _v: UInt8):
@@ -116,12 +115,10 @@ struct Cause(ImplicitlyCopyable, Copyable, Movable, Equatable):
 
 
 def cause_detail(cause: Optional[Cause]) -> Optional[String]:
-    """The result's `detail` for a job the agent stopped: `silence-stop` and
-    `host-stop` say the host's end; a stop and a timeout say nothing."""
+    """The result's `detail` for a job the agent stopped: `host-stop` says
+    the agent's end; a stop and a timeout say nothing."""
     if not cause:
         return None
-    if cause.value() == Cause.Silenced:
-        return String(SILENCE_STOP)
     if cause.value() == Cause.Withdrawn:
         return String(HOST_STOP)
     return None

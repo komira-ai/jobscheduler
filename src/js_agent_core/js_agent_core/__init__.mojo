@@ -15,7 +15,8 @@ over a container runtime it is given. It holds:
 - `js_agent_core.fake` and `js_agent_core.suite`: the fake runtime and the agent-suite harness the tests drive.
 
 The other modules (`admit`, `adopt`, `contact`, `event`, `exclusive`, `job`, `listing`, `retired`, `slots`, `taint`,
-`codes`) are the lifecycle's parts. The public API takes and returns owned values only; no pointers.
+`codes`) are the lifecycle's parts. The public API takes and returns owned values only and has no unsafe pointers (the shared
+state behind `Contact` and `Worker` is a private `ArcPointer`).
 """
 
 from .checks import CheckFinding, CheckHook, NoChecks
