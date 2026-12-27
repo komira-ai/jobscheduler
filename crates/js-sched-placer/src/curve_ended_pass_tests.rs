@@ -10,6 +10,7 @@ use js_jobs::{
     AllocationRecord, AttemptOutcome, AttemptRecord, EndReason, JobEnd, JobId, JobState, NewJob,
     Output, ResourceUsage,
 };
+use js_state::Clock as _;
 
 use super::super::tests::reading;
 use super::{MIB, NOW_MS, Silent, offering, pass, placer_in, running};
