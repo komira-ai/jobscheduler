@@ -253,7 +253,7 @@ struct Lifecycle[R: Runtime, H: CheckHook, C: Clock](Movable):
 
     def adopted(self) -> Bool:
         """Whether the host took over a run of its whole-node lease."""
-        return Bool(self.exclusive_hold) and self.exclusive_hold.value().ready and _contains(self.adopted_leases, self.exclusive_hold.value().lease)
+        return Bool(self.exclusive_hold) and self.exclusive_hold.value().adopted
 
     # ---- the silence --------------------------------------------------------
 
@@ -495,7 +495,7 @@ struct Lifecycle[R: Runtime, H: CheckHook, C: Clock](Movable):
             self.exclusive_hold = None
             return
         var taken_over = _contains(adopted, lease.value())
-        self.exclusive_hold = Hold(lease.value().copy(), taken_over)
+        self.exclusive_hold = Hold(lease.value().copy(), taken_over, taken_over)
 
     def prepare(mut self, lease: String, mut events: List[Event]) -> Quiet:
         """Whether the host is quiet for its whole-node lease `lease`: busy for

@@ -23,6 +23,9 @@ struct Hold(Copyable, Movable):
     # Whether the host was found quiet for it (or took over a run of it at a
     # restart).
     var ready: Bool
+    # Whether the host took over a run of it at a restart: the consumer is
+    # already using the host, so it is ready without its checks.
+    var adopted: Bool
 
 
 struct Quiet(Copyable, Movable, Equatable, Writable):

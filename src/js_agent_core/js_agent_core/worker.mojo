@@ -20,7 +20,10 @@
 # - `stop_all` stops every job for the agent's own end (`host-stop`).
 # - The whole node's readiness is asked with `ask_prepare`: an answer is given
 #   only for the lease the published snapshot names, the question is queued at
-#   most once at a time, and the answer is published for that lease.
+#   most once at a time, and the answer is published for that lease. A busy
+#   answer is not final: the next question is queued again. An answer is
+#   dropped once the lifecycle no longer holds its lease (Rust's
+#   `LeaseAnswers::follow`).
 # - The log lines are kept up to `LINES_CAP`; past it they are counted, and
 #   the count is the first line taken.
 #
@@ -201,6 +204,9 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
     var clock: Self.C
     var step_every_ns: UInt64
     var closed: Bool
+    # The lease of the last whole-node answer, and the answer.
+    var quiet_lease: Optional[String]
+    var quiet: Quiet
 
     def __init__(
         out self,
@@ -216,6 +222,8 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
         self.clock = clock^
         self.step_every_ns = step_every_ns
         self.closed = False
+        self.quiet_lease = None
+        self.quiet = Quiet.busy()
 
     def run(mut self) raises:
         """Takes orders until the queue is closed."""
@@ -244,7 +252,7 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
         var events = List[Event]()
         var lines = List[String]()
         var ticket: UInt64 = 0
-        var answers = List[Tuple[String, Quiet]]()
+        var asked = List[String]()
         for i in range(len(batch)):
             ref order = batch[i]
             if order.kind == _REPLY:
@@ -259,9 +267,13 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
             elif order.kind == _STOP_ALL:
                 events.extend(self.life.stop_for_host())
             else:
-                var quiet = self.life.prepare(order.lease, events)
-                answers.append((order.lease.copy(), quiet^))
+                self.quiet = self.life.prepare(order.lease, events)
+                self.quiet_lease = order.lease.copy()
+                asked.append(order.lease.copy())
         events.extend(self.life.step())
+        var held = self.life.exclusive()
+        if self.quiet_lease and (not held or held.value() != self.quiet_lease.value()):
+            self.quiet_lease = None
         var snap = Snapshot.of(self.life)
         ref cell = self.shared[]
         cell.mutex.lock()
@@ -270,10 +282,10 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
             _say(cell, line.copy())
         for event in events:
             _say(cell, event.describe())
-        for answer in answers:
-            cell.answered_lease = answer[0].copy()
-            cell.answer = answer[1].copy()
-            if cell.asked and cell.asked.value() == answer[0]:
+        cell.answered_lease = self.quiet_lease.copy()
+        cell.answer = self.quiet.copy()
+        for lease in asked:
+            if cell.asked and cell.asked.value() == lease:
                 cell.asked = None
         if ticket > cell.settled:
             cell.settled = ticket
@@ -362,13 +374,13 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
     def ask_prepare(mut self, lease: String) -> Quiet:
         """Whether the host is quiet for its whole-node lease `lease`, without
         waiting: busy for a lease the snapshot does not name, the published
-        answer for this lease once there is one, and busy while the question
-        is queued."""
+        answer for this lease once it is final (not busy), and busy while the
+        question is queued; a question with no final answer is queued again."""
         ref cell = self._shared[]
         cell.mutex.lock()
         var held = cell.snapshot.exclusive.copy()
         var answer = Optional[Quiet]()
-        if cell.answered_lease and cell.answered_lease.value() == lease:
+        if cell.answered_lease and cell.answered_lease.value() == lease and not cell.answer.is_busy():
             answer = cell.answer.copy()
         var queued = Bool(cell.asked) and cell.asked.value() == lease
         cell.mutex.unlock()
