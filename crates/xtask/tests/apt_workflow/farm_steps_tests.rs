@@ -363,12 +363,13 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
     let two = format!(
         "job build: exactly two steps must use {BUCK2_FARM}: the build of the buildrules command line, then of //:ci"
     );
+    // Five minutes: with the two builds' limits still under the job's, so this is the one problem.
     let third = "      - name: Stop buck2's daemon\n";
     assert_eq!(
         problems_with(
             third,
             &format!(
-                "      - {}\n        timeout-minutes: 30\n        with:\n          args: test //:ci\n      - name: Stop buck2's daemon\n",
+                "      - {}\n        timeout-minutes: 5\n        with:\n          args: test //:ci\n      - name: Stop buck2's daemon\n",
                 farm_use()
             )
         ),
