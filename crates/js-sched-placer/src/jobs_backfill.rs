@@ -163,9 +163,7 @@ impl Engine {
     /// curve fits there with its CPU curve ([`Engine::start_on`]). Of the hosts with the earliest
     /// start, and of the curve hosts when none has a start it can tell, it holds the one it would
     /// fill least ([`Engine::fill_of`]), the first in the walk's order on a tie. A job behind another
-    /// with a curve host among `hosts` holds nothing, whatever its start, so none is searched for: a
-    /// search reads every step of a host's sums for each point of the job's curves, and a long queue
-    /// has thousands of such jobs in each walk.
+    /// with a curve host among `hosts` holds nothing, whatever its start, so none is searched for.
     pub(super) fn reservation<'h>(
         &mut self,
         walker: &Walker,

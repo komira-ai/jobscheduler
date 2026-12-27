@@ -180,13 +180,12 @@ fn a_job_ends_where_the_later_of_its_cpu_and_memory_curves_ends_whatever_their_l
     assert_eq!(ended(&mut off, &pin).0, None, "no curves");
 }
 
-/// Asserts that a job that waits behind one that holds a curve host is told it holds nothing with
-/// no search for its start: over the three hosts of the measured shape, the first of `n` compiles
-/// that fit no host now searches the three, and each compile behind it, of a class of its own so
-/// that none waits as the size of another, searches none, whether 1 or 30 wait behind it. Catches a
-/// walk that searches every host's sums for each job that waits and then holds nothing with what it
-/// found, which makes a pass over a long queue so slow that its placements are committed on sums
-/// taken many seconds before.
+/// Asserts that a job that waits behind one that holds a curve host holds none itself, and that no
+/// host is searched for its start: over the three hosts of the measured shape, a compile that fits
+/// no host now searches the three and holds `a`, and each large job behind it, of a class of its
+/// own so that none waits as the size of another, searches none and holds none, whether 1 or 30
+/// wait behind it. Catches a walk that searches the hosts' sums for each job that waits and then
+/// drops what it found, and one that holds a second host for a job behind the first.
 #[test]
 fn a_job_behind_one_that_holds_searches_no_host_for_its_start() {
     for behind in [1, 30] {
@@ -202,6 +201,8 @@ fn a_job_behind_one_that_holds_searches_no_host_for_its_start() {
         let (placed, waiting) = scene.pass(&mut queue, NOW_MS, None);
         assert_eq!(placed, Vec::new(), "{behind}");
         assert_eq!(waiting.len(), behind + 1, "{behind}");
+        let held: Vec<&HostId> = scene.engine.book.held.keys().collect();
+        assert_eq!(held, [&host("a")], "{behind}");
         assert_eq!(scene.engine.start_searches, 3, "{behind}");
     }
 }
