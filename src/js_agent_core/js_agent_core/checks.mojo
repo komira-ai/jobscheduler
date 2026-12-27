@@ -85,5 +85,6 @@ struct NoChecks(CheckHook, Copyable, Movable):
         return None
 
     def checks_owed_at_start(self) -> Bool:
-        """It judges every owed run (by finding nothing)."""
-        return True
+        """It cannot judge a run an earlier process owed checks of, so such a
+        run taints the host."""
+        return False

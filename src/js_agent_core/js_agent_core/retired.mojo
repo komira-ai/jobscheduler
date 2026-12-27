@@ -42,7 +42,7 @@ struct Fence(Copyable, Movable, Equatable):
         return not self == other
 
 
-struct Retired(Copyable, Movable):
+struct Retired(Copyable, Movable, Sized):
     """The retired fences, oldest first, at most `RETIRED_CAP`."""
 
     var _fences: List[Fence]
@@ -56,7 +56,7 @@ struct Retired(Copyable, Movable):
         cap are dropped."""
         self._fences = List[Fence]()
         for fence in fences:
-            self.insert_fence(fence.copy())
+            _ = self.insert_fence(fence.copy())
 
     def __len__(self) -> Int:
         return len(self._fences)

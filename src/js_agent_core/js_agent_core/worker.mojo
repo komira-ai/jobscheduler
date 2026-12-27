@@ -399,7 +399,7 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
         var lines = List[String]()
         if cell.dropped > 0:
             lines.append(String(cell.dropped) + " log line(s) were dropped")
-        lines.extend(cell.lines^)
+        lines.extend(cell.lines.copy())
         cell.lines = List[String]()
         cell.dropped = 0
         cell.mutex.unlock()

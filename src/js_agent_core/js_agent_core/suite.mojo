@@ -104,7 +104,7 @@ struct Answer(ImplicitlyCopyable, Copyable, Movable, Equatable):
     @staticmethod
     def known() -> List[Answer]:
         """Every verdict the agent knows."""
-        return List[Answer](Answer.Accepted, Answer.Duplicate, Answer.Stale, Answer.Mismatch)
+        return [Answer.Accepted, Answer.Duplicate, Answer.Stale, Answer.Mismatch]
 
     def name(self) -> StaticString:
         """The verdict's name."""
@@ -162,14 +162,14 @@ struct Flaw(ImplicitlyCopyable, Copyable, Movable, Equatable):
     @staticmethod
     def all() -> List[Flaw]:
         """Every flaw."""
-        return List[Flaw](
+        return [
             Flaw.NoWallTime,
             Flaw.UnstatedFence,
             Flaw.VmWithoutBackend,
             Flaw.GpuOnGpulessShape,
             Flaw.MountOutsideRoots,
             Flaw.ReservedLabel,
-        )
+        ]
 
     def name(self) -> StaticString:
         """The flaw's name."""
@@ -209,7 +209,7 @@ struct HostCheck(ImplicitlyCopyable, Copyable, Movable, Equatable):
     @staticmethod
     def all() -> List[HostCheck]:
         """Every finding."""
-        return List[HostCheck](HostCheck.Residue, HostCheck.Unchecked)
+        return [HostCheck.Residue, HostCheck.Unchecked]
 
     def name(self) -> StaticString:
         """The finding's name."""
@@ -558,7 +558,7 @@ struct SuiteAgent(Movable):
             return self._command(Command.job_start(start^))
         if flaw == Flaw.GpuOnGpulessShape:
             var start = Self._job_start(job_id, alloc)
-            start.booked.gpu_indices = List[UInt32](0)
+            start.booked.gpu_indices = [UInt32(0)]
             return self._command(Command.job_start(start^))
         var spec = Self._spec(job_id, alloc^)
         if flaw == Flaw.MountOutsideRoots:

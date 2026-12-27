@@ -38,6 +38,13 @@ def _write(path: String, text: String) raises:
         f.write(text)
 
 
+
+def _joined(words: List[String]) -> String:
+    var out = String()
+    for word in words:
+        out += word
+    return out
+
 def test_slots_are_taken_lowest_first_and_a_quarantined_one_is_never_freed() raises:
     var slots = Slots(3)
     assert_equal(Int(slots.count()), 3)
@@ -90,7 +97,7 @@ def test_the_contact_stamp_never_moves_back_and_the_watch_counts_from_it() raise
     contact.heard(UInt64.MAX)
     assert_equal(contact.last().value(), UInt64.MAX - 1)
     var fresh = Contact()
-    var watch = Watch(100, fresh, 1000)
+    var watch = Watch(100, fresh.copy(), 1000)
     assert_equal(watch.silent(500), 0)
     assert_false(Bool(watch.silenced(1099)))
     assert_equal(watch.silenced(1100).value(), 100)
@@ -114,7 +121,7 @@ def test_the_taint_marker_reads_back_and_an_unreadable_one_is_a_taint() raises:
 
 def test_a_taint_is_reported_once_on_disk_until_acknowledged() raises:
     var root = _root()
-    var state = TaintState(root)
+    var state = TaintState(root.copy())
     assert_false(state.is_tainted())
     state.ack(True)
     var events = List[Event]()
@@ -129,7 +136,7 @@ def test_a_taint_is_reported_once_on_disk_until_acknowledged() raises:
     state.ack(True)
     assert_false(Bool(state.pending()))
     assert_true(state.is_tainted())
-    var restarted = TaintState(root)
+    var restarted = TaintState(root.copy())
     assert_true(Bool(restarted.pending()), "a restart reports the taint again")
 
 
@@ -256,7 +263,7 @@ def test_the_scratch_root_makes_removes_and_sweeps_run_directories() raises:
     scratch.remove("r1")
     scratch.remove("r1")
     assert_false(exists(scratch.of("r1")))
-    var failed = scratch.sweep(List[String]("r2"))
+    var failed = scratch.sweep([String("r2")])
     assert_equal(len(failed), 0)
     assert_true(exists(scratch.of("r2")))
     assert_false(exists(scratch.of("r3")))
@@ -272,9 +279,9 @@ def test_how_a_job_ended_follows_the_cause_then_the_exit() raises:
     assert_true(outcome(None, Exit(0, False)).outcome == Outcome.Succeeded)
     assert_equal(outcome(None, Exit(2, False)).exit_code.value(), 2)
     var names = List[String]()
-    for stage in List[Stage](Stage.Running, Stage.Removing, Stage.Scratch, Stage.Checks, Stage.Blocked, Stage.Freed):
+    for stage in [Stage.Running, Stage.Removing, Stage.Scratch, Stage.Checks, Stage.Blocked, Stage.Freed]:
         names.append(String(stage))
-    assert_equal(names[0] + names[1] + names[2] + names[3] + names[4] + names[5], "runningremovingscratchchecksblockedfreed")
+    assert_equal(_joined(names), "runningremovingscratchchecksblockedfreed")
     assert_true(Stage.Running != Stage.Freed)
     assert_true(Cause.Stopped != Cause.Withdrawn)
 
@@ -288,7 +295,7 @@ def test_each_event_is_one_log_line() raises:
     assert_equal(Event.refused("r1", "no-capacity", "full").describe(), "job: Refused run=r1 code=no-capacity: full")
     assert_equal(String(Event.started("r1")), "job: Started run=r1")
     assert_equal(Event.finding(String(), "owed-checked", "ran").describe(), "job: Finding code=owed-checked: ran")
-    var kinds = List[Event](
+    var kinds: List[Event] = [
         Event.adopted("a"),
         Event.started("a"),
         Event.refused("a", "c", "w"),
@@ -303,7 +310,7 @@ def test_each_event_is_one_log_line() raises:
         Event.slot_freed("a"),
         Event.cleaned("a"),
         Event.finding("a", "c", "m"),
-    )
+    ]
     var names = String()
     for event in kinds:
         names += String(event.kind) + ","
@@ -335,10 +342,10 @@ def test_the_small_values_write_their_names() raises:
     assert_equal(CheckFinding.found_residue("c", long).detail.byte_length(), 256)
     assert_equal(cut_text("aé", 2), "a")
     assert_equal(cut_text("ab", 5), "ab")
-    var words = List[String]("d", "b", "c", "a", "e")
+    var words: List[String] = [String("d"), String("b"), String("c"), String("a"), String("e")]
     sort_strings(words)
-    assert_equal(words[0] + words[1] + words[2] + words[3] + words[4], "abcde")
-    assert_true(Capacity(1, 1, 0, List[UInt32](2)).offers_gpu(2))
+    assert_equal(_joined(words), "abcde")
+    assert_true(Capacity(1, 1, 0, [UInt32(2)]).offers_gpu(2))
 
 
 def main() raises:

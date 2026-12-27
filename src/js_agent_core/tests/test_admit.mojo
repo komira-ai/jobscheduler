@@ -32,7 +32,7 @@ def _standing() -> Standing:
         False,
         False,
         None,
-        Capacity(4000, UInt64(8) << 30, UInt64(1) << 30, List[UInt32](0, 1)),
+        Capacity(4000, UInt64(8) << 30, UInt64(1) << 30, [UInt32(0), UInt32(1)]),
         0,
         List[UInt32](),
         True,
@@ -151,14 +151,14 @@ def test_a_host_held_whole_takes_only_its_ready_lease() raises:
 
 def test_a_gpu_is_judged_against_the_runtime_then_the_shape_then_what_is_free() raises:
     var spec = _spec()
-    spec.gpu_indices = List[UInt32](1)
+    spec.gpu_indices = [UInt32(1)]
     assert_equal(_code(spec, Given.nothing(), _standing()), "gpu-unsupported")
     var standing = _standing()
     standing.supports_gpus = True
     assert_equal(_code(spec, Given.nothing(), standing), "taken")
-    standing.used_gpus = List[UInt32](1)
+    standing.used_gpus = [UInt32(1)]
     assert_equal(_code(spec, Given.nothing(), standing), "no-capacity")
-    spec.gpu_indices = List[UInt32](7)
+    spec.gpu_indices = [UInt32(7)]
     assert_equal(_code(spec, Given.nothing(), standing), "limits-exceed-shape")
 
 

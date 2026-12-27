@@ -27,7 +27,7 @@ def test_a_host_held_whole_waits_for_quiet_and_runs_only_its_lease() raises:
     )
     notes.expect(seen.launches_of("beside") == 0, "a run of another lease does not start on a host held whole")
     harness.complete("before")
-    for lease in List[String]("before", "early", "beside"):
+    for lease in [String("before"), String("early"), String("beside")]:
         _ = harness.ack(lease)
     notes.expect(harness.whole_ready(), "a host is ready for its whole-node lease once nothing is held on it")
     _ = harness.start_whole("whole-run")

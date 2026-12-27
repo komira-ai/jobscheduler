@@ -9,7 +9,7 @@ from js_agent_core.suite import Notes, SuiteAgent
 
 def test_a_host_job_taints_the_host_however_it_ends() raises:
     var notes = Notes()
-    var ends = List[String]("Completes", "Fails", "IsCancelled")
+    var ends: List[String] = [String("Completes"), String("Fails"), String("IsCancelled")]
     for end in ends:
         var harness = SuiteAgent()
         harness.consent_to_host_jobs()

@@ -150,7 +150,7 @@ def test_the_labels_say_what_a_container_booked() raises:
     assert_equal(read.lease_id, "lease-r1")
     assert_equal(len(read.booking.gpus), 2)
     assert_equal(Int(read.slot.value()), 3)
-    assert_equal(gpus_label(List[UInt32](1, 2)), "1,2")
+    assert_equal(gpus_label([UInt32(1), UInt32(2)]), "1,2")
     var twice = labels.copy()
     _ = twice.insert(String(LABEL_GPUS), "1,1")
     assert_false(Bool(read_labels(Found(RunHandle("c"), twice^, 0, False))))
