@@ -1,3 +1,80 @@
 load("//:buildrules.bzl", "cargo_package")
 
-cargo_package(path = ".")
+# What this package reads beyond what buildrules gives each of its units (a library src/ and
+# build.rs, a test target tests/), which a Buck2 action sees only when declared:
+# tests/fixtures.rs includes the exit-record fixtures.
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "tests/fixtures/exited.json",
+        "tests/fixtures/exited_negative.json",
+        "tests/fixtures/failed_escapes.json",
+        "tests/fixtures/file_cut.json",
+        "tests/fixtures/tails.json",
+        "tests/fixtures/unknown_members.json",
+        "tests/fixtures/version_2.json",
+    ],
+)
+
+# The exit record `exited.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/exited.json",
+    src = "tests/fixtures/exited.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)
+
+# The exit record `exited_negative.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/exited_negative.json",
+    src = "tests/fixtures/exited_negative.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)
+
+# The exit record `failed_escapes.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/failed_escapes.json",
+    src = "tests/fixtures/failed_escapes.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)
+
+# The exit record `file_cut.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/file_cut.json",
+    src = "tests/fixtures/file_cut.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)
+
+# The exit record `tails.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/tails.json",
+    src = "tests/fixtures/tails.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)
+
+# The exit record `unknown_members.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/unknown_members.json",
+    src = "tests/fixtures/unknown_members.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)
+
+# The exit record `version_2.json`, which the Mojo package src/js_supervise reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/version_2.json",
+    src = "tests/fixtures/version_2.json",
+    mode = "reference",
+    visibility = ["//src/js_supervise:"],
+)

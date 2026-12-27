@@ -1,0 +1,4 @@
+{ "version": 1, "added": {"anything": [1, 2]},
+ "end": {"exited": 7}, "finished_ms": 1234,
+ "stdout": {"tail": "6f75740a", "total": 4, "file_cut": false, "added": true},
+ "stderr": {"tail": "6572720a", "total": 9, "file_cut": true} }

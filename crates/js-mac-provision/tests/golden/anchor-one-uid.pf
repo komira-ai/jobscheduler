@@ -1,0 +1,6 @@
+# js-mac-provision: egress of pool uids 701-701 (anchor a). Generated; do not edit.
+block return out quick inet proto { tcp, udp } from any to 169.254.0.0/16 user 701
+pass out quick on lo0 inet proto { tcp, udp } from 127.0.0.0/8 to 127.0.0.0/8 user 701 keep state
+pass out quick inet proto tcp from any to 192.0.2.10 port 443 user 701 keep state
+block return out quick inet6 proto { tcp, udp } from any to any user 701
+block return out quick proto { tcp, udp } from any to any user 701

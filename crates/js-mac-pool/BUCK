@@ -1,3 +1,183 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The golden file `allow_macos14_bare.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/allow_macos14_bare.sb",
+    src = "tests/goldens/allow_macos14_bare.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `allow_macos14_two_trees.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/allow_macos14_two_trees.sb",
+    src = "tests/goldens/allow_macos14_two_trees.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `allow_macos15_bare.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/allow_macos15_bare.sb",
+    src = "tests/goldens/allow_macos15_bare.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `allow_macos26_bare.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/allow_macos26_bare.sb",
+    src = "tests/goldens/allow_macos26_bare.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `allow_macos27_bare.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/allow_macos27_bare.sb",
+    src = "tests/goldens/allow_macos27_bare.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `job_all.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/job_all.sb",
+    src = "tests/goldens/job_all.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `job_homes.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/job_homes.sb",
+    src = "tests/goldens/job_homes.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `job_remote.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/job_remote.sb",
+    src = "tests/goldens/job_remote.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `job_trees.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/job_trees.sb",
+    src = "tests/goldens/job_trees.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_loopback.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_loopback.sb",
+    src = "tests/goldens/open_loopback.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_loopback_unix.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_loopback_unix.sb",
+    src = "tests/goldens/open_loopback_unix.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_off.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_off.sb",
+    src = "tests/goldens/open_off.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_off_bare.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_off_bare.sb",
+    src = "tests/goldens/open_off_bare.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_off_host_ports.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_off_host_ports.sb",
+    src = "tests/goldens/open_off_host_ports.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_off_local_mounts.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_off_local_mounts.sb",
+    src = "tests/goldens/open_off_local_mounts.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_off_mounts.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_off_mounts.sb",
+    src = "tests/goldens/open_off_mounts.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_on.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_on.sb",
+    src = "tests/goldens/open_on.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `open_ports.sb`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/open_ports.sb",
+    src = "tests/goldens/open_ports.sb",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `trace_macos26.tsv`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/trace_macos26.tsv",
+    src = "tests/goldens/trace_macos26.tsv",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)
+
+# The golden file `trace_macos27.tsv`, which the Mojo package src/js_mac_pool reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/goldens/trace_macos27.tsv",
+    src = "tests/goldens/trace_macos27.tsv",
+    mode = "reference",
+    visibility = ["//src/js_mac_pool:"],
+)

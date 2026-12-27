@@ -113,6 +113,7 @@ filegroup(
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_bundle:js_bundle",
         "//src/js_caps:js_caps",
         "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",
@@ -122,6 +123,8 @@ filegroup(
         "//src/js_job_surface:js_job_surface",
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_mac_pool:js_mac_pool",
+        "//src/js_mac_provision:js_mac_provision",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
         "//src/js_sched:js_sched",
@@ -129,6 +132,8 @@ filegroup(
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",
         "//src/js_state_testdb:js_state_testdb",
+        "//src/js_supervise:js_supervise",
+        "//src/js_treestore:js_treestore",
         "//src/js_types:js_types",
         "//src/js_whole:js_whole",
         "//src/js_wire:js_wire",
