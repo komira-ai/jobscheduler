@@ -29,9 +29,9 @@
 # the machine's `/proc` and `chown` are a `HostView`, a start that failed
 # blind sets `blind()` where Rust marks the `RuntimeError`, the warning about
 # a Docker without swap accounting is `warnings()`, and when `ps` fails after
-# a failed `inspect`, `stop` or `rm` the first failure is the error, not
-# `ps`'s. Not ported: the job's environment and run files, the native body,
-# the crun runtime, `system_runner`, and non-UTF-8 paths.
+# a failed `inspect`, `stop` or `rm` the failure of `ps` is the error, as in
+# Rust's `gone_or`. Not ported: the job's environment and run files, the
+# native body, the crun runtime, `system_runner`, and non-UTF-8 paths.
 # =============================================================================
 
 from clock import Clock

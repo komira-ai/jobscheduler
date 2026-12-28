@@ -25,3 +25,27 @@ it requires that the container's process is in the agent's own `/proc`; a failed
 
 Not ported: the job's environment and run files (a `RunSpec` of `js_agent_core` carries neither), the native body, the
 crun runtime, `system_runner` and paths that are not UTF-8.
+
+The runtime is built over a `CommandRunner`, so the package's scripted engine (`js_agent_engine.fake`) stands for the
+`docker` command in a test. The example starts a run, polls it, reads the `create` the engine was called with, and
+removes the container again.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_agent_engine.fake import docker, open_docker, spec
+
+var world = docker()
+var rt = open_docker(world)
+var id = rt.create_and_start(spec("r1"))
+assert_true(rt.poll(id).is_running())
+
+# The engine was asked to create the container of run `r1`, named after the agent and the run.
+var create = world.calls_of("create")[0].copy()
+assert_equal(create[0], "create")
+assert_true(len(world.ids()) == 1)
+assert_true(("--name") in create)
+
+rt.remove(id)
+assert_equal(String(" ").join(world.calls_of("rm")[0]), "rm --force --volumes -- " + id.id)
+assert_equal(len(world.ids()), 0)
+```

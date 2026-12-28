@@ -27,10 +27,12 @@
 from std.memory import ArcPointer
 from std.os import mkdir, remove
 from std.os.path import realpath
+from std.pathlib import Path
 from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_false, assert_true
 
 from clock import ManualClock
+from encoding import pem_decode
 from libc.at_calls import at_cwd, fchmodat, symlinkat
 from libc.process_calls import geteuid
 
@@ -589,13 +591,34 @@ def test_the_daemons_connect_says_what_the_client_could_not_use() raises:
 
 
 def test_the_daemons_connect_uses_the_certificate_the_agent_registered_with() raises:
-    """The daemon's connect makes a connection when the host certificate can be used, and sends nothing.
+    """The client the daemon's connect returns, used against a loopback stand-in, presents the host certificate the agent
+    registered with (the DER of the certificate file, byte for byte, and not the CA's) and asks for the route of its own
+    host.
 
-    Catches: a connect that refuses a usable certificate."""
-    var connector = HttpHoldConnector(
-        "https://localhost:1", String(HOST_CERT), String(HOST_KEY), Optional[String](String(CA_CERT)), String(HOST)
+    Catches: a connect that presents another certificate or none, and one that asks for another host's route."""
+    var answers = List[Canned]()
+    answers.append(
+        Canned.json(
+            200,
+            '{"id":"h1","state":"live","epoch":1,"leases":0,"releasing":false,"already_cordoned":false,'
+            + '"cordon":{"expires_at_ms":9000,"expires_in_ms":60000}}',
+        )
     )
-    _ = connector.connect()
+    var standin = StandIn.start(answers^)
+    var connector = HttpHoldConnector(
+        standin.url(), String(HOST_CERT), String(HOST_KEY), Optional[String](String(CA_CERT)), String(HOST)
+    )
+    var client = connector.connect()
+    _ = client.cordon(60)
+    var heard = standin.finish()
+    assert_equal(len(heard), 1)
+    assert_equal(heard[0].path, "/v1/hosts/h1:cordon")
+    assert_equal(heard[0].body, '{"lease_secs":60}')
+    var registered = pem_decode(Path(String(HOST_CERT)).read_text(), "CERTIFICATE")
+    var authority = pem_decode(Path(String(CA_CERT)).read_text(), "CERTIFICATE")
+    assert_true(len(registered) > 0)
+    assert_true(heard[0].client_leaf == registered, "the registered certificate was presented")
+    assert_true(heard[0].client_leaf != authority)
 
 
 def test_the_keeper_asks_a_real_server_for_the_hour_with_no_holder() raises:

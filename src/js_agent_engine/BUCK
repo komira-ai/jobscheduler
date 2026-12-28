@@ -83,6 +83,7 @@ mojo_library(
         "tests/test_engine_seccomp.mojo",
         "tests/test_engine_settings.mojo",
         "tests/test_engine_subid.mojo",
+        "tests/test_system_host_integration.mojo",
     ],
     visibility = ["PUBLIC"],
 )
