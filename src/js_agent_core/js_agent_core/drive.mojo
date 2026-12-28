@@ -19,7 +19,11 @@
 #
 # A refusal for good ends the loop with `Exit.fatal`: the worker is closed and
 # asked to stop every run, as Rust does for a session whose runs no next
-# process can adopt. A worker that is gone ends it with `Exit.failed`.
+# process can adopt. A worker that is gone ends it with `Exit.failed`. Rust
+# then waits, up to a bound, for the stops to land and rescues the runs it
+# could not stop; here the stops are queued on the worker, which carries them
+# out before its owner's `shutdown` joins it, and the rescue comes with the
+# container runtime it reads (below).
 #
 # Every note, and every line the session's worker and dispatch poller want
 # printed, goes to `log` as one line that starts `js-agent: `.
@@ -161,7 +165,7 @@ def drive[
         if step.is_fatal():
             return _refused(session, step.fatal.take(), log)
         if step.is_failed():
-            return Exit.failed(step.why^)
+            return Exit.failed(step.why.copy())
         if step.note:
             log.write("js-agent: ", step.note.value(), "; next in ", step.after_ms, "ms\n")
         if sleeper.sleep(step.after_ms) == Wake.Stop:
@@ -223,7 +227,7 @@ def _beat[T: Transport, J: Jitter, C: Clock & Copyable, W: Writer](mut session: 
     if step.is_fatal():
         return _Beat(0, _refused(session, step.fatal.take(), log))
     if step.is_failed():
-        return _Beat(0, Exit.failed(step.why^))
+        return _Beat(0, Exit.failed(step.why.copy()))
     if step.note:
         log.write("js-agent: ", step.note.value(), "\n")
     return _Beat(step.after_ms, None)
@@ -233,4 +237,9 @@ def _leave[T: Transport, J: Jitter, C: Clock & Copyable, W: Writer](session: Ses
     """The end of a drain, with a line when something is left."""
     if session.drain_left():
         log.write("js-agent: draining: a run or a result is left; the next start adopts what still exists\n")
+    elif session.jobs_left():
+        log.write(
+            "js-agent: draining: only the runs whose checks found the taint are left; they leave with the taint,"
+            " which the next start reads from the marker again\n"
+        )
     return Exit.stopped()

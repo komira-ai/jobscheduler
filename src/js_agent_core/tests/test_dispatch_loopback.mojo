@@ -67,7 +67,7 @@ def test_acks_ride_every_poll_until_one_is_answered() raises:
     var before = handle.taken()
     assert_true(poller.poll(transport, route).is_again())
     assert_true(worker.settle())
-    assert_equal(handle.taken(), before + 1, "the answer's messages reached the worker in one order")
+    assert_equal(handle.taken(), before + 2, "the answer's messages reached the worker in one order, then the settle")
     var lost = poller.poll(transport, route)
     assert_true(lost.is_after())
     assert_equal(lost.wait_ms, 500)

@@ -4,18 +4,21 @@
 # a session with a worker drains: the worker takes no new job, the heartbeats go on while a run or
 # an unacknowledged result is left, the runs are stopped once the drain's wait has passed and the
 # loop ends after its settle time or once a heartbeat listed nothing; a refusal for good stops every
-# run; a worker that ended ends the loop. Time passes only in a scripted sleeper, which counts the
+# run; a worker that ended ends the loop; runs a check blocked hold no drain and are named when
+# they are all that is left. Time passes only in a scripted sleeper, which counts the
 # waits asked for; the worker's state is settled before each check.
 #
 # Catches: a stop that ends without telling the server (it would lease the host until the grace
 # ran out), a drain that ends while a result is unacknowledged without saying so, a drain that never
-# stops its runs or never ends, a refusal for good that leaves runs going, and a log line that
+# stops its runs or never ends, a drain that waits out its whole time on runs only the taint's end
+# frees, a refusal for good that leaves runs going, and a log line that
 # differs from the Rust agent's.
 
 from std.testing import assert_equal, assert_false, assert_true
 
 from clock import ManualClock
 
+from js_agent_core.checks import CheckFinding
 from js_agent_core.contact import Contact
 from js_agent_core.drive import Exit, Sleeper, Wake, drive
 from js_agent_core.fake import (
@@ -32,7 +35,7 @@ from js_agent_core.fake import (
 from js_agent_core.session import WORKER_ENDED, Drain, Session
 from js_agent_core.verdict import Fatal
 from js_agent_core.worker import Handoff
-from js_wire import Heartbeat, Hello, Phase
+from js_wire import Ack, Heartbeat, HeartbeatReply, Hello, JobResultAck, Phase
 
 comptime _S = Session[ScriptedTransport, FixedJitter, ManualClock]
 comptime HELLO = (
@@ -76,7 +79,7 @@ def test_a_stop_ends_a_session_without_jobs_after_one_draining_heartbeat() raise
     transport.answer(503, '{"error":"overloaded"}', UInt64(30_000))
     transport.answer(200, "{}")
     var session = _session(transport)
-    var sleeper = ScriptedSleeper([Wake.Elapsed, Wake.Elapsed])
+    var sleeper = ScriptedSleeper([Wake.Elapsed])
     var log = String()
     var exit = drive(session, sleeper, log)
     assert_true(exit == Exit.stopped())
@@ -234,6 +237,45 @@ def test_a_refusal_for_good_during_a_drain_stops_every_run() raises:
     worker.shutdown()
 
 
+def test_a_drain_with_only_blocked_runs_left_ends_at_once_and_says_so() raises:
+    var fake = FakeRuntime()
+    var checks = FakeChecks()
+    var clock = ManualClock(start_ns=START_NS)
+    var worker = FakeWorker.start(boot(fresh_config(), fake, checks, clock), clock, UInt64.MAX)
+    assert_true(worker.try_deliver(reply_of(job_start("r1", "a1"))) == Handoff.Taken)
+    assert_true(worker.settle())
+    checks.find("r1", CheckFinding.found_unchecked("processes-unreadable", "no proc"))
+    assert_true(fake.exit("r1", 0))
+    assert_true(worker.try_deliver(HeartbeatReply()) == Handoff.Taken)
+    assert_true(worker.settle())
+    var acks = List[JobResultAck]()
+    acks.append(JobResultAck("r1", Ack.Accepted))
+    assert_true(worker.try_deliver(HeartbeatReply(job_acks=acks^)) == Handoff.Taken)
+    assert_true(worker.settle())
+    var held = worker.snapshot()
+    assert_equal(len(held.blocked), 1, "the check finding blocked the run")
+    assert_false(held.is_empty(), "the blocked run is still held")
+    var transport = ScriptedTransport()
+    transport.answer(200, WELCOME)
+    transport.answer(200, "{}")
+    var session = _session(transport)
+    session.set_jobs(worker.handle(), Drain(10_000, 5_000), Contact())
+    assert_false(session.drain_left(), "a blocked run with no result holds no drain")
+    assert_true(session.jobs_left())
+    var sleeper = ScriptedSleeper([Wake.Stop])
+    var log = String()
+    assert_true(drive(session, sleeper, log).is_stopped())
+    assert_equal(len(transport.posted()), 2, "one draining heartbeat, then the drain ends")
+    assert_true(
+        log.endswith(
+            "js-agent: draining: only the runs whose checks found the taint are left; they leave with the taint,"
+            " which the next start reads from the marker again\n"
+        ),
+        log,
+    )
+    worker.shutdown()
+
+
 def main() raises:
     test_a_stop_ends_a_session_without_jobs_after_one_draining_heartbeat()
     test_a_stop_before_any_welcome_sends_nothing_more()
@@ -243,4 +285,5 @@ def main() raises:
     test_a_drain_with_nothing_held_ends_after_one_heartbeat()
     test_a_second_stop_ends_a_drain()
     test_a_refusal_for_good_during_a_drain_stops_every_run()
+    test_a_drain_with_only_blocked_runs_left_ends_at_once_and_says_so()
     print("test_drive: PASS")

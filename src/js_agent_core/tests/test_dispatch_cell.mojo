@@ -115,7 +115,7 @@ def test_an_answer_that_is_not_a_reply_is_a_failure_and_keeps_the_acks() raises:
     transport.answer(200, '{"messages":[' + _stop("j1", A1) + "]}")
     transport.answer(200, "not json")
     transport.answer(200, '{"messages":7}')
-    transport.answer(200, '{"messages":[{"kind":"stop","job_id":"j2","allocation_id":"short"}]}')
+    transport.answer(200, '{"messages":[{"kind":"stop","job_id":"j2","allocation_id":"bad id"}]}')
     transport.answer(200, '{"messages":[]}')
     var poller = _P(worker.handle(), FixedJitter(100), clock)
     var route = Route(String("mac-01"), 9, String("session-0001"))

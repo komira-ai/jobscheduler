@@ -123,6 +123,9 @@ struct Snapshot(Copyable, Movable):
     var tainted: Bool
     # The whole-node lease the host is held for.
     var exclusive: Optional[String]
+    # The runs a check blocked: their container and scratch are gone, and they
+    # leave only when the taint clears.
+    var blocked: List[String]
 
     def __init__(out self):
         """An empty snapshot."""
@@ -131,6 +134,7 @@ struct Snapshot(Copyable, Movable):
         self.taint = None
         self.tainted = False
         self.exclusive = None
+        self.blocked = List[String]()
 
     @staticmethod
     def of[R: Runtime, H: CheckHook, C: Clock](life: Lifecycle[R, H, C]) -> Self:
@@ -141,7 +145,12 @@ struct Snapshot(Copyable, Movable):
         snap.taint = life.pending_taint()
         snap.tainted = life.is_tainted()
         snap.exclusive = life.exclusive()
+        snap.blocked = life.blocked()
         return snap^
+
+    def is_empty(self) -> Bool:
+        """Whether the agent holds nothing and owes nothing."""
+        return len(self.jobs) == 0 and len(self.retired) == 0
 
 
 comptime _REPLY: UInt8 = 0

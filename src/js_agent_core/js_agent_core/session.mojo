@@ -177,9 +177,24 @@ def _says_nothing(reply: HeartbeatReply) -> Bool:
 
 
 def drain_waits(snapshot: Snapshot) -> Bool:
-    """Whether a drain waits on what `snapshot` holds: a job (running, or a
-    result the server has not acknowledged) or a retired job id."""
-    return len(snapshot.jobs) > 0 or len(snapshot.retired) > 0
+    """Whether a drain waits on what `snapshot` holds: a job that is not
+    blocked (`Snapshot.blocked`), a job's result or a retired job id the
+    server has not acknowledged. A blocked job's container and scratch are
+    gone and it leaves only when the taint clears, which no wait of the drain
+    brings about: a tainted agent that holds nothing else leaves at once."""
+    if len(snapshot.retired) > 0:
+        return True
+    for job in snapshot.jobs:
+        if job.result or not _listed(snapshot.blocked, job.job_id):
+            return True
+    return False
+
+
+def _listed(ids: List[String], id: String) -> Bool:
+    for listed in ids:
+        if listed == id:
+            return True
+    return False
 
 
 struct Session[T: Transport, J: Jitter, C: Clock & Copyable](Movable):
@@ -297,6 +312,11 @@ struct Session[T: Transport, J: Jitter, C: Clock & Copyable](Movable):
         """Whether a drain still waits: the worker holds a job, a job's result
         or a retired job id the server has not acknowledged."""
         return Bool(self._jobs) and drain_waits(self._jobs.value().snapshot())
+
+    def jobs_left(self) -> Bool:
+        """Whether the worker holds or owes anything at all, blocked runs
+        included."""
+        return Bool(self._jobs) and not self._jobs.value().snapshot().is_empty()
 
     def stop_jobs(mut self):
         """Asks the worker to stop every run it holds."""

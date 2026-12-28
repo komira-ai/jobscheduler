@@ -205,7 +205,7 @@ struct _Serve(IoWork):
             if len(chain) > 0:
                 leaf = chain[0].copy()
             var request = _read_request(conn)
-            self.heard.append(Heard(request[0], request[1], leaf^))
+            self.heard.append(Heard(request[0].copy(), request[1].copy(), leaf^))
             if not canned.lost:
                 _send_all(
                     conn,

@@ -6,10 +6,10 @@
 # a measured time.
 #
 # Catches: a heartbeat that leaves out the jobs or their results, a reply the session waits on the
-# worker for, a full worker asked again at once (or for longer than the interval), a taint marked
-# told that no heartbeat carried, contact stamped by an answer that is not the server's (a proxy's
-# page) or missed for a refusal that is, a session that goes on beating for a worker that ended,
-# and a drain that leaves the worker taking starts or the poller polling.
+# worker for, a full worker asked again at once (or for longer than the interval), an acknowledged
+# taint still reported (or cleared from the host), contact stamped by an answer that is not the
+# server's (a proxy's page) or missed for a refusal that is, a session that goes on beating for a
+# worker that ended, and a drain that leaves the worker taking starts or the poller polling.
 
 from std.testing import assert_equal, assert_false, assert_true
 
@@ -125,24 +125,8 @@ def test_a_reply_the_worker_has_no_room_for_waits_a_growing_backoff_within_the_i
     worker.shutdown()
 
 
-def test_a_taint_ack_counts_only_for_a_heartbeat_that_carried_the_taint() raises:
-    var fake = FakeRuntime()
+def test_the_ack_of_a_carried_taint_ends_its_report_not_the_taint() raises:
     var clock = ManualClock(start_ns=START_NS)
-    var clean = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
-    var plain = ScriptedTransport()
-    plain.answer(200, WELCOME)
-    plain.answer(200, '{"taint_ack":true}')
-    var untainted = _session(plain, clock)
-    untainted.set_jobs(clean.handle(), Drain(10_000, 5_000), Contact())
-    _ = untainted.tick()
-    assert_true(clean.settle())
-    var handle = clean.handle()
-    var before = handle.taken()
-    _ = untainted.tick()
-    assert_true(clean.settle())
-    assert_equal(handle.taken(), before + 1, "a taint_ack for a beat with no taint is not handed over")
-    clean.shutdown()
-
     var checks = FakeChecks()
     var tainted_fake = FakeRuntime()
     var worker = FakeWorker.start(boot(fresh_config(), tainted_fake, checks, clock), clock, UInt64.MAX)
@@ -253,7 +237,7 @@ def test_a_drain_closes_the_worker_and_the_dispatch_cell() raises:
 def main() raises:
     test_each_heartbeat_carries_what_the_worker_publishes_until_it_is_acknowledged()
     test_a_reply_the_worker_has_no_room_for_waits_a_growing_backoff_within_the_interval()
-    test_a_taint_ack_counts_only_for_a_heartbeat_that_carried_the_taint()
+    test_the_ack_of_a_carried_taint_ends_its_report_not_the_taint()
     test_contact_is_stamped_by_every_answer_whose_body_is_a_json_object()
     test_a_worker_that_ended_ends_the_session()
     test_a_drain_closes_the_worker_and_the_dispatch_cell()

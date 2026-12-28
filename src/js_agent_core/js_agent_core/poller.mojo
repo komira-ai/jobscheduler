@@ -202,7 +202,7 @@ struct Poller[J: Jitter, C: Clock & Copyable](Movable):
             var answer = transport.post(String(DISPATCH_PATH), poll.encode())
             if answer.status != 200:
                 return self._fail("it was answered " + String(answer.status), answer.retry_after_ms)
-            return self._answered(answer.body^)
+            return self._answered(answer.body.copy())
         except:
             return self._fail(String("it got no answer"), None)
 
