@@ -134,10 +134,11 @@ def _keys(hello: Hello, prefix: String) -> String:
 def test_the_hello_reports_start_fence_only_when_enforced() raises:
     """`start-fence`, `silence-bound`, `held-beat`, `dispatch-poll` and
     `load-admission` are reported as `true`, beside `per-job`, by the hello of
-    an agent that runs containers, and the hello still validates. It catches a
-    server never told that a container agent enforces fences, one never told it
-    may end the jobs of a silent host because the agent stops them first, and
-    one never told it may hold the agent's heartbeat."""
+    an agent that runs containers, and the hello still validates.
+
+    Catches: a server never told that a container agent enforces fences, one never told it may
+    end the jobs of a silent host because the agent stops them first, and one never told it may
+    hold the agent's heartbeat."""
     var contained = _none()
     for key in _list(
         "per-job",
@@ -155,9 +156,10 @@ def test_a_container_agent_reports_its_runtime_and_mode() raises:
     """The hello of a container agent says `runtime=container` and
     `exec=container` beside `os`, reports `egress=none` and no `egress-ports`,
     leaves out `gpu-passthrough`, the scratch quota, `run-files`, `log-upload`
-    and `gpu-toolkit` when nothing gave them, and keeps `os` as it was. It
-    catches an agent that does not say how it runs jobs (every pool with a mode
-    would refuse it), and one that claims what it was not given."""
+    and `gpu-toolkit` when nothing gave them, and keeps `os` as it was.
+
+    Catches: an agent that does not say how it runs jobs (every pool with a mode would refuse
+    it), and one that claims what it was not given."""
     var hello = _none()
     assert_equal(_cap(hello, "runtime"), "container")
     assert_equal(_cap(hello, "exec"), "container")
@@ -183,9 +185,9 @@ def test_the_flags_of_the_runtime_are_reported_as_given() raises:
     """`gpu-passthrough` is `true` when the runtime gives the GPUs it books,
     `run-files` when there is a files root, `log-upload` when the runtime
     uploads live logs, and the scratch quota is the pair `scratch-quota` =
-    `project` and `scratch-default-gib` = the default, each only when asked. It
-    catches a capability reported without its flag and a flag whose
-    capability is lost."""
+    `project` and `scratch-default-gib` = the default, each only when asked.
+
+    Catches: a capability reported without its flag and a flag whose capability is lost."""
     var hello = _hello(0)
     var commands = FakeCommands()
     var warnings = report(hello, None, commands, True, Optional[UInt64](UInt64(20)), True, NetworkCeiling(), True)
@@ -209,8 +211,10 @@ def test_a_native_agents_job_half_reports_per_job_start_fence_held_beat_and_laye
     """The job half of a native agent's hello (`report_native_jobs`) is
     `per-job`, `start-fence`, `silence-bound`, `held-beat`, `dispatch-poll`,
     `load-admission` and `layered-rootfs`, each `true`, and the hello still
-    validates. It catches a native agent that hides that it takes job starts
-    and gives mounts, so no server sends it the kbf action jobs."""
+    validates.
+
+    Catches: a native agent that hides that it takes job starts and gives mounts, so no server
+    sends it the kbf action jobs."""
     var native = _hello(1)
     report_native_jobs(native, False)
     for key in _list(
@@ -229,9 +233,10 @@ def test_a_native_agents_job_half_reports_per_job_start_fence_held_beat_and_laye
 def test_a_native_hello_reports_local_mounts_and_unix_sockets_when_it_runs_them() raises:
     """A native agent's hello reports `local-mounts` always, and
     `unix-sockets` only when the agent runs the level `loopback_unix`, each as
-    `true`, and the hello still validates. It catches a Mac agent that hides
-    what it gives a job, so a server never places the job, and one that reports
-    Unix sockets it refuses."""
+    `true`, and the hello still validates.
+
+    Catches: a Mac agent that hides what it gives a job, so a server never places the job, and
+    one that reports Unix sockets it refuses."""
     var cases = List[Bool]()
     cases.append(False)
     cases.append(True)
@@ -247,7 +252,10 @@ def test_a_native_hello_reports_local_mounts_and_unix_sockets_when_it_runs_them(
 def test_per_job_alone_reports_the_six_job_keys() raises:
     """`report_per_job` puts exactly the six job keys into a hello and nothing
     else of the host contract: no `layered-rootfs`, no `runtime`, no
-    `local-mounts`."""
+    `local-mounts`.
+
+    Catches: a `report_per_job` that also reports `layered-rootfs` or `local-mounts`, so a host
+    claims what it cannot give, or one that leaves out a job key."""
     var hello = _hello(0)
     report_per_job(hello)
     assert_equal(len(hello.capabilities), 7)
@@ -258,8 +266,9 @@ def test_per_job_alone_reports_the_six_job_keys() raises:
 
 def test_layered_rootfs_and_run_files_are_reported_only_when_given() raises:
     """`report_layered` and `report_run_files` set their key as `true` for
-    `True` and leave the hello as it was for `False`. It catches a key set by
-    the call, and not by its answer."""
+    `True` and leave the hello as it was for `False`.
+
+    Catches: a key set by the call, and not by its answer."""
     var hello = _hello(0)
     report_layered(hello, False)
     report_run_files(hello, False)
@@ -274,8 +283,10 @@ def test_layered_rootfs_and_run_files_are_reported_only_when_given() raises:
 def test_the_agent_reports_log_upload_on_the_crun_and_native_runtimes_only() raises:
     """`log-upload` is in the hello of an agent whose runtime uploads live logs
     (the crun agent reports with `log_upload` set) and in no other: not an
-    engine agent's. It catches a server that sends a sink to an agent that
-    cannot upload, and one never told that a crun agent can."""
+    engine agent's.
+
+    Catches: a server that sends a sink to an agent that cannot upload, and one never told that
+    a crun agent can."""
     var crun = _hello(1)
     var commands = FakeCommands()
     var warnings = report(crun, None, commands, False, None, False, NetworkCeiling(), True)
@@ -291,9 +302,10 @@ def test_egress_ports_is_advertised_only_when_forwarding_is_possible() raises:
     with ports `80` and `8000-8010` carries `egress=open` and
     `egress-ports=80,8000-8010`; `allow-list` with port `8080` carries
     `egress-ports=8080`; `open` with no port carries none. The wire's reader reads
-    each back as the agent's ceiling, and every hello is valid. It catches a
-    container agent that does not say its ceiling, says it under another key,
-    claims ports where nothing forwards them, or hides the ports it forwards."""
+    each back as the agent's ceiling, and every hello is valid.
+
+    Catches: a container agent that does not say its ceiling, says it under another key, claims
+    ports where nothing forwards them, or hides the ports it forwards."""
     var none = _none()
     assert_equal(_cap(none, "egress"), "none")
     assert_equal(_cap(none, "egress-ports"), "absent")
@@ -332,10 +344,11 @@ def test_egress_ports_is_advertised_only_when_forwarding_is_possible() raises:
 def test_egress_target_is_reported_under_a_wired_ceiling_only() raises:
     """The capability `egress-target` is `yes` in the hello of an agent whose
     ceiling is `allow-list` or `open`, and is not there for the ceiling
-    `none`, and the hello still validates. It catches a server that never
-    learns an agent keeps the class's list apart (and so never sends it a
-    target job), and one that is told so by an agent that would give such a
-    job the host's list."""
+    `none`, and the hello still validates.
+
+    Catches: a server that never learns an agent keeps the class's list apart (and so never
+    sends it a target job), and one that is told so by an agent that would give such a job the
+    host's list."""
     assert_equal(_cap(_none(), "egress-target"), "absent")
     for level in [JobNetwork.AllowList, JobNetwork.Open]:
         var hello = _reported(_ceiling(level, List[String]()))
@@ -346,8 +359,10 @@ def test_egress_target_is_reported_under_a_wired_ceiling_only() raises:
 def test_host_jobs_is_reported_only_with_the_flag() raises:
     """`host-jobs` is reported as `true` only by an agent started with
     `--allow-host-jobs`, that hello still validates, and without the flag the
-    key is absent. It catches a server sent to taint a host whose agent cannot
-    launch the host job, and one never told that a crun agent can."""
+    key is absent.
+
+    Catches: a server sent to taint a host whose agent cannot launch the host job, and one never
+    told that a crun agent can."""
     var allowed = _none()
     report_host_jobs(allowed, True)
     assert_equal(_cap(allowed, "host-jobs"), "true")
@@ -362,9 +377,10 @@ def test_fuse_keys_are_reported_only_where_the_flag_and_the_probe_agree() raises
     `--allow-fuse-jobs` whose probe passed (the second only where io_uring is
     usable too), each failed condition is one exact warning, a hello that carries
     them still validates, and an agent without the flag reports neither and
-    says nothing even over a probe that failed. It catches a host that offers
-    the device it cannot give, and one that is never told its operator's flag
-    did nothing."""
+    says nothing even over a probe that failed.
+
+    Catches: a host that offers the device it cannot give, and one that is never told its
+    operator's flag did nothing."""
     var both = _none()
     assert_equal(len(report_fuse(both, True, None, None)), 0)
     assert_equal(_keys(both, "fuse-"), "fuse-jobs,fuse-uring")
@@ -401,9 +417,10 @@ def test_the_fuse_device_key_is_reported_only_where_the_flag_and_the_probe_agree
     `--allow-fuse-device` whose probe passed, and then alone (no `fuse-jobs` or
     `fuse-uring`), a failed probe is one exact warning and no key, a hello that
     carries it validates, and an agent without the flag reports nothing and says
-    nothing even over a probe that failed. It catches a host that offers the
-    device it cannot give, the device-only flag reporting the capability mode's
-    key, and an operator never told the flag did nothing."""
+    nothing even over a probe that failed.
+
+    Catches: a host that offers the device it cannot give, the device-only flag reporting the
+    capability mode's key, and an operator never told the flag did nothing."""
     var fit = _none()
     assert_equal(len(report_fuse_device(fit, True, None)), 0)
     assert_equal(_keys(fit, "fuse-"), "fuse-device")
@@ -427,10 +444,10 @@ def test_the_fuse_device_key_is_reported_only_where_the_flag_and_the_probe_agree
 def test_mount_providers_are_reported_only_where_layered_rootfs_is() raises:
     """`mount-provider.<name>` is reported as `true` for each provider the agent
     was given where it reports layered rootfs (or VM mounts), and for none
-    where it does not or where it was given none, and such a hello validates. It
-    catches a server told to place a job that names a provider on a host that
-    cannot give the layer or mount, and a provider the agent was given that its
-    hello never names."""
+    where it does not or where it was given none, and such a hello validates.
+
+    Catches: a server told to place a job that names a provider on a host that cannot give the
+    layer or mount, and a provider the agent was given that its hello never names."""
     var names = List[String]()
     names.append("tierstore")
     names.append("scratch-cache")
@@ -451,10 +468,10 @@ def test_the_toolkit_is_reported_from_its_hook() raises:
     """`gpu-toolkit` is reported when the host offers GPUs and the hook exits 0
     (and the hook ran, with the `PATH` of the system directories and nothing
     else), is left out with a warning that carries the runner's reason when the
-    hook fails, and the hook is not run at all when the host offers no GPU. It
-    catches a toolkit reported without a check, one reported after a failed
-    check, a check run for a host that has nothing to use it on, and a hook that
-    inherits the agent's environment."""
+    hook fails, and the hook is not run at all when the host offers no GPU.
+
+    Catches: a toolkit reported without a check, one reported after a failed check, a check run
+    for a host that has nothing to use it on, and a hook that inherits the agent's environment."""
     var hook = ToolkitHook.from_path(Optional[String](HOOK))
     var ok = FakeCommands().with_output(String(HOOK) + " ", "")
     var hello = _hello(1)
@@ -495,7 +512,10 @@ def test_the_toolkit_is_reported_from_its_hook() raises:
 def test_the_toolkit_hook_must_be_an_absolute_path() raises:
     """`ToolkitHook.from_path` gives no hook for no flag, a hook for an absolute
     path, and refuses a path that is not absolute naming the flag and the path:
-    it would be looked up in whatever directory the agent is in."""
+    it would be looked up in whatever directory the agent is in.
+
+    Catches: a relative hook path accepted, so the check runs whatever of that name is in the
+    agent's directory."""
     assert_false(Bool(ToolkitHook.from_path(None)))
     assert_true(Bool(ToolkitHook.from_path(Optional[String]("/usr/bin/check"))))
     var said = String("accepted")

@@ -132,8 +132,9 @@ def _rendered(name: String) raises -> String:
 def test_each_host_makes_the_hello_of_its_expect_file() raises:
     """For each listed fixture, the command line of the host read and offered over
     the fake machine of the host gives exactly the text of its `.expect.txt`: the
-    compact hello and the warnings in order, or the refusal. It catches a hello
-    that differs from the Rust agent's by a member, a figure, an order or a
+    compact hello and the warnings in order, or the refusal.
+
+    Catches: a hello that differs from the Rust agent's by a member, a figure, an order or a
     word."""
     for name in _names():
         assert_equal(_rendered(name), _read(name + ".expect.txt"), name)
@@ -141,8 +142,9 @@ def test_each_host_makes_the_hello_of_its_expect_file() raises:
 
 def test_the_foreign_owner_fixture_is_refused_by_name() raises:
     """The host whose facts file is owned by uid 4242 (neither root nor the agent's
-    user) is refused, and the refusal names the file and the uid. It catches a
-    facts file of another user being believed."""
+    user) is refused, and the refusal names the file and the uid.
+
+    Catches: a facts file of another user being believed."""
     var text = _rendered("linux_facts_foreign_owner")
     assert_true(text.startswith("refused: "), text)
     assert_true("4242" in text, text)
@@ -150,7 +152,10 @@ def test_the_foreign_owner_fixture_is_refused_by_name() raises:
 
 def test_a_detected_key_fixture_is_refused_by_name() raises:
     """The host whose command line sets a detected capability is refused, naming
-    the capability, with no hello."""
+    the capability, with no hello.
+
+    Catches: a detected capability set by the operator and a hello made anyway, or a refusal
+    that does not name the key."""
     var text = _rendered("linux_detected_key")
     assert_true(text.startswith("refused: --capability: "), text)
     assert_true(" is detected and cannot be set" in text, text)
@@ -158,8 +163,9 @@ def test_a_detected_key_fixture_is_refused_by_name() raises:
 
 def test_a_fixture_that_is_not_refused_says_hello_first() raises:
     """The fixtures that make a hello start with its JSON object and end with a
-    line break, and carry no refusal. It catches an expect file whose first line
-    is not the hello."""
+    line break, and carry no refusal.
+
+    Catches: an expect file whose first line is not the hello."""
     for name in List[String]("linux_two_a100", "linux_limited", "linux_machine_id"):
         var text = _rendered(name)
         assert_true(text.startswith('{"protocol":{"min":1,"max":1},'), text)
@@ -178,8 +184,9 @@ def _sorted(var names: List[String]) -> List[String]:
 
 def test_the_fixture_directory_holds_the_listed_files() raises:
     """The staged directory holds exactly the files of the listed fixtures (a
-    `.host.json` and a `.expect.txt` each) and `README.md`. It catches a fixture
-    added to the directory (and so to the Rust test) but not read here, and a
+    `.host.json` and a `.expect.txt` each) and `README.md`.
+
+    Catches: a fixture added to the directory (and so to the Rust test) but not read here, and a
     listed name whose file is gone."""
     var expected = List[String]()
     expected.append("README.md")

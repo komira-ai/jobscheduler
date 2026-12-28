@@ -205,7 +205,10 @@ def _scan_rows() -> List[_Row]:
 def test_the_four_removed_flags_have_the_rust_texts() raises:
     """`REMOVED` holds exactly the four removed flags, in order, each with its
     refusal word for word: what replaced the flag and how an operator spells it
-    now."""
+    now.
+
+    Catches: a refusal reworded from the Rust text, or a removed flag dropped from or reordered
+    in the table."""
     var removed = REMOVED()
     assert_equal(len(removed), 4)
     assert_equal(removed[0].name, "container-network")
@@ -226,8 +229,9 @@ def test_the_scan_reads_the_words_as_clap_does() raises:
     that takes values starting with `-` (and the scan goes on after that value,
     a `--` included), attached with `=` to another flag, and after a bare `--`,
     but is the flag after one whose value cannot start with `-`; and the first
-    removed flag given is the one named. It catches a scan that is a substring
-    over the words."""
+    removed flag given is the one named.
+
+    Catches: a scan that is a substring over the words."""
     for row in _scan_rows():
         var want = String("none")
         if row.removed_name.byte_length() > 0:
@@ -240,8 +244,10 @@ def test_the_runtime_flag_is_refused_by_name() raises:
     """`--runtime` is refused by name, with every value it took and in both
     spellings, with the text that says the runtime is the build's and names
     `--no-jobs`; and a word that only starts like it, or is the value of another
-    flag, is not. It catches a config package or flags file that still picks a
-    runtime being run with the build's own, or refused only as unknown."""
+    flag, is not.
+
+    Catches: a config package or flags file that still picks a runtime being run with the
+    build's own, or refused only as unknown."""
     var removed = _removed("runtime")
     assert_true(removed.startswith("--runtime: removed."), removed)
     assert_true("--no-jobs" in removed, removed)
@@ -256,8 +262,9 @@ def test_the_runtime_flag_is_refused_by_name() raises:
 def test_the_other_platforms_flags_are_refused_by_name() raises:
     """Every flag only the other platform's build has (its runtime's) is refused
     by name with this build's refusal, in both spellings, and the table of this
-    build does not hold it. It catches a flag of the other platform that this
-    build would silently accept."""
+    build does not hold it.
+
+    Catches: a flag of the other platform that this build would silently accept."""
     var own = List[String]()
     for flag in agent_flags():
         own.append(flag.name.copy())
@@ -283,9 +290,10 @@ def test_a_removed_flag_with_any_command_line_is_refused_with_status_2() raises:
     parser's usage error); a removed name after a flag whose value cannot start
     with `-` is read as the flag; the scan goes on after a value it skipped, a
     `--` taken as the value of `--readiness-hook-arg` included; and of two
-    removed flags only the first given is reported. It catches a removed flag
-    silently accepted and the parser's generic error printed in place of the
-    replacement."""
+    removed flags only the first given is reported.
+
+    Catches: a removed flag silently accepted and the parser's generic error printed in place of
+    the replacement."""
     var net = String(NO_NETWORK)
     var allow = String(NO_EGRESS_ALLOW)
     var nft = String(NO_NFT)
@@ -345,8 +353,9 @@ def test_a_removed_flag_name_as_a_value_is_not_a_refusal() raises:
     values that start with `-`) the scan passes it on, and the refusal that
     follows is the next check's, not a removal; attached with `=` it is a value
     of `--label`, which reaches the flags; and a removed name after a bare `--` is
-    not read as a flag (the parser refuses the stray word). It catches a scan
-    that is a substring or `contains` over the arguments."""
+    not read as a flag (the parser refuses the stray word).
+
+    Catches: a scan that is a substring or `contains` over the arguments."""
     var hook = _valid("--readiness-hook", "/bin/sh", "--readiness-hook-arg", "--container-network")
     var said = _text(hook)
     assert_equal(
@@ -365,9 +374,10 @@ def test_a_removed_flag_name_as_a_value_is_not_a_refusal() raises:
 
 def test_a_name_like_a_removed_flag_is_an_unknown_argument() raises:
     """A flag whose name only starts like a removed one is an ordinary unknown
-    argument: the parser's usage error, status 2, no removal message. It catches
-    a scan that matches a prefix and tells an operator that a flag they never
-    gave was removed."""
+    argument: the parser's usage error, status 2, no removal message.
+
+    Catches: a scan that matches a prefix and tells an operator that a flag they never gave was
+    removed."""
     var given = _list("--container-network-extra", "--container-nftx=/x")
     var named = _list("--container-network-extra", "--container-nftx")
     for i in range(len(given)):
@@ -383,7 +393,9 @@ def test_the_flag_table_is_the_102_flags_of_the_rust_build() raises:
     the nine switches take no value and no other flag is a switch; the 22
     repeatable flags are exactly the ones Rust gives the `Append` action; and
     `--readiness-hook-arg` is the one flag that takes a value that starts with
-    `-`. It catches a flag added to one build and not to the table."""
+    `-`.
+
+    Catches: a flag added to one build and not to the table."""
     var table = agent_flags()
     assert_equal(len(table), 102)
     var switches = _list(
@@ -534,8 +546,10 @@ def test_every_flag_of_a_part_not_served_is_refused_by_name_with_status_2() rais
     name, whatever the rest of the command line holds: the status of a bad flag
     (2), on standard error, the text `js-agent: --<flag>: <the words of its part>
     is not served by this release yet; the Rust release of js-agent serves it`,
-    for the flag alone, with a value where it takes one. It catches a flag the
-    release would accept and ignore, and a refusal that names the wrong part."""
+    for the flag alone, with a value where it takes one.
+
+    Catches: a flag the release would accept and ignore, and a refusal that names the wrong
+    part."""
     var served = _served_names()
     var refused = 0
     for flag in agent_flags():
@@ -567,8 +581,9 @@ def test_a_flag_not_served_is_refused_before_the_parser_reads_the_line() raises:
     """The refusal by name comes before the parser's: a command line with a
     flag of an unserved part and no `--server` or `--pool`, or with an unknown
     flag ahead of it, is refused as the unserved flag; of two unserved flags the
-    first given is the one named. It catches a refusal that waits for the
-    parser."""
+    first given is the one named.
+
+    Catches: a refusal that waits for the parser."""
     var egress = String("js-agent: --egress: egress") + NOT_SERVED + "\n"
     assert_equal(_text(_args("--egress", "open")), egress)
     assert_equal(_text(_args("--no-such-flag", "--egress", "open")), egress)
@@ -592,8 +607,9 @@ def test_a_flag_not_served_is_refused_before_the_parser_reads_the_line() raises:
 
 def test_the_removed_scan_runs_before_the_unserved_scan() raises:
     """A command line that has a removed flag and a flag of an unserved part is
-    refused as the removed flag, whichever comes first. It catches scans that
-    run in the other order."""
+    refused as the removed flag, whichever comes first.
+
+    Catches: scans that run in the other order."""
     var removed = String("js-agent: ") + NO_RUNTIME + "\n"
     assert_equal(_text(_valid("--egress", "open", "--runtime", "crun")), removed)
     assert_equal(_text(_valid("--runtime", "crun", "--egress", "open")), removed)
@@ -604,8 +620,9 @@ def test_every_served_flag_is_read() raises:
     pool, a host id, the labels and the capabilities in the order given, the
     three shape limits, a GPU class, a scratch root and its low-water mark, and
     `--no-jobs`; and a command line with none of the optional flags reads them as
-    absent. It catches a flag read into the wrong field and a default that is not
-    absence."""
+    absent.
+
+    Catches: a flag read into the wrong field and a default that is not absence."""
     var bare = _read(_args("--server", "https://leases.example:7300", "--pool", "macs"))
     assert_equal(bare.server, "https://leases.example:7300")
     assert_equal(bare.pool, "macs")
@@ -680,8 +697,9 @@ def test_a_label_and_a_capability_are_key_value_pairs() raises:
     """A `--label` or `--capability` is split at the first `=`, the value may be
     empty or hold more `=`, and one with no `=` is refused as the parser words
     a refused value, with the text `"<the value>" is not key=value` quoted as
-    Rust quotes a string, status 2, on standard error. It catches a value split
-    at the last `=` and a refusal that is not the Rust text."""
+    Rust quotes a string, status 2, on standard error.
+
+    Catches: a value split at the last `=` and a refusal that is not the Rust text."""
     var pair = key_value("a=b=c")
     assert_equal(pair.key, "a")
     assert_equal(pair.value, "b=c")
@@ -726,7 +744,10 @@ def test_a_label_and_a_capability_are_key_value_pairs() raises:
 def test_a_missing_server_or_pool_is_the_parsers_text() raises:
     """A command line without `--server` or `--pool` is refused with the
     parser's own text (no `js-agent:` prefix), status 2, on standard error: it
-    names every required flag that is missing, with its value name."""
+    names every required flag that is missing, with its value name.
+
+    Catches: a missing `--server` or `--pool` refused with a `js-agent:` prefix, or one that
+    names only the first missing flag."""
     var neither = _text(_args())
     assert_true(
         neither.startswith(
@@ -759,8 +780,9 @@ def test_a_missing_server_or_pool_is_the_parsers_text() raises:
 def test_the_parser_refuses_what_clap_refuses() raises:
     """An unknown flag, a flag given twice, a value that is no number, a flag
     without its value and `--host-id` with `--host-id-from-facts` are refused with
-    the parser's text, status 2, on standard error, naming the flag. It catches
-    a command line the Rust agent refuses being accepted here."""
+    the parser's text, status 2, on standard error, naming the flag.
+
+    Catches: a command line the Rust agent refuses being accepted here."""
     var unknown = _valid("--join-token", "x")
     assert_equal(_status(unknown), 2)
     assert_true("unexpected argument '--join-token' found" in _text(unknown), _text(unknown))
@@ -796,8 +818,10 @@ def test_the_ignored_flags_are_read_and_warned_about() raises:
     """`--token-file` and `--instance-file` are accepted and read, and
     `ignored_flags` says one warning for each, `--token-file` first whatever the
     order given, with the Rust text; none is said when neither is given. The files
-    are never opened. It catches a unit that still passes them failing to start,
-    and one that is never told they do nothing."""
+    are never opened.
+
+    Catches: a unit that still passes them failing to start, and one that is never told they do
+    nothing."""
     var both = _read(_valid("--instance-file", "/etc/js/instance", "--token-file", "/etc/js/token"))
     assert_equal(both.token_file.value(), "/etc/js/token")
     assert_equal(both.instance_file.value(), "/etc/js/instance")
@@ -828,7 +852,8 @@ def test_a_flags_file_is_expanded_before_the_scans() raises:
     place (both spellings of the flag), a removed flag or a flag of an unserved
     part named in the file is refused by name as if it were on the command line,
     and a file that cannot be used is refused as `js-agent: <why>` with status 2.
-    It catches a file that hides a refused flag from the scans."""
+
+    Catches: a file that hides a refused flag from the scans."""
     var good = FakeFiles().with_facts(
         "/etc/js/flags", _facts_file("# the host\n--server=http://127.0.0.1:1\n  --pool=macs  \n\n--label=rack=r1\n")
     )
@@ -894,8 +919,9 @@ def test_help_and_version_are_on_standard_output_with_status_0() raises:
     `--version` and `-V` print the program and its version, each on standard
     output with status 0 (the parser's own outcomes, not failures), even without
     the required flags. The hidden flags are not listed and neither is a flag of
-    a part this release does not serve. It catches help that advertises a flag the
-    agent refuses and a version on standard error."""
+    a part this release does not serve.
+
+    Catches: help that advertises a flag the agent refuses and a version on standard error."""
     for flag in _list("--help", "-h"):
         var args = _args(flag)
         assert_equal(_status(args), 0, flag)

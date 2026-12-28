@@ -140,9 +140,9 @@ def test_the_hello_offers_what_was_detected() raises:
     """The hello of a Linux host with two A100s is exactly the Rust hello: the
     protocol, the host id, the pool, the agent version, the detected shape, the
     accelerator (family, variant spelling, count, least memory), the devices, the
-    capabilities `os` and `arch` only, no label, serving and nothing held. It
-    catches a figure lost between the facts and the hello, and a member out of its
-    order."""
+    capabilities `os` and `arch` only, no label, serving and nothing held.
+
+    Catches: a figure lost between the facts and the hello, and a member out of its order."""
     var prepared = _offer(_flags("--host-id", "build-1"), _commands(), _files())
     assert_equal(prepared.hello.encode(), TWO_A100_HELLO)
     assert_equal(len(prepared.warnings), 0)
@@ -165,8 +165,9 @@ def test_the_operators_labels_and_capabilities_reach_the_hello() raises:
     """The operator's labels and capabilities are in the hello beside the
     detected `os` and `arch`; a key given twice takes its last value; and the
     architecture is in the one spelling: a host whose platform says `aarch64`, as
-    Rust names it, reports `arm64`. It catches an agent that sends `aarch64` and
-    one that keeps the first of two values."""
+    Rust names it, reports `arm64`.
+
+    Catches: an agent that sends `aarch64` and one that keeps the first of two values."""
     var flags = _flags(
         "--host-id",
         "build-1",
@@ -196,8 +197,9 @@ def test_the_operators_labels_and_capabilities_reach_the_hello() raises:
 
 def test_the_hello_of_a_mac_is_not_served_by_this_release() raises:
     """A macOS platform is refused whole, with the text that says the Rust
-    release serves it, before any probe runs. It catches a Mac offered a hello
-    this release cannot make."""
+    release serves it, before any probe runs.
+
+    Catches: a Mac offered a hello this release cannot make."""
     var commands = _commands()
     var said = String("offered")
     try:
@@ -215,8 +217,9 @@ def test_detected_shape_capped_by_flags_never_raised() raises:
     """Every flag lowers what was detected and none raises it: lowered values
     reach the hello (and the GPU devices listed shrink to the count), a flag
     equal to the detection is accepted, `--gpus 0` offers none, and a flag above
-    the detection is refused naming the flag and the figure detected. It catches
-    an agent that lets an operator advertise more than the machine has."""
+    the detection is refused naming the flag and the figure detected.
+
+    Catches: an agent that lets an operator advertise more than the machine has."""
     var low = _offer(
         _flags("--host-id", "h", "--cpu-millis", "2000", "--memory-bytes", "1073741824", "--gpus", "1"),
         _commands(),
@@ -258,7 +261,10 @@ def test_the_lowering_functions_alone() raises:
     """`capped` gives the detected figure for no flag, the flag's when it is not
     above the detection, and refuses a flag above it; `class_` gives the
     operator's name, else the detected one, none when no GPU is offered, and
-    refuses a name then."""
+    refuses a name then.
+
+    Catches: a `capped` that lets a flag raise a figure above the detection, or a `class_` that
+    names a GPU when none is offered."""
     assert_equal(capped("--gpus", None, UInt64(5)), UInt64(5))
     assert_equal(capped("--gpus", Optional[UInt64](UInt64(0)), UInt64(5)), UInt64(0))
     assert_equal(capped("--gpus", Optional[UInt64](UInt64(5)), UInt64(5)), UInt64(5))
@@ -285,7 +291,9 @@ def test_the_lowering_functions_alone() raises:
 
 def test_gpu_class_names_offered_gpus_only() raises:
     """`--gpu-class` renames the offered GPUs' class, and is refused when no GPU
-    is offered (none detected, or `--gpus 0`)."""
+    is offered (none detected, or `--gpus 0`).
+
+    Catches: a `--gpu-class` accepted on a host that offers no GPU, so the class names nothing."""
     var hello = _offer(_flags("--host-id", "h", "--gpu-class", "nvidia-a100"), _commands(), _files()).hello.copy()
     assert_equal(hello.shape.gpu_class.value(), "nvidia-a100")
     assert_equal(
@@ -303,9 +311,10 @@ def test_the_override_flag_goes_through_the_table() raises:
     """`--gpu-class nvidia-a100-sxm4-80gb` goes through the alias table like a
     name read from the driver: on a host whose devices print as H100s, the hello
     reports the A100 family with the override text as the variant spelling, and
-    the memory is still the least the devices measured. It catches an override
-    that is sent as a bare class with no family, or one that keeps the detected
-    model."""
+    the memory is still the least the devices measured.
+
+    Catches: an override that is sent as a bare class with no family, or one that keeps the
+    detected model."""
     var h100s = _commands().with_output(NVIDIA_CMD, String(H100_A) + H100_B)
     var hello = _offer(_flags("--host-id", "h", "--gpu-class", "nvidia-a100-sxm4-80gb"), h100s^, _files()).hello.copy()
     assert_equal(hello.shape.gpu_class.value(), "nvidia-a100-sxm4-80gb")
@@ -320,7 +329,9 @@ def test_the_override_flag_goes_through_the_table() raises:
 def test_a_failed_probe_shows_in_the_hello_and_in_the_warnings() raises:
     """A GPU probe that fails offers no GPU and one warning that carries the
     probe's words: the hello says `gpus` 0 with no class and no device, and keeps
-    the CPUs and memory. It catches a probe failure that ends the offer."""
+    the CPUs and memory.
+
+    Catches: a probe failure that ends the offer."""
     var gone = _commands().with_failure(NVIDIA_CMD, "nvidia-smi: not found")
     var prepared = _offer(_flags("--host-id", "gpu-less"), gone^, _files())
     assert_equal(prepared.hello.shape.gpus, UInt64(0))
@@ -336,8 +347,9 @@ def test_detected_capabilities_cannot_be_set_by_flag() raises:
     the disk and quota keys, the fuse keys, the six job keys, `host-jobs`,
     `egress` and `egress-ports`, a `sim.` key and a `mount-provider.` key are
     each refused naming the key, and the first one given is the one named. A key
-    of another name is passed on. It catches a pool's contract satisfied by a
-    flag instead of by what the host has."""
+    of another name is passed on.
+
+    Catches: a pool's contract satisfied by a flag instead of by what the host has."""
     var keys = List[String]()
     for key in [
         "os",
@@ -399,8 +411,9 @@ def test_host_id_problems_are_refused() raises:
     """The default host id is the salted hash of the machine id, never the
     machine id; `--host-id` wins and reads no machine id; a machine id that
     cannot be read points at `--host-id`; and a facts file is read as the agent's
-    user or root only. It catches an id that leaks the machine id and a host that
-    starts with no id."""
+    user or root only.
+
+    Catches: an id that leaks the machine id and a host that starts with no id."""
     var prepared = _offer(_flags(), _commands(), _files())
     assert_equal(prepared.hello.host_id, MACHINE_HOST_ID)
     assert_false(MACHINE_ID in prepared.hello.encode())
@@ -438,7 +451,10 @@ def test_host_id_problems_are_refused() raises:
 def test_undetectable_cpu_or_memory_is_refused() raises:
     """A probe whose figure the agent cannot guess refuses the offer, with the
     detection's text: a `getconf` that prints no number (an absent one is counted
-    by the standard library), and a missing memory figure."""
+    by the standard library), and a missing memory figure.
+
+    Catches: an offer made with a guessed CPU count or memory when the probe printed no usable
+    figure."""
     var many = _commands().with_output(CPU_CMD, "many\n")
     assert_equal(
         _refused(_flags("--host-id", "h"), many^, _files()),
@@ -453,7 +469,9 @@ def test_undetectable_cpu_or_memory_is_refused() raises:
 def test_a_low_water_mark_without_a_scratch_root_is_refused() raises:
     """`--scratch-low-water-gib` without `--scratch-root` is refused naming the
     flag, since there is no volume to take the mark from, before anything is
-    offered. It catches a mark that is silently ignored."""
+    offered.
+
+    Catches: a mark that is silently ignored."""
     assert_equal(
         _refused(_flags("--host-id", "h", "--scratch-low-water-gib", "1"), _commands(), _files()),
         "--scratch-low-water-gib: needs --scratch-root",
@@ -476,9 +494,10 @@ def test_the_free_disk_of_the_work_volume_is_reported_in_whole_gib() raises:
     volume in whole GiB rounded down (an exact GiB is that many, one KiB less is
     one fewer, under a GiB is 0), offers those bytes as the shape's disk, and a
     file system or mount point with spaces in its name does not shift the column
-    read; the low-water mark is kept back, and never makes the offer negative. It
-    catches a disk read in the wrong unit, rounded up, or taken from the wrong
-    column, and a mark that is not taken off."""
+    read; the low-water mark is kept back, and never makes the offer negative.
+
+    Catches: a disk read in the wrong unit, rounded up, or taken from the wrong column, and a
+    mark that is not taken off."""
     var rows = List[String]()
     var gibs = List[String]()
     rows.append("/dev/sda1 900 100 10485760 11% /")
@@ -507,8 +526,10 @@ def test_a_disk_that_cannot_be_read_is_a_warning_and_no_disk() raises:
     """A `df` that fails or prints no row is the warning `--scratch-root: cannot
     read the free disk (<why>); disk-gib is not reported`: no disk is offered and
     no `disk-gib` is reported, and the hello is still made; it comes after the
-    detection's own warnings. It catches a start that fails on a volume it cannot
-    measure and a disk reported as 0 when it was not read."""
+    detection's own warnings.
+
+    Catches: a start that fails on a volume it cannot measure and a disk reported as 0 when it
+    was not read."""
     var down = _commands().with_failure(DF_LINE, "/bin/df: not found")
     var prepared = _offer(_flags("--host-id", "h", "--scratch-root", "/scratch"), down^, _files())
     assert_equal(prepared.hello.shape.disk_bytes, UInt64(0))
@@ -535,7 +556,10 @@ def test_a_disk_that_cannot_be_read_is_a_warning_and_no_disk() raises:
 def test_the_offered_disk_is_the_free_space_less_the_low_water_mark() raises:
     """`offered_disk_bytes` is the free bytes less the mark in GiB, never below
     0 (a mark above the free space, or a mark so large that its bytes would
-    overflow, offers none), and never above what the wire takes."""
+    overflow, offers none), and never above what the wire takes.
+
+    Catches: a mark that is not taken off, a wrapped offer when the mark exceeds the free space,
+    or a disk above what the wire takes."""
     assert_equal(offered_disk_bytes(UInt64(10) * GIB, None), UInt64(10) * GIB)
     assert_equal(offered_disk_bytes(UInt64(10) * GIB, Optional[UInt64](UInt64(3))), UInt64(7) * GIB)
     assert_equal(offered_disk_bytes(UInt64(10) * GIB, Optional[UInt64](UInt64(10))), UInt64(0))
@@ -550,9 +574,10 @@ def test_a_cgroup_limit_lowers_the_offer_and_the_flags_lower_it_further() raises
     """With a two-CPU quota and a 4 GiB memory limit in force the hello offers
     2000 millis and 4 GiB; `--cpu-millis 1000` lowers it to 1000; and
     `--cpu-millis 4000`, which the host could give but the container cannot, is
-    refused naming the flag and the figure detected inside the container. It
-    catches an agent in a container that offers the whole node and a flag that
-    raises the container's limit."""
+    refused naming the flag and the figure detected inside the container.
+
+    Catches: an agent in a container that offers the whole node and a flag that raises the
+    container's limit."""
     var limited = _in_cgroup("/", "/cpu.max", "200000 100000\n", "/memory.max", "4294967296\n")
     var plain = _offer(_flags("--host-id", "boxed"), _commands(), limited)
     assert_equal(plain.hello.shape.cpu_millis, UInt64(2000))
@@ -573,8 +598,9 @@ def test_the_hello_reports_the_lowest_memory_limit_on_the_agents_path_as_its_mem
     """An agent in `jobscheduler.slice` capped at 234 GiB (its own unit uncapped)
     reports `memory-cap-bytes` as those bytes, and the lowest limit on its path
     when two cgroups have one; with no limit (`max`), a limit that is no number,
-    an empty file, no cgroup files, or cgroup v1 it reports none. It catches a
-    host whose jobs the kernel holds to a cap the placer never hears of, and one
+    an empty file, no cgroup files, or cgroup v1 it reports none.
+
+    Catches: a host whose jobs the kernel holds to a cap the placer never hears of, and one
     whose jobs nothing holds that reports a cap."""
     var unit = "/jobscheduler.slice/js-agent-crun.service"
     var slice_cap = String(234 * Int(GIB))
@@ -600,7 +626,10 @@ def test_cgroup_v1_is_warned_about_and_only_then() raises:
     """A process in cgroup v1 (version 1 lines and no `0::` line) gets a warning
     that its limits are not read, in the warnings of the offer, and the host's
     totals; a hybrid file with a `0::` line, a pure version 2 file, an absent file
-    and an empty one say nothing."""
+    and an empty one say nothing.
+
+    Catches: a missing warning for a v1 file, and a warning given for a hybrid, v2, empty or
+    absent file."""
     var expected = "/proc/self/cgroup is cgroup v1, whose limits are not read; offering the machine's totals"
     var v1 = _files().with_file("/proc/self/cgroup", CGROUP_V1)
     var prepared = _offer(_flags("--host-id", "boxed"), _commands(), v1)
