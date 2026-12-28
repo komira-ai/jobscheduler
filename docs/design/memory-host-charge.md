@@ -139,8 +139,8 @@ below its own fresh report now.
 2. The cost is a slowdown of the jobs whose pages are swapped. No job is ended by the scheduler,
    the agent or any guard of ours.
 3. Nothing ends a job for it while the host has memory or swap left. If the whole host runs out of
-   memory and swap, the kernel's host-wide OOM killer ends a job (score 0, before the daemons at
-   -900). The lease's `memory.oom.group` makes that the whole job; the agent classifies it
+   memory and swap, the kernel's host-wide OOM killer ends a process host-wide, a job (score 0)
+   before the daemons that run at -900 (MEASURED: section 3.5). The lease's `memory.oom.group` makes that the whole job; the agent classifies it
    `BusyNode` and the job service retries it as `HostMemory` on another host. Swap is the bound.
 4. The next walk sees the larger reading (the non-file memory and the swap in use) and the jobs'
    larger reports, and places less. It places again only as the host's memory and swap in use fall.
@@ -328,9 +328,15 @@ large runs hold, because under a mean each large run counts only at its weight.
 - **So the cap was a kernel limit that protected the storage cache, and it is removed.**
   - Rule B14 allows no memory limit on the jobs or their slice: the kernel ended a job at `memory.max`
     although the host had swap left.
-  - The cache is now protected by placement, which charges the real non-job reading (the cache is in it),
-    and by the daemons' own `MemoryMin=` and `OOMScoreAdjust=`, which are the host's configuration, not
-    this package's (`docs/runbooks/crun-host-setup.md`).
+  - Placement does not charge that cache. The non-job reading `N` is non-file memory: `MemTotal` less
+    `MemFree`, less the page cache that is not shared memory (`Buffers + Cached - Shmem`), less the
+    reclaimable slab, less what the jobs hold (`crates/js-agent/src/usage/host.rs`,
+    `crates/js-agent/src/usage/sampler.rs`). The 40 to 66 GiB of file cache is page cache, so it is not in `N`.
+  - When the jobs press the host's memory, the kernel reclaims that cache like any other page cache, except
+    what the `MemoryMin=` of its cgroups protects: on the build hosts `system-tierstore.slice` keeps 9.4 GiB
+    and `system.slice` 8.75 GiB (MEASURED, below). Past those floors tierstore's reads go to disk, as the
+    compiler's files did on 2026-12-05 (INFERRED).
+  - OOM scores and floors, measured on the ten build hosts on 2026-12-28: `tierstore@a.service`, `js-agent-crun.service` and `hostkeeper.service` run with `OOMScoreAdjust=-900`, `systemd-journald` with -250 and `ssh` with 0; `system.slice` has `MemoryMin=` 8.75 GiB and `system-tierstore.slice` 9.4 GiB. The js-agent package sets neither: its unit has no `OOMScoreAdjust=` and its slice drop-in only the agent's `MemoryMin=512M`, so the -900 of `js-agent-crun.service` and these floors come from the host's own setup outside this repository (hostkeeper's host setup is the likely source; this page has not checked it). A job runs with `oom_score_adj` 0 (`crates/js-contain/src/oci/spec.rs`).
   - `M` is then a limit on what placement books, not a kernel limit.
 
 ### 3.6 Macs
@@ -801,11 +807,10 @@ fades to its curve over 62 s, so it is no floor, and a queued job is tested by i
 | 9 | The 2026-12-05 burst | The mean admits it, and swap carries it (section 5). The owner accepts this cost with the decision |
 | 10 | A judged host's late or missing reading | Its last reading stands until a newer one comes: a heartbeat later than `FRESH_MS`, one with no reading, or a walk that did not offer the host leaves the host charged by what it last showed, never put back on the flat sum of its bookings. Only a host the job service forgets loses its reading. A host whose non-file memory and swap in use are at or past `M` then takes no job until a reading shows less. A job started since the reading is charged on top of it, and a job ended since stays in it (komira-ai/jobscheduler#1487: two nodes with full swap took about 260 jobs, `crates/js-sched-placer/src/memory_late_tests.rs`) |
 
-**Open, for the owner.** On a host-wide OOM, the kernel picks its victim by `oom_score`.
-- When this was measured, the agent and the storage daemons had the default score (MEASURED).
-- A score adjustment protects them and ends nothing. It is the host's own configuration, outside
-  this package.
-- This page names it and does not decide it.
+**OOM scores.** On a host-wide OOM, the kernel picks its victim by `oom_score`. When this page was
+first written the agent and the storage daemons had the default score (MEASURED then). They have
+scores now, measured on the ten build hosts on 2026-12-28: `tierstore@a.service`, `js-agent-crun.service` and `hostkeeper.service` run with `OOMScoreAdjust=-900`, `systemd-journald` with -250 and `ssh` with 0; `system.slice` has `MemoryMin=` 8.75 GiB and `system-tierstore.slice` 9.4 GiB. The js-agent package sets neither: its unit has no `OOMScoreAdjust=` and its slice drop-in only the agent's `MemoryMin=512M`, so the -900 of `js-agent-crun.service` and these floors come from the host's own setup outside this repository (hostkeeper's host setup is the likely source; this page has not checked it). A job runs with `oom_score_adj` 0 (`crates/js-contain/src/oci/spec.rs`). The kernel therefore ends a job before any of those daemons. The scores
+are the host's configuration, outside this package.
 
 ## Appendix A. What others do
 

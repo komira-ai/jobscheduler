@@ -72,14 +72,14 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
   chance below, made a condition.
 - **What bounds the chance:**
   - the share of every host that `memory_schedulable_percent` leaves out (none at the default, 100) is never booked;
-  - 32 GiB of swap, with zswap in front, absorbs a miss before the kernel acts;
+  - 64 GiB of swap on a farm node, with zswap in front, absorbs a miss before the kernel acts;
   - a host stops taking jobs once its measured memory reaches the booked limit;
   - a class's curve is the mean of what the runs still running held at each age, with the job's own reading correcting it: a
     run above the mean shows in the next reading, and a held-out check of the class's last 16 runs is measured and gates
     nothing (section 4);
   - the canary is one host, and the first such kill stops it;
-  - a cap on the jobs' slice (section 3, step 5), which a host must report to be judged by curve at all and which
-    the js-agent package no longer sets.
+  - the host's swap, which takes what the jobs hold beyond their charge (section 3, step 4), and the non-job reading
+    `N`, which the sum charges beside the jobs on a host judged by curve without a cap (section 2).
 - **A job the kernel ends for host memory is retried on another host, not failed.** It was not its fault. Its
   class is taught from the run. The job service has no such path today. Build step 1 adds it, and it is useful on
   flat hosts now.
@@ -168,7 +168,7 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 |---|---|---|
 | 1 | What a running job is charged | Its class's curve at the job's own age (each point the recency-weighted mean of the kept runs still running there, a run that ended left out past its end, so a job's charge at a moment of its age does not change as it outlives shorter runs), as a step function of the time ahead, summed with the host's other leases and one signed correction of the host's reading; its own fresh report replaces its term now and fades to its curve over 62 s; a candidate is tested by its own curve from age 0, the curve it is charged once placed ([curve-sum.md](curve-sum.md)). A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
 | 2 | The margin, and how it is learned | None. Swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). A class's checks are measured and gate nothing (sections 2, 4) |
-| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading: the sum's total at 0 is the reading plus the terms of the jobs it does not hold (placed and not yet started), never below it, once the reading saw a job (a reading that saw none is the host's own memory, and its host term is at most 0), and the host term fades the rest over 62 s. `memory_schedulable_percent` 100, the pools' default, as the level where a host stops taking jobs. 32 GiB of encrypted swap with zswap as the cushion. The scheduler never kills, throttles or moves a job (section 3) |
+| 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading: the sum's total at 0 is the reading plus the terms of the jobs it does not hold (placed and not yet started), never below it, once the reading saw a job (a reading that saw none is the host's own memory, and its host term is at most 0), and the host term fades the rest over 62 s. `memory_schedulable_percent` 100, the pools' default, as the level where a host stops taking jobs. Swap with zswap in front as the cushion (64 GiB on a farm node). The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
 | 4b | A job the kernel kills at its own memory limit | Run again at once with twice the larger of its booking and the most it held, outside the job's retry policy, while its booking can still grow; its class is taught the kill (build step 1d) |
 | 5 | Fallback to flat | Six checks. Any failure books flat at the next pass (section 4) |
@@ -553,7 +553,9 @@ From the first defence to the last.
    - Swap is set up by the host's own configuration, outside this repository. The lead checks the size in
      `js host list` (build step 1) once, before naming the host. There is no runtime check (B20).
 5. **The kernel, for the whole host.** If all of these fail, the host runs out of memory and swap, and the kernel's
-   host-wide OOM killer ends a job (its score is 0, before the daemons at -900), as it can on a flat host today. The
+   host-wide OOM killer ends a job (its `oom_score_adj` is 0, before `tierstore@a`, `js-agent-crun` and `hostkeeper`
+   at -900, measured on the build hosts; [memory-host-charge.md](memory-host-charge.md), section 3.5, says where the
+   scores and the daemons' floors come from), as it can on a flat host today. The
    lease's `memory.oom.group` 1 makes the job end whole. The agent reports it `BusyNode` and the job service retries it
    on another host as a host-memory end, and its class is taught (build step 1). One such end on a named host means
    the lead turns memory curves off (section 6), and on a host charged by the mean charge it stops the switch of the
@@ -589,7 +591,8 @@ charge would turn a wrong estimate into a kill. A `memory.high` would throttle. 
   a toolchain change that raises every class at once.
 - It must be skipped on a named host. Left on, it holds the flat sum to the host's memory, and curves give nothing
   back.
-- What stands in its place is reactive: the measured floor, the 5% that is never booked, and swap.
+- What stands in its place is reactive: the measured floor, the non-job reading `N` in the sum, and swap
+  (`memory_schedulable_percent` leaves nothing unbooked at its default, 100).
   - A shared rise is seen as the host's memory rises, within one heartbeat, not before.
   - Each class goes flat once one of its runs fails check 3.
 - That is the main risk this page takes, and the canary is how it is measured.

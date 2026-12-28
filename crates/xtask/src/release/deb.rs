@@ -25,9 +25,13 @@
 //! package. The postinst makes the job user of the package's `sysusers.d` file and gives it a
 //! subordinate uid and gid range where it has none, and on `configure` removes the old ordering
 //! drop-in of the agent's unit that a held operator step wrote, when it holds exactly that step's
-//! bytes (then `systemctl daemon-reload`, which restarts nothing), and does nothing else; the
-//! package has no other maintainer script and no conffiles, and it enables nothing: the
-//! host's operator (or hostkeeper, from the hook manifest of the release's targets) starts a unit.
+//! bytes (then `systemctl daemon-reload`, which restarts nothing). On `configure` on a root booted
+//! with systemd (`run/systemd/system` below it) it also runs `systemctl daemon-reload` and then
+//! `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which clears the limit
+//! an older package's slice drop-in gave the running slice until the next boot; a call that fails,
+//! or a host without `systemctl`, is said on standard error and never fails the install. The
+//! package has no other maintainer script and no conffiles, and it enables nothing: the host's
+//! operator (or hostkeeper, from the hook manifest of the release's targets) starts a unit.
 //!
 //! The binary is never run. It must hold [`version_marker`], the text its `--version` is made
 //! of, so a package never names a version its program does not report.
@@ -83,7 +87,11 @@ pub const DEPENDS: &str = "systemd | systemd-standalone-sysusers";
 /// names (`--job-user jsjob`) and its ranges exist once the package is configured; and it
 /// removes the old ordering drop-in
 /// `/etc/systemd/system/js-agent-crun.service.d/20-tierstore-fs.conf` when it holds exactly the
-/// bytes a held operator step wrote, then runs `systemctl daemon-reload`.
+/// bytes a held operator step wrote, then runs `systemctl daemon-reload`. On `configure` on a root
+/// booted with systemd it runs `systemctl daemon-reload` and
+/// `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which clears the
+/// running slice's limit of an older package until the next boot; a failed call or a missing
+/// `systemctl` is said on standard error and is never fatal.
 pub const POSTINST: &str = include_str!("../../../../packaging/js-agent/deb/postinst");
 
 /// One file of the package.

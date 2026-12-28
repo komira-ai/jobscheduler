@@ -6,10 +6,10 @@
 //! heartbeat with no reading and a walk that did not hold the host leave it standing, and none of
 //! them reads as room.
 //!
-//! The figures are the farm's (MEASURED: an all-in-one Linux node of 251 GiB, read on the node):
-//! the jobs' slice was held to 219,119 MiB (`MemoryMax=85%`, a limit the package no longer
-//! sets), it held 213 GiB, and 63 of the
-//! node's 64 GiB of swap were in use. The rig is `memory_room_tests`'s: one job of `compile` 30 s
+//! The figures are the farm's (MEASURED: an all-in-one Linux node of 251 GiB, read on the node
+//! while the package still capped its jobs' slice at `MemoryMax=85%`, 219,119 MiB): the slice
+//! held 213 GiB, and 63 of the node's 64 GiB of swap were in use. The 219,119 MiB the rig's host
+//! offers is that measured cap kept as a test figure; the package sets no such cap now. The rig is `memory_room_tests`'s: one job of `compile` 30 s
 //! old runs on host `a` (1 GiB for its next 30 s), and each queued job of `compile` is tested by
 //! its curve, 10 GiB for its first 20 s, and books 12.25 GiB flat, so the flat
 //! sum of the host's bookings alone leaves room for a dozen of them. When the first of them is

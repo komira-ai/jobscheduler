@@ -165,10 +165,16 @@ What keeps the jobs within the host's memory is the scheduler's placement, not a
 a job on a host only when the host's jobs, by their memory curves, and what the host holds
 outside its jobs (the agent's non-job reading) fit in its memory together. What keeps
 the rest of the host's memory resident when the jobs press it is that memory's own protection: the
-`MemoryMin=` of the host's daemons and their slices, which the kernel does not reclaim from them
-while they use no more, and their `OOMScoreAdjust=`, which makes the kernel's OOM killer, if the
-whole host ever runs out of memory and swap, end a job (score 0) before a daemon (-900). Neither is
-this package's: the host's swap package and the services' own packages set them.
+`MemoryMin=` of the host's slices, which the kernel does not reclaim from while they use no more,
+and the daemons' `OOMScoreAdjust=`, which makes the kernel's OOM killer, if the whole host ever runs
+out of memory and swap, end a job (a job runs with `oom_score_adj` 0) before such a daemon.
+Measured on the ten build hosts: `tierstore@a.service`, `js-agent-crun.service` and
+`hostkeeper.service` run with `OOMScoreAdjust=-900`, `systemd-journald` with -250 and `ssh` with 0;
+`system.slice` has `MemoryMin=` 8.75 GiB and `system-tierstore.slice` 9.4 GiB. This package sets
+none of them: its agent unit has no `OOMScoreAdjust=` and its slice drop-in only `MemoryMin=512M`.
+They come from the host's own setup outside this repository (hostkeeper's host setup is the likely
+source). The non-job reading the placement charges is non-file memory: the page cache, tierstore's
+cache included, is not in it, and past those floors the kernel reclaims it when the jobs press.
 
 If the whole host does run out (the jobs and everything else past its memory and its swap), the
 kernel's OOM killer ends a process host-wide. A lease's `memory.oom.group` is 1, so a job it picks
