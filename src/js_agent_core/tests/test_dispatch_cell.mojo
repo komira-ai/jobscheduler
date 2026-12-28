@@ -79,7 +79,7 @@ def test_the_cell_follows_the_latest_welcome_until_it_is_closed() raises:
     var clock = ManualClock(start_ns=START_NS)
     assert_false(Bool(cell.try_route()))
     cell.publish(String("mac-01"), _welcome(9, True))
-    var due = cell.try_route().value()
+    var due = cell.try_route().value().copy()
     assert_equal(due.route.epoch, 9)
     assert_equal(String(due.route), "Route { host_id: mac-01, epoch: 9, session: .. }")
     assert_equal(cell.wait_route(clock).value().generation, due.generation)
