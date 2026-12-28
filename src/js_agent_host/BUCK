@@ -1,0 +1,51 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# What the host agent says of its host, in Mojo (docs/design/mojo-jobscheduler.md, step J16): the port of the host
+# facts (crates/js-agent/src/facts.rs, facts/apple.rs, container.rs and the host figures of usage/host.rs), the host
+# contract (contract.rs, contract/container.rs), the hello of a Linux host (host.rs), the trusted files
+# (trusted_file.rs), the flags files (flags_file.rs), the host id of a facts file (cli/host_id.rs) and the command
+# line (cli.rs), where a flag of a part this release does not serve yet is refused by name with the status of a bad
+# flag (design section 5.2). Programs are started by the caller, through komira's `hostkeeper_hook` runner seam.
+#
+# `buck2 build //src/js_agent_host:js_agent_host` runs every test of `test_srcs` and the examples of README.md, and
+# makes the package only once they all pass.
+mojo_library(
+    name = "js_agent_host",
+    srcs = glob(["js_agent_host/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_caps:js_caps",
+        "//src/js_types:js_types",
+        "//src/js_wire:js_wire",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/cli_flags:cli_flags",
+        "komira//src/clock:clock",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/hostkeeper_hook:hostkeeper_hook",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+    ],
+    test_srcs = [
+        "tests/test_cgroup.mojo",
+        "tests/test_cli.mojo",
+        "tests/test_contract.mojo",
+        "tests/test_facts.mojo",
+        "tests/test_flags_file.mojo",
+        "tests/test_hello_fixtures.mojo",
+        "tests/test_host_id.mojo",
+        "tests/test_offer.mojo",
+        "tests/test_text.mojo",
+        "tests/test_trusted_file.mojo",
+    ],
+    # The hellos of fixture hosts, which the Rust tests of crates/js-agent read too: staged in the test's directory
+    # as fixtures/hello.
+    test_data = {
+        "tests/test_hello_fixtures.mojo": {"fixtures/hello": "//crates/js-agent:tests/fixtures/hello"},
+    },
+    visibility = ["PUBLIC"],
+)

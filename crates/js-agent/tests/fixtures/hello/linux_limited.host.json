@@ -1,0 +1,59 @@
+{
+  "platform": {
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "euid": 0,
+  "agent_version": "0.1.0",
+  "args": [
+    "--server",
+    "https://leases.example:7300",
+    "--pool",
+    "builders",
+    "--host-id-from-facts",
+    "/var/lib/hostkeeper/facts.json",
+    "--cpu-millis",
+    "3000",
+    "--scratch-root",
+    "/var/lib/js-agent/scratch",
+    "--scratch-low-water-gib",
+    "50",
+    "--label",
+    "zone=us-east-1a",
+    "--label",
+    "tier=build",
+    "--capability",
+    "ssd=true",
+    "--capability",
+    "kernel=6.8"
+  ],
+  "files": {
+    "/proc/meminfo": "MemTotal:       33554432 kB\nMemFree:         1048576 kB\nMemAvailable:   20971520 kB\nSwapTotal:       4194304 kB\nSwapFree:        4194304 kB\n",
+    "/proc/self/status": "Name:\tjs-agent\nCpus_allowed_list:\t0-5\n",
+    "/proc/self/cgroup": "0::/system.slice/js-agent.service\n",
+    "/sys/fs/cgroup/system.slice/js-agent.service/cpu.max": "max 100000\n",
+    "/sys/fs/cgroup/system.slice/cpu.max": "400000 100000\n",
+    "/sys/fs/cgroup/system.slice/js-agent.service/memory.max": "17179869184\n",
+    "/sys/fs/cgroup/system.slice/memory.max": "max\n",
+    "/sys/module/zswap/parameters/enabled": "Y\n"
+  },
+  "facts": {
+    "/var/lib/hostkeeper/facts.json": {
+      "regular": true,
+      "mode": 420,
+      "uid": 0,
+      "text": "{\"schema\":1,\"host_id\":\"web-04\",\"host_group\":\"web\"}"
+    }
+  },
+  "commands": {
+    "/usr/bin/getconf _NPROCESSORS_ONLN": {
+      "ok": "8\n"
+    },
+    "/usr/bin/nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits": {
+      "err": "nvidia-smi: NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver"
+    },
+    "/bin/df -P -k /var/lib/js-agent/scratch": {
+      "ok": "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/nvme0n1p2 976762584 100000000 209715200 11% /\n"
+    }
+  }
+}

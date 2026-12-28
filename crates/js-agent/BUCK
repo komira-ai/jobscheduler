@@ -10,3 +10,13 @@ export_file(
     mode = "reference",
     visibility = ["//images/vm-guest:"],
 )
+
+# The hellos of fixture hosts (each host, its command line, and the hello the agent makes of them), which
+# tests/agent/hello_fixtures.rs and the Mojo tests of src/js_agent_host both read (test_data there); exported by
+# reference, so the directory stays at its path.
+export_file(
+    name = "tests/fixtures/hello",
+    src = "tests/fixtures/hello",
+    mode = "reference",
+    visibility = ["//src/js_agent_host:"],
+)

@@ -41,6 +41,7 @@ mod facts;
 mod flags;
 mod flags_file;
 mod health_flag;
+mod hello_fixtures;
 #[cfg(target_os = "linux")]
 mod helper_modes;
 mod hold_cordon;

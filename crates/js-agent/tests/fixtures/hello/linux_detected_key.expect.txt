@@ -1,0 +1,1 @@
+refused: --capability: os is detected and cannot be set
