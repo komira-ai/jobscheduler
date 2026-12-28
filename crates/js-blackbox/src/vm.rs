@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 /// The pool of the suite's agent, its name the placeholder `{pool}`: the farm's Linux pool
-/// without the capabilities the suite's agent does not report.
+/// without its egress, which the suite's agent does not report.
 pub const VM_POOL: &str = include_str!("../vm/pool.toml");
 
 /// The job runtime part of the suite's agent flags file, its placeholders `{registry}` (the

@@ -960,7 +960,8 @@ It is one of the gate's tests (the suite `//:blackbox`, step 8a).
 
 `//crates/js-blackbox:vm_jobs` is a `blackbox_test` of the same package that books a VM of its own
 (2 CPUs, 4 GiB) from the guest image the host's contract tests book (`:farm_guest`, see "The host's
-contract tests" below), with the same Debian 12 `uidmap` and `libsubid4` beside the package. Its
+contract tests" below), with the same Debian 12 `uidmap` and `libsubid4` and the Debian 13
+`xfsprogs`, `liburcu8t64` and `libinih1` of the jobs-mode suite beside the package. Its
 driver, the binary `js-blackbox-vm-jobs` (`crates/js-blackbox/tests/bin/vm_jobs.rs`), runs as the
 guest's root user and installs the package as those tests do
 (`crates/js-blackbox/tests/bin/guest/system.rs`). Where they put a stand-in of the agent's wire in
@@ -970,7 +971,11 @@ js-lease-server, in the driver's process, with a pool of its own
 does. The driver writes hostkeeper's facts and identity and the flags file: the farm's connection
 part and a job part (`crates/js-blackbox/vm/js-agent-jobs.flags`) whose image comes from a
 registry of the driver's on the guest's loopback and whose tierstore is a stand-in mount provider
-of the driver's. It starts the agent with the package's own `js-agent-crun.service`. Each job runs
+of the driver's. It gives the scratch mount point an XFS file system with project quota and the
+guest a swap, as the downloads suite does (`crates/js-blackbox/tests/bin/guest/disk.rs`,
+`guest/swap.rs`): a crun agent starts no job without the one, and the job service places no job on
+a host whose jobs' slice is capped and that reports no swap. It starts the agent with the
+package's own `js-agent-crun.service`. Each job runs
 `/bin/sh` from an image of the guest's own shell and C library, in one layer.
 
 | Scenario | Passes when |
@@ -1017,7 +1022,10 @@ of its own on a Linux host of the build farm (`vm_image`), the farm's Linux VM g
 released js-agent `.deb` onto the guest's root (pinned to a release, and replaced by `-c
 blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the
 other tests' are), with Debian 12's `uidmap` and `libsubid4`, which the agent's crun runtime needs
-and the guest lacks. The driver then does what dpkg and the postinst do beyond the package's files
+and the guest lacks; the slice-containment test, whose jobs run, also gets Debian 13's `xfsprogs`,
+`liburcu8t64` and `libinih1`, and its driver gives the scratch mount point an XFS file system with
+project quota (`crates/js-blackbox/tests/bin/guest/disk.rs`), without which a crun agent starts no
+job. The driver then does what dpkg and the postinst do beyond the package's files
 (the set-uid bit of `newuidmap` and `newgidmap`, the job user, its subordinate ids, the tmpfiles
 file, the scratch mount point), mounts a tmpfs of its own at the agent's state root (the agent
 refuses a state root on its scratch root's file system, and a farm host keeps the two on disks of

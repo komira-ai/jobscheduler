@@ -1,7 +1,8 @@
 //! The driver of the slice-containment test of the released js-agent: the program the Buck2
 //! target `//crates/js-blackbox:slice_containment` (a buildrules `blackbox_test` with `vm_image`)
 //! runs as the root user of a VM's guest of its own, once the blackbox runner has put the
-//! js-agent `.deb` (and the `uidmap` its crun runtime needs) onto the guest's root. The runner
+//! js-agent `.deb` (and the `uidmap` its crun runtime needs and the `xfsprogs` its scratch disk is
+//! made with) onto the guest's root. The runner
 //! calls it with one argument, the root the packages were put onto (`/`); the test is its exit
 //! status.
 //!
@@ -10,7 +11,9 @@
 //! reach it the kernel kills inside the slice and a unit outside it is neither reclaimed nor
 //! killed; the agent reports each such kill as one for the host's memory and keeps running.
 //!
-//! The driver installs the package as a host has it (guest/system.rs) and starts, outside the
+//! The driver installs the package as a host has it (guest/system.rs), gives its scratch mount
+//! point an XFS file system with project quota (guest/disk.rs: a crun agent starts no job without
+//! one), and starts, outside the
 //! slice, a stand-in neighbour (`systemd-run`, this program's `hold` mode) that fills a block of
 //! memory with a pattern and holds it. It builds the jobs' image from its own program
 //! (guest/image.rs) and serves it from a registry on the guest's loopback, starts the package's
@@ -31,6 +34,13 @@ use std::process::ExitCode;
 #[cfg(target_os = "linux")]
 #[path = "guest/agent.rs"]
 mod agent;
+#[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "the guest's module; this driver mounts no tmpfs of its own"
+)]
+#[path = "guest/disk.rs"]
+mod disk;
 #[cfg(target_os = "linux")]
 #[path = "guest/image.rs"]
 mod image;
@@ -203,6 +213,7 @@ fn contain(root: &std::path::Path) -> Result<js_blackbox::Containment, String> {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
     system::install(root)?;
+    disk::scratch_disk()?;
     // The driver is the one process here the test cannot lose: a kill of it is no verdict.
     std::fs::write("/proc/self/oom_score_adj", "-1000")
         .map_err(|e| format!("write /proc/self/oom_score_adj: {e}"))?;

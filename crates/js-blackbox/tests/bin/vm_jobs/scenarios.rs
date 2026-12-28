@@ -20,13 +20,13 @@ use js_blackbox::vm::{
 use js_testkit::mount_provider::{Kind, Seen as Asked, mount_path};
 use serde_json::json;
 
-use crate::farm_host;
 use crate::jobs::Jobs;
 use crate::pki::{ca, host_identity, server_identity};
 use crate::registry::Registry;
 use crate::server::{Files, Server};
 use crate::stand_ins::Provider;
 use crate::system::start_agent;
+use crate::{disk, farm_host, swap};
 
 /// The provider's name, as the farm's flags name tierstore's.
 const PROVIDER: &str = "tierstore";
@@ -130,6 +130,8 @@ impl Rig {
             (&identity.0, &identity.1),
             files.agent_port,
         )?;
+        disk::scratch_disk()?;
+        swap::swap()?;
         let job_part = render(
             VM_AGENT_JOB_FLAGS,
             &BTreeMap::from([

@@ -164,9 +164,10 @@ blackbox_test(
     memory_gib = 4,
 )
 
-# What the agent's jobs-mode suite puts onto the guest beside the package and its `uidmap`:
-# Debian 13's `xfsprogs` (its `mkfs.xfs`, which the driver makes the scratch disk with: a crun agent
-# starts no job unless its scratch root is XFS with project quota, as a farm host's disk is) and
+# What the agent's jobs-mode suite, the VM suite and the slice-containment test put onto the guest
+# beside the package and its `uidmap`: Debian 13's `xfsprogs` (its `mkfs.xfs`, which the driver
+# makes the scratch disk with: a crun agent starts no job unless its scratch root is XFS with
+# project quota, as a farm host's disk is) and
 # the two libraries it links that the guest lacks, `liburcu8t64` and `libinih1`. Debian's, for the
 # reason `uidmap`'s is, and Debian 13's, whose files are all below /usr as the guest's are; each
 # links only libraries the guest has, at versions it has or newer.
@@ -314,7 +315,7 @@ blackbox_test(
             "size": 105276844,
             "candidate": "js_agent",
         },
-    ] + GUEST_UIDMAP,
+    ] + GUEST_UIDMAP + GUEST_XFS,
     driver = ":slice_containment_driver",
     visibility = ["PUBLIC"],
     vm_image = ":farm_guest",
@@ -344,7 +345,7 @@ blackbox_test(
             "size": 105276844,
             "candidate": "js_agent",
         },
-    ] + GUEST_UIDMAP,
+    ] + GUEST_UIDMAP + GUEST_XFS,
     driver = ":vm_jobs_driver",
     visibility = ["PUBLIC"],
     vm_image = ":farm_guest",
