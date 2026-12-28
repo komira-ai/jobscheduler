@@ -3,10 +3,7 @@
 //! and a compile that runs past that age is charged its kind's curve there, so it is tested and
 //! charged by the kind's curve from that age before it is placed, as it is charged once it runs.
 //!
-//! The shape is the farm's: of a day of the job service's ended bookings on the Linux build
-//! hosts, a fifth of the runs were placed with a CPU curve that ended (every slot from some second
-//! on 0) before the run did, nearly all of them Mojo compiles, each a class seen a few times. Here
-//! the action's own three runs used 4 cores for 80 s, and its kind's six long runs 16 cores for
+//! The action's own three runs used 4 cores for 80 s, and its kind's six long runs 16 cores for
 //! 1,408 s. The host has 88 cores and runs nothing else.
 //!
 //! The runs are taught flat, the action's at 8 s a point and the kind's at 16 s.

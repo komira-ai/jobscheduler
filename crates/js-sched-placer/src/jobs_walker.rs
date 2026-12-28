@@ -38,10 +38,10 @@ pub(super) struct Walker {
     pub(super) providers: BTreeSet<String>,
     pub(super) wall: Duration,
     pub(super) charge: Prediction,
-    /// The CPU curve the job is judged by when it leaves its CPU at 0 and its class has a curve
-    /// under `--placement-curves on`, or would be judged by under `shadow`
-    /// ([`super::Engine::shaped`]); `None`: it is judged by its flat figure for the first 62 s
-    /// ([`Walker::cpu_flat`]). The booking it is stored with is its flat number either way.
+    /// The CPU curve the job is judged by when it leaves its CPU at 0 and one of its classes has a
+    /// curve with a point at age 0 under `--placement-curves on`, or would be judged by under
+    /// `shadow` ([`super::Engine::shaped`]); `None`: it is judged by its flat figure for the first
+    /// 62 s ([`Walker::cpu_flat`]). The booking it is stored with is its flat number either way.
     pub(super) curve: Option<Shaped>,
     /// What the job is charged for its CPU when it has no curve, in millicores: what it named
     /// when it named a CPU; when it left its CPU at 0, its class's flat figure

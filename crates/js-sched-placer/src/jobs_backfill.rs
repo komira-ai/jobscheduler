@@ -34,14 +34,14 @@
 //! then. A job behind it is offered the host and placed there when it fits those sums, as any
 //! placement fits a host: its curves, from now, beside every running job's and the held job's. So
 //! a job that ends before the start takes the host, and so does one that runs past it but leaves
-//! room for the held job at every moment both run, whether the walk can tell its end or not (its
-//! class has kept no run, or it named its CPU or memory); one whose curve meets the held job's over
-//! the host's cores or memory is refused, as `cpu-curve` or `memory-curve`. The terms stay in the
-//! sums the walk judges by to its end, the placements made beside them added to both; `/metrics`
-//! and the stored predictions read the sums without them. A held host whose memory the room judges
-//! by the flat bookings (no sum of its memory to put the held job in), and every host held with no
-//! CPU sum (the start-0 holds of a walk that cannot tell starts), take only a job that ends by the
-//! start held there.
+//! room for the held job at every moment both run, whether the walk can tell its end or not (none
+//! of its classes has kept a run, or it named its CPU or memory); one whose curve meets the held
+//! job's over the host's cores or memory is refused, as `cpu-curve` or `memory-curve`. The terms
+//! stay in the sums the walk judges by to its end, the placements made beside them added to both;
+//! `/metrics` and the stored predictions read the sums without them. A held host whose memory the
+//! room judges by the flat bookings (no sum of its memory to put the held job in), and every host
+//! held with no CPU sum (the start-0 holds of a walk that cannot tell starts), take only a job that
+//! ends by the start held there.
 //!
 //! A job that waits for memory so holds the host whose memory frees for it first, at that start,
 //! and the jobs behind it that leave it room by then still run there. Held at start 0 on the first curve host
@@ -50,12 +50,13 @@
 //!
 //! **When a job ends** ([`Engine::job_end`]), for a held host not judged by its sums. A job ends,
 //! in milliseconds from its start, where the last point of its CPU curve above 0 ends (its class's
-//! curve at age 0, as a placement adds it to its host's sum) and where the last point of its
-//! memory curve above 0 ends (its class's memory curve at age 0, as a placement adds it to its
-//! host's memory sum), whichever is later: every kept run of its class had ended by then. A job
-//! whose CPU or memory it named, or whose class has kept no run for its CPU curve, or none of whose
-//! class, target class and kind (under `--placement-kind-curves on`) has kept a run for its memory
-//! curve, has no end the walk can tell, and is placed on such a held host never. Its memory curve
+//! curve at age 0, followed by its kin's that last longer, as a placement adds it to its host's
+//! sum) and where the last point of its memory curve above 0 ends (its class's memory curve at
+//! age 0, as a placement adds it to its host's memory sum), whichever is later: every kept run of
+//! its classes had ended by then. A job
+//! whose CPU or memory it named, or none of whose class, target class and kind (under
+//! `--placement-kind-curves on`) has kept a run for its CPU curve or for its memory curve, has no
+//! end the walk can tell, and is placed on such a held host never. Its memory curve
 //! is the first of those classes' with a point at age 0 (`JobSizes::ahead_of`).
 //!
 //! **Same size.** Two jobs are the same size when they ask the same of a host and the walk would

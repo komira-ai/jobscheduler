@@ -9,7 +9,9 @@
 //! s: 8 cores for 40 s, then 2 cores), each of a key of its own; those three are `wns`'s target
 //! class. A compile of a new `wns` test binary 100 s old is past every `json` compile, so read by
 //! the kind it is charged a weighted mean of `komira` and the `wns` compiles there, many times
-//! what it uses, which is what the `wns` compiles used, 2 cores.
+//! what it uses, which is what the `wns` compiles used, 2 cores. Past the end of its target's
+//! runs, at 320 s, it is read by its kind, where `komira`'s compile alone runs on: one test teaches
+//! a `komira` compile that ends with the `wns` compiles, so that nothing is read past them.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -83,16 +85,24 @@ fn teach_run(
     assert!(engine.sizes().observe(&job, run_booking()), "{}", job.id);
 }
 
+/// The points of 8 s of `komira`'s compile: 1,024 s.
+const KOMIRA_POINTS: usize = 128;
+
+/// The points of 8 s of a `komira` compile that ends with the `wns` compiles: 320 s.
+const KOMIRA_WITH_WNS: usize = 40;
+
 /// Teaches `engine` the kind's runs (the module docs): 20 compiles of `json`, one of `komira`
-/// and three of `wns`'s test binaries, each of a key of its own.
-fn teach_kind(engine: &mut Engine, tables: &Tables) {
+/// (`komira_points` of 8 s at 64 cores) and three of `wns`'s test binaries, each of a key of its
+/// own.
+fn teach_kind(engine: &mut Engine, tables: &Tables, komira_points: usize) {
     for n in 0..20 {
         let key = format!("komira//src/json:json mojo_compile lib{n}/json.mojoc");
         let spec = spec_of_action(&key, (JSON, KIND));
         teach_run(engine, tables, (&format!("json-{n}"), spec), (&[48; 10], 2));
     }
     let spec = spec_of_action(KOMIRA_KEY, (KOMIRA, KIND));
-    teach_run(engine, tables, ("komira-0", spec), (&[1_024; 128], 8));
+    let komira = vec![1_024; komira_points];
+    teach_run(engine, tables, ("komira-0", spec), (&komira, 8));
     for n in 0..3 {
         let test = format!("old{n}");
         let id = format!("wns-{test}");
@@ -105,11 +115,12 @@ fn new_wns(tables: &Tables, id: &str) -> JobRecord {
     queued_spec(tables, id, wns(id))
 }
 
-/// An engine over host `a`, booked by curve, taught the kind's runs, with the compiles of new
-/// `wns` test binaries `ages` running on it, each `age` old at [`NOW_MS`] and booked 2 cores.
-fn farm(tables: &Tables, ages: &[u64]) -> Engine {
+/// An engine over host `a`, booked by curve, taught the kind's runs (`komira`'s compile
+/// `komira_points` of 8 s), with the compiles of new `wns` test binaries `ages` running on it,
+/// each `age` old at [`NOW_MS`] and booked 2 cores.
+fn farm(tables: &Tables, ages: &[u64], komira_points: usize) -> Engine {
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
-    teach_kind(&mut engine, tables);
+    teach_kind(&mut engine, tables, komira_points);
     for (n, age) in ages.iter().enumerate() {
         let record = new_wns(tables, &format!("running-{n}"));
         let name = format!("running-{n}");
@@ -142,12 +153,13 @@ fn totals(engine: &mut Engine, offsets: &[u64]) -> Vec<u64> {
 /// at its age, 2 cores, and the new one 8 cores for 40 s and 2 cores after: the sum is 18 cores at
 /// its fullest on a host of 88. Charged the kind's mean of the long runs at 100 s, where
 /// `komira`'s 64 cores weigh in, the five are charged far above the 10 cores the host reads, and
-/// once the reading's correction has faded the new compile is refused as `cpu-curve`. Catches a
-/// CPU term of a new action read from its kind while its target class has runs.
+/// once the reading's correction has faded the new compile is refused as `cpu-curve`. The kind's
+/// `komira` compile ends with the `wns` compiles, at 320 s, so nothing is read past their end.
+/// Catches a CPU term of a new action read from its kind while its target class has runs.
 #[test]
 fn a_host_whose_new_actions_use_little_takes_another_by_their_targets_curve() {
     let tables = Tables::new();
-    let mut engine = farm(&tables, &[AGED_MS; RUNNING]);
+    let mut engine = farm(&tables, &[AGED_MS; RUNNING], KOMIRA_WITH_WNS);
     let used = WNS_STEADY * RUNNING as u64;
     engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
     engine.heard(&host("a"), Some(&reading(2, used)), at(NOW_MS));
@@ -162,21 +174,25 @@ fn a_host_whose_new_actions_use_little_takes_another_by_their_targets_curve() {
 /// Asserts that the sum of a host's running compiles of new `wns` test binaries is, now and 60 s
 /// ahead, what their target's recorded compiles used at those ages, to the millicore (every point
 /// of those runs is a whole number of millicores): one compile 10 s old and four 100 s old are
-/// 8 + 4 x 2 = 16 cores now, and 5 x 2 = 10 cores 60 s ahead, when the young one is 70 s old;
-/// 290 s ahead the young one alone is running (300 s old) at 2 cores, and 310 s ahead none is.
-/// Read by the kind, the four aged compiles alone are about 70 cores at both offsets. Catches a
-/// CPU term of a new action read from its kind while its target class has runs, and a term that
-/// goes on past its target's runs.
+/// 8 + 4 x 2 = 16 cores now, and 5 x 2 = 10 cores 60 s ahead, when the young one is 70 s old.
+/// Past the end of their target's runs, at 320 s, each is read by its kind, where `komira`'s
+/// compile alone runs on, at 64 cores: 290 s ahead the young one (300 s old) is 2 cores and the
+/// four aged ones (390 s old) 4 x 64 cores, and 310 s ahead, when the young one is 320 s old, all
+/// five are 5 x 64 cores. Read by the kind at their ages, the four aged compiles alone are about 70
+/// cores at the first two offsets. Catches a CPU term of a new action read from its kind while its
+/// target class has runs, and a term that ends with its target's runs, though once that old the
+/// job is read by its kind.
 #[test]
 fn the_sum_60_s_ahead_is_what_the_targets_recorded_runs_used_at_the_jobs_ages() {
     let tables = Tables::new();
     let ages = [10_000, AGED_MS, AGED_MS, AGED_MS, AGED_MS];
-    let mut engine = farm(&tables, &ages);
+    let mut engine = farm(&tables, &ages, KOMIRA_POINTS);
     let now = WNS_START + 4 * WNS_STEADY;
     let ahead = 5 * WNS_STEADY;
+    let komira = 64_000;
     assert_eq!(
         totals(&mut engine, &[0, 60_000, 290_000, 310_000]),
-        vec![now, ahead, WNS_STEADY, 0]
+        vec![now, ahead, WNS_STEADY + 4 * komira, 5 * komira]
     );
 }
 
@@ -193,7 +209,7 @@ fn the_sum_60_s_ahead_is_what_the_targets_recorded_runs_used_at_the_jobs_ages() 
 #[test]
 fn the_view_adds_up_a_curve_hosts_cpu_terms_by_the_history_each_is_read_from() {
     let tables = Tables::new();
-    let mut engine = farm(&tables, &[AGED_MS]);
+    let mut engine = farm(&tables, &[AGED_MS], KOMIRA_POINTS);
     let own = queued_spec(&tables, "own", spec_of_action(KOMIRA_KEY, (KOMIRA, KIND)));
     live(
         &mut engine,
@@ -244,14 +260,12 @@ fn index_run(tables: &Tables, id: &str) -> JobRecord {
 
 /// Asserts that jobs of a class whose every run lasted 1.3 s are in their host's sum for as long as
 /// those runs lasted: twenty of them placed and not started are 20 cores now and nothing 10 s
-/// ahead, though the one other run of their kind used 4 cores for a minute. A class whose short
-/// runs are refused has no curve, and its jobs are read by that kind's long run: 80 cores of the
-/// host's 88, 10 s ahead of jobs that end in 1.3 s.
+/// ahead, though another index step, of a kind of its own, used 4 cores for a minute.
 #[test]
 fn a_class_of_runs_that_end_inside_a_second_fills_its_host_no_longer_than_they_ran() {
     let tables = Tables::new();
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
-    let long = spec_of_action("other index", ("other.index.build", INDEX_KIND));
+    let long = spec_of_action("other index", ("other.index.build", "other.index.kind"));
     teach_run(&mut engine, &tables, ("long", long), (&[64; 60], 1));
     for n in 0..3 {
         let job = index_run(&tables, &format!("index-{n}"));

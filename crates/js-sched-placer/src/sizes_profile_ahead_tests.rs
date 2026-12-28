@@ -151,9 +151,10 @@ fn a_class_with_memory_runs_gives_its_term_in_bytes() {
 /// [`Ahead::term`]). A class never seen is charged the cold figures of the server (two cores, 4
 /// GiB), its term [`FLAT_TERM_MS`] long; a class with runs but a job older than every one of them
 /// has the median of its runs' mean CPU as sampled (999 millicores: the CPU time over the wall time
-/// the job records hold) and of their memory samples (1 GiB) the same way, and a job as old as its
-/// longest run has an empty term, not a flat one. Catches a flat term that is not the history's,
-/// one that lasts past the fade, and a job that has outlived its runs read as ended.
+/// the job records hold) and of their memory samples (1 GiB) the same way, and so has a job
+/// exactly as old as its longest run, which no class of it has a point for. Catches a flat term
+/// that is not the history's, one that lasts past the fade, and a job that has outlived its runs
+/// read as ended.
 #[test]
 fn a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() {
     let tables = Tables::new();
@@ -186,8 +187,11 @@ fn a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() {
         (None, true, GIB)
     );
     let ended = ahead(&sizes, &tables, "both", (Resource::Cpu, 20_000));
-    assert!(ended.curve.as_ref().is_some_and(JobCurve::is_empty));
-    assert!(ended.term().is_empty());
+    assert_eq!(
+        (ended.curve.as_ref(), ended.has_run, ended.flat),
+        (None, true, 999)
+    );
+    assert_eq!(ended.term(), JobCurve::held(999, FLAT_TERM_MS));
 }
 
 /// Asserts that nothing is read while no host's bounds are known (a job's flat figure is held to

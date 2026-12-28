@@ -6,8 +6,8 @@
 //! A job's kind is the class its `size-fallback` label names ([`JobSizes::fallback_key_of`]).
 //! While the kind mode is not [`KindCurves::Off`] and profiles are kept, every run is taught to
 //! its kind's profiles as well as to its class's, so the kind's curve and its four checks measure
-//! the kind itself, every target of it mixed. A job whose class has a curve (it has kept a CPU
-//! run, [`JobSizes::ahead_of`]) is judged by its class's curve in every kind mode, and one whose
+//! the kind itself, every target of it mixed. A job whose class has a curve with a point at its
+//! age ([`JobSizes::ahead_of`]) is judged by its class's curve in every kind mode, and one whose
 //! class has none by its target class's (its sibling actions') when that has one, also in every
 //! kind mode: the kind mixes the largest compiles with the smallest, and a new action is like its
 //! siblings, not like its kind. One whose class and target class have none, whose kind has one,
@@ -17,12 +17,13 @@
 //! (`js_types::CpuPrediction::kind_curve`), for a report to lay against what the job used; under
 //! [`KindCurves::On`] the kind curve is the curve it is judged by, as a class's curve is.
 //!
-//! Under [`KindCurves::On`] the kind's memory curve is read the same way, after the class's and its
-//! target class's: a job none of whose classes has a memory curve with a point at its age, whose
-//! kind has one, is charged the kind's memory curve at its age ([`JobSizes::ahead_of`]), and one
-//! read by its own class's or its target class's curve is charged the kind's from where the last
-//! of those ends; under
-//! [`KindCurves::Shadow`] and [`KindCurves::Off`] it is charged its flat memory figure.
+//! Under [`KindCurves::On`] the kind's CPU and memory curves are read after the class's and its
+//! target class's: a job none of whose classes has a curve with a point at its age, whose kind has
+//! one, is charged the kind's curve at its age ([`JobSizes::ahead_of`]), and one read by its own
+//! class's or its target class's curve is charged the kind's from where the last of those ends,
+//! when the kind's lasts longer; under [`KindCurves::Shadow`] and [`KindCurves::Off`] the kind is
+//! read for neither, and a job past its class's and its target class's runs is charged its flat
+//! figure.
 
 use super::JobSizes;
 

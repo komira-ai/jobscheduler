@@ -7,10 +7,11 @@
 //! jobs' step functions. Each of its running jobs is a term: its class's curve, each point the
 //! recency-weighted mean of the kept runs still running there ([`JobSizes::ahead_of`]), read from
 //! the job's age on, so two jobs of a class at different ages are summed at their own ages and a
-//! job's charge at a moment of its age does not change as it ages; a term ends where the class's
-//! longest run ends. A job
-//! whose class has no run, or that has outlived every kept run, is its flat figure for the first
-//! 62 s and nothing after; a job placed and not started is a term at age 0. What the scheduler
+//! job's charge at a moment of its age does not change as it ages; past the end of the curve it is
+//! read by, it is read by the next of its target class's and its kind's that lasts longer, and a
+//! term ends where the last of them ends. A job none of whose classes has a point at its age is
+//! its flat figure for the first 62 s and nothing after; a job placed and not started is a term at
+//! age 0. What the scheduler
 //! holds beyond the jobs, `L`, is added at every offset, and the host's reading is one signed host
 //! term `h` faded into the sum over the next 62 s ([`js_sizing::FADE_PERMILLE`]): the reading less
 //! what the jobs it holds are predicted to be using and less `L` ([`reading`]), never above 0 when
@@ -37,8 +38,8 @@
 //! ([`predict`]). The engine learns each live job's class, start and end from the job table once a pass
 //! ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its flat
 //! number for its life, as one that named its CPU is, and, its start unknown, is in no reading. A
-//! job whose class has no kept run, or that has outlived every kept run, is charged its flat
-//! number for the first 62 s.
+//! job none of whose classes (its own, its target class and, under `--placement-kind-curves on`,
+//! its kind) has a point at its age is charged its flat number for the first 62 s.
 //!
 //! The store holds a placement on a curve host to every axis but its CPU
 //! ([`Engine::commit_capacity`]), which it cannot judge by curve; what keeps two servers (an
@@ -97,10 +98,11 @@ pub(super) struct LiveJob {
     /// What its allocation books of memory, in bytes: its flat memory booking.
     pub(super) memory_bytes: u64,
     /// The keys of its class, target class and kind, once its record is read, when it left its
-    /// CPU at 0 ([`leaves_cpu`]): it is read by its class's curve at its age, its target class's
-    /// while its class has none, or under `--placement-kind-curves on` its kind's while neither
-    /// has one ([`JobSizes::ahead_of`]). A job that named its CPU, or whose record is unread, is
-    /// charged its flat number for its life ([`FOR_LIFE_MS`]), as it was booked.
+    /// CPU at 0 ([`leaves_cpu`]): it is read by the first of its class's, its target class's and
+    /// (under `--placement-kind-curves on`) its kind's curve that has a point at its age, and past
+    /// that curve's end by the next of them that lasts longer ([`JobSizes::ahead_of`]). A job that
+    /// named its CPU, or whose record is unread, is charged its flat number for its life
+    /// ([`FOR_LIFE_MS`]), as it was booked.
     pub(super) cpu_keys: Option<MeanKeys>,
     /// Its class, once its record is read, when it left its memory at 0 ([`leaves_memory`]):
     /// the memory shadow projects it by its class's memory curve. A job that named its memory is
@@ -530,10 +532,11 @@ impl Engine {
     }
 
     /// What a live job is predicted to use from now, in millicores, not yet held to the host's
-    /// cores, and the history it is read from: its class's curve read from its age (age 0 for a
-    /// job placed and not started), its target class's or its kind's while its class has none, its
-    /// flat figure for the first 62 s when none of them has a run or it has outlived every kept run
-    /// of the one it is read by ([`JobSizes::ahead_of`]), and its booked flat number for its life
+    /// cores, and the history it is read from: the first of its class's, its target class's and
+    /// its kind's curves that has a point at its age (age 0 for a job placed and not started),
+    /// followed past its end by the next of them that lasts longer, its flat figure for the first
+    /// 62 s when none of them has a point at its age ([`JobSizes::ahead_of`]), and its booked flat
+    /// number for its life
     /// ([`FOR_LIFE_MS`]) when it named its CPU or its record is not read (`keys` is `None`), as the
     /// memory sum charges a job that named its memory.
     fn live_curve(
@@ -552,10 +555,10 @@ impl Engine {
     }
 
     /// `walker` with the CPU curve it is judged by, when it has one: its job left its CPU at 0 (it
-    /// is `job`'s sized form), the mode is on (or shadow, which only judges by it) and its class
-    /// has a curve (it has kept a CPU run), or its class has none and its target class has one, or
-    /// (under `--placement-kind-curves on`) neither has one and its kind has one
-    /// ([`JobSizes::ahead_of`]), however long the job has waited; with the
+    /// is `job`'s sized form), the mode is on (or shadow, which only judges by it) and one of its
+    /// class, its target class and (under `--placement-kind-curves on`) its kind has a curve with a
+    /// point at age 0, the first that has one followed past its end by the later ones that last
+    /// longer ([`JobSizes::ahead_of`]), however long the job has waited; with the
     /// flat figure it is charged for the first 62 s when it has none ([`Walker::cpu_flat`]); with
     /// its kind's curve when that is the one it has, judged by it or not; and with its class's name
     /// unless the mode is off.

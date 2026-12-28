@@ -307,7 +307,9 @@ the job's history key (`JobSpec.history_key`, the target's path and the action's
 - The CPU curves follow the rule of the mean memory charge, not the booking's. While profiles are kept, each run also teaches
   its target class's and its fallback class's profiles. A job whose own class has no curve (no CPU run kept) books its target
   class's curve when that has one, in every kind mode; else it has its fallback class's curve when that has one: recorded under
-  `--placement-kind-curves shadow`, booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve"). Its flat
+  `--placement-kind-curves shadow`, booked under `on` (`placement-profiles-live.md`, section 4, "The kind's curve"). A job past
+  the end of the curve it is read by is read by the next of those classes that lasts longer, as for memory
+  ([curve-sum.md](curve-sum.md), section 3). Its flat
   CPU on a curve host, while it has no curve, is likewise the first of its own class's, its target class's, its fallback
   class's and its client's that has a CPU sample.
 - The kill floor of the job's own class applies on every path. The fallback's own floor is part of what the fallback asks for
