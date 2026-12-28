@@ -27,6 +27,14 @@
 #   `LeaseAnswers::follow`).
 # - The log lines are kept up to `LINES_CAP`; past it they are counted, and
 #   the count is the first line taken.
+# - A `WorkerHandle` is the side of the worker that another thread holds: the
+#   session's and the dispatch poller's (step J15). It delivers replies and
+#   the poller's commands (`try_deliver_commands`, which applies them as
+#   Rust's `apply_commands` does: a lease is not followed), closes the worker,
+#   stops every job, and reads the snapshot and the lines, never waiting. It
+#   counts the orders the thread has taken (`taken`), and `wait_room` waits
+#   until that count moves, so a caller whose delivery found the queue full
+#   knows when to try again.
 #
 # Built on komira's `async_rt` (step K29): the thread is a `NamedThread`
 # (`js-lifecycle`), the queue an `mpsc` channel with a timed receive on the
@@ -141,6 +149,7 @@ comptime _SETTLE: UInt8 = 1
 comptime _CLOSE: UInt8 = 2
 comptime _STOP_ALL: UInt8 = 3
 comptime _PREPARE: UInt8 = 4
+comptime _COMMANDS: UInt8 = 5
 
 
 struct Order(Movable):
@@ -169,6 +178,8 @@ struct _Shared(Movable):
     var lines: List[String]
     var dropped: Int
     var settled: UInt64
+    # The orders the thread has taken from its queue.
+    var taken: UInt64
     var ended: Bool
     var asked: Optional[String]
     var answered_lease: Optional[String]
@@ -181,6 +192,7 @@ struct _Shared(Movable):
         self.lines = List[String]()
         self.dropped = 0
         self.settled = 0
+        self.taken = 0
         self.ended = False
         self.asked = None
         self.answered_lease = None
@@ -256,11 +268,14 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
         var asked = List[String]()
         for i in range(len(batch)):
             ref order = batch[i]
-            if order.kind == _REPLY:
+            if order.kind == _REPLY or order.kind == _COMMANDS:
                 var reply = order.reply.take()
                 if self.closed:
                     reply = self._drained(reply^, lines)
-                events.extend(self.life.apply(reply))
+                if order.kind == _REPLY:
+                    events.extend(self.life.apply(reply))
+                else:
+                    events.extend(self.life.apply_commands(reply))
             elif order.kind == _SETTLE:
                 ticket = max(ticket, order.ticket)
             elif order.kind == _CLOSE:
@@ -290,6 +305,7 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
                 cell.asked = None
         if ticket > cell.settled:
             cell.settled = ticket
+        cell.taken += UInt64(len(batch))
         cell.mutex.unlock()
         cell.signal.notify()
 
@@ -304,37 +320,22 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
         return reply^
 
 
-struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
-    """The handle of the lifecycle thread: the session's side."""
+struct WorkerHandle(Movable):
+    """A side of the lifecycle thread that delivers and reads without waiting:
+    the session's and the dispatch poller's, each on its own thread. Every
+    handle of one worker shares its queue and what it publishes."""
 
     var _orders: MpscSender[Order]
     var _shared: ArcPointer[_Shared]
-    var _thread: Optional[NamedThread[_Body[Self.R, Self.H, Self.C]]]
-    var _tickets: UInt64
 
-    def __init__(
-        out self,
-        var orders: MpscSender[Order],
-        shared: ArcPointer[_Shared],
-        var thread: NamedThread[_Body[Self.R, Self.H, Self.C]],
-    ):
+    def __init__(out self, var orders: MpscSender[Order], shared: ArcPointer[_Shared]):
+        """A handle of the given queue and published state."""
         self._orders = orders^
         self._shared = shared
-        self._thread = thread^
-        self._tickets = 0
 
-    @staticmethod
-    def start(var life: Lifecycle[Self.R, Self.H, Self.C], clock: Self.C, step_every_ns: UInt64) raises -> Self:
-        """Starts the lifecycle thread over `life`, stepping once per
-        `step_every_ns` of `clock` when no order comes (`UInt64.MAX`: only
-        after orders). The snapshot of `life` is published before it returns."""
-        var shared = ArcPointer[_Shared](_Shared(Snapshot.of(life)))
-        var pair = channel[Order](UInt(QUEUE))
-        var sender = pair.take_sender()
-        var receiver = pair.take_receiver()
-        var body = _Body[Self.R, Self.H, Self.C](life^, receiver^, shared, clock.copy(), step_every_ns)
-        var thread = NamedThread[_Body[Self.R, Self.H, Self.C]](String(THREAD_NAME), body^)
-        return Self(sender^, shared, thread^)
+    def clone(self) -> WorkerHandle:
+        """Another handle of the same worker."""
+        return WorkerHandle(self._orders.clone(), self._shared)
 
     def _send(mut self, var order: Order) -> Handoff:
         if self.ended():
@@ -349,6 +350,13 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
     def try_deliver(mut self, var reply: HeartbeatReply) -> Handoff:
         """Hands a heartbeat reply to the lifecycle without waiting."""
         return self._send(Order(_REPLY, reply^, 0, String()))
+
+    def try_deliver_commands(mut self, var commands: List[Command]) -> Handoff:
+        """Hands the commands of a dispatch poll's answer to the lifecycle
+        without waiting: they are acted on as a heartbeat reply's are, and the
+        whole-node lease and the acknowledgements stay as the last heartbeat's
+        reply left them."""
+        return self._send(Order(_COMMANDS, HeartbeatReply(commands=commands^), 0, String()))
 
     def close(mut self) -> Bool:
         """Takes no start from now on (the agent is draining): the order waits
@@ -372,33 +380,10 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
             if handoff == Handoff.Gone or not self._wait(guard, deadline):
                 return False
 
-    def ask_prepare(mut self, lease: String) -> Quiet:
-        """Whether the host is quiet for its whole-node lease `lease`, without
-        waiting: busy for a lease the snapshot does not name, the published
-        answer for this lease once it is final (not busy), and busy while the
-        question is queued; a question with no final answer is queued again."""
-        ref cell = self._shared[]
-        cell.mutex.lock()
-        var held = cell.snapshot.exclusive.copy()
-        var answer = Optional[Quiet]()
-        if cell.answered_lease and cell.answered_lease.value() == lease and not cell.answer.is_busy():
-            answer = cell.answer.copy()
-        var queued = Bool(cell.asked) and cell.asked.value() == lease
-        var ask = Bool(held) and held.value() == lease and not answer and not queued
-        # The question is recorded before its order is sent: the thread can
-        # take the order and clear the record before `_send` returns.
-        if ask:
-            cell.asked = lease.copy()
-        cell.mutex.unlock()
-        if not held or held.value() != lease:
-            return Quiet.busy()
-        if answer:
-            return answer.value().copy()
-        if ask and self._send(Order(_PREPARE, None, 0, lease.copy())) != Handoff.Taken:
-            cell.mutex.lock()
-            cell.asked = None
-            cell.mutex.unlock()
-        return Quiet.busy()
+    def _wait[C: Clock](self, clock: C, deadline: UInt64) -> Bool:
+        """Waits for the next batch's signal; false past `deadline` on
+        `clock`."""
+        return self._shared[].signal.wait_until(clock, deadline)
 
     def snapshot(self) -> Snapshot:
         """What the lifecycle published after its last step."""
@@ -430,33 +415,141 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
         cell.mutex.unlock()
         return ended
 
-    def _wait(self, guard: MonotonicClock, deadline: UInt64) -> Bool:
-        """Waits for the next batch's signal; false past the hang guard."""
-        return self._shared[].signal.wait_until(guard, deadline)
+    def taken(self) -> UInt64:
+        """How many orders the lifecycle has taken from its queue so far. Read
+        it before a delivery, and give it to `wait_room` when the delivery
+        found the queue full."""
+        ref cell = self._shared[]
+        cell.mutex.lock()
+        var taken = cell.taken
+        cell.mutex.unlock()
+        return taken
+
+    def wait_room[C: Clock](self, seen: UInt64, limit_ns: UInt64, clock: C) -> Bool:
+        """Waits until the lifecycle has taken more orders than `seen`, and so
+        made room, or has ended; at most `limit_ns` on `clock`, a bound for the
+        caller to look at its own state again. True when the wait ended on
+        room or the end."""
+        var now = clock.now_ns()
+        var deadline = now + limit_ns if limit_ns < UInt64.MAX - now else UInt64.MAX
+        while True:
+            if self.taken() != seen or self.ended():
+                return True
+            if not self._wait(clock, deadline):
+                return self.taken() != seen or self.ended()
+
+
+struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
+    """The owner of the lifecycle thread: it starts and joins it, and hands
+    out `WorkerHandle`s for the session and the dispatch poller."""
+
+    var _handle: WorkerHandle
+    var _thread: Optional[NamedThread[_Body[Self.R, Self.H, Self.C]]]
+    var _tickets: UInt64
+
+    def __init__(
+        out self,
+        var orders: MpscSender[Order],
+        shared: ArcPointer[_Shared],
+        var thread: NamedThread[_Body[Self.R, Self.H, Self.C]],
+    ):
+        self._handle = WorkerHandle(orders^, shared)
+        self._thread = thread^
+        self._tickets = 0
+
+    @staticmethod
+    def start(var life: Lifecycle[Self.R, Self.H, Self.C], clock: Self.C, step_every_ns: UInt64) raises -> Self:
+        """Starts the lifecycle thread over `life`, stepping once per
+        `step_every_ns` of `clock` when no order comes (`UInt64.MAX`: only
+        after orders). The snapshot of `life` is published before it returns."""
+        var shared = ArcPointer[_Shared](_Shared(Snapshot.of(life)))
+        var pair = channel[Order](UInt(QUEUE))
+        var sender = pair.take_sender()
+        var receiver = pair.take_receiver()
+        var body = _Body[Self.R, Self.H, Self.C](life^, receiver^, shared, clock.copy(), step_every_ns)
+        var thread = NamedThread[_Body[Self.R, Self.H, Self.C]](String(THREAD_NAME), body^)
+        return Self(sender^, shared, thread^)
+
+    def handle(self) -> WorkerHandle:
+        """A handle of this worker for another thread."""
+        return self._handle.clone()
+
+    def try_deliver(mut self, var reply: HeartbeatReply) -> Handoff:
+        """Hands a heartbeat reply to the lifecycle without waiting."""
+        return self._handle.try_deliver(reply^)
+
+    def close(mut self) -> Bool:
+        """Takes no start from now on (see `WorkerHandle.close`)."""
+        return self._handle.close()
+
+    def stop_all(mut self) -> Bool:
+        """Stops every job for the agent's own end (see
+        `WorkerHandle.stop_all`)."""
+        return self._handle.stop_all()
+
+    def ask_prepare(mut self, lease: String) -> Quiet:
+        """Whether the host is quiet for its whole-node lease `lease`, without
+        waiting: busy for a lease the snapshot does not name, the published
+        answer for this lease once it is final (not busy), and busy while the
+        question is queued; a question with no final answer is queued again."""
+        ref cell = self._handle._shared[]
+        cell.mutex.lock()
+        var held = cell.snapshot.exclusive.copy()
+        var answer = Optional[Quiet]()
+        if cell.answered_lease and cell.answered_lease.value() == lease and not cell.answer.is_busy():
+            answer = cell.answer.copy()
+        var queued = Bool(cell.asked) and cell.asked.value() == lease
+        var ask = Bool(held) and held.value() == lease and not answer and not queued
+        # The question is recorded before its order is sent: the thread can
+        # take the order and clear the record before `_send` returns.
+        if ask:
+            cell.asked = lease.copy()
+        cell.mutex.unlock()
+        if not held or held.value() != lease:
+            return Quiet.busy()
+        if answer:
+            return answer.value().copy()
+        if ask and self._handle._send(Order(_PREPARE, None, 0, lease.copy())) != Handoff.Taken:
+            cell.mutex.lock()
+            cell.asked = None
+            cell.mutex.unlock()
+        return Quiet.busy()
+
+    def snapshot(self) -> Snapshot:
+        """What the lifecycle published after its last step."""
+        return self._handle.snapshot()
+
+    def take_lines(self) -> List[String]:
+        """The log lines since the last take (see `WorkerHandle.take_lines`)."""
+        return self._handle.take_lines()
+
+    def ended(self) -> Bool:
+        """Whether the lifecycle thread ended."""
+        return self._handle.ended()
 
     def settle(mut self) -> Bool:
         """Waits until every order delivered before it is taken and a step ran
         after them; false when the worker ended."""
         self._tickets += 1
         var ticket = self._tickets
-        if not self._send_waiting(_SETTLE, ticket):
+        if not self._handle._send_waiting(_SETTLE, ticket):
             return False
         var guard = MonotonicClock()
         var deadline = guard.now_ns() + HANG_GUARD_NS
         while True:
-            ref cell = self._shared[]
+            ref cell = self._handle._shared[]
             cell.mutex.lock()
             var done = cell.settled >= ticket
             var ended = cell.ended
             cell.mutex.unlock()
             if done:
                 return True
-            if ended or not self._wait(guard, deadline):
+            if ended or not self._handle._wait(guard, deadline):
                 return False
 
     def shutdown(mut self) raises:
         """Closes the queue and joins the thread; the jobs keep running."""
-        self._orders.close()
+        self._handle._orders.close()
         if self._thread:
             var thread = self._thread.take()
             _ = thread.join()

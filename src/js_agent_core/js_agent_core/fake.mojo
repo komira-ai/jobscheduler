@@ -1,6 +1,8 @@
 # =============================================================================
 # fake.mojo: an in-memory container runtime and check hook for the tests of
-# the lifecycle and its worker, and the helpers that boot them.
+# the lifecycle and its worker, and the helpers that boot them; and, for the
+# tests of the session and the dispatch poller, a scripted transport and a
+# jitter that always draws the same share.
 #
 # The port of the fake runtime of crates/js-agent/tests/agent/support/
 # (`FakeRuntime`, `FakeChecks`) and of the start helpers of the worker tests.
@@ -27,7 +29,9 @@ from .event import Event
 from .lifecycle import Lifecycle
 from .restart import adopt
 from .runtime import Exit, Found, Refusal, RunHandle, RunSpec, Runtime, RuntimeError, Status, LABEL_RUN
+from .backoff import Jitter
 from .state_root import StateRoot
+from .transport import Answer, Transport, body_of
 from .worker import Worker
 
 comptime IMAGE: StaticString = "busybox:1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -474,3 +478,92 @@ def reply_of(var start: JobStartSpec) -> HeartbeatReply:
     var commands = List[Command]()
     commands.append(Command.job_start(start^))
     return HeartbeatReply(commands=commands^)
+
+
+# ---- the session's doubles ---------------------------------------------------
+
+
+@fieldwise_init
+struct Posted(Copyable, Movable):
+    """One message a transport was asked to send."""
+
+    # The route.
+    var path: String
+    # The JSON text.
+    var body: String
+
+
+@fieldwise_init
+struct _Scripted(Copyable, Movable):
+    """One answer of the script: a status, a body and a `Retry-After`, or a
+    failure to reach the server (`lost`, with its text)."""
+
+    var status: Int
+    var body: String
+    var retry_after_ms: Optional[UInt64]
+    var lost: Optional[String]
+
+
+struct _Script(Movable):
+    var answers: List[_Scripted]
+    var next: Int
+    var posted: List[Posted]
+
+    def __init__(out self):
+        self.answers = List[_Scripted]()
+        self.next = 0
+        self.posted = List[Posted]()
+
+
+struct ScriptedTransport(Transport, Copyable, Movable):
+    """A transport that records what it is asked to send and answers from a
+    script, in order. Copies share one script, so a test keeps a copy and the
+    session another. A post past the script's end is a failure to reach the
+    server."""
+
+    var _script: ArcPointer[_Script]
+
+    def __init__(out self):
+        """A transport with an empty script."""
+        self._script = ArcPointer[_Script](_Script())
+
+    def answer(self, status: Int, body: String, retry_after_ms: Optional[UInt64] = None):
+        """Answers the next post with `status`, the JSON text `body` (none
+        when it is empty or not JSON) and the wait `retry_after_ms`."""
+        self._script[].answers.append(_Scripted(status, body.copy(), retry_after_ms, None))
+
+    def lose(self, why: String):
+        """Fails the next post with `why`, as a server out of reach does."""
+        self._script[].answers.append(_Scripted(0, String(), None, why.copy()))
+
+    def posted(self) -> List[Posted]:
+        """Every message posted so far, in order."""
+        return self._script[].posted.copy()
+
+    def post(mut self, path: String, body: String) raises -> Answer:
+        ref script = self._script[]
+        script.posted.append(Posted(path.copy(), body.copy()))
+        if script.next >= len(script.answers):
+            raise Error("the script has no answer left")
+        var scripted = script.answers[script.next].copy()
+        script.next += 1
+        if scripted.lost:
+            raise Error(scripted.lost.value())
+        var bytes = List[UInt8]()
+        for b in scripted.body.as_bytes():
+            bytes.append(b)
+        return Answer(scripted.status, body_of(bytes), scripted.retry_after_ms)
+
+
+struct FixedJitter(Jitter, Copyable, Movable):
+    """A jitter that draws `share` percent of what it may draw: 0 keeps every
+    wait at half its ceiling, 100 at its ceiling."""
+
+    var share: UInt64
+
+    def __init__(out self, share: UInt64):
+        """A jitter of `share` percent."""
+        self.share = share
+
+    def up_to(mut self, max: UInt64) -> UInt64:
+        return max * self.share // 100
