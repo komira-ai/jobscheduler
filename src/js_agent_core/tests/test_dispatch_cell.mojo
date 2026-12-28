@@ -1,20 +1,25 @@
 # The cell between the session and the dispatch poller, and the poller's reading of an answer,
 # over a scripted transport; ported from crates/js-agent/src/dispatch/cell.rs and poll.rs and
 # their tests: a welcome that says `dispatch_poll` gives a route and one that does not takes it
-# away, the close ends every wait, the poller's lines are capped and the drop said; an answer that
-# is not a reply is a failure, a message that breaks the wire is neither delivered nor
-# acknowledged, messages the worker has no room for are held and handed over before the next poll,
-# and messages for a worker that ended are dropped. Every wait is on a manual clock and ends on the
-# cell's signal or a deadline already passed.
+# away, the close ends every wait, a new welcome or the close given from another thread while a
+# pause sleeps ends it, the poller's lines are capped and the drop said; an answer that is not a
+# reply is a failure, a message that breaks the wire is neither delivered nor acknowledged,
+# messages the worker has no room for are held and handed over before the next poll, and messages
+# for a worker that ended are dropped. Every wait is on a manual clock and ends on the cell's signal
+# or a deadline already passed. A pause reads its clock once for its deadline and again just before
+# it sleeps; a `SeamClock` marks that second reading, and the thread that ends the pause acts only
+# once it was taken.
 #
 # Catches: a poller still polling the session of an old welcome, a close that leaves the poller
-# waiting, lines that pile up without a bound, an invalid answer taken for "no messages" (its
-# acknowledgements would be dropped), an invalid message acknowledged (the server would think a
-# start delivered that never ran), a held answer polled past (its messages would be lost), and a
-# route whose text prints the session secret.
+# waiting, a pause that sleeps through a new welcome or the close, lines that pile up without a
+# bound, an invalid answer taken for "no messages" (its acknowledgements would be dropped), an
+# invalid message acknowledged (the server would think a start delivered that never ran), a held
+# answer polled past (its messages would be lost), and a route whose text prints the session
+# secret.
 
 from std.testing import assert_equal, assert_false, assert_true
 
+from async_rt.runtime.named_thread import NamedThread, ThreadBody
 from clock import ManualClock
 
 from js_agent_core.dispatch import LINES_CAP, Cell, Route
@@ -25,6 +30,7 @@ from js_agent_core.fake import (
     FixedJitter,
     IMAGE,
     ScriptedTransport,
+    SeamClock,
     boot,
     fresh_config,
     job_start,
@@ -92,6 +98,71 @@ def test_the_cell_follows_the_latest_welcome_until_it_is_closed() raises:
     assert_false(Bool(cell.try_route()))
     assert_false(Bool(cell.wait_route(clock)), "a closed cell gives no route")
     assert_true(cell.pause(UInt64.MAX, due.generation + 2, clock), "the close cuts a pause short")
+
+
+comptime THE_SLEEP: Int = 2
+"""The reading of a pause's clock that its wait takes just before it sleeps."""
+
+
+struct _Wake(ThreadBody):
+    """Once the pause has passed the mark, so that it sleeps or is about to,
+    publishes a later welcome, or closes the cell, from another thread."""
+
+    var cell: Cell
+    var clock: SeamClock
+    var close: Bool
+    var reached: Bool
+
+    def __init__(out self, cell: Cell, clock: SeamClock, close: Bool):
+        self.cell = cell.copy()
+        self.clock = clock.copy()
+        self.close = close
+        self.reached = False
+
+    def run(mut self) raises:
+        self.reached = self.clock.wait_reached()
+        if self.close:
+            self.cell.close()
+        else:
+            self.cell.publish(String("mac-01"), _welcome(10, True))
+
+
+def _pausing(cell: Cell, time: ManualClock) raises -> UInt64:
+    """Publishes a first welcome and takes the signal it gave, so a pause
+    after it sleeps until the next one; the welcome's generation."""
+    cell.publish(String("mac-01"), _welcome(9, True))
+    var generation = cell.try_route().value().generation
+    assert_false(cell.pause(0, generation, time), "a pause of nothing takes the signal of the first welcome")
+    return generation
+
+
+def test_a_new_welcome_ends_a_pause_while_it_sleeps() raises:
+    var cell = Cell()
+    var time = ManualClock(start_ns=START_NS)
+    var generation = _pausing(cell, time)
+    var clock = SeamClock(time, THE_SLEEP, hold=False)
+    var waker = NamedThread[_Wake](String("welcome"), _Wake(cell, clock, False))
+    # The manual clock never reaches the limit: only the welcome's signal ends this pause.
+    assert_true(cell.pause(1_000_000_000, generation, clock), "a welcome during the pause cuts it short")
+    assert_true(waker.join().reached, "the welcome came once the pause was under way")
+    assert_equal(time.now_ns(), START_NS, "the clock never moved")
+    var due = cell.try_route().value().copy()
+    assert_equal(due.generation, generation + 1)
+    assert_equal(due.route.epoch, 10)
+
+
+def test_the_close_ends_a_pause_while_it_sleeps() raises:
+    var cell = Cell()
+    var time = ManualClock(start_ns=START_NS)
+    var generation = _pausing(cell, time)
+    var clock = SeamClock(time, THE_SLEEP, hold=False)
+    var closer = NamedThread[_Wake](String("close"), _Wake(cell, clock, True))
+    # The manual clock never reaches the limit: only the close's signal ends this pause.
+    assert_true(cell.pause(UInt64.MAX, generation, clock), "the close during the pause cuts it short")
+    assert_true(closer.join().reached, "the close came once the pause was under way")
+    assert_true(clock.reached())
+    assert_equal(time.now_ns(), START_NS, "the clock never moved")
+    assert_false(Bool(cell.try_route()), "a closed cell gives no route")
 
 
 def test_the_poller_lines_are_capped_and_the_drop_said() raises:
@@ -203,6 +274,8 @@ def test_messages_for_a_worker_that_ended_are_dropped() raises:
 
 def main() raises:
     test_the_cell_follows_the_latest_welcome_until_it_is_closed()
+    test_a_new_welcome_ends_a_pause_while_it_sleeps()
+    test_the_close_ends_a_pause_while_it_sleeps()
     test_the_poller_lines_are_capped_and_the_drop_said()
     test_an_answer_that_is_not_a_reply_is_a_failure_and_keeps_the_acks()
     test_messages_the_worker_has_no_room_for_are_held_until_it_takes_them()
