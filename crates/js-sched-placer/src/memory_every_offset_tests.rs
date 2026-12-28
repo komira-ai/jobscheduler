@@ -117,7 +117,11 @@ fn a_job_is_charged_at_placement_what_it_is_charged_once_it_outlives_its_class_s
         let now = ahead.map(|s| s.map(|s| held.job_at(&job, s).unwrap()));
         let still = ages.iter().zip(then);
         let expected = still.map(|(age, charged)| (*age >= age_ms).then_some(charged));
-        assert_eq!(now.to_vec(), expected.collect::<Vec<_>>(), "{age_ms} ms old");
+        assert_eq!(
+            now.to_vec(),
+            expected.collect::<Vec<_>>(),
+            "{age_ms} ms old"
+        );
     }
 }
 
@@ -134,7 +138,11 @@ fn a_host_is_refused_a_job_its_jobs_leave_no_room_for_once_they_outlive_their_ru
     let (mut engine, tables) = farm();
     let compiles = ["c-1", "c-2"];
     let flat = 12 * GIB;
-    let booked = run_on_a((&mut engine, &tables), ("compile", &compiles), (flat, 30_000));
+    let booked = run_on_a(
+        (&mut engine, &tables),
+        ("compile", &compiles),
+        (flat, 30_000),
+    );
     let open = open_of(&[("a", Some(ROOM))]);
     let short = queued_of(&tables, "s-1", "short");
     let placed = walk(&mut engine, &[short], &open, &booked, NOW_MS);

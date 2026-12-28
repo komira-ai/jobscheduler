@@ -90,9 +90,15 @@ fn a_point_where_the_new_job_uses_nothing_is_tested_against_the_hosts_total() {
 /// own jobs put over the limit 3 s on.
 #[test]
 fn a_host_over_its_limit_after_a_short_job_ends_does_not_fit_it() {
-    let host = HostSum::new(vec![JobTerm::new(per_second(&[100, 100, 100, 2_000]))], 0, 0);
+    let host = HostSum::new(
+        vec![JobTerm::new(per_second(&[100, 100, 100, 2_000]))],
+        0,
+        0,
+    );
     let new = JobCurve::held(200, 1_000);
-    let refused = host.fit(&new, 0, 1_500).expect_err("2000 at 3 s is over 1500");
+    let refused = host
+        .fit(&new, 0, 1_500)
+        .expect_err("2000 at 3 s is over 1500");
     assert_eq!(
         refused,
         Binding {
@@ -123,10 +129,16 @@ fn a_host_over_its_limit_fits_nothing_until_it_is_back_within_it() {
     let full = HostSum::new(Vec::new(), 3_000, 0);
     let nothing = JobCurve::default();
     assert_eq!(full.earliest_start_from(&nothing, 2_500, 0), None);
-    assert_eq!(full.earliest_start_from(&JobCurve::held(100, 1_000), 2_500, 0), None);
+    assert_eq!(
+        full.earliest_start_from(&JobCurve::held(100, 1_000), 2_500, 0),
+        None
+    );
     let until = HostSum::new(vec![JobTerm::new(JobCurve::held(1_000, 5_000))], 200, 0);
     assert_eq!(until.earliest_start_from(&nothing, 1_000, 0), Some(5_000));
-    assert_eq!(until.earliest_start_from(&nothing, 1_000, 6_000), Some(6_000));
+    assert_eq!(
+        until.earliest_start_from(&nothing, 1_000, 6_000),
+        Some(6_000)
+    );
     let first = (0..10_000).find(|start| until.fit(&nothing, *start, 1_000).is_ok());
     assert_eq!(first, Some(5_000));
 }
