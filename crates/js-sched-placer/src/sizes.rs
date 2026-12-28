@@ -922,14 +922,41 @@ fn micros(duration: Duration) -> u64 {
 
 impl SchedPlacer {
     /// Logs the placement of `job` on `host` at `now` with what sized it ([`SizedFrom`]), when
-    /// the history sized it: the record of which history books the farm's jobs.
+    /// the history sized it: the record of which history books the farm's jobs. When the walk
+    /// that placed it held the host's memory sum, the line also says what the placement did to
+    /// it ([`crate::engine::memory_shadow::PlacedMemory`]): the most the job's memory curve
+    /// reaches and where (`memory_peak_bytes`, `memory_peak_offset_ms`), the largest total of the
+    /// host's sum before and after the job was added (`booked_max_before_bytes`,
+    /// `booked_max_after_bytes`), the memory the host can book (`memory_capacity_bytes`) and
+    /// whether the walk judged the host's memory by the sum (`memory_judged`).
     pub(crate) fn log_sized(&self, job: &JobRecord, host: &HostId, now: FarmTime) {
-        let from = self.engine().sizes().sized_from(job, day_of(now));
-        if let Some(from) = from {
-            let class = class_name(job);
-            let sized_from = from.as_str();
+        let (from, memory) = {
+            let mut engine = self.engine();
+            let from = engine.sizes().sized_from(job, day_of(now));
+            (from, engine.placed_memory(&job.id))
+        };
+        let Some(from) = from else {
+            return;
+        };
+        let class = class_name(job);
+        let sized_from = from.as_str();
+        let Some(memory) = memory else {
             info!(job = %job.id, %host, %class, sized_from, "a job the history sized was placed");
-        }
+            return;
+        };
+        info!(
+            job = %job.id,
+            %host,
+            %class,
+            sized_from,
+            memory_peak_bytes = memory.peak_bytes,
+            memory_peak_offset_ms = memory.peak_offset_ms,
+            booked_max_before_bytes = memory.booked_max_before_bytes,
+            booked_max_after_bytes = memory.booked_max_after_bytes,
+            memory_capacity_bytes = memory.capacity_bytes,
+            memory_judged = memory.judged,
+            "a job the history sized was placed"
+        );
     }
 
     /// Teaches the history the jobs whose allocations `live` (the live allocations a pass read)

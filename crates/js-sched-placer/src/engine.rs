@@ -84,7 +84,7 @@ mod memory_no_swap;
 #[path = "memory_room.rs"]
 mod memory_room;
 #[path = "memory_shadow.rs"]
-mod memory_shadow;
+pub(crate) mod memory_shadow;
 #[path = "memory_sum.rs"]
 mod memory_sum;
 pub use jobs_seen::TablesFrom;
