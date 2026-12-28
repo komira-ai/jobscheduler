@@ -17,18 +17,21 @@
 //! a CPU sample, the cold CPU of the server when none has, never more than the cores of a host)
 //! for [`FLAT_TERM_MS`] ([`Ahead::term`]).
 //!
-//! A memory curve is the first, of its class's, its target class's and (under [`KindCurves::On`])
-//! its kind's, that has a point at the job's age: a job that has outlived every run of its class
-//! is read by its target class's or its kind's curve at its age when one of them has kept a run
-//! that long. Whichever of the three a job is read by, it is read, past that curve's end, by the
-//! next of them that lasts longer ([`followed_by`]), the curve it is read by once it is that old:
-//! a class's runs to finish first are its shortest, and a job that outlives them would otherwise be
-//! placed as if it ended with them, then charged its kin's runs once it is older, with no new
-//! placement. A job read by the last of them, or by one none after it outlasts, ends where that
-//! curve's runs end. A job none of them has a point for has no curve: its memory is its flat figure
-//! (its class's last 32 samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the
-//! server when no history has one), which the host's memory sum charges for as long as the job
-//! runs (`crate::engine`'s `memory_sum`).
+//! A memory curve is read by one of a job's classes. A job whose own class has kept a memory run is
+//! read by its own class's curve alone: the curve to its end, where the class's runs end, and 0
+//! past it, with no curve of its target class or kind following it, whose late part is the
+//! target's largest compiles. A job that has outlived every run its own class kept (or is as old
+//! as the longest) has no curve: its memory is its flat figure (its class's last 32 samples' mean,
+//! [`JobSizes::mean_memory_under`], the cold memory of the server when no history has one), which
+//! the host's memory sum charges for as long as the job runs (`crate::engine`'s `memory_sum`). A job
+//! whose own class has kept no run (a new action) is read by the first, of its target class's and
+//! (under [`KindCurves::On`]) its kind's, that has a point at the job's age, and past that curve's
+//! end by the next of them that lasts longer ([`followed_by`]), the curve it is read by once it is
+//! that old: a class's runs to finish first are its shortest, and a job that outlives them would
+//! otherwise be placed as if it ended with them, then charged its kin's runs once it is older,
+//! with no new placement. A job read by the last of them, or by one none after it outlasts, ends
+//! where that curve's runs end; a job neither has a point for has no curve and is charged its flat
+//! figure as above.
 
 use std::collections::BTreeMap;
 
@@ -116,11 +119,12 @@ impl JobSizes {
     ///
     /// A CPU curve is the first of its own class's, its target class's and (under
     /// [`KindCurves::On`]) its kind's that has kept a CPU run, read at `age_ms`: a job that has
-    /// outlived that one's runs has no curve, and is not read by the next. A memory curve is the
-    /// first of the same three that has a point at `age_ms`: one the job has outlived, or whose
-    /// last point it has reached, is passed over for the next; each after the one it is read by
-    /// follows from where the curve before it ends ([`followed_by`]). Whatever a class's checks
-    /// say, a class that has kept a run has its curve.
+    /// outlived that one's runs has no curve, and is not read by the next. A memory curve is its
+    /// own class's alone when that has kept a run (none past its end, and none once the job has
+    /// outlived every run: its flat figure); for a class that has kept none it is the first of
+    /// the target class's and the kind's with a point at `age_ms`, followed past its end by the
+    /// next that lasts longer ([`followed_by`]). Whatever a class's checks say, a class that has
+    /// kept a run has its curve.
     pub(crate) fn ahead_of(
         &self,
         keys: &MeanKeys,
@@ -160,20 +164,29 @@ impl JobSizes {
                     .iter()
                     .filter_map(|key| Some((*key, cache.get(key, resource)?)));
                 let kept: Vec<(&Key, &ClassCurve)> = kept.collect();
-                // The first curve with a point at the job's age: one the job has outlived, or
-                // whose last point it is past, says nothing of what it holds now.
-                let mut read = kept
-                    .iter()
-                    .filter_map(|(key, curve)| Some((at(curve)?, *key)))
-                    .filter(|(curve, _)| !curve.is_empty());
-                let first = read.next();
-                // A job runs on past the shorter runs of the class it is read by, and is then read
-                // by the next of its classes that has a point: it is charged so from now, its own
-                // class's curve as its target class's.
-                let curve = first.map(|(first, by)| {
-                    let whole = read.fold(first, |near, (far, _)| followed_by(near, &far, age_ms));
-                    (whole, by)
-                });
+                let own = kept.first().filter(|(key, _)| **key == keys.own);
+                let curve = if let Some((key, own)) = own {
+                    // A job whose own class has kept a run is read by that class alone: its
+                    // curve to its end, nothing past it, and, once it has outlived every run,
+                    // no curve (its flat figure). The curves of its target and kind past that
+                    // are the target's longest compiles, not this action's.
+                    at(own)
+                        .filter(|curve| !curve.is_empty())
+                        .map(|curve| (curve, *key))
+                } else {
+                    // A job of a class that has kept no run is read by the first of its target
+                    // class's and its kind's with a point at its age, and past that curve's end
+                    // by the next one that lasts longer.
+                    let mut read = kept
+                        .iter()
+                        .filter_map(|(key, curve)| Some((at(curve)?, *key)))
+                        .filter(|(curve, _)| !curve.is_empty());
+                    read.next().map(|(first, by)| {
+                        let whole =
+                            read.fold(first, |near, (far, _)| followed_by(near, &far, age_ms));
+                        (whole, by)
+                    })
+                };
                 let flat = self.mean_memory_under(keys, day_of(now), bounds);
                 (curve, !kept.is_empty(), flat)
             }

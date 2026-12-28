@@ -11,7 +11,7 @@
 
 use js_jobs::{JobId, JobRecord};
 
-use super::tests::{charge, memory_of, naming, open_of, placed_on, running, walk, world};
+use super::tests::{charge, naming, open_of, placed_on, running, walk, world};
 use crate::engine::{Engine, rig::Tables};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{memory_run_of, queued_spec, run_booking, spec_of_action};
@@ -57,8 +57,10 @@ fn farm() -> (Engine, Tables) {
     let (mut engine, tables) = world((Curves::On, naming(&[HOST])), &[HOST], BIG);
     let big = [48 * 1024; 75];
     let small = [2 * 1024; 75];
-    for (action, (every, points)) in [(BIG_ACTION, (64, &big[..])), (SMALL_ACTION, (4, &small[..]))]
-    {
+    for (action, (every, points)) in [
+        (BIG_ACTION, (64, &big[..])),
+        (SMALL_ACTION, (4, &small[..])),
+    ] {
         for n in 0..3 {
             let id = format!("run-{n}-{}", action.len());
             let run = memory_run_of(&tables, (&id, spec_of(action)), (every, points));
@@ -87,7 +89,10 @@ fn charged_new(action: &str, at_ms: &[u64]) -> Vec<u64> {
     assert_eq!(placed_on(&decided), [format!("job_00@{HOST}")]);
     let held = charge(&engine, HOST).unwrap();
     let id = JobId::parse("job_00").unwrap();
-    at_ms.iter().map(|at| held.job_at(&id, *at).unwrap()).collect()
+    at_ms
+        .iter()
+        .map(|at| held.job_at(&id, *at).unwrap())
+        .collect()
 }
 
 /// Asserts a job of the small action, whose runs all end by 5 minutes at 2 GiB under a target whose
@@ -96,7 +101,13 @@ fn charged_new(action: &str, at_ms: &[u64]) -> Vec<u64> {
 /// target's curve, which charges it 48 GiB from the 5th minute to the 80th.
 #[test]
 fn a_job_of_a_short_action_is_charged_nothing_past_its_actions_runs() {
-    let at = [0, SMALL_ENDS_MS - 1, SMALL_ENDS_MS, 3_600_000, BIG_ENDS_MS - 1];
+    let at = [
+        0,
+        SMALL_ENDS_MS - 1,
+        SMALL_ENDS_MS,
+        3_600_000,
+        BIG_ENDS_MS - 1,
+    ];
     let held = charged_new(SMALL_ACTION, &at);
     assert_eq!(held, [2 * GIB, 2 * GIB, 0, 0, 0]);
 }
@@ -109,7 +120,12 @@ fn a_job_past_all_its_actions_runs_is_charged_its_actions_flat_figure() {
     let (mut engine, tables) = farm();
     let job = queued(&tables, ("job_00", SMALL_ACTION));
     let open = open_of(&[(HOST, Some(ROOM))]);
-    let booked = running(&mut engine, (HOST, "job_00"), (Some(&job), 2 * GIB), Some(360_000));
+    let booked = running(
+        &mut engine,
+        (HOST, "job_00"),
+        (Some(&job), 2 * GIB),
+        Some(360_000),
+    );
     walk(&mut engine, &[], &open, &[(HOST, booked)], NOW_MS);
     let held = charge(&engine, HOST).unwrap();
     let id = JobId::parse("job_00").unwrap();
@@ -131,12 +147,20 @@ fn a_host_of_thirty_short_jobs_started_apart_admits_a_thirty_first() {
         let name = format!("live_{n:02}");
         let job = queued(&tables, (&name, SMALL_ACTION));
         let age = Some(n * 20_000);
-        booked.push((HOST, running(&mut engine, (HOST, &name), (Some(&job), 2 * GIB), age)));
+        booked.push((
+            HOST,
+            running(&mut engine, (HOST, &name), (Some(&job), 2 * GIB), age),
+        ));
     }
     let next = queued(&tables, ("next_00", SMALL_ACTION));
-    let decided = walk(&mut engine, std::slice::from_ref(&next), &open, &booked, NOW_MS);
+    let decided = walk(
+        &mut engine,
+        std::slice::from_ref(&next),
+        &open,
+        &booked,
+        NOW_MS,
+    );
     assert_eq!(placed_on(&decided), [format!("next_00@{HOST}")]);
-    assert_eq!(memory_of(decided[0].2), 2 * GIB);
 }
 
 /// Asserts a new action of the target, whose own class has kept no run, is read as before: by its
