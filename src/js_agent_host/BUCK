@@ -39,6 +39,7 @@ mojo_library(
         "tests/test_hello_fixtures.mojo",
         "tests/test_host_id.mojo",
         "tests/test_offer.mojo",
+        "tests/test_seams.mojo",
         "tests/test_text.mojo",
         "tests/test_trusted_file.mojo",
     ],

@@ -22,8 +22,10 @@
 # "the standard library cannot count them either" does not exist.
 # =============================================================================
 
-from std.sys.info import num_logical_cores
+from std.sys.info import CompilationTarget, num_logical_cores
 from std.testing import assert_equal, assert_false, assert_true
+
+from js_types import normalise_arch
 
 from js_agent_host.fake import FakeCommands, FakeFiles
 from js_agent_host.facts import (
@@ -849,7 +851,30 @@ def test_the_free_disk_is_read_from_the_capacity_column_back() raises:
     assert_equal(said, "/bin/df: not found")
 
 
+def test_the_current_platform_is_the_build_target_in_the_one_spelling() raises:
+    """`Platform.current()` is `linux` on a Linux build and `macos` on a Mac,
+    and its architecture is `x86_64` on x86 and `arm64` elsewhere, in the one
+    spelling `normalise_arch` keeps (never `aarch64`).
+
+    Catches: a platform that names the wrong OS for the build, or reports
+    `aarch64`, which the capability `arch` never holds."""
+    var here = Platform.current()
+    comptime if CompilationTarget.is_macos():
+        assert_equal(here.os, "macos")
+        assert_true(here.is_macos())
+    else:
+        assert_equal(here.os, "linux")
+        assert_false(here.is_macos())
+    comptime if CompilationTarget.is_x86():
+        assert_equal(here.arch, "x86_64")
+    else:
+        assert_equal(here.arch, "arm64")
+    assert_equal(normalise_arch(here.arch), here.arch)
+    assert_true(Platform.current() == here)
+
+
 def main() raises:
+    test_the_current_platform_is_the_build_target_in_the_one_spelling()
     test_nvidia_csv_gives_devices_and_a_class()
     test_the_swap_size_is_swaptotal()
     test_the_swap_total_parser_reads_the_line_and_nothing_else()

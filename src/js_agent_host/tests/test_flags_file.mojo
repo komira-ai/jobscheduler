@@ -18,11 +18,11 @@
 # follow a link, reads past the cap or reads a directory.
 # =============================================================================
 
-from std.ffi import external_call
 from std.os.path import realpath
 from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_false, assert_true
 
+from libc.at_calls import at_cwd, fchmodat, symlinkat
 from libc.process_calls import geteuid
 
 from js_agent_host.fake import FakeFiles
@@ -44,15 +44,10 @@ comptime HEAD = "--flags-file /etc/js-agent/flags: "
 
 def _symlink(target: String, link: String) raises:
     """Make `link` a symbolic link to `target`."""
-    var t = target
-    var l = link
-    # SAFETY: `t` and `l` own NUL-terminated paths that outlive this
-    # synchronous call; symlink reads both and keeps no pointer.
-    var rc = external_call["symlink", Int32](
-        t.as_c_string_slice().unsafe_ptr(), l.as_c_string_slice().unsafe_ptr()
-    )
-    if rc != 0:
-        raise Error("test: symlink failed for '" + link + "'")
+    try:
+        symlinkat(target, at_cwd(), link)
+    except e:
+        raise Error("test: symlink failed for '" + link + "': " + String(e))
 
 
 def _bytes(text: String) -> List[UInt8]:
@@ -151,14 +146,10 @@ def _words_is(text: String, kind: FlagsFileErrorKind) -> Bool:
 
 def _chmod(path: String, mode: Int) raises:
     """Give `path` exactly `mode`."""
-    var p = path
-    # SAFETY: `p` owns the NUL-terminated path and outlives this synchronous
-    # call; chmod reads it and keeps no pointer.
-    var rc = external_call["chmod", Int32](
-        p.as_c_string_slice().unsafe_ptr(), Int32(mode)
-    )
-    if rc != 0:
-        raise Error("test: chmod failed for '" + path + "'")
+    try:
+        fchmodat(at_cwd(), path, mode)
+    except e:
+        raise Error("test: chmod failed for '" + path + "': " + String(e))
 
 
 def _scratch() raises -> String:

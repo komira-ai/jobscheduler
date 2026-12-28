@@ -25,7 +25,7 @@ from std.os.path import realpath
 from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_false, assert_true
 
-from libc.at_calls import OpenFlags, at_cwd, openat
+from libc.at_calls import OpenFlags, at_cwd, fchmodat, openat, symlinkat
 from libc.process_calls import geteuid
 
 from js_agent_host.seams import read_descriptor
@@ -47,15 +47,10 @@ comptime TOO_LARGE = "larger than the size cap"
 
 def _symlink(target: String, link: String) raises:
     """Make `link` a symbolic link to `target`."""
-    var t = target
-    var l = link
-    # SAFETY: `t` and `l` own NUL-terminated paths that outlive this
-    # synchronous call; symlink reads both and keeps no pointer.
-    var rc = external_call["symlink", Int32](
-        t.as_c_string_slice().unsafe_ptr(), l.as_c_string_slice().unsafe_ptr()
-    )
-    if rc != 0:
-        raise Error("test: symlink failed for '" + link + "'")
+    try:
+        symlinkat(target, at_cwd(), link)
+    except e:
+        raise Error("test: symlink failed for '" + link + "': " + String(e))
 
 
 def _me() -> UInt32:
@@ -65,14 +60,10 @@ def _me() -> UInt32:
 
 def _chmod(path: String, mode: Int) raises:
     """Give `path` exactly `mode`."""
-    var p = path
-    # SAFETY: `p` owns the NUL-terminated path and outlives this synchronous
-    # call; chmod reads it and keeps no pointer.
-    var rc = external_call["chmod", Int32](
-        p.as_c_string_slice().unsafe_ptr(), Int32(mode)
-    )
-    if rc != 0:
-        raise Error("test: chmod failed for '" + path + "'")
+    try:
+        fchmodat(at_cwd(), path, mode)
+    except e:
+        raise Error("test: chmod failed for '" + path + "': " + String(e))
 
 
 def _scratch() raises -> String:
@@ -312,8 +303,12 @@ def test_a_pipe_is_refused_without_blocking() raises:
     var dir = _scratch()
     var fifo = dir + "/fifo"
     var p = fifo
-    # SAFETY: `p` owns the NUL-terminated path and outlives this synchronous
-    # call; mkfifo reads it and keeps no pointer.
+    # FFI-BOUNDARY: komira's libc has no mkfifo. The one pointer passed is
+    # `p`'s NUL-terminated bytes: the String `p` owns them and frees them when
+    # it is dropped after this line; mkfifo only reads them during the call
+    # and neither keeps nor frees any pointer.
+    # SAFETY: `p` outlives this synchronous call, so the pointer is valid
+    # for all of it.
     var rc = external_call["mkfifo", Int32](
         p.as_c_string_slice().unsafe_ptr(), Int32(0o600)
     )
