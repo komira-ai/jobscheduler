@@ -4,14 +4,11 @@
 //! `job` mode). The one layer holds the driver's own program as `/hog`, its ELF interpreter at
 //! the path the program names, and every shared library the running driver has mapped (as
 //! `/proc/self/maps` lists them), each at its path, so `/hog` runs in the container as it runs in
-//! the guest.
+//! the guest. `js_blackbox::vm::layer` writes it, every entry root's.
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use sha2::{Digest as _, Sha256};
+use js_blackbox::vm;
 
 /// Where the driver's program is in the image.
 pub const HOG: &str = "/hog";
@@ -34,43 +31,28 @@ pub fn layer() -> Result<(Vec<u8>, String), String> {
     if let Some(interpreter) = interpreter(&exe) {
         files.insert(interpreter);
     }
-    let mut tar = tar::Builder::new(Vec::new());
     let mut dirs = BTreeSet::new();
     for file in &files {
         let mut at = std::path::Path::new(file.trim_start_matches('/'));
         while let Some(parent) = at.parent().filter(|p| !p.as_os_str().is_empty()) {
-            dirs.insert(parent.to_owned());
+            dirs.insert(parent.display().to_string());
             at = parent;
         }
     }
-    for dir in &dirs {
-        let mut head = tar::Header::new_gnu();
-        head.set_entry_type(tar::EntryType::Directory);
-        head.set_mode(0o755);
-        head.set_size(0);
-        tar.append_data(&mut head, dir, std::io::empty())
-            .map_err(|e| format!("layer {}: {e}", dir.display()))?;
-    }
-    let mut add = |path: &str, bytes: &[u8]| {
-        let mut head = tar::Header::new_gnu();
-        head.set_entry_type(tar::EntryType::Regular);
-        head.set_mode(0o755);
-        head.set_size(bytes.len() as u64);
-        tar.append_data(&mut head, path.trim_start_matches('/'), bytes)
-            .map_err(|e| format!("layer {path}: {e}"))
-    };
-    add(HOG, &exe)?;
+    let mut contents = vec![(HOG.trim_start_matches('/').to_owned(), exe)];
     for file in &files {
         let bytes = std::fs::read(file).map_err(|e| format!("read {file}: {e}"))?;
-        add(file, &bytes)?;
+        contents.push((file.trim_start_matches('/').to_owned(), bytes));
     }
-    let plain = tar.into_inner().map_err(|e| format!("layer: {e}"))?;
-    let diff_id = format!("sha256:{}", hex::encode(Sha256::digest(&plain)));
-    let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
-    gz.write_all(&plain)
-        .map_err(|e| format!("gzip the layer: {e}"))?;
-    let packed = gz.finish().map_err(|e| format!("gzip the layer: {e}"))?;
-    Ok((packed, diff_id))
+    let entries: Vec<(&str, &[u8])> = contents
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+        .collect();
+    let dirs: Vec<String> = dirs.into_iter().collect();
+    // Written by the suites' own layer writer, so every entry names root as its owner: the
+    // agent refuses to unpack an entry whose owner is not a number.
+    let layer = vm::layer(&dirs, &entries, &[])?;
+    Ok((layer.gzip, layer.diff_id))
 }
 
 /// The interpreter (`PT_INTERP`) a 64-bit little-endian ELF program names, or `None` for anything

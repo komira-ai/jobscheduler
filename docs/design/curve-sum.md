@@ -51,7 +51,8 @@ for a class that has a run.
 
 The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
 past the last point any kept run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
-summed at their own ages, and a term ends where the class's runs end. A new job is a job of age 0.
+summed at their own ages, and a term ends where the class's runs end (for memory, where the last of its classes' runs end,
+below). A new job is a job of age 0.
 
 For CPU, a job whose host reported its end (it exited, or was stopped at its wall limit, for its own or its host's memory, or for a failed input) is no
 term from then on. Its allocation is still held, and its flat booking with it, until the host's next listing leaves the
@@ -60,11 +61,14 @@ cancelled and one queued again after its attempt was stopped may still have a co
 their allocation is freed. For memory every job stays a term until then.
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its target class's runs, else its
-kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job read by its target class's curve is read by its kind's from where the target's
-ends, when the kind's lasts longer: that is the curve it is read by once it is that old, so it is tested and charged by it
-from the walk that places it. The first of a target's actions to finish are its shortest, and an action that outlives them
-would otherwise be placed as if it ended with them. The joined curve has the longer of the two periods, each point the
-largest figure in it. A job read by its own class's curve is 0 past that class's runs, whatever its kin's last. A job that **has no curve** has, for
+kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job is read past the end of the curve it is read by (its own class's, its target class's or its kind's) by
+the next of them that lasts longer, from where the one before it ends: that is the curve it is read by once it is that old,
+so it is tested and charged by it from the walk that places it. A class's runs to finish first are its shortest, and a job
+that outlives them would otherwise be placed as if it ended with them and then, with no new placement, charged its kin's
+runs: two hosts whose own sums stood 44 to 55 GB over the memory they book, each running five and more compiles of one
+action placed within about 70 s by that action's own short runs, are the case
+(`crates/js-sched-placer/src/memory_own_short_tests.rs`). The joined curve has the longer of the two periods, each point
+the largest figure in it. A job is 0 only past the end of the last of its classes' curves. A job that **has no curve** has, for
 CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
 a job none of whose class, target class and kind has a kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
 `None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of
@@ -162,6 +166,14 @@ memory is the 90th-percentile curve of its profile, which no host is charged by.
 - The booked gauges (`js_host_cpu_booked_millicores`, `js_host_memory_booked_bytes`) are the sum at `s = 0` on a host booked by
   curve; the flat bookings stay as `..._flat_...`, and `..._max_...` and `..._max_offset_seconds` give the largest total and
   where it is first reached ([configuration.md](configuration.md), "The metrics port").
+- The line that logs a placement the history sized (`a job the history sized was placed`) says, when the walk that placed the
+  job held its host's memory sum, what the placement did to it: the most the job's memory curve reaches from age 0 and the
+  first offset it does (`memory_peak_bytes`, `memory_peak_offset_ms`), the sum's largest total before and after the job was
+  added (`booked_max_before_bytes`, `booked_max_after_bytes`), the memory the host books (`memory_capacity_bytes`), and whether
+  the walk judged the host's memory by the sum (`memory_judged`). A host whose sum stands over its memory can then be told
+  from the log: a placement whose `booked_max_before_bytes` was already over, or whose jobs are charged more later than when
+  they were placed, is the placer's; one that was within it and whose jobs then held more than their curves is the
+  prediction's.
 - The recorder (`js_host_sum_prediction_*`) keeps, as a walk begins, what each host's CPU and memory sums predict now and 60,
   300 and 900 s ahead, by the sum placement reads (`survivor`: each point the mean of only the runs that reached it,
   `ClassCurve::at`) and by the earlier reading (`ended0`: a run that ended counts 0, conditioned on the job's own age,

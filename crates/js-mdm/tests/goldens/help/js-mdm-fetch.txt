@@ -1,0 +1,9 @@
+Download the pinned upstream archives (as yourself, not root)
+
+Usage: js-mdm fetch [OPTIONS] --dir <DIR>
+
+Options:
+      --dir <DIR>    Where the archives go: absolute, outside every git work tree
+      --only <ONLY>  Only this tool (repeatable); every pinned tool by default
+      --apply        Download; without it the plan is printed
+  -h, --help         Print help

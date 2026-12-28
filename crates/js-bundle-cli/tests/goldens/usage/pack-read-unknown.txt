@@ -1,0 +1,3 @@
+error: invalid value 'disk' for '--read <KIND>': unknown variant `disk`, expected one of `system-certs`, `timezone`, `resolver-config`, `sysctl-info`, `locale`
+
+For more information, try '--help'.

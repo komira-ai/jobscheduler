@@ -560,19 +560,23 @@ fn a_job_is_read_by_one_curve_to_its_end_and_by_the_next_from_there() {
 }
 
 /// Asserts a job that has outlived its own class's runs, and is read by its target class's, is read
-/// by its kind's from where the target class's end: the action's own run held 1 GiB for 10 s, the
-/// target's other run 2 GiB for 20 s and the kind's other run 3 GiB for 30 s. The action 15 s old is
-/// charged 2 GiB for 5 s and 3 GiB for the 10 s after; at 5 s old, still within its own run, 1 GiB
-/// for 5 s and nothing after; and under `--placement-kind-curves shadow`, which books nothing by a
-/// kind, 15 s old, 2 GiB for 5 s. Catches the kind read past the end of the class's own runs, and
-/// left out for a job on its second history.
+/// by its kind's from where the target class's end, and that a job still within its own class's
+/// runs is read by its target's and then its kind's from where they end: the action's own run held
+/// 1 GiB for 10 s, the target's other run 2 GiB for 20 s and the kind's other run 3 GiB for 30 s.
+/// The action 15 s old is charged 2 GiB for 5 s and 3 GiB for the 10 s after; at 5 s old, still
+/// within its own run, 1 GiB for 5 s, 2 GiB for the 10 s after and 3 GiB for the 10 s after that;
+/// and under `--placement-kind-curves shadow`, which books nothing by a kind, 15 s old, 2 GiB for
+/// 5 s, and 5 s old, 1 GiB for 5 s and 2 GiB for 10. Catches the kind read past the end of the
+/// class's own runs and left out for a job on its second history, and a job read by its own
+/// class's runs charged nothing past them, though once that old it is charged its kin's.
 #[test]
 fn a_job_past_its_own_runs_is_read_by_its_target_and_then_by_its_kind() {
     let gib = |held: &[u64]| held.iter().map(|gib| gib * GIB).collect::<Vec<u64>>();
     let after = [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];
-    for (kinds, left) in [
-        (KindCurves::On, gib(&after)),
-        (KindCurves::Shadow, gib(&after[..5])),
+    let young = [[1; 5].as_slice(), &[2; 10], &[3; 10]].concat();
+    for (kinds, left, within) in [
+        (KindCurves::On, gib(&after), gib(&young)),
+        (KindCurves::Shadow, gib(&after[..5]), gib(&young[..15])),
     ] {
         let tables = Tables::new();
         let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
@@ -593,6 +597,6 @@ fn a_job_past_its_own_runs_is_read_by_its_target_and_then_by_its_kind() {
             read.map(|curve| curve.values().to_vec())
         };
         assert_eq!(held(15_000), Some(left), "{kinds:?}");
-        assert_eq!(held(5_000), Some(gib(&[1; 5])), "{kinds:?}");
+        assert_eq!(held(5_000), Some(within), "{kinds:?}");
     }
 }

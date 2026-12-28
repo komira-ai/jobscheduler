@@ -8,13 +8,21 @@
 # `names_outside_the_allowed_bytes_are_refused`,
 # `special_and_over_long_names_are_refused` and `bad_symlink_targets_are_refused`
 # (crates/js-bundle/tests/unpack_hostile.rs: the `NameDefect` each name gets).
-# What those tests assert about the file system, and the duplicate, case,
-# parent, walker and cap tests, stay for step J33 with the extractor.
+# What those tests assert about the file system is in test_unpack_names.mojo and
+# test_unpack_limits.mojo; the duplicate, case, parent, walker and cap tests are
+# in test_model.mojo. Step J33 adds here the error side of the model:
+# `a_refusal_shows_the_path_escaped` (crates/js-bundle/tests/names_rules.rs),
+# the messages of `EntryDefect`, `LinkDefect` and `TreeRefusal`, and `show`, the
+# escaped, cut text of a path in an error.
 # =============================================================================
 
 from std.testing import assert_equal, assert_true
 
 from js_bundle import (
+    EntryDefect,
+    LinkDefect,
+    TreeRefusal,
+    show,
     MAX_COMPONENT_BYTES,
     MAX_DEPTH,
     MAX_PATH_BYTES,
@@ -366,6 +374,134 @@ def test_a_refused_name_is_raised_as_the_typed_defect() raises:
     assert_true(seen_target)
 
 
+def test_a_refusal_shows_the_path_escaped() raises:
+    var refusal = TreeRefusal.path("a\nb", NameDefect.ForbiddenByte)
+    assert_equal(String(refusal), 'path "a\\nb" has a byte outside 0x21..=0x7e')
+
+
+def test_the_messages_of_the_entry_and_link_defects() raises:
+    assert_equal(String(EntryDefect.Duplicate), "appears twice")
+    assert_equal(String(EntryDefect.CaseCollision), "differs only in case from an earlier entry")
+    assert_equal(String(EntryDefect.ParentMissing), "comes before its parent directory")
+    assert_equal(String(EntryDefect.ParentNotDirectory), "has a parent that is not a directory")
+    assert_equal(String(EntryDefect.ModelTooLarge), "is past the cap on the bytes of paths the tree model holds")
+    assert_equal(String(LinkDefect.Escapes), "resolves above the tree root")
+    assert_equal(String(LinkDefect.NotDirectory), "resolves through a file")
+    assert_equal(String(LinkDefect.TooManyHops), "follows more than 8 symlinks")
+    assert_equal(String(LinkDefect.Dangling), "dangles and then climbs")
+    assert_equal(String(LinkDefect.OverBudget), "is where the walker ran out of steps")
+    assert_true(EntryDefect.Duplicate != EntryDefect.CaseCollision)
+    assert_true(LinkDefect.Escapes != LinkDefect.Dangling)
+
+
+def test_a_tree_refusal_reads_as_its_kind_and_compares_by_value() raises:
+    assert_equal(
+        String(TreeRefusal.target("l", NameDefect.Absolute)), 'target of the symlink "l" is absolute'
+    )
+    assert_equal(String(TreeRefusal.entry("a/b", EntryDefect.Duplicate)), 'entry "a/b" appears twice')
+    assert_equal(
+        String(TreeRefusal.link("t", LinkDefect.Escapes)), 'symlink "t" resolves above the tree root'
+    )
+    assert_equal(String(TreeRefusal.path("", NameDefect.Empty)), 'path "" is empty')
+    assert_true(TreeRefusal.path("a", NameDefect.Empty) == TreeRefusal.path("a", NameDefect.Empty))
+    assert_true(TreeRefusal.path("a", NameDefect.Empty) != TreeRefusal.path("b", NameDefect.Empty))
+    assert_true(TreeRefusal.path("a", NameDefect.Empty) != TreeRefusal.target("a", NameDefect.Empty))
+    assert_true(TreeRefusal.entry("a", EntryDefect.Duplicate) != TreeRefusal.entry("a", EntryDefect.CaseCollision))
+    var refusal = TreeRefusal.link("t", LinkDefect.TooManyHops)
+    assert_true(refusal.kind == TreeRefusal.LINK)
+    assert_equal(refusal.path_text, "t")
+    assert_true(refusal.link_defect == LinkDefect.TooManyHops)
+
+
+def test_show_keeps_a_short_path_and_cuts_a_long_one_at_128_bytes() raises:
+    assert_equal(show(String("bin/tool").as_bytes()), "bin/tool")
+    assert_equal(show(Span(_rep("a", 128).as_bytes())), _rep("a", 128))
+    assert_equal(show(Span(_rep("a", 129).as_bytes())), _rep("a", 128))
+    assert_equal(show(Span(_rep("a", 100_000).as_bytes())), _rep("a", 128))
+
+
+def test_show_reads_bytes_that_are_not_utf8_as_replacement_characters() raises:
+    var raw = _bytes(0x61, 0xFF, 0x62)
+    assert_equal(show(Span(raw)), "a\uFFFDb")
+    # a character cut in the middle by the 128-byte limit is a replacement character too
+    var cut = List[UInt8]()
+    for _ in range(127):
+        cut.append(UInt8(ord("a")))
+    cut.append(0xC3)
+    cut.append(0xA9)
+    assert_equal(show(Span(cut)), _rep("a", 127) + "\uFFFD")
+
+
+def _is(got: String, defect: NameDefect) -> Bool:
+    return got == String(defect)
+
+
+def test_ordinary_paths_and_paths_at_the_caps_are_admitted() raises:
+    for path in ["a", "bin/tool", "a.b/c-d_e/+x~", ".hidden", "a/.fseventsd"]:
+        assert_equal(_p(path), String(OK), path)
+    assert_equal(_p(_rep("a", 255)), String(OK))
+    var longest = _rep("a", 255) + "/" + _rep("a", 254) + "/a"
+    assert_equal(longest.byte_length(), 512)
+    assert_equal(_p(longest), String(OK))
+    var deepest = _rep("a/", 63) + "a"
+    assert_equal(_p(deepest), String(OK))
+
+
+def test_each_broken_path_rule_is_named() raises:
+    var too_long = _rep("a", 255) + "/" + _rep("a", 254) + "/ab"
+    var too_deep = _rep("a/", 64) + "a"
+    assert_true(_is(_p(""), NameDefect.Empty))
+    assert_true(_is(_p("/etc/passwd"), NameDefect.Absolute))
+    for dots in ["a/../b", "../a", "./a", "."]:
+        assert_true(_is(_p(dots), NameDefect.DotComponent), dots)
+    assert_true(_is(_p("a//b"), NameDefect.EmptyComponent))
+    assert_true(_is(_p("a/"), NameDefect.EmptyComponent))
+    assert_true(_is(_p("a b"), NameDefect.ForbiddenByte))
+    assert_true(_is(_p("a\tb"), NameDefect.ForbiddenByte))
+    assert_true(_is(_path(_bytes(0x61, 0x7F, 0x62)), NameDefect.ForbiddenByte))
+    assert_true(_is(_path(_bytes(0x61, 0, 0x62)), NameDefect.ForbiddenByte))
+    assert_true(_is(_path(_bytes(0xFF, 0xFE)), NameDefect.ForbiddenByte))
+    assert_true(_is(_p("caf\u00e9"), NameDefect.ForbiddenByte))
+    assert_true(_is(_p(_rep("a", 256)), NameDefect.ComponentTooLong))
+    assert_true(_is(_p(too_long), NameDefect.TooLong))
+    assert_true(_is(_p(too_deep), NameDefect.TooDeep))
+    assert_true(_is(_p("._x"), NameDefect.AppleDouble))
+    assert_true(_is(_p("a/._x"), NameDefect.AppleDouble))
+
+
+def test_volume_names_are_refused_at_the_tree_root_only() raises:
+    for name in [
+        ".fseventsd", ".Spotlight-V100", ".Trashes", ".DocumentRevisions-V100", ".TemporaryItems", ".metadata_never_index"
+    ]:
+        assert_true(_is(_p(name), NameDefect.RootReserved), name)
+        assert_true(_is(_p(name + "/x"), NameDefect.RootReserved), name)
+        assert_equal(_p("dir/" + name), String(OK), name)
+
+
+def test_targets_are_checked_for_shape_only() raises:
+    var part = _rep("a", 200)
+    var longest = part + "/" + part + "/" + part + "/" + part + "/" + part + "/" + _rep("b", 19)
+    assert_equal(longest.byte_length(), 1024)
+    for target in ["tool", "../lib", "a/b/./c", "..", "a/..", _rep("a", 255), longest]:
+        assert_equal(_t(target), String(OK), target)
+    assert_true(_is(_t(""), NameDefect.Empty))
+    assert_true(_is(_t("/etc"), NameDefect.Absolute))
+    assert_true(_is(_t("a//b"), NameDefect.EmptyComponent))
+    assert_true(_is(_t("a/"), NameDefect.EmptyComponent))
+    assert_true(_is(_t("a b"), NameDefect.ForbiddenByte))
+    assert_true(_is(_target(_bytes(0x61, 0, 0x62)), NameDefect.ForbiddenByte))
+    assert_true(_is(_target(_bytes(0xFF)), NameDefect.ForbiddenByte))
+    assert_true(_is(_t(_rep("a", 256)), NameDefect.ComponentTooLong))
+    assert_true(_is(_t(longest + "b"), NameDefect.TooLong))
+
+
+def test_volume_names_are_refused_in_any_letter_case() raises:
+    for name in [
+        ".FSEVENTSD", ".spotlight-v100", ".TRASHES", ".Metadata_Never_Index", ".documentrevisions-v100/x", ".temporaryitems"
+    ]:
+        assert_true(_is(_p(name), NameDefect.RootReserved), name)
+
+
 def main() raises:
     test_the_messages_of_the_defects()
     test_the_limits_are_the_documented_numbers()
@@ -382,4 +518,14 @@ def main() raises:
     test_bad_symlink_targets_are_refused()
     test_a_target_may_climb_and_stay()
     test_a_refused_name_is_raised_as_the_typed_defect()
+    test_a_refusal_shows_the_path_escaped()
+    test_the_messages_of_the_entry_and_link_defects()
+    test_a_tree_refusal_reads_as_its_kind_and_compares_by_value()
+    test_show_keeps_a_short_path_and_cuts_a_long_one_at_128_bytes()
+    test_show_reads_bytes_that_are_not_utf8_as_replacement_characters()
+    test_ordinary_paths_and_paths_at_the_caps_are_admitted()
+    test_each_broken_path_rule_is_named()
+    test_volume_names_are_refused_at_the_tree_root_only()
+    test_targets_are_checked_for_shape_only()
+    test_volume_names_are_refused_in_any_letter_case()
     print("test_tree: PASS")

@@ -20,11 +20,12 @@
 //! A memory curve is the first, of its class's, its target class's and (under [`KindCurves::On`])
 //! its kind's, that has a point at the job's age: a job that has outlived every run of its class
 //! is read by its target class's or its kind's curve at its age when one of them has kept a run
-//! that long. A job read by one of those two is read, past that curve's end, by the next of them
-//! that lasts longer ([`followed_by`]), the curve it is read by once it is that old: a target's
-//! first runs to finish are its shortest, and a job of a new action that outlives them would
-//! otherwise be placed as if it ended with them. A job read by its own class's curve ends where its
-//! class's runs end. A job none of them has a point for has no curve: its memory is its flat figure
+//! that long. Whichever of the three a job is read by, it is read, past that curve's end, by the
+//! next of them that lasts longer ([`followed_by`]), the curve it is read by once it is that old:
+//! a class's runs to finish first are its shortest, and a job that outlives them would otherwise be
+//! placed as if it ended with them, then charged its kin's runs once it is older, with no new
+//! placement. A job read by the last of them, or by one none after it outlasts, ends where that
+//! curve's runs end. A job none of them has a point for has no curve: its memory is its flat figure
 //! (its class's last 32 samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the
 //! server when no history has one), which the host's memory sum charges for as long as the job
 //! runs (`crate::engine`'s `memory_sum`).
@@ -117,9 +118,9 @@ impl JobSizes {
     /// [`KindCurves::On`]) its kind's that has kept a CPU run, read at `age_ms`: a job that has
     /// outlived that one's runs has no curve, and is not read by the next. A memory curve is the
     /// first of the same three that has a point at `age_ms`: one the job has outlived, or whose
-    /// last point it has reached, is passed over for the next; where that is its target class's,
-    /// its kind's follows from its end ([`followed_by`]). Whatever a class's checks say, a
-    /// class that has kept a run has its curve.
+    /// last point it has reached, is passed over for the next; each after the one it is read by
+    /// follows from where the curve before it ends ([`followed_by`]). Whatever a class's checks
+    /// say, a class that has kept a run has its curve.
     pub(crate) fn ahead_of(
         &self,
         keys: &MeanKeys,
@@ -166,13 +167,10 @@ impl JobSizes {
                     .filter_map(|(key, curve)| Some((at(curve)?, *key)))
                     .filter(|(curve, _)| !curve.is_empty());
                 let first = read.next();
-                // A job read by its kin runs on past their shorter runs, and is then read by the
-                // next of them that has a point: it is charged so from now. Its own class's runs
-                // say where it ends.
+                // A job runs on past the shorter runs of the class it is read by, and is then read
+                // by the next of its classes that has a point: it is charged so from now, its own
+                // class's curve as its target class's.
                 let curve = first.map(|(first, by)| {
-                    if *by == keys.own {
-                        return (first, by);
-                    }
                     let whole = read.fold(first, |near, (far, _)| followed_by(near, &far, age_ms));
                     (whole, by)
                 });

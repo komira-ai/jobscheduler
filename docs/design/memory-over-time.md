@@ -296,8 +296,9 @@ The terms, in short:
   weights, 6 h half-life, the newest 64 runs) of what the kept runs still running there held (a class's curve is 128 points
   of a period of 1 s or a power of two of seconds), a run that had ended before a point left out of it, never counted 0; as
   a run that reached a point was at least that long, the figure at a point is the same whatever the job's age, so the term
-  does not change as the job outlives shorter runs. It is a step function of the time ahead; the term ends where the
-  class's runs end;
+  does not change as the job outlives shorter runs. It is a step function of the time ahead; past the end of the class's
+  runs it is its target class's curve and then its kind's, where those last longer (the curve it is charged by once it is
+  that old), and the term ends where the last of them ends;
 - a job with a fresh report of its own from its host (at most 15 s old) has its term now replaced by the report, and the
   difference fades to the curve over 62 s; nothing is the larger of the report and the curve, and no class-mate's report is
   read for it;
