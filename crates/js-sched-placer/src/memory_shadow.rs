@@ -100,6 +100,30 @@ pub(crate) struct PlacedMemory {
     pub(crate) judged: bool,
 }
 
+impl PlacedMemory {
+    /// Logs the committed placement of `job` on `host`, of the class `class` that `sized_from`
+    /// sized, with what it did to the host's memory sum: the line `crate::sizes`'s `log_sized`
+    /// writes for any placement the history sized, under the same target, with
+    /// `memory_peak_bytes`, `memory_peak_offset_ms`, `booked_max_before_bytes`,
+    /// `booked_max_after_bytes`, `memory_capacity_bytes` and `memory_judged` after its fields.
+    pub(crate) fn log(&self, job: &JobId, host: &HostId, (class, sized_from): (&str, &str)) {
+        info!(
+            target: "js_sched_placer::sizes",
+            job = %job,
+            %host,
+            %class,
+            sized_from,
+            memory_peak_bytes = self.peak_bytes,
+            memory_peak_offset_ms = self.peak_offset_ms,
+            booked_max_before_bytes = self.booked_max_before_bytes,
+            booked_max_after_bytes = self.booked_max_after_bytes,
+            memory_capacity_bytes = self.capacity_bytes,
+            memory_judged = self.judged,
+            "a job the history sized was placed"
+        );
+    }
+}
+
 /// The most `curve` reaches and the first offset, in milliseconds, at which it does; 0 at 0 for a
 /// curve that holds nothing.
 fn curve_peak(curve: &JobCurve) -> (u64, u64) {
