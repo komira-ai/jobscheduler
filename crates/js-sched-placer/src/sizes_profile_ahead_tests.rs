@@ -10,6 +10,7 @@ use js_types::sched::Resources as Capacity;
 
 use super::super::tests::{bk, sizes_with};
 use super::{Ahead, CurveCache, FLAT_TERM_MS, Resource, followed_by};
+use crate::curves::TermSource;
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{
     memory_run_at, memory_run_of, queued_of, queued_spec, series_run, series_run_of,
@@ -598,5 +599,47 @@ fn a_job_past_its_own_runs_is_read_by_its_target_and_then_by_its_kind() {
         };
         assert_eq!(held(15_000), Some(left), "{kinds:?}");
         assert_eq!(held(5_000), Some(within), "{kinds:?}");
+    }
+}
+
+/// Asserts CPU follows the same chain as memory: the action's own run used a core for 10 s, its
+/// target's other run 2 cores for 20 s and its kind's other run 3 cores for 30 s (a point a
+/// second). The action 15 s old, past its own run, is read by its target class: 2 cores for 5 s
+/// and its kind's 3 cores for the 10 s after; at 5 s old, still within its own run, by its own
+/// class: a core for 5 s, 2 cores for the 10 s after and 3 cores for the 10 s after that; and
+/// under `--placement-kind-curves shadow`, which books nothing by a kind, 15 s old, 2 cores for 5
+/// s, and 5 s old, a core for 5 s and 2 cores for 10. Catches a CPU term that ends with the
+/// first of its classes' curves, though once that old the job is charged by the next, and a job
+/// past its own class's runs charged its flat figure while its kin have run that long.
+#[test]
+fn a_job_past_its_own_cpu_runs_is_read_by_its_target_and_then_by_its_kind() {
+    let cores = |held: &[u64]| held.iter().map(|cores| cores * 1_000).collect::<Vec<u64>>();
+    let after = [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];
+    let young = [[1; 5].as_slice(), &[2; 10], &[3; 10]].concat();
+    for (kinds, left, within) in [
+        (KindCurves::On, cores(&after), cores(&young)),
+        (KindCurves::Shadow, cores(&after[..5]), cores(&young[..15])),
+    ] {
+        let tables = Tables::new();
+        let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
+        let runs = [
+            ("own", "t", 10, 16),
+            ("near", "t", 20, 32),
+            ("far", "u", 30, 48),
+        ];
+        for (key, target, secs, sixteenths) in runs {
+            let spec = spec_of_action(key, (target, "kind"));
+            let run = series_run_of(&tables, (key, spec), (&vec![sixteenths; secs], 1));
+            assert!(sizes.observe(&run, bk()), "{key}");
+        }
+        let job = queued_spec(&tables, "job", spec_of_action("own", ("t", "kind")));
+        let keys = JobSizes::mean_keys_of(&job);
+        let held = |age_ms: u64| {
+            let read = read(&sizes, &keys, (Resource::Cpu, age_ms));
+            let values = read.curve.map(|curve| curve.values().to_vec());
+            (values, read.source)
+        };
+        assert_eq!(held(15_000), (Some(left), TermSource::Target), "{kinds:?}");
+        assert_eq!(held(5_000), (Some(within), TermSource::Class), "{kinds:?}");
     }
 }
