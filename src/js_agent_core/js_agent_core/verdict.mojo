@@ -124,15 +124,19 @@ def supported_of(body: Optional[JsonValue], code: String) -> Optional[ProtocolRa
     range and `code` is a plain code."""
     if not body or not body.value().is_object():
         return None
+    var range: ProtocolRange
     try:
         var stated = opt_value(body.value(), "supported")
         if not stated:
             return None
-        var range = ProtocolRange.from_json(stated.value())
-        Refused(code.copy(), range, None, None).validate()
-        return range
+        range = ProtocolRange.from_json(stated.value())
     except:
         return None
+    try:
+        Refused(code.copy(), range, None, None).validate()
+    except:
+        return None
+    return range
 
 
 def field_of(body: Optional[JsonValue], code: String) -> Optional[String]:

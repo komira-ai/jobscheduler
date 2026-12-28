@@ -266,11 +266,14 @@ struct Poller[J: Jitter, C: Clock & Copyable](Movable):
         var reply = Optional[DispatchReply]()
         if body:
             try:
-                var decoded = DispatchReply.from_json(body.value())
-                decoded.validate()
-                reply = decoded^
+                reply = DispatchReply.from_json(body.value())
             except:
                 pass
+        if reply:
+            try:
+                reply.value().validate()
+            except:
+                reply = None
         if not reply:
             return self._fail(String("its answer was not a usable reply"), None)
         self._acks = List[DispatchAck]()

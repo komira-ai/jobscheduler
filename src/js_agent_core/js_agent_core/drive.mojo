@@ -61,7 +61,7 @@ struct Wake(ImplicitlyCopyable, Copyable, Movable, Equatable):
         return self._v != other._v
 
 
-trait Sleeper(Movable):
+trait Sleeper(Movable, Deinitable):
     """Lets time pass, and tells the loop when the process is asked to stop.
     A test counts the waits and decides when to stop."""
 

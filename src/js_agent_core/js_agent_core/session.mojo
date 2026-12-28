@@ -263,12 +263,17 @@ struct Session[T: Transport, J: Jitter, C: Clock & Copyable](Movable):
         if not self._live:
             return None
         var live = self._live.take()
-        var told = False
+        var body = Optional[String]()
         try:
-            var body = self._beat_body(live, snapshot^)
-            told = self._transport.post(String(HEARTBEAT_PATH), body).status == 200
+            body = self._beat_body(live, snapshot^)
         except:
             pass
+        var told = False
+        if body:
+            try:
+                told = self._transport.post(String(HEARTBEAT_PATH), body.value()).status == 200
+            except:
+                pass
         return Note.draining(told)
 
     def begin_drain(mut self):

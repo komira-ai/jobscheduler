@@ -28,7 +28,7 @@ within the grace once they work again."""
 comptime _MAX_DOUBLINGS: UInt64 = 6
 
 
-trait Jitter(Movable):
+trait Jitter(Movable, Deinitable):
     """A source of randomness for the wait, so a test picks the number."""
 
     def up_to(mut self, max: UInt64) -> UInt64:

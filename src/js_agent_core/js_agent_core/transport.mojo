@@ -94,7 +94,7 @@ def body_of(bytes: List[UInt8]) -> Optional[JsonValue]:
         return None
 
 
-trait Transport(Movable):
+trait Transport(Movable, Deinitable):
     """A carrier of the agent's messages. The first implementation is
     `HttpTransport`; a test supplies a scripted one."""
 
