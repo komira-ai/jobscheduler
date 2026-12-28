@@ -30,3 +30,74 @@ assert_equal(fake.alive(), 0)
 The `Worker` owns a lifecycle on its own thread (`js-lifecycle`) behind a queue of `QUEUE` orders. A delivery
 never waits: a full queue refuses it with `Handoff.Full`, and the caller sends again with its next heartbeat.
 The lifecycle publishes a `Snapshot` after each step, which the caller reads without waiting for the thread.
+
+A `Session` (step J15: `crates/js-agent/src/session`, `transport.rs` and `dispatch`) says hello to the server,
+heartbeats, and says hello again when the server lost the session. Each `tick` sends one message over its
+`Transport` and returns the wait before the next: the welcome's interval, 0 for a held reply, or a backoff whose
+floor is the server's `Retry-After`. `HttpTransport` is the server over komira's http_client, presenting the
+host's certificate; a test gives a scripted transport. `drive` runs the ticks and drains at a stop request, and
+`serve` runs the dispatch long poll for the route the session's welcome publishes in a `Cell`.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from clock import ManualClock
+from js_agent_core.fake import FixedJitter, ScriptedTransport
+from js_agent_core.session import Session
+from js_wire import Hello
+
+var hello = Hello.decode(
+    '{"protocol":{"min":1,"max":1},"host_id":"mac-01","pool":"builders","agent_version":"0.1.0",'
+    + '"shape":{"cpu_millis":8000,"memory_bytes":17179869184,"gpus":0},"capabilities":{},"gpu_devices":[],'
+    + '"labels":{},"phase":"serving","held":[]}'
+)
+var transport = ScriptedTransport()
+transport.answer(
+    200,
+    '{"type":"welcome","protocol":1,"epoch":9,"heartbeat_interval_ms":5000,"grace_ms":15000,'
+    + '"pool":"builders","session":"session-0001"}',
+)
+transport.answer(503, '{"error":"overloaded"}', UInt64(30_000))
+var session = Session(hello^, transport.copy(), FixedJitter(0), ManualClock(start_ns=UInt64(1) << 50))
+assert_equal(session.tick().after_ms, 5000)
+var shed = session.tick()
+assert_equal(shed.after_ms, 30_000)
+assert_equal(String(shed.note.value()), "heartbeat failed: status 503 (overloaded)")
+assert_equal(len(transport.posted()), 2)
+```
+
+The dispatch long poll runs beside the session. The session publishes each welcome in a `Cell`; `serve` polls the
+route it gives, through a `Poller` that hands each answer's messages to the worker (a `WorkerHandle`) and sends their
+acknowledgements in the next poll, until the cell is closed. A `Dial` says how `serve` makes its transport: as the
+session's was made, from the same flags.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from clock import ManualClock
+from js_agent_core.dispatch import Cell, Route
+from js_agent_core.fake import FakeChecks, FakeRuntime, FakeWorker, FixedJitter, ScriptedTransport, boot, fresh_config
+from js_agent_core.poller import Dial, Poller, serve
+from js_wire import DispatchPoll
+
+var fake = FakeRuntime()
+var clock = ManualClock(start_ns=UInt64(1) << 50)
+var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
+var transport = ScriptedTransport()
+transport.answer(
+    200,
+    '{"messages":[{"kind":"stop","job_id":"j1","allocation_id":"11111111111111111111111111111111"}]}',
+)
+transport.answer(200, '{"messages":[]}')
+var poller = Poller[FixedJitter, ManualClock](worker.handle(), FixedJitter(0), clock)
+var route = Route(String("mac-01"), 9, String("session-0001"))
+assert_true(poller.poll(transport, route).is_again())
+assert_true(poller.poll(transport, route).is_again())
+var acked = DispatchPoll.decode(transport.posted()[1].body)
+assert_equal(acked.acks[0].allocation_id, "11111111111111111111111111111111")
+
+# `serve` waits for a route and ends once the cell is closed.
+var cell = Cell()
+cell.close()
+serve(cell, Dial(String("https://localhost:1"), String("host.pem"), String("host.key"), None), worker.handle(), FixedJitter(0), clock)
+assert_false(Bool(cell.try_route()))
+worker.shutdown()
+```
