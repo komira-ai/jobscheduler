@@ -40,6 +40,9 @@ mod agent;
 #[path = "agent_jobs_mode/cases.rs"]
 mod cases;
 #[cfg(target_os = "linux")]
+#[path = "guest/disk.rs"]
+mod disk;
+#[cfg(target_os = "linux")]
 #[path = "guest/fuse_root.rs"]
 mod fuse_root;
 #[cfg(target_os = "linux")]

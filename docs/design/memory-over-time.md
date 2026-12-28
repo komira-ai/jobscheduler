@@ -303,7 +303,7 @@ The terms, in short:
   read for it;
 - a job that names its memory, or whose record is not read, is charged its booking for its life; a job whose class has
   kept no memory run, or that has outlived every kept run, is charged its target class's curve, else its kind's (under
-  `--placement-kind-curves on`), at its age, and when neither has a point there its flat figure (the mean of its class's last
+  `--placement-kind-curves on`), at its age, the kind's following from where the target class's ends, and when neither has a point there its flat figure (the mean of its class's last
   32 peaks, never a margin; the cold figure only for a class never seen) for as long as it runs, corrected by its report
   like any job;
 - the host's other leases are charged flat at every offset (`L`), and the reading is one signed host term, in full now and

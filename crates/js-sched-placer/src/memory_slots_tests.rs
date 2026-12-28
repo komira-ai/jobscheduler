@@ -136,6 +136,7 @@ fn keeper(engine: &mut Engine) {
         memory_key: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 100_000),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(job, held);
@@ -163,6 +164,7 @@ fn running(engine: &mut Engine, tables: &Tables, (name, class): (&str, &str), ag
         memory_key: Some(JobSizes::key_of(&record)),
         mean_keys: Some(JobSizes::mean_keys_of(&record)),
         started_ms: Some(NOW_MS - age_ms),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(record.id, held);

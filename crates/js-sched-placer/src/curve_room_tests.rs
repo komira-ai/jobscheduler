@@ -110,6 +110,7 @@ pub(super) fn live(
         memory_key: None,
         mean_keys: None,
         started_ms: age_ms.map(|age| NOW_MS - age),
+        ended: None,
         cpu_keys: class.map(crate::sizes::JobSizes::mean_keys_of),
     };
     engine.book.live.insert(job, held);

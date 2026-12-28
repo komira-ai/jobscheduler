@@ -1,0 +1,2 @@
+{"protocol":{"min":1,"max":1},"host_id":"web-04","pool":"builders","agent_version":"0.1.0","shape":{"cpu_millis":3000,"memory_bytes":17179869184,"gpus":0,"disk_bytes":161061273600},"capabilities":{"arch":"x86_64","disk-gib":"150","kernel":"6.8","memory-cap-bytes":"17179869184","os":"linux","ssd":"true"},"gpu_devices":[],"labels":{"tier":"build","zone":"us-east-1a"},"phase":"serving","held":[],"swap_bytes":4294967296,"zswap":true}
+warning: GPU probe failed (nvidia-smi: NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver); offering no GPU

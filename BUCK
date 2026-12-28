@@ -76,6 +76,10 @@ BLACKBOX_VM_TESTS = [
     # contract (per-slot ids, a provider that restarts, the classes of its answers, the shapes of
     # its paths, a root that dies, a start refused then placed again).
     "//crates/js-blackbox:agent_jobs_mode",
+    # The released buildrules' job-build as a build target's job of the released agent, behind its
+    # allow-list, with the released tierstore as its store: an admitted, pinned download lands
+    # there, a refused host and a wrong pin store nothing, and a stored download is not made again.
+    "//crates/js-blackbox:job_downloads",
     # The host's contract: the host memory the agent reports leaves out what the kernel can take
     # back (its reclaimable slab and page cache).
     "//crates/js-blackbox:memory_reading",
@@ -115,6 +119,9 @@ filegroup(
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_host:js_agent_host",
+        "//src/js_bundle:js_bundle",
         "//src/js_caps:js_caps",
         "//src/js_cli:client_cases",
         "//src/js_cli:js",
@@ -129,6 +136,8 @@ filegroup(
         "//src/js_job_surface:js_job_surface",
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_mac_pool:js_mac_pool",
+        "//src/js_mac_provision:js_mac_provision",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
         "//src/js_registry:js_registry",
@@ -138,6 +147,8 @@ filegroup(
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",
         "//src/js_state_testdb:js_state_testdb",
+        "//src/js_supervise:js_supervise",
+        "//src/js_treestore:js_treestore",
         "//src/js_types:js_types",
         "//src/js_usage:js_usage",
         "//src/js_whole:js_whole",

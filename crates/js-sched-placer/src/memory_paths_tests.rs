@@ -108,6 +108,7 @@ fn a_host_not_read_yet_is_held_to_its_cores_by_its_sum() {
         memory_key: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 10_000),
+        ended: None,
     };
     let booked = hold_live(&mut engine, "run-1", named);
     let queue = [("fits-00", 8_000), ("over-00", 1)].map(|(name, millis)| {
@@ -172,6 +173,7 @@ fn a_host_the_walk_did_not_offer_books_its_sums_now() {
         memory_key: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 10_000),
+        ended: None,
     };
     let memory_job = LiveJob {
         allocation: AllocationId::from_bits([2; 16]),
@@ -181,6 +183,7 @@ fn a_host_the_walk_did_not_offer_books_its_sums_now() {
         memory_key: Some(JobSizes::key_of(&compile)),
         mean_keys: Some(JobSizes::mean_keys_of(&compile)),
         started_ms: Some(NOW_MS - 30_000),
+        ended: None,
         ..cpu_job.clone()
     };
     for (name, held) in [("cpu-1", cpu_job), ("memory-1", memory_job)] {

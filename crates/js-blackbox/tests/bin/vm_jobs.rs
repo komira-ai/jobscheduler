@@ -6,12 +6,12 @@
 //!
 //! What a farm job cannot do, the guest can: the driver is root, systemd is the guest's first
 //! process, and the guest is destroyed after the run. So the driver makes the guest a farm host
-//! as the package's install script and the farm's config package would (vm_jobs/guest.rs, over
+//! as the package's install script and the farm's config package would (guest/farm_host.rs, over
 //! guest/system.rs: the job user and its subordinate ids, the package's directories, the scratch
 //! mount point, hostkeeper's files, the farm's flags file), starts the agent with the package's own unit,
 //! `js-agent-crun.service`, and gives it jobs through this repository's js-lease-server, run in
 //! the driver's process on the guest's loopback (`driver/server.rs`), from a registry of the
-//! driver's on the loopback, with a stand-in of tierstore's mount provider
+//! driver's on the loopback (guest/registry.rs), with a stand-in of tierstore's mount provider
 //! (vm_jobs/stand_ins.rs). The scenarios and their pass conditions are vm_jobs/scenarios.rs and
 //! the header of `js_blackbox::vm`.
 //!
@@ -29,8 +29,8 @@ use std::process::ExitCode;
 #[path = "driver/agent.rs"]
 mod agent;
 #[cfg(target_os = "linux")]
-#[path = "vm_jobs/guest.rs"]
-mod guest;
+#[path = "guest/farm_host.rs"]
+mod farm_host;
 #[cfg(target_os = "linux")]
 #[allow(
     dead_code,
@@ -39,12 +39,18 @@ mod guest;
 #[path = "driver/host.rs"]
 mod host;
 #[cfg(target_os = "linux")]
+#[path = "driver/jobs.rs"]
+mod jobs;
+#[cfg(target_os = "linux")]
 #[allow(
     dead_code,
     reason = "the drivers' module; this driver takes the server's identity as PEM alone"
 )]
 #[path = "driver/pki.rs"]
 mod pki;
+#[cfg(target_os = "linux")]
+#[path = "guest/registry.rs"]
+mod registry;
 #[cfg(target_os = "linux")]
 #[path = "vm_jobs/scenarios.rs"]
 mod scenarios;

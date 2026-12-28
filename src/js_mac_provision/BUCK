@@ -1,0 +1,80 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The macOS provisioning of the pf anchor, in Mojo (docs/design/mojo-jobscheduler.md, step J35): the port of the Rust
+# crate `js-mac-provision`. The policy values (`UidRange`, `Endpoint`, `AnchorName`), `render` (the anchor's rules
+# text), the `Pfctl` seam with its real runner, the provisioner (install, check, remove), the per-rule packet
+# counters, the agent's flags file, `apply` (the pf daemon's body) and the two LaunchDaemon property lists. The
+# root-only tools of the crate (`probe`, `pf_probe`, `tests/pf_as_root.rs`) are not ported.
+#
+# The goldens are the Rust crate's: the three anchor texts (`anchor-*.pf`, which crates/js-mac-provision/tests/anchor_golden.rs
+# holds `render` to), the two plists and the `pfctl -sr -vv` listing; BUCK stages them into the tests that read them.
+#
+# `buck2 build //src/js_mac_provision:js_mac_provision` runs every test of `test_srcs` and the examples of README.md,
+# and makes the package only once they all pass. The beta stage does not build Mojo packages yet.
+mojo_library(
+    name = "js_mac_provision",
+    srcs = glob(["js_mac_provision/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on: supervisor (the process spawn),
+    # libc (the file calls), xml (the plist reader of the tests) and what they build on.
+    deps = [
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/retry:retry",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/supervisor:supervisor",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/xml:xml",
+        "komira//src/zlib:zlib",
+    ],
+    test_data = {
+        "tests/test_counters.mojo": {"golden/pfctl_sr_vv.txt": "//crates/js-mac-provision:tests/golden/pfctl_sr_vv.txt"},
+        "tests/test_daemon.mojo": {"golden/agent.plist": "//crates/js-mac-provision:tests/golden/agent.plist", "golden/pf-pool.plist": "//crates/js-mac-provision:tests/golden/pf-pool.plist"},
+        "tests/test_plist.mojo": {"golden/agent.plist": "//crates/js-mac-provision:tests/golden/agent.plist", "golden/pf-pool.plist": "//crates/js-mac-provision:tests/golden/pf-pool.plist"},
+        "tests/test_render.mojo": {"golden/anchor-no-endpoint.pf": "//crates/js-mac-provision:tests/golden/anchor-no-endpoint.pf", "golden/anchor-one-uid.pf": "//crates/js-mac-provision:tests/golden/anchor-one-uid.pf", "golden/anchor-two-endpoints.pf": "//crates/js-mac-provision:tests/golden/anchor-two-endpoints.pf"},
+    },
+    test_srcs = [
+        "tests/test_agent_flags.mojo",
+        "tests/test_agent_flags_system.mojo",
+        "tests/test_apply.mojo",
+        "tests/test_counters.mojo",
+        "tests/test_daemon.mojo",
+        "tests/test_launchd.mojo",
+        "tests/test_pfctl.mojo",
+        "tests/test_plist.mojo",
+        "tests/test_policy.mojo",
+        "tests/test_provision_check.mojo",
+        "tests/test_provision_install.mojo",
+        "tests/test_provision_remove.mojo",
+        "tests/test_provision_text.mojo",
+        "tests/test_render.mojo",
+        "tests/test_text.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
