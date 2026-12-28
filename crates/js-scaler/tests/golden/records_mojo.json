@@ -1,0 +1,427 @@
+{
+  "version": 2,
+  "instances": [
+    {
+      "pool": "gpu",
+      "acquire": "gpu-0001",
+      "name": "js-aaaaaaaaaaaa-0001",
+      "offer": {
+        "id": "gpu_8x_a100",
+        "zone": "us-east-1a",
+        "cpu_millis": 96000,
+        "memory_bytes": 1099511627776,
+        "disk_bytes": 5497558138880,
+        "gpus": 8,
+        "gpu_class": "nvidia-a100-sxm4-80gb",
+        "os": "linux",
+        "arch": "x86_64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 150,
+      "phase": "planned",
+      "since": 1000000000000,
+      "launched_at": 1000000000000,
+      "token_expires": null,
+      "cloud_id": null,
+      "retry_at": 1000000120000,
+      "attempt": 2,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": false,
+      "provider": "second"
+    },
+    {
+      "pool": "gpu",
+      "acquire": "gpu-0002",
+      "name": "js-aaaaaaaaaaaa-0002",
+      "offer": {
+        "id": "gpu_8x_a100",
+        "zone": "us-east-1a",
+        "cpu_millis": 96000,
+        "memory_bytes": 1099511627776,
+        "disk_bytes": 5497558138880,
+        "gpus": 8,
+        "gpu_class": "nvidia-a100-sxm4-80gb",
+        "os": "linux",
+        "arch": "x86_64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 150,
+      "phase": "launching",
+      "since": 1000000001000,
+      "launched_at": 1000000001000,
+      "token_expires": null,
+      "cloud_id": null,
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": false
+    },
+    {
+      "pool": "gpu",
+      "acquire": "gpu-0003",
+      "name": "js-aaaaaaaaaaaa-0003",
+      "offer": {
+        "id": "gpu_8x_a100",
+        "zone": "us-east-1a",
+        "cpu_millis": 96000,
+        "memory_bytes": 1099511627776,
+        "disk_bytes": 5497558138880,
+        "gpus": 8,
+        "gpu_class": "nvidia-a100-sxm4-80gb",
+        "os": "linux",
+        "arch": "x86_64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 150,
+      "phase": "unresolved",
+      "since": 1000000002000,
+      "launched_at": 1000000002000,
+      "token_expires": null,
+      "cloud_id": null,
+      "retry_at": null,
+      "attempt": 1,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": false
+    },
+    {
+      "pool": "cpu",
+      "acquire": "cpu-0004",
+      "name": "js-aaaaaaaaaaaa-0004",
+      "offer": {
+        "id": "c7.large",
+        "zone": null,
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 0,
+        "gpus": 0,
+        "gpu_class": null,
+        "os": "linux",
+        "arch": "arm64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 12,
+      "phase": "booting",
+      "since": 1000000003000,
+      "launched_at": 1000000003000,
+      "token_expires": null,
+      "cloud_id": "i-0004",
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": false,
+      "provider": "first"
+    },
+    {
+      "pool": "cpu",
+      "acquire": "cpu-0005",
+      "name": "js-aaaaaaaaaaaa-0005",
+      "offer": {
+        "id": "c7.large",
+        "zone": null,
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 0,
+        "gpus": 0,
+        "gpu_class": null,
+        "os": "linux",
+        "arch": "arm64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 12,
+      "phase": "registered",
+      "since": 1000000004000,
+      "launched_at": 1000000003500,
+      "token_expires": null,
+      "cloud_id": "i-0005",
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": true,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": true
+    },
+    {
+      "pool": "cpu",
+      "acquire": "cpu-0006",
+      "name": "js-aaaaaaaaaaaa-0006",
+      "offer": {
+        "id": "c7.large",
+        "zone": null,
+        "cpu_millis": 2000,
+        "memory_bytes": 4294967296,
+        "disk_bytes": 0,
+        "gpus": 0,
+        "gpu_class": null,
+        "os": "linux",
+        "arch": "arm64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 12,
+      "phase": "draining",
+      "since": 1000000005000,
+      "launched_at": 1000000003600,
+      "token_expires": 1000000004000,
+      "cloud_id": "i-0006",
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": true,
+      "condemned": true,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": true
+    },
+    {
+      "pool": "mac",
+      "acquire": "mac-0007",
+      "name": "js-aaaaaaaaaaaa-0007",
+      "offer": {
+        "id": "mac2.metal",
+        "zone": "z\"q\"",
+        "cpu_millis": 8000,
+        "memory_bytes": 17179869184,
+        "disk_bytes": 274877906944,
+        "gpus": 0,
+        "gpu_class": null,
+        "os": "macos",
+        "arch": "arm64",
+        "exec": "sandbox-exec"
+      },
+      "price_cents_per_hour": 200,
+      "phase": "releasing",
+      "since": 1000000006000,
+      "launched_at": 1000000003700,
+      "token_expires": null,
+      "cloud_id": "i-0007",
+      "retry_at": null,
+      "attempt": 4,
+      "gone_at": null,
+      "registered": true,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": true
+    },
+    {
+      "pool": "mac",
+      "acquire": "mac-0008",
+      "name": "js-aaaaaaaaaaaa-0008",
+      "offer": {
+        "id": "mac2.metal",
+        "zone": "z\"q\"",
+        "cpu_millis": 8000,
+        "memory_bytes": 17179869184,
+        "disk_bytes": 274877906944,
+        "gpus": 0,
+        "gpu_class": null,
+        "os": "macos",
+        "arch": "arm64",
+        "exec": "sandbox-exec"
+      },
+      "price_cents_per_hour": 200,
+      "phase": "refused",
+      "since": 1000000007000,
+      "launched_at": 1000000007000,
+      "token_expires": null,
+      "cloud_id": null,
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": false
+    },
+    {
+      "pool": "gpu",
+      "acquire": "gpu-0009",
+      "name": "js-aaaaaaaaaaaa-0009",
+      "offer": {
+        "id": "gpu_8x_a100",
+        "zone": "us-east-1a",
+        "cpu_millis": 96000,
+        "memory_bytes": 1099511627776,
+        "disk_bytes": 5497558138880,
+        "gpus": 8,
+        "gpu_class": "nvidia-a100-sxm4-80gb",
+        "os": "linux",
+        "arch": "x86_64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 150,
+      "phase": "failed",
+      "since": 1000000008000,
+      "launched_at": 1000000008000,
+      "token_expires": null,
+      "cloud_id": null,
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 1,
+      "last_clean": 1000000009000,
+      "seen_live": false
+    },
+    {
+      "pool": "gpu",
+      "acquire": "gpu-0010",
+      "name": "js-aaaaaaaaaaaa-0010",
+      "offer": {
+        "id": "gpu_8x_a100",
+        "zone": "us-east-1a",
+        "cpu_millis": 96000,
+        "memory_bytes": 1099511627776,
+        "disk_bytes": 5497558138880,
+        "gpus": 8,
+        "gpu_class": "nvidia-a100-sxm4-80gb",
+        "os": "linux",
+        "arch": "x86_64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 150,
+      "phase": "gone",
+      "since": 1000000010000,
+      "launched_at": 1000000000500,
+      "token_expires": null,
+      "cloud_id": "i-0010",
+      "retry_at": null,
+      "attempt": 1,
+      "gone_at": 1000000010000,
+      "registered": true,
+      "condemned": false,
+      "clean_lists": 0,
+      "last_clean": null,
+      "seen_live": true
+    },
+    {
+      "pool": "gpu",
+      "acquire": null,
+      "name": "",
+      "offer": {
+        "id": "gpu_8x_a100",
+        "zone": "us-east-1a",
+        "cpu_millis": 96000,
+        "memory_bytes": 1099511627776,
+        "disk_bytes": 5497558138880,
+        "gpus": 8,
+        "gpu_class": "nvidia-a100-sxm4-80gb",
+        "os": "linux",
+        "arch": "x86_64",
+        "exec": "container"
+      },
+      "price_cents_per_hour": 150,
+      "phase": "orphan",
+      "since": 1000000011000,
+      "launched_at": 1000000011000,
+      "token_expires": null,
+      "cloud_id": "i-stray",
+      "retry_at": null,
+      "attempt": 0,
+      "gone_at": null,
+      "registered": false,
+      "condemned": false,
+      "clean_lists": 2,
+      "last_clean": 1000000012000,
+      "seen_live": true
+    }
+  ],
+  "cooldowns": {
+    "a": {
+      "until": 1000000060000,
+      "reason": "boot_failed"
+    },
+    "b": {
+      "until": 1000000120000,
+      "reason": "quota"
+    },
+    "c": {
+      "until": 1000000180000,
+      "reason": "denied"
+    },
+    "d": {
+      "until": 1000000240000,
+      "reason": "shape"
+    }
+  },
+  "silent_since": {
+    "js-aaaaaaaaaaaa-0005": 1000000030000,
+    "js-é-\"q\"\t": 1000000031000
+  },
+  "missing_since": {
+    "js-aaaaaaaaaaaa-0006": 1000000040000
+  },
+  "last_step": 1000000050000,
+  "go": {
+    "cpu": {
+      "at": 1000000003000,
+      "settled": 7
+    },
+    "gpu": {
+      "at": 1000000001000,
+      "settled": 0
+    }
+  },
+  "pool_kinds": {
+    "cpu": "aws",
+    "gpu": "lambdalabs",
+    "mac": "kind \"x\" é"
+  },
+  "brake": {
+    "cpu": {
+      "failures": 2,
+      "tripped_at": null
+    },
+    "gpu": {
+      "failures": 0,
+      "tripped_at": 1000000045000
+    }
+  },
+  "cooled_offers": [
+    {
+      "provider": "cloud",
+      "offer": "gpu_8x_h100",
+      "zone": "z1",
+      "until": 1000003600000,
+      "pool": "gpu",
+      "host": "js-aaaaaaaaaaaa-0003",
+      "failed": [
+        "accelerator_model",
+        "disk"
+      ]
+    },
+    {
+      "provider": "other",
+      "offer": "c7.large",
+      "zone": null,
+      "until": 1000007200000,
+      "pool": "cpu",
+      "host": "js-aaaaaaaaaaaa-0004",
+      "failed": [
+        "accelerator_count",
+        "architecture",
+        "cpu",
+        "memory"
+      ]
+    }
+  ]
+}
