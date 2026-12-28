@@ -32,7 +32,23 @@
 # process (the handover file, the replace request, parking the worker), the
 # drain bound of an update, the cordon of a held host, and stopping the
 # containers without the worker after it ended come with the state-root
-# files, the update hook and the container runtime they read.
+# files, the update hook and the container runtime they read. Two more
+# change what this loop does:
+#
+# - No bell. Rust's wait after a heartbeat the server accepted, whose reply
+#   the worker took, ends as soon as the worker has news for the server (a
+#   job taken, that runs, or ended: `Session::beats_on_news`, which picks
+#   `Sleeper::sleep_or_bell` over `Sleeper::sleep`). Here the `Sleeper` has
+#   only `sleep`, and every wait runs its whole length: the news goes out on
+#   the heartbeat after it.
+# - A refusal for good always stops the runs. Rust leaves the runs of a
+#   session the next process can adopt (one given a state root to hand over
+#   in, `Session::adoptable`) to that process: the worker takes no new job
+#   and is asked to park, and nothing is stopped. Only a session with no
+#   drain plan, or one no next process can adopt, winds its runs down
+#   (`Session::wind_down_jobs`). Here no session can hand over yet, so the
+#   loop takes the wind-down path every time: it closes the worker and asks
+#   it to stop every run.
 # =============================================================================
 
 from clock import Clock
