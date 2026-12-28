@@ -7,17 +7,21 @@
 # for the reason `js_usage.testkit` is.
 #
 # Differences from the Rust code:
-# - `a_flush_waits_for_one_under_way_and_writes_what_it_put_back` runs its flushes
-#   one after another: Rust holds the first inside its transaction on a channel
-#   and starts the second on another thread, to see the second wait on the gate.
-#   The gate here is a spin lock, which counts no waiters, so the scenario states
-#   what the gate is for as an outcome: a flush whose write fails puts its counts
-#   back and lets go of the gate, and the next flush (the final one at shutdown)
-#   writes them, so a sink opened afterwards reads them.
+# - `a_flush_waits_for_one_under_way_and_writes_what_it_put_back` runs on three
+#   threads (komira's `fork_join`), as the Rust scenario does on channels: the
+#   first flush is held inside its transaction (`Wrapped.hold_next_batch`), the
+#   second is started once the first is inside, and a third thread releases the
+#   first once the cell counts the second among the flushes waiting on the gate
+#   (`TailCell.waiting`). The channels are atomic progress events that the
+#   threads spin on; the scenario reads no clock.
 # - `run_all` runs the sixteen and names the one that failed.
 # =============================================================================
 
-from std.memory import ArcPointer
+from std.memory import ArcPointer, Pointer
+
+from atomic_alias import AtomicI64
+from fork_join import ForkJoinBody, fork_join
+from js_state import Store
 
 from .minute import NodeMinute
 from .tail import (
@@ -38,6 +42,7 @@ from .tail_cases import (
     tail_counter_deltas_from_two_writers_both_land,
     tail_counters_with_other_bucket_edges_are_refused_and_not_misread,
 )
+from .tail_sink import StoreTailSink
 from .tail_kit import (
     EDGES_KEY,
     STARTED,
@@ -127,28 +132,113 @@ def stored_counters_saturate[F: StoreFactory](f: F) raises:
     expect(sink(store).load().error_sum_ms == Int64.MIN, "the sum saturates low")
 
 
+struct _Events(Movable):
+    """The progress events of the three threads of the scenario, and what each
+    flush returned."""
+
+    var entered: ArcPointer[AtomicI64]
+    var release: ArcPointer[AtomicI64]
+    var last_returned: AtomicI64
+    var last_returned_at_release: AtomicI64
+    var waiting_at_release: AtomicI64
+    # 0 not yet; first flush: 1 the store failure, 2 another outcome;
+    # final flush: 1 written, 2 idle, 3 failed.
+    var first_result: AtomicI64
+    var last_result: AtomicI64
+
+    def __init__(out self):
+        self.entered = ArcPointer[AtomicI64](AtomicI64(Int64(0)))
+        self.release = ArcPointer[AtomicI64](AtomicI64(Int64(0)))
+        self.last_returned = AtomicI64(Int64(0))
+        self.last_returned_at_release = AtomicI64(Int64(-1))
+        self.waiting_at_release = AtomicI64(Int64(-1))
+        self.first_result = AtomicI64(Int64(0))
+        self.last_result = AtomicI64(Int64(0))
+
+
+struct _Flushes[
+    S: Store, so: Origin[mut=False], eo: Origin[mut=True]
+](ForkJoinBody):
+    """Thread 0 is the first flush, thread 1 the final one, thread 2 the test."""
+
+    var sink: Pointer[StoreTailSink[Wrapped[Self.S]], Self.so]
+    var events: Pointer[_Events, Self.eo]
+
+    def __init__(
+        out self,
+        sink: Pointer[StoreTailSink[Wrapped[Self.S]], Self.so],
+        events: Pointer[_Events, Self.eo],
+    ):
+        self.sink = sink
+        self.events = events
+
+    def run(self, tid: Int) raises:
+        ref s = self.sink[]
+        ref events = self.events[]
+        if tid == 0:
+            try:
+                _ = s.flush()
+                events.first_result.store(Int64(2))
+            except e:
+                if e == TailSinkError.store(down()):
+                    events.first_result.store(Int64(1))
+                else:
+                    events.first_result.store(Int64(2))
+        elif tid == 1:
+            # The final flush starts once the first is inside its write.
+            while events.entered[].load() == Int64(0):
+                pass
+            try:
+                if s.flush() == TailFlush.Written:
+                    events.last_result.store(Int64(1))
+                else:
+                    events.last_result.store(Int64(2))
+            except e:
+                events.last_result.store(Int64(3))
+            _ = events.last_returned.fetch_add(Int64(1))
+        else:
+            # The test: it lets the first flush go once the final one is
+            # counted among the waiters on the gate (or has returned, which the
+            # gate forbids).
+            while (
+                s.cell()[].waiting.load() != Int64(1)
+                and events.last_returned.load() == Int64(0)
+            ):
+                pass
+            events.waiting_at_release.store(s.cell()[].waiting.load())
+            events.last_returned_at_release.store(events.last_returned.load())
+            events.release[].store(Int64(1))
+
+
 def a_flush_waits_for_one_under_way_and_writes_what_it_put_back[
     F: StoreFactory
 ](f: F) raises:
-    """Asserts that a flush whose write fails puts its counts back and lets go of
-    the gate, and the next flush (the final flush at shutdown) writes them, so a
-    sink opened afterwards reads them. Catches: a final flush that returns with
-    nothing written while an earlier flush still holds counts it then puts back,
-    which loses them from the store although the shutdown flushed, and a flush that
-    keeps the gate when its write fails."""
+    """Asserts that a flush that starts while another is writing waits for it:
+    the first write fails and puts its counts back, and the second (the final
+    flush at shutdown) writes them, so a sink opened afterwards reads them. The
+    first flush is held inside its transaction until the cell counts the second
+    among the flushes waiting on the gate; the second had not returned by then.
+    Catches: a final flush that returns with nothing written while an earlier
+    flush still holds counts it then puts back, which loses them from the store
+    although the shutdown flushed."""
     var store = f.open()
     var s = sink(store)
-    store[].on_next_batch(Optional[ArcPointer[TailCell]](), TailDelta(), True)
+    var events = _Events()
+    store[].hold_next_batch(events.entered, events.release, True)
     s.add(one_backfill())
-    expect(flush_err(s) == TailSinkError.store(down()), "the first write fails")
-    expect(s.pending() == one_backfill(), "the counts were put back")
-    # The gate was let go: nothing holds it after the flush that failed.
+    var flushes = _Flushes(Pointer(to=s), Pointer(to=events))
+    fork_join(flushes, 3)
+    expect(events.waiting_at_release.load() == 1, "the final flush was counted waiting")
+    expect(
+        events.last_returned_at_release.load() == 0,
+        "the final flush returned before the first let go",
+    )
+    expect(events.first_result.load() == 1, "the first write fails")
+    expect(events.last_result.load() == 1, "the final flush writes them")
     var cell = s.cell()
     ref state = cell[]
-    expect(state.flushing.try_lock(), "the failed flush kept the gate")
-    state.flushing.unlock()
-    expect(s.flush() == TailFlush.Written, "the final flush writes them")
-    expect(state.flushing.try_lock(), "the flush that wrote kept the gate")
+    expect(state.waiting.load() == 0, "no flush is left waiting")
+    expect(state.flushing.try_lock(), "the flushes kept the gate")
     state.flushing.unlock()
     expect(s.pending() == TailDelta(), "nothing is left waiting")
     expect(sink(store).load() == totals(one_backfill()), "the store holds them")

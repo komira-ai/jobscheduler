@@ -28,8 +28,10 @@
 #   `TailCell` behind another. A copy is another handle on the same sink.
 # - The gate of Rust (a mutex, a condition variable and a count of waiters, so a
 #   test can see a flush wait) is the cell's `flushing` spin lock, held for the
-#   whole of a flush and released on every way out; flushes run one after another
-#   and `add` never takes it. Nothing counts the waiters.
+#   whole of a flush and released on every way out; `add` never takes it. The
+#   cell's `waiting` counts the flushes that asked for the lock and do not hold
+#   it yet: a flush adds one before it takes the lock and takes one away once it
+#   holds it.
 # - A flush that fails raises the error (Rust returns `Err`); the counts of a
 #   store failure or a conflict are put back before it raises.
 # - `new` takes the edges as a list of `TAIL_BUCKETS - 1` values.
@@ -151,7 +153,9 @@ struct StoreTailSink[S: Store](TailSink, Copyable):
         With nothing waiting the store is not asked (`TailFlush.Idle`). Raises
         the `TailSinkError` when the write did not land."""
         ref state = self._cell[]
+        _ = state.waiting.fetch_add(Int64(1))
         state.flushing.lock()
+        _ = state.waiting.fetch_sub(Int64(1))
         try:
             var out = self._flush_held()
             state.flushing.unlock()

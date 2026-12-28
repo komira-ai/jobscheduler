@@ -5,19 +5,21 @@
 # the_first_put_back` of crates/js-usage/src/tail.rs. The test holds the sink's
 # `flushing` lock, as a flush whose write is under way does, and starts a second
 # flush on another thread (komira's `fork_join`, two threads: thread 0 flushes,
-# thread 1 plays the first flush). Thread 1 waits for the progress event "the
-# second flush has started", checks the event "the second flush returned" is not
-# set, puts back a delta, and releases the gate.
+# thread 1 plays the first flush). The cell counts the flushes waiting on the
+# lock (`TailCell.waiting`, the Rust gate's `waiting`). Thread 1 spins until
+# that count is 1, or the second flush has returned, which only happens when the
+# gate does not hold it. It records whether the second flush had returned, puts
+# back a delta, and releases the gate.
 #
-# Differences from the Rust test: the Rust gate counts its waiters, so the test
-# there sees the second flush wait. The gate of the Mojo sink is a spin lock with
-# no count, so "the second flush is parked on the gate" cannot be observed without
-# timing, and the test does not race a clock. It asserts what the gate decides,
-# whatever the schedule: with the gate, the second flush cannot return before the
-# release, so when it returns the put-back delta is already in its sight and it
-# writes it (`TailFlush.Written`, nothing pending, `backfilled` of 1 stored);
-# without the gate, the second flush would find nothing pending whenever it ran
-# before the put-back and return `Idle`.
+# The test asserts: the second flush was counted among the waiters and had not
+# returned when the gate was released; it then wrote what was put back
+# (`TailFlush.Written`, nothing pending, `backfilled` of 1 stored); and the
+# count of waiters is back to 0. Without the gate the second flush returns
+# `Idle` before the put-back, is never counted waiting, and the test fails.
+#
+# Difference from the Rust test: the Rust test waits on a condition variable for
+# the count to change; here thread 1 spins on the atomic count. The test reads no
+# clock.
 #
 # Catches: flushes that overlap, so a final flush returns with nothing written
 # while an earlier one still holds counts it then puts back.
@@ -47,12 +49,14 @@ struct _Events(Movable):
 
     var started: AtomicI64
     var returned: AtomicI64
+    var waiting_at_release: AtomicI64
     var returned_at_release: AtomicI64
     var result: AtomicI64
 
     def __init__(out self):
         self.started = AtomicI64(Int64(0))
         self.returned = AtomicI64(Int64(0))
+        self.waiting_at_release = AtomicI64(Int64(-1))
         self.returned_at_release = AtomicI64(Int64(-1))
         self.result = AtomicI64(Int64(-1))
 
@@ -82,10 +86,15 @@ struct _Pair[so: Origin[mut=False], eo: Origin[mut=True]](ForkJoinBody):
                 _ = events.result.fetch_add(Int64(1))  # -1 -> 0 (Idle)
             _ = events.returned.fetch_add(Int64(1))
         else:
-            # The first flush: it waits for the second to start, puts back a
-            # delta and only then releases the gate.
-            while events.started.load() == Int64(0):
+            # The first flush: it waits until the second is counted among the
+            # waiters on the gate (or has returned, which the gate forbids),
+            # puts back a delta and only then releases the gate.
+            while (
+                sink.cell()[].waiting.load() != Int64(1)
+                and events.returned.load() == Int64(0)
+            ):
                 pass
+            events.waiting_at_release.store(sink.cell()[].waiting.load())
             events.returned_at_release.store(events.returned.load())
             var back = TailDelta()
             back.backfilled = 1
@@ -100,12 +109,15 @@ def test_a_second_flush_waits_on_the_gate_and_writes_what_the_first_put_back() r
     var events = _Events()
     var pair = _Pair(Pointer(to=sink), Pointer(to=events))
     fork_join(pair, 2)
-    # The second flush had not returned when the gate was released.
+    # The second flush was counted waiting, and had not returned, when the gate
+    # was released.
+    assert_equal(events.waiting_at_release.load(), Int64(1))
     assert_equal(events.returned_at_release.load(), Int64(0))
     # It wrote what was put back while it was held.
     assert_equal(events.result.load(), Int64(1), msg="the flush wrote (Written)")
     assert_true(sink.pending() == TailDelta())
     assert_equal(sink.load().backfilled, UInt64(1))
+    assert_equal(sink.cell()[].waiting.load(), Int64(0))
     # The gate is free again: a flush with nothing waiting is idle.
     assert_true(sink.flush() == TailFlush.Idle)
 

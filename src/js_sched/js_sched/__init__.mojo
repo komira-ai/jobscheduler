@@ -1,8 +1,9 @@
 """`js_sched`: the scheduler core of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3).
 
 The port of the Rust crate `js-sched` (crates/js-sched), in several steps. So far it holds its leases and fencing,
-its admission by load with time profiles, its load score, backfill, the walk of a queue in order, and the
-whole-host state that needs no scheduler.
+its admission by load with time profiles, its load score, backfill, the walk of a queue in order, the
+whole-host state that needs no scheduler, and pass 2 of the placement walk: which machine provider is asked for
+which offer (`acquire`), and what happens after a provider refuses (`failover`).
 Pure: it reads no clock, sleeps nowhere, opens no socket. Every time is a `FarmTime` the caller passes in.
 
 - `js_sched.fence`: `SelfFence`, the worker's self-fence clock, and the lease timing of `js_types.sched.fence`,

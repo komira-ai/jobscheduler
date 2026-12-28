@@ -39,6 +39,7 @@ mojo_library(
         "komira//src/db_sqlite:db_sqlite",
         "komira//src/dynamic_filter:dynamic_filter",
         "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
         "komira//src/hashing:hashing",
         "komira//src/host_probe:host_probe",
         "komira//src/http_client:http_client",
@@ -124,12 +125,10 @@ mojo_library(
             "postgres": "//src/js_state_testdb:postgres",
         },
     },
-    # The threads of the flush gate test (fork_join), and the test server of the Postgres run (src/js_state_testdb) with what
-    # it builds on beyond `deps`: supervisor (initdb
-    # and the server are its children).
+    # The test server of the Postgres run (src/js_state_testdb) with what it builds on beyond `deps`: supervisor
+    # (initdb and the server are its children).
     test_deps = [
         "//src/js_state_testdb:js_state_testdb",
-        "komira//src/fork_join:fork_join",
         "komira//src/supervisor:supervisor",
     ],
     visibility = ["PUBLIC"],

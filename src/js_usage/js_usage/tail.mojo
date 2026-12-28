@@ -37,6 +37,7 @@
 # =============================================================================
 
 from std.memory import ArcPointer
+from atomic_alias import AtomicI64
 from sync import SpinMutex
 
 from js_state import StoreError
@@ -618,10 +619,13 @@ struct TailFlush(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
 struct TailCell(Movable):
     """The state of a `StoreTailSink`: the counts waiting to be written and what
     it has counted, behind `mutex`, and the lock `flushing` that a flush holds for
-    its whole length."""
+    its whole length. `waiting` counts the flushes that have asked for
+    `flushing` and do not hold it yet (the Rust gate's `waiting`), so a test can
+    wait until a second flush is parked on the gate."""
 
     var mutex: SpinMutex
     var flushing: SpinMutex
+    var waiting: AtomicI64
     var pending: TailDelta
     var counters: TailSinkCounters
 
@@ -629,6 +633,7 @@ struct TailCell(Movable):
         """A cell with nothing waiting and nothing counted."""
         self.mutex = SpinMutex()
         self.flushing = SpinMutex()
+        self.waiting = AtomicI64(Int64(0))
         self.pending = TailDelta()
         self.counters = TailSinkCounters.zero()
 

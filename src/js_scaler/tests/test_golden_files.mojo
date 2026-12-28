@@ -10,7 +10,8 @@
 # a_version_2_file_without_the_time_of_its_last_write_reads_with_none,
 # every_version_in_the_supported_range_reads and
 # existing_records_files_still_load. The other tests of that file are in
-# test_records_file.mojo, test_records_offer.mojo and test_records_phase.mojo.
+# test_records_file.mojo and test_records_offer.mojo (which holds
+# `test_a_phase_has_its_one_spelling`).
 #
 # Catches: a renamed or reordered field, a changed spelling, a field this writer
 # writes that the Rust reader (which refuses an unknown key) does not know, an

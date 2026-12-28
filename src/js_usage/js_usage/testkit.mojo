@@ -39,6 +39,7 @@ from std.memory import ArcPointer
 from std.os import abort
 from std.tempfile import mkdtemp
 
+from atomic_alias import AtomicI64
 from clock import ManualClock
 from js_state import (
     Changes,
@@ -173,6 +174,11 @@ struct _BatchHook(Copyable, Movable):
     var delta: TailDelta
     # Whether the transaction then fails.
     var fail: Bool
+    # When set: the progress event the transaction raises on arriving (added 1
+    # to), and the one it spins on until another thread raises it (above 0),
+    # before it does anything else.
+    var entered: Optional[ArcPointer[AtomicI64]]
+    var release: Optional[ArcPointer[AtomicI64]]
 
 
 struct _Knobs(Movable):
@@ -333,7 +339,36 @@ struct Wrapped[S: Store](Store, Copyable):
         ref knobs = self._knobs[]
         knobs.mutex.lock()
         knobs.batch_hook = Optional[_BatchHook](
-            _BatchHook(cell=cell.copy(), delta=delta.copy(), fail=fail)
+            _BatchHook(
+                cell=cell.copy(),
+                delta=delta.copy(),
+                fail=fail,
+                entered=Optional[ArcPointer[AtomicI64]](),
+                release=Optional[ArcPointer[AtomicI64]](),
+            )
+        )
+        knobs.mutex.unlock()
+
+    def hold_next_batch(
+        self,
+        entered: ArcPointer[AtomicI64],
+        release: ArcPointer[AtomicI64],
+        fail: Bool,
+    ):
+        """At the next transaction, once: adds 1 to `entered` on arriving,
+        spins until `release` is above 0, and only then fails the transaction
+        when `fail` (else applies it). The flush that asked for it is held inside
+        its write meanwhile."""
+        ref knobs = self._knobs[]
+        knobs.mutex.lock()
+        knobs.batch_hook = Optional[_BatchHook](
+            _BatchHook(
+                cell=Optional[ArcPointer[TailCell]](),
+                delta=TailDelta(),
+                fail=fail,
+                entered=Optional[ArcPointer[AtomicI64]](entered),
+                release=Optional[ArcPointer[AtomicI64]](release),
+            )
         )
         knobs.mutex.unlock()
 
@@ -403,6 +438,11 @@ struct Wrapped[S: Store](Store, Copyable):
         knobs.batch_hook = Optional[_BatchHook]()
         knobs.mutex.unlock()
         if hook:
+            if hook.value().entered:
+                _ = hook.value().entered.value()[].fetch_add(Int64(1))
+                ref release = hook.value().release.value()[]
+                while release.load() == Int64(0):
+                    pass
             if hook.value().cell:
                 merge_pending(hook.value().cell.value(), hook.value().delta)
             if hook.value().fail:
