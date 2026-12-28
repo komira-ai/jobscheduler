@@ -12,10 +12,11 @@
 # chooses: held at the mark (after the look, before the sleep), or once the mark has passed.
 #
 # Catches: a wait that answers true while the queue is still full (the poller would offer its held
-# messages again at once, and again), a wait that misses the lifecycle taking orders (the held
-# messages would wait out the limit), one that loses the signal given between its look at the count
-# and its sleep, one that misses the signal given while it sleeps, one that outlives its limit, and
-# one that outlives a worker that ended.
+# messages again at once, and again), as one does when an order counts as taken only after the
+# lifecycle acted on it rather than when it left the queue, a wait that misses the lifecycle taking
+# orders (the held messages would wait out the limit), one that loses the signal given between its
+# look at the count and its sleep, one that misses the signal given while it sleeps, one that
+# outlives its limit, and one that outlives a worker that ended.
 
 from std.testing import assert_equal, assert_false, assert_true
 
@@ -49,6 +50,23 @@ def _full(fake: FakeRuntime, mut worker: FakeWorker) raises:
     for i in range(QUEUE):
         assert_true(worker.try_deliver(reply_of(job_start("q" + String(i), "a"))) == Handoff.Taken)
     assert_true(worker.try_deliver(reply_of(job_start("over", "a"))) == Handoff.Full, "the queue is at its limit")
+
+
+def test_an_order_counts_as_taken_once_it_left_the_queue() raises:
+    var fake = FakeRuntime()
+    var clock = ManualClock(start_ns=START_NS)
+    var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
+    var handle = worker.handle()
+    assert_equal(handle.taken(), 0)
+    _full(fake, worker)
+    # The lifecycle is inside the create of the first order, which left the queue; the queue
+    # holds the rest. Counting the first order only once its batch is done would make a wait
+    # given this count answer true at that batch's end, with the queue still full.
+    assert_equal(handle.taken(), 1, "the order the lifecycle is acting on has left the queue")
+    fake.release_creates()
+    assert_true(worker.settle())
+    assert_equal(handle.taken(), UInt64(QUEUE + 2), "every order, the settle's too, left the queue")
+    worker.shutdown()
 
 
 def test_no_room_by_the_limit_is_false() raises:
@@ -217,6 +235,7 @@ def test_a_worker_that_ended_ends_the_wait() raises:
 
 
 def main() raises:
+    test_an_order_counts_as_taken_once_it_left_the_queue()
     test_no_room_by_the_limit_is_false()
     test_no_room_by_a_nonzero_limit_is_false()
     test_room_made_before_the_wait_is_true()
