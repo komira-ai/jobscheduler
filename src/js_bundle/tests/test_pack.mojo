@@ -80,7 +80,7 @@ def test_creation_order_and_modes_do_not_change_the_layer() raises:
 
 
 def test_content_execute_bit_targets_and_names_change_the_layer() raises:
-    var base = pack_layer(_fixture_tree(False).root()).diff_id
+    var base = pack_layer(_fixture_tree(False).root()).diff_id.copy()
     var content = _fixture_tree(False)
     write_text(content.root(), "lib/data.txt", "hello!\n", 0o644)
     assert_true(pack_layer(content.root()).diff_id != base, "content")
@@ -189,7 +189,7 @@ def test_headers_carry_fixed_metadata_in_path_order() raises:
 
 
 def test_names_and_targets_around_the_header_width_round_trip() raises:
-    for length in List[Int](99, 100, 101, 255):
+    for length in [99, 100, 101, 255]:
         var scratch = Scratch()
         var name = rep("n", length)
         write_text(scratch.root(), name, "x", 0o644)

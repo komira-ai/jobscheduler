@@ -65,11 +65,11 @@ def _svc() -> Account:
 
 
 def _l1(a: String) -> List[String]:
-    return List[String](a)
+    return [a]
 
 
 def _l2(a: String, b: String) -> List[String]:
-    return List[String](a, b)
+    return [a, b]
 
 
 struct _Ran(Copyable, Movable):
@@ -125,7 +125,7 @@ def test_a_dry_run_lists_names_sizes_and_modes_and_never_contents() raises:
     p.unit(UnitVerb.DAEMON_RELOAD, List[String]())
     p.unit(UnitVerb.ENABLE, _l2("a.service", "b.timer"))
     p.run(Cmd("/bin/tool").arg("go"))
-    host.reply(List[String](GETENT, "passwd", "other"), 2, "")
+    host.reply([GETENT, "passwd", "other"], 2, "")
     assert_true(p.user(host, "other", "/var/lib/other"))
     assert_false(p.absent(host, "/nope"))
     var plan = p.finish()
@@ -156,9 +156,9 @@ def test_apply_does_each_step_with_exact_modes_and_owners() raises:
     for, and prints each step first."""
     var host = FakeHost(0)
     host.add_user("svc", 900)
-    host.reply(List[String](SYSTEMCTL, "disable", "--now", "--", "x.service"), 0, "")
-    host.reply(List[String](SYSTEMCTL, "restart", "--", "x.service"), 0, "")
-    host.reply(List[String]("/bin/tool", "go"), 0, "")
+    host.reply([SYSTEMCTL, "disable", "--now", "--", "x.service"], 0, "")
+    host.reply([SYSTEMCTL, "restart", "--", "x.service"], 0, "")
+    host.reply(["/bin/tool", "go"], 0, "")
     var p = Planner()
     _ = p.dir(host, "/srv/x", 0o750, _svc())
     _ = p.file(host, "/srv/x/f", 0o640, _svc(), _b("abc"))
@@ -167,12 +167,12 @@ def test_apply_does_each_step_with_exact_modes_and_owners() raises:
     p.run(Cmd("/bin/tool").arg("go"))
     var shown = _done(p.finish(), Mode.APPLY, host)
     assert_true(shown.startswith("+ mkdir /srv/x mode 0750 owner svc:svc\n"))
-    var dir = host.node("/srv/x").value()
+    var dir = host.node("/srv/x").value().copy()
     assert_equal(dir.kind, Kind.DIR)
     assert_equal(dir.mode, 0o750)
     assert_equal(dir.uid, 900)
     assert_equal(dir.gid, 900)
-    var file = host.node("/srv/x/f").value()
+    var file = host.node("/srv/x/f").value().copy()
     assert_equal(file.mode, 0o640)
     assert_equal(file.uid, 900)
     assert_equal(file.gid, 900)
@@ -236,8 +236,8 @@ def test_a_different_mode_owner_content_or_kind_is_planned() raises:
     host.add_user("svc", 900)
     host.put_dir("/d", 0o750, Ids(900, 900))
     host.put_file("/f", 0o640, Ids(900, 900), _b("abc"))
-    host.reply(List[String](GETENT, "passwd", "later"), 2, "")
-    host.reply(List[String](GETENT, "group", "later"), 2, "")
+    host.reply([GETENT, "passwd", "later"], 2, "")
+    host.reply([GETENT, "group", "later"], 2, "")
     assert_equal(_dir_steps(host, "/d", 0o750, _svc()), 0)
     assert_equal(_dir_steps(host, "/d", 0o700, _svc()), 1)
     assert_equal(_dir_steps(host, "/d", 0o750, Account.root()), 1)
@@ -256,10 +256,10 @@ def test_a_service_is_enabled_started_or_restarted_as_needed() raises:
     """Enabled and active with no change is no step; a change restarts; an
     idle service is started; a service that is not enabled is enabled first."""
     var host = FakeHost(0)
-    host.reply(List[String](SYSTEMCTL, "is-enabled", "up.service"), 0, "")
-    host.reply(List[String](SYSTEMCTL, "is-active", "up.service"), 0, "")
-    host.reply(List[String](SYSTEMCTL, "is-enabled", "idle.service"), 1, "")
-    host.reply(List[String](SYSTEMCTL, "is-active", "idle.service"), 3, "")
+    host.reply([SYSTEMCTL, "is-enabled", "up.service"], 0, "")
+    host.reply([SYSTEMCTL, "is-active", "up.service"], 0, "")
+    host.reply([SYSTEMCTL, "is-enabled", "idle.service"], 1, "")
+    host.reply([SYSTEMCTL, "is-active", "idle.service"], 3, "")
     var p = Planner()
     assert_false(p.service(host, "up.service", False))
     assert_true(p.service(host, "up.service", True))
@@ -288,7 +288,7 @@ def test_applying_without_root_is_refused_and_does_nothing() raises:
     var plan = p.finish()
     var ran = _run(plan, Mode.APPLY, host)
     assert_true(Bool(ran.error))
-    var err = ran.error.value()
+    var err = ran.error.value().copy()
     assert_true(err.is_not_root())
     assert_false(err.is_step())
     assert_false(err.is_write())
@@ -305,13 +305,13 @@ def test_a_failing_step_stops_the_plan_and_names_itself() raises:
     """The executor stops at the first failed step and names it; the error
     holds the exit status and nothing the program printed."""
     var host = FakeHost(0)
-    host.reply(List[String]("/bin/bad"), 7, "SECRET-IN-OUTPUT")
-    host.reply(List[String]("/bin/good"), 0, "")
+    host.reply(["/bin/bad"], 7, "SECRET-IN-OUTPUT")
+    host.reply(["/bin/good"], 0, "")
     var p = Planner()
     p.run(Cmd("/bin/bad"))
     p.run(Cmd("/bin/good"))
     var ran = _run(p.finish(), Mode.APPLY, host)
-    var err = ran.error.value()
+    var err = ran.error.value().copy()
     assert_true(err.is_step())
     assert_equal(err.index, 1)
     assert_equal(err.what, "run /bin/bad")
@@ -330,14 +330,14 @@ def test_a_user_is_made_before_what_it_owns_and_with_no_login() raises:
     made; `useradd` has the flags that make a system user with no login and no
     home; a failing `useradd` is a failed step."""
     var host = FakeHost(0)
-    host.reply(List[String](GETENT, "passwd", "svc"), 2, "")
-    host.reply(List[String](GETENT, "group", "svc"), 2, "")
+    host.reply([GETENT, "passwd", "svc"], 2, "")
+    host.reply([GETENT, "group", "svc"], 2, "")
     var p = Planner()
     assert_true(p.user(host, "svc", "/var/lib/svc"))
     _ = p.dir(host, "/var/lib/svc", 0o700, _svc())
     var plan = p.finish()
     host.reply(
-        List[String](
+        [
             USERADD,
             "--system",
             "--user-group",
@@ -347,7 +347,7 @@ def test_a_user_is_made_before_what_it_owns_and_with_no_login() raises:
             "--shell",
             "/usr/sbin/nologin",
             "svc",
-        ),
+        ],
         0,
         "",
     )
@@ -362,8 +362,8 @@ def test_a_user_is_made_before_what_it_owns_and_with_no_login() raises:
     assert_equal(host.node("/var/lib/svc").value().uid, 901)
     # A failing useradd is a failed step.
     var other = FakeHost(0)
-    other.reply(List[String](GETENT, "passwd", "svc"), 2, "")
-    other.reply_prefix(List[String](USERADD), 9, "")
+    other.reply([GETENT, "passwd", "svc"], 2, "")
+    other.reply_prefix([USERADD], 9, "")
     var q = Planner()
     _ = q.user(other, "svc", "/h")
     var failed = _run(q.finish(), Mode.APPLY, other)
@@ -377,17 +377,17 @@ def test_as_user_wraps_and_lookups_read_getent_exit_codes() raises:
     var cmd = Cmd("/bin/x").arg("a").as_user("svc")
     assert_equal(cmd.line(), "/usr/sbin/runuser -u svc -- /bin/x a")
     var host = FakeHost(0)
-    host.reply(List[String](GETENT, "passwd", "ghost"), 2, "")
-    host.reply(List[String](GETENT, "group", "ghost"), 0, "ghost:x:5:\n")
+    host.reply([GETENT, "passwd", "ghost"], 2, "")
+    host.reply([GETENT, "group", "ghost"], 0, "ghost:x:5:\n")
     assert_false(Bool(ids(host, Account("ghost", "ghost"))))
-    host.reply(List[String](GETENT, "passwd", "odd"), 0, "garbage")
-    host.reply(List[String](GETENT, "group", "odd"), 0, "odd:x:5:\n")
+    host.reply([GETENT, "passwd", "odd"], 0, "garbage")
+    host.reply([GETENT, "group", "odd"], 0, "odd:x:5:\n")
     assert_false(Bool(ids(host, Account("odd", "odd"))))
     var root = ids(host, Account.root())
     assert_true(Bool(root))
     assert_true(root.value() == Ids(0, 0))
-    host.reply(List[String](GETENT, "passwd", "half"), 0, "half:x:7:7:::\n")
-    host.reply(List[String](GETENT, "group", "half"), 2, "")
+    host.reply([GETENT, "passwd", "half"], 0, "half:x:7:7:::\n")
+    host.reply([GETENT, "group", "half"], 2, "")
     assert_false(Bool(ids(host, Account("half", "half"))))
     host.add_user("svc", 900)
     assert_true(ids(host, Account("svc", "svc")).value() == Ids(900, 900))
@@ -408,7 +408,7 @@ def test_a_plan_formatted_with_debug_shows_no_file_contents() raises:
     var shown = String(plan)
     assert_false("TOPSECRET" in shown)
     assert_true("File" in shown and "15 bytes" in shown and "0600" in shown)
-    var words = List[String]("Dir", "Absent", "User", "Unit", "Run", "Restart", "a.service", "/bin/x")
+    var words = ["Dir", "Absent", "User", "Unit", "Run", "Restart", "a.service", "/bin/x"]
     for word in words:
         assert_true(word in shown)
     assert_equal(
@@ -422,7 +422,7 @@ def test_a_plan_formatted_with_debug_shows_no_file_contents() raises:
         assert_equal(plan.steps[1], other)
     except e:
         message = String(e)
-    assert_true(len(message) > 0)
+    assert_true(message.byte_length() > 0)
     assert_false("TOPSECRET" in message)
     assert_false("OTHER-SECRET" in message)
     print("  test_a_plan_formatted_with_debug_shows_no_file_contents: PASS")
@@ -482,6 +482,9 @@ def test_steps_compare_by_every_member() raises:
 
 struct _FailingSink(Sink):
     """A sink that cannot be written to."""
+
+    def __init__(out self):
+        pass
 
     def put(mut self, text: String) raises HostError:
         raise HostError.other("disk full")
@@ -564,8 +567,8 @@ def test_a_step_that_a_host_refuses_is_named_with_the_hosts_words() raises:
     """A host error inside a step is the `why` of the failed step; a user that
     does not exist for a file is named the same way."""
     var host = FakeHost(0)
-    host.reply(List[String](GETENT, "passwd", "gone"), 2, "")
-    host.reply(List[String](GETENT, "group", "gone"), 2, "")
+    host.reply([GETENT, "passwd", "gone"], 2, "")
+    host.reply([GETENT, "group", "gone"], 2, "")
     var plan = Plan()
     plan.steps.append(Step.File("/f", 0o600, Account("gone", "gone"), _b("x")))
     var ran = _run(plan, Mode.APPLY, host)

@@ -56,7 +56,7 @@ def _tree_refusal(error: PackError) raises -> TreeRefusal:
 
 
 def test_files_with_set_id_or_sticky_bits_are_refused() raises:
-    for mode in List[Int](0o4755, 0o2755, 0o1644):
+    for mode in [0o4755, 0o2755, 0o1644]:
         var scratch = Scratch()
         write_text(scratch.root(), "f", "x", mode)
         var got = _pack_error(scratch.root())
@@ -103,17 +103,17 @@ def test_sockets_and_fifos_are_refused() raises:
 
 
 def test_names_outside_the_rules_are_refused() raises:
-    var cases = List[(String, NameDefect)]()
+    var cases = List[Tuple[String, NameDefect]]()
     cases.append(("caf\u00e9", NameDefect.ForbiddenByte))
     cases.append(("a b", NameDefect.ForbiddenByte))
     cases.append((".Trashes", NameDefect.RootReserved))
     cases.append(("._x", NameDefect.AppleDouble))
-    for case in cases:
+    for scenario in cases:
         var scratch = Scratch()
-        write_text(scratch.root(), case[0], "x", 0o644)
+        write_text(scratch.root(), scenario[0], "x", 0o644)
         var refusal = _tree_refusal(_pack_error(scratch.root()))
-        assert_true(refusal.kind == TreeRefusal.PATH, case[0])
-        assert_true(refusal.name_defect == case[1], case[0])
+        assert_true(refusal.kind == TreeRefusal.PATH, scenario[0])
+        assert_true(refusal.name_defect == scenario[1], scenario[0])
 
 
 def test_a_name_that_is_not_utf8_is_refused_as_a_forbidden_byte() raises:
@@ -176,7 +176,7 @@ def test_a_directory_that_cannot_be_read_is_an_io_error() raises:
 
 
 def test_finder_leftovers_are_refused() raises:
-    for name in List[String](".DS_Store", "__MACOSX"):
+    for name in [".DS_Store", "__MACOSX"]:
         var scratch = Scratch()
         write_text(scratch.root(), "d/f", "x", 0o644)
         write_text(scratch.root(), "d/" + name, "x", 0o644)
@@ -198,7 +198,7 @@ def test_a_symlinked_root_is_refused_with_a_trailing_slash_too() raises:
     var scratch = Scratch()
     write_text(scratch.root(), "f", "x", 0o644)
     link(scratch.outside(), "root-link", scratch.root())
-    for suffix in List[String]("/", "/.", "/./", "//"):
+    for suffix in ["/", "/.", "/./", "//"]:
         var spelled = scratch.outside() + "/root-link" + suffix
         assert_true(_pack_error(spelled).kind == PackError.ROOT_SYMLINK, suffix)
 

@@ -46,7 +46,7 @@ def _pack_with(extra: List[String]) raises -> Ran:
     var work = Scratch()
     var tree = _tree_in(work)
     var args = pack_args(work.join("out"), _one_tree(tree))
-    args.extend(extra)
+    args.extend(extra.copy())
     var ran = run(args)
     work.remove()
     return ran^

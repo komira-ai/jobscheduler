@@ -102,7 +102,7 @@ def _status_of(fake: FakeLambda, id: String) raises -> HostStatus:
 
 
 def _api(status: Int, code: ErrorCode) -> ApiError:
-    return ApiError.Api(status, code^, Optional[String]())
+    return ApiError.Api(status, code.copy(), Optional[String]())
 
 
 def test_releasing_ours_terminates_one_id_and_reports_what_the_read_back_showed() raises:

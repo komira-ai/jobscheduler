@@ -55,6 +55,7 @@ mojo_library(
         "komira//src/scan_source:scan_source",
         "komira//src/simd_ops:simd_ops",
         "komira//src/spsc_ring:spsc_ring",
+        "komira//src/supervisor:supervisor",
         "komira//src/sync:sync",
         "komira//src/trace:trace",
         "komira//src/uuid:uuid",

@@ -112,17 +112,17 @@ def test_every_help_page_and_usage_error_is_its_golden() raises:
     var cases = _cases()
     assert_equal(len(cases), 36)
     var differing = List[String]()
-    for case in cases:
-        var want = _read(_DIR + case.golden)
-        assert_true(want.byte_length() > 0, case.golden + " is empty")
-        var ran = run(case.args)
-        var got = ran.out if case.help else ran.err
-        var other = ran.err if case.help else ran.out
-        assert_equal(ran.status, 0 if case.help else 2, case.golden)
-        assert_equal(other, "", case.golden)
+    for one in cases:
+        var want = _read(_DIR + one.golden)
+        assert_true(want.byte_length() > 0, one.golden + " is empty")
+        var ran = run(one.args)
+        var got = ran.out if one.help else ran.err
+        var other = ran.err if one.help else ran.out
+        assert_equal(ran.status, 0 if one.help else 2, one.golden)
+        assert_equal(other, "", one.golden)
         var difference = _first_difference(got, want)
         if difference.byte_length() > 0:
-            differing.append(case.golden + " " + difference)
+            differing.append(one.golden + " " + difference)
     assert_equal(len(differing), 0, "\n".join(differing))
 
 

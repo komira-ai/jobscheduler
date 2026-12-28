@@ -105,7 +105,7 @@ def test_a_command_is_a_program_and_its_arguments_in_order() raises:
     var one = plain.arg("a")
     assert_equal(len(plain.arguments), 0)
     assert_equal(one.line(), "/bin/x a")
-    var more = one.add_args(List[String]("b", "c d"))
+    var more = one.add_args(["b", "c d"])
     assert_equal(more.line(), "/bin/x a b c d")
     var argv = more.argv()
     assert_equal(len(argv), 4)

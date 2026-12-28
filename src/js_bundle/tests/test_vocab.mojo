@@ -238,13 +238,13 @@ def test_network_levels_and_env_ops_have_their_wire_names() raises:
 
 def test_xcode_need_is_satisfied_by_version_and_components() raises:
     var need = XcodeNeed(
-        min=_v("27.1"), components=List[XcodeComponent](XcodeComponent.Clang, XcodeComponent.Swift)
+        min=_v("27.1"), components=[XcodeComponent.Clang, XcodeComponent.Swift]
     )
-    var both = List[XcodeComponent](XcodeComponent.Clang, XcodeComponent.Swift, XcodeComponent.Metal)
+    var both: List[XcodeComponent] = [XcodeComponent.Clang, XcodeComponent.Swift, XcodeComponent.Metal]
     assert_true(need.satisfied_by(_v("27.1"), both))
-    assert_true(need.satisfied_by(_v("28.0"), List[XcodeComponent](XcodeComponent.Swift, XcodeComponent.Clang)))
+    assert_true(need.satisfied_by(_v("28.0"), [XcodeComponent.Swift, XcodeComponent.Clang]))
     assert_false(need.satisfied_by(_v("27.0.9"), both))
-    assert_false(need.satisfied_by(_v("27.1"), List[XcodeComponent](XcodeComponent.Clang)))
+    assert_false(need.satisfied_by(_v("27.1"), [XcodeComponent.Clang]))
     assert_false(need.satisfied_by(_v("27.1"), List[XcodeComponent]()))
     # a need with no components is met by the version alone
     var bare = XcodeNeed(min=_v("27.1"), components=List[XcodeComponent]())

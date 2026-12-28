@@ -54,7 +54,7 @@ def _refused(verified: _Verified, reason: String) raises:
 
 def _one(edit: Edit) -> List[Edit]:
     var edits = List[Edit]()
-    edits.append(edit^)
+    edits.append(edit.copy())
     return edits^
 
 

@@ -26,10 +26,10 @@ def _class(text: String) raises -> String:
     var ip = IpAddress.parse(text)
     if not ip:
         raise Error("not an address: " + text)
-    var class = classify(ip.value())
-    if not class:
+    var klass = classify(ip.value())
+    if not klass:
         return String("public")
-    return class.value().name()
+    return klass.value().name()
 
 
 def _pair(text: String, want: String) -> Tuple[String, String]:

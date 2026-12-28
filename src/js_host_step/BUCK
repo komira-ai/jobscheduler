@@ -58,6 +58,7 @@ mojo_library(
         "tests/test_real_fs.mojo",
         "tests/test_real_links.mojo",
         "tests/test_real_run.mojo",
+        "tests/test_text.mojo",
     ],
     visibility = ["PUBLIC"],
 )

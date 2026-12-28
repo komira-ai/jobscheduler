@@ -184,8 +184,9 @@ def test_a_directory_and_a_named_pipe_are_refused_without_waiting() raises:
     assert_true(Bool(directory))
     assert_equal(directory.take().kind, KeyFileError.UNTRUSTED)
     var pipe = Optional[KeyFileError]()
+    var fifo = _make_fifo(dir + "/pipe")
     try:
-        _ = ApiKey.from_file(_make_fifo(dir + "/pipe"))
+        _ = ApiKey.from_file(fifo)
     except e:
         pipe = e^
     assert_true(Bool(pipe))

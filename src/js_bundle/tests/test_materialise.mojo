@@ -75,18 +75,18 @@ def _pair(name: String, value: String) -> EnvPair:
 def test_golden_bundle_resolves() raises:
     var run = MatRun()
     run.base.append(_pair("HOME", "/run/home"))
-    run.job_args = List[String]("--sysroot=${tree:zig}/lib", "plain")
+    run.job_args = ["--sysroot=${tree:zig}/lib", "plain"]
     var got = run.go(golden())
     var job = dir_of("/store", "a")
     var zig = dir_of("/store", "b")
     assert_equal(got.tree("job"), job)
     assert_equal(got.tree("zig"), zig)
     assert_equal(len(got.trees), 2)
-    var want = List[EnvPair](
+    var want: List[EnvPair] = [
         _pair("HOME", "/run/home"),
         _pair("PATH", job + "/bin:" + zig + ":" + String(SYSTEM_PATH)),
         _pair("ZIG_LIB_DIR", zig + "/lib"),
-    )
+    ]
     assert_true(got.env == want, "the environment differs")
     assert_equal(len(got.args), 2)
     assert_equal(got.args[0], "--sysroot=" + zig + "/lib")
@@ -136,9 +136,9 @@ def test_writable_trees_resolve_to_their_clones() raises:
 
 
 def test_caller_paths_must_be_normalised() raises:
-    var bad = List[String](
+    var bad: List[String] = [
         "relative", "/a/../b", "/a/./b", "/a//b", "/a/", "/", "/a\nb", "/a\u00e9b/\x01"
-    )
+    ]
     for path in bad:
         var as_root = MatRun()
         as_root.root = path
@@ -161,7 +161,7 @@ def test_invalid_config_is_refused() raises:
     config.os = "ios"
     var got = MatRun().refusal(config)
     assert_true(got.kind == MaterialiseError.CONFIG)
-    assert_true(got.config.value().kind == ConfigError.INVALID)
+    assert_true(got.config_error.value().kind == ConfigError.INVALID)
 
 
 def test_errors_read_as_text() raises:

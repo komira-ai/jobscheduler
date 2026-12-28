@@ -85,19 +85,40 @@ fn cases() -> Vec<Case> {
             "usage/push-password-file-without-user.txt",
             &["push", "x", "--to", "r/p:1", "--password-file", "f"],
         ),
-        usage("usage/pack-env-unknown-op.txt", &pack(&["--env", "frob:X=1"])),
+        usage(
+            "usage/pack-env-unknown-op.txt",
+            &pack(&["--env", "frob:X=1"]),
+        ),
         usage("usage/pack-env-no-op.txt", &pack(&["--env", "nothing"])),
         usage("usage/pack-env-no-value.txt", &pack(&["--env", "set"])),
         usage("usage/pack-read-unknown.txt", &pack(&["--read", "disk"])),
-        usage("usage/pack-network-unknown.txt", &pack(&["--network", "wide"])),
-        usage("usage/pack-entrypoint-shape.txt", &pack(&["--entrypoint", "tool"])),
+        usage(
+            "usage/pack-network-unknown.txt",
+            &pack(&["--network", "wide"]),
+        ),
+        usage(
+            "usage/pack-entrypoint-shape.txt",
+            &pack(&["--entrypoint", "tool"]),
+        ),
         usage("usage/pack-tree-shape.txt", &pack(&["--tree", "main"])),
         usage("usage/pack-license-shape.txt", &pack(&["--license", "MIT"])),
-        usage("usage/pack-annotation-shape.txt", &pack(&["--annotation", "k"])),
+        usage(
+            "usage/pack-annotation-shape.txt",
+            &pack(&["--annotation", "k"]),
+        ),
         usage("usage/pack-out-twice.txt", &pack(&["--out", "p"])),
-        usage("usage/pack-network-twice.txt", &pack(&["--network", "on", "--network", "off"])),
-        usage("usage/inspect-digest-without-value.txt", &["inspect", "x", "--digest"]),
-        usage("usage/verify-scratch-without-value.txt", &["verify", "x", "--scratch"]),
+        usage(
+            "usage/pack-network-twice.txt",
+            &pack(&["--network", "on", "--network", "off"]),
+        ),
+        usage(
+            "usage/inspect-digest-without-value.txt",
+            &["inspect", "x", "--digest"],
+        ),
+        usage(
+            "usage/verify-scratch-without-value.txt",
+            &["verify", "x", "--scratch"],
+        ),
     ]
 }
 

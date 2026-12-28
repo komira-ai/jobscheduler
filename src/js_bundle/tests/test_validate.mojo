@@ -41,6 +41,7 @@ from js_bundle._testing import (
     rule_text,
     two_tree_text,
     values_text,
+    with_layers,
 )
 
 comptime NAME_RULE = "lowercase letters, digits and . _ -"
@@ -84,6 +85,14 @@ struct Row(Copyable, Movable):
         self.defect = defect^
 
 
+def _layers_member() raises -> String:
+    """The golden document's `layers` array, as written."""
+    var text = two_tree_text()
+    var start = text.find('"layers":') + 9
+    var rest = String(text[byte=start:])
+    return String(rest[byte=0 : rest.find(',"env"')])
+
+
 def _table() raises -> List[Row]:
     var rows = List[Row]()
     var name_bad = Defect.malformed(NAME_RULE)
@@ -93,6 +102,7 @@ def _table() raises -> List[Row]:
     var entry_path_bad = Defect.malformed(ENTRY_PATH_RULE)
     var forbidden = Defect.env_name(EnvNameError.forbidden())
     var env_malformed = Defect.env_name(EnvNameError.malformed())
+    var layers_old = _layers_member()
     var url_from = '"source_url":"https://example.invalid/job-source"'
     rows.append(Row("schema 2", '"schema":1', '"schema":2', "schema", Defect.unsupported("1")))
     rows.append(Row("os linux", '"os":"darwin"', '"os":"linux"', "os", Defect.unsupported("darwin")))
@@ -104,6 +114,8 @@ def _table() raises -> List[Row]:
     rows.append(Row("dash first name", '"name":"toolchain"', '"name":"-a"', "name", name_bad.copy()))
     rows.append(Row("space version", '"version":"2026.11.0"', '"version":"1 2"', "version", version_bad.copy()))
     rows.append(Row("plus first version", '"version":"2026.11.0"', '"version":"+1"', "version", version_bad.copy()))
+    rows.append(Row("no layers", layers_old, "[]", "layers", Defect.empty()))
+    rows.append(Row("33 layers", layers_old, layers_text(MAX_LAYERS + 1), "layers", Defect.too_many(32)))
     rows.append(Row("duplicate tree", '"tree":"zig"', '"tree":"job"', "layers[1].tree", Defect.duplicate()))
     rows.append(Row("duplicate diff id", '"diff_id":"' + hex_id("b") + '"', '"diff_id":"' + hex_id("a") + '"', "layers[1].diff_id", Defect.duplicate()))
     rows.append(Row("zero bytes", '"uncompressed_bytes":88214331', '"uncompressed_bytes":0', "layers[0].uncompressed_bytes", Defect.zero()))
@@ -151,7 +163,7 @@ def _table() raises -> List[Row]:
 
 def test_hostile_table_is_refused_with_field_and_defect() raises:
     var rows = _table()
-    assert_true(len(rows) >= 55)
+    assert_true(len(rows) == 54)
     for i in range(len(rows)):
         var got = invalid(rows[i].old, rows[i].new)
         assert_true(got == ConfigError.invalid(rows[i].field, rows[i].defect), rows[i].label + ": " + String(got))

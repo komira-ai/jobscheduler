@@ -118,7 +118,7 @@ def _since(lines: List[String], before: Int) -> List[String]:
     return out^
 
 
-def _tag(text: String) raises -> Tag:
+def _tag(text: String) raises OciError -> Tag:
     return Tag.parse(text)
 
 
@@ -144,15 +144,21 @@ struct _Source(Movable):
         self.artifact = artifact^
 
 
-def _policy(entry: String) raises -> Policy:
+def _policy(entry: String) raises OciError -> Policy:
     var entries = List[Allow]()
     entries.append(Allow.parse(entry))
     return Policy(entries^)
 
 
-def _repository(var fx: Fixture) raises -> Repository[Fixture]:
+def _repository(var fx: Fixture) raises OciError -> Repository[Fixture]:
     """A repository of `team/bundle` on the fixture, under the entry `registry.test:5000/team`."""
     return Repository[Fixture](_policy(REGISTRY + "/team"), Location.parse(REGISTRY + "/" + REPO), fx^)
+
+
+def _open(var policy: Policy, var location: Location, var transport: Fixture) raises OciError -> Repository[Fixture]:
+    """The repository, made in a function that raises `OciError` as the constructor does (this toolchain's compiler
+    crashes on the generic constructor where its typed error propagates into a function that raises untyped `Error`)."""
+    return Repository[Fixture](policy^, location^, transport^)
 
 
 def _publish(mut repo: Repository[Fixture], source: _Source, under: String) raises -> Published:
@@ -251,7 +257,7 @@ def test_the_push_token_is_asked_for_with_the_entrys_credentials() raises:
     fx.token_basic = String(_BASIC)
     var entries = List[Allow]()
     entries.append(Allow.parse(REGISTRY + "/team").with_credentials(Credentials(_USER, _PASSWORD)))
-    var repo = Repository[Fixture](Policy(entries^), Location.parse(REGISTRY + "/" + REPO), fx^)
+    var repo = _open(Policy(entries^), Location.parse(REGISTRY + "/" + REPO), fx^)
     assert_true(_publish(repo, source, "1") == Published.PUSHED)
     var requests = repo.transport.requests()
     assert_equal(requests[1], REGISTRY + " GET /token?" + _PUSH_QUERY + " [" + _BASIC + "]")
@@ -399,7 +405,7 @@ def test_a_publish_to_a_plain_http_loopback_registry_goes_over_http() raises:
     var fx = Fixture(host, True)
     fx.token = String("tok")
     fx.fake.location_mode = LOCATION_PLAINTEXT
-    var repo = Repository[Fixture](Policy(entries^), Location.parse(host + "/" + REPO), fx^)
+    var repo = _open(Policy(entries^), Location.parse(host + "/" + REPO), fx^)
     assert_true(repo.plain)
     assert_true(_publish(repo, source, "1") == Published.PUSHED)
     assert_equal(repo.transport.tag_digest("1"), source.artifact.digest.as_str())
@@ -415,7 +421,7 @@ def test_a_publish_to_a_plain_http_loopback_registry_goes_over_http() raises:
     secure.fake.location_mode = LOCATION_ABSOLUTE_SAME_HOST
     var entries_again = List[Allow]()
     entries_again.append(Allow.parse(host + "/team").loopback().plain_http_loopback())
-    var secure_repo = Repository[Fixture](Policy(entries_again^), Location.parse(host + "/" + REPO), secure^)
+    var secure_repo = _open(Policy(entries_again^), Location.parse(host + "/" + REPO), secure^)
     var refused = OciError(OciErrorKind.NONE, String(""))
     try:
         _ = secure_repo.publish(source.layout, source.artifact.digest, Kind.bundle(), _tag("1"))
@@ -446,7 +452,7 @@ def test_an_ip_literal_registry_is_refused_unless_its_entry_exempts_the_class() 
     var host = String("127.0.0.1:5000")
     var entries = List[Allow]()
     entries.append(Allow.parse(host + "/team"))
-    var refused_repo = Repository[Fixture](Policy(entries^), Location.parse(host + "/" + REPO), Fixture(host, False))
+    var refused_repo = _open(Policy(entries^), Location.parse(host + "/" + REPO), Fixture(host, False))
     var refused = OciError(OciErrorKind.NONE, String(""))
     try:
         _ = refused_repo.publish(source.layout, source.artifact.digest, Kind.bundle(), _tag("1"))
@@ -459,7 +465,7 @@ def test_an_ip_literal_registry_is_refused_unless_its_entry_exempts_the_class() 
     var allowed = List[Allow]()
     allowed.append(Allow.parse(host + "/team").loopback())
     var fx = Fixture(host, False)
-    var repo = Repository[Fixture](Policy(allowed^), Location.parse(host + "/" + REPO), fx^)
+    var repo = _open(Policy(allowed^), Location.parse(host + "/" + REPO), fx^)
     assert_true(repo.publish(source.layout, source.artifact.digest, Kind.bundle(), _tag("1")) == Published.PUSHED)
 
 
@@ -467,7 +473,7 @@ def test_a_repository_the_policy_does_not_list_is_refused_before_any_request() r
     var fx = _registry()
     var refused = OciError(OciErrorKind.NONE, String(""))
     try:
-        _ = Repository[Fixture](_policy("ghcr.io/komira-ai"), Location.parse(REGISTRY + "/" + REPO), fx^)
+        _ = _open(_policy("ghcr.io/komira-ai"), Location.parse(REGISTRY + "/" + REPO), fx^)
     except e:
         refused = e^
     assert_equal(refused.kind, OciErrorKind.NOT_ALLOWED, String(refused))

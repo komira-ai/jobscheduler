@@ -123,9 +123,49 @@ def test_a_leg_that_fails_fails_during_with_its_error() raises:
     assert_equal(len(receiver.requests()), 1)
 
 
+struct _OneGet(ReceiverLeg):
+    """One GET of `url`, keeping how it went."""
+
+    var url: String
+    var failed: Bool
+    var status: Int
+
+    def __init__(out self, url: String):
+        self.url = url
+        self.failed = False
+        self.status = 0
+
+    def run(mut self) raises:
+        try:
+            var answer = http_call(self.url, False, 5_000_000_000, List[Header](), Optional[List[UInt8]](), 1 << 20)
+            self.status = answer.status
+        except _:
+            self.failed = True
+
+
+def test_a_cut_receiver_promises_more_than_it_sends_and_hangs_up() raises:
+    """`start_cut(200, 100, "short")` answers a body of 5 bytes under a length
+    of 100 and closes: the reader of the answer fails, the request is kept, and
+    the receiver has hung up for a second `during`."""
+    var receiver = Receiver.start_cut(200, 100, "short")
+    var leg = _OneGet("http://" + receiver.addr() + "/page")
+    receiver.during(leg)
+    assert_true(leg.failed)
+    assert_equal(len(receiver.requests()), 1)
+    assert_equal(receiver.requests()[0].path, "/page")
+    var again = _OneGet("http://" + receiver.addr() + "/page")
+    var text = String("")
+    try:
+        receiver.during(again)
+    except e:
+        text = String(e)
+    assert_equal(text, "the receiver has hung up")
+
+
 def main() raises:
     test_it_listens_on_loopback_on_a_port_of_its_own()
     test_it_answers_every_request_with_its_status_and_body_and_keeps_them_in_order()
     test_start_answers_with_no_body()
     test_a_leg_that_fails_fails_during_with_its_error()
+    test_a_cut_receiver_promises_more_than_it_sends_and_hangs_up()
     print("test_receiver: PASS")

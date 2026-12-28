@@ -432,6 +432,76 @@ def test_show_reads_bytes_that_are_not_utf8_as_replacement_characters() raises:
     assert_equal(show(Span(cut)), _rep("a", 127) + "\uFFFD")
 
 
+def _is(got: String, defect: NameDefect) -> Bool:
+    return got == String(defect)
+
+
+def test_ordinary_paths_and_paths_at_the_caps_are_admitted() raises:
+    for path in ["a", "bin/tool", "a.b/c-d_e/+x~", ".hidden", "a/.fseventsd"]:
+        assert_equal(_p(path), String(OK), path)
+    assert_equal(_p(_rep("a", 255)), String(OK))
+    var longest = _rep("a", 255) + "/" + _rep("a", 254) + "/a"
+    assert_equal(longest.byte_length(), 512)
+    assert_equal(_p(longest), String(OK))
+    var deepest = _rep("a/", 63) + "a"
+    assert_equal(_p(deepest), String(OK))
+
+
+def test_each_broken_path_rule_is_named() raises:
+    var too_long = _rep("a", 255) + "/" + _rep("a", 254) + "/ab"
+    var too_deep = _rep("a/", 64) + "a"
+    assert_true(_is(_p(""), NameDefect.Empty))
+    assert_true(_is(_p("/etc/passwd"), NameDefect.Absolute))
+    for dots in ["a/../b", "../a", "./a", "."]:
+        assert_true(_is(_p(dots), NameDefect.DotComponent), dots)
+    assert_true(_is(_p("a//b"), NameDefect.EmptyComponent))
+    assert_true(_is(_p("a/"), NameDefect.EmptyComponent))
+    assert_true(_is(_p("a b"), NameDefect.ForbiddenByte))
+    assert_true(_is(_p("a\tb"), NameDefect.ForbiddenByte))
+    assert_true(_is(_path(_bytes(0x61, 0x7F, 0x62)), NameDefect.ForbiddenByte))
+    assert_true(_is(_path(_bytes(0x61, 0, 0x62)), NameDefect.ForbiddenByte))
+    assert_true(_is(_path(_bytes(0xFF, 0xFE)), NameDefect.ForbiddenByte))
+    assert_true(_is(_p("caf\u00e9"), NameDefect.ForbiddenByte))
+    assert_true(_is(_p(_rep("a", 256)), NameDefect.ComponentTooLong))
+    assert_true(_is(_p(too_long), NameDefect.TooLong))
+    assert_true(_is(_p(too_deep), NameDefect.TooDeep))
+    assert_true(_is(_p("._x"), NameDefect.AppleDouble))
+    assert_true(_is(_p("a/._x"), NameDefect.AppleDouble))
+
+
+def test_volume_names_are_refused_at_the_tree_root_only() raises:
+    for name in [
+        ".fseventsd", ".Spotlight-V100", ".Trashes", ".DocumentRevisions-V100", ".TemporaryItems", ".metadata_never_index"
+    ]:
+        assert_true(_is(_p(name), NameDefect.RootReserved), name)
+        assert_true(_is(_p(name + "/x"), NameDefect.RootReserved), name)
+        assert_equal(_p("dir/" + name), String(OK), name)
+
+
+def test_targets_are_checked_for_shape_only() raises:
+    var part = _rep("a", 200)
+    var longest = part + "/" + part + "/" + part + "/" + part + "/" + part + "/" + _rep("b", 19)
+    assert_equal(longest.byte_length(), 1024)
+    for target in ["tool", "../lib", "a/b/./c", "..", "a/..", _rep("a", 255), longest]:
+        assert_equal(_t(target), String(OK), target)
+    assert_true(_is(_t(""), NameDefect.Empty))
+    assert_true(_is(_t("/etc"), NameDefect.Absolute))
+    assert_true(_is(_t("a//b"), NameDefect.EmptyComponent))
+    assert_true(_is(_t("a/"), NameDefect.EmptyComponent))
+    assert_true(_is(_t("a b"), NameDefect.ForbiddenByte))
+    assert_true(_is(_target(_bytes(0x61, 0, 0x62)), NameDefect.ForbiddenByte))
+    assert_true(_is(_target(_bytes(0xFF)), NameDefect.ForbiddenByte))
+    assert_true(_is(_t(_rep("a", 256)), NameDefect.ComponentTooLong))
+    assert_true(_is(_t(longest + "b"), NameDefect.TooLong))
+
+
+def test_volume_names_are_refused_in_any_letter_case() raises:
+    for name in [
+        ".FSEVENTSD", ".spotlight-v100", ".TRASHES", ".Metadata_Never_Index", ".documentrevisions-v100/x", ".temporaryitems"
+    ]:
+        assert_true(_is(_p(name), NameDefect.RootReserved), name)
+
+
 def main() raises:
     test_the_messages_of_the_defects()
     test_the_limits_are_the_documented_numbers()
@@ -453,4 +523,9 @@ def main() raises:
     test_a_tree_refusal_reads_as_its_kind_and_compares_by_value()
     test_show_keeps_a_short_path_and_cuts_a_long_one_at_128_bytes()
     test_show_reads_bytes_that_are_not_utf8_as_replacement_characters()
+    test_ordinary_paths_and_paths_at_the_caps_are_admitted()
+    test_each_broken_path_rule_is_named()
+    test_volume_names_are_refused_at_the_tree_root_only()
+    test_targets_are_checked_for_shape_only()
+    test_volume_names_are_refused_in_any_letter_case()
     print("test_tree: PASS")

@@ -92,7 +92,7 @@ def test_a_refused_alert_waits_longer_each_time_up_to_a_cap() raises:
     var said = Said(_HOUR)
     var now = _secs(0)
     _assert_keys(said.consider(now, _holding(["a"])), "a")
-    var waits = List[Int](5, 10, 20)
+    var waits: List[Int] = [5, 10, 20]
     for wait in waits:
         said.refused("a", now)
         assert_true(len(said.consider(now + _secs(wait - 1), _holding(["a"]))) == 0)

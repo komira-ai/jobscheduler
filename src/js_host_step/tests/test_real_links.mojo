@@ -212,7 +212,7 @@ def test_stat_and_read_refuse_a_link_on_the_way() raises:
     host.mkdir("/state", 0o700, owner)
     symlink(victim, dir + "/state/sub")
 
-    var paths = List[String]("/state/sub/f", "/state/sub/missing", "/state/sub/deeper/f")
+    var paths = ["/state/sub/f", "/state/sub/missing", "/state/sub/deeper/f"]
     for path in paths:
         var said = _stat_failure(host, path).value().text()
         # The message names the path and the component that is the link.

@@ -43,6 +43,16 @@ def _holding(keys: List[String]) -> TextMap:
     return found^
 
 
+def _sort(mut keys: List[String]):
+    for i in range(1, len(keys)):
+        var j = i
+        while j > 0 and keys[j] < keys[j - 1]:
+            var held = keys[j].copy()
+            keys[j] = keys[j - 1].copy()
+            keys[j - 1] = held^
+            j -= 1
+
+
 def _step(mut notifier: Notifier, mut sink: FakeSink, at: Int, keys: List[String]) raises:
     notifier.observe(_secs(at), _holding(keys))
     _ = notifier.deliver_all(sink)
@@ -234,7 +244,7 @@ def test_a_blocked_sink_does_not_block_the_pass_and_a_full_queue_drops_the_oldes
     var taken = sink.state[].taken.copy()
     _ = kept.deliver_all(taken)
     var keys = taken.keys()
-    keys.sort()
+    _sort(keys)
     assert_equal(len(keys), 4)
     _assert_keys(keys, "a", "b", "c", "d")
 

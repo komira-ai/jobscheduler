@@ -70,8 +70,9 @@ def _install(mut env: FakeEnv, k: Kit, mode: Mode) raises -> Ran:
 
 def _uninstall(mut env: FakeEnv, mode: Mode) raises -> Ran:
     var out = StringOutput()
+    var settings = config()
     try:
-        install_run_uninstall(env, config(), mode, out)
+        install_run_uninstall(env, settings, mode, out)
     except e:
         return Ran(Optional[MdmError](e^), out.text())
     return Ran(Optional[MdmError](), out.text())

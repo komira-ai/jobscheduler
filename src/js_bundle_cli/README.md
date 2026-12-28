@@ -14,7 +14,7 @@ reader and the registry client).
   (`js_bundle_cli.testing`), whose registry is komira's in-process `FakeOciRegistry`.
 - `Output`: `FdOutput` writes to a descriptor, `MemoryOutput` to a buffer a copy of it shares.
 - `BundleError`: the failure a command ends with, one constructor per kind, its text what the Rust program prints.
-- `pack`, `inspect`, `verify`, `push`: the four commands, as functions over their arguments.
+- `run_pack`, `run_inspect`, `run_verify`, `run_push` (in the modules `pack`, `inspect`, `verify`, `push`): the four commands, as functions over their parsed arguments (`parse_command` in `command`).
 - `main_program`, `program_args`: the program over the real services, and its arguments.
 
 The examples below are built and run as tests with the package.
@@ -134,6 +134,8 @@ usage errors and the config of its sample bundle.
 - No bundle fixture is compared across the two programs by manifest, layer or index digest: the zstd encoders differ, so
   those digests do; the config, which holds the diff ids of the tar streams, is equal byte for byte (`config.json`).
 - A registry at an IPv6 address, and a redirect, are not followed (see `js_oci`).
+- The words of a JSON error in `index.json` are komira's, not serde's (`JSON: <reason>`), and the reasons of a missing
+  `manifests` or `digest` member carry no line and column.
 - A write error to a descriptor has komira's text, not Rust's `io::Error` text.
 - The real read of standard input for `--password-file /dev/stdin` is the same `read_text` call as for any file; the
   tests answer that path from the fake services.

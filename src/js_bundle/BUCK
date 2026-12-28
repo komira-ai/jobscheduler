@@ -1,12 +1,11 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
 # The bundle format of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of the Rust
-# crate `js-bundle`. Step J35 built the slice that `js-treestore` and `js-mac-pool` use (`DiffId`, `DottedVersion`,
-# `ReadGrantKind`, `XcodeComponent`, `LayerEncoding` with the media types, `Limits`, `check_target` and `check_path`
-# with `NameDefect`, `MAX_DEPTH`, `tree_path`); step J33 ports the rest: the errors, `TreeName`, the tree model and its
-# symlink walker, the placeholder templates, the environment names, the config document with its JSON and its
-# validation, `materialise`, the zstd stream layer, the packer (komira's `tar` and `compression`) and the extractor for
-# hostile input (komira's `libc` `*at` calls, with its own header scanner). The config fixtures and the layer the Rust
+# crate `js-bundle`: the names and vocabularies (`TreeName`, `DiffId`, `DottedVersion` and the closed sets of the config),
+# the placeholder templates, the environment names, the config document with its JSON and its validation,
+# `materialise`, the path rules and the tree model with its symlink walker, the zstd stream layer, the packer (komira's
+# `tar` and `compression`) and the extractor for hostile input (komira's `libc` `*at` calls, with its own header
+# scanner). The config fixtures and the layer the Rust
 # packer made are the Rust crate's files (`test_data`). `js_bundle/_testing.mojo` is the tests' kit (scratch
 # directories, a raw tar writer, tree snapshots); it is private to the package and no production file imports it.
 #

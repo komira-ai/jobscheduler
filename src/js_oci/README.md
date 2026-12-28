@@ -32,6 +32,11 @@ What differs from the Rust crate:
   dial IPv4 only, so a registry at an IPv6 literal is a transport error.
 - `escape` is Rust's `str::escape_debug` for controls, quotes and backslashes; a combining mark or an unassigned code
   point is not escaped.
+- `Repository(...)` raises `OciError` (a repository the policy does not list). The toolchain's compiler crashes on a
+  generic constructor whose typed error propagates into a function that raises untyped `Error`; call it in a function
+  declared `raises OciError`, or in a `try` whose body raises nothing else, as the example below does.
+- `Scratch` (of `js_oci.testing`) makes its directory under the temporary directory and does not remove it when the
+  value is dropped (Mojo drops a value after its last use); `remove_tree` removes one.
 - A failure is a raised `OciError`; `OciError.kind` stands for the Rust variant, and `String(error)` is its `Display`.
 
 The examples below are built and run as tests with the package.
@@ -92,10 +97,19 @@ var layout = Layout.open(scratch.path)
 
 var entries = List[Allow]()
 entries.append(Allow.parse(REGISTRY + "/team"))
-var repo = Repository[Fixture](Policy(entries^), Location.parse(REGISTRY + "/" + REPO), Fixture())
-var first = repo.publish(layout, artifact.digest, Kind.bundle(), Tag.parse("1"))
+var first = Published.ALREADY_THERE
+var again = Published.PUSHED
+var held = String()
+var failure = OciErrorKind.NONE
+try:
+    var repo = Repository[Fixture](Policy(entries^), Location.parse(REGISTRY + "/" + REPO), Fixture())
+    first = repo.publish(layout, artifact.digest, Kind.bundle(), Tag.parse("1"))
+    again = repo.publish(layout, artifact.digest, Kind.bundle(), Tag.parse("1"))
+    held = repo.transport.tag_digest("1")
+except e:
+    failure = e.kind
+assert_equal(failure, OciErrorKind.NONE)
 assert_true(first == Published.PUSHED)
-assert_equal(repo.transport.tag_digest("1"), artifact.digest.as_str())
-var again = repo.publish(layout, artifact.digest, Kind.bundle(), Tag.parse("1"))
+assert_equal(held, artifact.digest.as_str())
 assert_true(again == Published.ALREADY_THERE)
 ```

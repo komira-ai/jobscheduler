@@ -171,7 +171,7 @@ def test_a_missing_blob_is_refused() raises:
     var artifact = world.artifact.copy()
     var layout = Layout.open(world.scratch.path)
     var manifest = layout.fetch_manifest(artifact.digest, kind)
-    var layer = manifest.layers()[0]
+    var layer = manifest.layers()[0].copy()
     remove(blob_path(world.scratch.path, layer.digest()))
     var sink = _Keep()
     var layer_err = _none()

@@ -42,22 +42,22 @@ def _entry(text: String) raises -> Allow:
     return Allow.parse(text)
 
 
-def _location(name: String) raises -> Location:
+def _location(name: String) raises OciError -> Location:
     return Location.parse(name)
 
 
-def _host(text: String) raises -> Authority:
+def _host(text: String) raises OciError -> Authority:
     var parsed = Authority.parse(text)
     if not parsed:
-        raise Error("not an authority: " + text)
-    return parsed.value()
+        raise OciError(OciErrorKind.REFERENCE, "not an authority: " + text)
+    return parsed.value().copy()
 
 
-def _ip(text: String) raises -> IpAddress:
+def _ip(text: String) raises OciError -> IpAddress:
     var parsed = IpAddress.parse(text)
     if not parsed:
-        raise Error("not an address: " + text)
-    return parsed.value()
+        raise OciError(OciErrorKind.REFERENCE, "not an address: " + text)
+    return parsed.value().copy()
 
 
 def _address_refusal(policy: Policy, host: String, addr: String) raises -> OciError:

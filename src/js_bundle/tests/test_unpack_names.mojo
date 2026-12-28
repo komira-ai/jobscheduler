@@ -79,7 +79,7 @@ def test_absolute_paths_are_refused() raises:
 
 
 def test_dot_dot_components_are_refused() raises:
-    for name in List[String]("../outside/x", "a/../../outside/x", "a/..", ".."):
+    for name in ["../outside/x", "a/../../outside/x", "a/..", ".."]:
         var tar = Tar()
         tar.dir("a")
         tar.file(name, "x")
@@ -104,7 +104,7 @@ def test_names_outside_the_allowed_bytes_are_refused() raises:
 
 
 def test_special_and_over_long_names_are_refused() raises:
-    for name in List[String](".fseventsd", ".Spotlight-V100", ".Trashes", ".metadata_never_index"):
+    for name in [".fseventsd", ".Spotlight-V100", ".Trashes", ".metadata_never_index"]:
         var tar = Tar()
         tar.dir(name)
         assert_true(_path_defect(extract(tar.end())) == NameDefect.RootReserved, name)
@@ -135,10 +135,10 @@ def test_duplicate_and_case_colliding_paths_are_refused() raises:
     dir_then_file.dir("a")
     dir_then_file.file("a", "2")
     assert_true(_entry_defect_is(extract(dir_then_file.end()), EntryDefect.Duplicate))
-    var case = Tar()
-    case.file("a", "1")
-    case.file("A", "2")
-    assert_true(_entry_defect_is(extract(case.end()), EntryDefect.CaseCollision))
+    var scenario = Tar()
+    scenario.file("a", "1")
+    scenario.file("A", "2")
+    assert_true(_entry_defect_is(extract(scenario.end()), EntryDefect.CaseCollision))
     var nested = Tar()
     nested.dir("d")
     nested.file("d/X", "1")
@@ -170,7 +170,7 @@ def test_a_symlink_made_earlier_in_the_archive_is_not_written_through() raises:
 
 
 def test_a_symlink_that_leaves_the_tree_is_refused() raises:
-    var rows = List[(String, String)]()
+    var rows = List[Tuple[String, String]]()
     rows.append(("link", "../outside"))
     rows.append(("d/link", "../.."))
     rows.append(("d/up", "../../x"))
@@ -277,7 +277,7 @@ def _chain(hops: Int) -> List[UInt8]:
 
 
 def test_hardlinks_are_refused() raises:
-    for target in List[String]("f", "../outside/x"):
+    for target in ["f", "../outside/x"]:
         var entry = Entry("h", "1")
         entry.set_link(b(target))
         var tar = Tar()
@@ -288,7 +288,7 @@ def test_hardlinks_are_refused() raises:
 
 
 def test_devices_fifos_sockets_and_unknown_types_are_refused() raises:
-    for flag in List[String]("3", "4", "6", "7", "g", "S", "s"):
+    for flag in ["3", "4", "6", "7", "g", "S", "s"]:
         var tar = Tar()
         tar.entry(Entry("n", flag))
         var run = extract(tar.end())
@@ -325,7 +325,7 @@ def test_set_id_and_sticky_bits_never_reach_the_disk() raises:
     tar.entry(dir)
     var run = extract(tar.end())
     _ = run.ok()
-    var modes = List[(String, Int)]()
+    var modes = List[Tuple[String, Int]]()
     modes.append(("suid", 0o755))
     modes.append(("sgid", 0o755))
     modes.append(("sticky", 0o644))
@@ -351,7 +351,7 @@ def test_a_directory_or_symlink_with_a_size_is_refused() raises:
 
 
 def test_mixed_case_volume_names_are_refused_as_entries() raises:
-    for name in List[String](".FSEVENTSD", ".spotlight-v100", ".TRASHES", ".Metadata_Never_Index"):
+    for name in [".FSEVENTSD", ".spotlight-v100", ".TRASHES", ".Metadata_Never_Index"]:
         var tar = Tar()
         tar.dir(name)
         assert_true(_path_defect(extract(tar.end())) == NameDefect.RootReserved, name)

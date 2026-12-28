@@ -1,9 +1,9 @@
 # js_bundle
 
 The bundle format of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3): the port of the Rust
-crate `js-bundle`. Step J35 built the slice that `js-treestore` and `js-mac-pool` use; step J33 ports the rest: the config document and its validation,
-placeholder templates, `materialise`, the packer and the extractor for hostile layers. Except for the packer and the extractor,
-which read and write directories, it is pure: no clock, no socket, no hashed collections.
+crate `js-bundle`: the config document and its validation, the placeholder templates, `materialise`, the tree model with
+its symlink walker, the zstd layer, the packer and the extractor for hostile layers. Except for the packer and the
+extractor, which read and write directories, it is pure: no clock, no socket, no hashed collections.
 
 The examples below are built and run as tests with the package.
 
@@ -46,7 +46,7 @@ var text = String(
 )
 var refused = False
 try:
-    _ = BundleConfig.parse(text)
+    _ = BundleConfig.parse(text.as_bytes())
 except e:
     refused = True
 assert_true(refused)

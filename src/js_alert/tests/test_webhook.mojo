@@ -122,13 +122,13 @@ def test_a_status_outside_200_to_299_is_a_failure_that_names_no_secret() raises:
 
 def test_every_2xx_is_delivered_and_the_edges_are_not() raises:
     """200, 204 and 299 deliver; 300 and 404 do not."""
-    var delivered = List[Int](200, 204, 299)
+    var delivered: List[Int] = [200, 204, 299]
     for status in delivered:
         var receiver = Receiver.start(status)
         var leg = _Send(_sink("http://" + receiver.addr() + "/", Optional[String]()), _alert())
         receiver.during(leg)
         assert_false(Bool(leg.failed), String(status))
-    var failed = List[Int](300, 404)
+    var failed: List[Int] = [300, 404]
     for status in failed:
         var receiver = Receiver.start(status)
         var leg = _Send(_sink("http://" + receiver.addr() + "/", Optional[String]()), _alert())

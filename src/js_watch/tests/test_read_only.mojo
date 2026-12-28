@@ -316,7 +316,7 @@ def _methods(text: String, header: String) raises -> List[String]:
     return names^
 
 
-def _same(got: List[String], want: List[String], what: String):
+def _same(got: List[String], want: List[String], what: String) raises:
     """Asserts that `got` and `want` hold the same names, whatever the order."""
     assert_equal(len(got), len(want), what)
     for i in range(len(want)):
@@ -416,7 +416,7 @@ def test_the_aborter_is_named_only_where_operator_tooling_lives() raises:
     for p in range(len(packages)):
         var files = _require_files(_ROOT + "/" + packages[p])
         for i in range(len(files)):
-            found_paths.append(String(files[i][byte = len(_ROOT) + 1 : files[i].byte_length()]))
+            found_paths.append(String(files[i][byte = _ROOT.byte_length() + 1 : files[i].byte_length()]))
             found_texts.append(_read(files[i]))
     assert_true(len(found_paths) > 20, String("the scan found ", len(found_paths), " files"))
     assert_equal(len(_aborter_leaks(found_paths, found_texts)), 0)

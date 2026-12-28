@@ -131,7 +131,7 @@ def test_a_default_skip_list_is_the_eighteen_panes() raises:
     var list = default_skip_items()
     assert_equal(len(list), 18)
     for i in range(len(list)):
-        assert_true(len(list[i]) > 0)
+        assert_true(list[i].byte_length() > 0)
         assert_true(list[i].find(" ") < 0)
 
 

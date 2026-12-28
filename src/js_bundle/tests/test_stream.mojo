@@ -39,7 +39,7 @@ def _small_tar() -> List[UInt8]:
 
 def _head(descriptor: UInt8, rest: List[UInt8]) -> List[UInt8]:
     """A frame header: magic, descriptor, and the bytes that follow it."""
-    var out = List[UInt8](UInt8(0x28), UInt8(0xB5), UInt8(0x2F), UInt8(0xFD), descriptor)
+    var out: List[UInt8] = [UInt8(0x28), UInt8(0xB5), UInt8(0x2F), UInt8(0xFD), descriptor]
     out.extend(Span(rest))
     return out^
 
@@ -164,8 +164,8 @@ def test_frames_with_a_dictionary_or_another_shape_are_refused() raises:
             _head_error(_head(UInt8(flag), _bytes(0x68, 1, 1, 1, 1))) == StreamError.dictionary(), String(flag)
         )
     assert_true(_head_error(_head(0x08, _bytes(0x68))).kind == StreamError.CORRUPT)
-    for magic in List[UInt64](0x184D2A50, 0x184D2A5F):
-        var bytes = _le(magic, 4)
+    for magic in [0x184D2A50, 0x184D2A5F]:
+        var bytes = _le(UInt64(magic), 4)
         bytes.extend(Span(_bytes(0, 0, 0, 0)))
         assert_true(_head_error(bytes) == StreamError.skippable_frame())
     assert_true(_head_error(b("PK\x03\x04\x00")) == StreamError.not_zstd())

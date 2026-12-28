@@ -42,8 +42,9 @@ def _key() raises -> ApiKey:
 
 def _refusal(url: String, bundle: Optional[String]) raises -> Optional[SetupError]:
     """The refusal of a client for `url`, none when it is built."""
+    var key = _key()
     try:
-        _ = HttpApi.connect(url, _key(), bundle, 30000)
+        _ = HttpApi.connect(url, key, bundle, 30000)
     except e:
         return Optional[SetupError](e^)
     return Optional[SetupError]()

@@ -64,7 +64,7 @@ def test_pack_prints_the_manifest_digest_of_a_layout_it_made() raises:
     var work = Scratch()
     var made = packed(work, "out", "a")
     assert_equal(fs_count(work.path()), 2, work.path())
-    assert_equal(made.digest.byte_length(), len("sha256:") + 64)
+    assert_equal(made.digest.byte_length(), String("sha256:").byte_length() + 64)
     assert_true(made.digest.startswith("sha256:"))
     assert_equal(manifest_digest(made.layout), made.digest)
     assert_equal(fs_read_text(made.layout + "/oci-layout"), '{"imageLayoutVersion":"1.0.0"}')

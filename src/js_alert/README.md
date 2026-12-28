@@ -86,8 +86,9 @@ assert_equal(sink.keys()[0], "stray:gpu:r:i-2")
 
 ## A webhook delivers to a loopback receiver
 
-<!-- mojo-hidden from std.testing import assert_equal -->
-```mojo
+```mojo module
+from std.testing import assert_equal
+
 from js_alert import Alert, DELIVERY_LIMIT_NS, Receiver, ReceiverLeg, WebhookSink
 
 
@@ -101,10 +102,11 @@ struct Send(ReceiverLeg):
         self.sink.send(Alert("k", "words"))
 
 
-var receiver = Receiver.start(200)
-var leg = Send(
-    WebhookSink("http://" + receiver.addr() + "/hook", Optional[String](), "lease-server", DELIVERY_LIMIT_NS)
-)
-receiver.during(leg)
-assert_equal(receiver.requests()[0].body, '{"key":"k","source":"lease-server","text":"words"}')
+def main() raises:
+    var receiver = Receiver.start(200)
+    var leg = Send(
+        WebhookSink("http://" + receiver.addr() + "/hook", Optional[String](), "lease-server", DELIVERY_LIMIT_NS)
+    )
+    receiver.during(leg)
+    assert_equal(receiver.requests()[0].body, '{"key":"k","source":"lease-server","text":"words"}')
 ```

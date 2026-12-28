@@ -14,7 +14,7 @@ from std.testing import assert_equal, assert_false, assert_true
 from js_mdm_core import TemplateError, Values, render_template
 
 
-def _values() raises -> Values:
+def _values() -> Values:
     var v = Values()
     v.set("ETC", "/etc/x")
     v.set("IMAGE", "docker://r@sha256:ab")

@@ -134,7 +134,7 @@ def test_a_control_character_in_the_organisation_is_a_write_error_not_a_crash() 
     assert_true(said.startswith("cannot write the enrollment profile: "), said)
     assert_true(said.find("control character") >= 0, said)
     c.org = "Example"
-    assert_true(len(enrollment(c, Topic.parse(TOPIC), Challenge.parse(CHALLENGE))) > 0)
+    assert_true(enrollment(c, Topic.parse(TOPIC), Challenge.parse(CHALLENGE)).byte_length() > 0)
 
 
 def test_a_control_character_in_the_display_name_is_a_write_error_not_a_crash() raises:

@@ -51,7 +51,7 @@ def _edit_message(old: String, new: String) raises -> String:
 
 def test_placeholder_violations_are_refused_at_read() raises:
     var values = '"values":["${tree:zig}/lib"]'
-    var reasons = List[(String, String)]()
+    var reasons = List[Tuple[String, String]]()
     reasons.append(("${HOME}/x", "unknown placeholder ${HOME}"))
     reasons.append(("${tree:a/../b}", "placeholder names no valid tree"))
     reasons.append(("${tree:zig}/../x", "'..'"))
@@ -66,7 +66,7 @@ def test_placeholder_violations_are_refused_at_read() raises:
 
 
 def test_schema_violations_are_refused_at_read() raises:
-    var rows = List[(String, String, String, String)]()
+    var rows = List[Tuple[String, String, String, String]]()
     rows.append(("unknown top field", '{"schema":1,', '{"extra":1,"schema":1,', "unknown field"))
     rows.append(("unknown nested field", '"tree":"job",', '"extra":1,"tree":"job",', "unknown field"))
     rows.append(("unknown read", '"reads":["system-certs"', '"reads":["everything"', "unknown variant"))
@@ -124,12 +124,13 @@ def test_json_errors_escape_control_characters_and_stay_bounded() raises:
     var key = "x\\ny\\u001b[31m\\u202ez"
     var message = _json_message(replace_first(two_tree_text(), '{"schema":1,', '{"' + key + '":1,"schema":1,'))
     assert_true("unknown field" in message, message)
-    for byte in message.as_bytes():
+    var shown = List[UInt8](message.as_bytes())
+    for byte in shown:
         assert_true(byte >= UInt8(0x20) and byte != UInt8(0x7F), "a control byte in " + message)
     assert_false("\u202e" in message, message)
     assert_true("x\\ny\\u{1b}" in message, message)
 
-    for unit in List[String]("k", "\u00e9", String(chr(0x1F600))):
+    for unit in ["k", "\u00e9", String(chr(0x1F600))]:
         var big = rep(unit, 900_000 // unit.byte_length())
         var doc = replace_first(two_tree_text(), '{"schema":1,', '{"' + big + '":1,"schema":1,')
         var long_message = _json_message(doc)

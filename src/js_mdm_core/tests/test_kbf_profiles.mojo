@@ -84,7 +84,7 @@ def _live(text: String) -> List[String]:
     var all = lines_of(text)
     for i in range(len(all)):
         var line = String(all[i].strip())
-        if len(line) > 0 and not line.startswith("#"):
+        if line.byte_length() > 0 and not line.startswith("#"):
             out.append(line)
     return out^
 

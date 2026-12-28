@@ -122,7 +122,7 @@ def _listed_other() raises -> Allow:
     return Allow.parse(OTHER + "/elsewhere")
 
 
-def _repository(var fx: Fixture, var allow: List[Allow]) raises -> Repository[Fixture]:
+def _repository(var fx: Fixture, var allow: List[Allow]) raises OciError -> Repository[Fixture]:
     return Repository[Fixture](Policy(allow^), Location.parse(REGISTRY + "/" + REPO), fx^)
 
 
@@ -137,6 +137,12 @@ def _entries2(var first: Allow, var second: Allow) -> List[Allow]:
     out.append(first^)
     out.append(second^)
     return out^
+
+
+def _open(var policy: Policy, var location: Location, var transport: Fixture) raises OciError -> Repository[Fixture]:
+    """The repository, made in a function that raises `OciError` as the constructor does (this toolchain's compiler
+    crashes on the generic constructor where its typed error propagates into a function that raises untyped `Error`)."""
+    return Repository[Fixture](policy^, location^, transport^)
 
 
 def _publish_refusal(mut repo: Repository[Fixture], source: _Source, under: String) -> OciError:
@@ -281,14 +287,14 @@ def test_a_token_answer_that_is_not_one_is_refused() raises:
     cases.append(("not json", token_url + ": the token answer is not JSON: "))
     cases.append(('{"token":""}', token_url + ": the answer holds no token"))
     cases.append(("{}", token_url + ": the answer holds no token"))
-    for case in cases:
+    for item in cases:
         var fx = Fixture()
         fx.token = String("tok")
-        fx.token_answer = case[0].copy()
+        fx.token_answer = item[0].copy()
         var repo = _repository(fx^, _entries(_entry("team")))
         var refused = _publish_refusal(repo, source, "1")
-        assert_equal(refused.kind, OciErrorKind.AUTH, case[0])
-        assert_true(String(refused).startswith("registry authentication: " + case[1]), String(refused))
+        assert_equal(refused.kind, OciErrorKind.AUTH, item[0])
+        assert_true(String(refused).startswith("registry authentication: " + item[1]), String(refused))
     var failing = Fixture()
     failing.token = String("tok")
     failing.token_status = 503
@@ -363,7 +369,7 @@ def test_credentials_follow_only_the_registrys_own_realm() raises:
     var added = _private_registry()
     added.realm = String("https://hub-auth.test:5000/token")
     var policy = Policy(_entries(_entry("team").with_credentials(_credentials()))).allow_realm("hub-auth.test:5000")
-    var added_repo = Repository[Fixture](policy^, Location.parse(REGISTRY + "/" + REPO), added^)
+    var added_repo = _open(policy^, Location.parse(REGISTRY + "/" + REPO), added^)
     var denied = _publish_refusal(added_repo, source, "1")
     assert_equal(denied.kind, OciErrorKind.STATUS, String(denied))
     assert_equal(
@@ -422,7 +428,7 @@ def test_credentials_are_not_sent_over_plain_http() raises:
     fx.token = String("tok")
     fx.token_basic = String(_BASIC)
     var plain = Allow.parse(host + "/team").loopback().plain_http_loopback().with_credentials(_credentials())
-    var repo = Repository[Fixture](Policy(_entries(plain^)), Location.parse(host + "/" + REPO), fx^)
+    var repo = _open(Policy(_entries(plain^)), Location.parse(host + "/" + REPO), fx^)
     var refused = _publish_refusal(repo, source, "1")
     assert_equal(refused.kind, OciErrorKind.STATUS, String(refused))
     assert_equal(String(refused), "http://" + host + "/token: the registry answered 401")

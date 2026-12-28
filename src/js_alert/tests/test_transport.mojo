@@ -89,7 +89,7 @@ def test_a_post_sends_its_body_and_its_headers() raises:
 def test_an_error_status_and_a_redirect_are_answers() raises:
     """A 404, a 503 and a 302 come back as statuses, not as failures, and a
     redirect is not followed."""
-    var statuses = List[Int](404, 503, 302)
+    var statuses: List[Int] = [404, 503, 302]
     for status in statuses:
         var receiver = Receiver.start(status)
         var leg = _One("http://" + receiver.addr() + "/")
@@ -106,7 +106,7 @@ def test_an_answer_over_the_bound_is_a_failure() raises:
     var leg = _One("http://" + receiver.addr() + "/")
     leg.max_body = 9
     receiver.during(leg)
-    assert_true(len(leg.failed) > 0)
+    assert_true(leg.failed.byte_length() > 0)
     var same = Receiver.start_with(200, "0123456789")
     var whole = _One("http://" + same.addr() + "/")
     whole.max_body = 10
@@ -121,10 +121,10 @@ def test_a_call_to_a_closed_port_fails_for_http_and_for_https() raises:
     var port = _closed_port()
     var plain = _One("http://127.0.0.1:" + String(Int(port)) + "/")
     plain.run()
-    assert_true(len(plain.failed) > 0)
+    assert_true(plain.failed.byte_length() > 0)
     var tls = _One("https://127.0.0.1:" + String(Int(port)) + "/", True)
     tls.run()
-    assert_true(len(tls.failed) > 0)
+    assert_true(tls.failed.byte_length() > 0)
 
 
 def test_a_transport_error_reads_as_its_words() raises:

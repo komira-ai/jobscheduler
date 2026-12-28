@@ -156,6 +156,14 @@ def test_a_401_carries_its_challenge() raises:
     )
 
 
+def _open(
+    var policy: Policy, var location: Location, var transport: RegistryTransport[ScriptedConnector]
+) raises OciError -> Repository[RegistryTransport[ScriptedConnector]]:
+    """The repository, made in a function that raises `OciError` as the constructor does (this toolchain's compiler
+    crashes on the generic constructor where its typed error propagates into a function that raises untyped `Error`)."""
+    return Repository[RegistryTransport[ScriptedConnector]](policy^, location^, transport^)
+
+
 def test_a_failure_to_connect_is_a_transport_error_naming_the_url_without_its_query() raises:
     var scratch = Scratch("transport")
     var artifact = Artifact.bundle(List[List[UInt8]]())
@@ -163,7 +171,7 @@ def test_a_failure_to_connect_is_a_transport_error_naming_the_url_without_its_qu
     var layout = Layout.open(scratch.path)
     var entries = List[Allow]()
     entries.append(Allow.parse(_HOST + "/team"))
-    var repo = Repository[RegistryTransport[ScriptedConnector]](
+    var repo = _open(
         Policy(entries^),
         Location.parse(_HOST + "/" + _REPO),
         RegistryTransport[ScriptedConnector](_tls_refused, False),
@@ -178,6 +186,7 @@ def test_a_failure_to_connect_is_a_transport_error_naming_the_url_without_its_qu
         String(refused).startswith("https://" + _HOST + "/v2/" + _REPO + "/manifests/1: "),
         String(refused),
     )
+    _ = scratch^  # the layout directory lives until the publish has read it
 
 
 def test_a_transport_failure_is_worded_as_the_rust_client_words_it() raises:

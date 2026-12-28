@@ -99,7 +99,7 @@ def _stray(kind: StrayKind, id: String, region: String, cents: Optional[UInt64])
     return Stray(kind, id.copy(), region.copy(), cents)
 
 
-def _assert_keys(sink: FakeSink, want: String):
+def _assert_keys(sink: FakeSink, want: String) raises:
     """Asserts that the sink holds exactly the alerts with these keys, comma
     joined, in the order it took them."""
     var keys = sink.keys()

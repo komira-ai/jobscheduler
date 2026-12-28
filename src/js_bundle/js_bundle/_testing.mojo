@@ -35,6 +35,7 @@ from std.ffi import external_call
 from std.tempfile import mkdtemp
 
 from .config import BundleConfig
+from .error import ConfigError
 from .materialise import Inputs, Materialised, MaterialiseError, EnvPair, NamedPath, materialise
 from .names import DiffId, TreeName
 from .stream import StreamError
@@ -66,21 +67,6 @@ def text_of(bytes: Span[UInt8, _]) -> String:
 # ---- scratch ----
 
 
-def _remove_tree(path: String):
-    """Removes `path` and everything under it, following no link."""
-    try:
-        var entries = list_dir(path)
-        for i in range(len(entries)):
-            var child = path + "/" + entries[i].path
-            if entries[i].stat.kind == FileKind.DIRECTORY:
-                _remove_tree(child)
-            else:
-                unlinkat(at_cwd(), child, False)
-        unlinkat(at_cwd(), path, True)
-    except:
-        pass
-
-
 def make_dirs(path: String) raises:
     """Makes `path` and the directories above it that are missing (mode 0755)."""
     var bytes = path.as_bytes()
@@ -95,19 +81,26 @@ def make_dirs(path: String) raises:
 
 struct Scratch(Movable):
     """A directory of its own with an empty `root` (to extract into or to pack)
-    and an empty `outside` beside it (where an escape would land). Removed
-    when it is dropped. The descriptor of `root` is open for as long as the
-    scratch lives."""
+    and an empty `outside` beside it (where an escape would land), made in the
+    test's temporary directory. Mojo destroys a value right after its last use,
+    which can be in the middle of an expression (`unpack_tar(..., scratch.root_raw(), ...)`
+    or `snapshot(run.root())`), so a scratch removes nothing and closes nothing
+    when it is dropped: the harness removes the temporary directory of a test
+    when the test ends, and the descriptor of `root` stays open until then."""
 
     var dir: String
-    var _root: OwnedFd
+    var _root: Int32
 
     def __init__(out self) raises:
         self.dir = mkdtemp()
         try:
             _ = mkdirat(at_cwd(), self.dir + "/root", 0o755)
             _ = mkdirat(at_cwd(), self.dir + "/outside", 0o755)
-            self._root = openat(at_cwd(), self.dir + "/root", OpenFlags.READ_ONLY | OpenFlags.DIRECTORY)
+            var opened = openat(at_cwd(), self.dir + "/root", OpenFlags.READ_ONLY | OpenFlags.DIRECTORY)
+            self._root = opened.raw()
+            # the descriptor is kept open for the life of the test process: the wrapper is told it
+            # holds none, so dropping it closes nothing
+            opened._fd[] = Int32(-1)
         except e:
             raise Error(String(e))
 
@@ -120,8 +113,8 @@ struct Scratch(Movable):
         return self.dir + "/outside"
 
     def root_raw(self) -> Int32:
-        """The open descriptor of `root`; the scratch owns it."""
-        return self._root.raw()
+        """The open descriptor of `root`."""
+        return self._root
 
     def assert_contained(self) raises:
         """Nothing was created beside `root`, and nothing in `outside`."""
@@ -133,9 +126,6 @@ struct Scratch(Movable):
             raise Error("something was created beside root: " + String(len(beside)) + " names")
         if len(list_dir(self.outside())) != 0:
             raise Error("something was created in outside")
-
-    def __del__(deinit self):
-        _remove_tree(self.dir)
 
 
 def limits() -> Limits:
@@ -324,7 +314,7 @@ def pax_record(key: String, value: List[UInt8]) -> List[UInt8]:
     """`"<len> <key>=<value>\\n"`, where `len` counts the whole record."""
     var rest = key.byte_length() + len(value) + 3
     var digits = 1
-    while rest + digits != len(String(rest + digits)) + rest:
+    while rest + digits != String(rest + digits).byte_length() + rest:
         digits += 1
     var out = b(String(rest + digits) + " " + key + "=")
     out.extend(Span(value))
@@ -418,6 +408,16 @@ def mode_of(path: String) raises -> Int:
 # ---- writing a tree ----
 
 
+def _open_for_write(path: String) raises -> OwnedFd:
+    """Opens `path` for writing, creating or truncating it, without following a link."""
+    try:
+        return openat(
+            at_cwd(), path, OpenFlags.WRITE_ONLY | OpenFlags.CREATE | OpenFlags.TRUNCATE | OpenFlags.NO_FOLLOW
+        )
+    except e:
+        raise Error(String(e))
+
+
 def write(root: String, rel: String, data: List[UInt8], mode: Int) raises:
     """Writes `data` to `root/rel` (making parent directories) with `mode`
     exactly, whatever the umask."""
@@ -429,14 +429,14 @@ def write(root: String, rel: String, data: List[UInt8], mode: Int) raises:
             slash = i
     if slash > 0:
         make_dirs(String(path[byte=0:slash]))
+    var fd = _open_for_write(path)
+    _ = write_all_fd(fd.raw(), Span(data), "write " + path)
     try:
-        var fd = openat(
-            at_cwd(), path, OpenFlags.WRITE_ONLY | OpenFlags.CREATE | OpenFlags.TRUNCATE | OpenFlags.NO_FOLLOW
-        )
-        _ = write_all_fd(fd.raw(), Span(data), "write " + path)
         fchmod(fd.raw(), mode)
     except e:
         raise Error(String(e))
+    # the descriptor must outlive the calls above: a value is destroyed after its last use
+    _ = fd.is_valid()
 
 
 def write_text(root: String, rel: String, text: String, mode: Int) raises:
@@ -611,7 +611,7 @@ struct Run(Movable):
         var e = self.err()
         if e.kind != UnpackError.TREE:
             raise Error("not a tree refusal: " + String(e))
-        return e.tree.value().copy()
+        return e.refusal.value().copy()
 
     def stream_error(self) raises -> StreamError:
         """The stream error the extraction was refused with; raises `Error` for
@@ -619,7 +619,7 @@ struct Run(Movable):
         var e = self.err()
         if e.kind != UnpackError.STREAM:
             raise Error("not a stream error: " + String(e))
-        return e.stream.value().copy()
+        return e.stream_error.value().copy()
 
     def root(self) -> String:
         """The directory extracted into."""
@@ -695,7 +695,7 @@ def replaced(old: String, new: String) raises -> String:
     return replace_first(two_tree_text(), old, new)
 
 
-def parse_text(text: String) raises -> BundleConfig:
+def parse_text(text: String) raises ConfigError -> BundleConfig:
     """`BundleConfig.parse` of the bytes of `text`."""
     return BundleConfig.parse(Span(b(text)))
 

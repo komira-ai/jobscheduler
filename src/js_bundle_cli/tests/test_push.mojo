@@ -47,7 +47,7 @@ def _services() -> FakeServices:
 def _push_args(layout: String, tag: String, extra: List[String]) -> List[String]:
     """`js-bundle push <layout> --to <host>/team/bundle:<tag> --plain-http` and `extra`."""
     var args = words("push", layout, "--to", String(REGISTRY_HOST) + "/team/bundle:" + tag, "--plain-http")
-    args.extend(extra)
+    args.extend(extra.copy())
     return args^
 
 

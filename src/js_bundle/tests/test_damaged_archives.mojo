@@ -83,7 +83,7 @@ def _seeds() raises -> List[List[UInt8]]:
     var hard = Entry("h", "1")
     hard.set_link(b("d"))
     hostile.entry(hard)
-    hostile.pax(List[String]("path", "p"))
+    hostile.pax(["path", "p"])
     hostile.file("p", "x")
     seeds.append(hostile.end())
     return seeds^

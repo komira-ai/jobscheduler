@@ -72,6 +72,7 @@ mojo_library(
         "tests/test_profile_golden.mojo": {k: v for d in [_EXAMPLE, _ENROLL] for k, v in d.items()},
         "tests/test_profile_parts.mojo": _EXAMPLE,
         "tests/test_render_golden.mojo": {k: v for d in [_EXAMPLE, _UNITS, _MANIFESTS] for k, v in d.items()},
+        "tests/test_wire_cases.mojo": _ADE,
         "tests/test_render_names.mojo": {k: v for d in [_EXAMPLE, {"golden/example/manifest.strip.sha256": _CRATE + "tests/golden/example/manifest.strip.sha256"}] for k, v in d.items()},
     },
     test_srcs = [
@@ -94,6 +95,7 @@ mojo_library(
         "tests/test_settings.mojo",
         "tests/test_template.mojo",
         "tests/test_text.mojo",
+        "tests/test_wire_cases.mojo",
     ],
     visibility = ["PUBLIC"],
 )

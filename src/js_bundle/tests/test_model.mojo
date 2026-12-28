@@ -100,7 +100,7 @@ def test_an_entry_needs_an_earlier_directory_as_its_parent() raises:
 
 
 def test_a_symlink_that_leaves_the_tree_is_refused() raises:
-    var rows = List[(String, String)]()
+    var rows = List[Tuple[String, String]]()
     rows.append(("link", "../outside"))
     rows.append(("d/link", "../.."))
     rows.append(("d/up", "../../x"))

@@ -40,7 +40,7 @@ def test_a_header_and_its_records_must_agree() raises:
     # a PAX path that differs from the header's
     var first = Tar()
     first.dir("dir")
-    first.pax(List[String]("path", "dir/a"))
+    first.pax(["path", "dir/a"])
     first.entry(_file("dir/b", "x"))
     assert_true(_refused_with(first.end(), UnpackError.DISAGREE))
 
@@ -53,7 +53,7 @@ def test_a_header_and_its_records_must_agree() raises:
 
     # a PAX link path that differs
     var third = Tar()
-    third.pax(List[String]("linkpath", "y"))
+    third.pax(["linkpath", "y"])
     var link = Entry("l", "2")
     link.set_link(b("x"))
     third.entry(link)
@@ -62,13 +62,13 @@ def test_a_header_and_its_records_must_agree() raises:
     # a long name and a PAX path that differ
     var fourth = Tar()
     fourth.long_name(b(long))
-    fourth.pax(List[String]("path", "other"))
+    fourth.pax(["path", "other"])
     fourth.entry(_file(long, "x"))
     assert_true(_refused_with(fourth.end(), UnpackError.DISAGREE))
 
     # a link path on a file
     var fifth = Tar()
-    fifth.pax(List[String]("linkpath", "y"))
+    fifth.pax(["linkpath", "y"])
     fifth.entry(_file("f", "x"))
     assert_true(_refused_with(fifth.end(), UnpackError.DISAGREE))
 
@@ -77,7 +77,7 @@ def test_a_pax_path_is_the_effective_path() raises:
     # a `..` in a PAX path whose header holds only the first 100 bytes is caught
     var path = rep("a", 99) + "/../x"
     var tar = Tar()
-    tar.pax(List[String]("path", path))
+    tar.pax(["path", path])
     tar.entry(_file(path, "x"))
     var refusal = extract(tar.end()).tree_refusal()
     assert_true(refusal.kind == TreeRefusal.PATH)
@@ -85,24 +85,24 @@ def test_a_pax_path_is_the_effective_path() raises:
 
 
 def test_pax_records_that_carry_more_than_a_name_are_refused() raises:
-    for key in List[String](
+    for key in [
         "SCHILY.xattr.user.k", "GNU.sparse.map", "LIBARCHIVE.creationtime", "SCHILY.acl.access", "size"
-    ):
+    ]:
         var tar = Tar()
-        tar.pax(List[String](key, "1"))
+        tar.pax([key, "1"])
         tar.file("f", "x")
         var err = extract(tar.end()).err()
         assert_true(err.kind == UnpackError.EXTENSION, key)
         assert_equal(err.key, key)
     var twice = Tar()
-    twice.pax(List[String]("path", "f", "path", "f"))
+    twice.pax(["path", "f", "path", "f"])
     twice.file("f", "x")
     assert_true(_refused_with(twice.end(), UnpackError.EXTENSION))
 
 
 def test_harmless_pax_records_are_accepted() raises:
     var tar = Tar()
-    tar.pax(List[String]("mtime", "1.5", "uid", "0", "gid", "0", "uname", "x", "path", "f"))
+    tar.pax(["mtime", "1.5", "uid", "0", "gid", "0", "uname", "x", "path", "f"])
     tar.file("f", "x")
     _ = extract(tar.end()).ok()
 
@@ -165,9 +165,9 @@ def test_a_truncated_archive_is_refused_wherever_it_is_cut() raises:
     while at < len(bytes):
         cuts.append(at)
         at += 37
-    for cut in List[Int](0, 1, 511, 512, 513, 1024, 1029, 1536):
+    for cut in [0, 1, 511, 512, 513, 1024, 1029, 1536]:
         cuts.append(cut)
-    for back in List[Int](1024, 513, 512, 511, 1):
+    for back in [1024, 513, 512, 511, 1]:
         cuts.append(len(bytes) - back)
     for cut in cuts:
         var short = List[UInt8](Span(bytes)[0:cut])

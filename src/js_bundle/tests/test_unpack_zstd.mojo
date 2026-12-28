@@ -53,7 +53,7 @@ def _refusal(blob: List[UInt8], id: DiffId, lim: Limits) raises -> UnpackError:
 def _stream_error(blob: List[UInt8], id: DiffId, lim: Limits) raises -> StreamError:
     var err = _refusal(blob, id, lim)
     assert_true(err.kind == UnpackError.STREAM, String(err))
-    return err.stream.value().copy()
+    return err.stream_error.value().copy()
 
 
 def test_a_zstd_layer_extracts_and_its_diff_id_is_checked() raises:
@@ -98,12 +98,13 @@ def test_an_uncompressed_layer_has_the_same_ceiling() raises:
     var scratch = Scratch()
     var tight = Limits(entries=10, bytes=64 << 10, model_bytes=1 << 28)
     var failed = Optional[UnpackError](None)
+    var raw_id = diff_id_of(Span(raw))
     try:
-        _ = unpack_layer(Span(raw), LayerEncoding.Tar, scratch.root_raw(), diff_id_of(Span(raw)), tight)
+        _ = unpack_layer(Span(raw), LayerEncoding.Tar, scratch.root_raw(), raw_id, tight)
     except e:
         failed = Optional[UnpackError](e.copy())
     assert_true(Bool(failed) and failed.value().kind == UnpackError.STREAM)
-    assert_true(failed.value().stream.value().kind == StreamError.CEILING)
+    assert_true(failed.value().stream_error.value().kind == StreamError.CEILING)
 
 
 def test_bytes_after_the_one_frame_are_refused() raises:
@@ -113,7 +114,7 @@ def test_bytes_after_the_one_frame_are_refused() raises:
     var two = blob.copy()
     two.extend(Span(blob))
     var skippable = blob.copy()
-    for v in List[Int](0x50, 0x2A, 0x4D, 0x18, 0, 0, 0, 0):
+    for v in [0x50, 0x2A, 0x4D, 0x18, 0, 0, 0, 0]:
         skippable.append(UInt8(v))
     var stray = blob.copy()
     stray.append(0)
@@ -159,14 +160,14 @@ def test_a_blob_file_that_cannot_be_read_is_a_read_error() raises:
     except e:
         missing = Optional[UnpackError](e.copy())
     assert_true(Bool(missing) and missing.value().kind == UnpackError.STREAM)
-    assert_true(missing.value().stream.value().kind == StreamError.READ)
+    assert_true(missing.value().stream_error.value().kind == StreamError.READ)
     var directory = Optional[UnpackError](None)
     try:
         _ = unpack_layer_file(scratch.outside(), LayerEncoding.TarZstd, scratch.root(), id, limits())
     except e:
         directory = Optional[UnpackError](e.copy())
     assert_true(Bool(directory) and directory.value().kind == UnpackError.STREAM)
-    assert_true(directory.value().stream.value().kind == StreamError.READ)
+    assert_true(directory.value().stream_error.value().kind == StreamError.READ)
     assert_equal(len(snapshot(scratch.root())), 0)
 
 
@@ -177,10 +178,9 @@ def test_a_stage_that_cannot_be_opened_is_refused() raises:
     with open(blob_path, "w") as f:
         f.write_bytes(tar)
     var failed = Optional[UnpackError](None)
+    var tar_id = diff_id_of(Span(tar))
     try:
-        _ = unpack_layer_file(
-            blob_path, LayerEncoding.Tar, scratch.outside() + "/no-stage", diff_id_of(Span(tar)), limits()
-        )
+        _ = unpack_layer_file(blob_path, LayerEncoding.Tar, scratch.outside() + "/no-stage", tar_id, limits())
     except e:
         failed = Optional[UnpackError](e.copy())
     assert_true(Bool(failed) and failed.value().kind == UnpackError.CREATE)

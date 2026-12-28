@@ -46,7 +46,7 @@ def test_the_url_rule_refuses_what_could_leak_and_accepts_the_rest() raises:
         _ = check("http://SECRET-host", strict)
     except e:
         shown = String(e)
-    assert_true(len(shown) > 0)
+    assert_true(shown.byte_length() > 0)
     assert_false("SECRET" in shown, shown)
 
 

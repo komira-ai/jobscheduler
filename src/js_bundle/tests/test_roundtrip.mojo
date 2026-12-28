@@ -65,7 +65,7 @@ def test_the_configs_numbers_are_exactly_the_extractors_limits() raises:
     var smaller = Limits(entries=packed.entries, bytes=packed.uncompressed_bytes - 1, model_bytes=1 << 28)
     var too_big = _extract(source, smaller)
     assert_true(Bool(too_big) and too_big.value().kind == UnpackError.STREAM)
-    assert_true(too_big.value().stream.value().kind == StreamError.CEILING)
+    assert_true(too_big.value().stream_error.value().kind == StreamError.CEILING)
 
 
 def main() raises:

@@ -70,13 +70,13 @@ def test_env_order_is_base_bundle_developer_dir_job() raises:
     run.job_env.append(_pair("A", "from-job"))
     run.job_env.append(_pair("Z", "${tree:job}/z"))
     var got = run.go(config)
-    var want = List[EnvPair](
+    var want: List[EnvPair] = [
         _pair("TMPDIR", "/t"),
         _pair("A", "from-job"),
         _pair("B", "/Xcode/Developer/b"),
         _pair("DEVELOPER_DIR", "/Xcode/Developer"),
         _pair("Z", dir_of("/store", "a") + "/z"),
-    )
+    ]
     assert_true(got.env == want, "the order or a value differs")
 
 
@@ -105,7 +105,7 @@ def test_operations_combine_with_the_existing_value() raises:
     run.base.append(_pair("APP", "old"))
     var env = run.env(config)
     assert_equal(len(env), 8)
-    var want = List[EnvPair](
+    var want: List[EnvPair] = [
         _pair("SET", "new"),
         _pair("DEF_PRESENT", "old"),
         _pair("DEF_ABSENT", "new"),
@@ -114,7 +114,7 @@ def test_operations_combine_with_the_existing_value() raises:
         _pair("PRE_ABSENT", "p"),
         _pair("APP", "old:a"),
         _pair("APP_ABSENT", "a"),
-    )
+    ]
     for w in want:
         var got = _get(env, w.name)
         assert_true(Bool(got) and got.value() == w.value, w.name)
@@ -124,43 +124,43 @@ def test_system_path_follows_the_flag() raises:
     var with_path = parse_text(replace_between(two_tree_text(), '"env":', ',"system_path"', "[]"))
     var run = MatRun()
     var env = run.env(with_path)
-    assert_true(env == List[EnvPair](_pair("PATH", String(SYSTEM_PATH))))
+    assert_true(env == [_pair("PATH", String(SYSTEM_PATH))])
     run.base.append(_pair("PATH", "/base"))
-    assert_true(run.env(with_path) == List[EnvPair](_pair("PATH", "/base:" + String(SYSTEM_PATH))))
+    assert_true(run.env(with_path) == [_pair("PATH", "/base:" + String(SYSTEM_PATH))])
     var without = parse_text(_with_env("[]"))
     assert_equal(len(MatRun().env(without)), 0)
 
 
 def test_job_env_respects_locks_and_reserved_names() raises:
     var run = MatRun()
-    run.job_env = List[EnvPair](_pair("ZIG_LIB_DIR", "/evil"))
+    run.job_env = [_pair("ZIG_LIB_DIR", "/evil")]
     assert_true(run.refusal(golden()) == MaterialiseError.locked("ZIG_LIB_DIR"))
-    run.job_env = List[EnvPair](_pair("HOME", "/evil"))
+    run.job_env = [_pair("HOME", "/evil")]
     assert_true(run.refusal(golden()) == MaterialiseError.job_env_name("HOME", EnvNameError.forbidden()))
-    run.job_env = List[EnvPair](_pair("1BAD", "x"))
+    run.job_env = [_pair("1BAD", "x")]
     assert_true(run.refusal(golden()) == MaterialiseError.job_env_name("1BAD", EnvNameError.malformed()))
-    run.job_env = List[EnvPair](_pair("PATH", "/job/bin"))
+    run.job_env = [_pair("PATH", "/job/bin")]
     var got = _get(run.env(golden()), "PATH")
     assert_true(Bool(got) and got.value() == "/job/bin")
 
 
 def test_job_values_with_bad_placeholders_are_refused() raises:
-    var cases = List[(String, Bool, TemplateError)]()
+    var cases = List[Tuple[String, Bool, TemplateError]]()
     cases.append(("${tree:job}/../x", True, TemplateError.parent_dir()))
     cases.append(("${tree:job}/../x", False, TemplateError.parent_dir()))
     cases.append(("a\nb", True, TemplateError.newline()))
-    for case in cases:
+    for row in cases:
         var run = MatRun()
         var what = String("arg 1")
-        if case[1]:
-            run.job_env = List[EnvPair](_pair("X", case[0]))
+        if row[1]:
+            run.job_env = [_pair("X", row[0])]
             what = "env X"
         else:
-            run.job_args = List[String]("ok", case[0])
-        var want = MaterialiseError.expand(what, ExpandError.template(case[2]))
-        assert_true(run.refusal(golden()) == want, case[0])
+            run.job_args = ["ok", row[0]]
+        var want = MaterialiseError.expand(what, ExpandError.template(row[2]))
+        assert_true(run.refusal(golden()) == want, row[0])
     var unknown = MatRun()
-    unknown.job_args = List[String]("${tree:nope}/x")
+    unknown.job_args = ["${tree:nope}/x"]
     assert_true(
         unknown.refusal(golden())
         == MaterialiseError.expand("arg 0", ExpandError.unknown_tree(TreeName.parse("nope")))
@@ -173,16 +173,16 @@ def test_developer_dir_needs_a_selected_xcode() raises:
         MatRun().refusal(config) == MaterialiseError.expand("env SDK", ExpandError.no_developer_dir())
     )
     var run = MatRun()
-    run.job_args = List[String]("${developer_dir}")
+    run.job_args = ["${developer_dir}"]
     var got = run.refusal(golden())
     assert_true(got.kind == MaterialiseError.EXPAND)
     assert_true(got.expand_error.value() == ExpandError.no_developer_dir())
 
 
 def test_job_env_names_use_the_shared_reserved_list() raises:
-    for name in List[String]("MallocStackLogging", "OBJC_DEBUG", "__XPC_X", "JS_FOO"):
+    for name in ["MallocStackLogging", "OBJC_DEBUG", "__XPC_X", "JS_FOO"]:
         var run = MatRun()
-        run.job_env = List[EnvPair](_pair(name, "1"))
+        run.job_env = [_pair(name, "1")]
         assert_true(run.refusal(golden()) == MaterialiseError.job_env_name(name, EnvNameError.forbidden()), name)
 
 

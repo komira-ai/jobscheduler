@@ -17,7 +17,7 @@ from js_types.env import MAX_ENV_NAME_LEN, OWNED_ENV_NAMES_LEN, RESERVED_ENV_PRE
 from std.testing import assert_equal, assert_true
 
 from js_bundle import BundleConfig, ConfigError, Defect, EnvNameError, check_env_name
-from js_bundle._testing import edited, rep
+from js_bundle._testing import edited, parse_text, rep, replaced
 
 
 def _prefixes() -> List[String]:
@@ -51,9 +51,9 @@ def _accepted(name: String) raises -> Bool:
 
 
 def test_names_are_refused_by_the_shared_reserved_list() raises:
-    var names = List[String](
+    var names: List[String] = [
         "MallocStackLogging", "MALLOC_CONF", "OBJC_DEBUG", "__XPC_X", "JS_FOO", "DYLD_INSERT_LIBRARIES", "HOME", "TMPDIR"
-    )
+    ]
     for name in names:
         assert_true(_is(name, EnvNameError.forbidden()), name)
     assert_equal(len(_prefixes()), RESERVED_ENV_PREFIXES_LEN)
@@ -66,7 +66,7 @@ def test_names_are_refused_by_the_shared_reserved_list() raises:
     assert_equal(len(_shell_names()), SHELL_ENV_NAMES_LEN)
     for name in _shell_names():
         assert_true(_is(name, EnvNameError.forbidden()), name)
-    for name in List[String]("PATH", "LDX", "JS", "OBJC", "_A9"):
+    for name in ["PATH", "LDX", "JS", "OBJC", "_A9"]:
         assert_true(_accepted(name), name)
 
 
@@ -77,21 +77,22 @@ def test_name_length_is_capped_at_the_shared_limit() raises:
 
 
 def test_bundle_rules_are_refused_by_the_shared_reserved_list() raises:
-    for name in List[String]("MallocStackLogging", "OBJC_DEBUG", "__XPC_X", "JS_FOO"):
+    for name in ["MallocStackLogging", "OBJC_DEBUG", "__XPC_X", "JS_FOO"]:
         var refused = False
+        var text = replaced('"name":"PATH"', '"name":"' + name + '"')
         try:
-            _ = edited('"name":"PATH"', '"name":"' + name + '"')
+            _ = parse_text(text)
         except e:
             refused = e == ConfigError.invalid("env[0].name", Defect.env_name(EnvNameError.forbidden()))
         assert_true(refused, name)
 
 
 def test_env_names_are_checked() raises:
-    for ok in List[String]("PATH", "_X", "a1", "ZIG_LIB_DIR", "LDX", "DYLD", "HOMEX", "JS"):
+    for ok in ["PATH", "_X", "a1", "ZIG_LIB_DIR", "LDX", "DYLD", "HOMEX", "JS"]:
         assert_true(_accepted(ok), ok)
-    for bad in List[String]("", "1A", "A-B", "A B", "A=B", "\u00e9"):
+    for bad in ["", "1A", "A-B", "A B", "A=B", "\u00e9"]:
         assert_true(_is(bad, EnvNameError.malformed()), bad)
-    for forbidden in List[String](
+    for forbidden in [
         "DYLD_FALLBACK_LIBRARY_PATH",
         "LD_PRELOAD",
         "SANDBOX_FOO",
@@ -102,7 +103,7 @@ def test_env_names_are_checked() raises:
         "XDG_CACHE_HOME",
         "CLANG_MODULE_CACHE_PATH",
         "DEVELOPER_DIR",
-    ):
+    ]:
         assert_true(_is(forbidden, EnvNameError.forbidden()), forbidden)
 
 

@@ -82,8 +82,8 @@ def test_a_memory_output_keeps_what_it_is_given_and_its_copies_share_it() raises
     """Writes to a copy are seen by the original; `text` and `bytes` agree."""
     var output = MemoryOutput()
     var copy = output.copy()
-    copy.write(String("one\n").as_bytes().copy())
-    output.write(String("two\n").as_bytes().copy())
+    copy.write(List[UInt8](String("one\n").as_bytes()))
+    output.write(List[UInt8](String("two\n").as_bytes()))
     assert_equal(output.text(), "one\ntwo\n")
     assert_equal(len(copy.bytes()), 8)
 
@@ -93,7 +93,7 @@ def test_a_closed_output_refuses_every_write_with_its_reason() raises:
     var output = MemoryOutput.closed("closed for the test")
     var raised = String()
     try:
-        output.write(String("x").as_bytes().copy())
+        output.write(List[UInt8](String("x").as_bytes()))
     except e:
         raised = String(e)
     assert_equal(raised, "closed for the test")

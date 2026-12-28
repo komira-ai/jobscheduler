@@ -138,9 +138,10 @@ def test_a_missing_acme_key_or_an_unknown_key_is_refused() raises:
     ]
     for i in range(len(keys)):
         assert_equal(_refusal(without(keys[i])), keys[i] + " is not set (settings file)")
+    var unknown = example() + "MDM_ACME_EMAILS=x\n"
     var is_settings = False
     try:
-        _ = Acme.parse(example() + "MDM_ACME_EMAILS=x\n")
+        _ = Acme.parse(unknown)
     except e:
         is_settings = e.is_settings()
     assert_true(is_settings)

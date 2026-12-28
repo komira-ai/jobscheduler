@@ -93,7 +93,7 @@ def test_a_long_name_record_gives_the_path() raises:
 def test_a_pax_path_record_gives_the_path() raises:
     var path = rep("a", 120)
     var tar = Tar()
-    tar.pax(List[String]("path", path))
+    tar.pax(["path", path])
     tar.file(path, "x")
     var run = extract(tar.end())
     _ = run.ok()

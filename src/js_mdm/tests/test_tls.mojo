@@ -78,8 +78,10 @@ def _tls_host() raises -> FakeHost:
 
 def _go(mut env: FakeEnv, mode: Mode) raises -> Ran:
     var out = StringOutput()
+    var settings = config()
+    var keys = acme()
     try:
-        tls_run(env, config(), acme(), mode, out)
+        tls_run(env, settings, keys, mode, out)
     except e:
         return Ran(Optional[MdmError](e^), out.text())
     return Ran(Optional[MdmError](), out.text())

@@ -221,7 +221,7 @@ def test_a_directory_of_another_user_on_the_way_is_refused() raises:
     )
     # The owner the step asks for is trusted, and so is a user in the list.
     nobody_trusted.mkdir("/c/d", 0o700, mine)
-    var listed = RealHost.trusting(dir, List[Int](mine.uid))
+    var listed = RealHost.trusting(dir, [mine.uid])
     listed.mkdir("/c/e", 0o700, mine)
     assert_true(Bool(_write_failure(nobody_trusted, "/", mine)))
     assert_true(Bool(_mkdir_failure(nobody_trusted, "/", mine)))
@@ -319,7 +319,7 @@ def test_dot_and_dotdot_components_are_refused_by_every_operation() raises:
     var owner = _me(dir)
     host.mkdir("/d", 0o700, owner)
     _put(dir + "/outside", "x")
-    var paths = List[String]("/d/../outside", "/d/./f", "/../outside", "/d/..")
+    var paths = ["/d/../outside", "/d/./f", "/../outside", "/d/.."]
     for path in paths:
         var failures = List[Optional[HostError]]()
         failures.append(_stat_failure(host, path))

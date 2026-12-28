@@ -128,7 +128,7 @@ def test_a_different_annotation_gives_a_different_digest_and_the_same_config_and
     work.remove()
 
 
-struct _Bad(Movable):
+struct _Bad(Copyable, Movable):
     var annotations: List[String]
     var reason: String
 
@@ -170,12 +170,12 @@ def test_a_duplicate_or_malformed_annotation_is_refused_before_anything_is_writt
     its reason on stderr and leaves no `--out` behind."""
     var cases = _bad_cases()
     assert_equal(len(cases), 18)
-    for case in cases:
+    for one in cases:
         var work = Scratch()
-        var packed = _pack_into(work, "out", case.annotations)
+        var packed = _pack_into(work, "out", one.annotations)
         assert_equal(packed.ran.status, 1, packed.ran.err)
-        assert_true(packed.ran.err.find(case.reason) >= 0, case.reason + ": " + packed.ran.err)
-        assert_false(fs_exists(packed.out), case.reason)
+        assert_true(packed.ran.err.find(one.reason) >= 0, one.reason + ": " + packed.ran.err)
+        assert_false(fs_exists(packed.out), one.reason)
         work.remove()
 
 

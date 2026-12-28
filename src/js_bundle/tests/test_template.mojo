@@ -45,7 +45,7 @@ def _tree(name: String) raises -> TreeName:
 
 
 def test_accepted_values() raises:
-    var texts = List[String](
+    var texts: List[String] = [
         "",
         "plain",
         "$HOME",
@@ -59,13 +59,13 @@ def test_accepted_values() raises:
         "/usr/bin",
         "${tree:a}/.hidden/..x/x.",
         rep("x", MAX_VALUE_BYTES),
-    )
+    ]
     for text in texts:
         assert_equal(Template.parse(text).as_str(), text)
 
 
 def test_refused_values() raises:
-    var rows = List[(String, TemplateError)]()
+    var rows = List[Tuple[String, TemplateError]]()
     rows.append(("${tree:a}/../x", TemplateError.parent_dir()))
     rows.append(("${tree:a}/x/..", TemplateError.parent_dir()))
     rows.append(("/a/../b", TemplateError.parent_dir()))
@@ -134,8 +134,8 @@ def test_accessors_describe_the_parse() raises:
     assert_true(Segment.lit("a") != Segment.developer_dir())
 
 
-def _trees() raises -> List[NamedPath]:
-    return List[NamedPath](NamedPath("a", "/s/a"), NamedPath("b", "/s/b"))
+def _trees() -> List[NamedPath]:
+    return [NamedPath("a", "/s/a"), NamedPath("b", "/s/b")]
 
 
 def _expand(text: String, developer_dir: Optional[String]) raises -> String:
@@ -189,12 +189,12 @@ def test_control_characters_are_refused() raises:
         var want = TemplateError.control(UInt32(code))
         if code == 0x0A or code == 0x0D:
             want = TemplateError.newline()
-        for text in List[String]("a" + c + "b", "${tree:a}/x" + c, c):
+        for text in ["a" + c + "b", "${tree:a}/x" + c, c]:
             assert_true(_refused_with(text, want), "U+" + String(code))
     assert_true(_refused_with("a\x00b", TemplateError.nul()))
-    var fine = List[String](
+    var fine: List[String] = [
         "caf\u00e9", "\u200d", "\u2027", "\u202f", "\u2065", "\u206a", "\u00a0"
-    )
+    ]
     for ok in fine:
         assert_false(Bool(_refusal(ok)), ok)
 

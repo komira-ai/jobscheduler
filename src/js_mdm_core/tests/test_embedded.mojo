@@ -24,7 +24,7 @@ def test_every_embedded_template_is_the_text_of_its_file() raises:
     assert_equal(len(names), 11)
     for i in range(len(names)):
         var on_disk = _file("templates/" + names[i])
-        assert_true(len(on_disk) > 0, names[i])
+        assert_true(on_disk.byte_length() > 0, names[i])
         assert_equal(template_text(names[i]), on_disk, names[i])
 
 
@@ -50,7 +50,7 @@ def test_the_templates_are_the_eleven_files_of_the_crate() raises:
 
 def test_the_built_in_pins_are_the_text_of_pins_txt() raises:
     var on_disk = _file("pins.txt")
-    assert_true(len(on_disk) > 0)
+    assert_true(on_disk.byte_length() > 0)
     assert_equal(BUILT_IN, on_disk)
 
 

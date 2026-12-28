@@ -102,7 +102,7 @@ def test_host_headers_leave_out_the_https_port_and_bracket_ipv6() raises:
 
 
 def test_the_authority_of_a_url_is_normalised() raises:
-    var a = Authority.of_url("https://Example.COM/x", HTTPS_PORT).value()
+    var a = Authority.of_url("https://Example.COM/x", HTTPS_PORT).value().copy()
     assert_equal(String(a), "example.com:443")
     assert_equal(a.host(), "example.com")
     assert_equal(a.port(), UInt16(443))

@@ -54,7 +54,11 @@ def _armed(streams: List[List[UInt8]]) -> ScriptedConnector:
     """A connector that serves `streams`, one per connection, in order."""
     var connector = ScriptedConnector()
     for i in range(len(streams)):
-        connector.arm(ScriptedStream.from_read_script(streams[i].copy()))
+        # `arm` replaces the armed stream; `arm_next` queues one for each later dial.
+        if i == 0:
+            connector.arm(ScriptedStream.from_read_script(streams[i].copy()))
+        else:
+            connector.arm_next(ScriptedStream.from_read_script(streams[i].copy()))
     return connector^
 
 
