@@ -717,7 +717,8 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   its age, more than it will hold, until its own first run ends. That charges memory a job does
   not use, but it is measured use of the nearest history, not a margin.
 - **Not changed.** A key whose own class has kept a run is charged by its own runs, whatever its
-  target held. The flat booking (`size_of`), which a host that is not judged books, still reads the
+  target held, to where they end; past that, by its target's and then its kind's runs, as it is
+  charged once it is that old (the bullet "When an action's own kept runs are its shortest" below). The flat booking (`size_of`), which a host that is not judged books, still reads the
   fallback class after the job's own; the prediction's memory (`memory_curve_of`) and step A's
   records read the job's own class.
 - **Why the keys stayed flat for a day** (READ, see section 3.3): a run is learned only when it
@@ -736,6 +737,23 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   ([curve-sum.md](curve-sum.md), section 3; `crates/js-sched-placer/src/memory_short_kin_tests.rs`). Up to that end the
   target's short runs are still what a new action is charged, and past it the kind's mean, so an action larger than both
   is still charged less than it holds.
+- **When an action's own kept runs are its shortest.** The same holds of an action's own class. Two build hosts thrashed
+  (swap full, memory pressure stalls up to 95.6% of a minute) while the job service's own sums for them stood at 272.2 and
+  272.8 GB now and 283.4 GB at their largest, 238 s ahead, of the 228.6 GB each books. Each ran five and more Mojo
+  compiles placed within about 70 s of each other, sized by their own class's history, 737 to 806 s old and holding 12.6 to
+  21.3 GB each. MEASURED from the gauges alone: 238 s ahead every reading's correction has faded to nothing, so the sum there
+  is the jobs' curves, `L` and `N`, and each placement had been tested against those curves at every point of its own; a
+  sum of them over what the host books means one of them rose after the placements were tested. INFERRED from the code
+  (the log of those minutes was not read, and its placement lines carried no memory figure): a job read by its own class's
+  curve was charged nothing past that class's longest kept run, and once older than it, its target's or its kind's curve
+  at its age, else its flat figure for as long as it runs; a relearned curve or a larger `N` could add to it. A job read by
+  its own class's curve is now read past that curve's end by its target's and then its kind's curve, before it is placed
+  ([curve-sum.md](curve-sum.md), section 3;
+  `crates/js-sched-placer/src/memory_own_short_tests.rs`). The cost: a job of an action whose own runs end early is
+  charged its kin's runs from there, so fewer of them are admitted at once, as many as fit when each is charged what it
+  will be charged on the host if it runs that long. A job that outlives every curve of its classes is still charged its
+  flat figure for as long as it runs, which no placement tested. The line that logs a placement now says what it did to its
+  host's sum ([curve-sum.md](curve-sum.md), section 7), so the next such host can be read from the log.
 - **When a target class is empty** (READ). A target class has no kept run until the first run of
   one of its sibling actions ends with a whole memory series. A restarted server loads each target
   class as the last server wrote it (`a_restarted_server_keeps_the_target_class_s_memory_runs`,

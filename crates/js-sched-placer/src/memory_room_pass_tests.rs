@@ -35,7 +35,7 @@ use crate::engine::rig::{Tables, at, capped_shape, host, unswapped_shape};
 use crate::place::SchedPlacer;
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::{
-    booking, capture_debug_targets, queued_of, spec_of_class, teach_memory,
+    booking, capture, capture_debug_targets, queued_of, spec_of_class, teach_memory,
 };
 
 /// The farm time of the passes, in milliseconds.
@@ -314,6 +314,37 @@ fn a_judged_host_commits_with_its_memory_left_to_the_walk() {
     assert_eq!(capacity.cpu_millis, u64::MAX);
     assert_eq!(told.failed.get(), 0);
     assert_eq!(told.refusals(), Vec::new());
+}
+
+/// Asserts the line that logs a placement on a judged host says what the placement did to the
+/// host's memory sum: `next-1`, whose curve is [`TOP`] from age 0, placed beside the two running
+/// jobs and the reading (2000 MiB now, the sum's largest), took the sum's largest to 4000 MiB of
+/// the 6000 MiB the host books, the walk judging the host's memory. Catches a placement line that
+/// carries no memory figures, from which a host booked past its memory by its own sum could not be
+/// told from one whose jobs outgrew what they were charged.
+#[test]
+fn the_placement_line_says_what_the_placement_did_to_the_hosts_memory_sum() {
+    let (placer, _, tables) = crowded(named(&["a"]), 1);
+    let (lines, _guard) = capture();
+    let told = Told::default();
+    let sinks: (&dyn JobStarts, &dyn PassMetrics) = (&NoStarts, &told);
+    let done = pass((&placer, &tables), (offering(6_000), Some(2_000)), sinks);
+    assert_eq!(done, jobs(&["next-1"]));
+    let logged: Vec<String> = lines
+        .taken()
+        .into_iter()
+        .filter(|line| line.contains("a job the history sized was placed"))
+        .collect();
+    let expected = format!(
+        " INFO a job the history sized was placed job=next-1 host=a class=fall \
+         sized_from=\"class\" memory_peak_bytes={TOP} memory_peak_offset_ms=0 \
+         booked_max_before_bytes={} booked_max_after_bytes={} memory_capacity_bytes={} \
+         memory_judged=true",
+        2_000 * MIB,
+        4_000 * MIB,
+        6_000 * MIB,
+    );
+    assert_eq!(logged, [expected]);
 }
 
 /// Asserts that a second placement of one pass on a judged host is tested at the first's curve

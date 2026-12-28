@@ -922,13 +922,24 @@ fn micros(duration: Duration) -> u64 {
 
 impl SchedPlacer {
     /// Logs the placement of `job` on `host` at `now` with what sized it ([`SizedFrom`]), when
-    /// the history sized it: the record of which history books the farm's jobs.
+    /// the history sized it: the record of which history books the farm's jobs. When the walk
+    /// that placed it held the host's memory sum, the line also says what the placement did to
+    /// it ([`crate::engine::memory_shadow::PlacedMemory::log`]).
     pub(crate) fn log_sized(&self, job: &JobRecord, host: &HostId, now: FarmTime) {
-        let from = self.engine().sizes().sized_from(job, day_of(now));
+        let (from, memory) = {
+            let mut engine = self.engine();
+            let from = engine.sizes().sized_from(job, day_of(now));
+            (from, engine.placed_memory(&job.id))
+        };
         if let Some(from) = from {
             let class = class_name(job);
             let sized_from = from.as_str();
-            info!(job = %job.id, %host, %class, sized_from, "a job the history sized was placed");
+            match memory {
+                Some(memory) => memory.log(&job.id, host, (&class, sized_from)),
+                None => {
+                    info!(job = %job.id, %host, %class, sized_from, "a job the history sized was placed")
+                }
+            }
         }
     }
 
