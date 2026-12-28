@@ -64,3 +64,40 @@ assert_equal(shed.after_ms, 30_000)
 assert_equal(String(shed.note.value()), "heartbeat failed: status 503 (overloaded)")
 assert_equal(len(transport.posted()), 2)
 ```
+
+The dispatch long poll runs beside the session. The session publishes each welcome in a `Cell`; `serve` polls the
+route it gives, through a `Poller` that hands each answer's messages to the worker (a `WorkerHandle`) and sends their
+acknowledgements in the next poll, until the cell is closed. A `Dial` says how `serve` makes its transport: as the
+session's was made, from the same flags.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from clock import ManualClock
+from js_agent_core.dispatch import Cell, Route
+from js_agent_core.fake import FakeChecks, FakeRuntime, FakeWorker, FixedJitter, ScriptedTransport, boot, fresh_config
+from js_agent_core.poller import Dial, Poller, serve
+from js_wire import DispatchPoll
+
+var fake = FakeRuntime()
+var clock = ManualClock(start_ns=UInt64(1) << 50)
+var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
+var transport = ScriptedTransport()
+transport.answer(
+    200,
+    '{"messages":[{"kind":"stop","job_id":"j1","allocation_id":"11111111111111111111111111111111"}]}',
+)
+transport.answer(200, '{"messages":[]}')
+var poller = Poller[FixedJitter, ManualClock](worker.handle(), FixedJitter(0), clock)
+var route = Route(String("mac-01"), 9, String("session-0001"))
+assert_true(poller.poll(transport, route).is_again())
+assert_true(poller.poll(transport, route).is_again())
+var acked = DispatchPoll.decode(transport.posted()[1].body)
+assert_equal(acked.acks[0].allocation_id, "11111111111111111111111111111111")
+
+# `serve` waits for a route and ends once the cell is closed.
+var cell = Cell()
+cell.close()
+serve(cell, Dial(String("https://localhost:1"), String("host.pem"), String("host.key"), None), worker.handle(), FixedJitter(0), clock)
+assert_false(Bool(cell.try_route()))
+worker.shutdown()
+```

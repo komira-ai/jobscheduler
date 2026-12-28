@@ -141,6 +141,7 @@ mojo_library(
         "tests/test_whole_node_waits_for_quiet.mojo",
         "tests/test_worker_lifecycle.mojo",
         "tests/test_worker_queue.mojo",
+        "tests/test_worker_room.mojo",
     ],
     visibility = ["PUBLIC"],
 )
