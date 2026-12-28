@@ -108,7 +108,10 @@ filegroup(
         "README.md",
         "docs/**/*.md",
     ]),
-    visibility = ["//src/js_config:"],
+    visibility = [
+        "//src/js_agent_admin:",
+        "//src/js_config:",
+    ],
 )
 
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
@@ -119,7 +122,9 @@ filegroup(
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_agent_admin:js_agent_admin",
         "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_engine:js_agent_engine",
         "//src/js_agent_host:js_agent_host",
         "//src/js_bundle:js_bundle",
         "//src/js_caps:js_caps",
