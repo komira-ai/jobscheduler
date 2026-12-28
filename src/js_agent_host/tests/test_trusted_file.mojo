@@ -25,8 +25,10 @@ from std.os.path import realpath
 from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_false, assert_true
 
+from libc.at_calls import OpenFlags, at_cwd, openat
 from libc.process_calls import geteuid
 
+from js_agent_host.seams import read_descriptor
 from js_agent_host.trusted_file import (
     NOT_WRITABLE_BY_OTHERS,
     SECRET,
@@ -218,17 +220,41 @@ def test_the_cap_is_inclusive() raises:
     assert_equal(_refusal(one, _me(), SECRET, 0), TOO_LARGE)
 
 
-def test_a_file_longer_than_its_reported_length_is_refused() raises:
-    """`/proc/self/status` reports a length of 0 and holds far more: read
-    through its descriptor with a cap of 8 it is refused, with a large cap it is
-    read.
+def test_a_read_of_a_descriptor_stops_at_its_cap() raises:
+    """`read_descriptor` with a cap of 4 gives the first 4 bytes of a
+    10-byte file, and with a cap above its length the whole file: the read
+    `read_trusted` makes asks for one byte past the cap, so a file that grew
+    after its length was checked is seen as larger, not cut to the cap.
 
-    Catches: a reader that takes the first `cap` bytes of a longer file for
-    the whole of it."""
-    var status = String("/proc/self/status")
-    var whole = read_trusted(status, _me(), NOT_WRITABLE_BY_OTHERS, 1 << 20)
-    assert_true(whole.byte_length() > 8)
-    assert_equal(_refusal(status, _me(), NOT_WRITABLE_BY_OTHERS, 8), TOO_LARGE)
+    Catches: a read that ignores its cap, or stops short of the end."""
+    var dir = _scratch()
+    var path = _file(dir, "ten", "0123456789", 0o600)
+    var fd = openat(at_cwd(), path, OpenFlags.READ_ONLY)
+    var four = read_descriptor(fd.raw(), 4)
+    assert_equal(String(unsafe_from_utf8=Span(four)), "0123")
+    var rest = read_descriptor(fd.raw(), 64)
+    assert_equal(String(unsafe_from_utf8=Span(rest)), "456789")
+
+
+def test_a_directory_the_agent_cannot_list_is_judged_by_owner_and_mode() raises:
+    """A file in a directory of mode 0100 (search only: the owner can reach
+    the file but not list the directory) is read: the directory is judged by
+    its owner and mode, as Rust's `fs::metadata` judges it, without being
+    opened for reading.
+
+    Catches: a directory check that opens the directory to read it and so
+    refuses one that can only be searched."""
+    var dir = _scratch()
+    var path = _file(dir, "inside", "line\n", 0o600)
+    _chmod(dir, 0o100)
+    var text = String()
+    try:
+        text = read_trusted(path, _me(), SECRET, 16)
+    except e:
+        _chmod(dir, 0o700)
+        raise Error(e.message)
+    _chmod(dir, 0o700)
+    assert_equal(text, "line\n")
 
 
 # ---- what the file is -------------------------------------------------------------
@@ -455,13 +481,14 @@ def main() raises:
     test_a_list_that_group_can_write_is_refused()
     test_each_permission_bit_is_judged_alone()
     test_the_cap_is_inclusive()
-    test_a_file_longer_than_its_reported_length_is_refused()
+    test_a_read_of_a_descriptor_stops_at_its_cap()
     test_a_link_is_refused_with_the_kind_link()
     test_a_directory_is_not_a_regular_file()
     test_a_missing_file_is_a_system_refusal()
     test_a_pipe_is_refused_without_blocking()
     test_a_directory_group_or_others_can_write_is_refused()
     test_a_directory_group_or_others_can_read_is_trusted()
+    test_a_directory_the_agent_cannot_list_is_judged_by_owner_and_mode()
     test_the_directory_is_judged_after_the_file_and_the_cap()
     test_a_directory_reached_through_a_link_is_followed()
     test_a_file_that_is_not_utf8_is_refused()

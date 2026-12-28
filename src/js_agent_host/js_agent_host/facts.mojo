@@ -30,18 +30,18 @@
 from std.sys.info import CompilationTarget, num_logical_cores
 
 from crypto import hex_lower, sha256
-from hostkeeper_hook import CommandRunner, RunFailed
+from hostkeeper_hook import CommandRunner
 from json import JsonValue, parse_json_value
 
 from js_caps import APPLE_M
-from js_wire import GpuDevice, Hello, HeldRun, Phase, ProtocolRange, ValidationError, WireAccelerator, WireShape
+from js_wire import GpuDevice, Hello, HeldRun, Phase, ProtocolRange, WireAccelerator, WireShape
 from js_types import TextMap
 
 from .cgroup import cpu_millis as cgroup_cpu_millis
 from .cgroup import memory_bytes as cgroup_memory_bytes
 from .cgroup import warning as cgroup_warning
-from .seams import FileReader, ReadFailed
-from .text import rust_lines, rust_trim
+from .seams import FileReader
+from .text import parse_u64, rust_lines, rust_trim, split_on, split_whitespace
 
 # The helper programs, each by the absolute path it has on a stock system,
 # never by a bare name looked up on a `PATH` the agent inherited.
@@ -173,29 +173,6 @@ struct Detected(Copyable, Movable):
 # ----------------------------------------------------------------------------
 
 
-def _parse_u64(text: String) -> Optional[UInt64]:
-    """Rust `str::parse::<u64>`: an optional leading `+`, then at least one
-    ASCII digit and nothing else; None on overflow."""
-    var bytes = text.as_bytes()
-    var n = len(bytes)
-    var at = 0
-    if n > 0 and bytes[0] == UInt8(ord("+")):
-        at = 1
-    if at == n:
-        return None
-    var value = UInt64(0)
-    while at < n:
-        var b = bytes[at]
-        if b < UInt8(ord("0")) or b > UInt8(ord("9")):
-            return None
-        var digit = UInt64(b - UInt8(ord("0")))
-        if value > (_U64_MAX - digit) // 10:
-            return None
-        value = value * 10 + digit
-        at += 1
-    return Optional[UInt64](value)
-
-
 def _saturating_mul(a: UInt64, b: UInt64) -> UInt64:
     """`u64::saturating_mul`."""
     if a != 0 and b > _U64_MAX // a:
@@ -215,64 +192,13 @@ def _trim_end_matches(text: String, suffix: String) -> String:
     return out^
 
 
-def _is_space(code: UInt32) -> Bool:
-    """`char::is_whitespace`: the Unicode `White_Space` property."""
-    return (
-        (code >= 0x09 and code <= 0x0D)
-        or code == 0x20
-        or code == 0x85
-        or code == 0xA0
-        or code == 0x1680
-        or (code >= 0x2000 and code <= 0x200A)
-        or code == 0x2028
-        or code == 0x2029
-        or code == 0x202F
-        or code == 0x205F
-        or code == 0x3000
-    )
-
-
-def _words(text: String) -> List[String]:
-    """`str::split_whitespace`: the runs of text between whitespace."""
-    var out = List[String]()
-    var word = String()
-    var inside = False
-    for c in text.codepoints():
-        var code = c.to_u32()
-        if _is_space(code):
-            if inside:
-                out.append(word.copy())
-                word = String()
-                inside = False
-        else:
-            word += chr(Int(code))
-            inside = True
-    if inside:
-        out.append(word^)
-    return out^
-
-
-def _split_on(text: String, sep: UInt8) -> List[String]:
-    """`str::split(char)` for an ASCII separator: every piece, empty ones
-    included (the empty text is one empty piece)."""
-    var out = List[String]()
-    var bytes = text.as_bytes()
-    var start = 0
-    for i in range(len(bytes)):
-        if bytes[i] == sep:
-            out.append(String(text[byte=start:i]))
-            start = i + 1
-    out.append(String(text[byte = start :]))
-    return out^
-
-
 def number(text: String, what: String) raises ProbeFailed -> UInt64:
     """A number printed alone on a line: `text` trimmed, read as a `u64`.
 
     Raises:
         `ProbeFailed` `<what> did not print a number`.
     """
-    var parsed = _parse_u64(rust_trim(text))
+    var parsed = parse_u64(rust_trim(text))
     if not parsed:
         raise ProbeFailed(what + " did not print a number")
     return parsed.value()
@@ -326,13 +252,13 @@ def class_of(model: String) -> Optional[String]:
 
 def _device(line: String) raises ProbeFailed -> GpuDevice:
     """One `nvidia-smi` line: `index, uuid, name, memory.total` (MiB)."""
-    var fields = _split_on(line, UInt8(ord(",")))
+    var fields = split_on(line, UInt8(ord(",")))
     for i in range(len(fields)):
         fields[i] = rust_trim(fields[i])
     if len(fields) != 4:
         raise ProbeFailed("nvidia-smi printed a line of " + String(len(fields)) + " fields, not 4")
-    var index = _parse_u64(fields[0])
-    var mib = _parse_u64(fields[3])
+    var index = parse_u64(fields[0])
+    var mib = parse_u64(fields[3])
     if not index or not mib or index.value() > _U32_MAX:
         raise ProbeFailed("nvidia-smi printed an index or memory size that is no number")
     return GpuDevice(
@@ -616,10 +542,10 @@ def free_bytes[R: CommandRunner](mut runner: R, path: String) raises ProbeFailed
     var row = String()
     if len(lines) > 1:
         row = lines[1].copy()
-    var words = _words(row)
+    var words = split_whitespace(row)
     for at in range(3, len(words)):
         if words[at].endswith("%"):
-            var kib = _parse_u64(words[at - 1])
+            var kib = parse_u64(words[at - 1])
             if kib:
                 return _saturating_mul(kib.value(), 1024)
             break
@@ -639,7 +565,7 @@ def _meminfo_kib(text: String, key: String) -> Optional[UInt64]:
     for line in rust_lines(text):
         if line.startswith(key):
             var rest = String(line[byte = key.byte_length() :])
-            return _parse_u64(rust_trim(_trim_end_matches(rust_trim(rest), "kB")))
+            return parse_u64(rust_trim(_trim_end_matches(rust_trim(rest), "kB")))
     return None
 
 
@@ -798,7 +724,7 @@ def _platform_uuid(text: String) raises ProbeFailed -> String:
     piece of the line split on `"`."""
     for line in rust_lines(text):
         if line.find("IOPlatformUUID") >= 0:
-            var pieces = _split_on(line, UInt8(ord('"')))
+            var pieces = split_on(line, UInt8(ord('"')))
             if len(pieces) >= 2 and pieces[len(pieces) - 2].byte_length() > 0:
                 return pieces[len(pieces) - 2].copy()
             break

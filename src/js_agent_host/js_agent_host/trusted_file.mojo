@@ -93,7 +93,8 @@ struct TrustedFileError(Copyable, Movable, Writable):
 
 
 def directory_of(path: String) -> String:
-    """The directory `path` is in, as Rust's `Path::parent` gives it: the
+    """The directory `path` is in, as Rust's `Path::parent` gives it for a
+    path with no `.` component (Rust drops a trailing `/.`; this does not): the
     parent with trailing slashes dropped, `.` for a bare file name, and `/`
     for `/` itself. `creds` is `.`, `conf/creds` is `conf`, `/etc/js/creds`
     is `/etc/js`, `/creds` is `/`, and `conf/creds/` is `conf`."""
@@ -118,14 +119,17 @@ def directory_of(path: String) -> String:
 
 def _directory_refusal(path: String, owner: UInt32) raises TrustedFileError:
     """Raises when the directory of `path` (a link followed) is not `owner`'s
-    or can be written by group or others."""
+    or can be written by group or others. The directory is opened for its name
+    alone (`O_PATH`), so, as Rust's `fs::metadata`, it needs no read
+    permission: a directory the agent can pass through but not list is
+    judged by its owner and mode."""
     var dir_fd: OwnedFd
     var seen: FileStat
     try:
         dir_fd = openat(
             at_cwd(),
             directory_of(path),
-            OpenFlags.READ_ONLY | OpenFlags.DIRECTORY | OpenFlags.NONBLOCK,
+            OpenFlags.PATH | OpenFlags.DIRECTORY,
         )
         seen = fstat(dir_fd.raw())
     except e:

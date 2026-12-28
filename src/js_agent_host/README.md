@@ -74,7 +74,7 @@ assert_equal(
 )
 ```
 
-The hello of a fake Linux host: four CPUs and 16 GiB of memory, no GPU, and a host id derived from its machine id.
+The hello of a fake Linux host: four CPUs and 16 GiB of memory, no GPU, and a host id derived from its machine id. It is the hello `offer` makes, which holds no capability of the job half (`runtime`, `exec`): the contract's reports are added to it by the agent that runs jobs.
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_true -->
 ```mojo
