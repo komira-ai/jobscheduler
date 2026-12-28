@@ -459,7 +459,10 @@ struct WorkerHandle(Movable):
         them takes it first, this wait ends at the next batch or at its limit.
         `close` and `stop_all` send their order once they wake, so a batch
         follows; `settle` sends nothing more, but only the tests settle, and
-        none of them while a wait for room is under way."""
+        none of them while a wait for room is under way. The other way round,
+        when this wait takes the signal a `close` or `stop_all` waited for,
+        that one waits for the next batch: the poller that called this wait
+        hands its held messages over next, and that batch gives it."""
         var now = clock.now_ns()
         var deadline = now + limit_ns if limit_ns < UInt64.MAX - now else UInt64.MAX
         while True:

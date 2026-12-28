@@ -42,14 +42,19 @@ comptime THE_SLEEP: Int = 2
 """The reading of `wait_room`'s clock that its wait takes just before it sleeps."""
 
 
-def _full(fake: FakeRuntime, mut worker: FakeWorker) raises:
-    """Holds the lifecycle inside a create and fills the queue to its limit."""
+def _full(fake: FakeRuntime, mut worker: FakeWorker, clock: ManualClock) raises:
+    """Holds the lifecycle inside a create and fills the queue to its limit;
+    then takes the signal the lifecycle gave when the first order left the
+    queue, which no one waited for, so the next wait sleeps until a new
+    one."""
     fake.hold_creates()
     assert_true(worker.try_deliver(reply_of(job_start("r1", "a"))) == Handoff.Taken)
     assert_true(fake.wait_entered(1), "the worker is inside the first create")
     for i in range(QUEUE):
         assert_true(worker.try_deliver(reply_of(job_start("q" + String(i), "a"))) == Handoff.Taken)
     assert_true(worker.try_deliver(reply_of(job_start("over", "a"))) == Handoff.Full, "the queue is at its limit")
+    var handle = worker.handle()
+    assert_false(handle.wait_room(handle.taken(), 0, clock), "a wait of nothing takes the kept signal")
 
 
 def test_an_order_counts_as_taken_once_it_left_the_queue() raises:
@@ -58,7 +63,7 @@ def test_an_order_counts_as_taken_once_it_left_the_queue() raises:
     var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
     var handle = worker.handle()
     assert_equal(handle.taken(), 0)
-    _full(fake, worker)
+    _full(fake, worker, clock)
     # The lifecycle is inside the create of the first order, which left the queue; the queue
     # holds the rest. Counting the first order only once its batch is done would make a wait
     # given this count answer true at that batch's end, with the queue still full.
@@ -74,7 +79,7 @@ def test_no_room_by_the_limit_is_false() raises:
     var clock = ManualClock(start_ns=START_NS)
     var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
     var handle = worker.handle()
-    _full(fake, worker)
+    _full(fake, worker, clock)
     var seen = handle.taken()
     assert_false(handle.wait_room(seen, 0, clock), "no order was taken by the limit")
     assert_equal(handle.taken(), seen)
@@ -109,7 +114,7 @@ def test_no_room_by_a_nonzero_limit_is_false() raises:
     var time = ManualClock(start_ns=START_NS)
     var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), time), time, UInt64.MAX)
     var handle = worker.handle()
-    _full(fake, worker)
+    _full(fake, worker, time)
     var seen = handle.taken()
     var clock = SeamClock(time, THE_SLEEP, hold=True)
     var advance = NamedThread[_Advance](String("advance"), _Advance(time, clock, ROOM_WAIT_NS))
@@ -127,7 +132,7 @@ def test_room_made_before_the_wait_is_true() raises:
     var clock = ManualClock(start_ns=START_NS)
     var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
     var handle = worker.handle()
-    _full(fake, worker)
+    _full(fake, worker, clock)
     var seen = handle.taken()
     fake.release_creates()
     assert_true(handle.wait_room(seen, ROOM_WAIT_NS, clock), "the lifecycle took the queued orders")
@@ -174,7 +179,7 @@ def test_room_made_between_the_check_and_the_wait_is_true() raises:
     var time = ManualClock(start_ns=START_NS)
     var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), time), time, UInt64.MAX)
     var handle = worker.handle()
-    _full(fake, worker)
+    _full(fake, worker, time)
     var seen = handle.taken()
     var clock = SeamClock(time, THE_SLEEP, hold=True)
     var maker = NamedThread[_MakeRoom](String("make-room"), _MakeRoom(fake, clock, worker.handle(), seen))
@@ -212,7 +217,7 @@ def test_room_made_while_waiting_is_true() raises:
     var time = ManualClock(start_ns=START_NS)
     var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), time), time, UInt64.MAX)
     var handle = worker.handle()
-    _full(fake, worker)
+    _full(fake, worker, time)
     var seen = handle.taken()
     var clock = SeamClock(time, THE_SLEEP, hold=False)
     var release = NamedThread[_Release](String("release"), _Release(fake, clock))
