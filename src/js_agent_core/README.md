@@ -102,6 +102,25 @@ assert_false(Bool(cell.try_route()))
 worker.shutdown()
 ```
 
+A wait that another thread ends (`WorkerHandle.wait_room`, `Cell.pause`) reads its clock once for its deadline and
+again just before it sleeps. The tests give it a `SeamClock`: a `ManualClock` that marks one of its readings, so the
+other thread acts only once that reading was taken, and that can hold the reading until the test calls `resume`.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from clock import ManualClock
+from js_agent_core.fake import SeamClock
+
+var time = ManualClock(start_ns=1_000)
+var clock = SeamClock(time, 2, hold=False)
+assert_equal(clock.now_ns(), 1_000)
+assert_false(clock.reached())
+time.advance_ns(5)
+assert_equal(clock.now_ns(), 1_005, "the seam reads the manual clock's time")
+assert_true(clock.reached(), "the second reading was marked")
+assert_true(clock.wait_reached())
+```
+
 ## Health, version and the readiness hook (step J21)
 
 `Health` (`crates/js-agent/src/health.rs`) holds what the session knows about the host and gives one verdict: placeable,

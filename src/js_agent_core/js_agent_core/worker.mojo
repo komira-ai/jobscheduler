@@ -32,9 +32,10 @@
 #   the poller's commands (`try_deliver_commands`, which applies them as
 #   Rust's `apply_commands` does: a lease is not followed), closes the worker,
 #   stops every job, and reads the snapshot and the lines, never waiting. It
-#   counts the orders the thread has taken (`taken`), and `wait_room` waits
-#   until that count moves, so a caller whose delivery found the queue full
-#   knows when to try again.
+#   counts the orders the thread has taken off the queue (`taken`), as they
+#   leave it and before the lifecycle acts on them, with a signal then, and
+#   `wait_room` waits until that count moves, so a caller whose delivery found
+#   the queue full knows when to try again.
 #
 # Built on komira's `async_rt` (step K29): the thread is a `NamedThread`
 # (`js-lifecycle`), the queue an `mpsc` channel with a timed receive on the
@@ -187,7 +188,7 @@ struct _Shared(Movable):
     var lines: List[String]
     var dropped: Int
     var settled: UInt64
-    # The orders the thread has taken from its queue.
+    # The orders the thread has taken off its queue, counted as they leave it.
     var taken: UInt64
     var ended: Bool
     var asked: Optional[String]
@@ -263,10 +264,21 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
                     if next.status != TRY_RECV_OK:
                         break
                     batch.append(next.take_value())
+                self._count_taken(len(batch))
             self._take(batch^)
         ref cell = self.shared[]
         cell.mutex.lock()
         cell.ended = True
+        cell.mutex.unlock()
+        cell.signal.notify()
+
+    def _count_taken(self, orders: Int):
+        """Counts `orders` that left the queue, before the lifecycle acts on
+        them, and gives the signal: a wait for room ends as soon as there is
+        room."""
+        ref cell = self.shared[]
+        cell.mutex.lock()
+        cell.taken += UInt64(orders)
         cell.mutex.unlock()
         cell.signal.notify()
 
@@ -314,7 +326,6 @@ struct _Body[R: Runtime, H: CheckHook, C: Clock & Copyable](ThreadBody):
                 cell.asked = None
         if ticket > cell.settled:
             cell.settled = ticket
-        cell.taken += UInt64(len(batch))
         cell.mutex.unlock()
         cell.signal.notify()
 
@@ -438,7 +449,20 @@ struct WorkerHandle(Movable):
         """Waits until the lifecycle has taken more orders than `seen`, and so
         made room, or has ended; at most `limit_ns` on `clock`, a bound for the
         caller to look at its own state again. True when the wait ended on
-        room or the end."""
+        room or the end.
+
+        The look at the count and the wait on the signal are not one step,
+        and no signal is lost between them: komira's `Condvar` keeps a signal
+        given while nobody waits, and the next wait takes it at once. The kept
+        signal is one for every waiter on the worker's signal: this wait,
+        `close` and `stop_all` waiting for room, and `settle`. When one of
+        them takes it first, this wait ends at the next batch or at its limit.
+        `close` and `stop_all` send their order once they wake, so a batch
+        follows; `settle` sends nothing more, but only the tests settle, and
+        none of them while a wait for room is under way. The other way round,
+        when this wait takes the signal a `close` or `stop_all` waited for,
+        that one waits for the next batch: the poller that called this wait
+        hands its held messages over next, and that batch gives it."""
         var now = clock.now_ns()
         var deadline = now + limit_ns if limit_ns < UInt64.MAX - now else UInt64.MAX
         while True:

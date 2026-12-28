@@ -2,7 +2,9 @@
 # fake.mojo: an in-memory container runtime and check hook for the tests of
 # the lifecycle and its worker, and the helpers that boot them; and, for the
 # tests of the session and the dispatch poller, a scripted transport and a
-# jitter that always draws the same share.
+# jitter that always draws the same share; and, for the tests of a wait that
+# another thread ends, a manual clock that marks one of its readings
+# (`SeamClock`).
 #
 # The port of the fake runtime of crates/js-agent/tests/agent/support/
 # (`FakeRuntime`, `FakeChecks`) and of the start helpers of the worker tests.
@@ -10,13 +12,20 @@
 # lifecycle another. A test may hold every create at a gate, to fill the
 # worker's queue while the lifecycle thread is busy: the waits on the gate
 # are on signals, bounded by a hang guard on the machine's clock.
+#
+# A wait in this package reads its clock before it sleeps (komira's
+# `Condvar.wait_until` does, and so do the waits built on it). A `SeamClock`
+# tells the test when the code under test took a given reading, so another
+# thread acts only once the wait is under way, and can hold that reading
+# until the test lets it go, so the other thread acts at that point of the
+# wait and nowhere else.
 # =============================================================================
 
 from std.memory import ArcPointer
 from std.os.path import realpath
 from std.tempfile import mkdtemp
 
-from clock import ManualClock, MonotonicClock
+from clock import Clock, ManualClock, MonotonicClock
 from sync import Condvar, SpinMutex
 
 from js_types import TextMap
@@ -567,3 +576,103 @@ struct FixedJitter(Jitter, Copyable, Movable):
 
     def up_to(mut self, max: UInt64) -> UInt64:
         return max * self.share // 100
+
+
+# ---- the seam in a wait ------------------------------------------------------
+
+
+struct _Seam(Movable):
+    """What every copy of one `SeamClock` shares, under one lock."""
+
+    var mutex: SpinMutex
+    var reached_signal: Condvar
+    var resume_signal: Condvar
+    var readings: Int
+    var at: Int
+    var hold: Bool
+    var reached: Bool
+    var resumed: Bool
+
+    def __init__(out self, at: Int, hold: Bool):
+        self.mutex = SpinMutex()
+        self.reached_signal = Condvar()
+        self.resume_signal = Condvar()
+        self.readings = 0
+        self.at = at
+        self.hold = hold
+        self.reached = False
+        self.resumed = False
+
+
+struct SeamClock(Clock, Copyable, Movable, Deinitable):
+    """A `ManualClock` that marks its `at`-th reading (counted from 1): the
+    reading says it was reached (`wait_reached`), and with `hold` it waits
+    there until `resume`, bounded by the hang guard. Its time is the manual
+    clock's, which the test still moves; copies share one count."""
+
+    var _time: ManualClock
+    var _seam: ArcPointer[_Seam]
+
+    def __init__(out self, time: ManualClock, at: Int, hold: Bool):
+        """A clock that reads `time` and marks its `at`-th reading."""
+        self._time = time.copy()
+        self._seam = ArcPointer[_Seam](_Seam(at, hold))
+
+    def now_ns(self) -> UInt64:
+        """The manual clock's time, read after the mark when this is the
+        marked reading (so a test that moves the clock at the mark is read)."""
+        ref seam = self._seam[]
+        seam.mutex.lock()
+        seam.readings += 1
+        var mark = seam.readings == seam.at
+        var hold = mark and seam.hold
+        if mark:
+            seam.reached = True
+        seam.mutex.unlock()
+        if mark:
+            seam.reached_signal.notify()
+        if hold:
+            _ = self._wait_for(True)
+        return self._time.now_ns()
+
+    def wait_reached(self) -> Bool:
+        """Waits until the marked reading was taken; false past the hang
+        guard."""
+        return self._wait_for(False)
+
+    def resume(self):
+        """Lets a held reading go on."""
+        ref seam = self._seam[]
+        seam.mutex.lock()
+        seam.resumed = True
+        seam.mutex.unlock()
+        seam.resume_signal.notify()
+
+    def reached(self) -> Bool:
+        """Whether the marked reading was taken."""
+        ref seam = self._seam[]
+        seam.mutex.lock()
+        var reached = seam.reached
+        seam.mutex.unlock()
+        return reached
+
+    def _wait_for(self, resumed: Bool) -> Bool:
+        """Waits until the reading is resumed (`resumed`) or reached; false
+        past the hang guard."""
+        var guard = MonotonicClock()
+        var deadline = guard.now_ns() + FAKE_GUARD_NS
+        ref seam = self._seam[]
+        while True:
+            seam.mutex.lock()
+            var done = seam.resumed if resumed else seam.reached
+            seam.mutex.unlock()
+            if done or not self._signal(resumed, guard, deadline):
+                return done
+
+    def _signal(self, resumed: Bool, guard: MonotonicClock, deadline: UInt64) -> Bool:
+        """Waits for the resume's signal (`resumed`) or the mark's; false past
+        `deadline` on `guard`."""
+        ref seam = self._seam[]
+        if resumed:
+            return seam.resume_signal.wait_until(guard, deadline)
+        return seam.reached_signal.wait_until(guard, deadline)
