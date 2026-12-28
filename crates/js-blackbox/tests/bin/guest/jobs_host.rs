@@ -5,8 +5,7 @@
 //! what the stand-ins heard.
 //!
 //! - The package installed (guest/system.rs), and its scratch root an XFS file system with
-//!   project quota, as a farm host's scratch disk (a crun agent starts no job without one): a
-//!   disk image on a tmpfs of its own, so the guest's root keeps its space.
+//!   project quota, as a farm host's scratch disk (guest/disk.rs).
 //! - The provider's roots: `/trees`, a FUSE file system in tierstore's place (guest/fuse_root.rs),
 //!   whose root refuses to be listed as tierstore's does, and `/put`, a tmpfs a job's put
 //!   directories are made in, each on a file system of its own.
@@ -38,14 +37,13 @@ use js_blackbox::jobs_mode::{
 };
 use js_testkit::mount_provider::{FakeProvider, Kind, Seen as Call};
 use js_testkit::oci_registry::{Artifact, Fixture};
-use nix::mount::{MsFlags, mount};
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 use crate::agent::{self, HOST_ID};
 use crate::fuse_root::Root;
 use crate::standin::Standin;
-use crate::{image, job, system};
+use crate::{disk, image, job, system};
 
 /// The FUSE root's mount point: the agent's `--mount-root-ro=trees=`.
 const TREES: &str = "/trees";
@@ -61,18 +59,6 @@ const PROVIDER_NEXT: &str = "/run/js-blackbox-provider-next";
 
 /// The socket's name in its directory (js-testkit's `FakeProvider` binds `mp.sock`).
 const SOCKET: &str = "mp.sock";
-
-/// The tmpfs that holds the scratch disk's image.
-const DISK_DIR: &str = "/run/js-blackbox-disk";
-
-/// The scratch disk's image, sparse.
-const DISK: &str = "/run/js-blackbox-disk/scratch.xfs";
-
-/// The scratch disk's size.
-const DISK_BYTES: u64 = 1 << 30;
-
-/// The package's scratch mount point (`ConditionPathIsMountPoint=` of its unit).
-const SCRATCH: &str = "/var/lib/js-agent/scratch";
 
 /// The package's job user, whose first subordinate range the agent maps a job's ids into.
 const JOB_USER: &str = "jsjob";
@@ -122,8 +108,8 @@ impl JobsHost {
     /// A line naming the step that failed.
     pub fn start(root: &Path) -> Result<JobsHost, String> {
         system::install(root)?;
-        scratch_disk()?;
-        tmpfs(Path::new(PUTS), "size=64m,mode=0755")?;
+        disk::scratch_disk()?;
+        disk::tmpfs(Path::new(PUTS), "size=64m,mode=0755")?;
         let job_ids = (
             first_id("/etc/subuid")? + CONTAINER_ID,
             first_id("/etc/subgid")? + CONTAINER_ID,
@@ -517,36 +503,4 @@ fn first_id(file: &str) -> Result<u32, String> {
         })
         .next()
         .ok_or_else(|| format!("{file} gives {JOB_USER} no range of 65536 ids"))
-}
-
-/// Mounts a tmpfs with the options `options` at `at`, made when missing.
-fn tmpfs(at: &Path, options: &str) -> Result<(), String> {
-    fs::create_dir_all(at).map_err(|e| format!("make {}: {e}", at.display()))?;
-    mount(
-        Some("tmpfs"),
-        at,
-        Some("tmpfs"),
-        MsFlags::MS_NOSUID | MsFlags::MS_NODEV,
-        Some(options),
-    )
-    .map_err(|e| format!("mount a tmpfs at {}: {e}", at.display()))
-}
-
-/// Gives the package's scratch mount point an XFS file system mounted with project quota, on a
-/// sparse image in a tmpfs of its own, and makes the package's directories on it again.
-fn scratch_disk() -> Result<(), String> {
-    tmpfs(Path::new(DISK_DIR), "size=1200m,mode=0700")?;
-    File::create(DISK)
-        .and_then(|disk| disk.set_len(DISK_BYTES))
-        .map_err(|e| format!("make {DISK}: {e}"))?;
-    system::run("/usr/sbin/mkfs.xfs", &["-q", DISK])?;
-    system::run(
-        "/usr/bin/mount",
-        &["-t", "xfs", "-o", "loop,prjquota", DISK, SCRATCH],
-    )?;
-    system::run(
-        "systemd-tmpfiles",
-        &["--create", "/usr/lib/tmpfiles.d/js-agent-crun.conf"],
-    )
-    .map(|_| ())
 }

@@ -1,0 +1,1 @@
+{"host_id":"mac-01","epoch":9,"session":"session-0001","acks":[{"kind":"start","allocation_id":"0123456789abcdef0123456789abcdef"},{"kind":"stop","allocation_id":"fedcba9876543210fedcba9876543210"}]}

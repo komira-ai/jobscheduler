@@ -76,6 +76,10 @@ BLACKBOX_VM_TESTS = [
     # contract (per-slot ids, a provider that restarts, the classes of its answers, the shapes of
     # its paths, a root that dies, a start refused then placed again).
     "//crates/js-blackbox:agent_jobs_mode",
+    # The released buildrules' job-build as a build target's job of the released agent, behind its
+    # allow-list, with the released tierstore as its store: an admitted, pinned download lands
+    # there, a refused host and a wrong pin store nothing, and a stored download is not made again.
+    "//crates/js-blackbox:job_downloads",
     # The host's contract: the host memory the agent reports leaves out what the kernel can take
     # back (its reclaimable slab and page cache).
     "//crates/js-blackbox:memory_reading",
@@ -97,15 +101,56 @@ test_suite(
     tests = BLACKBOX_BOOKED,
 )
 
+# The pages of the documentation, README.md and every page of docs/, which js_config's test_docs.mojo reads: every
+# TOML block of a page holds only keys the server knows, and every pool file of a page loads.
+filegroup(
+    name = "docs_pages",
+    srcs = glob([
+        "README.md",
+        "docs/**/*.md",
+    ]),
+    visibility = ["//src/js_config:"],
+)
+
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
 # `:ci` (.github/workflows/farm.yml). Building a package runs its tests and its README's examples first,
-# and the package exists only when they all pass. One line per package, sorted.
+# and the package exists only when they all pass. With them, the release's archive of the Mojo `js`
+# (`//src/js_cli:js_release`, written only once its checks passed) and the job service's client cases run by
+# that program against the Rust server (`//src/js_cli:client_cases`). One line per target, sorted.
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_host:js_agent_host",
+        "//src/js_bundle:js_bundle",
+        "//src/js_caps:js_caps",
+        "//src/js_cli:client_cases",
+        "//src/js_cli:js",
+        "//src/js_cli:js_cli",
+        "//src/js_cli:js_release",
+        "//src/js_client:js_client",
+        "//src/js_config:js_config",
+        "//src/js_elastic:js_elastic",
+        "//src/js_elastic_conformance:js_elastic_conformance",
+        "//src/js_elastic_fake:js_elastic_fake",
+        "//src/js_hostbook:js_hostbook",
         "//src/js_job_surface:js_job_surface",
+        "//src/js_jobs:js_jobs",
+        "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_mac_pool:js_mac_pool",
+        "//src/js_mac_provision:js_mac_provision",
+        "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
+        "//src/js_sched:js_sched",
+        "//src/js_sizing:js_sizing",
+        "//src/js_state:js_state",
+        "//src/js_state_conformance:js_state_conformance",
+        "//src/js_state_testdb:js_state_testdb",
+        "//src/js_supervise:js_supervise",
+        "//src/js_treestore:js_treestore",
         "//src/js_types:js_types",
+        "//src/js_whole:js_whole",
+        "//src/js_wire:js_wire",
     ],
 )
 

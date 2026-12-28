@@ -1,0 +1,1 @@
+{"host_id":"mac-01","epoch":9,"session":"session-0001","phase":"preparing","held":[],"results":[],"exclusive_refused":{"lease_id":"7-1","code":"not-quiet","detail":"the host is not quiet"},"log_grant_state":{"stale":false}}

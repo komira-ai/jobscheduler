@@ -49,7 +49,7 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    runner (`cargo xtask release macos-leg` builds the three binaries and checks each one's minimum
    macOS and version), or, when the repository variable `MACOS_ON_FARM` is `true`, by the call job
    `macos-farm` on a Mac of the build farm from a Linux runner ([mac-farm.md](mac-farm.md)); the two
-   upload the same artifact and exactly one runs. `vm-files` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM files of js-agent's amd64 package (`buck2 build //packaging/js-agent-vm:files --out <dir>`, `packaging/js-agent-vm/README.md`), which only the farm can build, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset). `deb-amd64` needs `build` and `vm-files`, unpacks the released x86_64 `js-agent` binary and makes `js-agent_X.Y.Z_amd64.deb` with `cargo xtask release deb ... --vm <dir>`, which checks the package's VM files after writing it (`js_vm_image::payload_read::check`); `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `sums` writes one `SHA256SUMS` over the archives, the two Debian packages and the two images.
+   upload the same artifact and exactly one runs. `vm-files` (a call of `farm.yml`, [farm.md](farm.md)) has the build farm build the VM files of js-agent's amd64 package (`buck2 build //packaging/js-agent-vm:files --out <dir>`, `packaging/js-agent-vm/README.md`), which only the farm can build, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset). `deb-amd64` needs `build` and `vm-files`, unpacks the released x86_64 `js-agent` binary and makes `js-agent_X.Y.Z_amd64.deb` with `cargo xtask release deb ... --vm <dir>`, which checks the package's VM files after writing it (`js_vm_image::payload_read::check`); `sums` needs it, so while the farm cannot be reached no `SHA256SUMS` is made and nothing is published. `js-mojo` (a call of `farm.yml` too) has the build farm build the Mojo `js` (step J5 of [design/mojo-jobscheduler.md](design/mojo-jobscheduler.md)) as komira's bundle tarball, `buck2 build //src/js_cli:js_release -c js.release_version=X.Y.Z --out <file>`, and uploads it as the artifact `dist-js-mojo`, which `sums` takes with the other release files. The build writes the archive only once its checks passed (`crates/js-mojo-release`): every library its ELF files need beyond glibc's is shipped in the archive, their run paths stay inside it, and its `bin/js --version` prints the release version. `sums` needs `js-mojo` too, so while the farm cannot be reached no `SHA256SUMS` is made. `sums` writes one `SHA256SUMS` over the archives, the Mojo archive, the two Debian packages and the two images.
 5. artifacts.yml's `attest` attests every archive and Debian package with build provenance
    (`actions/attest-build-provenance`, from `SHA256SUMS`), after refusing sums other than the ones
    `sums` made and files that differ from them; it then attests each Debian package and each image
@@ -284,13 +284,14 @@ For version `X.Y.Z`:
 | `js-agent-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-agent` binary for arm64 Linux hosts and `LICENSE` |
 | `js-bundle-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-bundle` binary for arm64 Linux hosts and `LICENSE` |
 | `js-mdm-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the `js-mdm` binary for arm64 Linux hosts and `LICENSE` |
+| `js-X.Y.Z-linux-x86_64.tar.gz` | the client `js` built from Mojo (step J5 of [design/mojo-jobscheduler.md](design/mojo-jobscheduler.md)): komira's bundle, the launcher `bin/js`, the program and its libraries under `lib/`; needs glibc 2.34 or newer and an x86-64-v3 CPU; for operators to try against the Rust server; the Rust `js` archives stay the supported client |
 | `js-agent_X.Y.Z_amd64.deb` | the Debian package of `js-agent` for x86_64 Linux hosts (below); it carries the VM files (`js-vmm`, Firecracker and the guest image), which the build farm builds |
 | `js-agent_X.Y.Z_arm64.deb` | the Debian package of `js-agent` for arm64 Linux hosts; it carries no VM file |
 | `js-agent_X.Y.Z_<arch>.deb.sigstore.json` | for each of the two Debian packages, the Sigstore bundle of its own build provenance attestation |
 | `js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar` | the `js-lease-server` container image for x86_64 Linux hosts, an OCI image layout that `docker load` reads (below) |
 | `js-lease-server-X.Y.Z-aarch64-unknown-linux-musl.oci.tar` | the same image for arm64 Linux hosts |
 | `js-lease-server-X.Y.Z-<target>.oci.tar.sigstore.json` | for each of the two images, the Sigstore bundle of its own build provenance attestation |
-| `SHA256SUMS` | SHA-256 of the thirteen archives, the two Debian packages and the two images (not of the bundles) |
+| `SHA256SUMS` | SHA-256 of every archive, the two Debian packages and the two images (not of the bundles) |
 
 Each archive unpacks to a directory named like the archive without `.tar.gz`.
 
@@ -741,7 +742,7 @@ The Mac manifest is the Linux one (`minHostkeeper`, `installerBounds`, the hook'
 The `release_link` (`/var/lib/hostkeeper/packages/js-agent/current`), and `flags_file`
 are the Linux values (a manifest that still carries `token_file` passes; the key is ignored). The Mac archives (`*-aarch64-apple-darwin.tar.gz`) are released as before, except that there is no `js-mac-session` archive and no `js-mac-provision` archive any more. The params of an earlier release's manifest that name `helper_unit` or `socket_group` are ignored by the hook, and the hook's cutover boots out the retired job `js-agent.session` and removes its plist (`packaging/js-agent-macos/README.md`, "What hostkeeper does").
 
-The Linux binaries are statically linked against musl, for both architectures (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`), so each runs on any Linux host of its architecture, including `gcr.io/distroless/cc-debian12`. Each Linux target is built natively on a GitHub-hosted runner of its architecture (`ubuntu-24.04` for x86_64, `ubuntu-24.04-arm` for arm64), with no cross linker and no emulation, so the `--version` check runs every binary on a host of the kind it is for, and the static check (no `NEEDED` entry in `readelf -d`) is the same for both. The TLS stack (rustls with ring) needs a C compiler for ring, which the workflow gets from `musl-tools` on both Linux runners, its packages pinned by version and SHA-256 in `.github/debs/musl-tools.toml` and installed with `dpkg` after `cargo xtask debs` took them from the actions cache or, when the cache missed, from the pinned mirrors (on the arm64 runner a link gives its `musl-gcc` the name `aarch64-linux-musl-gcc`, the one the `cc` crate looks for there); musl itself needed no crate code change (the Mac build needed one: `js` draws its run label and `js-agent` its retry jitter through the `getrandom` crate, which both targets share). The macOS assets (`aarch64-apple-darwin`) are built on a `macos-15` runner, or on a Mac of the build farm when `MACOS_ON_FARM` is `true` ([mac-farm.md](mac-farm.md)), with `MACOSX_DEPLOYMENT_TARGET=11.0` pinned (the build fails if a binary's minimum macOS is above it) and are dynamically linked against the system libraries, as every Mac binary is; there is no macOS `js-lease-server`. `js-mac-provision`, `js-mac-session` and `js-mac-pool` are libraries (`js-mac-provision` and `js-mac-session` are linked into `js-agent` and have no program; the package's pf job runs the agent's hidden verb `__pf-anchor`) and `js-mac-probe` runs only on hosted CI runners, so neither is shipped. The darwin binaries of the release archives are not codesigned or notarized. The one program inside the Mac installer package (`js-agent`) is signed, see "macOS" below. The Mac agent refuses `--container-bin`, whose post-job checks read `/proc`.
+The Linux binaries of the Rust programs are statically linked against musl, for both architectures (`x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`), so each runs on any Linux host of its architecture, including `gcr.io/distroless/cc-debian12`. Each Linux target is built natively on a GitHub-hosted runner of its architecture (`ubuntu-24.04` for x86_64, `ubuntu-24.04-arm` for arm64), with no cross linker and no emulation, so the `--version` check runs every binary on a host of the kind it is for, and the static check (no `NEEDED` entry in `readelf -d`) is the same for both. The TLS stack (rustls with ring) needs a C compiler for ring, which the workflow gets from `musl-tools` on both Linux runners, its packages pinned by version and SHA-256 in `.github/debs/musl-tools.toml` and installed with `dpkg` after `cargo xtask debs` took them from the actions cache or, when the cache missed, from the pinned mirrors (on the arm64 runner a link gives its `musl-gcc` the name `aarch64-linux-musl-gcc`, the one the `cc` crate looks for there); musl itself needed no crate code change (the Mac build needed one: `js` draws its run label and `js-agent` its retry jitter through the `getrandom` crate, which both targets share). The one exception is the Mojo `js` archive (`js-X.Y.Z-linux-x86_64.tar.gz`): the Mojo program links its libraries dynamically and ships them under `lib/` (Mojo's runtime and the C++ runtime), so the static check does not apply to it, and its build refuses an archive that needs a library it does not ship. The macOS assets (`aarch64-apple-darwin`) are built on a `macos-15` runner, or on a Mac of the build farm when `MACOS_ON_FARM` is `true` ([mac-farm.md](mac-farm.md)), with `MACOSX_DEPLOYMENT_TARGET=11.0` pinned (the build fails if a binary's minimum macOS is above it) and are dynamically linked against the system libraries, as every Mac binary is; there is no macOS `js-lease-server`. `js-mac-provision`, `js-mac-session` and `js-mac-pool` are libraries (`js-mac-provision` and `js-mac-session` are linked into `js-agent` and have no program; the package's pf job runs the agent's hidden verb `__pf-anchor`) and `js-mac-probe` runs only on hosted CI runners, so neither is shipped. The darwin binaries of the release archives are not codesigned or notarized. The one program inside the Mac installer package (`js-agent`) is signed, see "macOS" below. The Mac agent refuses `--container-bin`, whose post-job checks read `/proc`.
 
 Not yet proven: that the Mac archives come out byte-identical when a partly published release is re-run, nor that the Linux arm64 ones do when they are built again on a hosted arm64 runner. The Linux archives of both architectures are held to this by the comparison in `publish`, as every archive is; for the Mac ones and the Linux arm64 ones it is watched on the first real release. `crates/xtask/tests/release_archive_compat.rs` checks the archiving half for the arm64 agent archive: the workflow's `tar` options and `gzip -n` make the same bytes from the same files, whatever the working directory and the files' own times.
 
@@ -760,7 +761,7 @@ gh attestation verify js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.tar.gz -R 
 
 `git rev-parse` needs a clone with the tags; without one, the commit is the one the release page shows
 for the tag. For the client, use `-p 'js-[0-9]*-x86_64-unknown-linux-musl.tar.gz'` instead
-(`js-[0-9]*` keeps the other archives out of the match), and for the agent
+(`js-[0-9]*` keeps the other archives out of the match, the Mojo archive too), for the Mojo client `-p 'js-[0-9]*-linux-x86_64.tar.gz'`, and for the agent
 `-p 'js-agent-*-x86_64-unknown-linux-musl.tar.gz'` (the Debian package: `-p 'js-agent_*_amd64.deb'`), and for the bundle tool `-p 'js-bundle-*-x86_64-unknown-linux-musl.tar.gz'`. The server archive pattern `js-lease-server-*-x86_64-unknown-linux-musl.tar.gz` leaves the image out; the image has its own, below.
 
 On an arm64 Linux host, write `aarch64-unknown-linux-musl` where these say `x86_64-unknown-linux-musl`,
@@ -962,7 +963,8 @@ It is one of the gate's tests (the suite `//:blackbox`, step 8a).
 
 `//crates/js-blackbox:vm_jobs` is a `blackbox_test` of the same package that books a VM of its own
 (2 CPUs, 4 GiB) from the guest image the host's contract tests book (`:farm_guest`, see "The host's
-contract tests" below), with the same Debian 12 `uidmap` and `libsubid4` beside the package. Its
+contract tests" below), with the same Debian 12 `uidmap` and `libsubid4` and the Debian 13
+`xfsprogs`, `liburcu8t64` and `libinih1` of the jobs-mode suite beside the package. Its
 driver, the binary `js-blackbox-vm-jobs` (`crates/js-blackbox/tests/bin/vm_jobs.rs`), runs as the
 guest's root user and installs the package as those tests do
 (`crates/js-blackbox/tests/bin/guest/system.rs`). Where they put a stand-in of the agent's wire in
@@ -972,7 +974,11 @@ js-lease-server, in the driver's process, with a pool of its own
 does. The driver writes hostkeeper's facts and identity and the flags file: the farm's connection
 part and a job part (`crates/js-blackbox/vm/js-agent-jobs.flags`) whose image comes from a
 registry of the driver's on the guest's loopback and whose tierstore is a stand-in mount provider
-of the driver's. It starts the agent with the package's own `js-agent-crun.service`. Each job runs
+of the driver's. It gives the scratch mount point an XFS file system with project quota and the
+guest a swap, as the downloads suite does (`crates/js-blackbox/tests/bin/guest/disk.rs`,
+`guest/swap.rs`): a crun agent starts no job without the one, and the job service places no job on
+a host whose jobs' slice is capped and that reports no swap. It starts the agent with the
+package's own `js-agent-crun.service`. Each job runs
 `/bin/sh` from an image of the guest's own shell and C library, in one layer.
 
 | Scenario | Passes when |
@@ -1019,9 +1025,14 @@ of its own on a Linux host of the build farm (`vm_image`), the farm's Linux VM g
 released js-agent `.deb` onto the guest's root (pinned to a release, and replaced by `-c
 blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` as the
 other tests' are), with Debian 12's `uidmap` and `libsubid4`, which the agent's crun runtime needs
-and the guest lacks. The driver then does what dpkg and the postinst do beyond the package's files
+and the guest lacks; the slice-containment test, whose jobs run, also gets Debian 13's `xfsprogs`,
+`liburcu8t64` and `libinih1`, and its driver gives the scratch mount point an XFS file system with
+project quota (`crates/js-blackbox/tests/bin/guest/disk.rs`), without which a crun agent starts no
+job. The driver then does what dpkg and the postinst do beyond the package's files
 (the set-uid bit of `newuidmap` and `newgidmap`, the job user, its subordinate ids, the tmpfiles
-file, the scratch mount point) and starts the package's own `js-agent-crun.service` through the
+file, the scratch mount point), mounts a tmpfs of its own at the agent's state root (the agent
+refuses a state root on its scratch root's file system, and a farm host keeps the two on disks of
+their own; the guest has one disk), and starts the package's own `js-agent-crun.service` through the
 guest's systemd, in the package's `jobscheduler.slice` with the package's drop-in. In the job
 service's place is a stand-in on the guest's loopback that welcomes the agent, reads its
 heartbeats, and starts and stops the jobs the test asks for; no other program of this repository
@@ -1090,6 +1101,44 @@ A job's fault is the job service's own classing of the refusal code (`js_types::
 conditions are the header of `crates/js-blackbox/src/jobs_mode.rs`. Its tests, and those of the
 FUSE root's protocol, are `crates/js-blackbox/tests/jobs_mode.rs` and `tests/fuse.rs`, which ci.yml
 runs with the workspace.
+
+## The downloads suite
+
+`//crates/js-blackbox:job_downloads` holds three releases together to what a build target's download
+promises: the job reaches only what its host's allow-list admits, only the pinned bytes are stored,
+and a download that is stored is not made again. It is a `blackbox_test` that books a VM of its own
+(2 CPUs, 4 GiB) from `:farm_guest`, with the released js-agent `.deb` (pinned, and replaced by `-c
+blackbox.js_agent_url=...` and the rest as the other tests' is), the released buildrules and
+tierstore `.deb`s (pinned in `crates/js-blackbox/BUCK`), and what the agent needs that the guest
+lacks: Debian 12's `uidmap` and Debian 13's `xfsprogs` and `nftables`, with the libraries they link.
+It is one of `//:blackbox`'s tests where the farm books VMs; no pull request runs it.
+
+Its driver, the binary `js-blackbox-job-downloads` (`crates/js-blackbox/tests/bin/job_downloads.rs`),
+runs as the guest's root user. It starts the agent with the package's own `js-agent-crun.service` on
+an XFS scratch disk, with a swap and zswap on as a farm host has (the job service places no job on a
+host whose jobs' slice is capped, as the package caps it, and that reports no swap), with the farm's connection flags, in a session over TLS with this repository's
+js-lease-server (in the driver's process), to which the agent presents its host certificate. A client of the class
+`target` submits the jobs at the network level `allow-list`, so each reaches the endpoints of
+`--egress-target-allow` alone. Each job runs `buildrules job-build` of a target with one
+`download_file` and one written file, with the bucket of tierstore's S3 front as its store. The store
+and two download hosts of the driver's, which count the connections they take, are in a second
+network namespace of the guest behind a veth pair: the agent's firewall refuses a job every address
+of the guest itself, and forwards it to these as it does to a farm host's endpoints. The driver
+reads the store with signed requests of its own, and the firewall's rules and their counts with `nft`.
+
+The first three cases run with an allow-list of the store and one download host. Then the agent is
+started again with an allow-list of the store alone, and the last two run.
+
+| Case | Passes when |
+|---|---|
+| a host the allow-list refuses | the job ends exit 1, its standard error the one line that names the download, `NetworkUnreachable` and the URL; the store, empty before, still lists nothing; the host, which serves the pinned bytes, took no connection; and the count of the firewall's `default-reject` rule grew |
+| a pin the bytes do not have | the job ends exit 1, its standard error naming `PinMismatch`, the URL, the SHA-256 of the bytes and the pinned one, and that nothing was stored; the store still lists nothing; the host took one connection |
+| a download that is admitted and matches | the job ends exit 0 having run its two actions; the store holds the blob under its SHA-256 with the host's bytes, an action's record that names it, and the target's record under the job's key; the host took one connection |
+| the same download again, every download host refused | a target with another key and the same pinned file ends exit 0 having run its written file's action alone; no host took a connection, and no rule of the firewall that refuses counted a packet |
+| a download not in the store, every download host refused | the job ends as the first case's does, on the host the third case downloaded from, so the allow-list of the case before it does refuse that host |
+
+The pass conditions are the header of `crates/js-blackbox/src/downloads.rs`; its tests,
+`crates/js-blackbox/tests/downloads.rs`, run in ci.yml with the workspace.
 
 ## The black-box test of the released lease server
 

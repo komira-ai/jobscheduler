@@ -47,6 +47,13 @@
 //! unit, and takes its jobs from this repository's job service. What it
 //! judges by and builds from is the module [`vm`], whose header gives its pass conditions.
 //!
+//! # The downloads suite, in a VM
+//!
+//! `job_downloads` (driver tests/bin/job_downloads.rs) runs the released buildrules' `job-build` as a
+//! build target's job on the same package's agent, behind its allow-list, with the released
+//! tierstore's S3 front as the job's store. What it judges by is the module [`downloads`], whose
+//! header gives its pass conditions.
+//!
 //! # The install smoke
 //!
 //! A second test of the same package, `//crates/js-blackbox:install_smoke` (driver
@@ -94,6 +101,7 @@
 //! [`jobs_mode`], whose header gives its pass conditions; the FUSE root's protocol and tree are
 //! the module [`fuse`].
 
+pub mod downloads;
 pub mod fuse;
 pub mod jobs_mode;
 mod meminfo;

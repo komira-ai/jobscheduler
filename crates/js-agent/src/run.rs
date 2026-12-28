@@ -40,8 +40,11 @@
 //! and no result is waited for, except a VM run's: the next process does not adopt a VM but
 //! destroys it at its start, so the hand-over waits for every VM run to end (by itself, or at
 //! its wall-time limit, which the worker still enforces) and heartbeats meanwhile, so the
-//! run's result reaches the server. When [`Drain::wait`] passes before the worker parks with
-//! no VM run left (counted from when the last one ended), or at a second stop request, the
+//! run's result reaches the server. A request that asks for the VM runs to be stopped
+//! ([`Handover::AskedStoppingVms`]) has each stopped as soon as it runs instead (`killed`,
+//! detail `host-stop`: the server ends it lost and runs it again), and [`Drain::wait`] is then
+//! counted from the start of the hand-over. When [`Drain::wait`] passes before the worker parks
+//! with no VM run left (counted from when the last one ended), or at a second stop request, the
 //! loop ends all the same and says so: what was under way is then the next process's, as
 //! after a crash. A file that is there but not of its form is not a request:
 //! the stop drains, and the log says why. However a handover or a drain of a session with jobs
@@ -308,7 +311,12 @@ fn print(session: &Session<'_>, log: &mut dyn Write) {
 fn stop(session: &mut Session<'_>, sleeper: &mut dyn Sleeper, log: &mut dyn Write) -> Exit {
     match session.drain_plan() {
         Some(plan) => match session.handover() {
-            Handover::Asked => hand_over(session, plan, sleeper, log, Ends::Stopped),
+            Handover::Asked => {
+                hand_over(session, plan, sleeper, log, (Ends::Stopped, VmRuns::Wait))
+            }
+            Handover::AskedStoppingVms => {
+                hand_over(session, plan, sleeper, log, (Ends::Stopped, VmRuns::Stop))
+            }
             Handover::Absent => {
                 let plan = bounded(session, plan, log);
                 let exit = drain_jobs(session, plan, sleeper, log);
@@ -377,7 +385,14 @@ fn replace(
         return None;
     };
     match session.handover() {
-        Handover::Asked => Some(hand_over(session, plan, sleeper, log, Ends::Replaced)),
+        Handover::Asked => {
+            let how = (Ends::Replaced, VmRuns::Wait);
+            Some(hand_over(session, plan, sleeper, log, how))
+        }
+        Handover::AskedStoppingVms => {
+            let how = (Ends::Replaced, VmRuns::Stop);
+            Some(hand_over(session, plan, sleeper, log, how))
+        }
         Handover::Absent => {
             let _ = writeln!(
                 log,
@@ -409,6 +424,31 @@ impl Ends {
         match self {
             Self::Stopped => Exit::Stopped,
             Self::Replaced => Exit::Replaced,
+        }
+    }
+}
+
+/// What a handover does with the VM runs, which the next process does not adopt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VmRuns {
+    /// It waits until each has ended, however long that takes.
+    Wait,
+    /// It stops them, and the server runs them again.
+    Stop,
+}
+
+impl VmRuns {
+    /// The line that says so, the first time one holds the handover.
+    fn line(self) -> &'static str {
+        match self {
+            Self::Wait => {
+                "handing over: a VM run is waited for until it ends, however long that takes: \
+                 the next process cannot adopt it"
+            }
+            Self::Stop => {
+                "handing over: the VM runs are stopped (killed, host-stop) and the server runs \
+                 them again: the next process cannot adopt them"
+            }
         }
     }
 }
@@ -452,9 +492,9 @@ fn hand_over(
     plan: Drain,
     sleeper: &mut dyn Sleeper,
     log: &mut dyn Write,
-    ends: Ends,
+    how: (Ends, VmRuns),
 ) -> Exit {
-    let exit = hand_runs_over(session, plan, sleeper, log, ends);
+    let exit = hand_runs_over(session, plan, sleeper, log, how);
     leaving(session, log, exit)
 }
 
@@ -474,16 +514,17 @@ fn leaving(session: &Session<'_>, log: &mut dyn Write, exit: Exit) -> Exit {
     exit
 }
 
-/// The handover of the runs, see the module documentation; it ends with `ends`, except that a
-/// stop request during it ends it with [`Exit::Stopped`]. Time passes only in `sleeper`, and is
-/// counted as the waits asked for; a replace request during it is ignored and ends the wait it
-/// came in, so the next heartbeat is sent at once.
+/// The handover of the runs, see the module documentation, which does with the VM runs what
+/// `vms` says; it ends with `ends`, except that a stop request during it ends it with
+/// [`Exit::Stopped`]. Time passes only in `sleeper`, and is counted as the waits asked for; a
+/// replace request during it is ignored and ends the wait it came in, so the next heartbeat is sent
+/// at once.
 fn hand_runs_over(
     session: &mut Session<'_>,
     plan: Drain,
     sleeper: &mut dyn Sleeper,
     log: &mut dyn Write,
-    ends: Ends,
+    (ends, vms): (Ends, VmRuns),
 ) -> Exit {
     session.begin_drain();
     let _ = writeln!(
@@ -500,7 +541,10 @@ fn hand_runs_over(
         };
         // Asked after the heartbeat, so the worker has the reply's stops and acknowledgements
         // before it looks.
-        let answer = session.park_jobs(PARK_WAIT);
+        let answer = match vms {
+            VmRuns::Wait => session.park_jobs(PARK_WAIT),
+            VmRuns::Stop => session.park_jobs_stopping_vms(PARK_WAIT),
+        };
         let holding = answer == Some(Parked::Holding);
         if !holding && answer != Some(Parked::Busy) {
             let _ = writeln!(
@@ -511,20 +555,18 @@ fn hand_runs_over(
         }
         if holding && !told_holding {
             told_holding = true;
-            let _ = writeln!(
-                log,
-                "js-agent: handing over: a VM run is waited for until it ends, however long \
-                 that takes: the next process cannot adopt it"
-            );
+            let _ = writeln!(log, "js-agent: {}", vms.line());
         }
-        // A VM run holds the hand-over past its wait, which counts again from when none runs
-        // (its cleanup is then under way): only a stop request ends it while one runs.
-        waited = match holding {
+        // A VM run that is waited for holds the hand-over past its wait, which counts again from
+        // when none runs (its cleanup is then under way): only a stop request ends it while one
+        // runs. One that is stopped does not: its stop counts as any other's.
+        let held = holding && vms == VmRuns::Wait;
+        waited = match held {
             true => Duration::ZERO,
             false => waited.saturating_add(after),
         };
-        let stopped = (holding || waited < plan.wait) && sleeper.sleep(after) == Wake::Stop;
-        if (!holding && waited >= plan.wait) || stopped {
+        let stopped = (held || waited < plan.wait) && sleeper.sleep(after) == Wake::Stop;
+        if (!held && waited >= plan.wait) || stopped {
             let _ = writeln!(log, "js-agent: {}", left_under_way(answer));
             return if stopped { Exit::Stopped } else { ends.exit() };
         }

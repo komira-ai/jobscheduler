@@ -147,6 +147,14 @@ impl Files {
         Files::new(argv, client_token, server_pem)
     }
 
+    /// Gives the client `kbf` of the control host's command line the class `target`, so that its
+    /// jobs are build targets', in files [`Files::write`] wrote under `dir`: the file of its token.
+    pub fn target_client(&mut self, dir: &Path) -> PathBuf {
+        self.argv
+            .extend(["--client-class", "kbf=target"].map(str::to_owned));
+        dir.join("server-private").join("kbf-client-token")
+    }
+
     /// The port the agents reach the server by, as an address on the loopback, where the router
     /// sends the agent.
     pub fn agent_addr(&self) -> std::net::SocketAddr {

@@ -10,14 +10,15 @@ The lane is additive and advisory. `.github/workflows/farm.yml` runs it on every
 on every pull request from a branch of this repository (not a fork's, not Dependabot's). No check
 of it is required, and a build farm outage turns it red and holds nothing.
 
-Two uses of it hold the release back. The first is the VM files of the release's js-agent amd64 package: `artifacts.yml` calls
+Three uses of it hold the release back. The first is the VM files of the release's js-agent amd64 package: `artifacts.yml` calls
 `farm.yml` as its job `vm-files` with `vm_files: true` and no target,
 and the last step runs `buck2 build //packaging/js-agent-vm:files --out <dir>`, which builds the
 files, and uploads the directory as the artifact `js-agent-vm-files` (not a release asset;
 [release.md](release.md), step 4). The job `deb-amd64` needs it and `sums` needs `deb-amd64`, so while the build farm
 cannot be reached the release makes no `SHA256SUMS` and publishes nothing; re-run the failed jobs
 once the farm answers. The job signs nothing: `attest` of `artifacts.yml` attests the package. The
-second is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
+second is the Mojo `js`'s archive: `artifacts.yml` calls `farm.yml` as its job `js-mojo` with `js_release_version` set to the release version and no target, the last step runs `buck2 build //src/js_cli:js_release -c js.release_version=<version> --out <file>`, which writes komira's bundle tarball `js-<version>-linux-x86_64.tar.gz` only once its checks passed, and the step after it uploads the file as the artifact `dist-js-mojo`, a release file that `sums` takes; `sums` needs the job, so the farm's outage holds the release back here too. The
+third is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
 and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
 last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo //:docs
@@ -58,7 +59,8 @@ The members listed below leave out some of these steps. The summary line must re
    (`images/vm-guest/README.md`), and
    `//packaging/js-agent-vm:files`, the VM files of js-agent's amd64 package
    (`packaging/js-agent-vm/README.md`). A pull request's run
-   builds it and uploads nothing: only a call with `vm_files` uploads the directory.
+   builds it and uploads nothing: only a call uploads, with `vm_files` the directory of the VM files and with
+   `js_release_version` the Mojo `js`'s archive (`//src/js_cli:js_release` takes the place of the build above).
 
 `//:mojo` (the root `BUCK`) is every Mojo package under `src/`, built with komira's Mojo rules
 (komira is the git external cell `komira`, pinned by commit in `.buckconfig`;
@@ -263,7 +265,8 @@ time limits to:
 - across every workflow, no `run:` that runs buck2 but that stop, which reaches no farm: a buck2
   command anywhere else would have no watchdog;
 - every step of the job with a `timeout-minutes` of its own, a whole number from 1, under the
-  job's 150.
+  job's 360; the build of the `buildrules` command line with at least the 184 it takes after a
+  buildrules move; and the job's limit above those of the two builds together.
 
 ## A dead connection to the build farm
 
@@ -314,7 +317,7 @@ the watchdog either; its build steps have time limits of their own of 60 minutes
 
 ## Time limits
 
-Every step of the job has a `timeout-minutes` of its own, under the job's 150. The sizes come from
+Every step of the job has a `timeout-minutes` of its own, under the job's 360. Most sizes come from
 the longest successful run of each step in the 200 most recent green runs of the job (query:
 `gh run list -R komira-ai/jobscheduler -w farm.yml -s success -L 200`, then `gh run view --json
 jobs` of each; the runs from 2026-11-26 20:02 to 2026-11-27 13:44 UTC; measured). The steps new
@@ -329,14 +332,33 @@ runs, the same query on `ci.yml`), or inferred.
 | Install assert_remote's source, Build assert_remote | none yet (a 34 MB archive; a build of a few thousand lines of zig, inferred under a minute) | 10 |
 | Connect to the build farm (farm-connect, whose own wait for the farm is at most 20) | 85 s | 30 |
 | `buildrules has the farm's worker property set` | none yet (one `buck2 audit config`) | 10 |
-| the build of the `buildrules` command line (buck2-farm) | none yet; it is cached on the farm but after a buildrules move | 30 |
+| the build of the `buildrules` command line (buck2-farm) | seconds from the cache; after a buildrules move, 184 min of tests and compiles one after another, and the farm's queue (below) | 230 |
 | `the generated build table is fresh` (a sync on a stale table builds a toolchain) | none yet | 30 |
 | `buck2 build //:ci` (buck2-farm) | 1891 s (31.5 min) as part of the former one build step, which also built the command line | 120 |
+| Upload the VM files, Upload the Mojo js's archive | none yet (one directory, one archive; inferred) | 30 |
 | Stop buck2's daemon | none yet | 5 |
 | Upload the regenerated build table as a patch | none (runs only on a failure) | 10 |
 
-30 for a buck2-farm step leaves room for one hang ended (5 minutes), the wait for the farm and a run
-again. 120 for `//:ci` is three runs of the longest green one (95 minutes) and two hangs ended (10
+The build of the `buildrules` command line waits for the unit tests of buildrules' engine, and each
+module of the engine waits for the tests of the modules it imports, so after a move of the
+buildrules pin, when none of them is cached, the slow ones run one after another. At buildrules
+51aa2c3ea4af the longest such chain is 22 targets and 183.1 minutes of execution on the farm, the
+time in the queue not counted: `engine/config:unit` 49.8 minutes, `engine/analysis:unit` 45.8,
+`engine/actions:unit` 18.1, `engine/rule:unit` 14.4, `engine/job:unit` 13.3, `engine/anon:unit` 12.7
+and 16 shorter ones (query: `buck2 build buildrules//cli:buildrules` with `--event-log`, the
+`execution_time_us` of each action, which a cached action keeps from the run that made it, and the
+longest path through the edges of `buck2 cquery 'deps(buildrules//cli:buildrules)'`; the times
+measured, on 2026-12-26 but for two unpacked archives, the path computed).
+
+230 is that, one hang ended (5 minutes) and 41 minutes in the farm's queue. The queue can take more:
+each action of the chain queues for itself, and on 2026-12-26, a busy day, the part of the chain
+from `engine/dynamic:unit` on waited 131 minutes in all (the `re_queued` lines of the same build's
+log). A run cut there is not lost: every test that passed is in the farm's cache, and the next run
+goes on from it. The limit is not larger because the job's 360 minutes, GitHub's most for a job on a
+hosted runner, must also hold the 120 of `//:ci`; the 10 left are for the other steps, about 3
+minutes in the runs of that day up to the first build.
+
+120 for `//:ci` is three runs of the longest green one (95 minutes) and two hangs ended (10
 minutes), with 15 minutes of the waits for the farm; a step that needs more than that has met a farm
 that is down, and fails.
 
@@ -355,7 +377,9 @@ The same step builds `//images/vm-guest:test`. Its inputs are pinned, so it come
 unless `images/vm-guest` or `crates/js-vm-image` changed; a change to either builds the kernel,
 the toolchain and the root again, which took 76 minutes on the farm in one build of the branch
 that added it (the build's log, from its start to the image action, queueing included), alongside
-`//:ci` and within the step's 120. It builds `//packaging/js-agent-vm:files` (the VM files) too, from that image,
+`//:ci` and within the step's 120. A change to js-agent's egress ruleset
+(`crates/js-agent/src/egress/ruleset.nft`), which the test also reads, runs the test again and
+builds no kernel. It builds `//packaging/js-agent-vm:files` (the VM files) too, from that image,
 js-vmm and Firecracker's pinned release; it is built again when one of them or `crates/js-vm-image`
 changed.
 

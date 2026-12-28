@@ -88,9 +88,18 @@ fn the_vm_files_are_uploaded_once_under_a_name_sums_does_not_take_and_only_for_a
             "path: ${{ runner.temp }}/js-agent-vm-files\n",
             "path: ${{ runner.temp }}/vm-files\n",
         ),
-        ("if-no-files-found: error", "if-no-files-found: ignore"),
-        ("retention-days: 7", "retention-days: 90"),
-        ("          retention-days: 7\n", ""),
+        (
+            "js-agent-vm-files\n          if-no-files-found: error",
+            "js-agent-vm-files\n          if-no-files-found: ignore",
+        ),
+        (
+            "if-no-files-found: error\n          retention-days: 7\n      # The Mojo",
+            "if-no-files-found: error\n          retention-days: 90\n      # The Mojo",
+        ),
+        (
+            "          retention-days: 7\n      # The Mojo",
+            "      # The Mojo",
+        ),
     ] {
         assert_eq!(
             problems_with(from, to),

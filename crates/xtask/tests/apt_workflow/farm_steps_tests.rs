@@ -6,8 +6,8 @@
 
 use super::farm::{FILE, JOB, problems};
 use super::farm_steps::{
-    BUCK2_FARM, CI_ARGS, KILL_IF, KILL_RUN, KOMIRA_COMMIT, TOOL_ARGS, farm_inputs, programs,
-    run_problems,
+    BUCK2_FARM, CI_ARGS, KILL_IF, KILL_RUN, KOMIRA_COMMIT, TOOL_ARGS, TOOL_COLD_MINUTES,
+    farm_inputs, programs, run_problems,
 };
 use super::support::{entry, steps, text_of, workflows};
 use super::yaml::{self, Node};
@@ -46,7 +46,7 @@ fn number(name: &str) -> usize {
 
 /// The names of the two buck2-farm steps of the committed file.
 const TOOL_STEP: &str = "buck2 build the buildrules command line on the build farm, local 0";
-const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM files, on the build farm, local 0";
+const CI_STEP: &str = "buck2 build //:ci, or test the caller's target, or build the VM files or the Mojo js's archive, on the build farm, local 0";
 
 /// The name of the upload step of the VM files.
 const VM_UPLOAD_NAME: &str = "Upload the VM files";
@@ -58,6 +58,20 @@ fn vm_upload_step() -> String {
     let start = text
         .find(&format!("      - name: {VM_UPLOAD_NAME}\n"))
         .expect("the upload of the VM files");
+    let end = start
+        + text[start..]
+            .find("      # The Mojo js's archive of the release")
+            .expect("the comment after it");
+    text[start..end].to_owned()
+}
+
+/// The upload step of the Mojo js's archive, as the committed file writes it: from its comment to
+/// the line before the stop of buck2's daemon.
+fn mojo_upload_step() -> String {
+    let text = text_of(FILE);
+    let start = text
+        .find("      # The Mojo js's archive of the release")
+        .expect("the comment before it");
     let end = start
         + text[start..]
             .find("      # No daemon outlives the job")
@@ -330,6 +344,28 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
             "{from}"
         );
     }
+    // The release's build of the Mojo js's archive without the version (the archive would carry
+    // none), without `--out` (the upload would find no file), into another file than the one the
+    // upload takes, and not as a build of the release target.
+    for (from, to) in [
+        (" -c js.release_version={0}", ""),
+        (" --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz", ""),
+        (
+            "{1}/js-mojo/js-{0}-linux-x86_64.tar.gz",
+            "{1}/js-mojo/js-{0}.tar.gz",
+        ),
+        ("build //src/js_cli:js_release", "build //src/js_cli:js"),
+    ] {
+        assert_eq!(CI_ARGS.matches(from).count(), 1, "{from}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(from, to)),
+            ),
+            [ci_with(number(CI_STEP))],
+            "{from}"
+        );
+    }
     // Tested on the package each test pins, not the caller's: the release's own bytes untested.
     assert_eq!(
         problems_with(
@@ -363,12 +399,13 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
     let two = format!(
         "job build: exactly two steps must use {BUCK2_FARM}: the build of the buildrules command line, then of //:ci"
     );
+    // Five minutes: with the two builds' limits still under the job's, so this is the one problem.
     let third = "      - name: Stop buck2's daemon\n";
     assert_eq!(
         problems_with(
             third,
             &format!(
-                "      - {}\n        timeout-minutes: 30\n        with:\n          args: test //:ci\n      - name: Stop buck2's daemon\n",
+                "      - {}\n        timeout-minutes: 5\n        with:\n          args: test //:ci\n      - name: Stop buck2's daemon\n",
                 farm_use()
             )
         ),
@@ -430,6 +467,27 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
         problems_of(&after_stop),
         ["job build: the stop of buck2's daemon does not come after the upload of the VM files"]
     );
+    // The upload of the Mojo js's archive before the build that writes it, and after the stop of
+    // the daemon.
+    let upload = mojo_upload_step();
+    let early = with(&upload, "").replace(
+        &format!("      - name: {CI_STEP}\n"),
+        &format!("{upload}      - name: {CI_STEP}\n"),
+    );
+    assert_eq!(
+        problems_of(&early),
+        ["job build: the upload of the Mojo js's archive does not come after the build of //:ci"]
+    );
+    let after_stop = with(&upload, "").replace(
+        "      # A stale table's fix, for the contributor",
+        &format!("{upload}      # A stale table's fix, for the contributor"),
+    );
+    assert_eq!(
+        problems_of(&after_stop),
+        [
+            "job build: the stop of buck2's daemon does not come after the upload of the Mojo js's archive"
+        ]
+    );
     let kill_if = format!("        if: {KILL_IF}\n        continue-on-error: true\n");
     assert_eq!(
         problems_with(&kill_if, "        continue-on-error: true\n"),
@@ -445,7 +503,7 @@ fn the_steps_come_in_their_order_and_none_is_missing() {
 
 #[test]
 fn every_step_has_a_time_limit_of_its_own_under_the_jobs() {
-    // Catches: a step with no limit (it would run to the job's 150 minutes, as a hung build did),
+    // Catches: a step with no limit (it would run to the job's 360 minutes, as a hung build did),
     // a limit equal to the job's or above it, a limit that is not a whole number of minutes from
     // 1, and a job with no limit; one minute under the job's is accepted.
     let ci = number(CI_STEP);
@@ -453,34 +511,35 @@ fn every_step_has_a_time_limit_of_its_own_under_the_jobs() {
     assert_eq!(
         problems_with(ci_limit, ""),
         [format!(
-            "job build: step {ci} ({CI_STEP}) has no timeout-minutes of whole minutes from 1, so it may run to the job's 150"
+            "job build: step {ci} ({CI_STEP}) has no timeout-minutes of whole minutes from 1, so it may run to the job's 360"
         )]
     );
     for bad in ["0", "ten", "1.5", "-5"] {
         assert_eq!(
             problems_with(ci_limit, &format!("        timeout-minutes: {bad}\n")),
             [format!(
-                "job build: step {ci} ({CI_STEP}) has no timeout-minutes of whole minutes from 1, so it may run to the job's 150"
+                "job build: step {ci} ({CI_STEP}) has no timeout-minutes of whole minutes from 1, so it may run to the job's 360"
             )],
             "{bad}"
         );
     }
-    for at_or_over in ["150", "151"] {
+    for (at_or_over, together) in [(360, 230 + 360), (361, 230 + 361)] {
         assert_eq!(
             problems_with(
                 ci_limit,
                 &format!("        timeout-minutes: {at_or_over}\n")
             ),
-            [format!(
-                "job build: step {ci} ({CI_STEP}) may run {at_or_over} minutes, not under the job's 150"
-            )],
+            [
+                format!(
+                    "job build: step {ci} ({CI_STEP}) may run {at_or_over} minutes, not under the job's 360"
+                ),
+                format!(
+                    "job build: its buck2-farm steps may run {together} minutes together, not under the job's 360"
+                )
+            ],
             "{at_or_over}"
         );
     }
-    assert_eq!(
-        problems_with(ci_limit, "        timeout-minutes: 149\n"),
-        Vec::<String>::new()
-    );
     // A step with no name is named by what it uses.
     let checkout =
         "        timeout-minutes: 10\n        with:\n          persist-credentials: false\n";
@@ -490,7 +549,7 @@ fn every_step_has_a_time_limit_of_its_own_under_the_jobs() {
             "        with:\n          persist-credentials: false\n"
         ),
         [
-            "job build: step 1 (actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1) has no timeout-minutes of whole minutes from 1, so it may run to the job's 150"
+            "job build: step 1 (actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1) has no timeout-minutes of whole minutes from 1, so it may run to the job's 360"
         ]
     );
     // And one with neither, by its command.
@@ -498,11 +557,66 @@ fn every_step_has_a_time_limit_of_its_own_under_the_jobs() {
     assert_eq!(
         problems_with(rustup, "      - run: rustup toolchain install\n"),
         [
-            "job build: step 2 (rustup toolchain install) has no timeout-minutes of whole minutes from 1, so it may run to the job's 150"
+            "job build: step 2 (rustup toolchain install) has no timeout-minutes of whole minutes from 1, so it may run to the job's 360"
         ]
     );
+    // One minute under the job's is accepted, of a step that is no build on the farm.
     assert_eq!(
-        problems_with("    timeout-minutes: 150\n", ""),
+        problems_with(
+            rustup,
+            "      - run: rustup toolchain install\n        timeout-minutes: 359\n"
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        problems_with("    timeout-minutes: 360\n", ""),
         ["job build: no timeout-minutes of whole minutes from 1"]
+    );
+}
+
+#[test]
+fn the_build_of_the_command_line_has_the_time_it_takes_after_a_buildrules_move() {
+    // Catches: the limit of 30 minutes that ended every run after a buildrules move while
+    // buildrules' engine tests still ran, and any other limit under the measured time.
+    let tool = number(TOOL_STEP);
+    let committed = "        timeout-minutes: 230\n";
+    for short in [30, TOOL_COLD_MINUTES - 1] {
+        assert_eq!(
+            problems_with(committed, &format!("        timeout-minutes: {short}\n")),
+            [format!(
+                "job build: step {tool} ({TOOL_STEP}) may run {short} minutes, under the {TOOL_COLD_MINUTES} it takes after a buildrules move"
+            )]
+        );
+    }
+    assert_eq!(
+        problems_with(
+            committed,
+            &format!("        timeout-minutes: {TOOL_COLD_MINUTES}\n")
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_job_has_time_for_both_builds_on_the_farm() {
+    // Catches: a job's limit that ends the build of //:ci because the build of the command line
+    // before it was slow: at the sum of the two limits it is refused, one minute above accepted.
+    let job = "    timeout-minutes: 360\n    permissions:";
+    let sum = 230 + 120;
+    assert_eq!(
+        problems_with(
+            job,
+            &format!("    timeout-minutes: {sum}\n    permissions:")
+        ),
+        [format!(
+            "job build: its buck2-farm steps may run {sum} minutes together, not under the job's {sum}"
+        )]
+    );
+    assert_eq!(
+        problems_with(
+            job,
+            &format!("    timeout-minutes: {}\n    permissions:", sum + 1)
+        ),
+        Vec::<String>::new()
     );
 }

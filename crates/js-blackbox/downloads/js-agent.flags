@@ -1,0 +1,8 @@
+# The job runtime part of the downloads suite's agent flags file (tests/bin/job_downloads.rs), after
+# the farm's connection and identity part (farm/js-agent.flags) in the file the packaged
+# js-agent-crun.service reads with --flags-file. The image comes from the driver's registry on the
+# guest's loopback. The egress is the farm's allow-list; a build target's job reaches the endpoints
+# of --egress-target-allow alone, one line of which the driver adds for each endpoint a phase
+# admits, after this file.
+--image-allow-loopback={registry}
+--egress=allow-list

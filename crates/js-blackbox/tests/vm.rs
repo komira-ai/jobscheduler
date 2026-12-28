@@ -8,8 +8,8 @@ use std::io::Read as _;
 use base64::Engine as _;
 use js_blackbox::vm::{
     CANCEL_WITHIN, Expected, IMAGE_DIRECTORIES, JOB_WITHIN, LIVE_WITHIN, ProviderMount,
-    SHELL_FILES, SHELL_LINKS, VM_AGENT_JOB_FLAGS, VM_POOL, ended, image_config, job_body, judge,
-    layer, shell_layer, state,
+    SHELL_FILES, SHELL_LINKS, VM_AGENT_JOB_FLAGS, VM_POOL, ended, held, image_config, job_body,
+    judge, layer, shell_layer, state,
 };
 use js_blackbox::{FARM_POOL, render};
 use serde_json::{Value, json};
@@ -69,27 +69,34 @@ fn the_limits_are_those_of_the_pass_conditions() {
 }
 
 /// Asserts that the suite's pool renders as the farm's Linux pool does, by the same placeholder,
-/// and offers no capability the agent of the suite does not report: no egress, no layered root,
-/// no mount provider (a host listed with them would be judged by them).
+/// line for line but the egress, which the suite's agent does not report: it keeps the layered
+/// root and tierstore's provider, which admission reads from the pool and a job with a provider
+/// mount asks for. A pool without them refuses that job `no-capable-host` at its submit.
 #[test]
-fn the_pool_is_the_farms_without_what_the_suite_does_not_report() {
+fn the_pool_is_the_farms_without_its_egress() {
     let pool = render(VM_POOL, &values(&[("pool", "blackbox")])).expect("the pool renders");
     let farm =
         render(FARM_POOL, &values(&[("pool", "blackbox")])).expect("the farm's pool renders");
-    assert!(pool.contains("name = \"blackbox\""), "{pool}");
-    assert!(farm.contains("name = \"blackbox\""), "{farm}");
-    for line in pool.lines().filter(|l| !l.starts_with('#')) {
-        assert!(
-            !line.contains("egress")
-                && !line.contains("layered-rootfs")
-                && !line.contains("mount-provider"),
-            "{line}"
-        );
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(str::to_owned)
+            .collect()
+    };
+    let farm: Vec<String> = lines(&farm)
+        .into_iter()
+        .filter(|l| !l.contains("egress"))
+        .collect();
+    assert_eq!(lines(&pool), farm);
+    for line in [
+        "name = \"blackbox\"",
+        "os = \"linux\"",
+        "arch = \"x86_64\"",
+        "layered-rootfs = \"true\"",
+        "\"mount-provider.tierstore\" = \"true\"",
+    ] {
+        assert!(lines(&pool).iter().any(|l| l == line), "{line} in {pool}");
     }
-    assert!(
-        pool.contains("os = \"linux\"") && pool.contains("arch = \"x86_64\""),
-        "{pool}"
-    );
 }
 
 /// Asserts that the job runtime flags render with the registry, the provider's root and its
@@ -185,6 +192,36 @@ fn the_shell_layer_holds_the_files_the_links_and_the_directories() {
     assert!(shell_layer(&four).is_err());
 }
 
+/// Asserts that every entry of a layer, a directory, a file and a link, names its owner, group and
+/// time as the number 0: an agent refuses to unpack an entry whose owner is left empty.
+#[test]
+fn every_entry_of_a_layer_names_root_as_its_owner() {
+    let made = layer(
+        &["d".to_owned()],
+        &[("d/f", b"x".as_slice())],
+        &[("l", "d/f")],
+    );
+    let tar = gunzip(&made.expect("a layer").gzip);
+    let mut archive = tar::Archive::new(tar.as_slice());
+    let mut kinds = Vec::new();
+    for entry in archive.entries().expect("the entries") {
+        let entry = entry.expect("an entry");
+        let header = entry.header();
+        assert_eq!(header.uid().expect("a numeric owner"), 0);
+        assert_eq!(header.gid().expect("a numeric group"), 0);
+        assert_eq!(header.mtime().expect("a numeric time"), 0);
+        kinds.push(header.entry_type());
+    }
+    assert_eq!(
+        kinds,
+        [
+            tar::EntryType::Directory,
+            tar::EntryType::Regular,
+            tar::EntryType::Symlink
+        ]
+    );
+}
+
 /// Asserts that a layer holds each directory once, sorted, before its files and links, as given;
 /// that a link's target may climb (`..`); and that a path with `..` in it is refused, whether it is
 /// a directory's, a file's or a link's, by a line saying the layer could not be written and why.
@@ -270,6 +307,22 @@ fn a_job_body_runs_the_script_in_the_image_on_a_crun_host() {
         }])
     );
     assert_eq!(mounted["spec"]["args"], json!(["-c", "cat /tree/ready"]));
+}
+
+/// Asserts that an answer's message is what its field holds, and that an answer without the field,
+/// or with something that is no message there, is refused by a line that shows it.
+#[test]
+fn an_answers_message_is_what_its_field_holds() {
+    let job = json!({"id": "j", "state": "JOB_STATE_RUNNING"});
+    assert_eq!(held(&json!({"job": job}), "job"), Ok(job.clone()));
+    assert_eq!(
+        held(&json!({"id": "j"}), "job"),
+        Err("an answer without a job: {\"id\":\"j\"}".to_owned())
+    );
+    assert_eq!(
+        held(&json!({"result": 7}), "result"),
+        Err("an answer without a result: {\"result\":7}".to_owned())
+    );
 }
 
 /// Asserts the state read from a job, the default when proto3 JSON leaves it out, and the

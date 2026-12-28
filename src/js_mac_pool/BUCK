@@ -1,0 +1,64 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The Seatbelt policy and profile of the macOS native pool, and the pool's Xcode catalog and open-file budget, in Mojo
+# (docs/design/mojo-jobscheduler.md, step J35): the port of the Rust crate `js-mac-pool`. The paths and ports a profile
+# may name (`AbsPath`, `Ports`, `Net`), the policy (`SlotLayout`, `Caps`, `Policy`, `Narrowing`), the profile text and its
+# parameters (`Profile`, `SandboxInit`), the allow-list read model (the base set of each macOS version, the grants, the
+# start-up self-test and its `Assurance`), the scan of setuid files, the program of a run (`ToolPath`,
+# `check_path_dirs`), the Xcode catalog (`Catalog`, `XcodeFlag`) and the open-file budget (`budget`). The tests of the Rust
+# crate that run `sandbox-exec` or need root on a Mac (`runner*.rs`, `work_root.rs`, `canary_files.rs`,
+# `trace_base_set.rs`, `privileged.rs` and `tests/common/{mac,priv_root,ancestry,canary}.rs`) are not ported.
+#
+# The goldens are the Rust crate's: the profile texts (`*.sb`) and the trace tables (`trace_macos*.tsv`) of
+# crates/js-mac-pool/tests/goldens; BUCK stages them into the tests that read them.
+#
+# `buck2 build //src/js_mac_pool:js_mac_pool` runs every test of `test_srcs` and the examples of README.md, and makes the
+# package only once they all pass. The beta stage does not build Mojo packages yet.
+mojo_library(
+    name = "js_mac_pool",
+    srcs = glob(["js_mac_pool/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on: js_bundle (the diff id, the version, the
+    # kinds and components) and libc (lstat, readlink and the directory reads) and what they build on.
+    deps = [
+        "//src/js_bundle:js_bundle",
+        "komira//src/libc:libc",
+    ],
+    test_data = {
+        "tests/test_allow_golden.mojo": {"golden/allow_macos14_bare.sb": "//crates/js-mac-pool:tests/goldens/allow_macos14_bare.sb", "golden/allow_macos14_two_trees.sb": "//crates/js-mac-pool:tests/goldens/allow_macos14_two_trees.sb", "golden/allow_macos15_bare.sb": "//crates/js-mac-pool:tests/goldens/allow_macos15_bare.sb", "golden/allow_macos26_bare.sb": "//crates/js-mac-pool:tests/goldens/allow_macos26_bare.sb", "golden/allow_macos27_bare.sb": "//crates/js-mac-pool:tests/goldens/allow_macos27_bare.sb"},
+        "tests/test_allow_trace.mojo": {"golden/trace_macos26.tsv": "//crates/js-mac-pool:tests/goldens/trace_macos26.tsv", "golden/trace_macos27.tsv": "//crates/js-mac-pool:tests/goldens/trace_macos27.tsv"},
+        "tests/test_homes.mojo": {"golden/job_homes.sb": "//crates/js-mac-pool:tests/goldens/job_homes.sb"},
+        "tests/test_job_trees.mojo": {"golden/job_all.sb": "//crates/js-mac-pool:tests/goldens/job_all.sb", "golden/job_remote.sb": "//crates/js-mac-pool:tests/goldens/job_remote.sb", "golden/job_trees.sb": "//crates/js-mac-pool:tests/goldens/job_trees.sb"},
+        "tests/test_profile_golden.mojo": {"golden/open_loopback.sb": "//crates/js-mac-pool:tests/goldens/open_loopback.sb", "golden/open_loopback_unix.sb": "//crates/js-mac-pool:tests/goldens/open_loopback_unix.sb", "golden/open_off.sb": "//crates/js-mac-pool:tests/goldens/open_off.sb", "golden/open_off_bare.sb": "//crates/js-mac-pool:tests/goldens/open_off_bare.sb", "golden/open_off_local_mounts.sb": "//crates/js-mac-pool:tests/goldens/open_off_local_mounts.sb", "golden/open_off_mounts.sb": "//crates/js-mac-pool:tests/goldens/open_off_mounts.sb", "golden/open_on.sb": "//crates/js-mac-pool:tests/goldens/open_on.sb", "golden/open_ports.sb": "//crates/js-mac-pool:tests/goldens/open_ports.sb"},
+        "tests/test_profile_net.mojo": {"golden/open_off.sb": "//crates/js-mac-pool:tests/goldens/open_off.sb", "golden/open_off_host_ports.sb": "//crates/js-mac-pool:tests/goldens/open_off_host_ports.sb"},
+        "tests/test_profile_order.mojo": {"golden/open_loopback.sb": "//crates/js-mac-pool:tests/goldens/open_loopback.sb"},
+    },
+    test_srcs = [
+        "tests/test_allow_golden.mojo",
+        "tests/test_allow_grants.mojo",
+        "tests/test_allow_trace.mojo",
+        "tests/test_allow_versions.mojo",
+        "tests/test_homes.mojo",
+        "tests/test_hostile.mojo",
+        "tests/test_job_apply.mojo",
+        "tests/test_job_shapes.mojo",
+        "tests/test_job_trees.mojo",
+        "tests/test_open_files.mojo",
+        "tests/test_path.mojo",
+        "tests/test_profile_golden.mojo",
+        "tests/test_profile_mounts.mojo",
+        "tests/test_profile_net.mojo",
+        "tests/test_profile_order.mojo",
+        "tests/test_scan.mojo",
+        "tests/test_selftest_fixture.mojo",
+        "tests/test_selftest_judge.mojo",
+        "tests/test_selftest_steps.mojo",
+        "tests/test_support.mojo",
+        "tests/test_tool.mojo",
+        "tests/test_trace_table.mojo",
+        "tests/test_xcode_flag.mojo",
+        "tests/test_xcode_survey.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

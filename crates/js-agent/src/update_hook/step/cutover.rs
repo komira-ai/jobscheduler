@@ -39,11 +39,11 @@
 //!    ours), for at most the declared bound less the start wait and a margin. On a handover the
 //!    handover file is written in the agent's state root just before every stop issued (the
 //!    agent reads it when the stop reaches it, finishes the starts, stops and post-job checks
-//!    under way and waits for its VM runs to end, and exits leaving its runs), and removed once the unit is down (the new agent
-//!    removes one it finds at its start, so a removal that fails is let be). On an update that
-//!    drains under its own bound the drain bound file, with what is left of the bound, is
-//!    written and removed the same way: the agent stops the runs still running once it has
-//!    passed;
+//!    under way and has no VM run left, which it stops when the file asks for it, and exits leaving
+//!    its runs), and removed once the unit is down (the new agent removes one it finds at its
+//!    start, so a removal that fails is let be). On an update that drains under its own bound the
+//!    drain bound file, with what is left of the bound, is written and removed the same way: the
+//!    agent stops the runs still running once it has passed;
 //! 4. if the record holds a restart plan (the unit changed, see `prepare`) on systemd and the
 //!    update drains, the wait for the unit's cgroup to hold no process, so that the new `Slice`,
 //!    `Delegate` and `DelegateSubgroup` layout starts from an empty cgroup (`KillMode=process`
@@ -258,13 +258,19 @@ fn look(env: &Env<'_>, params: &Params) -> Result<Option<u64>, Done> {
 }
 
 /// Asks the agent the stop is about to reach to hand its runs over (see `prepare`): written
-/// before every stop issued, so a rerun asks again.
+/// before every stop issued, so a rerun asks again. With the VM backend on (`env.vms`) the
+/// request asks for the VM runs to be stopped, which an agent that does not list `vm-stop` reads
+/// as a plain request and waits for.
 pub(super) fn request_handover(env: &Env<'_>, record: &Record) -> Result<(), Done> {
     if !record.handover {
         return Ok(());
     }
     env.ports.point();
-    env.ports.state.request_handover().map_err(|why| {
+    let asked = match env.vms {
+        true => env.ports.state.request_handover_stopping_vms(),
+        false => env.ports.state.request_handover(),
+    };
+    asked.map_err(|why| {
         environment(
             Reason::StopFailed,
             format!("cannot ask the agent to hand its runs over: {why}"),

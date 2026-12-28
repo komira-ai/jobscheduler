@@ -631,3 +631,8 @@ fn a_pass_commits_the_prediction_with_the_allocation() {
         assert!(prediction.host_cpu.is_some());
     }
 }
+
+#[path = "curve_ended_pass_tests.rs"]
+mod ended;
+#[path = "curve_peak_pass_tests.rs"]
+mod peak;

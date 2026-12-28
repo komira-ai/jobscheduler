@@ -155,7 +155,8 @@
 //! most [`FIT_PERMILLE`] per mille of the flat level's. Then it learns the run: a clean
 //! run always, an unclean one (slowed by contention or held at a ceiling) only when its
 //! mean is above the level, so it can only raise its class. [`series_agrees`] says
-//! whether a recorded CPU series matches the run's exact CPU time within 5%.
+//! whether a recorded CPU series matches the run's exact CPU time, within 5% or the rounding of
+//! its points.
 //!
 //! A [`Curve`] reads a CPU profile into what a job of the class books at each slot of its
 //! age, from the class's first kept run: each start slot books the decayed mean of the runs

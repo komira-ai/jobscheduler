@@ -1,0 +1,37 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The in-memory provider the scaler and server tests use: the fake cloud of jobscheduler's elastic capacity, in Mojo
+# (docs/design/mojo-jobscheduler.md): the port of the Rust crate `js-elastic-fake`, with its clock, its bill at each
+# provider's granularity, its scripted steps and its machines, on `js_elastic`. Its tests run the provider conformance
+# suite on it.
+#
+# `buck2 build //src/js_elastic_fake:js_elastic_fake` runs every test of `test_srcs` and the examples of README.md, and
+# makes the package only once they all pass.
+mojo_library(
+    name = "js_elastic_fake",
+    srcs = glob(["js_elastic_fake/**/*.mojo"]),
+    # Nothing publishes this package: only the tests of this repository build on it.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_elastic:js_elastic",
+        "//src/js_types:js_types",
+        "komira//src/async_api:async_api",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    # The conformance suite its tests run on the fake.
+    test_deps = ["//src/js_elastic_conformance:js_elastic_conformance"],
+    test_srcs = [
+        "tests/test_cloud.mojo",
+        "tests/test_cloud_more.mojo",
+        "tests/test_conformance.mojo",
+        "tests/test_lifecycle.mojo",
+        "tests/test_plan_mode.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

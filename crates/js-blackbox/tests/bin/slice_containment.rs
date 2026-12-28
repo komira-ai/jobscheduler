@@ -1,8 +1,9 @@
 //! The driver of the slice test of the released js-agent: the program the Buck2 target
 //! `//crates/js-blackbox:slice_containment` (a buildrules `blackbox_test` with `vm_image`) runs as
 //! the root user of a VM's guest of its own, once the blackbox runner has put the js-agent `.deb`
-//! (and the `uidmap` its crun runtime needs) onto the guest's root. The runner calls it with one
-//! argument, the root the packages were put onto (`/`); the test is its exit status.
+//! (and the `uidmap` its crun runtime needs and the `xfsprogs` its scratch disk is made with) onto
+//! the guest's root. The runner calls it with one argument, the root the packages were put onto
+//! (`/`); the test is its exit status.
 //!
 //! The contract: swap is the jobs' margin. The jobs of one class that touch more memory than the
 //! guest has stay inside `jobscheduler.slice`, which the package's drop-in gives no memory limit;
@@ -11,17 +12,19 @@
 //! with `MemoryMin=` keeps its memory resident and intact; the agent keeps running and reports
 //! each job as the stop the test sent.
 //!
-//! The driver installs the package as a host has it (guest/system.rs), makes a swap file of
-//! `js_blackbox::SWAP_BYTES` on the guest's writable disk and turns it and zswap on as a farm host
-//! has them, and starts, outside the slice, a stand-in neighbour (`systemd-run` with `MemoryMin=`,
-//! this program's `hold` mode) that fills a block of memory with a pattern and holds it. It builds
-//! the jobs' image from its own program (guest/image.rs) and serves it from a registry on the
-//! guest's loopback, starts the package's own unit pointed at a stand-in in the job service's
-//! place (guest/standin.rs), and has the stand-in start `js_blackbox::JOBS` jobs of one class, each
-//! booking `BOOKED_BYTES` and touching `TOUCHED_BYTES` (this program's `hog` mode), together more
-//! than the guest's memory. While they run it reads the slice's and the neighbour's memory
-//! throughout. Once the jobs hold all they touched, it stops them, lets the neighbour go (which
-//! checks every page of its block), and judges what it read (`js_blackbox::swap_margin_problems`).
+//! The driver installs the package as a host has it (guest/system.rs), gives its scratch mount
+//! point an XFS file system with project quota (guest/disk.rs: a crun agent starts no job without
+//! one), adds a swap of `js_blackbox::SWAP_BYTES` and turns it and zswap on as a farm host has them
+//! (guest/swap.rs), and starts, outside the slice, a stand-in neighbour (`systemd-run` with
+//! `MemoryMin=`, this program's `hold` mode) that fills a block of memory with a pattern and holds
+//! it. It builds the jobs' image from its own program (guest/image.rs) and serves it from a
+//! registry on the guest's loopback, starts the package's own unit pointed at a stand-in in the
+//! job service's place (guest/standin.rs), and has the stand-in start `js_blackbox::JOBS` jobs of
+//! one class, each booking `BOOKED_BYTES` and touching `TOUCHED_BYTES` (this program's `hog`
+//! mode), together more than the guest's memory. While they run it reads the slice's and the
+//! neighbour's memory throughout. Once the jobs hold all they touched, it stops them, lets the
+//! neighbour go (which checks every page of its block), and judges what it read
+//! (`js_blackbox::swap_margin_problems`).
 //!
 //! It is a `[[bin]]` (Cargo.toml) and not a test target because buildrules compiles every test
 //! target with libtest's harness, whose `main` would take the root for a test name filter. It is
@@ -34,6 +37,13 @@ use std::process::ExitCode;
 #[path = "guest/agent.rs"]
 mod agent;
 #[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "the guest's module; this driver mounts no tmpfs of its own"
+)]
+#[path = "guest/disk.rs"]
+mod disk;
+#[cfg(target_os = "linux")]
 #[path = "guest/image.rs"]
 mod image;
 #[cfg(target_os = "linux")]
@@ -43,6 +53,13 @@ mod image;
 )]
 #[path = "guest/standin.rs"]
 mod standin;
+#[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "the guest's module; this driver sizes its swap by js_blackbox::SWAP_BYTES"
+)]
+#[path = "guest/swap.rs"]
+mod swap;
 #[cfg(target_os = "linux")]
 #[path = "guest/system.rs"]
 mod system;
@@ -270,63 +287,11 @@ fn sample(peaks: &Peaks) {
     }
 }
 
-/// The writable file system with the most free space (an ext4 or XFS mount read-write, from
-/// `/proc/self/mountinfo`): the guest's root is an overlay, which cannot hold a swap file, over
-/// such a disk.
-#[cfg(target_os = "linux")]
-fn writable_disk() -> Result<(String, u64), String> {
-    let text = std::fs::read_to_string("/proc/self/mountinfo")
-        .map_err(|e| format!("read /proc/self/mountinfo: {e}"))?;
-    let mut best: Option<(String, u64)> = None;
-    for line in text.lines() {
-        let Some((mount, fs)) = line.split_once(" - ") else {
-            continue;
-        };
-        let mount: Vec<&str> = mount.split(' ').collect();
-        let (Some(at), Some(options), Some(kind)) =
-            (mount.get(4), mount.get(5), fs.split(' ').next())
-        else {
-            continue;
-        };
-        if !matches!(kind, "ext4" | "xfs") || !options.split(',').any(|o| o == "rw") {
-            continue;
-        }
-        let at = at.replace("\\040", " ");
-        let Ok(stat) = nix::sys::statvfs::statvfs(at.as_str()) else {
-            continue;
-        };
-        let free = stat.blocks_available() * stat.fragment_size();
-        if best.as_ref().is_none_or(|(_, most)| free > *most) {
-            best = Some((at, free));
-        }
-    }
-    best.ok_or_else(|| format!("no ext4 or XFS file system is mounted read-write: {text}"))
-}
-
-/// Makes a swap file of `js_blackbox::SWAP_BYTES` on the guest's writable disk, turns it on, and
-/// turns zswap on with a farm host's parameters ([`ZSWAP`]).
+/// Adds the guest's swap of `js_blackbox::SWAP_BYTES` and turns zswap on with a farm host's
+/// parameters ([`ZSWAP`]).
 #[cfg(target_os = "linux")]
 fn swap_on() -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let (disk, free) = writable_disk()?;
-    let want = js_blackbox::SWAP_BYTES;
-    if free < want + (256 << 20) {
-        return Err(format!(
-            "{disk}, the guest's writable disk with the most room, has {free} bytes free: too few for a swap file of {want} bytes and 256 MiB beside it"
-        ));
-    }
-    let file = format!("{}/js-blackbox.swap", disk.trim_end_matches('/'));
-    let swap = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&file)
-        .map_err(|e| format!("make {file}: {e}"))?;
-    let len = i64::try_from(want).map_err(|e| format!("{want}: {e}"))?;
-    nix::fcntl::posix_fallocate(&swap, 0, len).map_err(|e| format!("allocate {file}: {e}"))?;
-    drop(swap);
-    system::run("mkswap", &[&file])?;
-    system::run("swapon", &[&file])?;
+    swap::swap(js_blackbox::SWAP_BYTES)?;
     for (parameter, value) in ZSWAP {
         std::fs::write(parameter, value)
             .map_err(|e| format!("write {value} to {parameter}: {e}"))?;
@@ -346,6 +311,7 @@ fn run(root: &std::path::Path) -> Result<js_blackbox::SwapMargin, String> {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     system::install(root)?;
+    disk::scratch_disk()?;
     // The driver is the one process here the test cannot lose: a kill of it is no verdict.
     std::fs::write("/proc/self/oom_score_adj", "-1000")
         .map_err(|e| format!("write /proc/self/oom_score_adj: {e}"))?;

@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
 /// The pool of the suite's agent, its name the placeholder `{pool}`: the farm's Linux pool
-/// without the capabilities the suite's agent does not report.
+/// without its egress, which the suite's agent does not report.
 pub const VM_POOL: &str = include_str!("../vm/pool.toml");
 
 /// The job runtime part of the suite's agent flags file, its placeholders `{registry}` (the
@@ -91,6 +91,16 @@ pub struct Layer {
 /// A line naming the problem when `files` does not hold one entry for each of [`SHELL_FILES`],
 /// or the tar cannot be written.
 pub fn shell_layer(files: &[Vec<u8>]) -> Result<Layer, String> {
+    shell_layer_with(files, &[])
+}
+
+/// [`shell_layer`] with the files `extra` (each its path in the image and its bytes) and the
+/// directories they lie in.
+///
+/// # Errors
+///
+/// As [`shell_layer`]'s.
+pub fn shell_layer_with(files: &[Vec<u8>], extra: &[(String, Vec<u8>)]) -> Result<Layer, String> {
     if files.len() != SHELL_FILES.len() {
         return Err(format!(
             "the image needs {} files ({}), not {}",
@@ -99,19 +109,23 @@ pub fn shell_layer(files: &[Vec<u8>]) -> Result<Layer, String> {
             files.len()
         ));
     }
+    let extra = extra
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
+    let files: Vec<(&str, &[u8])> = SHELL_FILES
+        .iter()
+        .zip(files)
+        .map(|(path, bytes)| (*path, bytes.as_slice()))
+        .chain(extra)
+        .collect();
     let mut directories: Vec<String> = IMAGE_DIRECTORIES.iter().map(|d| (*d).to_owned()).collect();
-    for file in SHELL_FILES {
+    for (file, _) in &files {
         let mut parent = std::path::Path::new(file).parent();
         while let Some(dir) = parent.filter(|d| !d.as_os_str().is_empty()) {
             directories.push(dir.display().to_string());
             parent = dir.parent();
         }
     }
-    let files: Vec<(&str, &[u8])> = SHELL_FILES
-        .iter()
-        .zip(files)
-        .map(|(path, bytes)| (*path, bytes.as_slice()))
-        .collect();
     layer(&directories, &files, &SHELL_LINKS)
 }
 
@@ -134,25 +148,16 @@ pub fn layer(
     let mut tar = tar::Builder::new(Vec::new());
     let fail = |e: std::io::Error| format!("write the image's layer: {e}");
     for dir in &directories {
-        let mut header = tar::Header::new_ustar();
-        header.set_entry_type(tar::EntryType::Directory);
-        header.set_mode(0o755);
-        header.set_size(0);
+        let mut header = root_header(tar::EntryType::Directory, 0o755, 0);
         tar.append_data(&mut header, format!("{dir}/"), std::io::empty())
             .map_err(fail)?;
     }
     for (path, bytes) in files {
-        let mut header = tar::Header::new_ustar();
-        header.set_entry_type(tar::EntryType::Regular);
-        header.set_mode(0o755);
-        header.set_size(bytes.len() as u64);
+        let mut header = root_header(tar::EntryType::Regular, 0o755, bytes.len() as u64);
         tar.append_data(&mut header, path, *bytes).map_err(fail)?;
     }
     for (path, target) in links {
-        let mut header = tar::Header::new_ustar();
-        header.set_entry_type(tar::EntryType::Symlink);
-        header.set_mode(0o777);
-        header.set_size(0);
+        let mut header = root_header(tar::EntryType::Symlink, 0o777, 0);
         tar.append_link(&mut header, path, target).map_err(fail)?;
     }
     let plain = tar.into_inner().map_err(fail)?;
@@ -160,6 +165,19 @@ pub fn layer(
         diff_id: format!("sha256:{}", hex::encode(Sha256::digest(&plain))),
         gzip: gzip(&plain).map_err(fail)?,
     })
+}
+
+/// The header of an entry of root's. Its ids and time are written as 0: a new header leaves them empty,
+/// and the agent's unpacking refuses an entry whose owner is not a number.
+fn root_header(kind: tar::EntryType, mode: u32, size: u64) -> tar::Header {
+    let mut header = tar::Header::new_ustar();
+    header.set_entry_type(kind);
+    header.set_mode(mode);
+    header.set_size(size);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
+    header
 }
 
 /// `bytes`, gzip-compressed.
@@ -233,7 +251,21 @@ pub enum Expected {
     Cancelled,
 }
 
-/// The state of a job of a `GET /v1/jobs/{id}` answer, `JOB_STATE_UNSPECIFIED` when it is left
+/// The message the job service's answer `answer` holds as its field `name`: the `job` of a
+/// `GET /v1/jobs/{id}`, the `result` of a `GET /v1/jobs/{id}/result`.
+///
+/// # Errors
+///
+/// A line with the whole answer, when it has no such message.
+pub fn held(answer: &Value, name: &str) -> Result<Value, String> {
+    answer
+        .get(name)
+        .filter(|message| message.is_object())
+        .cloned()
+        .ok_or_else(|| format!("an answer without a {name}: {answer}"))
+}
+
+/// The state of a job ([`held`] of a `GET /v1/jobs/{id}` answer), `JOB_STATE_UNSPECIFIED` when it is left
 /// out (proto3 JSON leaves a field at its default out).
 ///
 /// # Errors
@@ -263,7 +295,7 @@ pub fn ended(state: &str) -> bool {
     )
 }
 
-/// Whether the result `result` (a `GET /v1/jobs/{id}/result` answer) is the end `expected`.
+/// Whether the result `result` ([`held`] of a `GET /v1/jobs/{id}/result` answer) is the end `expected`.
 ///
 /// # Errors
 ///
@@ -328,7 +360,7 @@ pub fn judge(result: &Value, expected: &Expected) -> Result<(), String> {
 }
 
 /// The bytes of the field `key` of `result` (proto3 JSON: base64), as text; empty when left out.
-fn tail(result: &Value, key: &str) -> Result<String, String> {
+pub(crate) fn tail(result: &Value, key: &str) -> Result<String, String> {
     let Some(text) = result.get(key) else {
         return Ok(String::new());
     };

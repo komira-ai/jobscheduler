@@ -9,7 +9,7 @@ use js_types::sched::FarmTime;
 use js_types::sched::Resources as Capacity;
 
 use super::super::tests::{bk, sizes_with};
-use super::{Ahead, CurveCache, FLAT_TERM_MS, Resource};
+use super::{Ahead, CurveCache, FLAT_TERM_MS, Resource, followed_by};
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{
     memory_run_at, memory_run_of, queued_of, queued_spec, series_run, series_run_of,
@@ -522,4 +522,77 @@ fn the_runs_still_running_at_a_moment_weigh_by_how_recently_each_ended() {
     let keys = JobSizes::mean_keys_of(&queued_of(&tables, "model", "mixed"));
     let at_30 = charged_at(&sizes, &keys, (Resource::Cpu, 0), &[30_000])[0];
     assert!(2_000 < at_30 && at_30 < 3_000, "{at_30}");
+}
+
+/// Asserts what a job read by two curves in turn is charged, `near` to its end and `far` from there:
+/// of one period, `near`'s points and then `far`'s, for a new job and for one halfway into a point;
+/// where the periods differ, points of the longer one counted from the job's start, each the
+/// largest figure in it, whichever of the two has it; and `near` as it is when `far` ends with it
+/// or before it. Catches a job charged nothing from `near`'s end on, `far` read where `near` still
+/// says what the job holds, and points counted from now rather than from the job's start.
+#[test]
+fn a_job_is_read_by_one_curve_to_its_end_and_by_the_next_from_there() {
+    let curve = |period_ms: u64, age_ms: u64, values: &[u64]| {
+        JobCurve::new(period_ms, age_ms % period_ms, values.to_vec())
+    };
+    let new = followed_by(curve(1_000, 0, &[2, 3]), &curve(1_000, 0, &[9, 9, 9, 8]), 0);
+    assert_eq!(new, curve(1_000, 0, &[2, 3, 9, 8]));
+    let old = followed_by(
+        curve(1_000, 1_500, &[3]),
+        &curve(1_000, 1_500, &[9, 9, 8]),
+        1_500,
+    );
+    assert_eq!(old, curve(1_000, 1_500, &[3, 9, 8]));
+    assert_eq!([old.value_at(499), old.value_at(500)], [3, 9]);
+    let finer = curve(1_000, 0, &[1, 2, 4, 3, 5]);
+    let joined = followed_by(finer, &curve(4_000, 0, &[9, 7, 6]), 0);
+    assert_eq!(joined, curve(4_000, 0, &[4, 7, 6]));
+    let finer = curve(1_000, 6_000, &[5, 6]);
+    let joined = followed_by(finer, &curve(4_000, 6_000, &[9, 7]), 6_000);
+    assert_eq!(joined, curve(4_000, 6_000, &[6, 7]));
+    let coarser = curve(4_000, 0, &[5]);
+    let joined = followed_by(coarser, &curve(1_000, 0, &[9, 9, 9, 9, 7, 8]), 0);
+    assert_eq!(joined, curve(4_000, 0, &[5, 8]));
+    for far in [curve(1_000, 0, &[9, 9]), curve(1_000, 0, &[9])] {
+        let near = curve(1_000, 0, &[2, 3]);
+        assert_eq!(followed_by(near.clone(), &far, 0), near);
+    }
+}
+
+/// Asserts a job that has outlived its own class's runs, and is read by its target class's, is read
+/// by its kind's from where the target class's end: the action's own run held 1 GiB for 10 s, the
+/// target's other run 2 GiB for 20 s and the kind's other run 3 GiB for 30 s. The action 15 s old is
+/// charged 2 GiB for 5 s and 3 GiB for the 10 s after; at 5 s old, still within its own run, 1 GiB
+/// for 5 s and nothing after; and under `--placement-kind-curves shadow`, which books nothing by a
+/// kind, 15 s old, 2 GiB for 5 s. Catches the kind read past the end of the class's own runs, and
+/// left out for a job on its second history.
+#[test]
+fn a_job_past_its_own_runs_is_read_by_its_target_and_then_by_its_kind() {
+    let gib = |held: &[u64]| held.iter().map(|gib| gib * GIB).collect::<Vec<u64>>();
+    let after = [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];
+    for (kinds, left) in [
+        (KindCurves::On, gib(&after)),
+        (KindCurves::Shadow, gib(&after[..5])),
+    ] {
+        let tables = Tables::new();
+        let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
+        let runs = [
+            ("own", "t", 10, 1_024),
+            ("near", "t", 20, 2_048),
+            ("far", "u", 30, 3_072),
+        ];
+        for (key, target, secs, mib) in runs {
+            let spec = spec_of_action(key, (target, "kind"));
+            let run = memory_run_of(&tables, (key, spec), (1, &vec![mib; secs]));
+            assert!(sizes.observe(&run, bk()), "{key}");
+        }
+        let job = queued_spec(&tables, "job", spec_of_action("own", ("t", "kind")));
+        let keys = JobSizes::mean_keys_of(&job);
+        let held = |age_ms: u64| {
+            let read = read(&sizes, &keys, (Resource::Memory, age_ms)).curve;
+            read.map(|curve| curve.values().to_vec())
+        };
+        assert_eq!(held(15_000), Some(left), "{kinds:?}");
+        assert_eq!(held(5_000), Some(gib(&[1; 5])), "{kinds:?}");
+    }
 }

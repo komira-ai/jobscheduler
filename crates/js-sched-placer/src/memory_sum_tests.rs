@@ -122,6 +122,7 @@ fn live(
         memory_key: class.map(JobSizes::key_of),
         mean_keys: class.map(JobSizes::mean_keys_of),
         started_ms: Some(NOW_MS - age_ms),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(job, held);
@@ -700,6 +701,7 @@ fn before_the_hosts_bounds_are_known_a_job_is_its_booking_for_its_life() {
         memory_key: None,
         mean_keys: keys,
         started_ms: Some(NOW_MS - 10_000),
+        ended: None,
         cpu_keys: None,
     };
     let held_live = live(Some(JobSizes::mean_keys_of(&model)));

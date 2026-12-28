@@ -1,0 +1,33 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The test package of the provider contract's conformance suite, in Mojo (docs/design/mojo-jobscheduler.md): the port of
+# the conformance module of the Rust crate `js-elastic` (without its live-cloud runner): the `Rig` trait, the 14 cases
+# every provider that launches passes, and the 7 cases of a provider whose machines register themselves, all over
+# `js_elastic`. A provider's package runs them from its own test.
+#
+# `buck2 build //src/js_elastic_conformance:js_elastic_conformance` runs every test of `test_srcs` and the examples of
+# README.md, and makes the package only once they all pass.
+mojo_library(
+    name = "js_elastic_conformance",
+    srcs = glob(["js_elastic_conformance/**/*.mojo"]),
+    # Nothing publishes this package: only the tests of this repository build on it.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_elastic:js_elastic",
+        "//src/js_types:js_types",
+        "komira//src/async_api:async_api",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    test_srcs = [
+        "tests/test_conformance.mojo",
+        "tests/test_conformance_flaws.mojo",
+        "tests/test_conformance_registered.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

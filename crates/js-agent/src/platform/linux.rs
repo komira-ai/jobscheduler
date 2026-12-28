@@ -44,10 +44,12 @@ use limits::{egress_of, supervisor_memory_min};
 /// once it has passed (see [`crate::lifecycle::drain_bound`]); and `vm-handover`: a hand-over
 /// waits for every VM run to end instead of leaving it to the next process, which would
 /// destroy it (see [`crate::lifecycle::handover`]), so the config hook hands a host with the
-/// VM backend on over in place.
+/// VM backend on over in place; and `vm-stop`: a hand-over whose request asks for it stops the
+/// VM runs instead (the server runs them again) and leaves every other run, so an update of the
+/// agent's package hands a host with a VM run on it over.
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
-    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound vm-handover"
+    "\nruntimes: docker crun\nstops: drain handover egress-handover in-place drain-bound vm-handover vm-stop"
 );
 
 /// The one warning of an agent that runs its jobs through the container engine.

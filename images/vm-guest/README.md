@@ -33,8 +33,15 @@ is the built `.config`.
 
 The fragment holds cgroup v2 with the memory, cpu and pids controllers, `CONFIG_OVERLAY_FS`,
 `CONFIG_FUSE_FS`, `CONFIG_USER_NS`, `CONFIG_VSOCKETS` and `CONFIG_VIRTIO_VSOCKETS`, and
-`CONFIG_EXT4_FS`, which Firecracker's config already sets, and a built-in command line, `quiet`,
-which it does not.
+`CONFIG_EXT4_FS`, which Firecracker's config already sets. It also holds what that config does not
+set: a built-in command line, `quiet`, and the nf_tables options of an `inet` table, `fib`, `reject`
+and `masquerade`, so that a js-agent running in the guest can load the firewall of its egress
+allow-list (`crates/js-agent/src/egress/ruleset.rs`).
+
+The kernel has what that firewall needs; the root file system does not have the `nft` program that
+loads it. Neither the base nor the packages of `debs.bzl` hold one, so a test that runs an agent with
+egress in the guest puts `nft` onto it, as the tests of `crates/js-blackbox/BUCK` put `newuidmap`
+and `mkfs.xfs`.
 
 ## The root file system
 
@@ -78,6 +85,10 @@ with no initrd, never uses: `/boot/microcode.cpio`, `/usr/lib/firmware` and `/us
 `:test` checks the built image and writes a marker when it passed:
 
 - every option of `fragment.config` is set to its value in `:vmlinux[config]`;
+- every nftables expression of js-agent's egress ruleset has the option that registers it set to `y`
+  there. The ruleset is `crates/js-agent/src/egress/ruleset.nft`, which a test of js-agent holds to
+  the text the agent renders. The test reads the options from it (`crates/js-vm-image/src/nft.rs`)
+  and refuses an expression it has no option for, so a ruleset that gains one fails here first;
 - `manifest.json` names `vmlinux` and `rootfs.ext4`, and nothing else, by the SHA-256 and size of
   the files beside it, and is written in its one canonical form;
 - the reference is the image's name and the SHA-256 of `manifest.json`;

@@ -1,0 +1,5 @@
+# js-mac-provision: egress of pool uids 600-602 (anchor com.apple/com.komira.js.pool). Generated; do not edit.
+block return out quick inet proto { tcp, udp } from any to 169.254.0.0/16 user { 600, 601, 602 }
+pass out quick on lo0 inet proto { tcp, udp } from 127.0.0.0/8 to 127.0.0.0/8 user { 600, 601, 602 } keep state
+block return out quick inet6 proto { tcp, udp } from any to any user { 600, 601, 602 }
+block return out quick proto { tcp, udp } from any to any user { 600, 601, 602 }

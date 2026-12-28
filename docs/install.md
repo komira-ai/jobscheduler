@@ -25,12 +25,13 @@ passed. A [release](https://github.com/komira-ai/jobscheduler/releases) for vers
 | --- | --- |
 | `js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.tar.gz`, `js-lease-server-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the lease server |
 | `js-X.Y.Z-x86_64-unknown-linux-musl.tar.gz`, `js-X.Y.Z-aarch64-unknown-linux-musl.tar.gz`, `js-X.Y.Z-aarch64-apple-darwin.tar.gz` | the client |
+| `js-X.Y.Z-linux-x86_64.tar.gz` | the client built from Mojo, to try beside the Rust one above: the launcher `bin/js`, the program and the libraries it needs under `lib/`; it needs glibc 2.34 or newer and an x86-64-v3 CPU ([release.md](release.md)) |
 | `js-agent-X.Y.Z-x86_64-unknown-linux-musl.tar.gz`, `js-agent-X.Y.Z-aarch64-unknown-linux-musl.tar.gz`, `js-agent-X.Y.Z-aarch64-apple-darwin.tar.gz` | the agent |
 | `js-bundle-X.Y.Z-x86_64-unknown-linux-musl.tar.gz`, `js-bundle-X.Y.Z-aarch64-unknown-linux-musl.tar.gz`, `js-bundle-X.Y.Z-aarch64-apple-darwin.tar.gz` | the tool that packs, prints, verifies and pushes darwin bundles |
 | `js-mdm-X.Y.Z-x86_64-unknown-linux-musl.tar.gz`, `js-mdm-X.Y.Z-aarch64-unknown-linux-musl.tar.gz` | the MDM that enrolls Macs as compute hosts, set up on one Linux host |
 | `js-agent_X.Y.Z_amd64.deb`, `js-agent_X.Y.Z_arm64.deb` | the agent as a Debian package, the amd64 one with the VM files (`js-vmm`, Firecracker and the guest image), each with the bundle of its attestation (`.deb.sigstore.json`) |
 | `js-lease-server-X.Y.Z-x86_64-unknown-linux-musl.oci.tar`, `js-lease-server-X.Y.Z-aarch64-unknown-linux-musl.oci.tar` | the lease server as a container image, named by its digest only, each with the bundle of its attestation (`.oci.tar.sigstore.json`) |
-| `SHA256SUMS` | the SHA-256 of the thirteen archives, the two Debian packages and the two images |
+| `SHA256SUMS` | the SHA-256 of every archive, Debian package and image above |
 
 Each archive unpacks to a directory named like the archive without `.tar.gz`, and holds the binary and `LICENSE`. The Linux
 lease-server archives also hold `updater.d/js-lease-server.toml`.

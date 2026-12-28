@@ -16,11 +16,11 @@
 //! - in this order, after farm-connect: the worker check ([`WORKERS_RUN`]), the build of the
 //!   `buildrules` command line ([`TOOL_ARGS`]), the table's check with it ([`TABLE_RUN`]) and the
 //!   build of `//:ci`, or the test of the caller's target on the caller's js-agent package when
-//!   release.yml calls the file, or the build of the VM files when artifacts.yml calls it
-//!   ([`CI_ARGS`]), each buck2-farm step with a `with:` of exactly
-//!   [`farm_inputs`]; exactly two buck2-farm steps; then the upload of the VM files
-//!   (`super::farm`'s rules hold its shape; here only its place, after the build, when there is
-//!   one); then the stop of buck2's daemon ([`KILL_RUN`]) under `if: ${{ always() }}`.
+//!   release.yml calls the file, or the build of the VM files or of the Mojo js's archive when
+//!   artifacts.yml calls it ([`CI_ARGS`]), each buck2-farm step with a `with:` of exactly
+//!   [`farm_inputs`]; exactly two buck2-farm steps; then the uploads of the VM files
+//!   and of the Mojo js's archive (`super::farm`'s rules hold their shape; here only their place,
+//!   after the build, when there is one); then the stop of buck2's daemon ([`KILL_RUN`]) under `if: ${{ always() }}`.
 //!
 //! [`run_problems`] holds every workflow of the repository to the action: no `run:` runs buck2
 //! (a command whose program is `buck2` or `buck`, by any path) but [`KILL_RUN`] in `farm.yml`,
@@ -28,7 +28,10 @@
 //!
 //! [`timeout_problems`] holds every step of the job to a `timeout-minutes` of its own, a whole
 //! number of minutes from 1, under the job's own `timeout-minutes`: a step the watchdog does not
-//! cover (no step but the two builds is under it) still cannot hang to the job's limit.
+//! cover (no step but the two builds is under it) still cannot hang to the job's limit. The build of
+//! the `buildrules` command line gets at least [`TOOL_COLD_MINUTES`], what it takes on the farm
+//! after a buildrules move, and the job's limit is above those of the two builds together, so a
+//! slow first build does not take the second one's time.
 
 use std::collections::BTreeMap;
 
@@ -51,6 +54,10 @@ pub const WORKERS_RUN: &str = "cargo xtask farm-workers --buck2 \"$RUNNER_TEMP/b
 /// The `args` of the build of the `buildrules` command line.
 pub const TOOL_ARGS: &str =
     "build buildrules//cli:buildrules --out ${{ runner.temp }}/bin/buildrules";
+/// The least `timeout-minutes` of that build, the time it takes when no result of buildrules is in
+/// the farm's cache, as after a move of the buildrules pin: its engine's tests run one after
+/// another. docs/farm.md, "Time limits", has the measurement.
+pub const TOOL_COLD_MINUTES: u32 = 184;
 /// The check of the generated build table with that command line.
 pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/buck2\" --buildrules \"$RUNNER_TEMP/bin/buildrules\" --patch \"$RUNNER_TEMP/buildrules-sync/buildrules-sync.patch\" --summary \"$GITHUB_STEP_SUMMARY\" --repo \"$GITHUB_REPOSITORY\" --run-id \"$GITHUB_RUN_ID\"";
 /// The `args` of the lane's last buck2 command: `build //:ci //:mojo //:docs //:docs_check_dist
@@ -58,7 +65,11 @@ pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/b
 /// checks and the check of the built site, the guest image's test, which builds the image, and the VM
 /// files of js-agent's amd64 package); or, when artifacts.yml's `vm-files` calls the file with
 /// `vm_files: true`, `build //packaging/js-agent-vm:files` alone, the directory copied by `--out`
-/// to the runner's temporary directory, where the upload step takes it; or, when release.yml's
+/// to the runner's temporary directory, where the upload step takes it; or, when artifacts.yml's
+/// `js-mojo` calls the file with `js_release_version`, `build //src/js_cli:js_release -c
+/// js.release_version=<version>`, komira's bundle tarball of the Mojo js, copied by `--out` to
+/// `js-mojo/js-<version>-linux-x86_64.tar.gz` under the runner's temporary directory, where its
+/// upload step takes it; or, when release.yml's
 /// `blackbox` calls the file (the gate before the fleet), `test` of the target it names, with the
 /// js-agent package it names in place of the one each black-box test pins, and each test given
 /// 1800 s by buck2's test runner (`-- --timeout 1800`, in place of its default of 600 s, which
@@ -67,7 +78,7 @@ pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/b
 /// test's VM and, set, puts the VM tests in the suite (the root BUCK). A build of a test target
 /// runs no test, and the three `blackbox.` values go together (buildrules refuses some of them
 /// alone).
-pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
+pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
 /// The stop of buck2's daemon, the one `run:` of the repository that runs buck2.
 pub const KILL_RUN: &str = "\"$RUNNER_TEMP/bin/buck2\" kill";
 /// The exact `if:` of [`KILL_RUN`]'s step.
@@ -104,6 +115,31 @@ fn ref_of<'a>(step: &'a Node, action: &str) -> Option<&'a str> {
 fn run_at(all: &[Node], run: &str) -> Option<usize> {
     all.iter()
         .position(|s| entry(s, "run").and_then(Node::as_str) == Some(run))
+}
+
+/// A step of the job in its order: what it is, its index among the steps when it is there, and
+/// whether it must be.
+type Placed<'a> = (&'a str, Option<usize>, bool);
+
+/// What is wrong with the order of `steps`, each a [`Placed`] step: every one that is there comes
+/// after the one before it that is there.
+fn order_problems(steps: &[Placed<'_>]) -> Vec<String> {
+    let job_name = super::farm::JOB;
+    let present: Vec<(&str, usize)> = steps
+        .iter()
+        .filter_map(|(what, at, _)| at.map(|at| (*what, at)))
+        .collect();
+    let mut problems = Vec::new();
+    for pair in present.windows(2) {
+        if let [(before, b), (after, a)] = pair
+            && b >= a
+        {
+            problems.push(format!(
+                "job {job_name}: {after} does not come after {before}"
+            ));
+        }
+    }
+    problems
 }
 
 /// What is wrong with the farm steps of the job `job` (see the module's words).
@@ -178,18 +214,16 @@ pub fn step_problems(job: &Node) -> Vec<String> {
             problems.push(format!("job {job_name}: no step is {what}"));
         }
     }
-    let present: Vec<(&str, usize)> = order
+    problems.extend(order_problems(&order));
+    // The upload of the Mojo js's archive is ordered against the build and the stop alone, not
+    // against the upload of the VM files: the two never run in one call.
+    let mojo_at = all
         .iter()
-        .filter_map(|(what, at, _)| at.map(|at| (*what, at)))
-        .collect();
-    for pair in present.windows(2) {
-        if let [(before, b), (after, a)] = pair
-            && b >= a
-        {
-            problems.push(format!(
-                "job {job_name}: {after} does not come after {before}"
-            ));
-        }
+        .position(|s| super::farm::uploads(s, super::farm::MOJO_ARTIFACT));
+    if mojo_at.is_some() {
+        let mojo = ("the upload of the Mojo js's archive", mojo_at, false);
+        problems.extend(order_problems(&[order[6], mojo]));
+        problems.extend(order_problems(&[mojo, order[8]]));
     }
     if let Some(kill) = run_at(all, KILL_RUN)
         && entry(&all[kill], "if").and_then(Node::as_str) != Some(KILL_IF)
@@ -269,8 +303,9 @@ fn minutes(node: &Node) -> Option<u32> {
         .filter(|&m| m >= 1)
 }
 
-/// What is wrong with the time limits of the job `job`: it has one, and every step has one of
-/// its own, under the job's.
+/// What is wrong with the time limits of the job `job`: it has one, every step has one of its own,
+/// under the job's, the build of the `buildrules` command line has at least [`TOOL_COLD_MINUTES`],
+/// and the job's is above those of its buck2-farm steps together.
 pub fn timeout_problems(job: &Node) -> Vec<String> {
     let job_name = super::farm::JOB;
     let Some(limit) = minutes(job) else {
@@ -294,8 +329,28 @@ pub fn timeout_problems(job: &Node) -> Vec<String> {
                 "job {job_name}: step {} ({what}) may run {m} minutes, not under the job's {limit}",
                 i + 1
             )),
+            Some(m) if m < TOOL_COLD_MINUTES && is_tool_build(step) => problems.push(format!(
+                "job {job_name}: step {} ({what}) may run {m} minutes, under the {TOOL_COLD_MINUTES} it takes after a buildrules move",
+                i + 1
+            )),
             Some(_) => {}
         }
     }
+    let builds: u32 = steps(job)
+        .iter()
+        .filter(|s| ref_of(s, BUCK2_FARM).is_some())
+        .filter_map(minutes)
+        .sum();
+    if builds >= limit {
+        problems.push(format!(
+            "job {job_name}: its buck2-farm steps may run {builds} minutes together, not under the job's {limit}"
+        ));
+    }
     problems
+}
+
+/// Whether `step` is the build of the `buildrules` command line.
+fn is_tool_build(step: &Node) -> bool {
+    ref_of(step, BUCK2_FARM).is_some()
+        && scalars_at(step, "with").is_some_and(|with| with.get("args") == Some(&TOOL_ARGS))
 }

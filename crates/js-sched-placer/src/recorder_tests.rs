@@ -270,6 +270,7 @@ fn keeper(engine: &mut Engine) {
         memory_key: None,
         mean_keys: None,
         started_ms: Some(NOW_MS - 60_000),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(job, held);
@@ -295,6 +296,7 @@ fn found(engine: &mut Engine, name: &str, class: Option<&JobRecord>, age_ms: u64
         memory_key: class.map(JobSizes::key_of),
         mean_keys: class.map(JobSizes::mean_keys_of),
         started_ms: Some(NOW_MS - age_ms),
+        ended: None,
         cpu_keys: None,
     };
     engine.book.live.insert(job, held);

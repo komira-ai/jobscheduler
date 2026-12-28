@@ -1,0 +1,30 @@
+{
+  "platform": {
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "euid": 0,
+  "agent_version": "0.1.0",
+  "args": [
+    "--server",
+    "https://leases.example:7300",
+    "--pool",
+    "p",
+    "--host-id",
+    "build-1",
+    "--capability",
+    "os=macos"
+  ],
+  "files": {
+    "/proc/meminfo": "MemTotal:       33554432 kB\nMemFree:         1048576 kB\nMemAvailable:   20971520 kB\n"
+  },
+  "facts": {},
+  "commands": {
+    "/usr/bin/getconf _NPROCESSORS_ONLN": {
+      "ok": "8\n"
+    },
+    "/usr/bin/nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits": {
+      "ok": "0, GPU-3f1c9a52-0b7e-4d0a-9a55-6f1d2c8b7e01, NVIDIA A100-SXM4-80GB, 81920\n1, GPU-77a0c2d4-5e19-4b3f-8c66-0d9e1f2a3b02, NVIDIA A100-SXM4-80GB, 81920\n"
+    }
+  }
+}

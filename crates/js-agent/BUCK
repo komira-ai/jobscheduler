@@ -1,3 +1,22 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The egress ruleset with every part rendered, which the VM guest image's test reads
+# (images/vm-guest/BUCK, `:test`): what it uses, the guest's kernel must have built in.
+export_file(
+    name = "egress_ruleset.nft",
+    src = "src/egress/ruleset.nft",
+    mode = "reference",
+    visibility = ["//images/vm-guest:"],
+)
+
+# The hellos of fixture hosts (each host, its command line, and the hello the agent makes of them), which
+# tests/agent/hello_fixtures.rs and the Mojo tests of src/js_agent_host both read (test_data there); exported by
+# reference, so the directory stays at its path.
+export_file(
+    name = "tests/fixtures/hello",
+    src = "tests/fixtures/hello",
+    mode = "reference",
+    visibility = ["//src/js_agent_host:"],
+)

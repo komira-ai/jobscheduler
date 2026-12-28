@@ -3,11 +3,13 @@
 //!
 //! 1. The built kernel's `.config` sets every option of the fragment to the fragment's value
 //!    ([`crate::kconfig::unmet`]).
-//! 2. The image directory holds exactly `vmlinux`, `rootfs.ext4` and `manifest.json`, and the
+//! 2. The built kernel has built in what the job agent's egress ruleset uses
+//!    ([`crate::nft::unmet`]).
+//! 3. The image directory holds exactly `vmlinux`, `rootfs.ext4` and `manifest.json`, and the
 //!    manifest names the two files by their SHA-256 and size ([`crate::manifest::verify`]).
-//! 3. The reference the image target gives (`<name>@sha256:<hex>`) is the manifest's name and
+//! 4. The reference the image target gives (`<name>@sha256:<hex>`) is the manifest's name and
 //!    the SHA-256 of the manifest's bytes.
-//! 4. The guest agent's unit, read out of `rootfs.ext4` with `debugfs`, starts the agent with
+//! 5. The guest agent's unit, read out of `rootfs.ext4` with `debugfs`, starts the agent with
 //!    the flag the Linux guest needs (`--root-guest`).
 //!
 //! On a pass it writes its marker file; a failed test writes none, so the action is red.
@@ -18,7 +20,7 @@ use std::path::PathBuf;
 use crate::exec::Exec;
 use crate::manifest::{self, ROOTFS};
 use crate::rootfs::{debugfs_errors, debugfs_request};
-use crate::{Error, io, kconfig};
+use crate::{Error, io, kconfig, nft};
 
 /// One run of the test.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +33,8 @@ pub struct Spec {
     pub config: PathBuf,
     /// The image's fragment.
     pub fragment: PathBuf,
+    /// The job agent's egress ruleset, as nftables text.
+    pub ruleset: PathBuf,
     /// The directory holding e2fsprogs's files (a `deb-tree`).
     pub e2fsprogs: PathBuf,
     /// The path of the guest agent's unit in the root file system.
@@ -62,11 +66,21 @@ pub fn run(spec: &Spec, exec: &mut dyn Exec) -> Result<(), Error> {
     let mut wrong = Vec::new();
 
     let fragment = kconfig::fragment(&spec.fragment.display().to_string(), &read(&spec.fragment)?)?;
-    let unmet = kconfig::unmet(&fragment, &read(&spec.config)?);
+    let config = read(&spec.config)?;
+    let unmet = kconfig::unmet(&fragment, &config);
     if !unmet.is_empty() {
         wrong.push(format!(
             "the built kernel config does not set: {}",
             unmet.join(", ")
+        ));
+    }
+
+    let needs = nft::needs(&spec.ruleset.display().to_string(), &read(&spec.ruleset)?)?;
+    let unmet = nft::unmet(&needs, &config);
+    if !unmet.is_empty() {
+        wrong.push(format!(
+            "the built kernel cannot load the egress ruleset: {}",
+            unmet.join("; ")
         ));
     }
 
@@ -141,6 +155,9 @@ mod tests {
     const UNIT: &str =
         "[Service]\nExecStart=/usr/local/bin/kbf-guest serve --root-guest --inputs /inputs\n";
 
+    /// A built config with what the ruleset of [`setup`] uses, and one of the fragment's options.
+    const BUILT: &str = "CONFIG_A=y\nCONFIG_NF_TABLES=y\nCONFIG_NF_TABLES_INET=y\n";
+
     fn setup(dir: &Path) -> Spec {
         let kernel = dir.join("k");
         let rootfs = dir.join("r");
@@ -150,12 +167,14 @@ mod tests {
         let reference = manifest::write("blackbox", &kernel, &rootfs, &image).expect("image");
         fs::write(dir.join("ref"), format!("{reference}\n")).expect("ref");
         fs::write(dir.join("fragment"), "CONFIG_A=y\nCONFIG_B=y\n").expect("fragment");
-        fs::write(dir.join("config"), "CONFIG_A=y\nCONFIG_B=y\n").expect("config");
+        fs::write(dir.join("ruleset"), "add table inet t\n").expect("ruleset");
+        fs::write(dir.join("config"), format!("CONFIG_B=y\n{BUILT}")).expect("config");
         Spec {
             image,
             reference: dir.join("ref"),
             config: dir.join("config"),
             fragment: dir.join("fragment"),
+            ruleset: dir.join("ruleset"),
             e2fsprogs: dir.join("e2fs"),
             unit: "/etc/systemd/system/kbf-guest.service".into(),
             flag: "--root-guest".into(),
@@ -199,13 +218,19 @@ mod tests {
     }
 
     /// Catches a test that stops at the first failure (each would need a run of its own to be
-    /// seen), and one that passes a kernel without a fragment option, a changed root file
-    /// system, a reference that is not the manifest's digest, or a unit without the flag.
+    /// seen), and one that passes a kernel without a fragment option or without what the egress
+    /// ruleset uses, a changed root file system, a reference that is not the manifest's digest,
+    /// or a unit without the flag.
     #[test]
     fn every_failure_is_named_and_no_marker_is_written() {
         let dir = TestDir::under(std::env::temp_dir(), "check-fail");
         let s = setup(&dir);
-        fs::write(&s.config, "CONFIG_A=y\nCONFIG_B=m\n").expect("config");
+        fs::write(&s.config, format!("CONFIG_B=m\n{BUILT}")).expect("config");
+        fs::write(
+            &s.ruleset,
+            "add table inet t\nadd rule inet t c masquerade\n",
+        )
+        .expect("ruleset");
         fs::write(s.image.join(ROOTFS), b"changed").expect("rootfs");
         let err = run(
             &s,
@@ -218,17 +243,21 @@ mod tests {
         .expect_err("fails");
         let text = err.to_string();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 3, "{text}");
+        assert_eq!(lines.len(), 4, "{text}");
         assert_eq!(
             lines[0],
             "the built kernel config does not set: CONFIG_B: wanted y, built m"
         );
+        assert_eq!(
+            lines[1],
+            "the built kernel cannot load the egress ruleset: CONFIG_NFT_MASQ: wanted y, built absent, for `add rule inet t c masquerade`"
+        );
         assert!(
-            lines[1].starts_with("rootfs.ext4: manifest.json says sha256 "),
+            lines[2].starts_with("rootfs.ext4: manifest.json says sha256 "),
             "{text}"
         );
         assert_eq!(
-            lines[2],
+            lines[3],
             "/etc/systemd/system/kbf-guest.service in rootfs.ext4 does not start the agent with --root-guest"
         );
         assert!(!s.marker.exists());
@@ -259,6 +288,15 @@ mod tests {
         assert!(err.to_string().starts_with("read "), "{err}");
         fs::remove_file(s.image.join(manifest::MANIFEST)).expect("remove");
         let err = run(&s, &mut debugfs(&s, UNIT, "")).expect_err("manifest");
+        assert!(err.to_string().starts_with("read "), "{err}");
+        fs::write(&s.ruleset, "").expect("ruleset");
+        let err = run(&s, &mut debugfs(&s, UNIT, "")).expect_err("no table");
+        assert_eq!(
+            err.to_string(),
+            format!("{}: it has no table", s.ruleset.display())
+        );
+        fs::remove_file(&s.ruleset).expect("remove");
+        let err = run(&s, &mut debugfs(&s, UNIT, "")).expect_err("ruleset");
         assert!(err.to_string().starts_with("read "), "{err}");
         fs::remove_file(&s.config).expect("remove");
         let err = run(&s, &mut debugfs(&s, UNIT, "")).expect_err("config");

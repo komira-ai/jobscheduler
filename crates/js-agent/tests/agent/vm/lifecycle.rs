@@ -317,3 +317,46 @@ fn a_vm_that_cannot_be_destroyed_taints_the_host() {
     assert_eq!(taint.reason, reason::CLEANUP_FAILED);
     assert_eq!(taint.check.as_deref(), Some(code::CONTAINER_REMOVE_FAILED));
 }
+
+/// Asserts what the lifecycle does when it is asked to stop the runs the next process does not
+/// adopt: the VM job alone gets the finding, once however often it is asked, the action job runs
+/// on, and after a step the VM job's result says `killed` and `host-stop`; then nothing is left
+/// to stop. The fence of the VM job is in the retired list on disk before the stop is made, so its
+/// start, sent again to a next process, makes no second VM. Catches a stop that reaches a run the
+/// next process adopts, and one that a resent start undoes.
+#[test]
+fn stopping_the_unadopted_runs_stops_the_vm_job_alone() {
+    let dir = Scratch::new("vm-life-stop-unadopted");
+    let driver = Arc::new(FakeDriver::new().holding());
+    let (mut life, fake) = life(&dir, Some(&driver));
+    life.apply(&reply(vec![
+        vm_start("job-vm"),
+        start_of("job-host", &json!({ "kind": "action" })),
+    ]));
+    driver.wait_for(&vm("job-vm"), Step::Exec);
+    assert!(life.holds_unadopted());
+
+    let events = life.stop_unadopted();
+    let found: Vec<(Option<&str>, &str)> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Finding(finding) => Some((finding.run_id.as_deref(), finding.code)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(found, [(Some("job-vm"), "host-stop")]);
+    let retired = std::fs::read_to_string(dir.path("state").join("retired.json")).unwrap();
+    assert!(retired.contains("alloc-job-vm"), "{retired}");
+    assert!(!retired.contains("job-host"), "{retired}");
+    assert!(!driver.steps_of(&vm("job-vm")).contains(&Step::Stop));
+    assert!(life.stop_unadopted().is_empty(), "asked once");
+
+    life.step();
+    let result = result_of(&mut life, &driver, "job-vm");
+    assert_eq!(result.outcome, Outcome::Killed);
+    assert_eq!(result.detail.as_deref(), Some(detail::HOST_STOP));
+    assert!(!life.holds_unadopted());
+    assert!(life.stop_unadopted().is_empty(), "nothing is left to stop");
+    assert!(listing(&life, "job-host").result.is_none());
+    assert!(fake.stops().is_empty(), "the action job is not stopped");
+}

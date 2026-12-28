@@ -6,26 +6,27 @@
 //! `/proc/uptime`: the boot, and the runner's unpack of the packages), and after each wait how
 //! long it took, for the reader of a run: none of it is a pass condition but the limits.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use js_blackbox::render;
 use js_blackbox::vm::{
-    CANCEL_WITHIN, Expected, JOB_WITHIN, LIVE_WITHIN, ProviderMount, VM_POOL, ended, job_body,
-    judge, state,
+    CANCEL_WITHIN, Expected, JOB_WITHIN, ProviderMount, VM_AGENT_JOB_FLAGS, VM_POOL, ended,
+    job_body, judge,
 };
-use js_blackbox::{LIVE, Seen, host as host_of};
-use js_client::Client;
 use js_testkit::mount_provider::{Kind, Seen as Asked, mount_path};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::agent::HOST_ID;
-use crate::guest::{self, Places};
-use crate::host::watch;
+use crate::jobs::Jobs;
 use crate::pki::{ca, host_identity, server_identity};
+use crate::registry::Registry;
 use crate::server::{Files, Server};
-use crate::stand_ins::{Provider, Registry};
+use crate::stand_ins::Provider;
+use crate::system::start_agent;
+use crate::{disk, farm_host, swap};
 
 /// The provider's name, as the farm's flags name tierstore's.
 const PROVIDER: &str = "tierstore";
@@ -38,7 +39,7 @@ type Scenario = fn(&Rig) -> Result<String, String>;
 
 /// The suite's fixed parts, running until the end of the run.
 struct Rig {
-    client: Client,
+    jobs: Jobs,
     registry: Registry,
     provider: Provider,
     root: std::path::PathBuf,
@@ -58,10 +59,10 @@ pub fn run(root: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let started = rig.live(&version);
+    let started = rig.jobs.live(&version);
     let mut failed = report("the agent's start by its unit", started.clone());
     if started.is_err() {
-        println!("{}", guest::unit_log());
+        println!("{}", farm_host::unit_log());
         return ExitCode::FAILURE;
     }
     let scenarios: [(&str, Scenario); 4] = [
@@ -74,7 +75,7 @@ pub fn run(root: &Path) -> ExitCode {
         failed |= report(name, scenario(&rig));
     }
     if failed {
-        println!("{}", guest::unit_log());
+        println!("{}", farm_host::unit_log());
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
@@ -118,30 +119,37 @@ impl Rig {
             VM_POOL,
         );
         let server = Server::start(&files);
-        let registry = Registry::start(root)?;
+        let registry = Registry::start(root, &[])?;
         // The fake answers each tree as `/trees/...`: its root is the guest's `/trees`.
         let provider =
             Provider::start(&root.join("run/js-blackbox-provider"), &root.join("trees"))?;
-        let client = Client::connect(
-            &format!("https://127.0.0.1:{}", files.job_port),
-            &files.client_token,
-            Some(files.pem.as_path()),
-            Duration::from_secs(10),
-        )
-        .map_err(|e| format!("the job service's client: {e}"))?;
-        guest::prepare(
+        let jobs = Jobs::connect(files.job_port, &files.client_token, &files.pem)?;
+        let connection = farm_host::prepare(
             root,
             &server_id.pem,
             (&identity.0, &identity.1),
-            &Places {
-                agent_port: files.agent_port,
-                registry: &registry.allow,
-                trees: &provider.trees,
-                provider_socket: provider.fake.socket(),
-            },
+            files.agent_port,
         )?;
+        disk::scratch_disk()?;
+        swap::swap(swap::SWAP_BYTES)?;
+        let job_part = render(
+            VM_AGENT_JOB_FLAGS,
+            &BTreeMap::from([
+                ("registry", registry.allow.clone()),
+                ("trees", provider.trees.display().to_string()),
+                (
+                    "provider_socket",
+                    provider.fake.socket().display().to_string(),
+                ),
+            ]),
+        )?;
+        let flags: Vec<String> = format!("{connection}{job_part}")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        start_agent(&flags)?;
         Ok(Rig {
-            client,
+            jobs,
             registry,
             provider,
             root: root.to_owned(),
@@ -149,94 +157,17 @@ impl Rig {
         })
     }
 
-    /// The agent is listed live with the package's version within [`LIVE_WITHIN`].
-    fn live(&self, version: &str) -> Result<String, String> {
-        let waited = watch(|w| {
-            w.until(LIVE_WITHIN, &mut || match self.host() {
-                Ok((state, seen)) if state == LIVE && seen == version => Seen::Yes,
-                Ok((state, seen)) => Seen::No(format!("listed {state}, version {seen:?}")),
-                Err(why) => Seen::No(why),
-            })
-        });
-        let after = waited.within(&format!("{HOST_ID} listed live as {version}"), LIVE_WITHIN)?;
-        Ok(format!(
-            "live {} ms after its unit's start",
-            after.as_millis()
-        ))
-    }
-
-    /// The host's state and agent version as the job service lists them.
-    fn host(&self) -> Result<(String, String), String> {
-        let list = self.get("/v1/hosts")?;
-        let host = host_of(&list, HOST_ID).ok_or_else(|| format!("{HOST_ID} is not listed"))?;
-        Ok((host.state, host.agent_version))
-    }
-
-    /// `GET path` of the job service: the answer, or why there is none.
-    fn get(&self, path: &str) -> Result<Value, String> {
-        let reply = self
-            .client
-            .get(path)
-            .map_err(|e| format!("GET {path}: {e}"))?;
-        if reply.status != 200 {
-            return Err(format!("GET {path}: {} {}", reply.status, reply.body));
-        }
-        Ok(reply.body)
-    }
-
-    /// `POST path` of the job service with `body`.
-    fn post(&self, path: &str, body: &Value) -> Result<(), String> {
-        let reply = self
-            .client
-            .post(path, body)
-            .map_err(|e| format!("POST {path}: {e}"))?;
-        if reply.status != 200 {
-            return Err(format!("POST {path}: {} {}", reply.status, reply.body));
-        }
-        Ok(())
-    }
-
     /// Submits the job `id` that runs `script` in the suite's image, with `mount`.
     fn submit(&self, id: &str, script: &str, mount: Option<&ProviderMount>) -> Result<(), String> {
-        self.post(
+        self.jobs.post(
             "/v1/jobs",
             &job_body(id, &self.registry.image, script, mount),
         )
     }
 
-    /// Waits within `limit` for the job `id` to be in a state `wanted` accepts, and says how long
-    /// it took; the job as the service lists it when it is not.
-    fn until_state(
-        &self,
-        id: &str,
-        limit: Duration,
-        wanted: &dyn Fn(&str) -> bool,
-    ) -> Result<Duration, String> {
-        let path = format!("/v1/jobs/{id}");
-        let mut last = Value::Null;
-        let waited = watch(|w| {
-            w.until(limit, &mut || match self.get(&path) {
-                Ok(job) => {
-                    let seen = state(&job);
-                    last = job;
-                    match seen {
-                        Ok(s) if wanted(&s) => Seen::Yes,
-                        Ok(s) => Seen::No(s),
-                        Err(why) => Seen::No(why),
-                    }
-                }
-                Err(why) => Seen::No(why),
-            })
-        });
-        waited
-            .within(&format!("the job {id}"), limit)
-            .map_err(|why| format!("{why}; the job: {last}"))
-    }
-
     /// Waits for the job `id` to end within `limit`, and judges its result by `expected`.
     fn ends_as(&self, id: &str, limit: Duration, expected: &Expected) -> Result<String, String> {
-        let after = self.until_state(id, limit, &ended)?;
-        let result = self.get(&format!("/v1/jobs/{id}/result"))?;
+        let (result, after) = self.jobs.result(id, limit)?;
         judge(&result, expected)?;
         Ok(format!("ended {} ms after its submit", after.as_millis()))
     }
@@ -274,10 +205,11 @@ fn failure(rig: &Rig) -> Result<String, String> {
 fn cancel(rig: &Rig) -> Result<String, String> {
     let id = "vm-cancel";
     rig.submit(id, "while :; do :; done", None)?;
-    let running = rig.until_state(id, JOB_WITHIN, &|s: &str| {
+    let running = rig.jobs.until_state(id, JOB_WITHIN, &|s: &str| {
         s == "JOB_STATE_RUNNING" || ended(s)
     })?;
-    rig.post(&format!("/v1/jobs/{id}:cancel"), &json!({}))?;
+    rig.jobs
+        .post(&format!("/v1/jobs/{id}:cancel"), &json!({}))?;
     let ended_as = rig.ends_as(id, CANCEL_WITHIN, &Expected::Cancelled)?;
     Ok(format!(
         "running {} ms after its submit; {ended_as}",

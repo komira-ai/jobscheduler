@@ -127,6 +127,20 @@ async fn the_job_holds_no_capability_and_cannot_gain_privileges() {
     assert!(out.lines().any(|l| l == "core=0"), "{}", run.said);
 }
 
+/// Proves that a job's processes start with the daemon's own hard open-file limit as their
+/// limit, soft and hard, through the real `crun`: the most the job user's `crun` may give.
+/// Catches a fixed limit in the bundle that is not the daemon's.
+#[tokio::test]
+#[ignore = "real crun, root and a job user: run through cargo xtask crun-tests --job-user"]
+async fn the_job_starts_with_the_daemons_hard_open_file_limit() {
+    let own = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .maximum
+        .expect("the kernel always reports an open-file limit");
+    let cell = Cell::new("nofile");
+    let run = cell.sh("nofile", "echo $(ulimit -Sn) $(ulimit -Hn)").await;
+    assert_eq!(run.out().trim(), format!("{own} {own}"), "{}", run.said);
+}
+
 /// Catches a job running without the seccomp filter: the kernel reports mode 2 (filter) for
 /// the job's own process, with at least one filter attached (`Seccomp_filters`).
 ///

@@ -3,16 +3,19 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::{heartbeat, hello, job, welcome};
 use js_agent_wire::refusal;
 use js_agent_wire::{
-    Ack, Command, ExclusiveRefusal, Heartbeat, HeartbeatReply, HelloReply, InputRef, Isolation,
-    JobResult, JobSpec, NetworkLevel, Outcome, OutputKind, OutputSpec, Placement, ProtocolRange,
-    RefusalReason, Refused, ResultAck, RunSpec, Taint, TreeUnavailable,
+    Ack, Command, DispatchPoll, DispatchReply, ExclusiveRefusal, Heartbeat, HeartbeatReply, Hello,
+    HelloReply, InputRef, Isolation, JobResult, JobSpec, NetworkLevel, Outcome, OutputKind,
+    OutputSpec, Placement, ProtocolRange, RefusalReason, Refused, ResultAck, RunSpec, Taint,
+    TreeUnavailable,
 };
 use js_types::{Arch, Os};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Asserts the exact JSON of a hello, with an instance identity and every optional
@@ -670,4 +673,193 @@ fn host_taint_wire_form() {
         serde_json::from_value(json!({"commands": [], "result_acks": [], "taint_ack": true}))
             .unwrap();
     assert_eq!(old.host_taint, None);
+}
+
+/// Declares `FIXTURES`: each shared fixture of `tests/fixtures/wire` by its path under that
+/// directory, with the text the file holds. A file the test reads is listed here.
+macro_rules! fixtures {
+    ($($name:literal),* $(,)?) => {
+        const FIXTURES: &[(&str, &str)] =
+            &[$(($name, include_str!(concat!("fixtures/wire/", $name)))),*];
+    };
+}
+
+fixtures![
+    "agent/dispatch_poll.json",
+    "agent/dispatch_poll_minimal.json",
+    "agent/heartbeat.json",
+    "agent/heartbeat_exclusive_refused.json",
+    "agent/heartbeat_minimal.json",
+    "agent/hello.json",
+    "agent/hello_minimal.json",
+    "agent/hello_native.json",
+    "server/dispatch_reply.json",
+    "server/dispatch_reply_minimal.json",
+    "server/heartbeat_reply.json",
+    "server/heartbeat_reply_minimal.json",
+    "server/hello_reply_refused.json",
+    "server/hello_reply_refused_minimal.json",
+    "server/hello_reply_welcome.json",
+    "server/hello_reply_welcome_minimal.json",
+    "server/job_spec.json",
+    "server/job_spec_native.json",
+    "server/job_spec_run.json",
+];
+
+/// Decodes the fixture `name` into `T`, runs `check` on the decoded value, and asserts that
+/// encoding it gives the file's text again, byte for byte (one line and its newline).
+fn shared<T: Serialize + DeserializeOwned>(
+    seen: &mut BTreeSet<&'static str>,
+    name: &'static str,
+    check: impl FnOnce(&T),
+) {
+    let (_, text) = FIXTURES
+        .iter()
+        .find(|(listed, _)| *listed == name)
+        .unwrap_or_else(|| panic!("{name} is not listed in FIXTURES"));
+    let decoded: T = serde_json::from_str(text).unwrap_or_else(|err| panic!("{name}: {err}"));
+    check(&decoded);
+    let encoded = serde_json::to_string(&decoded).unwrap() + "\n";
+    assert_eq!(
+        &encoded, text,
+        "{name} is not the encoding of its own decode"
+    );
+    assert!(seen.insert(name), "{name} is read twice");
+}
+
+fn hello_is_valid(hello: &Hello) {
+    hello.validate().unwrap();
+}
+
+fn heartbeat_is_valid(beat: &Heartbeat) {
+    beat.validate().unwrap();
+    if let Some(load) = &beat.load {
+        let mut vetted = load.clone();
+        vetted.vet().unwrap();
+        assert_eq!(&vetted, load, "the load holds nothing vet would drop");
+    }
+}
+
+fn reply_is_valid(reply: &HeartbeatReply) {
+    let checked = reply.validate();
+    assert_eq!(checked.commands.len(), reply.commands.len());
+    assert_eq!(checked.refused, Vec::new());
+    let verdicts = [
+        checked.acks,
+        checked.exclusive,
+        checked.job_acks,
+        checked.retired_acks,
+        checked.unknown_jobs,
+        checked.log_grant,
+        checked.host_taint,
+    ];
+    assert_eq!(verdicts, [Ok(()); 7]);
+    for command in &reply.commands {
+        if let Command::JobStart(spec) = command {
+            spec.log_sink_checked().unwrap();
+        }
+    }
+}
+
+fn job_spec_is_valid(spec: &JobSpec) {
+    spec.validate().unwrap();
+    spec.require_pinned().unwrap();
+}
+
+fn dispatch_reply_is_valid(reply: &DispatchReply) {
+    reply.validate().unwrap();
+    for message in &reply.messages {
+        message.validate().unwrap();
+    }
+}
+
+/// Decodes every message of the agent wire from the files of `tests/fixtures/wire`, both
+/// ways (agent to server and server to agent), runs the type's own check on it (a hello's
+/// `validate`, a heartbeat's `validate` and its load's `vet`, a reply's `validate` with every
+/// start's log sink), and asserts that encoding the value gives the file's bytes again. The
+/// Mojo tests of `src/js_wire` read the same files, so this is what ties the two codecs to one
+/// wire. It catches a field written in another order, a skipped member written, a written
+/// member skipped, and a fixture that no longer passes its check.
+#[test]
+fn shared_fixtures_decode_check_and_encode_to_their_own_bytes() {
+    let mut seen = BTreeSet::new();
+    let seen = &mut seen;
+    shared(seen, "agent/hello.json", hello_is_valid);
+    shared(seen, "agent/hello_minimal.json", hello_is_valid);
+    shared(seen, "agent/hello_native.json", hello_is_valid);
+    shared(seen, "agent/heartbeat.json", heartbeat_is_valid);
+    shared(
+        seen,
+        "agent/heartbeat_exclusive_refused.json",
+        heartbeat_is_valid,
+    );
+    shared(seen, "agent/heartbeat_minimal.json", heartbeat_is_valid);
+    shared(seen, "agent/dispatch_poll.json", |poll: &DispatchPoll| {
+        poll.validate().unwrap();
+    });
+    shared(
+        seen,
+        "agent/dispatch_poll_minimal.json",
+        |poll: &DispatchPoll| {
+            poll.validate().unwrap();
+        },
+    );
+    let hello_reply_is_valid = |reply: &HelloReply| reply.validate().unwrap();
+    shared(
+        seen,
+        "server/hello_reply_welcome.json",
+        hello_reply_is_valid,
+    );
+    shared(
+        seen,
+        "server/hello_reply_welcome_minimal.json",
+        hello_reply_is_valid,
+    );
+    shared(
+        seen,
+        "server/hello_reply_refused.json",
+        hello_reply_is_valid,
+    );
+    shared(
+        seen,
+        "server/hello_reply_refused_minimal.json",
+        hello_reply_is_valid,
+    );
+    shared(seen, "server/heartbeat_reply.json", reply_is_valid);
+    shared(seen, "server/heartbeat_reply_minimal.json", reply_is_valid);
+    shared(seen, "server/dispatch_reply.json", dispatch_reply_is_valid);
+    shared(
+        seen,
+        "server/dispatch_reply_minimal.json",
+        dispatch_reply_is_valid,
+    );
+    shared(seen, "server/job_spec.json", job_spec_is_valid);
+    shared(seen, "server/job_spec_run.json", job_spec_is_valid);
+    shared(seen, "server/job_spec_native.json", job_spec_is_valid);
+    let listed: BTreeSet<&str> = FIXTURES.iter().map(|(name, _)| *name).collect();
+    assert_eq!(*seen, listed, "every listed fixture is read");
+}
+
+/// Lists `tests/fixtures/wire/agent` and `tests/fixtures/wire/server` at run time and asserts
+/// that the names found are exactly the names in `FIXTURES`. It catches a fixture file added
+/// to a directory and left out of the list (and so out of the Rust test and, by the same
+/// rule, the Mojo one), and a listed name whose file is gone.
+#[test]
+fn the_shared_fixture_directories_hold_the_listed_files() {
+    for dir in ["agent", "server"] {
+        let path = format!("{}/tests/fixtures/wire/{dir}", env!("CARGO_MANIFEST_DIR"));
+        let mut found: Vec<String> = std::fs::read_dir(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        found.sort();
+        let prefix = format!("{dir}/");
+        let mut listed: Vec<String> = FIXTURES
+            .iter()
+            .filter_map(|(name, _)| name.strip_prefix(prefix.as_str()))
+            .map(str::to_owned)
+            .collect();
+        listed.sort();
+        assert_eq!(found, listed, "{dir}");
+    }
 }

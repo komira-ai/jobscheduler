@@ -110,7 +110,8 @@ The terms:
 Jobs charged without a curve of their own class:
 - **A job that names its memory** is charged what it named, for its life.
 - **A job whose class has no kept run** is charged its target class's curve, as if it were its class's, when its target
-  class has a kept run (section 3.4, step G), else its kind's curve (the class its `size-fallback` label names) when the
+  class has a kept run (section 3.4, step G), and by its kind's from where that ends when the kind's lasts longer
+  ([curve-sum.md](curve-sum.md), section 3), else its kind's curve (the class its `size-fallback` label names) when the
   kind has one and `--placement-kind-curves` is `on`, the default. Else it is charged `f_j`, its class's flat figure
   (section 3.4), for as long as it runs, corrected by its report like any job: the flat figure stands for its curve. A
   job whose memory demand is not known keeps a term until it ends; the reading of its host does not stand in for it.
@@ -733,6 +734,17 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   when its build timed out teaches nothing. While the hosts were full, a large test compile could
   finish rarely, and its key kept no run. Its target class learns from every action of the target
   that finishes.
+- **When a target's kept runs are its shortest.** A target whose actions run for the first time learns first from
+  those that finish first. MEASURED (the job service's log, a node's journal and its jobs' memory groups): a target's
+  coverage compiles had five kept runs, 56 to 99 s long and 3,987 MiB at the most, when a node began to take ten more
+  of them. The target's curve ended with those runs, so each was tested as holding nothing after its second minute.
+  All ten still ran 14 minutes after the last was placed and had held up to 17,995 MiB each. The node's jobs held
+  131,210 MiB more than their curves said, and its swap filled. The kind's runs still running at 600 s had peaked at
+  13,202 MiB on average, and a compile was charged by them only once it had outlived its target's runs, on the node by
+  then. The kind's curve now follows the target's from where it ends, before the job is placed
+  ([curve-sum.md](curve-sum.md), section 3; `crates/js-sched-placer/src/memory_short_kin_tests.rs`). Up to that end the
+  target's short runs are still what a new action is charged, and past it the kind's mean, so an action larger than both
+  is still charged less than it holds.
 - **When a target class is empty** (READ). A target class has no kept run until the first run of
   one of its sibling actions ends with a whole memory series. A restarted server loads each target
   class as the last server wrote it (`a_restarted_server_keeps_the_target_class_s_memory_runs`,

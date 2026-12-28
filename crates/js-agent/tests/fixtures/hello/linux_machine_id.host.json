@@ -1,0 +1,28 @@
+{
+  "platform": {
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "euid": 0,
+  "agent_version": "0.1.0",
+  "args": [
+    "--server",
+    "https://leases.example:7300",
+    "--pool",
+    "p"
+  ],
+  "files": {
+    "/proc/meminfo": "MemTotal:       16777216 kB\nMemFree:         2097152 kB\n",
+    "/etc/machine-id": "0123456789abcdef0123456789abcdef\n",
+    "/proc/self/cgroup": "12:memory:/user.slice\n1:name=systemd:/user.slice\n"
+  },
+  "facts": {},
+  "commands": {
+    "/usr/bin/getconf _NPROCESSORS_ONLN": {
+      "ok": "4\n"
+    },
+    "/usr/bin/nvidia-smi --query-gpu=index,uuid,name,memory.total --format=csv,noheader,nounits": {
+      "ok": ""
+    }
+  }
+}

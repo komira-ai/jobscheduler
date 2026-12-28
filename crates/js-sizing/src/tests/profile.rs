@@ -88,6 +88,38 @@ fn a_series_agrees_within_five_percent() {
     assert!(series_agrees(series(1, &[16, 16], 2_000_000), 2_000_000));
 }
 
+/// The last point of a run is the mean over the part of its span the run lived, so it counts for
+/// that part and not for a whole second: one core for 1.3 s is 1.3 s of CPU, not 2 s, and a run
+/// of 0.2 s at 2 cores is 0.4 s of CPU. The 5% is of that total.
+#[test]
+fn a_run_that_ends_inside_a_second_agrees_by_the_time_it_ran() {
+    let partial = series(1, &[16, 16], 1_300_000);
+    assert!(series_agrees(partial, 1_300_000));
+    assert!(series_agrees(partial, 1_368_421));
+    assert!(!series_agrees(partial, 1_368_422));
+    assert!(!series_agrees(partial, 2_000_000));
+    assert!(series_agrees(series(1, &[32], 200_000), 400_000));
+    // 4 s a point: 4 s at 1 core and 0.5 s at 3.
+    let coarse = series(4, &[16, 48], 4_500_000);
+    assert!(series_agrees(coarse, 5_500_000));
+    assert!(!series_agrees(coarse, 7_000_000));
+    // A granularity of 0 reads as a second, and a point the run ended before counts for nothing.
+    assert!(series_agrees(series(0, &[16, 16], 1_000_000), 1_000_000));
+}
+
+/// A point is rounded to a sixteenth of a core, so a series may be off by half a sixteenth over
+/// the run and still be the run's: 10 s at 0.1 core (1.6 sixteenths) is sent as 2 sixteenths.
+/// Past both that and 5% it is not.
+#[test]
+fn a_light_run_agrees_within_the_rounding_of_its_points() {
+    let light = series(1, &[2; 10], 10_000_000);
+    assert!(series_agrees(light, 1_000_000));
+    assert!(series_agrees(light, 937_500));
+    assert!(!series_agrees(light, 937_499));
+    assert!(series_agrees(light, 1_562_500));
+    assert!(!series_agrees(light, 1_562_501));
+}
+
 /// A zero usage agrees only with a zero total, and a series with no point has total zero.
 #[test]
 fn a_zero_usage_agrees_only_with_a_zero_total() {

@@ -401,19 +401,22 @@ the package: `cargo xtask release desired` writes it into the `targets` that
   jobs over. One that can (a running agent whose `js-agent --version` prints `stops: drain
   handover`, the unit unchanged or changed only in keys the new agent takes up at its start, and
   with an `--egress` in the flags file `egress-handover` on the
-  `stops:` line of both the running and the staged agent) is neither cordoned nor drained:
+  `stops:` line of both the running and the staged agent, and with `--vm-driver` in it `vm-stop` on
+  the running agent's or no VM job running) is neither cordoned nor drained:
   `prepare` returns at once, and `cutover` writes the handover file in the state root and stops
   the unit, which takes seconds, the agent leaving its jobs running, and under an `--egress`
   ceiling their network wiring and their records in the state root's `egress` directory, for the
-  new agent to adopt
+  new agent to adopt. A VM job is never adopted: with `--vm-driver` in the flags file the agent
+  stops its VM jobs at the hand-over (`killed`, `host-stop`: the server runs them again) and
+  no other job
   (docs/runbooks/crun-host-setup.md, "Agent updates while jobs run"). `rollback` hands them back
   the same way. The hand-over is in place when both agents list `in-place` on the `stops:` line:
   `cutover` writes the handover file, sends the agent SIGHUP (`systemctl kill --kill-whom=main`)
   and waits until the new process has taken the file, and the unit is not stopped, so systemd
   starts nothing. Otherwise, on systemd 258 or newer, or when its version cannot be read, the
   update drains instead of handing over, because the start after a stop is refused while runs are
-  left. A unit that changes only in `MemoryMin=`, `MemoryLow=`, `MemoryHigh=` or `MemoryMax=`, or
-  in `ExecStart=` only by `--supervisor-memory-min` and its value, is handed over by the stop and
+  left. A unit that changes only in `LimitNOFILE=`, `MemoryMin=`, `MemoryLow=`, `MemoryHigh=` or
+  `MemoryMax=`, or in `ExecStart=` only by `--supervisor-memory-min` and its value, is handed over by the stop and
   start, never in place, with no wait for the unit's cgroup to empty; any other unit change drains
   (the hook's `Drain::UnitChanges`) whatever the agents list, as the first update after the unit
   lost its `ExecStartPre=` and gained its `ExecStopPost=` did (docs/runbooks/crun-host-setup.md,
@@ -481,7 +484,8 @@ those files itself (the kept copy, below) and puts them back in `rollback`.
   (`/proc/<pid>/cmdline`), its flags file read as it is now, must run the jobs on crun (neither
   `--no-jobs` nor `--allow-container-engine`) with `--state-root` the `state_root` of the params.
   In place, the hook writes the handover file in the state root and sends the agent SIGHUP
-  (`systemctl kill --kill-whom=main`), as an update of the agent's own package does: the agent
+  (`systemctl kill --kill-whom=main`), as an update of the agent's own package
+  does, but without asking for the VM jobs to be stopped: the agent
   takes no new job, waits until no start, stop or post-job check is under way (seconds) and no
   VM job runs, and runs its command line again in the same process, which reads the new flags
   file, adopts every running job and removes the handover file; the step waits for that. A VM

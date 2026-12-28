@@ -1,0 +1,1 @@
+{"type":"refused","code":"host-contract","supported":{"min":2,"max":3},"field":"runtime","reason":"no-runtime"}

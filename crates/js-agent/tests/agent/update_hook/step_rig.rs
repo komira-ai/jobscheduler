@@ -68,7 +68,7 @@ mod systemctl;
 pub use agent::RigAgent;
 use kill::Shared;
 pub use kill::{Kill, as_root};
-pub use systemctl::{OnSignal, SYSTEMD_255, SYSTEMD_257, SYSTEMD_258};
+pub use systemctl::{OnSignal, SYSTEMD_255, SYSTEMD_257, SYSTEMD_258, UNIT_CGROUP};
 
 /// What a Mac's release directories carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,6 +480,8 @@ pub struct Spy<'a> {
     /// What `systemctl show --property=TasksCurrent` prints for the next calls, in order; once
     /// they are used up it prints `0`.
     pub tasks: RefCell<VecDeque<Result<String, String>>>,
+    /// What `systemctl show --property=ControlGroup` prints; [`UNIT_CGROUP`] by default.
+    pub control_group: RefCell<Result<String, String>>,
     /// What `systemctl --version` prints; [`SYSTEMD_257`] by default.
     pub systemd: RefCell<Result<String, String>>,
     /// What the agent does when the signal of the in-place request reaches it.
@@ -574,6 +576,7 @@ impl<'a> Spy<'a> {
                 }
             }),
             tasks: RefCell::new(VecDeque::new()),
+            control_group: RefCell::new(Ok(format!("{UNIT_CGROUP}\n"))),
             systemd: RefCell::new(Ok(SYSTEMD_257.to_owned())),
             on_signal: Cell::new(OnSignal::Takes),
             agent: RefCell::new(None),
@@ -868,6 +871,12 @@ impl StateView for Spy<'_> {
         self.act("handover.request".to_owned());
         self.port_check("handover")?;
         StateView::request_handover(&self.state)
+    }
+
+    fn request_handover_stopping_vms(&self) -> Result<(), PortError> {
+        self.act("handover.request".to_owned());
+        self.port_check("handover")?;
+        StateView::request_handover_stopping_vms(&self.state)
     }
 
     fn withdraw_handover(&self) -> Result<(), PortError> {
