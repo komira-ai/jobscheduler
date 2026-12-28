@@ -15,7 +15,7 @@ reader and the registry client).
 - `Output`: `FdOutput` writes to a descriptor, `MemoryOutput` to a buffer a copy of it shares.
 - `BundleError`: the failure a command ends with, one constructor per kind, its text what the Rust program prints.
 - `run_pack`, `run_inspect`, `run_verify`, `run_push` (in the modules `pack`, `inspect`, `verify`, `push`): the four commands, as functions over their parsed arguments (`parse_command` in `command`).
-- `main_program`, `program_args`: the program over the real services, and its arguments.
+- `main_program`, `program_args`, `arguments_after_name`: the program over the real services, its arguments, and the arguments of a given command line.
 
 The examples below are built and run as tests with the package.
 

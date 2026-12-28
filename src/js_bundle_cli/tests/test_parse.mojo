@@ -8,9 +8,10 @@
 # text of every refusal is held by test_help_goldens.mojo.
 # =============================================================================
 
+from std.sys import argv
 from std.testing import assert_equal, assert_true
 
-from js_bundle_cli import MemoryOutput, program_args, run_with
+from js_bundle_cli import MemoryOutput, arguments_after_name, program_args, run_with
 from js_bundle_cli.testing import (
     FakeServices,
     Scratch,
@@ -137,8 +138,22 @@ def test_a_stderr_that_cannot_be_written_does_not_change_the_status() raises:
 
 
 def test_the_program_arguments_are_those_after_its_name() raises:
-    """`program_args` holds no program name: the test runner's own arguments are all it can hold."""
-    assert_true(len(program_args()) >= 0)
+    """The arguments of a command line are all but its first word, in order, spaces and dashes kept; a line of the name
+    alone or of nothing has none; `program_args` is that of the process's own line."""
+    var line: List[String] = ["js-bundle", "pack", "--out", "a b", "-", "--", ""]
+    var rest = arguments_after_name(line)
+    var expected: List[String] = ["pack", "--out", "a b", "-", "--", ""]
+    assert_equal(len(rest), len(expected))
+    for i in range(len(expected)):
+        assert_equal(rest[i], expected[i])
+    var alone: List[String] = ["js-bundle"]
+    assert_equal(len(arguments_after_name(alone)), 0)
+    assert_equal(len(arguments_after_name(List[String]())), 0)
+    var own = argv()
+    var own_rest = program_args()
+    assert_equal(len(own_rest) + 1, len(own))
+    for i in range(len(own_rest)):
+        assert_equal(own_rest[i], String(own[i + 1]))
 
 
 def test_a_lone_dash_is_a_value_for_an_option() raises:

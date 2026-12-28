@@ -288,7 +288,7 @@ def offers(body: String) raises ApiError -> List[InstanceTypeOffer]:
 # --- the instances --------------------------------------------------------------------
 
 
-struct _WireInstance(Movable):
+struct _WireInstance(Copyable, Movable):
     """One instance as the body spells it, before its id is checked."""
 
     var id: String

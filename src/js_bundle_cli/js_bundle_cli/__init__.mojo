@@ -3,6 +3,6 @@ program that packs a directory into a darwin bundle, prints one, verifies one an
 """
 
 from .error import BundleError
-from .program import execute, main_program, program_args, run_with
+from .program import arguments_after_name, execute, main_program, program_args, run_with
 from .services import FdOutput, MemoryOutput, Output, Services, SystemServices
 from .version import VERSION

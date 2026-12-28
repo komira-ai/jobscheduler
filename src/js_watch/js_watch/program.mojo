@@ -13,6 +13,36 @@ from .cli import run_with
 from .output import FdOutput, Sleeper
 
 
+trait MillisecondSleep:
+    """The call that makes the thread wait, in whole milliseconds."""
+
+    def sleep_ms(mut self, ms: Int):
+        """Waits `ms` milliseconds."""
+        ...
+
+
+struct ThreadMillis(MillisecondSleep):
+    """The real call: the thread sleeps."""
+
+    def __init__(out self):
+        """A backend that sleeps."""
+        pass
+
+    def sleep_ms(mut self, ms: Int):
+        """Sleeps `ms` milliseconds."""
+        sleep_backoff_ms(ms)
+
+
+def wait_millis(ns: UInt64) -> Int:
+    """The milliseconds that cover `ns` nanoseconds: `ns` rounded up."""
+    return Int((ns + 999_999) // 1_000_000)
+
+
+def sleep_through[B: MillisecondSleep](mut backend: B, ns: UInt64):
+    """Asks `backend` to wait the milliseconds that cover `ns` nanoseconds."""
+    backend.sleep_ms(wait_millis(ns))
+
+
 struct ThreadSleeper(Sleeper):
     """The real wait: the thread sleeps."""
 
@@ -22,16 +52,25 @@ struct ThreadSleeper(Sleeper):
 
     def sleep(mut self, ns: UInt64):
         """Sleeps `ns` nanoseconds, to the millisecond above."""
-        sleep_backoff_ms(Int((ns + 999_999) // 1_000_000))
+        var backend = ThreadMillis()
+        sleep_through(backend, ns)
+
+
+def program_args_from(argv: List[String]) -> List[String]:
+    """The arguments after the program name, from the whole argv."""
+    var rest = List[String]()
+    for i in range(1, len(argv)):
+        rest.append(argv[i])
+    return rest^
 
 
 def program_args() -> List[String]:
     """The arguments of the running program, after its name."""
     var args = argv()
-    var rest = List[String]()
-    for i in range(1, len(args)):
-        rest.append(String(args[i]))
-    return rest^
+    var all = List[String]()
+    for i in range(len(args)):
+        all.append(String(args[i]))
+    return program_args_from(all)
 
 
 def main_program():

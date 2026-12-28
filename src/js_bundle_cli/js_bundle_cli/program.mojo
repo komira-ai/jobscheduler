@@ -61,13 +61,21 @@ def run_with[
     return 0
 
 
+def arguments_after_name(argv: List[String]) -> List[String]:
+    """The arguments of a command line `argv` (the program's name first): all but the first."""
+    var rest = List[String]()
+    for i in range(1, len(argv)):
+        rest.append(argv[i].copy())
+    return rest^
+
+
 def program_args() -> List[String]:
     """The arguments of the running program, after its name."""
     var args = argv()
-    var rest = List[String]()
-    for i in range(1, len(args)):
-        rest.append(String(args[i]))
-    return rest^
+    var all = List[String]()
+    for i in range(len(args)):
+        all.append(String(args[i]))
+    return arguments_after_name(all)
 
 
 def main_program():

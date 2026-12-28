@@ -23,8 +23,13 @@ Where an alert goes, in Mojo (`docs/design/mojo-jobscheduler.md`, step J33): the
 - `Receiver`, `ReceiverLeg`, `Seen`: a recording receiver on 127.0.0.1, for the tests of code that POSTs. The receiver is
   stepped on one thread while the code under test runs on another (`Receiver.during`).
 
-`https://[::1]` and `http://[::1]` pass the URL rule, but komira's `http_client` dials IPv4 only, so nothing here dials
-an IPv6 address. The package reads no clock and no environment.
+`https://[::1]` and `http://[::1]:8080` pass the URL rule (an `http` authority needs a port: `http://[::1]` is refused),
+but komira's `http_client` dials IPv4 only, so nothing here dials an IPv6 address.
+
+The package reads no environment. It reads a clock in two places only: `Notifier.run_delivery` and `Notifier.wait_idle`
+each make a komira `MonotonicClock` and read it before every wait, to bound the wait to a 1 ms re-check of the queue
+(a notify wakes it sooner). Nothing else reads a clock: `Said` takes time as an input, and `http_call` and `WebhookSink`
+bound a call by `DELIVERY_LIMIT_NS`, passed to komira's `http_client`.
 
 The examples below are built and run as tests with the package.
 
