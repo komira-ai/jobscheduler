@@ -58,16 +58,77 @@ fn a_point_is_tested_against_the_largest_total_in_it() {
     assert!(host.fit(&new, 0, 949).is_err());
 }
 
-/// Asserts a point where the new job's term is 0 is not tested, even where the host is over the
-/// limit: a host totalling 2000 for 1 s then 1000 under a limit of 1500 fits a job of 0 then 400,
-/// and does not fit a job that has 1 in its first second. Catches a fit that refuses a job for a
-/// moment at which it uses nothing.
+/// Asserts a point where the new job uses nothing is tested too, against the host's total alone:
+/// a host totalling 2000 for 1 s then 1000 does not fit under 1500 a job of 0 then 400, binding at
+/// its first point (2000 there, the job's 0), nor a job that uses nothing, binding at the offsets
+/// from now on (its point 0, as it has none); under 2000 it fits both (2000 + 0, then 1000 + 400).
+/// Catches a fit that skips a moment at which the job uses nothing while the host is over.
 #[test]
-fn a_point_where_the_new_job_uses_nothing_is_not_tested() {
+fn a_point_where_the_new_job_uses_nothing_is_tested_against_the_hosts_total() {
     let host = HostSum::new(vec![JobTerm::new(per_second(&[2_000, 1_000]))], 0, 0);
-    assert_eq!(host.fit(&per_second(&[0, 400]), 0, 1_500), Ok(()));
-    assert!(host.fit(&per_second(&[1, 400]), 0, 1_500).is_err());
-    assert_eq!(host.fit(&JobCurve::default(), 0, 1_500), Ok(()));
+    let over_now = Binding {
+        point: 0,
+        from_ms: 0,
+        at_ms: 0,
+        total: 2_000,
+        new_term: 0,
+        correction: 0,
+        limit: 1_500,
+    };
+    assert_eq!(host.fit(&per_second(&[0, 400]), 0, 1_500), Err(over_now));
+    assert_eq!(host.fit(&JobCurve::default(), 0, 1_500), Err(over_now));
+    assert_eq!(host.fit(&per_second(&[0, 400]), 0, 2_000), Ok(()));
+    assert_eq!(host.fit(&JobCurve::default(), 0, 2_000), Ok(()));
+}
+
+/// Asserts a job is tested at every offset from its start, past its last point too: a host whose
+/// jobs total 100 for 3 s and then 2000 for 1 s does not fit, under 1500, a job of 200 for 1 s that
+/// ends 2 s before the host is over, binding past the job's last point (its point 1, the first
+/// after its one point, 0 there) from 1 s, at the host's 2000 at 3 s; started at 4 s, after the
+/// 2000, it fits, and 4 s is its earliest start, the first a fit tried at every millisecond
+/// accepts. Catches a fit that tests only the job's own points, which admitted it onto a host its
+/// own jobs put over the limit 3 s on.
+#[test]
+fn a_host_over_its_limit_after_a_short_job_ends_does_not_fit_it() {
+    let host = HostSum::new(vec![JobTerm::new(per_second(&[100, 100, 100, 2_000]))], 0, 0);
+    let new = JobCurve::held(200, 1_000);
+    let refused = host.fit(&new, 0, 1_500).expect_err("2000 at 3 s is over 1500");
+    assert_eq!(
+        refused,
+        Binding {
+            point: 1,
+            from_ms: 1_000,
+            at_ms: 3_000,
+            total: 2_000,
+            new_term: 0,
+            correction: 0,
+            limit: 1_500,
+        }
+    );
+    assert!(host.fit(&new, 3_999, 1_500).is_err());
+    assert_eq!(host.fit(&new, 4_000, 1_500), Ok(()));
+    assert_eq!(host.earliest_start_from(&new, 1_500, 0), Some(4_000));
+    let first = (0..10_000).find(|start| host.fit(&new, *start, 1_500).is_ok());
+    assert_eq!(first, Some(4_000));
+}
+
+/// Asserts a host whose total stays over the limit for ever fits no job at any start, a job that
+/// uses nothing included, and a host over it until an offset fits a job from that offset on and
+/// not before it: 3000 of leases under 2500 has no start for a job of 100 for 1 s nor for one that
+/// uses nothing; a job of 1000 for 5 s with 200 of leases, under 1000, fits a job that uses
+/// nothing from 5 s on, where the first fit tried at every millisecond is. Catches a search that
+/// takes a start before the host is back within its limit for one, and one that ends.
+#[test]
+fn a_host_over_its_limit_fits_nothing_until_it_is_back_within_it() {
+    let full = HostSum::new(Vec::new(), 3_000, 0);
+    let nothing = JobCurve::default();
+    assert_eq!(full.earliest_start_from(&nothing, 2_500, 0), None);
+    assert_eq!(full.earliest_start_from(&JobCurve::held(100, 1_000), 2_500, 0), None);
+    let until = HostSum::new(vec![JobTerm::new(JobCurve::held(1_000, 5_000))], 200, 0);
+    assert_eq!(until.earliest_start_from(&nothing, 1_000, 0), Some(5_000));
+    assert_eq!(until.earliest_start_from(&nothing, 1_000, 6_000), Some(6_000));
+    let first = (0..10_000).find(|start| until.fit(&nothing, *start, 1_000).is_ok());
+    assert_eq!(first, Some(5_000));
 }
 
 /// Asserts a start in the future moves the windows: a host with a bump to 2000 from 1 s to 2 s fits a
@@ -97,8 +158,9 @@ fn a_later_start_is_tested_against_the_windows_it_falls_in() {
 /// Asserts the earliest start is the first start at which the fit holds, exactly: a host at 500 with
 /// a bump to 2000 in its second second, a job of four points of 800 under 2500 can start at 2 s
 /// and not before (at 0 or 1 s a point falls in the bump), and the start found is the first one a
-/// fit accepts, tried at every millisecond. Catches a search that steps over the first fit, or
-/// stops at a coarse grid.
+/// fit accepts, tried at every millisecond; a job that uses nothing, under a limit of 0, starts at
+/// 10 s, where the host's job has ended. Catches a search that steps over the first fit, or stops
+/// at a coarse grid.
 #[test]
 fn the_earliest_start_is_the_first_start_the_fit_accepts() {
     let host = HostSum::new(
@@ -115,7 +177,7 @@ fn the_earliest_start_is_the_first_start_the_fit_accepts() {
     assert_eq!(first, Some(2_000));
     assert_eq!(
         host.earliest_start_from(&JobCurve::default(), 0, 0),
-        Some(0)
+        Some(10_000)
     );
 }
 

@@ -630,6 +630,10 @@ mod burst_tests;
 mod cap_tests;
 
 #[cfg(test)]
+#[path = "memory_every_offset_tests.rs"]
+mod every_offset_tests;
+
+#[cfg(test)]
 #[path = "memory_late_tests.rs"]
 mod late_tests;
 
