@@ -247,12 +247,11 @@ fn charged_alone(
         .collect()
 }
 
-/// Asserts a key with a kept run of its own is charged its own row, not its target class's, while
-/// its own run ran, and its target class's past it: a coverage test compile of `sdk_exec` 310 s
-/// old, whose own run held 4,096 MiB for 400 s, is charged 4,096 MiB for its next 90 s, where its
-/// sibling actions held 15,360 MiB, and 15,360 MiB from there, what its sibling actions held at
-/// that age and what it is charged once it is that old. Catches the target class read ahead of
-/// the job's own class, and a job counted 0 past its own run though its siblings ran on.
+/// Asserts a key with a kept run of its own is charged its own row, not its target class's, and
+/// nothing past it: a coverage test compile of `sdk_exec` 310 s old, whose own run held 4,096 MiB
+/// for 400 s, is charged 4,096 MiB for its next 90 s, where its sibling actions held 15,360 MiB,
+/// and 0 from there, its siblings' 15,360 MiB not following. Catches the target class read ahead of
+/// the job's own class, and the target's long compiles charged past the job's own run.
 #[test]
 fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let (mut engine, tables) = farm();
@@ -260,7 +259,7 @@ fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let own = memory_run_of(&tables, ("q6-once", spec.clone()), (EVERY, &[4_096; 50]));
     assert!(engine.sizes().observe(&own, run_booking()));
     let jobs = charged_alone(&mut engine, &tables, spec, &[0, 89_999, 90_000]);
-    assert_eq!(jobs, [4_096 * MIB, 4_096 * MIB, FULL_MIB * MIB]);
+    assert_eq!(jobs, [4_096 * MIB, 4_096 * MIB, 0]);
 }
 
 /// Asserts a key whose target class has kept no run either is charged its kind's curve at its age:

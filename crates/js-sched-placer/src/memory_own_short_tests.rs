@@ -1,14 +1,12 @@
 //! Many compiles of one build action whose own kept runs are short, under `--placement-curves on`
-//! (`docs/design/curve-sum.md`, section 3): the action's class's curve ends where its runs end,
-//! and a compile that runs past that age is charged its kind's curve there, so it is tested and
-//! charged by the kind's curve from that age before it is placed, as it is charged once it runs.
+//! (`docs/design/curve-sum.md`, section 3): the action's class's curve ends where its runs end, and
+//! a compile that runs past that age is charged the action's flat figure for as long as it runs,
+//! not its kind's long compiles, so it is tested and charged the same before it is placed as once
+//! it runs.
 //!
-//! The shape is that of two build hosts that thrashed with their memory booked past what they
-//! can book: five and more large compiles of one class, placed within about 70 s of each other
-//! and sized by their own class's history, still ran 12 minutes later, each holding 12.6 to
-//! 21.3 GB, while the class's kept runs had ended long before. Here the action's own three runs
-//! held 2,048 MiB for 80 s, and its kind's six long runs held 13,202 MiB for 1,408 s. The host books
-//! 218,052 MiB and runs nothing else.
+//! The shape is that of a target whose actions' own runs are short and small while its kind holds
+//! long, large compiles: the action's own three runs held 2,048 MiB for 80 s, and its kind's six
+//! long runs held 13,202 MiB for 1,408 s. The host books 218,052 MiB and runs nothing else.
 //!
 //! The runs are taught flat, the action's at 8 s a point and the kind's at 16 s.
 
@@ -66,10 +64,6 @@ const ACTION: &str = "komira//src/readme:readme mojo_compile build/tests/readme/
 /// How many of its compiles are queued at once.
 const QUEUED: usize = 20;
 
-/// How many of them the host fits once each is charged the kind's 13,202 MiB past its own
-/// class's 80 s: 16 x 13,202 = 211,232 MiB of 218,052, and a 17th would make 224,434.
-const FITS: usize = 16;
-
 /// Teaches the engine the run `id` of the action `key` of target class `class`, a point every
 /// `every` seconds.
 fn teach_run(
@@ -111,16 +105,13 @@ fn ids() -> Vec<String> {
 }
 
 /// Asserts that the walk that offers the host twenty compiles of one action whose own runs held
-/// 2,048 MiB for 80 s places the sixteen that fit it by what they are charged once older than
-/// those runs (their kind's 13,202 MiB to 1,408 s), and refuses the seventeenth as `memory-curve`
-/// 80 s ahead, where the action's runs end; and that the host's sum, with the sixteen running
-/// 100 s old (on an engine that holds them alone), is 211,232 MiB at its largest, within the
-/// 218,052 MiB the host books. Catches a compile charged its own class's curve and nothing past
-/// it, which placed all twenty (20 x 2,048 MiB fits) and then, with no new placement, counted
-/// them at 20 x 13,202 = 264,040 MiB once they were 100 s old: the host's own sum over what it
-/// books, as on the two hosts that thrashed.
+/// 2,048 MiB for 80 s places all twenty, each charged those runs and then its flat 2,048 MiB, and
+/// refuses none; and that the host's sum, with the twenty running 100 s old (on an engine that holds
+/// them alone), is 20 x 2,048 MiB at its largest, within the 218,052 MiB the host books. Catches a
+/// compile charged its kind's 13,202 MiB past its own class's runs, which refuses the seventeenth
+/// of the twenty although the compiles hold 2,048 MiB each.
 #[test]
-fn a_host_takes_as_many_compiles_of_a_short_action_as_fit_once_they_outlive_its_runs() {
+fn a_host_takes_all_the_compiles_of_a_short_action_that_its_own_runs_say_fit() {
     let (mut engine, tables) = farm();
     let ids = ids();
     let queue: Vec<JobRecord> = ids.iter().map(|id| queued(&tables, id)).collect();
@@ -138,27 +129,20 @@ fn a_host_takes_as_many_compiles_of_a_short_action_as_fit_once_they_outlive_its_
     }
     walk(&mut later, &[], &open, &booked, NOW_MS);
     let held = charge(&later, HOST).unwrap();
-    let long = u64::from(LONG_MIB) * MIB;
-    let largest = held.peak().total;
-    assert!(largest <= ROOM, "{largest} > {ROOM} with {}", decided.len());
-    assert_eq!(largest, FITS as u64 * long);
-    let first: Vec<String> = ids[..FITS]
-        .iter()
-        .map(|id| format!("{id}@{HOST}"))
-        .collect();
-    assert_eq!(placed_on(&decided), first);
-    let figures = (ids[FITS].clone(), FITS as u64 * long, long, ROOM);
-    assert_eq!(refused, Some((figures, (OWN_ENDS_MS, 0))));
+    let own = u64::from(OWN_MIB) * MIB;
+    assert_eq!(held.peak().total, QUEUED as u64 * own);
+    let all: Vec<String> = ids.iter().map(|id| format!("{id}@{HOST}")).collect();
+    assert_eq!(placed_on(&decided), all);
+    assert_eq!(refused, None);
 }
 
-/// Asserts a compile of the action is charged the same at an age before it is placed, just
-/// started and once it has passed its own class's runs: 2,048 MiB to its 80th second, its kind's
-/// 13,202 MiB from there to the end of its kind's runs, and nothing after, read by the walk that
-/// places it, by one 60 s later and by one 200 s later. Catches a charge that rises as the job
-/// ages with no new placement or reading: 0 from the 80th second at the walk that places it,
-/// 13,202 MiB at the one 200 s on.
+/// Asserts a compile of the action is charged its own class's runs to their end, 2,048 MiB to its
+/// 80th second and 0 after, read by the walk that places it; one 60 s old, still within them, the
+/// same for the 20 s left; and one 200 s old, past them, its flat 2,048 MiB for as long as it runs.
+/// Catches a charge past the action's runs that is its kind's 13,202 MiB, and an outlived compile
+/// charged nothing.
 #[test]
-fn a_compile_is_charged_at_an_age_past_its_actions_runs_what_it_is_charged_once_that_old() {
+fn a_compile_is_charged_its_actions_runs_and_then_its_flat_figure_once_it_outlives_them() {
     let (mut engine, tables) = farm();
     let compile = queued(&tables, "readme_00");
     let job = JobId::parse("readme_00").unwrap();
@@ -170,7 +154,7 @@ fn a_compile_is_charged_at_an_age_past_its_actions_runs_what_it_is_charged_once_
         KIND_ENDS_MS - 1,
         KIND_ENDS_MS,
     ];
-    let (own, long) = (u64::from(OWN_MIB) * MIB, u64::from(LONG_MIB) * MIB);
+    let own = u64::from(OWN_MIB) * MIB;
     let decided = walk(
         &mut engine,
         std::slice::from_ref(&compile),
@@ -180,9 +164,12 @@ fn a_compile_is_charged_at_an_age_past_its_actions_runs_what_it_is_charged_once_
     );
     let held = charge(&engine, HOST).unwrap();
     let placed = ages.map(|age| held.job_at(&job, age).unwrap());
-    assert_eq!(placed, [own, own, long, long, 0], "placed");
+    assert_eq!(placed, [own, own, 0, 0, 0], "placed");
     let flat = memory_of(decided[0].2);
-    for age_ms in [60_000, 200_000] {
+    for (age_ms, expected) in [
+        (60_000, [None, Some(own), Some(0), Some(0), Some(0)]),
+        (200_000, [None, None, None, Some(own), Some(own)]),
+    ] {
         let booked = running(
             &mut engine,
             (HOST, "readme_00"),
@@ -193,13 +180,6 @@ fn a_compile_is_charged_at_an_age_past_its_actions_runs_what_it_is_charged_once_
         let held = charge(&engine, HOST).unwrap();
         let left = ages.map(|age| age.checked_sub(age_ms));
         let now = left.map(|s| s.map(|s| held.job_at(&job, s).unwrap()));
-        let ahead = ages.map(|age| age >= age_ms);
-        let then = [own, own, long, long, 0];
-        let expected: Vec<Option<u64>> = ahead
-            .iter()
-            .zip(then)
-            .map(|(a, v)| a.then_some(v))
-            .collect();
-        assert_eq!(now.to_vec(), expected, "{age_ms} ms old");
+        assert_eq!(now, expected, "{age_ms} ms old");
     }
 }
