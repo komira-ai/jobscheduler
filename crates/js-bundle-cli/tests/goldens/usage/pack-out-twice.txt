@@ -1,0 +1,5 @@
+error: the argument '--out <OUT>' cannot be used multiple times
+
+Usage: js-bundle pack [OPTIONS] --out <OUT> --name <NAME> --bundle-version <BUNDLE_VERSION> --os-version <OS_VERSION>
+
+For more information, try '--help'.

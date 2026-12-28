@@ -27,6 +27,17 @@ pub const FLAGS: &str = "/etc/js-agent/flags";
 /// farm host mounts a disk of its own there.
 const SCRATCH: &str = "/var/lib/js-agent/scratch";
 
+/// The agent's state root (`--state-root` of the unit's command line). A farm host has it on its
+/// root disk and its scratch root on a disk of its own, and the agent refuses a state root on the
+/// file system of its scratch root or of a `--mount-root`; the guest has one disk, so the state
+/// root is given a tmpfs of its own, mounted with [`STATE_FS`].
+const STATE: &str = "/var/lib/js-agent/state";
+
+/// The options of the tmpfs mounted at [`STATE`]: the mode the package's tmpfiles.d file gives the
+/// directory, and room for its small files (the taint marker, the hold and hand-over files, the
+/// egress store).
+const STATE_FS: &str = "size=16m,mode=0700";
+
 /// The package's job user.
 const JOB_USER: &str = "jsjob";
 
@@ -64,8 +75,9 @@ pub fn run(program: &str, args: &[&str]) -> Result<String, String> {
 /// guest's root user on the guest's own root (the units name absolute paths), in a VM that never
 /// had the package's flags file; gives the id tools
 /// back their set-uid bit; makes the job user with the package's sysusers.d file and gives it the
-/// postinst's subordinate ids; makes the package's directories with its tmpfiles.d file; and
-/// binds the scratch directory onto itself, so it is the mount point the unit requires.
+/// postinst's subordinate ids; makes the package's directories with its tmpfiles.d file; mounts a
+/// tmpfs of its own at the state root, which a farm host keeps off its scratch disk; and binds the
+/// scratch directory onto itself, so it is the mount point the unit requires.
 ///
 /// # Errors
 ///
@@ -117,6 +129,14 @@ pub fn install(root: &Path) -> Result<(), String> {
         "systemd-tmpfiles",
         &["--create", "/usr/lib/tmpfiles.d/js-agent-crun.conf"],
     )?;
+    mount(
+        Some("tmpfs"),
+        STATE,
+        Some("tmpfs"),
+        MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC,
+        Some(STATE_FS),
+    )
+    .map_err(|e| format!("mount a tmpfs at {STATE}: {e}"))?;
     bind(Path::new(SCRATCH), Path::new(SCRATCH))
 }
 

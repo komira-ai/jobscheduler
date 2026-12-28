@@ -27,7 +27,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{JobId, JobRecord};
-use js_sizing::Key;
+use js_sizing::{JobCurve, Key};
 use js_types::HostId;
 use js_types::sched::FarmTime;
 use js_types::sched::usage::NodeLoad;
@@ -74,6 +74,66 @@ pub(super) struct MemoryShadow {
     remaining_since: BTreeMap<JobId, FarmTime>,
     /// The counts `/metrics` reads.
     view: MemoryShadowView,
+    /// What each placement of the walk under way did to the memory sum of its host, by job, for
+    /// the line that logs the placement once it is committed ([`Engine::placed_memory`]).
+    placed: BTreeMap<JobId, PlacedMemory>,
+}
+
+/// What a placement did to its host's memory sum, as the line that logs the committed placement
+/// says it (`crate::sizes`'s `log_sized`): the most the job's memory curve reaches from age 0 and
+/// the first offset it does, the largest total of the host's sum before the job was added and
+/// after, the memory the host can book, and whether the walk judged the host's memory by the sum
+/// (else the sum is the shadow's and the host was booked flat).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PlacedMemory {
+    /// The most the job's memory curve reaches, in bytes.
+    pub(crate) peak_bytes: u64,
+    /// The first offset from the placement, in milliseconds, at which it does.
+    pub(crate) peak_offset_ms: u64,
+    /// The largest total of the host's sum before the job was added, in bytes.
+    pub(crate) booked_max_before_bytes: u64,
+    /// The largest total of the host's sum with the job added, in bytes.
+    pub(crate) booked_max_after_bytes: u64,
+    /// The memory the host can book, in bytes.
+    pub(crate) capacity_bytes: u64,
+    /// Whether the walk judged the host's memory by the sum.
+    pub(crate) judged: bool,
+}
+
+impl PlacedMemory {
+    /// Logs the committed placement of `job` on `host`, of the class `class` that `sized_from`
+    /// sized, with what it did to the host's memory sum: the line `crate::sizes`'s `log_sized`
+    /// writes for any placement the history sized, under the same target, with
+    /// `memory_peak_bytes`, `memory_peak_offset_ms`, `booked_max_before_bytes`,
+    /// `booked_max_after_bytes`, `memory_capacity_bytes` and `memory_judged` after its fields.
+    pub(crate) fn log(&self, job: &JobId, host: &HostId, (class, sized_from): (&str, &str)) {
+        info!(
+            target: "js_sched_placer::sizes",
+            job = %job,
+            %host,
+            %class,
+            sized_from,
+            memory_peak_bytes = self.peak_bytes,
+            memory_peak_offset_ms = self.peak_offset_ms,
+            booked_max_before_bytes = self.booked_max_before_bytes,
+            booked_max_after_bytes = self.booked_max_after_bytes,
+            memory_capacity_bytes = self.capacity_bytes,
+            memory_judged = self.judged,
+            "a job the history sized was placed"
+        );
+    }
+}
+
+/// The most `curve` reaches and the first offset, in milliseconds, at which it does; 0 at 0 for a
+/// curve that holds nothing.
+fn curve_peak(curve: &JobCurve) -> (u64, u64) {
+    let steps = curve.steps().map(|(from, _, value)| (value, from));
+    steps.fold(
+        (0, 0),
+        |most, (value, from)| {
+            if value > most.0 { (value, from) } else { most }
+        },
+    )
 }
 
 impl Engine {
@@ -117,6 +177,7 @@ impl Engine {
             mean_keys: leaves_memory(job).then(|| JobSizes::mean_keys_of(job)),
         };
         self.memory.queued = queued.iter().map(|job| (job.id.clone(), of(job))).collect();
+        self.memory.placed.clear();
         let held_to = hosts.iter().copied();
         let held_to = held_to.filter(|host| self.room.memory_capacity(host).is_some());
         self.memory.hosts = held_to.cloned().collect();
@@ -212,10 +273,22 @@ impl Engine {
         host: &HostId,
         (since, now): (Option<FarmTime>, FarmTime),
     ) {
+        let judged = self.judges_memory(host);
         let over = match self.remaining.charges.get_mut(host) {
             Some(charge) => {
                 let over = !charge.fits(&walker.memory);
+                let before = charge.peak().total;
                 charge.add(&walker.job, &walker.memory);
+                let (peak_bytes, peak_offset_ms) = curve_peak(&walker.memory);
+                let placed = PlacedMemory {
+                    peak_bytes,
+                    peak_offset_ms,
+                    booked_max_before_bytes: before,
+                    booked_max_after_bytes: charge.peak().total,
+                    capacity_bytes: charge.limit(),
+                    judged,
+                };
+                self.memory.placed.insert(walker.job.clone(), placed);
                 over
             }
             None => false,
@@ -312,6 +385,13 @@ impl Engine {
         self.record_heard(host, RecordResource::Memory, held, now);
         let seen = self.memory.view.hosts.entry(host.clone()).or_default();
         seen.measured_bytes = Some(used);
+    }
+
+    /// What the placement of `job` the last walk made did to its host's memory sum
+    /// ([`PlacedMemory`]), taken once; `None` for a job the walk did not place on a host with a
+    /// memory sum.
+    pub(crate) fn placed_memory(&mut self, job: &JobId) -> Option<PlacedMemory> {
+        self.memory.placed.remove(job)
     }
 
     /// Forgets the last reading of `host`, which the engine forgets: a host that comes back under

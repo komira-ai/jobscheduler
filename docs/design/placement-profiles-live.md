@@ -791,7 +791,8 @@ against them, not built in this one.
 - **Bursts apart.** Two jobs of a class bursting at 20 s do not fit together on a host where one of them and a job
   bursting at 60 s do.
 - **The curve at the job's own age.** Two running jobs of a class at different ages are summed at their own ages
-  (`running_jobs_of_different_ages_are_summed_each_at_its_own_age`); a term ends where the class's runs end
+  (`running_jobs_of_different_ages_are_summed_each_at_its_own_age`); a term ends where the class's runs end (for memory,
+  where the last of its class's, target class's and kind's runs end: [curve-sum.md](curve-sum.md), section 3)
   (`a_term_ends_where_the_runs_end_and_an_outlived_jobs_reading_is_carried_by_the_host_term`); a burst in the fifteenth minute
   of a twenty-minute class refuses a new job at the fifteenth minute only
   (`a_burst_in_the_fifteenth_minute_of_a_twenty_minute_class_refuses_at_the_fifteenth_minute_only`); two jobs whose one-second

@@ -2,10 +2,53 @@ load("//:buildrules.bzl", "cargo_package")
 
 # What this package reads beyond what buildrules gives each of its units (a library src/ and
 # build.rs, a test target tests/), which a Buck2 action sees only when declared: the tests include
-# js-mdm-core's config.example.
+# js-mdm-core's config.example, and tests/help.rs reads the help goldens.
 cargo_package(
     path = ".",
     extra_srcs = [
         "//crates/js-mdm-core:config.example",
+        "tests/goldens/help/js-mdm.txt",
+        "tests/goldens/help/js-mdm-fetch.txt",
+        "tests/goldens/help/js-mdm-install.txt",
+        "tests/goldens/help/js-mdm-tls.txt",
+        "tests/goldens/help/js-mdm-verify.txt",
     ],
+)
+
+# The help goldens the Mojo package src/js_mdm reads in its tests (its `test_data`): the `--help` text of the program and
+# of each verb, as the Rust program prints it and tests/help.rs holds it. Exported by reference, so each stays at its path.
+
+export_file(
+    name = "help.js-mdm.txt",
+    src = "tests/goldens/help/js-mdm.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm:"],
+)
+
+export_file(
+    name = "help.js-mdm-fetch.txt",
+    src = "tests/goldens/help/js-mdm-fetch.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm:"],
+)
+
+export_file(
+    name = "help.js-mdm-install.txt",
+    src = "tests/goldens/help/js-mdm-install.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm:"],
+)
+
+export_file(
+    name = "help.js-mdm-tls.txt",
+    src = "tests/goldens/help/js-mdm-tls.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm:"],
+)
+
+export_file(
+    name = "help.js-mdm-verify.txt",
+    src = "tests/goldens/help/js-mdm-verify.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm:"],
 )

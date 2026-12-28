@@ -1,0 +1,6 @@
+error: the following required arguments were not provided:
+  <LAYOUT>
+
+Usage: js-bundle inspect <LAYOUT>
+
+For more information, try '--help'.

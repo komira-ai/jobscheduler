@@ -1,0 +1,37 @@
+Packs directories into a bundle in a new layout directory and prints the manifest digest
+
+Usage: js-bundle pack [OPTIONS] --out <OUT> --name <NAME> --bundle-version <BUNDLE_VERSION> --os-version <OS_VERSION>
+
+Options:
+      --out <OUT>
+          The layout directory to make. It must not exist; its parent must. It is built in `.NAME.partial` beside it and renamed in; a run that is killed can leave both, and both are then removed by hand
+      --name <NAME>
+          The bundle's name: lowercase letters, digits, `.`, `_` and `-`
+      --bundle-version <BUNDLE_VERSION>
+          The bundle's version
+      --os-version <OS_VERSION>
+          The lowest macOS version the bundle runs on, `major.minor[.patch]`
+      --tree <NAME=DIR>
+          A tree: its name and the directory it is packed from. Repeat for more trees
+      --license <NAME=SPDX>
+          The SPDX licence expression of a tree. Every tree needs one
+      --source-url <NAME=URL>
+          The https URL of the source of a tree. Every tree needs one
+      --annotation <KEY=VALUE>
+          A manifest annotation, `KEY=VALUE`: a reverse-domain key such as `org.opencontainers.image.source` and a non-empty value. Repeat for more
+      --entrypoint <NAME=PATH>
+          A program a job names as `@bundle/NAME`: `NAME=${tree:TREE}/path`
+      --env <OP:NAME=VALUE>
+          An environment rule, `OP:NAME=VALUE` where OP is set, prepend, append or default. A name given with the same OP again adds a value to its rule
+      --lock-env <NAME>
+          Refuses a job's environment that sets this variable; the variable needs an `--env` rule
+      --system-path
+          The system directories follow the bundle's `PATH` entries
+      --writable-tree <NAME>
+          A tree that needs a writable clone. Discouraged
+      --read <KIND>
+          A read the tools need from the host: system-certs, timezone, resolver-config, sysctl-info or locale
+      --network <NETWORK>
+          The highest network level the tools need: off, loopback or on [default: off]
+  -h, --help
+          Print help

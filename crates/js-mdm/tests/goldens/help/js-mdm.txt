@@ -1,0 +1,14 @@
+js-mdm: MDM for enrolling Macs as compute hosts, on a Linux host. Every verb prints its plan by default; --apply acts. Exit 0 done, 1 a step or check failed, 2 refused
+
+Usage: js-mdm <COMMAND>
+
+Commands:
+  fetch    Download the pinned upstream archives (as yourself, not root)
+  install  Install the services (root), or with --uninstall take their units away
+  tls      The TLS certificate over ACME DNS-01 and its renewal (root). Only the checks before the plan refuse without changing anything: the plan runs in two parts, and when the certificate is not there after the issuing unit ran, the run fails (exit 1) with the units already written; run it again once the cause is fixed
+  verify   Read-only health checks, and installed files compared with the render
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

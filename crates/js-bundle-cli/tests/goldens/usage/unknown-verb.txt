@@ -1,0 +1,5 @@
+error: unrecognized subcommand 'frob'
+
+Usage: js-bundle <COMMAND>
+
+For more information, try '--help'.

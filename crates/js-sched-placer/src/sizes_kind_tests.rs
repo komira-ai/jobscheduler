@@ -334,14 +334,17 @@ fn a_job_with_no_memory_run_of_its_own_is_charged_its_kinds_memory_curve_under_o
 /// curve read at its age, and its flat figure once it has outlived the kind's too: the class `own`
 /// kept runs of 10 s at 1 GiB, its kind `early` runs of 30 s at 2 GiB. A job of `own` 15 s old is
 /// charged the kind's fifteen points left of 2 GiB (2,147,483,648 bytes) under `on`; a job 40 s
-/// old has no curve and has a kept run; under `shadow` the job 15 s old has no curve. Catches an
-/// outlived job given no curve while another class has a point at its age, and a kind's curve
-/// read from its start rather than from the job's age.
+/// old has no curve and has a kept run; under `shadow` the job 15 s old has no curve. A job 5 s
+/// old is charged its class's five points left of 1 GiB, and under `on` the kind's twenty points
+/// of 2 GiB after them, what it is charged once that old. Catches an outlived job given no curve
+/// while another class has a point at its age, a kind's curve read from its start rather than
+/// from the job's age, and a job within its class's runs charged nothing past them.
 #[test]
 fn a_job_that_outlived_its_class_s_memory_runs_is_charged_its_kinds_curve_at_its_age() {
-    for (kinds, left) in [
-        (KindCurves::On, Some(vec![2 * GIB; 15])),
-        (KindCurves::Shadow, None),
+    let young = [vec![GIB; 5], vec![2 * GIB; 20]].concat();
+    for (kinds, left, within) in [
+        (KindCurves::On, Some(vec![2 * GIB; 15]), young),
+        (KindCurves::Shadow, None, vec![GIB; 5]),
     ] {
         let tables = Tables::new();
         let mut sizes = sizes_in(kinds);
@@ -358,6 +361,6 @@ fn a_job_that_outlived_its_class_s_memory_runs_is_charged_its_kinds_curve_at_its
         assert_eq!((got.curve, got.has_run), (None, true), "{kinds:?}");
         let own = memory_ahead(&sizes, &tables, ("own", "early"), 5_000);
         let values = own.curve.map(|curve| curve.values().to_vec());
-        assert_eq!(values, Some(vec![GIB; 5]), "{kinds:?}");
+        assert_eq!(values, Some(within), "{kinds:?}");
     }
 }
