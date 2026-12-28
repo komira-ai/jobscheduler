@@ -336,7 +336,7 @@ struct Ran(Movable):
         var lines = self.out.split("\n")
         var i = len(lines) - 1
         while i >= 0:
-            if lines[i] != "":
+            if String(lines[i]) != "":
                 return String(lines[i])
             i -= 1
         return String()
@@ -430,7 +430,7 @@ def test_clear_a_lock_that_cannot_be_opened_is_a_state_root_that_cannot_be_used(
         _ = ClearLock.try_take(rig.state())
     except e:
         raised = True
-        assert_true(len(e.message) > 0)
+        assert_true(e.message.byte_length() > 0)
     assert_true(raised)
 
 
@@ -439,7 +439,7 @@ def test_clear_a_state_root_others_may_enter_fails_the_clear() raises:
     rig.taint(_residue())
     var units = FakeUnits()
     var clock = FakeClock()
-    for mode in List[Int](0o750, 0o710, 0o705, 0o770, 0o777, 0o701):
+    for mode in [0o750, 0o710, 0o705, 0o770, 0o777, 0o701]:
         _chmod(rig.state(), mode)
         var ran = _go(rig.args(List[String]()), units, clock)
         assert_equal(ran.status, 1, String(mode))
@@ -566,7 +566,7 @@ def test_clear_the_leases_are_the_sidecars_sorted() raises:
         _ = leases(rig.dir + "/absent")
     except e:
         raised = True
-        assert_true(len(e.message) > 0)
+        assert_true(e.message.byte_length() > 0)
     assert_true(raised)
 
 

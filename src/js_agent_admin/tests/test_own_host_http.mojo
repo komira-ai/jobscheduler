@@ -539,7 +539,7 @@ def test_an_answer_that_is_not_understood_ends_the_verb_with_status_1() raises:
     var standin = StandIn.start(answers^)
     var ran = drive_with(_flags(standin.url(), "--for 1h"), linux_machine(), SystemConnector(), FakePace())
     assert_equal(ran.status, 1)
-    assert_true(ran.err.contains("server error: cannot cordon the host: the answer is not understood"), ran.err)
+    assert_true(("server error: cannot cordon the host: the answer is not understood" in ran.err), ran.err)
     _ = standin.finish()
 
 
@@ -560,7 +560,7 @@ def test_a_server_that_cannot_be_reached_ends_the_verb_with_status_1_and_prints_
         pem = f.read()
     var second = String(pem.split("\n")[1])
     assert_true(second.byte_length() > 10)
-    assert_false(ran.err.contains(second), ran.err)
+    assert_false((second in ran.err), ran.err)
 
 
 def main() raises:

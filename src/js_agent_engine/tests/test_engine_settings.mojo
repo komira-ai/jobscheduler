@@ -65,8 +65,13 @@ def _new_said(bin: String, user: Optional[String]) -> String:
     return String("accepted")
 
 
-def _plain() raises -> Settings:
-    return Settings.new(_bin(), None)
+def _plain() raises SettingsError -> Settings:
+    var bin = String()
+    try:
+        bin = _bin()
+    except e:
+        raise SettingsError(String(e))
+    return Settings.new(bin, None)
 
 
 def test_the_runtime_is_an_absolute_path_to_an_executable_file() raises:

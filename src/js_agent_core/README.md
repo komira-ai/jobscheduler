@@ -101,3 +101,62 @@ serve(cell, Dial(String("https://localhost:1"), String("host.pem"), String("host
 assert_false(Bool(cell.try_route()))
 worker.shutdown()
 ```
+
+## Health, version and the readiness hook (step J21)
+
+`Health` (`crates/js-agent/src/health.rs`) holds what the session knows about the host and gives one verdict: placeable,
+or not placeable for the first reason that holds (no session, the lease server's taint, the agent's own taint). A copy
+is another handle on the same state, so the session's thread feeds it and the route's reads it; each change of the
+verdict is one line for the journal. `HealthRoute` is the listener on a loopback address (`GET /healthz`, `GET
+/version`; any other address is refused when it is bound), and `Running` is the version and start it says.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_agent_core.health import Health
+from js_agent_core.running import Running
+
+var health = Health()
+health.admitted(True)
+health.own_taint(True, Optional[String](String("pid 7 is running")))
+assert_equal(String(health.verdict()), "not placeable: the agent holds a taint on this host: pid 7 is running")
+var lines = health.take_lines()
+assert_equal(len(lines), 3)
+assert_equal(lines[0], "health: not placeable: no session with the lease server")
+assert_equal(lines[1], "health: placeable")
+assert_equal(Running(String("1.2.3"), Optional[UInt64](UInt64(5))).body(), "version 1.2.3\nstarted 5\n")
+```
+
+The readiness hook (`crates/js-agent/src/readiness.rs`) is a program the operator allowed, run for a whole-node lease
+after the agent's own checks passed. `ReadinessHook.run` starts it through a `HookRunner` (`SystemCommands` is the
+machine's) and says what it found: exit 0 is ready, 75 to 78 are the typed refusals with the first line it printed as
+the detail.
+
+```mojo module
+from std.testing import assert_equal, assert_true
+from std.tempfile import mkdtemp
+from libc.file_calls import fchmod
+from libc.posix_io import RawWriteFd
+from js_agent_core.commands import Ran
+from js_agent_core.readiness import HookRunner, HookVerdict, ReadinessHook
+from js_wire import RefusalReason
+
+
+struct Noisy(HookRunner, Movable):
+    def __init__(out self):
+        pass
+
+    def execute(mut self, program: String, args: List[String], env: List[String]) -> Ran:
+        return Ran.exited(Optional[Int](75), "exit status: 75", "timer noise 9 us\nsecond line\n")
+
+
+def main() raises:
+    var path = mkdtemp() + "/hook"
+    var file = RawWriteFd.open_truncate(path)
+    file.write_bytes(String("#!/bin/sh\nexit 0\n").as_bytes())
+    fchmod(file.raw(), 0o755)
+    file.close()
+    var hook = ReadinessHook.new(path, List[String]())
+    var runner = Noisy()
+    var verdict = hook.run(runner)
+    assert_true(verdict == HookVerdict.refused(RefusalReason.NoiseOverBound, "timer noise 9 us"))
+```

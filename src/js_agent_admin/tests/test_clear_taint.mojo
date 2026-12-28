@@ -321,7 +321,7 @@ struct Ran(Movable):
         var lines = self.out.split("\n")
         var i = len(lines) - 1
         while i >= 0:
-            if lines[i] != "":
+            if String(lines[i]) != "":
                 return String(lines[i])
             i -= 1
         return String()

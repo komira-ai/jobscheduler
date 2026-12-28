@@ -289,7 +289,7 @@ def _named_run(kind: Int, nth: Int, busy: Bool, calls: String, printed: Int) rai
         window = 200
     var outcome = _run(lease, FakePace(), _plan(300, window), lines)
     assert_true(outcome.is_failed(), String(kind) + " " + String(nth))
-    assert_true(outcome.text.contains('"h-2"') and outcome.text.contains('"h-1"'), outcome.text)
+    assert_true(('"h-2"' in outcome.text) and ('"h-1"' in outcome.text), outcome.text)
     assert_true(outcome.text.startswith("server error: "), outcome.text)
     assert_equal(_j(lease.calls()), calls, String(kind) + " " + String(nth))
     assert_equal(len(lines.all()), printed, String(kind) + " " + String(nth))

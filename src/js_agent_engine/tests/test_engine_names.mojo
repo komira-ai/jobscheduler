@@ -49,7 +49,7 @@ def test_the_agent_tag_is_the_fnv1a_hash_of_the_host_id() raises:
     assert_equal(agent_tag(""), "cbf29ce484222325", "the offset basis")
     assert_equal(agent_tag("a"), "af63dc4c8601ec8c")
     assert_equal(agent_tag(String(HOST)), "368fcd37c22ac926")
-    assert_equal(len(agent_tag("any host id at all, with spaces and é")), TAG_LEN)
+    assert_equal(agent_tag("any host id at all, with spaces and é").byte_length(), TAG_LEN)
     assert_true(agent_tag("h-fedcba9876543210") != agent_tag(String(HOST)))
     assert_equal(String(NAME_PREFIX), "js-")
 
@@ -61,7 +61,7 @@ def test_a_container_is_named_after_its_agent_and_run() raises:
     assert_equal(container_name(String(HOST), "a.b_c-d"), "js-" + tag + "-a.b_c-d")
     var longest = String("a") * 108
     assert_equal(container_name(String(HOST), longest), "js-" + tag + "-" + longest)
-    assert_equal(len(container_name(String(HOST), longest)), NAME_MAX, "the longest name is 128 bytes")
+    assert_equal(container_name(String(HOST), longest).byte_length(), NAME_MAX, "the longest name is 128 bytes")
     var refused: List[String] = ["", "a b", "a/b", "a:b", "a=b", "é", String("a") * 109]
     for run in refused:
         assert_equal(_name_said(String(HOST), run), String(BAD_NAME), run)
@@ -102,7 +102,7 @@ def test_the_major_version_is_read_from_the_version_text() raises:
 
 
 def test_the_process_and_state_of_a_started_container_are_read() raises:
-    var running = parse_pid("4000 running\n").value()
+    var running = parse_pid("4000 running\n").value().copy()
     assert_equal(running.pid, UInt32(4000))
     assert_false(running.ended)
     var over: List[String] = ["0 exited\n", "0 stopped\n", "0 dead\n", "0 removing\n"]
@@ -175,7 +175,7 @@ def test_the_id_is_the_last_line_create_printed() raises:
 
 
 def test_the_remap_range_is_the_ids_in_the_docker_data_root() raises:
-    var found = remap_of("/var/lib/docker/231072.462144").value()
+    var found = remap_of("/var/lib/docker/231072.462144").value().copy()
     assert_equal(found.uid, UInt32(231_072))
     assert_equal(found.gid, UInt32(462_144))
     var bad: List[String] = ["/var/lib/docker/231072", "/var/lib/docker/a.b", "/var/lib/docker", "", "/x/1.2.3"]

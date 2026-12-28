@@ -58,7 +58,8 @@ comptime BASE = "--server http://127.0.0.1:7300 --host-cert /host.crt --host-key
 def _w(text: String) -> List[String]:
     var out = List[String]()
     for piece in text.split(" "):
-        out.append(String(piece))
+        if piece.byte_length() > 0:
+            out.append(String(piece))
     return out^
 
 
@@ -94,7 +95,7 @@ def _usage(flags: List[String], var machine: Machine, word: String) raises:
     var ran = drive(flags, machine^, FakeLease(), FakePace())
     assert_equal(ran.status, EXIT_USAGE, String(len(flags)) + " flags: " + ran.err)
     assert_true(ran.err.startswith("js-agent cordon: "), ran.err)
-    assert_true(ran.err.contains(word), word + ": " + ran.err)
+    assert_true((word in ran.err), word + ": " + ran.err)
     assert_equal(ran.out, "")
     assert_equal(len(ran.seen), 0)
 
@@ -126,7 +127,7 @@ def test_help_lists_the_lines_the_statuses_and_the_lapse_of_a_killed_verb() rais
         "--for <DURATION>",
         "--lease-secs <N>",
     ]:
-        assert_true(ran.out.contains(String(word)), String(word) + ": " + ran.out)
+        assert_true((String(word) in ran.out), String(word) + ": " + ran.out)
 
 
 def test_a_wrong_flag_or_file_ends_with_status_2_and_names_the_flag() raises:
@@ -311,7 +312,7 @@ def test_a_holder_that_is_not_an_id_is_a_usage_error() raises:
         flags.append(bad)
         var ran = drive(flags, linux_machine(), FakeLease(), FakePace())
         assert_equal(ran.status, EXIT_USAGE, bad)
-        assert_true(ran.err.contains("--holder"), ran.err)
+        assert_true(("--holder" in ran.err), ran.err)
         assert_equal(ran.out, "")
         assert_equal(len(ran.seen), 0)
 
@@ -389,7 +390,7 @@ def test_a_facts_file_that_cannot_be_used_or_a_second_id_flag_is_a_usage_error()
     var other = linux_machine().with_facts("/facts.json", _facts_file('{"schema":2,"host_id":"web-04"}'))
     ran = drive(_with("--host-id-from-facts /facts.json --for 1m"), other^, FakeLease(), FakePace())
     assert_equal(ran.status, EXIT_USAGE)
-    assert_true(ran.err.contains("cannot be used with"), ran.err)
+    assert_true(("cannot be used with" in ran.err), ran.err)
     assert_equal(len(ran.seen), 0)
 
     var absent = drive(flags, linux_machine(), FakeLease(), FakePace())

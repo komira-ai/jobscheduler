@@ -54,7 +54,8 @@ def _w(text: String) -> List[String]:
     """The words of `text`, split at each space."""
     var out = List[String]()
     for piece in text.split(" "):
-        out.append(String(piece))
+        if piece.byte_length() > 0:
+            out.append(String(piece))
     return out^
 
 
@@ -193,7 +194,7 @@ def test_a_holder_is_an_id_and_a_bad_one_says_the_id_rule() raises:
             _ = parse_holder(bad)
         except e:
             reason = e.reason.copy()
-        assert_true(reason.contains("cordon holder"), bad + ": " + reason)
+        assert_true(("cordon holder" in reason), bad + ": " + reason)
 
 
 # ---- the flags ------------------------------------------------------------------------------------------------
@@ -254,7 +255,7 @@ def test_the_lease_length_is_from_1_to_3600() raises:
     assert_equal(parse_args(_w("--server http://127.0.0.1:1 --for 1m --lease-secs 3600")).lease_secs, UInt64(3600))
     for bad in ["0", "3601", "-5", "many", "99999999999999999999"]:
         var text = _refusal("--server http://127.0.0.1:1 --for 1m --lease-secs " + String(bad))
-        assert_true(text.contains("--lease-secs"), String(bad) + ": " + text)
+        assert_true(("--lease-secs" in text), String(bad) + ": " + text)
 
 
 def test_a_wrong_window_names_the_flag_and_the_text() raises:
@@ -262,9 +263,9 @@ def test_a_wrong_window_names_the_flag_and_the_text() raises:
 
     Catches: a window error that does not say which flag."""
     var text = _refusal("--server http://127.0.0.1:1 --for 2x")
-    assert_true(text.contains("--for"), text)
-    assert_true(text.contains("2x"), text)
-    assert_true(text.contains("is not a duration such as 90m"), text)
+    assert_true(("--for" in text), text)
+    assert_true(("2x" in text), text)
+    assert_true(("is not a duration such as 90m" in text), text)
 
 
 def test_a_holder_that_is_not_an_id_is_refused_naming_the_flag() raises:
@@ -275,7 +276,7 @@ def test_a_holder_that_is_not_an_id_is_refused_naming_the_flag() raises:
     bads.append(_repeat("x", 64))
     for bad in bads:
         var text = _refusal("--server http://127.0.0.1:1 --for 1m --holder " + bad)
-        assert_true(text.contains("--holder"), text)
+        assert_true(("--holder" in text), text)
     var args = List[String]()
     for word in _w("--server http://127.0.0.1:1 --for 1m --holder"):
         args.append(word)
@@ -285,7 +286,7 @@ def test_a_holder_that_is_not_an_id_is_refused_naming_the_flag() raises:
         _ = parse_args(args)
     except e:
         empty = e.text.copy()
-    assert_true(empty.contains("--holder"), empty)
+    assert_true(("--holder" in empty), empty)
 
 
 def test_the_window_and_the_server_are_required() raises:
@@ -293,13 +294,13 @@ def test_the_window_and_the_server_are_required() raises:
     a flag given twice, an unknown flag and a stray word are refused too.
 
     Catches: a wrong flag that starts a window."""
-    assert_true(_refusal("--server http://127.0.0.1:1").contains("--for"))
-    assert_true(_refusal("--for 1h").contains("--server"))
-    assert_true(_refusal("--host-id h-1 --for 1m").contains("--server"))
-    assert_true(_refusal("--server http://127.0.0.1:1 --for 1m --for 2m").contains("--for"))
-    assert_true(_refusal("--server http://127.0.0.1:1 --for 1m --nope").contains("--nope"))
-    assert_true(_refusal("--server http://127.0.0.1:1 --for 1m stray").contains("stray"))
-    assert_true(_refusal("--server --for 1m").contains("--server"))
+    assert_true(("--for" in _refusal("--server http://127.0.0.1:1")))
+    assert_true(("--server" in _refusal("--for 1h")))
+    assert_true(("--server" in _refusal("--host-id h-1 --for 1m")))
+    assert_true(("--for" in _refusal("--server http://127.0.0.1:1 --for 1m --for 2m")))
+    assert_true(("--nope" in _refusal("--server http://127.0.0.1:1 --for 1m --nope")))
+    assert_true(("stray" in _refusal("--server http://127.0.0.1:1 --for 1m stray")))
+    assert_true(("--server" in _refusal("--server --for 1m")))
 
 
 def test_a_flag_the_flags_file_names_may_not_be_given_beside_it() raises:
@@ -316,7 +317,7 @@ def test_a_flag_the_flags_file_names_may_not_be_given_beside_it() raises:
         "--host-key /k",
     ]:
         var text = _refusal("--flags-file /f --for 1m " + String(pair))
-        assert_true(text.contains("cannot be used with"), String(pair) + ": " + text)
+        assert_true(("cannot be used with" in text), String(pair) + ": " + text)
     assert_equal(_refusal("--flags-file /f --for 1m --state-root /s --token-file /t"), "accepted")
     assert_equal(_refusal("--flags-file /f --for 1m --lease-secs 60 --holder me --take-over"), "accepted")
 
@@ -324,7 +325,7 @@ def test_a_flag_the_flags_file_names_may_not_be_given_beside_it() raises:
 def _requires(given: String, missing: String) raises:
     var text = _refusal("--server http://127.0.0.1:1 --for 1m " + given + " /run/hostkeeper/host.file")
     assert_true(
-        text.contains("the following required arguments were not provided:\n  " + missing + " <PATH>"),
+        ("the following required arguments were not provided:\n  " + missing + " <PATH>" in text),
         given + ": " + text,
     )
 
@@ -343,7 +344,7 @@ def test_two_ways_to_name_the_host_conflict() raises:
 
     Catches: a pair of flags where one silently wins."""
     var text = _refusal("--server http://127.0.0.1:1 --for 1m --host-id h-1 --host-id-from-facts /f.json")
-    assert_true(text.contains("cannot be used with"), text)
+    assert_true(("cannot be used with" in text), text)
 
 
 def test_the_flags_of_an_earlier_release_are_accepted_and_hidden() raises:
@@ -361,7 +362,7 @@ def test_the_flags_of_an_earlier_release_are_accepted_and_hidden() raises:
     assert_equal(hidden[1], "--token-file")
     var help = help_text()
     for name in hidden:
-        assert_false(help.contains(name), name)
+        assert_false((name in help), name)
 
 
 def test_the_visible_flags_are_listed_in_the_help_and_each_is_accepted() raises:
@@ -389,12 +390,12 @@ def test_the_visible_flags_are_listed_in_the_help_and_each_is_accepted() raises:
             if have == String(name):
                 found = True
         assert_true(found, name)
-        assert_true(help_text().contains(String(name)), name)
+        assert_true((String(name) in help_text()), name)
     var help = help_text()
-    assert_true(help.contains("--for <DURATION>"), help)
-    assert_true(help.contains("--lease-secs <N>"), help)
-    assert_true(help.contains("--flags-file <PATH>"), help)
-    assert_true(help.contains("--holder <NAME>"), help)
+    assert_true(("--for <DURATION>" in help), help)
+    assert_true(("--lease-secs <N>" in help), help)
+    assert_true(("--flags-file <PATH>" in help), help)
+    assert_true(("--holder <NAME>" in help), help)
 
 
 def test_help_is_a_refusal_for_standard_output_and_lists_the_lines_and_statuses() raises:
@@ -411,7 +412,7 @@ def test_help_is_a_refusal_for_standard_output_and_lists_the_lines_and_statuses(
         found = e^
     assert_true(found.help)
     assert_equal(found.text, help_text())
-    assert_true(help_text().contains(AFTER_HELP))
+    assert_true((AFTER_HELP in help_text()))
     for word in [
         "cordoned host=<id> holder=<h> expires_in_ms=<n> leases=<n>",
         "idle host=<id>",
@@ -426,7 +427,7 @@ def test_help_is_a_refusal_for_standard_output_and_lists_the_lines_and_statuses(
         "lapses by itself within --lease-secs",
         "3 another holder's cordon",
     ]:
-        assert_true(help_text().contains(String(word)), word)
+        assert_true((String(word) in help_text()), word)
     var wrong = Refusal(String(), True)
     try:
         _ = parse_args(_w("--nope"))
@@ -494,20 +495,20 @@ def test_a_flags_file_the_agent_would_refuse_is_refused_with_its_reason() raises
         "--flags-file /etc/js-agent/flags: writable by group or others (mode 0664)",
     )
     var no_pool = _settings_error("--server=https://leases.example:7300\n--host-id=node-5\n", 0o644)
-    assert_true(no_pool.contains("the following required arguments were not provided"), no_pool)
-    assert_true(no_pool.contains("--pool <NAME>"), no_pool)
+    assert_true(("the following required arguments were not provided" in no_pool), no_pool)
+    assert_true(("--pool <NAME>" in no_pool), no_pool)
     var no_key = _settings_error(good + "--host-cert=" + String(CERT) + "\n", 0o644)
-    assert_true(no_key.contains("--host-key <PATH>"), no_key)
+    assert_true(("--host-key <PATH>" in no_key), no_key)
     var no_cert = _settings_error(good + "--host-key=" + String(KEY) + "\n", 0o644)
-    assert_true(no_cert.contains("--host-cert <PATH>"), no_cert)
+    assert_true(("--host-cert <PATH>" in no_cert), no_cert)
     var both = _settings_error(good + "--host-id-from-facts=/f.json\n", 0o644)
-    assert_true(both.contains("cannot be used with"), both)
+    assert_true(("cannot be used with" in both), both)
     var nested = _settings_error(good + "--flags-file=/other\n", 0o644)
-    assert_true(nested.contains("may not appear in a flags file"), nested)
+    assert_true(("may not appear in a flags file" in nested), nested)
     var not_a_flag = _settings_error(good + "pool\n", 0o644)
-    assert_true(not_a_flag.contains("not a flag"), not_a_flag)
+    assert_true(("not a flag" in not_a_flag), not_a_flag)
     var no_server = _settings_error("--pool=farm\n", 0o644)
-    assert_true(no_server.contains("--server"), no_server)
+    assert_true(("--server" in no_server), no_server)
 
     var other_user = FakeFiles().with_facts(FLAGS, _file(good, 0o644, UInt32(5)))
     var args = parse_args(_w("--flags-file " + String(FLAGS) + " --for 1m"))
@@ -516,7 +517,7 @@ def test_a_flags_file_the_agent_would_refuse_is_refused_with_its_reason() raises
         _ = settings(args, EUID, other_user)
     except e:
         owned = e.text.copy()
-    assert_true(owned.contains("owned by user 5"), owned)
+    assert_true(("owned by user 5" in owned), owned)
 
     var absent = String("accepted")
     try:
@@ -549,7 +550,7 @@ def test_the_host_certificate_is_what_the_verb_sends_and_the_words_name_its_path
     assert_equal(chosen.host_cert, String(CERT))
     assert_equal(chosen.host_key, String(KEY))
     assert_equal(chosen.said, "the host certificate " + String(CERT))
-    assert_false(chosen.said.contains(String(KEY)))
+    assert_false((String(KEY) in chosen.said))
 
 
 def test_without_a_host_certificate_and_key_the_verb_says_where_they_are_named() raises:

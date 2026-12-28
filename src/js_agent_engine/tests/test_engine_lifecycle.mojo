@@ -17,9 +17,10 @@ from clock import ManualClock
 
 from js_agent_core.event import Event, EventKind
 from js_agent_core.fake import FakeChecks, fresh_config, job_start, reply_of
+from js_agent_core.job import Stage
 from js_agent_core.lifecycle import Lifecycle
 from js_agent_core.restart import adopt
-from js_wire import Command, HeartbeatReply, HeldState, Outcome
+from js_wire import Command, HeldJob, HeartbeatReply, HeldState, Outcome
 from js_agent_engine.fake import (
     EngineRuntime,
     FakeHost,
@@ -44,6 +45,38 @@ struct World(Movable):
         var events = List[Event]()
         var rt = open_clocked(self.docker, os, self.clock, FakeHost())
         self.life = adopt(config^, rt^, FakeChecks(), self.clock.copy(), events)
+
+
+struct _Free:
+    var cpu_millis: UInt32
+
+    def __init__(out self, cpu_millis: UInt32):
+        self.cpu_millis = cpu_millis
+
+
+def _free(life: Life) -> _Free:
+    """What is still free to book of the offered CPU: the offer less what the
+    jobs whose slot is not freed and the stuck containers booked."""
+    var used = UInt64(0)
+    for job in life.jobs:
+        if job.stage != Stage.Freed:
+            used += job.booking.cpu_millis
+    for stuck in life.stuck:
+        used += stuck.booking.cpu_millis
+    var offered = life.config.capacity.cpu_millis
+    if used > offered:
+        return _Free(0)
+    return _Free(UInt32(offered - used))
+
+
+def _results(life: Life) -> List[HeldJob]:
+    """The jobs that hold a result: a job still running is listed by a heartbeat
+    but has none."""
+    var out = List[HeldJob]()
+    for job in life.held_jobs():
+        if job.result:
+            out.append(job.copy())
+    return out^
 
 
 def _kinds(events: List[Event], kind: EventKind) -> Int:
@@ -73,8 +106,8 @@ def test_a_job_runs_to_its_result_and_is_cleaned_up() raises:
     var w = World("linux")
     var events = w.life.apply(reply_of(job_start("r1", "a")))
     assert_equal(_kinds(events, EventKind.Started), 1)
-    assert_equal(w.life.free().cpu_millis, UInt32(3000))
-    var args = w.docker.calls_of("create")[0]
+    assert_equal(_free(w.life).cpu_millis, UInt32(3000))
+    var args = w.docker.calls_of("create")[0].copy()
     assert_true(_has(args, "jobscheduler.dev/run-id=r1"))
     assert_true(_has(args, "jobscheduler.dev/agent=" + String(HOST)))
     assert_equal(len(w.life.step()), 0, "it runs")
@@ -85,7 +118,7 @@ def test_a_job_runs_to_its_result_and_is_cleaned_up() raises:
     assert_true(held[0].result.value().outcome == Outcome.Succeeded)
     assert_equal(len(w.docker.calls_of("logs")), 1)
     assert_equal(len(w.docker.ids()), 0, "the container was removed")
-    assert_equal(w.life.free().cpu_millis, UInt32(4000))
+    assert_equal(_free(w.life).cpu_millis, UInt32(4000))
 
 
 def test_a_stop_and_the_wall_limit_stop_the_container() raises:
@@ -119,7 +152,7 @@ def test_a_stop_and_the_wall_limit_stop_the_container() raises:
         assert_equal(call[1], "--time")
         assert_equal(call[2], "1")
     assert_equal(len(w.docker.ids()), 0)
-    assert_equal(w.life.free().cpu_millis, UInt32(4000))
+    assert_equal(_free(w.life).cpu_millis, UInt32(4000))
 
 
 def test_a_container_removed_from_outside_ends_its_job() raises:
@@ -130,7 +163,7 @@ def test_a_container_removed_from_outside_ends_its_job() raises:
     var result = w.life.held_jobs()[0].result.value().copy()
     assert_true(result.outcome == Outcome.Failed)
     assert_false(Bool(result.exit_code))
-    assert_equal(w.life.free().cpu_millis, UInt32(4000))
+    assert_equal(_free(w.life).cpu_millis, UInt32(4000))
 
 
 def test_a_failed_create_or_start_leaves_nothing() raises:
@@ -150,13 +183,13 @@ def test_a_failed_create_or_start_leaves_nothing() raises:
         assert_equal(d, "runtime-failed")
     assert_equal(len(w.docker.ids()), 0)
     _ = w.life.step()
-    assert_equal(w.life.free().cpu_millis, UInt32(4000), "freed by the cleanup")
+    assert_equal(_free(w.life).cpu_millis, UInt32(4000), "freed by the cleanup")
 
 
 def test_a_gpu_limit_on_macos_is_failed_to_start_with_a_code() raises:
     var mac = World("macos")
     var gpu = job_start("g1", "a")
-    gpu.gpu_indices = [UInt32(0)]
+    gpu.booked.gpu_indices = [UInt32(0)]
     var spec_events = mac.life.apply(reply_of(gpu.copy()))
     assert_equal(_kinds(spec_events, EventKind.Started), 0)
     var result = mac.life.held_jobs()[0].result.value().copy()
@@ -164,7 +197,7 @@ def test_a_gpu_limit_on_macos_is_failed_to_start_with_a_code() raises:
     assert_equal(result.detail.value(), "gpu-unsupported")
     assert_equal(len(mac.docker.calls_of("create")), 0)
     assert_equal(len(mac.docker.calls_of("start")), 0)
-    assert_equal(mac.life.free().cpu_millis, UInt32(4000))
+    assert_equal(_free(mac.life).cpu_millis, UInt32(4000))
     assert_equal(_kinds(mac.life.apply(reply_of(job_start("c1", "b"))), EventKind.Started), 1)
 
 
@@ -179,17 +212,17 @@ def test_a_restart_adopts_its_own_containers_with_their_age() raises:
     var rt = open_clocked(w.docker, "linux", w.clock, FakeHost())
     var life = adopt(fresh_config(), rt^, FakeChecks(), w.clock.copy(), events)
     assert_equal(_kinds(events, EventKind.Adopted), 1)
-    assert_equal(life.free().cpu_millis, UInt32(3000))
+    assert_equal(_free(life).cpu_millis, UInt32(3000))
     assert_equal(len(life.step()), 0)
     w.clock.advance_ns(29_000_000_000)
     _ = life.step()
-    assert_equal(len(life.held_jobs()), 0, "29 seconds on, 59 of the minute are used: still running")
+    assert_equal(len(_results(life)), 0, "29 seconds on, 59 of the minute are used: still running")
     w.clock.advance_ns(2_000_000_000)
     _ = life.step()
-    var held = life.held_jobs()
+    var held = _results(life)
     assert_equal(len(held), 1)
     assert_true(held[0].result.value().outcome == Outcome.TimedOut)
-    assert_equal(held[0].run_id, "r1")
+    assert_equal(held[0].job_id, "r1")
     assert_equal(len(w.docker.ids()), 1, "another agent's container is left alone")
 
 
@@ -205,7 +238,7 @@ def test_a_restart_does_not_adopt_what_a_killed_create_left() raises:
     var life = adopt(fresh_config(), rt^, FakeChecks(), w.clock.copy(), events)
     assert_true(_has(_codes(events), "unadoptable-container"))
     assert_equal(len(w.docker.ids()), 0, "the orphan was removed")
-    assert_equal(life.free().cpu_millis, UInt32(4000), "nothing is booked for it")
+    assert_equal(_free(life).cpu_millis, UInt32(4000), "nothing is booked for it")
 
 
 def main() raises:

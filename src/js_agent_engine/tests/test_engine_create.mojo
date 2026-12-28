@@ -38,6 +38,7 @@ from js_agent_engine.fake import (
     fake_settings,
     mount,
     open_bare,
+    open_as_agent,
     open_docker,
     open_on,
     open_set,
@@ -347,7 +348,7 @@ def test_a_container_is_named_after_its_agent_and_run() raises:
     assert_equal(args[2], String(NAME_R1))
     var tag = String(NAME_R1)[byte=3:19]
     var other_world = docker()
-    var other = open_docker(other_world)
+    var other = open_as_agent(other_world, "h-another-agent")
     _ = other.create_and_start(spec("r1"))
     var other_name = other_world.names()[0]
     assert_true(other_name != String(NAME_R1))
@@ -420,7 +421,7 @@ def test_the_id_is_the_last_line_of_create() raises:
     var rt = open_docker(world)
     world.preface("create", "Unable to find image locally\nPulling fs layer\n")
     var id = start(rt, world, "r1")
-    assert_equal(len(id.id), 64)
+    assert_equal(id.id.byte_length(), 64)
 
 
 # ---- the submount check through the runtime ---------------------------------

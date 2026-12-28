@@ -91,13 +91,13 @@ def test_a_failed_inspect_is_gone_only_when_the_container_is_not_listed() raises
     assert_equal(bad, "error: not a container id")
 
 
-def test_a_failing_ps_after_a_failing_inspect_keeps_the_first_error() raises:
+def test_a_failing_ps_after_a_failing_inspect_is_the_error() raises:
     var world = docker()
     var rt = open_docker(world)
     var id = start(rt, world, "r1")
     world.fail("inspect", 1)
     world.fail("ps", 1)
-    assert_equal(_poll(rt, id), "error: inspect: " + world.failed_text())
+    assert_equal(_poll(rt, id), "error: ps: " + world.failed_text())
 
 
 def test_an_unreadable_state_is_an_error_not_a_guess() raises:
@@ -188,10 +188,11 @@ def test_remove_forces_the_container_and_its_volumes() raises:
     assert_equal(rm, "rm --force --volumes -- " + id.id)
     assert_equal(len(world.ids()), 0)
     assert_equal(len(world.volumes()), 0, "the scratch volume goes with it")
+    var kept = start(rt, world, "r2")
     world.fail("rm", 1)
     var said = String("removed")
     try:
-        rt.remove(id)
+        rt.remove(kept)
     except e:
         said = e.message.copy()
     assert_equal(said, "rm: " + world.failed_text())
@@ -240,7 +241,7 @@ def test_a_cleanup_that_cannot_remove_says_so() raises:
     quiet.fail("create", 1)
     var rt2 = open_docker(quiet)
     assert_equal(create_error(rt2, spec("r1")).value(), "create: " + quiet.failed_text())
-    assert_equal(len(quiet.calls_of("ps")), 0, "a create that failed outright left nothing to find")
+    assert_equal(len(quiet.calls_of("ps")), 1, "the name is looked up once, as for any failed create, and nothing is found")
     assert_equal(len(quiet.calls_of("rm")), 0)
 
 
@@ -262,7 +263,7 @@ def test_list_names_the_agents_containers_with_their_labels_and_age() raises:
         + String(HOST),
     )
     for found in listed:
-        assert_equal(found.labels.get("jobscheduler.dev/run-id").value(), "r1" if found.handle.id == one.id else "r2")
+        assert_equal(found.labels.get("jobscheduler.dev/run-id").value(), "r1" if found.id.id == one.id else "r2")
         assert_equal(found.labels.get("team").value(), "ml")
         assert_equal(found.running_ms, UInt64(THIRTY_SECONDS_ON_MS - MADE_AT_MS))
         assert_false(found.never_started)
@@ -317,6 +318,10 @@ def test_list_fails_on_an_engine_error_and_ignores_a_vanished_container() raises
         said = e.message.copy()
     assert_equal(said, "ps: " + world.failed_text())
     world.fail("inspect", 1)
+    # The listing saw the container; it is gone by the time it is read.
+    var r1 = world.id_of("r1")
+    world.say_once("ps", r1 + "\n")
+    world.vanish(r1)
     var after = rt.list_labelled()
     assert_equal(len(after), 0, "a container that cannot be inspected is not listed")
 
@@ -343,7 +348,7 @@ def test_stop_gives_the_grace_in_whole_seconds_rounded_up() raises:
     var secs: List[String] = ["0", "1", "1", "1", "2", "30"]
     for i in range(len(graces)):
         rt.stop(id, graces[i])
-        var last = world.calls_of("stop")[len(world.calls_of("stop")) - 1]
+        var last = world.calls_of("stop")[len(world.calls_of("stop")) - 1].copy()
         assert_equal(String(" ").join(last), "stop --time " + secs[i] + " -- " + id.id, String(graces[i]))
     world.fail("stop", 1)
     var said = String("stopped")
@@ -381,10 +386,11 @@ def test_stop_all_names_the_one_that_failed_and_refuses_a_bad_id_without_calling
     var b = start(rt, world, "r2")
     world.fail("stop", 2)
     var out = rt.stop_all([a.copy(), b.copy()], 1000)
-    assert_true(Bool(out[0]) and Bool(out[1]), "the one call and the first single call failed")
+    assert_true(Bool(out[0]), "the one call and the first single call failed")
+    assert_false(Bool(out[1]), "the second container is stopped alone")
     var bad = rt.stop_all([RunHandle("--all"), a.copy()], 1000)
     assert_equal(bad[0].value().message, "not a container id")
-    var last = world.calls_of("stop")[len(world.calls_of("stop")) - 1]
+    var last = world.calls_of("stop")[len(world.calls_of("stop")) - 1].copy()
     assert_false("--all" in String(" ").join(last), "a bad id is left out of the call")
     assert_equal(len(rt.stop_all(List[RunHandle](), 1000)), 0)
     var none_before = len(world.calls_of("stop"))
@@ -513,7 +519,7 @@ def test_a_podman_bind_must_say_nosuid_and_nodev() raises:
 def main() raises:
     test_poll_follows_the_state_of_the_container()
     test_a_failed_inspect_is_gone_only_when_the_container_is_not_listed()
-    test_a_failing_ps_after_a_failing_inspect_keeps_the_first_error()
+    test_a_failing_ps_after_a_failing_inspect_is_the_error()
     test_an_unreadable_state_is_an_error_not_a_guess()
     test_the_started_process_must_be_in_this_agents_proc_and_be_the_containers()
     test_a_process_that_is_over_by_the_second_look_is_not_blind()

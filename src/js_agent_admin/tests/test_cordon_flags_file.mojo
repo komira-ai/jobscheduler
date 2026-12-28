@@ -49,7 +49,8 @@ comptime SAID = "js-agent cordon: --host-cert and --host-key: required, here or 
 def _w(text: String) -> List[String]:
     var out = List[String]()
     for piece in text.split(" "):
-        out.append(String(piece))
+        if piece.byte_length() > 0:
+            out.append(String(piece))
     return out^
 
 
@@ -163,7 +164,7 @@ def _refused_file(file: String, mode: Int, beside: String, said: String, exact: 
     if exact:
         assert_equal(ran.err, said, flags)
     else:
-        assert_true(ran.err.contains(said), flags + ": " + ran.err)
+        assert_true((said in ran.err), flags + ": " + ran.err)
     assert_equal(len(ran.seen), 0, flags)
 
 
@@ -204,7 +205,7 @@ def test_a_flags_file_the_agent_would_refuse_or_a_second_value_is_a_usage_error(
 
     var neither = drive(_w("--host-id h-1 --for 1m"), linux_machine(), FakeLease(), FakePace())
     assert_equal(neither.status, EXIT_USAGE)
-    assert_true(neither.err.contains("--server"), neither.err)
+    assert_true(("--server" in neither.err), neither.err)
     assert_equal(len(neither.seen), 0)
 
     var twice = drive(
@@ -214,7 +215,7 @@ def test_a_flags_file_the_agent_would_refuse_or_a_second_value_is_a_usage_error(
         FakePace(),
     )
     assert_equal(twice.status, EXIT_USAGE)
-    assert_true(twice.err.contains("--flags-file"), twice.err)
+    assert_true(("--flags-file" in twice.err), twice.err)
 
 
 def _refusal(code: String) -> String:

@@ -23,7 +23,7 @@
 
 from hostkeeper_hook import is_reason_token
 
-from js_agent_admin.clear_taint import ClearLock, ClearToken, all_tokens
+from js_agent_admin.clear_taint import VERB, ClearLock, ClearToken, all_tokens
 from js_agent_core.state_root import OWED_PREFIX
 
 from std.os import listdir, mkdir, remove, rmdir
@@ -293,7 +293,7 @@ struct Ran(Movable):
         var lines = self.out.split("\n")
         var i = len(lines) - 1
         while i >= 0:
-            if lines[i] != "":
+            if String(lines[i]) != "":
                 return String(lines[i])
             i -= 1
         return String()
@@ -677,7 +677,7 @@ def test_clear_page_every_row_of_the_table_is_what_the_verb_does() raises:
             assert_true(seen.has(RECORD))
             assert_true(seen.called("start "))
         # What to do: the page's advice names a command or an action.
-        assert_true(len(row[2]) > 0)
+        assert_true(row[2].byte_length() > 0)
     assert_true("`systemctl status js-agent-crun`" in rows[8][2])
     assert_true(UNIT.startswith("js-agent-crun"))
 

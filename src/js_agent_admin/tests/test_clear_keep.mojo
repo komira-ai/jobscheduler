@@ -103,16 +103,16 @@ def _kept(file: String, kept_as: String) -> Kept:
 
 
 def test_clear_keep_an_operator_is_one_to_sixty_four_safe_bytes() raises:
-    for name in List[String](
+    for name in [
         "ops", "ops.lead", "a@b_c-d", "A", "z9", "a.", "a-", "_x", "@x", "0", _rep("a", MAX_OPERATOR)
-    ):
+    ]:
         assert_equal(_refusal(name), "accepted", name)
         assert_equal(Operator.parse(name).name, name)
     assert_equal(MAX_OPERATOR, 64)
 
 
 def test_clear_keep_an_operator_that_breaks_the_rule_is_refused_by_the_flag() raises:
-    for name in List[String](
+    for name in [
         "",
         _rep("a", MAX_OPERATOR + 1),
         ".hidden",
@@ -124,7 +124,7 @@ def test_clear_keep_an_operator_that_breaks_the_rule_is_refused_by_the_flag() ra
         "café",
         "a:b",
         "a\\b",
-    ):
+    ]:
         assert_equal(_refusal(name), RULE, name)
 
 
@@ -158,7 +158,7 @@ def test_clear_keep_files_are_moved_in_order_and_never_copied() raises:
     _write(root.path + "/taint.json", "marker")
     var stamp = Stamp.at(5_000)
     var who = _who("op")
-    var kept = keep_all(root, List[String]("owed-r1", "taint.pinned", "taint.json"), stamp, who)
+    var kept = keep_all(root, ["owed-r1", "taint.pinned", "taint.json"], stamp, who)
     assert_equal(len(kept), 3)
     assert_equal(kept[0].file, "owed-r1")
     assert_equal(kept[0].kept_as, "owed.r1.cleared-5-by-op")
@@ -168,7 +168,7 @@ def test_clear_keep_files_are_moved_in_order_and_never_copied() raises:
     assert_equal(kept[2].kept_as, "taint.json.cleared-5-by-op")
     assert_equal(
         _show(_names(root)),
-        _show(List[String]("owed.r1.cleared-5-by-op", "taint.json.cleared-5-by-op", "taint.pinned.cleared-5-by-op")),
+        _show(["owed.r1.cleared-5-by-op", "taint.json.cleared-5-by-op", "taint.pinned.cleared-5-by-op"]),
     )
     assert_equal(_read(root.path + "/taint.json.cleared-5-by-op"), "marker")
     assert_equal(_read(root.path + "/owed.r1.cleared-5-by-op"), "r1")
@@ -187,9 +187,10 @@ def test_clear_keep_a_taken_name_stops_the_move_and_reports_what_was_kept() rais
     _write(root.path + "/owed-r1", "r1")
     _write(root.path + "/taint.json", "marker")
     _write(root.path + "/taint.json.cleared-5-by-op", "earlier")
+    var operator = _who("op")
     var failed = False
     try:
-        _ = keep_all(root, List[String]("owed-r1", "taint.json"), Stamp.at(5_000), _who("op"))
+        _ = keep_all(root, ["owed-r1", "taint.json"], Stamp.at(5_000), operator)
     except e:
         failed = True
         assert_equal(len(e.kept), 1)
@@ -199,7 +200,7 @@ def test_clear_keep_a_taken_name_stops_the_move_and_reports_what_was_kept() rais
             e.message.startswith("taint.json could not be kept as taint.json.cleared-5-by-op: "),
             e.message,
         )
-        assert_true(len(e.message) > len("taint.json could not be kept as taint.json.cleared-5-by-op: "))
+        assert_true(e.message.byte_length() > "taint.json could not be kept as taint.json.cleared-5-by-op: ".byte_length())
     assert_true(failed)
     assert_equal(_read(root.path + "/taint.json.cleared-5-by-op"), "earlier")
     assert_equal(_read(root.path + "/taint.json"), "marker")
@@ -208,9 +209,10 @@ def test_clear_keep_a_taken_name_stops_the_move_and_reports_what_was_kept() rais
 
 def test_clear_keep_a_file_that_is_not_there_cannot_be_kept() raises:
     var root = _root()
+    var operator = _who("op")
     var failed = False
     try:
-        _ = keep_all(root, List[String]("owed-gone"), Stamp.at(5_000), _who("op"))
+        _ = keep_all(root, ["owed-gone"], Stamp.at(5_000), operator)
     except e:
         failed = True
         assert_equal(len(e.kept), 0)
@@ -221,8 +223,8 @@ def test_clear_keep_a_file_that_is_not_there_cannot_be_kept() raises:
 
 def test_clear_keep_what_was_kept_is_said_in_words() raises:
     assert_equal(said(List[Kept]()), "nothing was kept aside")
-    assert_equal(said(List[Kept](_kept("a", "b"))), "kept a as b")
-    assert_equal(said(List[Kept](_kept("a", "b"), _kept("c", "d"))), "kept a as b, c as d")
+    assert_equal(said([_kept("a", "b")]), "kept a as b")
+    assert_equal(said([_kept("a", "b"), _kept("c", "d")]), "kept a as b, c as d")
 
 
 def test_clear_keep_the_line_that_tells_the_clear() raises:
@@ -231,7 +233,7 @@ def test_clear_keep_the_line_that_tells_the_clear() raises:
     var tail = "; the lease server ends its record of the taint at the restarted agent's first heartbeat, except a host-job or host-unsafe taint, which stays until the operator's ClearHostTaint"
     var whole = Taint(String("residue"), Optional[String]("r1"), Optional[String]("c1"))
     assert_equal(
-        told(stamp, who, "why", Optional[Taint](whole.copy()), List[Kept](_kept("a", "b"))),
+        told(stamp, who, "why", Optional[Taint](whole.copy()), [_kept("a", "b")]),
         "cleared the taint (reason residue, check c1, run r1) at 1700000000 by ops: kept a as b; reason: why" + tail,
     )
     var bare = Taint(String("marker-unreadable"), None, None)
@@ -240,7 +242,7 @@ def test_clear_keep_the_line_that_tells_the_clear() raises:
         "cleared the taint (reason marker-unreadable, check none, run none) at 1700000000 by ops: nothing was kept aside; reason: why" + tail,
     )
     assert_equal(
-        told(stamp, who, "why", None, List[Kept](_kept("a", "b"))),
+        told(stamp, who, "why", None, [_kept("a", "b")]),
         "cleared the taint (no marker) at 1700000000 by ops: kept a as b; reason: why" + tail,
     )
 
@@ -250,14 +252,14 @@ def test_clear_keep_the_record_is_one_sorted_json_line_in_a_private_file() raise
     var stamp = Stamp.at(1_700_000_000_500)
     var who = _who("ops.lead")
     var taint = Taint(String("residue"), Optional[String]("r1"), Optional[String]("process-as-job-user"))
-    var name = record(root, stamp, who, "found it", Optional[Taint](taint.copy()), List[Kept](_kept("owed-r1", "owed.r1.x"), _kept("taint.json", "taint.json.x")))
+    var name = record(root, stamp, who, "found it", Optional[Taint](taint.copy()), [_kept("owed-r1", "owed.r1.x"), _kept("taint.json", "taint.json.x")])
     assert_equal(name, "taint.cleared-1700000000-by-ops.lead.json")
     assert_equal(
         _read(root.path + "/" + name),
         "{\"by\":\"ops.lead\",\"cleared_at_unix_secs\":1700000000,\"kept\":[{\"file\":\"owed-r1\",\"kept_as\":\"owed.r1.x\"},{\"file\":\"taint.json\",\"kept_as\":\"taint.json.x\"}],\"reason\":\"found it\",\"taint\":{\"check\":\"process-as-job-user\",\"reason\":\"residue\",\"run_id\":\"r1\"}}\n",
     )
     assert_equal(lstat(root.path + "/" + name).value().mode & 0o777, 0o600)
-    assert_equal(_show(_names(root)), _show(List[String](name)))
+    assert_equal(_show(_names(root)), _show([name]))
 
 
 def test_clear_keep_a_record_without_a_marker_or_files_holds_null_and_an_empty_list() raises:
@@ -283,9 +285,10 @@ def test_clear_keep_a_temporary_file_in_the_way_fails_the_record_and_is_left() r
     var root = _root()
     var tmp = root.path + "/taint.cleared-1-by-op.json.tmp"
     _write(tmp, "in the way")
+    var operator = _who("op")
     var failed = False
     try:
-        _ = record(root, Stamp.at(1_000), _who("op"), "r", None, List[Kept]())
+        _ = record(root, Stamp.at(1_000), operator, "r", None, List[Kept]())
     except e:
         failed = True
         assert_true(e.message.startswith("taint.cleared-1-by-op.json: "), e.message)
@@ -296,9 +299,10 @@ def test_clear_keep_a_temporary_file_in_the_way_fails_the_record_and_is_left() r
 
 def test_clear_keep_a_record_in_a_directory_that_is_gone_fails_with_its_name() raises:
     var root = StateRoot(realpath(mkdtemp()) + "/absent")
+    var operator = _who("op")
     var failed = False
     try:
-        _ = record(root, Stamp.at(1_000), _who("op"), "r", None, List[Kept]())
+        _ = record(root, Stamp.at(1_000), operator, "r", None, List[Kept]())
     except e:
         failed = True
         assert_true(e.message.startswith("taint.cleared-1-by-op.json: "), e.message)

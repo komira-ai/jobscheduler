@@ -375,6 +375,7 @@ def test_a_taken_address_is_refused_naming_the_flag_and_the_address() raises:
     var busy = "127.0.0.1:" + String(Int(taken.local_port()))
     var said = _refusal(busy)
     assert_true(said.startswith("--health-listen: cannot listen on " + busy + ": "), said)
+    _ = taken^
 
 
 def test_a_text_that_is_not_an_address_is_refused_naming_the_flag() raises:

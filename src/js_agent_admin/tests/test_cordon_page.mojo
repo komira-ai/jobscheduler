@@ -189,7 +189,8 @@ def _machine() -> Machine:
 def _w(text: String) -> List[String]:
     var out = List[String]()
     for piece in text.split(" "):
-        out.append(String(piece))
+        if piece.byte_length() > 0:
+            out.append(String(piece))
     return out^
 
 
@@ -199,13 +200,13 @@ def _base(more: String) -> List[String]:
     )
 
 
-def _shapes_of(out: String, mut into: List[String]):
-    for line in out.split("\n"):
-        var text = String(line)
-        if text.byte_length() > 0:
-            var shape = _shape(text, True)
-            if not _contains(into, shape):
-                into.append(shape^)
+def _shapes_of(text: String, mut found: List[String]):
+    for line in text.split("\n"):
+        var piece = String(line)
+        if piece.byte_length() > 0:
+            var shape = _shape(piece, True)
+            if not _contains(found, shape):
+                found.append(shape^)
 
 
 # ---- the tests -----------------------------------------------------------------------------------------------------------
@@ -280,20 +281,20 @@ def test_the_exit_statuses_the_page_gives_are_the_ones_the_verb_ends_with() rais
 
     var held = drive(_base("--for 1m"), linux_machine(), FakeLease(), FakePace())
     assert_equal(held.status, statuses[0])
-    assert_true(meanings[0].contains("held to the end") and meanings[0].contains("lifted"), meanings[0])
+    assert_true(("held to the end" in meanings[0]) and ("lifted" in meanings[0]), meanings[0])
     var down = FakeLease()
     down.on(KIND_CORDON, 0, Effect.fail(LeaseError.unreachable("down")))
     var failed = drive(_base("--for 1m"), linux_machine(), down, FakePace())
     assert_equal(failed.status, statuses[1])
-    assert_true(meanings[1].contains("server or credential error"), meanings[1])
+    assert_true(("server or credential error" in meanings[1]), meanings[1])
     var wrong = drive(_base("--nope"), linux_machine(), FakeLease(), FakePace())
     assert_equal(wrong.status, statuses[2])
-    assert_true(meanings[2].contains("wrong flag"), meanings[2])
+    assert_true(("wrong flag" in meanings[2]), meanings[2])
     var found = FakeLease()
     found.set_cordoned(True)
     var other = drive(_base("--for 1m"), linux_machine(), found, FakePace())
     assert_equal(other.status, statuses[3])
-    assert_true(meanings[3].contains("another holder's cordon"), meanings[3])
+    assert_true(("another holder's cordon" in meanings[3]), meanings[3])
     assert_equal(EXIT_OK, 0)
     assert_equal(EXIT_FAILED, 1)
     assert_equal(EXIT_USAGE, 2)
@@ -338,7 +339,7 @@ def test_the_defaults_and_bounds_the_page_gives_are_the_verbs() raises:
     var ran = drive(_base("--for 10m"), linux_machine(), lease, pace)
     assert_equal(ran.status, EXIT_OK, ran.err)
     assert_equal(lease.calls()[0], "cordon " + String(default_secs))
-    assert_true(flat.contains("every third of `--lease-secs`"))
+    assert_true(("every third of `--lease-secs`" in flat))
     assert_equal(pace.waits()[0], default_secs * 1000 // 3)
     var top = FakeLease()
     ran = drive(_base("--for 10m --lease-secs " + String(most_secs)), linux_machine(), top, FakePace())
@@ -351,7 +352,7 @@ def test_the_defaults_and_bounds_the_page_gives_are_the_verbs() raises:
 
     var longest = _number_after(flat, "`--holder <name>`, 1 to ")
     assert_equal(longest, UInt64(63))
-    assert_true(flat.contains("`[a-z0-9._-]`"))
+    assert_true(("`[a-z0-9._-]`" in flat))
     var name = String()
     for _ in range(Int(longest)):
         name += "x"
@@ -364,7 +365,7 @@ def test_the_defaults_and_bounds_the_page_gives_are_the_verbs() raises:
     ran = drive(_base("--for 1m --holder Upper"), linux_machine(), FakeLease(), FakePace())
     assert_equal(ran.status, EXIT_USAGE)
 
-    assert_true(flat.contains("`cordon-<pid>-<unix millis>`"))
+    assert_true(("`cordon-<pid>-<unix millis>`" in flat))
     var made = default_holder_name(77, 1_700_000_000_123)
     var parts = made.split("-")
     assert_equal(len(parts), 3)
@@ -415,9 +416,9 @@ def test_the_flags_the_page_says_may_not_be_given_beside_the_flags_file_are_refu
             _w("--flags-file " + String(FLAGS) + " --for 1m " + flag + " x"), _flags_file_machine(), lease, FakePace()
         )
         assert_equal(ran.status, EXIT_USAGE, flag + ": " + ran.err)
-        assert_true(ran.err.contains("cannot be used with"), flag + ": " + ran.err)
+        assert_true(("cannot be used with" in ran.err), flag + ": " + ran.err)
         assert_equal(len(ran.seen), 0)
-    assert_true(flat.contains("`--state-root` is given beside it"))
+    assert_true(("`--state-root` is given beside it" in flat))
     var beside = FakeLease()
     beside.set_id("web-04")
     var ok = drive(
@@ -437,11 +438,11 @@ def test_the_signals_the_page_names_are_named_by_the_help() raises:
     var help = help_text()
     var any = False
     for signal in ["SIGTERM", "SIGINT", "SIGHUP", "SIGKILL"]:
-        if page.contains(String(signal)):
+        if (String(signal) in page):
             any = True
-            assert_true(help.contains(String(signal)), String(signal))
+            assert_true((String(signal) in help), String(signal))
     assert_true(any)
-    assert_true(page.contains("at most an hour"))
+    assert_true(("at most an hour" in page))
     assert_equal(MAX_CORDON_SECS, UInt64(3600))
 
 

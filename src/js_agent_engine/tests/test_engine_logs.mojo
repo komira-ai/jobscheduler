@@ -170,7 +170,7 @@ def test_the_logs_call_is_one_bounded_read_of_both_streams() raises:
     var rt = open_docker(world)
     var id = start(rt, world, "r1")
     world.say_streams("to stdout\n", "to stderr\n", False)
-    var tail = rt.log_tail(id).value()
+    var tail = rt.log_tail(id).value().copy()
     assert_equal(tail.stdout, "to stdout\n")
     assert_equal(tail.stderr, "to stderr\n")
     assert_false(tail.truncated)
