@@ -1,3 +1,60 @@
 load("//:buildrules.bzl", "cargo_package")
 
-cargo_package(path = ".")
+# What this package reads beyond what buildrules gives each of its units (a library src/ and build.rs, a test
+# target tests/), which a Buck2 action sees only when declared: the tests include the config fixtures
+# (tests/common/mod.rs) and the shared layer (tests/shared_layer.rs).
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "tests/fixtures/layer.tar",
+        "tests/fixtures/layer.tar.zst",
+        "tests/fixtures/minimal.canonical.json",
+        "tests/fixtures/two_tree.canonical.json",
+        "tests/fixtures/two_tree.reordered.json",
+    ],
+)
+
+# layer.tar: the tar stream of the fixture tree, which the Rust packer makes and the Mojo packer must make byte for byte;
+# read by the Mojo package src/js_bundle in its tests (its `test_data`), exported by reference so it stays at its path.
+export_file(
+    name = "tests/fixtures/layer.tar",
+    src = "tests/fixtures/layer.tar",
+    mode = "reference",
+    visibility = ["//src/js_bundle:", "//src/js_bundle_cli:"],
+)
+
+# layer.tar.zst: the layer blob the Rust packer makes of the fixture tree, which the Mojo extractor unpacks (its digest is pinned nowhere);
+# read by the Mojo package src/js_bundle in its tests (its `test_data`), exported by reference so it stays at its path.
+export_file(
+    name = "tests/fixtures/layer.tar.zst",
+    src = "tests/fixtures/layer.tar.zst",
+    mode = "reference",
+    visibility = ["//src/js_bundle:", "//src/js_bundle_cli:"],
+)
+
+# minimal.canonical.json: the minimal canonical config;
+# read by the Mojo package src/js_bundle in its tests (its `test_data`), exported by reference so it stays at its path.
+export_file(
+    name = "tests/fixtures/minimal.canonical.json",
+    src = "tests/fixtures/minimal.canonical.json",
+    mode = "reference",
+    visibility = ["//src/js_bundle:", "//src/js_bundle_cli:"],
+)
+
+# two_tree.canonical.json: the canonical two-tree config;
+# read by the Mojo package src/js_bundle in its tests (its `test_data`), exported by reference so it stays at its path.
+export_file(
+    name = "tests/fixtures/two_tree.canonical.json",
+    src = "tests/fixtures/two_tree.canonical.json",
+    mode = "reference",
+    visibility = ["//src/js_bundle:", "//src/js_bundle_cli:"],
+)
+
+# two_tree.reordered.json: the two-tree config in another spelling;
+# read by the Mojo package src/js_bundle in its tests (its `test_data`), exported by reference so it stays at its path.
+export_file(
+    name = "tests/fixtures/two_tree.reordered.json",
+    src = "tests/fixtures/two_tree.reordered.json",
+    mode = "reference",
+    visibility = ["//src/js_bundle:", "//src/js_bundle_cli:"],
+)

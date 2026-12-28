@@ -1,0 +1,9 @@
+error: the following required arguments were not provided:
+  --out <OUT>
+  --name <NAME>
+  --bundle-version <BUNDLE_VERSION>
+  --os-version <OS_VERSION>
+
+Usage: js-bundle pack --out <OUT> --name <NAME> --bundle-version <BUNDLE_VERSION> --os-version <OS_VERSION>
+
+For more information, try '--help'.

@@ -1,0 +1,8 @@
+Read-only health checks, and installed files compared with the render
+
+Usage: js-mdm verify [OPTIONS] --config <CONFIG>
+
+Options:
+      --config <CONFIG>  The settings file
+      --ignore <IGNORE>  Leave out of both texts of every file the lines equal to this one, whole (repeatable; every line left out is printed)
+  -h, --help             Print help
