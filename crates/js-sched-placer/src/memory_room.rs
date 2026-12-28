@@ -654,6 +654,10 @@ mod nonjob_tests;
 mod outgrown_tests;
 
 #[cfg(test)]
+#[path = "memory_own_class_tests.rs"]
+mod own_class_tests;
+
+#[cfg(test)]
 #[path = "memory_own_short_tests.rs"]
 mod own_short_tests;
 
