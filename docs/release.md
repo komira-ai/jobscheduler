@@ -1019,7 +1019,9 @@ blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_s
 other tests' are), with Debian 12's `uidmap` and `libsubid4`, which the agent's crun runtime needs
 and the guest lacks. The driver then does what dpkg and the postinst do beyond the package's files
 (the set-uid bit of `newuidmap` and `newgidmap`, the job user, its subordinate ids, the tmpfiles
-file, the scratch mount point) and starts the package's own `js-agent-crun.service` through the
+file, the scratch mount point), mounts a tmpfs of its own at the agent's state root (the agent
+refuses a state root on its scratch root's file system, and a farm host keeps the two on disks of
+their own; the guest has one disk), and starts the package's own `js-agent-crun.service` through the
 guest's systemd, in the package's `jobscheduler.slice` with the package's drop-in. In the job
 service's place is a stand-in on the guest's loopback that welcomes the agent, reads its
 heartbeats, and starts and stops the jobs the test asks for; no other program of this repository
