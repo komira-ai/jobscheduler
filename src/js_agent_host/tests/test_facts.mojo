@@ -720,7 +720,8 @@ def test_a_linux_host_never_counts_metal_devices() raises:
     Catches: the Metal count reaching a host that is no Mac."""
     var metal = List[String]()
     metal.append("Apple Paravirtual device")
-    var found = detect(_linux(), _linux_commands(), _linux_files(), metal)
+    var commands = _linux_commands()
+    var found = detect(_linux(), commands, _linux_files(), metal)
     assert_equal(found.gpus.count, UInt64(2))
     assert_equal(_text(found.gpus.class_), "nvidia-a100-sxm4-80gb")
 

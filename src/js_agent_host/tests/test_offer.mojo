@@ -191,7 +191,8 @@ def test_the_operators_labels_and_capabilities_reach_the_hello() raises:
     assert_equal(prepared.hello.labels.get("rack").value(), "r2")
     assert_equal(prepared.hello.labels.get("zone").value(), "a")
 
-    var arm = offer(_flags("--host-id", "build-1"), Platform("linux", "aarch64"), _commands(), _files(), String("V"), UInt32(0))
+    var arm_commands = _commands()
+    var arm = offer(_flags("--host-id", "build-1"), Platform("linux", "aarch64"), arm_commands, _files(), String("V"), UInt32(0))
     assert_equal(_cap(arm, "arch"), "arm64")
 
 
@@ -201,9 +202,11 @@ def test_the_hello_of_a_mac_is_not_served_by_this_release() raises:
 
     Catches: a Mac offered a hello this release cannot make."""
     var commands = _commands()
+    var flags = _flags("--host-id", "mac-1")
+    var files = _files()
     var said = String("offered")
     try:
-        _ = offer(_flags("--host-id", "mac-1"), Platform("macos", "aarch64"), commands, _files(), String("V"), UInt32(0))
+        _ = offer(flags, Platform("macos", "aarch64"), commands, files, String("V"), UInt32(0))
     except e:
         said = e.message.copy()
     assert_equal(
@@ -614,7 +617,8 @@ def test_the_hello_reports_the_lowest_memory_limit_on_the_agents_path_as_its_mem
     assert_equal(_cap(_offer(_flags("--host-id", "boxed"), _commands(), slice), "memory-cap-bytes"), slice_cap)
     var lower = _in_cgroup(unit, "/jobscheduler.slice/memory.max", "2147483648\n", "/memory.max", "1073741824\n")
     assert_equal(_cap(_offer(_flags("--host-id", "boxed"), _commands(), lower), "memory-cap-bytes"), String(Int(GIB)))
-    for text in List[String]("max\n", "lots\n", ""):
+    var texts: List[String] = ["max\n", "lots\n", ""]
+    for text in texts:
         var open = _in_cgroup(unit, "/jobscheduler.slice/memory.max", text)
         assert_equal(_cap(_offer(_flags("--host-id", "boxed"), _commands(), open), "memory-cap-bytes"), "absent", text)
     assert_equal(_cap(_offer(_flags("--host-id", "boxed"), _commands(), _files()), "memory-cap-bytes"), "absent")
@@ -636,7 +640,8 @@ def test_cgroup_v1_is_warned_about_and_only_then() raises:
     assert_equal(_warnings(prepared), expected)
     assert_equal(prepared.hello.shape.cpu_millis, UInt64(8000))
     assert_equal(prepared.hello.shape.memory_bytes, UInt64(32) * GIB)
-    for text in List[String](String(CGROUP_V1) + "0::/\n", "0::/\n", "\n"):
+    var quiet_texts: List[String] = [String(CGROUP_V1) + "0::/\n", "0::/\n", "\n"]
+    for text in quiet_texts:
         var quiet = _files().with_file("/proc/self/cgroup", text)
         assert_equal(_warnings(_offer(_flags("--host-id", "boxed"), _commands(), quiet)), "", text)
     assert_equal(_warnings(_offer(_flags("--host-id", "boxed"), _commands(), _files())), "")

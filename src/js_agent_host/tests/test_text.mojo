@@ -161,7 +161,7 @@ def test_trim_removes_each_unicode_white_space() raises:
     for i in range(len(each)):
         var space = _from(each[i])
         assert_equal(rust_trim(space + "x" + space), "x", String(i))
-        assert_equal(rust_trim(space + space), "", String(i))
+        assert_equal(rust_trim(String(space, space)), "", String(i))
 
 
 def test_trim_keeps_characters_that_are_not_white_space() raises:

@@ -318,7 +318,7 @@ def test_a_line_of_three_bytes_with_two_dashes_is_a_flag() raises:
     `--` is two and is not; `- -` is not.
 
     Catches: the length bound of the bare `--` off by one."""
-    assert_equal(_show(words("--a\n---\n--=\n")), "<--a>|<--->|<-->")
+    assert_equal(_show(words("--a\n---\n--=\n")), "<--a>|<--->|<--=>")
     assert_equal(_words_refusal("--"), "line 1: not a flag (every line must start with --)")
     assert_equal(_words_refusal("- -"), "line 1: not a flag (every line must start with --)")
 

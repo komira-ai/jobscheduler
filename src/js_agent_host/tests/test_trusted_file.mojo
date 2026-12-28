@@ -222,7 +222,7 @@ def test_the_cap_is_inclusive() raises:
 
 def test_a_read_of_a_descriptor_stops_at_its_cap() raises:
     """`read_descriptor` with a cap of 4 gives the first 4 bytes of a
-    10-byte file, and with a cap above its length the whole file: the read
+    10-byte file, and with a cap above its length the whole of it: the read
     `read_trusted` makes asks for one byte past the cap, so a file that grew
     after its length was checked is seen as larger, not cut to the cap.
 
@@ -232,8 +232,10 @@ def test_a_read_of_a_descriptor_stops_at_its_cap() raises:
     var fd = openat(at_cwd(), path, OpenFlags.READ_ONLY)
     var four = read_descriptor(fd.raw(), 4)
     assert_equal(String(unsafe_from_utf8=Span(four)), "0123")
-    var rest = read_descriptor(fd.raw(), 64)
-    assert_equal(String(unsafe_from_utf8=Span(rest)), "456789")
+    var whole = read_descriptor(fd.raw(), 64)
+    assert_equal(String(unsafe_from_utf8=Span(whole)), "0123456789")
+    # The descriptor stays open until both reads are done.
+    _ = fd^
 
 
 def test_a_directory_the_agent_cannot_list_is_judged_by_owner_and_mode() raises:

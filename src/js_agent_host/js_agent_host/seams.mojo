@@ -10,11 +10,9 @@
 # `read_file_facts` and `read_descriptor` are the two reads of the machine this
 # package makes: the facts of a file a flags file or a facts file is judged by,
 # and the bytes of an open descriptor (komira's `libc` opens and checks a
-# descriptor and has no read of one, so the standard library's
-# `FileDescriptor` reads it).
+# descriptor and has no read of one, so the file it holds is read through
+# `/dev/fd/<fd>`, as `js_client`'s token file is).
 # =============================================================================
-
-from std.io import FileDescriptor
 
 from libc.at_calls import OpenFlags, at_cwd, openat
 from libc.file_calls import fstat
@@ -23,8 +21,6 @@ from libc.path_calls import FileKind, FileStat
 
 from .text import is_utf8
 
-# How many bytes one read of a descriptor asks for at most.
-comptime _CHUNK: Int = 65536
 # The most bytes the facts of a file hold, and one more when it is larger
 # (`flags_file.MAX_BYTES`).
 comptime _FACTS_CAP: UInt64 = 64 * 1024
@@ -74,18 +70,14 @@ trait FileReader(Movable, Deinitable):
 
 
 def read_descriptor(fd: Int32, cap: Int) raises ReadFailed -> List[UInt8]:
-    """The bytes of the open descriptor `fd` from its offset up to its end,
-    at most `cap` of them. The descriptor stays open: its owner closes it."""
+    """The first `cap` bytes of the file open as `fd` (all of it when it is
+    shorter), read through `/dev/fd/<fd>`, which opens the file the
+    descriptor holds, not whatever its path names now. The descriptor stays
+    open: its owner closes it."""
     var out = List[UInt8]()
-    var reader = FileDescriptor(Int(fd))
     try:
-        while len(out) < cap:
-            var want = min(_CHUNK, cap - len(out))
-            var buffer = List[UInt8](length=want, fill=UInt8(0))
-            var n = Int(reader.read_bytes(Span(buffer)))
-            if n <= 0:
-                break
-            out.extend(Span(buffer)[0:n])
+        with open("/dev/fd/" + String(Int(fd)), "r") as file:
+            out = file.read_bytes(cap)
     except e:
         raise ReadFailed(String(e))
     return out^

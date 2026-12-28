@@ -188,7 +188,8 @@ def _trim_end_matches(text: String, suffix: String) -> String:
     if n == 0:
         return out^
     while out.endswith(suffix):
-        out = String(out[byte = 0 : out.byte_length() - n])
+        var cut = String(out[byte = 0 : out.byte_length() - n])
+        out = cut^
     return out^
 
 

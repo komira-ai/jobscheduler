@@ -166,7 +166,8 @@ def test_a_fixture_that_is_not_refused_says_hello_first() raises:
     line break, and carry no refusal.
 
     Catches: an expect file whose first line is not the hello."""
-    for name in List[String]("linux_two_a100", "linux_limited", "linux_machine_id"):
+    var names: List[String] = ["linux_two_a100", "linux_limited", "linux_machine_id"]
+    for name in names:
         var text = _rendered(name)
         assert_true(text.startswith('{"protocol":{"min":1,"max":1},'), text)
         assert_true(text.endswith("\n"), text)
