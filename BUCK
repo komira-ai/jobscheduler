@@ -120,6 +120,7 @@ filegroup(
     name = "mojo",
     srcs = [
         "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_host:js_agent_host",
         "//src/js_bundle:js_bundle",
         "//src/js_caps:js_caps",
         "//src/js_cli:client_cases",

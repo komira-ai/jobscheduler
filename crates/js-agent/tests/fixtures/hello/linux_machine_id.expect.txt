@@ -1,0 +1,2 @@
+{"protocol":{"min":1,"max":1},"host_id":"h-63185a8a38866b1ca4318c02b53c08b2","pool":"p","agent_version":"0.1.0","shape":{"cpu_millis":4000,"memory_bytes":17179869184,"gpus":0},"capabilities":{"arch":"x86_64","os":"linux"},"gpu_devices":[],"labels":{},"phase":"serving","held":[]}
+warning: /proc/self/cgroup is cgroup v1, whose limits are not read; offering the machine's totals

@@ -1,0 +1,1 @@
+refused: --host-id-from-facts /var/lib/hostkeeper/facts.json: owned by uid 4242, not root or the agent's user
