@@ -82,6 +82,12 @@ def test_a_quoted_text_is_written_as_rust_debug_writes_a_string() raises:
     assert_equal(debug_quote("a" + chr(127) + "b"), '"a\\u{7f}b"')
     assert_equal(debug_quote("caf\u00e9 \u2603"), '"caf\u00e9 \u2603"')
     assert_equal(debug_quote("it's"), '"it\'s"')
+    assert_equal(debug_quote("a\u00a0b"), '"a\\u{a0}b"')
+    assert_equal(debug_quote("e\u0301"), '"e\\u{301}"')
+    assert_equal(debug_quote("\u3000\u2003\u1680"), '"\\u{3000}\\u{2003}\\u{1680}"')
+    assert_equal(debug_quote("\ue000"), '"\\u{e000}"')
+    assert_equal(debug_quote("\u00a1\u00ac\u00ae"), '"\u00a1\u00ac\u00ae"')
+    assert_equal(debug_quote("\u0378\U0001f600"), '"\\u{378}\U0001f600"')
 
 
 def test_a_port_is_read_as_rust_reads_a_u16() raises:

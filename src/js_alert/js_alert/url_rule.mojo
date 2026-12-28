@@ -6,7 +6,7 @@
 # (as `NameDefect` of js_bundle), and the address literals are read by the
 # parsers below, which follow what Rust's `SocketAddr` and `IpAddr` accept: a
 # dotted quad without a leading zero, groups of one to four hex digits with one
-# `::`, a bracketed IPv6 address with a port, a port of 0 to 65535. There is no
+# `::`, a bracketed IPv6 address with a port and an optional `%<digits>` scope id, a port of 0 to 65535. There is no
 # `localhost` arm: a name is not a literal.
 # =============================================================================
 
@@ -130,7 +130,7 @@ def is_loopback_authority(authority: String) -> Bool:
             var rest = String(authority[byte = close + 1 : authority.byte_length()])
             var inside = String(authority[byte=1:close])
             if _port_after_colon(rest):
-                return _v6_loopback(_ipv6(inside))
+                return _v6_loopback(_ipv6(_without_scope_id(inside)))
         return False
     var colon = authority.find(":")
     if colon >= 0 and authority.find(":", colon + 1) < 0:
@@ -143,6 +143,28 @@ def is_loopback_authority(authority: String) -> Bool:
     if len(v4) == 4:
         return v4[0] == 127
     return _v6_loopback(_ipv6(authority))
+
+
+def _without_scope_id(inside: String) -> String:
+    """`inside` (the text in brackets) without a `%<digits>` scope id, which
+    Rust's `SocketAddr` reads after the address (one or more decimal digits
+    that fit a `u32`). Text with any other `%` suffix comes back unchanged, and
+    is then no address."""
+    var at = inside.find("%")
+    if at < 0:
+        return inside
+    var bytes = inside.as_bytes()
+    var value = 0
+    for i in range(at + 1, len(bytes)):
+        var b = bytes[i]
+        if b < UInt8(ord("0")) or b > UInt8(ord("9")):
+            return inside
+        value = value * 10 + Int(b) - ord("0")
+        if value > 4294967295:
+            return inside
+    if at + 1 == len(bytes):
+        return inside
+    return String(inside[byte=0:at])
 
 
 def _v6_loopback(groups: List[Int]) -> Bool:

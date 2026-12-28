@@ -360,10 +360,13 @@ def test_a_file_where_a_directory_should_be_is_named_as_such() raises:
 
 
 def test_a_default_host_is_the_machine_itself() raises:
-    """`RealHost()` takes paths as the system's: `/proc` is a directory."""
+    """`RealHost()` takes paths as the system's: a scratch directory is
+    found by its own name."""
+    var dir = _scratch()
     var host = RealHost()
-    assert_equal(host.stat("/proc").value().kind, Kind.DIR)
-    assert_false(Bool(host.stat("/definitely/not/a/path")))
+    assert_equal(host.stat(dir).value().kind, Kind.DIR)
+    assert_false(Bool(host.stat(dir + "/definitely/not/a/path")))
+    _remove_tree(dir)
     print("  test_a_default_host_is_the_machine_itself: PASS")
 
 

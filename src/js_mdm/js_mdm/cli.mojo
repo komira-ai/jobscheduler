@@ -6,9 +6,9 @@
 # needs `--bin-dir` unless it is given `--uninstall` (the two conflict).
 # =============================================================================
 
-from cli_flags import CliError, CliErrorKind, Command, EXIT_USAGE, Flag
+from cli_flags import CliError, CliErrorKind, Command, EXIT_USAGE, Flag, Parsed
 from js_host_step import Host, Mode
-from js_mdm_core import Acme, MdmConfig, Pins, Tool
+from js_mdm_core import Acme, MdmConfig, Pins, Tool, debug_quote
 
 from ._host import read_of
 from ._text import lossy
@@ -120,9 +120,33 @@ struct _Verb(Copyable, Movable):
         self.ignore = List[String]()
 
 
+def _both_missing(args: List[String], var error: CliError) -> CliError:
+    """`error`, with `--bin-dir` named beside `--config` when `install` lacks both
+    (clap's `required_unless_present` lists every missing argument in one error)."""
+    if error.kind != CliErrorKind.MISSING_REQUIRED or error.argument != "--config":
+        return error^
+    if len(args) == 0 or args[0] != "install":
+        return error^
+    for i in range(len(args)):
+        if args[i].startswith("--bin-dir") or args[i] == "--uninstall":
+            return error^
+    var seam = String("\n  --config <CONFIG>")
+    var at = error.text.find(seam)
+    if at < 0:
+        return error^
+    var end = at + seam.byte_length()
+    var text = error.text.copy()
+    error.text = String(text[byte=:end], "\n  --bin-dir <BIN_DIR>", text[byte=end:])
+    return error^
+
+
 def _read_verb(args: List[String]) raises CliError -> _Verb:
     """The verb `args` name, or the `CliError` to print."""
-    var parsed = _program().parse(args)
+    var parsed: Parsed
+    try:
+        parsed = _program().parse(args)
+    except e:
+        raise _both_missing(args, e^)
     var verb = _Verb(parsed.subcommand_name())
     ref flags = parsed.subcommand()
     if verb.name == "fetch":
@@ -136,9 +160,9 @@ def _read_verb(args: List[String]) raises CliError -> _Verb:
                     "--only",
                     "error: invalid value '"
                     + named[i]
-                    + "' for '--only <ONLY>': \""
-                    + named[i]
-                    + "\" is not a pinned tool"
+                    + "' for '--only <ONLY>': "
+                    + debug_quote(named[i])
+                    + " is not a pinned tool"
                     + _TRY_HELP,
                     EXIT_USAGE,
                 )

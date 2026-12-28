@@ -21,7 +21,7 @@
 from std.testing import assert_equal, assert_true
 
 from js_bundle import NameDefect, StreamError, TreeRefusal, UnpackError, unpack_tar
-from js_bundle._testing import Entry, Scratch, Tar, b, extract, limits, rep, snapshot
+from js_bundle._testing import Entry, Scratch, Tar, b, extract, limits, pax_record, rep, snapshot
 
 
 def _refused_with(tar: List[UInt8], kind: UInt8) raises -> Bool:
@@ -145,6 +145,141 @@ def test_a_malformed_pax_record_is_refused() raises:
     assert_true(_refused_with(tar.end(), UnpackError.TAR))
 
 
+def _pax_entry(body: List[UInt8]) -> List[UInt8]:
+    var tar = Tar()
+    tar.record("x", body)
+    tar.file("f", "x")
+    return tar.end()
+
+
+def _text_entry(body: String) -> List[UInt8]:
+    return _pax_entry(b(body))
+
+
+def test_a_pax_body_ends_at_its_first_empty_line() raises:
+    # the records after an empty line are never read: a refused key there is not seen
+    var refused = pax_record("mtime", b("0"))
+    refused.append(0x0A)
+    refused.extend(Span(pax_record("xattr.a", b("b"))))
+    _ = extract(_pax_entry(refused)).ok()
+    # a path there is not the effective path either
+    var path = pax_record("mtime", b("0"))
+    path.append(0x0A)
+    path.extend(Span(pax_record("path", b("../x"))))
+    _ = extract(_pax_entry(path)).ok()
+
+
+def test_a_pax_line_must_declare_its_own_length() raises:
+    assert_true(_refused_with(_text_entry("1 mtime=0\n"), UnpackError.TAR))
+    assert_true(_refused_with(_text_entry("99 mtime=0\n"), UnpackError.TAR))
+    assert_true(_refused_with(_text_entry("x1 mtime=0\n"), UnpackError.TAR))
+    assert_true(_refused_with(_text_entry("-11 mtime=0\n"), UnpackError.TAR))
+    assert_true(_refused_with(_text_entry(" mtime=0\n"), UnpackError.TAR))
+    assert_true(_refused_with(_text_entry("+ mtime=0\n"), UnpackError.TAR))
+    assert_true(
+        _refused_with(_text_entry("99999999999999999999999 mtime=0\n"), UnpackError.TAR)
+    )
+    # the right length, but no `=`
+    assert_true(_refused_with(_text_entry("9 mtime0\n"), UnpackError.TAR))
+    # a record without its newline at the end of the body is read as it is
+    _ = extract(_text_entry("11 mtime=0")).ok()
+    # a length with a plus sign is read as Rust's number parser reads it
+    _ = extract(_text_entry("+12 mtime=0\n")).ok()
+
+
+def _with_field(tar: List[UInt8], offset: Int, field: List[UInt8], checksum: Bool) -> List[UInt8]:
+    """`tar` with `field` written at `offset` of its first header, and, when
+    `checksum`, the checksum rewritten in octal to match."""
+    var out = tar.copy()
+    for i in range(len(field)):
+        out[offset + i] = field[i]
+    if checksum:
+        var sum = 0
+        for i in range(512):
+            if i >= 148 and i < 156:
+                sum += 0x20
+            else:
+                sum += Int(out[i])
+        for i in range(6):
+            out[148 + 5 - i] = UInt8(0x30 + (sum >> (3 * i)) % 8)
+        out[154] = 0
+        out[155] = 0x20
+    return out^
+
+
+def _one_file() -> List[UInt8]:
+    var tar = Tar()
+    tar.file("f", "x")
+    return tar.end()
+
+
+def test_the_mode_and_checksum_are_octal_text_only() raises:
+    var wide = List[UInt8]()
+    wide.append(0x80)
+    for _ in range(6):
+        wide.append(0)
+    wide.append(0o111)
+    var mode = _with_field(_one_file(), 100, wide, True)
+    var mode_err = extract(mode).err()
+    assert_true(mode_err.kind == UnpackError.TAR)
+    assert_equal(mode_err.why, "invalid numeric field in the header")
+    # the checksum written as a big-endian number
+    var plain = _one_file()
+    var sum = 0
+    for i in range(512):
+        sum += 0x20 if (i >= 148 and i < 156) else Int(plain[i])
+    var number = List[UInt8]()
+    number.append(0x80)
+    for i in range(7):
+        number.append(UInt8((sum >> (8 * (6 - i))) & 0xFF))
+    var cksum_err = extract(_with_field(plain, 148, number, False)).err()
+    assert_true(cksum_err.kind == UnpackError.TAR)
+    assert_equal(cksum_err.why, "invalid numeric field in the header")
+
+
+def test_a_size_given_as_a_number_reads_its_last_eight_bytes() raises:
+    var field = List[UInt8]()
+    field.append(0x80)
+    for _ in range(3):
+        field.append(0xFF)  # the first four bytes of a 12 byte field are not read
+    for _ in range(7):
+        field.append(0)
+    field.append(1)
+    var tar = Tar()
+    tar.file("f", "x")
+    _ = extract(_with_field(tar.end(), 124, field, True)).ok()
+
+
+def test_a_size_that_overflows_is_refused_as_the_tar_crate_does() raises:
+    var huge = List[UInt8]()
+    huge.append(0x80)
+    for _ in range(3):
+        huge.append(0)
+    for _ in range(8):
+        huge.append(0xFF)
+    for flag in ["0", "5", "x"]:
+        var e = Entry("f", flag)
+        var tar = Tar()
+        tar.entry(e)
+        var err = extract(_with_field(tar.end(), 124, huge, True)).err()
+        assert_true(err.kind == UnpackError.TAR)
+        assert_equal(err.why, "size overflow")
+    # a size whose blocks fit but whose end does not
+    var edge = List[UInt8]()
+    edge.append(0x80)
+    for _ in range(3):
+        edge.append(0)
+    for _ in range(6):
+        edge.append(0xFF)
+    edge.append(0xFE)
+    edge.append(0)
+    var tar = Tar()
+    tar.file("f", "x")
+    var err = extract(_with_field(tar.end(), 124, edge, True)).err()
+    assert_true(err.kind == UnpackError.TAR)
+    assert_equal(err.why, "size overflow")
+
+
 def test_a_second_end_block_that_is_not_zero_is_refused() raises:
     var tar = Tar()
     tar.file("f", "x")
@@ -236,6 +371,11 @@ def main() raises:
     test_harmless_pax_records_are_accepted()
     test_malformed_record_sequences_are_refused()
     test_a_malformed_pax_record_is_refused()
+    test_a_pax_body_ends_at_its_first_empty_line()
+    test_a_pax_line_must_declare_its_own_length()
+    test_the_mode_and_checksum_are_octal_text_only()
+    test_a_size_given_as_a_number_reads_its_last_eight_bytes()
+    test_a_size_that_overflows_is_refused_as_the_tar_crate_does()
     test_a_second_end_block_that_is_not_zero_is_refused()
     test_a_truncated_archive_is_refused_wherever_it_is_cut()
     test_an_existing_path_is_never_overwritten()

@@ -135,8 +135,8 @@ def test_canonical_follows_relative_and_dotdot_links_and_gives_up_on_a_loop() ra
     assert_true(Bool(_canonical_failure(host, "/loop")))
     assert_true("symbolic links" in _canonical_failure(host, "/loop").value().text())
     var machine = RealHost()
-    assert_equal(machine.canonical("/proc"), "/proc")
-    assert_equal(machine.canonical("/proc/definitely-not-there/x"), "/proc/definitely-not-there/x")
+    assert_equal(machine.canonical(dir + "/a"), dir + "/a")
+    assert_equal(machine.canonical(dir + "/a/not-there/x"), dir + "/a/not-there/x")
     _remove_tree(dir)
     print("  test_canonical_follows_relative_and_dotdot_links_and_gives_up_on_a_loop: PASS")
 

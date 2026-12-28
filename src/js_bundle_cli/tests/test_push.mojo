@@ -218,7 +218,30 @@ def test_push_without_plain_http_does_not_reach_a_registry_on_loopback() raises:
     work.remove()
 
 
+def test_plain_http_is_dialled_only_for_a_loopback_literal_with_a_port() raises:
+    """`--plain-http` on a registry that is not a loopback IP literal with a named port (a host name, or an address
+    with no port) opens an https transport, so credentials never travel over plain http; with the port it opens plain."""
+    var work = Scratch()
+    var made = packed(work, "layout", "one")
+    var file = work.join("password")
+    fs_write(file, "s3cret\n")
+    var targets = words("ghcr.io/team/bundle:1", "127.0.0.1/team/bundle:1", "127.0.0.1:5000/team/bundle:1")
+    var plain = List[Bool]()
+    plain.append(False)
+    plain.append(False)
+    plain.append(True)
+    for k in range(len(targets)):
+        var services = _services()
+        var args = words("push", made.layout, "--to", targets[k], "--plain-http")
+        args.extend(words("--user", "u", "--password-file", file))
+        _ = run_fake(args, services)
+        assert_equal(len(services.opened_plain), 1, targets[k])
+        assert_equal(services.opened_plain[0], plain[k], targets[k])
+    work.remove()
+
+
 def main() raises:
+    test_plain_http_is_dialled_only_for_a_loopback_literal_with_a_port()
     test_push_puts_the_bundle_under_its_tag_and_a_second_push_changes_nothing()
     test_push_of_another_bundle_under_a_held_tag_is_refused()
     test_the_password_comes_from_a_file_or_standard_input_without_its_line_end()

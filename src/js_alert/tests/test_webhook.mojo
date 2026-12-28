@@ -136,6 +136,15 @@ def test_every_2xx_is_delivered_and_the_edges_are_not() raises:
         assert_equal(leg.failed.value(), "the webhook answered " + String(status))
 
 
+def test_a_2xx_answer_with_a_body_over_a_mebibyte_is_delivered() raises:
+    """The status alone decides: a 200 whose body is 2 MiB is delivered, not
+    `could not be reached`, so the alert is not sent again."""
+    var receiver = Receiver.start_with(200, String("x") * (2 << 20))
+    var leg = _Send(_sink("http://" + receiver.addr() + "/", Optional[String]()), _alert())
+    receiver.during(leg)
+    assert_false(Bool(leg.failed))
+
+
 def test_an_unreachable_receiver_is_a_failure_that_names_no_secret() raises:
     """A port nothing listens on is `the webhook could not be reached`, with
     neither the URL nor the token in it."""
@@ -178,6 +187,7 @@ def main() raises:
     test_without_a_token_there_is_no_authorization_header()
     test_a_status_outside_200_to_299_is_a_failure_that_names_no_secret()
     test_every_2xx_is_delivered_and_the_edges_are_not()
+    test_a_2xx_answer_with_a_body_over_a_mebibyte_is_delivered()
     test_an_unreachable_receiver_is_a_failure_that_names_no_secret()
     test_the_printed_form_holds_the_source_only()
     test_the_constructor_applies_the_url_rule()

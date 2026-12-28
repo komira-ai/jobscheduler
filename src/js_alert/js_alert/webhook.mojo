@@ -9,14 +9,13 @@
 # =============================================================================
 
 from .sink import Alert, AlertSink, SinkError
-from .transport import Header, http_call
+from .transport import Header, http_status
 from .url_rule import Plain, UrlError, check
 
 comptime DELIVERY_LIMIT_NS: UInt64 = 10_000_000_000
 """How long one delivery may take, connect and TLS included: 10 s."""
 
-# The most of an answer a delivery reads.
-comptime _ANSWER_BYTES: Int = 1 << 20
+# A delivery reads the status of the answer and nothing of its body.
 
 comptime _HEX = "0123456789abcdef"
 
@@ -108,15 +107,13 @@ struct WebhookSink(AlertSink, Movable, Writable):
             headers.append(Header("authorization", self._authorization.value()))
         var status = 0
         try:
-            var answer = http_call(
+            status = http_status(
                 self._url,
                 self._https,
                 self._limit_ns,
                 headers,
                 Optional[List[UInt8]](List[UInt8](body.as_bytes())),
-                _ANSWER_BYTES,
             )
-            status = answer.status
         except _:
             raise SinkError("the webhook could not be reached")
         if status < 200 or status >= 300:

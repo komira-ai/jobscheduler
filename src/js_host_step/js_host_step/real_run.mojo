@@ -4,8 +4,10 @@
 #
 # komira's `supervisor.ChildSpec` has no empty environment (an empty list means
 # "inherit"), so the program is started through `/usr/bin/env -i`, which clears
-# it. A program that is not there is found first, because `env`
-# would report it as an exit status. `run_with_timeout` is given a limit of a
+# it. A program that is not there, is not a file or is not executable is found
+# first, because `env` would report it as an exit status (126, 127); a program
+# path with an `=` in it is refused, because `env` would read it as an
+# assignment. `run_with_timeout` is given a limit of a
 # year and an output cap that no program reaches: the Rust host waits for the
 # program however long it takes and keeps all of its output.
 #
@@ -13,7 +15,8 @@
 # each maximal run of bytes that is not valid UTF-8 becomes one U+FFFD.
 # =============================================================================
 
-from std.os.path import exists
+from std.os import stat
+from std.os.path import exists, isfile
 
 from supervisor import ChildSpec, run_with_timeout
 
@@ -97,6 +100,16 @@ def run_program(cmd: Cmd) raises HostError -> RunOutput:
     ended it."""
     if not exists(cmd.program):
         raise HostError.other("cannot start " + cmd.program + ": no such file")
+    if "=" in cmd.program:
+        raise HostError.other("cannot start " + cmd.program + ": the path has an '='")
+    var executable = False
+    if isfile(cmd.program):
+        try:
+            executable = (stat(cmd.program).st_mode & 0o111) != 0
+        except:
+            executable = False
+    if not executable:
+        raise HostError.other("cannot start " + cmd.program + ": permission denied")
     var spec = ChildSpec("/usr/bin/env")
     spec.with_arg("-i")
     spec.with_arg(cmd.program)

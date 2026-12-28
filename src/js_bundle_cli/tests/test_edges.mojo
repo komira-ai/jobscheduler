@@ -32,6 +32,7 @@ from js_bundle_cli.testing import (
     fs_exists,
     fs_mkdir,
     fs_mkfifo,
+    fs_remove,
     fs_snapshot,
     fs_write,
     fs_write_bytes,
@@ -103,6 +104,18 @@ def test_an_os_version_that_is_not_dotted_is_refused() raises:
     assert_equal(ran.status, 1, ran.err)
     assert_true(ran.err.startswith("js-bundle: "), ran.err)
     assert_false(fs_exists(work.join("out")))
+    work.remove()
+
+
+def test_a_layout_with_a_trailing_slash_is_named_without_a_doubled_separator() raises:
+    """A layout directory without an index, given as `out/` is reported as `out/index.json`, as Rust's `Path::join` words it."""
+    var work = Scratch()
+    var made = packed(work, "out", "edges")
+    fs_remove(made.layout + "/index.json")
+    var layout = made.layout + "/"
+    var ran = run(words("inspect", layout))
+    assert_equal(ran.status, 1, ran.err)
+    assert_equal(ran.err, "js-bundle: " + layout + "index.json: No such file or directory (os error 2)\n")
     work.remove()
 
 
@@ -318,6 +331,7 @@ def test_packing_that_fails_raises_with_the_reason() raises:
 
 
 def main() raises:
+    test_a_layout_with_a_trailing_slash_is_named_without_a_doubled_separator()
     test_a_command_line_clap_refuses_exits_2_with_its_reason()
     test_a_flag_that_names_no_tree_is_refused_by_its_least_name()
     test_an_os_version_that_is_not_dotted_is_refused()

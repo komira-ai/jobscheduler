@@ -9,10 +9,8 @@
 # and rustls and is not ported: komira's `http_client` is the transport here).
 # The connector is http_core's `ScriptedConnector`: an in-process stream that
 # replays the server's bytes, opens no socket and looks no name up (the
-# precedent is komira's src/oci/tests/test_oci_pull_http_transport.mojo). The
-# plan of step J33 named a loopback `http_server` stand-in on port 0 for one
-# test; the scripted connector holds the same code paths without a socket, a
-# thread or a bound port, so a loopback server is not used.
+# precedent is komira's src/oci/tests/test_oci_pull_http_transport.mojo).
+# The scripted connector opens no socket, so no loopback server is needed.
 #
 # The address rule (`AddressGuard` refusing a name that resolves to a refused
 # class) acts at connect time in komira's client, which a scripted connector

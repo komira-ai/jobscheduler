@@ -417,7 +417,7 @@ def _scan(
         var value = String()
         if len(halves) > 1:
             value = String(halves[1])
-        elif i < len(args) and not args[i].startswith("-"):
+        elif i < len(args) and (not args[i].startswith("-") or args[i] == "-"):
             value = args[i].copy()
             i += 1
         else:

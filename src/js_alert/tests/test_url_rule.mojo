@@ -107,10 +107,26 @@ def test_a_loopback_authority_is_an_address_literal_on_the_loopback_interface() 
     assert_false(is_loopback_authority(":80"))
 
 
+def test_a_bracketed_loopback_address_may_carry_a_scope_id() raises:
+    """As Rust's `SocketAddr` reads it: `%` and decimal digits that fit a u32
+    follow the address inside the brackets; nothing else after `%` is one."""
+    var strict = Plain.LoopbackOnly
+    assert_true(is_loopback_authority("[::1%1]:8080"))
+    assert_true(is_loopback_authority("[::1%4294967295]:8080"))
+    assert_false(check("http://[::1%1]:8080/x", strict))
+    assert_false(is_loopback_authority("[::2%1]:8080"))
+    assert_false(is_loopback_authority("[::1%]:8080"))
+    assert_false(is_loopback_authority("[::1%eth0]:8080"))
+    assert_false(is_loopback_authority("[::1%4294967296]:8080"))
+    assert_false(is_loopback_authority("::1%1"))
+    assert_false(is_loopback_authority("[::1%1]"))
+
+
 def main() raises:
     test_the_url_rule_refuses_what_could_leak_and_accepts_the_rest()
     test_a_refusal_reads_as_its_words()
     test_the_authority_ends_at_the_first_slash_or_question_mark()
     test_a_control_character_or_space_anywhere_is_a_bad_shape()
     test_a_loopback_authority_is_an_address_literal_on_the_loopback_interface()
+    test_a_bracketed_loopback_address_may_carry_a_scope_id()
     print("test_url_rule: PASS")

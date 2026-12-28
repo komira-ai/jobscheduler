@@ -124,7 +124,7 @@ def run_push[Sv: Services, O: Output](args: PushArgs, mut services: Sv, mut stdo
     var loaded = load_bundle(args.source)
     var allowed = List[Allow]()
     allowed.append(entry.copy())
-    var transport = _open_registry(services, String(location.endpoint()), args.plain_http, entry)
+    var transport = _open_registry(services, String(location.endpoint()), entry.is_plain_http(), entry)
     var digest = loaded.manifest.digest()
     var published = Published.PUSHED
     try:

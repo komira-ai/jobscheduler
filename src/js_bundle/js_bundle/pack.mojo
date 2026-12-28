@@ -2,7 +2,9 @@
 # pack.mojo: the packer: a directory into a layer, byte for byte the same
 # whenever the tree is the same.
 #
-# The port of crates/js-bundle/src/pack.rs. The tar stream is deterministic:
+# The port of crates/js-bundle/src/pack.rs. An `Io` refusal names the path and
+# the operating system's reason, without the ` (os error N)` suffix Rust's
+# `io::Error` appends. The tar stream is deterministic:
 # entries sorted by path, headers with a fixed mode (directories 0755, files
 # 0644 or 0755 by their execute bit, symlinks 0777), owner 0:0, no user or
 # group name, time 0; long paths and targets use GNU long-name records whose

@@ -72,31 +72,30 @@ def test_a_file_with_another_name_is_refused() raises:
     assert_equal(got.links, 2)
 
 
-def _bind_in(scratch: Scratch, name: String) raises -> Optional[OwnedFd]:
-    """A listening socket named `name` below the scratch root, or none when no
-    path short enough can name it (the reason is printed)."""
+def _bind_in(scratch: Scratch, name: String) raises -> OwnedFd:
+    """A listening socket named `name` below the scratch root. A socket's path
+    holds under 100 bytes, so a longer scratch path is named through
+    `/proc/self/fd/<root fd>`; a host that offers neither fails the test, with
+    the reason."""
     var direct = scratch.root() + "/" + name
     if direct.byte_length() < 100:
-        return Optional[OwnedFd](unix_listen(direct))
-    var through = "/proc/self/fd/" + String(Int(scratch.root_raw())) + "/" + name
+        return unix_listen(direct)
     if exists("/proc/self/fd"):
-        return Optional[OwnedFd](unix_listen(through))
-    print(
-        "test_pack_refusals: SKIPPED the socket case: the scratch path is "
+        return unix_listen("/proc/self/fd/" + String(Int(scratch.root_raw())) + "/" + name)
+    raise Error(
+        "no socket can be made here: the scratch path is "
         + String(direct.byte_length())
         + " bytes, over what a socket's path holds, and this host has no /proc to shorten it"
     )
-    return Optional[OwnedFd](None)
 
 
 def test_sockets_and_fifos_are_refused() raises:
     var scratch = Scratch()
-    var listener = _bind_in(scratch, "s")
-    if listener:
-        var got = _pack_error(scratch.root())
-        assert_true(got == PackError.special("s"), String(got))
-        listener = Optional[OwnedFd](None)
-        remove_file(scratch.root() + "/s")
+    var listener = Optional[OwnedFd](_bind_in(scratch, "s"))
+    var got = _pack_error(scratch.root())
+    assert_true(got == PackError.special("s"), String(got))
+    listener = Optional[OwnedFd](None)
+    remove_file(scratch.root() + "/s")
     make_fifo(scratch.root() + "/p")
     var fifo = _pack_error(scratch.root())
     assert_true(fifo == PackError.special("p"), String(fifo))

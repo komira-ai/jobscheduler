@@ -234,6 +234,8 @@ def fs_chmod(path: String, mode: Int) raises:
 def fs_mkfifo(path: String) raises:
     """Makes a FIFO at `path` (komira's `libc` has no `mkfifo`)."""
     var name = path.copy()
+    # FFI-BOUNDARY: the pointer is `name`'s own buffer, owned and freed by `name` in this frame; libc's `mkfifo` reads
+    # the path during the call and keeps nothing. The one raw call is here until komira's `libc` owns `mkfifo`.
     # SAFETY: `name` owns its NUL-terminated buffer and outlives the synchronous call; the kernel reads the path and
     # keeps no pointer.
     var failed = external_call["mkfifo", Int32](name.as_c_string_span().ptr(), Int32(0o644))

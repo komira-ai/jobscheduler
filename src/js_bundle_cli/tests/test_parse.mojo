@@ -141,7 +141,19 @@ def test_the_program_arguments_are_those_after_its_name() raises:
     assert_true(len(program_args()) >= 0)
 
 
+def test_a_lone_dash_is_a_value_for_an_option() raises:
+    """`--password-file -` parses (clap takes `-` as a value) and fails later on the file `-`, exit 1, not as a usage
+    error."""
+    var work = Scratch()
+    var made = packed(work, "layout", "one")
+    var ran = run(words("push", made.layout, "--to", "127.0.0.1:1/t/b:1", "--user", "u", "--password-file", "-"))
+    assert_equal(ran.status, 1, ran.err)
+    assert_equal(ran.err, "js-bundle: -: No such file or directory (os error 2)\n")
+    work.remove()
+
+
 def main() raises:
+    test_a_lone_dash_is_a_value_for_an_option()
     test_version_prints_the_name_and_the_version()
     test_the_layout_may_stand_before_or_after_the_flags()
     test_a_flag_may_be_spelled_with_an_equals_sign()

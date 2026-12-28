@@ -203,8 +203,37 @@ def test_install_names_what_it_lacks_in_the_clap_words() raises:
     assert_equal(ran.out, "")
 
 
+def test_install_lacking_both_names_both_in_one_error() raises:
+    """`install` with neither `--config` nor `--bin-dir` lists both missing
+    arguments in one refusal, as clap does."""
+    var k = kit()
+    var env = fake_env(FakeHost(1000), FakeNet.empty())
+    var ran = _cli(env, k, argv("install"))
+    assert_equal(ran.code, 2)
+    assert_true(
+        ran.err.startswith(
+            "error: the following required arguments were not provided:\n  --config <CONFIG>\n  --bin-dir <BIN_DIR>\n"
+        ),
+        ran.err,
+    )
+    var only_uninstall = _cli(env, k, argv("install", "--uninstall"))
+    assert_equal(only_uninstall.code, 2)
+    assert_true("--bin-dir <BIN_DIR>" not in only_uninstall.err, only_uninstall.err)
+
+
+def test_only_refusal_escapes_the_name_as_rust_debug_does() raises:
+    """A tool name with a quote or a tab is written Debug-escaped."""
+    var k = kit()
+    var env = fake_env(FakeHost(1000), FakeNet.empty())
+    var ran = _cli(env, k, argv("fetch", "--dir", "/d", "--only", 'a"b\tc'))
+    assert_equal(ran.code, 2)
+    assert_true('"a\\"b\\tc" is not a pinned tool' in ran.err, ran.err)
+
+
 def main() raises:
     test_bad_command_lines_exit_2_and_help_exits_0()
     test_fetch_runs_through_the_command_line()
     test_install_tls_and_verify_run_through_the_command_line()
     test_install_names_what_it_lacks_in_the_clap_words()
+    test_install_lacking_both_names_both_in_one_error()
+    test_only_refusal_escapes_the_name_as_rust_debug_does()

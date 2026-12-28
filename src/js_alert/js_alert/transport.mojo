@@ -8,8 +8,10 @@
 # followed (`send_buffered` runs no redirect layer); an HTTP error status is an
 # answer, not a failure; an https URL trusts komira's bundled public roots and
 # nothing else. What bounds a call: `limit_ns` is komira's request deadline
-# (the dial, the write and the wait for the head of the answer), and `max_body`
-# is komira's cap on the bytes of the answer, which fails the call when the
+# (the dial, the write, the wait for the head of the answer and the read of
+# its body: komira stamps the same absolute deadline on the body, so a receiver
+# that sends the head and then withholds the body fails the call at `limit_ns`),
+# and `max_body` is komira's cap on the bytes of the answer, which fails the call when the
 # body is longer.
 #
 # A failure is a `TransportError` with a fixed sentence per stage: komira's own
@@ -116,6 +118,54 @@ def _exchange[
     var response = client.send_buffered[_Rt, B](request^, reactor)
     var status = Int(response.status)
     return HttpAnswer(status, response.body.take_bytes())
+
+
+def _status_exchange[
+    B: RequestBody
+](mut client: HttpClient[_Conn], var request: ClientRequest[B]) raises -> Int:
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var response = client.send[_Rt, B](request^, reactor)
+    return Int(response.status)
+
+
+def http_status(
+    url: String,
+    https: Bool,
+    limit_ns: UInt64,
+    headers: List[Header],
+    body: Optional[List[UInt8]],
+) raises TransportError -> Int:
+    """Like `http_call`, but returns the HTTP status alone: the body of the
+    answer is never read, so a body of any size neither fails the call nor is
+    held in memory (as Rust's `response.status()`).
+
+    Raises a `TransportError` as `http_call` does, bar the body bound."""
+    var stage = String("the URL cannot be dialled")
+    try:
+        var parsed = Url.parse(url)
+        var map = HeaderMap()
+        for ref header in headers:
+            map.append(header.name.copy(), header.value.copy())
+        var config = HttpClientConfig.defaults()
+        var micros = Int(limit_ns // 1000)
+        if micros < 1:
+            micros = 1
+        config.request_timeout_us = micros
+        stage = String("the HTTP client could not be set up")
+        var client = HttpClient[_Conn](config, _connector(https))
+        stage = String("the HTTP call failed")
+        if body:
+            var request = build_request_with_body[BytesBody](
+                HttpMethod(code=HTTP_METHOD_POST),
+                parsed^,
+                map^,
+                BytesBody.from_bytes(body.value().copy()),
+            )
+            return _status_exchange(client, request^)
+        return _status_exchange(client, build_get_request(parsed^, map^))
+    except _:
+        raise TransportError(stage)
 
 
 def http_call(

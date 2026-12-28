@@ -12,7 +12,7 @@
 # it could not through that proxy.
 # =============================================================================
 
-from std.os import setenv
+from std.os import getenv, setenv, unsetenv
 from std.testing import assert_equal, assert_false, assert_true
 
 from libc.at_calls import at_cwd, mkdirat
@@ -107,6 +107,24 @@ def test_an_answer_cut_short_is_a_transport_failure() raises:
     assert_equal(err.kind, ApiError.TRANSPORT)
 
 
+def _restore_env(names: List[String], before: List[String], unset: String):
+    """Puts each variable back as it was, or removes it if it was not set."""
+    for i in range(len(names)):
+        if before[i] == unset:
+            _ = unsetenv(names[i])
+        else:
+            _ = setenv(names[i], before[i], True)
+
+
+def _ask_through_proxy_env(mut target: CannedServer, names: List[String], proxy: String) raises -> Asked:
+    """Sets every proxy variable to `proxy` and reads the instance types."""
+    for name in names:
+        _ = setenv(name, proxy, True)
+    with open(_DIR + "instance_types.json", "r") as f:
+        target.on(_TYPES, Reply.json(200, f.read()))
+    return target.ask(_connect(target, "ht_proxy", 30000), Call.InstanceTypes)
+
+
 def test_the_agent_reads_no_proxy_setting() raises:
     """With every proxy variable naming a port nothing listens on, a read of a
     server that is up reaches it and the answer is read: the client never goes
@@ -116,11 +134,17 @@ def test_the_agent_reads_no_proxy_setting() raises:
     var proxy = "http://127.0.0.1:" + String(Int(dead.port()))
     _ = dead^
     var names: List[String] = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+    var unset = "\x00unset"
+    var before = List[String]()
     for name in names:
-        _ = setenv(name, proxy, True)
-    with open(_DIR + "instance_types.json", "r") as f:
-        target.on(_TYPES, Reply.json(200, f.read()))
-    var asked = target.ask(_connect(target, "ht_proxy", 30000), Call.InstanceTypes)
+        before.append(getenv(name, unset))
+    var asked: Asked
+    try:
+        asked = _ask_through_proxy_env(target, names, proxy)
+    except e:
+        _restore_env(names, before, unset)
+        raise e^
+    _restore_env(names, before, unset)
     assert_false(Bool(asked.error))
     assert_equal(len(asked.offers), 4)
     assert_equal(len(target.seen()), 1)

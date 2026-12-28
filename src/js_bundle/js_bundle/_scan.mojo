@@ -10,10 +10,12 @@
 # the archive with `Archive::entries().raw(true)`):
 #   - a block of zeros is the end of the archive; its checksum is the sum of
 #     the block with the checksum field read as spaces;
-#   - a numeric field is octal text (up to its first NUL, spaces around it
-#     trimmed) or, when its first byte has the high bit, a big-endian number;
+#   - the mode and the checksum are octal text (up to its first NUL, spaces
+#     around it trimmed); the size is that too or, when its first byte has the
+#     high bit, a big-endian number (of a 12 byte field its last 8 bytes);
 #   - the path of a ustar header is its prefix, a `/`, and its name;
-#   - a PAX body is lines of `<length> <key>=<value>`.
+#   - a PAX body is lines of `<length> <key>=<value>`, ended by the first empty
+#     line, each length the line's own.
 # =============================================================================
 
 comptime BLOCK: Int = 512
@@ -47,19 +49,11 @@ def _is_space(b: UInt8) -> Bool:
     return b == 0x20 or b == 0x09 or b == 0x0A or b == 0x0B or b == 0x0C or b == 0x0D
 
 
-def number(field: Span[UInt8, _]) -> Optional[UInt64]:
-    """The value of a numeric header field, or None when it is not a number:
-    octal text, or (high bit of the first byte set) a big-endian number whose
-    first byte is `0x80` and whose value fits 64 bits."""
-    if len(field) > 0 and (field[0] & 0x80) != 0:
-        if field[0] != 0x80:
-            return Optional[UInt64](None)
-        var value = UInt64(0)
-        for i in range(1, len(field)):
-            if value >> 56 != 0:
-                return Optional[UInt64](None)
-            value = (value << 8) | UInt64(field[i])
-        return Optional[UInt64](value)
+def octal(field: Span[UInt8, _]) -> Optional[UInt64]:
+    """The value of a header field the tar crate reads as octal text only (the
+    mode and the checksum), or None when it is not a number: the text up to its
+    first NUL, trimmed, optionally signed with `+`, in octal digits that fit 64
+    bits."""
     var end = _truncate(field)
     var start = 0
     while start < end and _is_space(field[start]):
@@ -79,6 +73,24 @@ def number(field: Span[UInt8, _]) -> Optional[UInt64]:
             return Optional[UInt64](None)
         value = (value << 3) | UInt64(digit - UInt8(ord("0")))
     return Optional[UInt64](value)
+
+
+def number(field: Span[UInt8, _]) -> Optional[UInt64]:
+    """The value of the size field, which the tar crate reads as octal text, or
+    (high bit of the first byte set) as a big-endian number: of an 8 byte field
+    the first byte without its high bit and the seven after it, of a longer
+    field its last 8 bytes, the others ignored. None when it is not a number."""
+    if len(field) > 0 and (field[0] & 0x80) != 0:
+        var value = UInt64(0)
+        var skip = 1
+        if len(field) == 8:
+            value = UInt64(field[0] ^ 0x80)
+        else:
+            skip = len(field) - 8
+        for i in range(skip, len(field)):
+            value = (value << 8) | UInt64(field[i])
+        return Optional[UInt64](value)
+    return octal(field)
 
 
 def checksum_of(block: Span[UInt8, _]) -> UInt64:
@@ -164,10 +176,30 @@ struct PaxRecord(Copyable, Movable):
     """The value."""
 
 
+def _decimal(text: Span[UInt8, _]) -> Optional[UInt64]:
+    """The value of `text` as Rust's `usize::parse` reads it: digits, with an
+    optional leading `+`, that fit 64 bits."""
+    var start = 0
+    if len(text) > 0 and text[0] == UInt8(ord("+")):
+        start = 1
+    if start == len(text):
+        return Optional[UInt64](None)
+    var value = UInt64(0)
+    for i in range(start, len(text)):
+        var d = text[i]
+        if d < UInt8(ord("0")) or d > UInt8(ord("9")):
+            return Optional[UInt64](None)
+        if value > (UInt64(0xFFFFFFFFFFFFFFFF) - UInt64(d - 0x30)) // 10:
+            return Optional[UInt64](None)
+        value = value * 10 + UInt64(d - 0x30)
+    return Optional[UInt64](value)
+
+
 def pax_records(data: Span[UInt8, _], mut out: List[PaxRecord]) -> Bool:
-    """Reads the records of a PAX body into `out`: lines split at `\\n`, empty
-    lines skipped, each `<length> <key>=<value>`. False when a line is not of
-    that form."""
+    """Reads the records of a PAX body into `out` as the tar crate does: lines
+    split at `\\n`, the first empty line ends the records (and what follows it is
+    not read), each `<length> <key>=<value>` where the length is decimal and is
+    the line's length and its newline. False when a line is not of that form."""
     var start = 0
     for end in range(len(data) + 1):
         if end < len(data) and data[end] != 0x0A:
@@ -175,13 +207,16 @@ def pax_records(data: Span[UInt8, _], mut out: List[PaxRecord]) -> Bool:
         var line = data[start:end]
         start = end + 1
         if len(line) == 0:
-            continue
+            return True
         var space = -1
         for i in range(len(line)):
             if line[i] == 0x20:
                 space = i
                 break
         if space < 0:
+            return False
+        var declared = _decimal(line[0:space])
+        if not declared or declared.value() != UInt64(len(line) + 1):
             return False
         var rest = line[space + 1 :]
         var equals = -1

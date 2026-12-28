@@ -61,6 +61,7 @@ from ._scan import (
     header_path,
     is_zero,
     number,
+    octal,
     pax_records,
     trim_nul,
 )
@@ -548,7 +549,7 @@ struct _Walk(Movable):
         self.entries += 1
         if self.entries > self.limits.entries:
             raise UnpackError.too_many_entries(self.limits.entries)
-        var mode = number(block[MODE_OFFSET : MODE_OFFSET + 8])
+        var mode = octal(block[MODE_OFFSET : MODE_OFFSET + 8])
         if not mode:
             raise UnpackError.tar("invalid numeric field in the header")
         var exec = (mode.value() & 0o111) != 0
@@ -660,7 +661,7 @@ def _walk(data: Span[UInt8, _], root: Int32, limits: Limits, ceiling: UInt64) ra
         consumed += UInt64(BLOCK)
         if is_zero(block):
             break
-        var recorded = number(block[CKSUM_OFFSET : CKSUM_OFFSET + 8])
+        var recorded = octal(block[CKSUM_OFFSET : CKSUM_OFFSET + 8])
         if not recorded:
             raise UnpackError.tar("invalid numeric field in the header")
         if recorded.value() != checksum_of(block):
@@ -669,7 +670,16 @@ def _walk(data: Span[UInt8, _], root: Int32, limits: Limits, ceiling: UInt64) ra
         if not size_field:
             raise UnpackError.tar("invalid numeric field in the header")
         var size = size_field.value()
+        if size > UInt64(0xFFFFFFFFFFFFFFFF) - UInt64(BLOCK - 1):
+            raise UnpackError.tar("size overflow")
         var start = at + BLOCK
+        var blocks = size // UInt64(BLOCK)
+        if size % UInt64(BLOCK) != 0:
+            blocks += 1
+        var padded = blocks * UInt64(BLOCK)
+        var after = UInt64(start) + padded
+        if after < UInt64(start):
+            raise UnpackError.tar("size overflow")
         var flag = block[TYPE_OFFSET]
         if flag == UInt8(ord("L")):
             state.read_record(size, start, data, records.long_name)
@@ -681,15 +691,6 @@ def _walk(data: Span[UInt8, _], root: Int32, limits: Limits, ceiling: UInt64) ra
             var taken = records^
             records = _Records()
             state.admit(taken^, at, start, size, data)
-        var blocks = size // UInt64(BLOCK)
-        if size % UInt64(BLOCK) != 0:
-            blocks += 1
-        var padded = UInt64(0xFFFFFFFFFFFFFFFF)
-        if blocks <= UInt64(0xFFFFFFFFFFFFFFFF) // UInt64(BLOCK):
-            padded = blocks * UInt64(BLOCK)
-        var after = UInt64(start) + padded
-        if after < UInt64(start):
-            after = UInt64(0xFFFFFFFFFFFFFFFF)
         next = after
         last_end = after
     if records.waiting():

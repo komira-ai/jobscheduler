@@ -23,6 +23,13 @@ comptime _EEXIST: Int = 17
 comptime _EISDIR: Int = 21
 
 
+def join_path(base: String, name: String) -> String:
+    """`base` and `name` joined as Rust's `Path::join` does: no second separator when `base` already ends in one."""
+    if base.endswith("/"):
+        return base + name
+    return base + "/" + name
+
+
 def os_words(code: Int) -> String:
     """An errno as Rust's `io::Error` writes it: `No such file or directory (os error 2)`."""
     return String(ErrNo(code)) + " (os error " + String(code) + ")"

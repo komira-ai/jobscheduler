@@ -198,6 +198,8 @@ def _make_fifo(path: String) raises -> String:
     var c_path = path
     # SAFETY: `c_path` owns the NUL-terminated path and outlives this
     # synchronous call; mkfifo reads it and keeps no pointer.
+    # FFI-BOUNDARY: the C string stays owned by `c_path` here; mkfifo borrows
+    # it for the call and nothing is returned to free.
     var rc = external_call["mkfifo", Int32](c_path.as_c_string_slice().unsafe_ptr(), UInt32(0o600))
     if rc != 0:
         raise Error("test: mkfifo failed for '" + path + "'")

@@ -15,6 +15,7 @@ Where an alert goes, in Mojo (`docs/design/mojo-jobscheduler.md`, step J33): the
   thread; komira has no detached thread, so the program owns the thread and the notifier is its queue.
 - `Plain`, `UrlError`, `check` and `is_loopback_authority`: the URL rule of the webhook and the watcher. A refusal never
   repeats the URL.
+- `http_status`: the status of one call, the body never read.
 - `http_call`, `Header`, `HttpAnswer`, `TransportError`: one HTTP call on komira's `http_client`, a fresh client per call,
   no proxy, no redirect followed, an HTTP error status an answer, the answer bounded.
 - `WebhookSink` and `DELIVERY_LIMIT_NS`: `POST` of `{"key":..,"source":..,"text":..}` to a URL; a status outside 2xx

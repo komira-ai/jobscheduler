@@ -13,6 +13,6 @@ from .notifier import Notifier
 from .receiver import Receiver, ReceiverLeg, Seen
 from .said import RETRY_BASE_NS, RETRY_CAP_NS, Said
 from .sink import Alert, AlertSink, FakeSink, SinkError
-from .transport import Header, HttpAnswer, TransportError, http_call
+from .transport import Header, HttpAnswer, TransportError, http_call, http_status
 from .url_rule import Plain, UrlError, check, is_loopback_authority
 from .webhook import DELIVERY_LIMIT_NS, WebhookSink

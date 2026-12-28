@@ -11,7 +11,7 @@
 from js_bundle import DEFAULT_MODEL_BYTES, LayerEncoding, Limits, unpack_layer
 from js_oci import ListSink
 
-from ._fs import make_dir, open_directory, remove_tree
+from ._fs import join_path, make_dir, open_directory, remove_tree
 from .command import VerifyArgs
 from .error import BundleError
 from .load import Loaded, load_bundle
@@ -30,7 +30,7 @@ def _extract_layer(loaded: Loaded, index: Int, scratch: String) raises BundleErr
         loaded.layout.fetch_blob(blobs[index], sink)
     except e:
         raise BundleError.plain(String(e))
-    var dir = scratch + "/" + String(index)
+    var dir = join_path(scratch, String(index))
     make_dir(dir)
     var root = open_directory(dir)
     var limits = Limits(layer.entries, layer.uncompressed_bytes, DEFAULT_MODEL_BYTES)

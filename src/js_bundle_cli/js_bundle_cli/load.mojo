@@ -10,7 +10,7 @@ from json import parse_json_bytes
 from js_bundle import BundleConfig
 from js_oci import Digest, Kind, Layout, Manifest, fetch_config
 
-from ._fs import read_regular
+from ._fs import join_path, read_regular
 from .command import LayoutArgs
 from .error import BundleError
 
@@ -44,7 +44,7 @@ def _json_reason(why: String) -> String:
 
 def _listed_digests(layout: String) raises BundleError -> List[String]:
     """The digests `index.json` of `layout` lists, in order."""
-    var path = layout + "/index.json"
+    var path = join_path(layout, "index.json")
     var bytes = read_regular(path, _MAX_INDEX_BYTES)
     var digests = List[String]()
     var reason = String()
