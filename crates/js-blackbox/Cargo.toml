@@ -21,7 +21,7 @@ publish.workspace = true
 # tests/bin/slice_containment.rs, sharing tests/bin/guest/), run in a VM's guest of their own and
 # hold the agent the package installs to the host's contract: the host memory it reports, and the
 # slice its jobs stay inside; their fixtures and judges are src/meminfo.rs and src/slice.rs.
-# Another, `vm_jobs` (driver tests/bin/vm_jobs.rs, sharing tests/bin/guest/system.rs), starts the
+# Another, `vm_jobs` (driver tests/bin/vm_jobs.rs, sharing tests/bin/guest/), starts the
 # same package's crun unit in a VM's guest, as a farm host runs it, and gives it jobs through this
 # repository's job service; what it judges by is src/vm.rs, its shapes are in vm/, and its own
 # tests are tests/vm.rs. The agent's jobs-mode suite, `agent_jobs_mode` (driver
@@ -29,7 +29,11 @@ publish.workspace = true
 # tests/bin/guest/), runs the same unit in a VM with stand-ins of the job service, of the mount
 # provider (js-testkit's, scripted) and of tierstore's FUSE root; what it judges by is
 # src/jobs_mode.rs and the FUSE root's protocol src/fuse.rs, their tests tests/jobs_mode.rs and
-# tests/fuse.rs.
+# tests/fuse.rs. The downloads suite, `job_downloads` (driver tests/bin/job_downloads.rs, its cases in
+# tests/bin/job_downloads/), runs the released buildrules' `job-build` as a build target's job on
+# the same unit in a VM, behind the agent's allow-list, with the released tierstore as its store;
+# what it judges by is src/downloads.rs, its shapes are in downloads/, and its own tests are
+# tests/downloads.rs.
 # The install page's last steps, which the farm's job cannot run (a job needs root), are
 # tests/install_page.rs, ignored everywhere but the `agent-privilege` job of ci.yml, which follows
 # the page to a job's result with this checkout's server, agent and client.
@@ -70,6 +74,12 @@ path = "tests/bin/slice_containment.rs"
 [[bin]]
 name = "js-blackbox-agent-jobs-mode"
 path = "tests/bin/agent_jobs_mode.rs"
+
+# The driver of the downloads suite (tests/bin/job_downloads.rs), which the blackbox_test
+# `job_downloads` runs in a VM as the guest's root user. Not shipped.
+[[bin]]
+name = "js-blackbox-job-downloads"
+path = "tests/bin/job_downloads.rs"
 
 # The driver of the VM suite (tests/bin/vm_jobs.rs), which the blackbox_test `vm_jobs` runs in a
 # VM as the guest's root user. Not shipped.
@@ -128,7 +138,7 @@ workspace = true
 [package.metadata.buildrules]
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the drivers are run by the blackbox_test targets, and
-# ci.yml runs tests/fuse.rs, tests/jobs_mode.rs, tests/judge.rs, tests/host_contract.rs,
+# ci.yml runs tests/downloads.rs, tests/fuse.rs, tests/jobs_mode.rs, tests/judge.rs, tests/host_contract.rs,
 # tests/port_race.rs, tests/said.rs, tests/standin.rs and tests/vm.rs with the workspace, its
 # coverage job measuring the library, and tests/install_page.rs in its `agent-privilege` job.
 

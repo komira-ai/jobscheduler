@@ -53,8 +53,18 @@ The job's **term** is a step function of the offset `s` (milliseconds from now):
 past the last point any kept run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
 summed at their own ages, and a term ends where the class's runs end. A new job is a job of age 0.
 
+For CPU, a job whose host reported its end (it exited, or was stopped at its wall limit, for its own or its host's memory, or for a failed input) is no
+term from then on. Its allocation is still held, and its flat booking with it, until the host's next listing leaves the
+container out, but it runs no more and uses no CPU. A job that ended any other way (cancelled, lost, its host silent), one asked to be
+cancelled and one queued again after its attempt was stopped may still have a container that runs, and stay a term until
+their allocation is freed. For memory every job stays a term until then.
+
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its target class's runs, else its
-kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). A job that **has no curve** has, for
+kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job read by its target class's curve is read by its kind's from where the target's
+ends, when the kind's lasts longer: that is the curve it is read by once it is that old, so it is tested and charged by it
+from the walk that places it. The first of a target's actions to finish are its shortest, and an action that outlives them
+would otherwise be placed as if it ended with them. The joined curve has the longer of the two periods, each point the
+largest figure in it. A job read by its own class's curve is 0 past that class's runs, whatever its kin's last. A job that **has no curve** has, for
 CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
 a job none of whose class, target class and kind has a kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
 `None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of
@@ -93,11 +103,13 @@ total(s)  = max(0, sum_n term_n(s) + L + N + fade(s) * h)   the host's sum
   its swap in use (which holds the non-job memory, so that host has no `N`). The actions group holds nothing outside the jobs,
   so `h` never holds `N`: each is counted once. A job in the reading is subtracted once, not also left in `h`. A job placed and not started, or started
   after the reading, is not in it and is not subtracted; for CPU a job that started inside the window is subtracted by its
-  share (`closed - started` over `closed - opened`). With no usable reading `h` is 0.
+  share (`closed - started` over `closed - opened`), and a job whose host reported its end, which is no term, is subtracted by
+  the mean CPU its run was measured at (its CPU time over its run) for the share of the window it ran before its end, so
+  that its past use is not left in `h` (nothing is subtracted for a run that reported no usage). With no usable reading `h` is 0.
 - **A reading no job is in** (the host holds no job, or only jobs placed and not started, started after the reading, or whose
   start is not known) is the host's own use, its system and services, and no job's: the sum is over jobs, so `h` is then at
   most 0. It still lowers the sum where the reading is below `L`, and adds nothing above it, so a job whose curve is held to
-  the host's cores fits a host with no job running. Once a job is in the reading, `h` is what the jobs (and leases) hold beyond
+  the host's cores fits a host with no job running. For CPU, a job that ended is in the reading of a window it ran in. Once a job is in the reading, `h` is what the jobs (and leases) hold beyond
   their predictions; the host's own use is `N`, for memory.
 - **`fade(s)`** is the share of a correction still there `s` ahead: `FADE_PERMILLE[floor(s / 2 s)]` (1000, 760, 590, 480, ... 20
   per mille at 60 s), 0 from 62 s on, a faded figure rounded up for both signs. It was measured, before the curves, as the regression of what
@@ -214,4 +226,6 @@ has no curve and is charged its flat figure, for 62 s for CPU and for as long as
   hold for jobs started together as for any other. A curve that holds a burst at its height needs the agent to send each span's
   largest second beside its mean, an addition to `cpu_series` ([agent-wire.md](agent-wire.md)).
 - **The sum is as old as the walk.** The table is rebuilt for each host at every walk, and a job is as old as the server's
-  record of its start, which trails the container's by the time the server takes to hear `running`.
+  record of its start, which trails the container's by the time the server takes to hear `running`. In the same way a job is
+  a term until the first walk whose tables hold the store's record of its end: one that ends while a pass is under way is
+  charged until the next pass.

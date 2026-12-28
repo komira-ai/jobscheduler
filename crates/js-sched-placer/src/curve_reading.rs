@@ -16,14 +16,19 @@
 //! - a job that started when the window closed or after, a job placed and not started, and one
 //!   whose start is not known are in no reading: nothing of them is subtracted, so the reading's
 //!   use of them is not counted a second time as theirs and again in `h`, and `h` does not
-//!   count what they have not used yet.
+//!   count what they have not used yet;
+//! - a job whose host reported its end is no term of the sum, and what it used of the window is
+//!   past: its measured mean CPU is subtracted for the share of the window it ran before its end
+//!   ([`ended_in_reading`]), so none of it is left in `h`. One whose host reported no usage is
+//!   subtracted nothing, and what it used stays in `h` until the next window.
 //!
 //! The sum is over jobs: a reading in which no job ran (every job of the host started when the
 //! window closed or after, is not started, or has no known start; or the host has none) is the
 //! host's own use, its system and services, and no job's. Its host term is never above 0: it
 //! lowers the sum when the reading is below what the scheduler holds beyond the jobs, and adds
 //! nothing above it, so an idle host's own use does not keep a job whose curve is its whole cores
-//! off it. Once a job is in the reading, the reading cannot tell the host's own use from what the
+//! off it. A job that has ended counts as one that ran when it ran in the window. Once a job is in
+//! the reading, the reading cannot tell the host's own use from what the
 //! jobs use beyond their curves, and `h` is all of it.
 //!
 //! A host with no usable reading, or whose newest window is not known, has no host term.
@@ -75,6 +80,20 @@ pub(super) fn in_reading(predicted: u64, started: Option<u64>, window: (u64, u64
 pub(super) fn ran_in(started: Option<u64>, window: (u64, u64)) -> bool {
     let (opened, closed) = window;
     started.is_some_and(|started| started <= opened || started < closed)
+}
+
+/// How long, in milliseconds, a job that ran from `started` to `ended` (milliseconds of farm time)
+/// ran inside the window `(opened, closed)`.
+pub(super) fn ran_ms((started, ended): (u64, u64), (opened, closed): (u64, u64)) -> u64 {
+    ended.min(closed).saturating_sub(started.max(opened))
+}
+
+/// The part of `mean`, the mean CPU of the run of a job that ended, that the reading of the window
+/// `(opened, closed)` holds: the share of the window it ran before its end ([`ran_ms`]).
+pub(super) fn ended_in_reading(mean: u64, run: (u64, u64), window: (u64, u64)) -> u64 {
+    let (opened, closed) = window;
+    let length = closed.saturating_sub(opened).max(1);
+    super::scale(mean, ran_ms(run, window), length)
 }
 
 /// The host term `h`, in millicores, signed: what the `reading` shows beyond what the jobs it

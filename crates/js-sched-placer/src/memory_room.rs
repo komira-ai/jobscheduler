@@ -22,7 +22,8 @@
 //! what a job is charged at a moment of its age does   not change as it outlives the shorter runs;
 //! a term ends where the class's longest run ends); a   job whose class has kept no run, or that
 //! has outlived every kept run, is read the same way by   its target class's curve, else its kind's
-//! (the class its `size-fallback` label names, under   `--placement-kind-curves on`), from its age;
+//! (the class its `size-fallback` label names, under   `--placement-kind-curves on`), from its age,
+//! the kind's following from where the target class's ends;
 //! a job none of whose classes has a curve with a   point at its age is its flat figure (the mean
 //! of its class's last 32 peaks, else its target   class's, its kind's or its client's, else the
 //! cold memory) for as long as it runs: a job whose   memory demand is not known never drops out of
@@ -670,6 +671,10 @@ mod tests;
 #[cfg(test)]
 #[path = "memory_room_pass_tests.rs"]
 mod pass_tests;
+
+#[cfg(test)]
+#[path = "memory_short_kin_tests.rs"]
+mod short_kin_tests;
 
 #[cfg(test)]
 #[path = "memory_slots_tests.rs"]

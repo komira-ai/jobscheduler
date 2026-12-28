@@ -4,7 +4,7 @@
 //!
 //! A host the settings book by curve ([`crate::curves::CurveHosts::books`]) has, for each walk, a
 //! table ([`HostTable`], over [`js_sizing::HostSum`]): the exact sum, to the millisecond, of its
-//! jobs' step functions. Each of its live jobs is a term: its class's curve, each point the
+//! jobs' step functions. Each of its running jobs is a term: its class's curve, each point the
 //! recency-weighted mean of the kept runs still running there ([`JobSizes::ahead_of`]), read from
 //! the job's age on, so two jobs of a class at different ages are summed at their own ages and a
 //! job's charge at a moment of its age does not change as it ages; a term ends where the class's
@@ -15,7 +15,9 @@
 //! term `h` faded into the sum over the next 62 s ([`js_sizing::FADE_PERMILLE`]): the reading less
 //! what the jobs it holds are predicted to be using and less `L` ([`reading`]), never above 0 when
 //! no job ran in the reading, which is then the host's own use and no job's. Nothing is a
-//! maximum of two figures and no job is counted in the reading and again as itself.
+//! maximum of two figures and no job is counted in the reading and again as itself. A job whose
+//! host reported its end is no term, though its allocation is held until the host's next listing
+//! leaves it out ([`Ended`]): the sum is over running jobs.
 //!
 //! A job fits the host when, at every point of its curve above 0, the largest total over the
 //! point plus its figure is within the host's cores ([`HostTable::first_over`]): each term is held
@@ -32,7 +34,7 @@
 //! tables, and judges each flat placement round by them only to log the jobs the curve rule would
 //! place differently ([`shadow`]); nothing it places, books or refuses reads them, and a
 //! placement's commit keeps the projection of its host as a record of what the placer saw
-//! ([`predict`]). The engine learns each live job's class and start from the job table once a pass
+//! ([`predict`]). The engine learns each live job's class, start and end from the job table once a pass
 //! ([`SchedPlacer::read_live_curves`]); a job whose record cannot be read is charged its flat
 //! number for its life, as one that named its CPU is, and, its start unknown, is in no reading. A
 //! job whose class has no kept run, or that has outlived every kept run, is charged its flat
@@ -61,7 +63,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{
     AllocationId, AllocationRecord, AllocationStep, Booked, Capacity, IdSource, JobId, JobRecord,
-    JobStore, Needs,
+    JobState, JobStore, Needs,
 };
 use js_sched::Refusal;
 use js_sizing::{HostSum, JobCurve, JobTerm, Key};
@@ -109,6 +111,50 @@ pub(super) struct LiveJob {
     pub(super) mean_keys: Option<MeanKeys>,
     /// When it started, in milliseconds since the epoch, once it has.
     pub(super) started_ms: Option<u64>,
+    /// How it ended, once its record is read to have, while its allocation is not freed yet.
+    pub(super) ended: Option<Ended>,
+}
+
+/// How a job whose allocation is not freed yet ended.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Ended {
+    /// Its host reported that its process ended: it uses no CPU any more, and is no term of its
+    /// host's CPU sum.
+    ByHost {
+        /// When the store recorded the end, in milliseconds since the epoch.
+        at_ms: u64,
+        /// The mean CPU of its run in millicores, its measured CPU time over the time from its
+        /// start to its end; 0 when its host reported no usage or its start is not known.
+        mean_millis: u64,
+    },
+    /// Any other end (cancelled, lost, its host silent, not started): its container may still run,
+    /// and it stays charged until its allocation is freed.
+    Unconfirmed,
+}
+
+impl Ended {
+    /// How `job` ended, by its record; `None` while it has not.
+    fn of(job: &JobRecord) -> Option<Self> {
+        // These two states are only ever an end the host reported ([`js_jobs::JobEnd::state`]).
+        let reported = matches!(job.state, JobState::Succeeded | JobState::Failed);
+        let at_ms = job.ended_at.filter(|_| reported);
+        let at_ms = at_ms.map(|at| millis(at.as_duration()));
+        let result = job.result.as_ref();
+        let usage = result.and_then(|result| result.usage.as_ref());
+        let started = job.started_at.map(|at| millis(at.as_duration()));
+        let by_host = |at_ms: u64| {
+            let mean = usage.zip(started).map(|(usage, started)| {
+                let ran = at_ms.saturating_sub(started).max(1);
+                scale(millis(usage.cpu_time), 1000, ran)
+            });
+            Ended::ByHost {
+                at_ms,
+                mean_millis: mean.unwrap_or(0),
+            }
+        };
+        let ended = at_ms.map_or(Ended::Unconfirmed, by_host);
+        job.state.is_ended().then_some(ended)
+    }
 }
 
 /// The CPU curve of a queued job whose class has one, or whose kind has one under
@@ -291,7 +337,8 @@ impl Engine {
 
     /// Brings the live curve jobs to `live`, the live allocations of the job table: an entry
     /// whose allocation is gone (or placed again) is dropped, each share allocation not held is
-    /// taken up, and the jobs whose start is not known are answered, to be read. Nothing under
+    /// taken up, and the jobs to be read are answered: those not known to have ended whose start is
+    /// not known, or whose allocation is releasing (the job ended, or is asked to). Nothing under
     /// [`Curves::Off`]; under [`Curves::Shadow`] the memory shadow projects them and the shadow of
     /// the CPU curve judges by them, and only [`Curves::On`] charges their CPU.
     pub(super) fn sync_live_curves(&mut self, live: &[AllocationRecord]) -> Vec<JobId> {
@@ -330,17 +377,24 @@ impl Engine {
                     memory_key: None,
                     mean_keys: None,
                     started_ms: None,
+                    ended: None,
                 });
         }
-        let unstarted = self
-            .book
-            .live
+        let releasing = live
             .iter()
-            .filter(|(_, held)| held.started_ms.is_none());
-        unstarted.map(|(job, _)| job.clone()).collect()
+            .filter(|allocation| allocation.step == AllocationStep::Releasing);
+        let releasing: BTreeSet<AllocationId> = releasing
+            .map(|allocation| allocation.allocation_id)
+            .collect();
+        let unread = self.book.live.iter().filter(|(_, held)| {
+            held.ended.is_none()
+                & (held.started_ms.is_none() | releasing.contains(&held.allocation))
+        });
+        unread.map(|(job, _)| job.clone()).collect()
     }
 
-    /// Records what the record of a live job says: its class and kind, and when it started.
+    /// Records what the record of a live job says: its class and kind, when it started and how it
+    /// ended.
     fn read_live_curve(&mut self, job: &JobRecord) {
         let started = job.started_at.map(|at| millis(at.as_duration()));
         let key = JobSizes::key_of(job);
@@ -350,6 +404,7 @@ impl Engine {
             held.memory_key = leaves_memory(job).then(|| key.clone());
             held.mean_keys = leaves_memory(job).then(|| JobSizes::mean_keys_of(job));
             held.started_ms = started;
+            held.ended = Ended::of(job);
         });
     }
 
@@ -415,21 +470,29 @@ impl Engine {
         (cores, scale(cores, 1000 + slack, 1000))
     }
 
-    /// The table of `host` as the walk at `now` finds it: a term for each of its live jobs, held to
-    /// the host's cores, `L` and the host term of its reading ([`reading`]), with what the terms
-    /// add up to by the history each is read from ([`TermTotals`]).
+    /// The table of `host` as the walk at `now` finds it: a term for each of its live jobs but those
+    /// its host reported ended ([`Ended::ByHost`]), held to the host's cores, `L` and the host term
+    /// of its reading ([`reading`]), with what the terms add up to by the history each is read from
+    /// ([`TermTotals`]). The scheduler holds an ended job's booking until its allocation is freed,
+    /// so `L` leaves it out as it does a running job's.
     pub(super) fn table_of(&mut self, host: &HostId, now: FarmTime) -> HostTable {
         let worker = map::worker(host);
         let (cores, _) = self.limit_of(&worker);
         let live = self.book.live.values().filter(|held| held.host == *host);
-        let live: Vec<(u64, Option<MeanKeys>, Option<u64>)> = live
-            .map(|held| (held.flat_millis, held.cpu_keys.clone(), held.started_ms))
-            .collect();
-        let mut terms = Vec::with_capacity(live.len());
-        let mut started_at = Vec::with_capacity(live.len());
+        let (mut ended, mut running) = (Vec::new(), Vec::new());
         let mut flat_sum = 0u64;
+        for held in live {
+            flat_sum = flat_sum.saturating_add(held.flat_millis);
+            if let Some(Ended::ByHost { at_ms, mean_millis }) = held.ended {
+                ended.push((mean_millis, held.started_ms.unwrap_or(at_ms), at_ms));
+            } else {
+                running.push((held.flat_millis, held.cpu_keys.clone(), held.started_ms));
+            }
+        }
+        let mut terms = Vec::with_capacity(running.len());
+        let mut started_at = Vec::with_capacity(running.len());
         let mut by_source = TermTotals::new();
-        for (flat, keys, started) in live {
+        for (flat, keys, started) in running {
             let (curve, source) = self.live_curve((flat, keys.as_ref(), started), now);
             let term = JobTerm::new(curve.capped(cores));
             let totals = by_source.entry(source).or_insert([0; 2]);
@@ -438,7 +501,6 @@ impl Engine {
             }
             terms.push(term);
             started_at.push(started);
-            flat_sum = flat_sum.saturating_add(flat);
         }
         let view = self.sched.load_view(&worker);
         let leases = view
@@ -454,8 +516,14 @@ impl Engine {
             let held = held.map(|(term, started)| {
                 reading::in_reading(term.curve().value_at(0), *started, window)
             });
-            let held = held.fold(0u64, u64::saturating_add);
-            let signed = reading::host_term(read, held, leases, ran);
+            let gone = ended.iter().map(|(mean, started, ended)| {
+                reading::ended_in_reading(*mean, (*started, *ended), window)
+            });
+            let held = held.chain(gone).fold(0u64, u64::saturating_add);
+            let ended_in = ended
+                .iter()
+                .any(|(_, started, ended)| reading::ran_ms((*started, *ended), window) > 0);
+            let signed = reading::host_term(read, held, leases, ran | ended_in);
             signed.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
         });
         HostTable::new(HostSum::new(terms, leases, host_term), cores).with_terms(by_source)
@@ -698,9 +766,9 @@ pub(super) enum CpuStart {
 }
 
 impl SchedPlacer {
-    /// Reads from `jobs` the class and the start of each live job of `live` the engine has not
-    /// read a start of, under the curve mode: a read that fails is logged and the job is
-    /// charged its flat number.
+    /// Reads from `jobs` the class, the start and the end of each live job of `live` the engine
+    /// has to read ([`Engine::sync_live_curves`]), under the curve mode: a read that fails is
+    /// logged, and the job is charged as the last read left it, its flat number before the first.
     pub(super) fn read_live_curves<S: js_state::Store, I: IdSource>(
         &self,
         jobs: &JobStore<S, I>,

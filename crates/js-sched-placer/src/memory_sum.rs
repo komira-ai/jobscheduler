@@ -9,8 +9,8 @@
 //!   running there ([`JobSizes::ahead_of`]); else, when its class's curve has no point at its age
 //!   (the class kept no memory run, or the job has outlived every run it kept), its target
 //!   class's curve, else its kind's (under `--placement-kind-curves on`), each read from its age
-//!   the same way; else its flat figure for as long as it runs, with the class's last 32 peaks'
-//!   mean as the figure and no margin. A job whose memory demand is not known so keeps a term
+//!   the same way, the kind's following from where the target class's ends; else its flat figure
+//!   for as long as it runs, with the class's last 32 peaks' mean as the figure and no margin. A job whose memory demand is not known so keeps a term
 //!   until it ends: its term never drops to nothing while it runs. A job that named its memory,
 //!   or whose record is not read, is its booking for its life. A job with a
 //!   fresh report of its own from its host is corrected by it ([`js_sizing::JobTerm::reported`]):
