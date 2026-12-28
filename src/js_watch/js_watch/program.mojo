@@ -13,7 +13,7 @@ from .cli import run_with
 from .output import FdOutput, Sleeper
 
 
-trait MillisecondSleep:
+trait MillisecondSleep(Copyable, Movable, Deinitable):
     """The call that makes the thread wait, in whole milliseconds."""
 
     def sleep_ms(mut self, ms: Int):
@@ -21,7 +21,7 @@ trait MillisecondSleep:
         ...
 
 
-struct ThreadMillis(MillisecondSleep):
+struct ThreadMillis(Copyable, MillisecondSleep, Movable):
     """The real call: the thread sleeps."""
 
     def __init__(out self):
@@ -43,17 +43,20 @@ def sleep_through[B: MillisecondSleep](mut backend: B, ns: UInt64):
     backend.sleep_ms(wait_millis(ns))
 
 
-struct ThreadSleeper(Sleeper):
-    """The real wait: the thread sleeps."""
+struct ThreadSleeper[B: MillisecondSleep = ThreadMillis](Sleeper):
+    """The wait between ticks: `ns` asked of the backend `B` in milliseconds.
+    The program's backend is `ThreadMillis`, which sleeps."""
 
-    def __init__(out self):
-        """A sleeper that sleeps."""
-        pass
+    var backend: Self.B
+    """The call that waits."""
+
+    def __init__(out self, var backend: Self.B):
+        """A sleeper that waits through `backend`."""
+        self.backend = backend^
 
     def sleep(mut self, ns: UInt64):
-        """Sleeps `ns` nanoseconds, to the millisecond above."""
-        var backend = ThreadMillis()
-        sleep_through(backend, ns)
+        """Waits `ns` nanoseconds, to the millisecond above."""
+        sleep_through(self.backend, ns)
 
 
 def program_args_from(argv: List[String]) -> List[String]:
@@ -77,5 +80,5 @@ def main_program():
     """Runs `js-watch` over the process's arguments and standard streams and
     exits with its status."""
     survive_closed_pipes()
-    var sleeper = ThreadSleeper()
+    var sleeper = ThreadSleeper(ThreadMillis())
     exit(run_with(program_args(), FdOutput(1), FdOutput(2), sleeper))

@@ -10,6 +10,7 @@ from std.testing import assert_equal
 from js_watch import Sleeper, ThreadSleeper
 from js_watch.program import (
     MillisecondSleep,
+    ThreadMillis,
     program_args,
     program_args_from,
     sleep_through,
@@ -17,7 +18,7 @@ from js_watch.program import (
 )
 
 
-struct _Recorder(MillisecondSleep):
+struct _Recorder(Copyable, MillisecondSleep, Movable):
     var asked: List[Int]
 
     def __init__(out self):
@@ -31,11 +32,29 @@ def _wait[S: Sleeper](mut sleeper: S, ns: UInt64):
     sleeper.sleep(ns)
 
 
-def test_the_real_sleeper_returns_from_short_waits() raises:
-    # The real call; only that it returns is held (no time is measured).
-    var sleeper = ThreadSleeper()
+def test_the_sleeper_asks_its_backend_for_each_wait_in_milliseconds() raises:
+    # ThreadSleeper.sleep itself, through a recording backend: each wait is
+    # asked once, rounded up to the millisecond, in order.
+    var sleeper = ThreadSleeper[_Recorder](_Recorder())
     _wait(sleeper, 1)
+    _wait(sleeper, 1_500_000)
     _wait(sleeper, 0)
+    _wait(sleeper, 2_000_000)
+    assert_equal(len(sleeper.backend.asked), 4)
+    assert_equal(sleeper.backend.asked[0], 1)
+    assert_equal(sleeper.backend.asked[1], 2)
+    assert_equal(sleeper.backend.asked[2], 0)
+    assert_equal(sleeper.backend.asked[3], 2)
+
+
+def test_the_program_sleeper_waits_through_the_thread_backend() raises:
+    # The program's sleeper over the real backend: a 0 ns and a 1 ns wait
+    # return (no time is measured); what is asked is held by the test above.
+    var sleeper = ThreadSleeper(ThreadMillis())
+    _wait(sleeper, 0)
+    _wait(sleeper, 1)
+    var real = ThreadMillis()
+    real.sleep_ms(0)
 
 
 def test_a_wait_is_asked_in_milliseconds_rounded_up() raises:
@@ -80,7 +99,8 @@ def test_the_running_programs_arguments_are_its_argv_after_the_name() raises:
 
 
 def main() raises:
-    test_the_real_sleeper_returns_from_short_waits()
+    test_the_sleeper_asks_its_backend_for_each_wait_in_milliseconds()
+    test_the_program_sleeper_waits_through_the_thread_backend()
     test_a_wait_is_asked_in_milliseconds_rounded_up()
     test_the_program_arguments_leave_out_the_program_name()
     test_a_lone_program_name_leaves_no_arguments()
