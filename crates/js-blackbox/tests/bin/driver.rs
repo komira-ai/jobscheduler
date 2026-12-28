@@ -45,6 +45,10 @@ mod pki;
 #[path = "driver/scenarios.rs"]
 mod scenarios;
 #[cfg(target_os = "linux")]
+#[allow(
+    dead_code,
+    reason = "the drivers' module; this driver submits no job, so it gives no client a class"
+)]
 #[path = "driver/server.rs"]
 mod server;
 #[cfg(target_os = "linux")]

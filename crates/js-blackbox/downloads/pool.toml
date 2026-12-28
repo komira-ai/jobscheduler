@@ -1,0 +1,18 @@
+# The pool of the downloads suite's agent (tests/bin/job_downloads.rs), the control host's first
+# --agent-pool-config in that test: the farm's Linux pool (farm/pool.toml), its egress ceiling
+# included, with the capabilities the suite's agent does not report left out (`layered-rootfs` and
+# `mount-provider.tierstore`: its jobs name a plain image and no tree).
+heartbeat_interval = "1s"
+name = "{pool}"
+class = "burst-host"
+max_machines = 6
+exec = "container"
+
+[shape]
+cpu_millis = 2000
+memory_bytes = 4294967296
+
+[capabilities]
+os = "linux"
+arch = "x86_64"
+egress = "allow-list"

@@ -1088,6 +1088,44 @@ conditions are the header of `crates/js-blackbox/src/jobs_mode.rs`. Its tests, a
 FUSE root's protocol, are `crates/js-blackbox/tests/jobs_mode.rs` and `tests/fuse.rs`, which ci.yml
 runs with the workspace.
 
+## The downloads suite
+
+`//crates/js-blackbox:job_downloads` holds three releases together to what a build target's download
+promises: the job reaches only what its host's allow-list admits, only the pinned bytes are stored,
+and a download that is stored is not made again. It is a `blackbox_test` that books a VM of its own
+(2 CPUs, 4 GiB) from `:farm_guest`, with the released js-agent `.deb` (pinned, and replaced by `-c
+blackbox.js_agent_url=...` and the rest as the other tests' is), the released buildrules and
+tierstore `.deb`s (pinned in `crates/js-blackbox/BUCK`), and what the agent needs that the guest
+lacks: Debian 12's `uidmap` and Debian 13's `xfsprogs` and `nftables`, with the libraries they link.
+It is one of `//:blackbox`'s tests where the farm books VMs; no pull request runs it.
+
+Its driver, the binary `js-blackbox-job-downloads` (`crates/js-blackbox/tests/bin/job_downloads.rs`),
+runs as the guest's root user. It starts the agent with the package's own `js-agent-crun.service` on
+an XFS scratch disk, with a swap and zswap on as a farm host has (the job service places no job on a
+host whose jobs' slice is capped, as the package caps it, and that reports no swap), with the farm's connection flags, in a session over TLS with this repository's
+js-lease-server (in the driver's process), to which the agent presents its host certificate. A client of the class
+`target` submits the jobs at the network level `allow-list`, so each reaches the endpoints of
+`--egress-target-allow` alone. Each job runs `buildrules job-build` of a target with one
+`download_file` and one written file, with the bucket of tierstore's S3 front as its store. The store
+and two download hosts of the driver's, which count the connections they take, are in a second
+network namespace of the guest behind a veth pair: the agent's firewall refuses a job every address
+of the guest itself, and forwards it to these as it does to a farm host's endpoints. The driver
+reads the store with signed requests of its own, and the firewall's rules and their counts with `nft`.
+
+The first three cases run with an allow-list of the store and one download host. Then the agent is
+started again with an allow-list of the store alone, and the last two run.
+
+| Case | Passes when |
+|---|---|
+| a host the allow-list refuses | the job ends exit 1, its standard error the one line that names the download, `NetworkUnreachable` and the URL; the store, empty before, still lists nothing; the host, which serves the pinned bytes, took no connection; and the count of the firewall's `default-reject` rule grew |
+| a pin the bytes do not have | the job ends exit 1, its standard error naming `PinMismatch`, the URL, the SHA-256 of the bytes and the pinned one, and that nothing was stored; the store still lists nothing; the host took one connection |
+| a download that is admitted and matches | the job ends exit 0 having run its two actions; the store holds the blob under its SHA-256 with the host's bytes, an action's record that names it, and the target's record under the job's key; the host took one connection |
+| the same download again, every download host refused | a target with another key and the same pinned file ends exit 0 having run its written file's action alone; no host took a connection, and no rule of the firewall that refuses counted a packet |
+| a download not in the store, every download host refused | the job ends as the first case's does, on the host the third case downloaded from, so the allow-list of the case before it does refuse that host |
+
+The pass conditions are the header of `crates/js-blackbox/src/downloads.rs`; its tests,
+`crates/js-blackbox/tests/downloads.rs`, run in ci.yml with the workspace.
+
 ## The black-box test of the released lease server
 
 `//crates/js-queue-blackbox:released_blackbox` is a `blackbox_test` of the released
