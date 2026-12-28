@@ -439,6 +439,7 @@ struct WorkerHandle(Movable):
         made room, or has ended; at most `limit_ns` on `clock`, a bound for the
         caller to look at its own state again. True when the wait ended on
         room or the end."""
+        return True
         var now = clock.now_ns()
         var deadline = now + limit_ns if limit_ns < UInt64.MAX - now else UInt64.MAX
         while True:

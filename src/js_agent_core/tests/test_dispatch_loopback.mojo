@@ -3,7 +3,8 @@
 # session, the messages of the answer (the shared fixture) reach the worker, their acknowledgements
 # ride the next poll (sorted, as the Rust agent's set orders them) and stay in every poll until one
 # is answered, a `Retry-After` is the floor of the wait, and `serve` polls for the route the
-# session's welcome published until the cell is closed. The jitter draws nothing and the clock is
+# session's welcome published until the cell is closed, waiting for room in a full worker before it
+# polls again. The jitter draws nothing and the clock is
 # manual: `serve`'s wait after a failure ends only when the test closes the cell.
 #
 # Catches: messages acknowledged before the worker took them (a full worker would lose a start),
@@ -18,11 +19,11 @@ from async_rt.runtime.named_thread import NamedThread, ThreadBody
 from clock import ManualClock
 
 from js_agent_core.dispatch import Cell, Route
-from js_agent_core.fake import FakeChecks, FakeRuntime, FakeWorker, FixedJitter, IMAGE, boot, fresh_config
+from js_agent_core.fake import FakeChecks, FakeRuntime, FakeWorker, FixedJitter, IMAGE, boot, fresh_config, job_start, reply_of
 from js_agent_core.poller import Dial, Poller, serve
 from js_agent_core.standin import CA_CERT, HOST_CERT, HOST_KEY, Canned, StandIn
 from js_agent_core.transport import HttpTransport
-from js_agent_core.worker import WorkerHandle
+from js_agent_core.worker import QUEUE, Handoff, WorkerHandle
 from js_wire import DispatchKind, DispatchPoll, Welcome
 from js_wire.dispatch import DISPATCH_PATH
 
@@ -166,8 +167,63 @@ def test_serve_without_a_transport_backs_off_and_ends_with_the_cell() raises:
     worker.shutdown()
 
 
+def _count(lines: List[String], line: String) -> Int:
+    var n = 0
+    for each in lines:
+        if each == line:
+            n += 1
+    return n
+
+
+def test_serve_waits_for_room_in_a_full_worker_and_polls_only_after_the_handover() raises:
+    var fake = FakeRuntime()
+    var clock = ManualClock(start_ns=START_NS)
+    var worker = FakeWorker.start(boot(fresh_config(), fake, FakeChecks(), clock), clock, UInt64.MAX)
+    fake.hold_creates()
+    assert_true(worker.try_deliver(reply_of(job_start("r1", "a"))) == Handoff.Taken)
+    assert_true(fake.wait_entered(1), "the worker is inside the first create")
+    for i in range(QUEUE):
+        assert_true(worker.try_deliver(reply_of(job_start("q" + String(i), "a"))) == Handoff.Taken)
+    var answers = List[Canned]()
+    answers.append(
+        Canned.json(200, '{"messages":[{"kind":"stop","job_id":"j9","allocation_id":"99999999999999999999999999999999"}]}')
+    )
+    answers.append(Canned.json(200, _fixture("server/dispatch_reply_minimal.json")))
+    var standin = StandIn.start(answers^)
+    var cell = Cell()
+    cell.publish(String("mac-01"), Welcome.decode(_fixture("server/hello_reply_welcome.json")))
+    var dial = Dial(standin.url(), String(HOST_CERT), String(HOST_KEY), Optional[String](String(CA_CERT)))
+    var thread = NamedThread[_Serving](String("dispatch"), _Serving(cell, dial^, worker.handle(), clock))
+    var full = String("dispatch: the job worker has no room for 1 message(s) (undelivered answers: 1)")
+    var lines = List[String]()
+    var tries = 0
+    # A hang guard on tries, never a time: the line comes once the first answer met the full queue.
+    while _count(lines, full) == 0 and tries < 1 << 30:
+        lines.extend(cell.take_lines())
+        tries += 1
+    assert_equal(_count(lines, full), 1, "the first answer met the full queue")
+    fake.release_creates()
+    var heard = standin.finish()
+    cell.close()
+    _ = thread.join()
+    lines.extend(cell.take_lines())
+    assert_equal(len(heard), 2, "no poll was posted while the worker had no room")
+    assert_equal(len(DispatchPoll.decode(heard[0].body).acks), 0)
+    var second = DispatchPoll.decode(heard[1].body)
+    assert_equal(len(second.acks), 1, "the next poll came after the held message was handed over")
+    assert_equal(second.acks[0].allocation_id, "99999999999999999999999999999999")
+    assert_equal(_count(lines, full), 1, "the held message was not counted undelivered again")
+    assert_equal(
+        _count(lines, String("dispatch: the job worker took 1 held message(s) 0 ms after they arrived")),
+        1,
+        "the held message was handed over once",
+    )
+    worker.shutdown()
+
+
 def main() raises:
     test_acks_ride_every_poll_until_one_is_answered()
     test_serve_polls_the_published_session_until_the_cell_closes()
     test_serve_without_a_transport_backs_off_and_ends_with_the_cell()
+    test_serve_waits_for_room_in_a_full_worker_and_polls_only_after_the_handover()
     print("test_dispatch_loopback: PASS")
