@@ -392,6 +392,8 @@ def test_a_text_that_is_not_an_address_is_refused_naming_the_flag() raises:
         "127.0.0.1:x",
         "256.0.0.1:80",
         "1.2.3:80",
+        "127.00.0.1:80",
+        "127.0.0.01:80",
         ":80",
         "",
     ]

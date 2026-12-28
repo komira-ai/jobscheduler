@@ -411,7 +411,8 @@ struct _Connection(Movable):
 
 
 def _loopback_octets(text: String) -> Optional[List[Int]]:
-    """The four numbers of a dotted IPv4 address, none when it is not one."""
+    """The four numbers of a dotted IPv4 address, none when it is not one
+    (a number with a leading zero is not one)."""
     var parts = text.split(".")
     if len(parts) != 4:
         return None
@@ -420,6 +421,8 @@ def _loopback_octets(text: String) -> Optional[List[Int]]:
         var piece = String(part)
         if piece.byte_length() == 0 or piece.byte_length() > 3 or not _digits(piece):
             return None
+        if piece.byte_length() > 1 and piece.as_bytes()[0] == 48:
+            return None  # a leading zero, which an address never has
         var n = _number(piece)
         if n > 255:
             return None
