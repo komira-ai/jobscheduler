@@ -6,8 +6,8 @@
 //! The shape is that of one large target on the build farm whose actions peak at 6 MB to 38 GB,
 //! most at 2 to 3 GB, while its biggest compile peaks at 48 GB late in its run: every action was
 //! booked at that 48 GB peak at 80 minutes and the placer refused nearly everything. Here the
-//! target's `big` action ran three times at 48 GiB for 80 minutes (60 points of 80 s) and its
-//! `small` action three times at 2 GiB for 5 minutes (30 points of 10 s).
+//! target's `big` action ran three times at 48 GiB for 80 minutes (75 points of 64 s) and its
+//! `small` action three times at 2 GiB for 5 minutes (75 points of 4 s).
 
 use js_jobs::{JobId, JobRecord};
 
@@ -19,7 +19,6 @@ use crate::sizes::curve_rig::{memory_run_of, queued_spec, run_booking, spec_of_a
 /// The farm time of the walks, in milliseconds.
 const NOW_MS: u64 = 5_000_000;
 
-const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 
 /// The memory the scheduler's hosts have.
@@ -47,18 +46,18 @@ const SMALL_ACTION: &str = "komira//src/sdk:sdk mojo_compile build/tests/sdk/sma
 /// An action of the target that has kept no run.
 const NEW_ACTION: &str = "komira//src/sdk:sdk mojo_compile build/tests/sdk/new";
 
-/// Where the small action's runs end: 30 points of 10 s.
+/// Where the small action's runs end: 75 points of 4 s.
 const SMALL_ENDS_MS: u64 = 300_000;
 
-/// Where the big action's runs end: 60 points of 80 s.
+/// Where the big action's runs end: 75 points of 64 s.
 const BIG_ENDS_MS: u64 = 4_800_000;
 
 /// An engine over [`HOST`], taught the big action's three runs and the small action's three.
 fn farm() -> (Engine, Tables) {
     let (mut engine, tables) = world((Curves::On, naming(&[HOST])), &[HOST], BIG);
-    let big = [48 * 1024; 60];
-    let small = [2 * 1024; 30];
-    for (action, (every, points)) in [(BIG_ACTION, (80, &big[..])), (SMALL_ACTION, (10, &small[..]))]
+    let big = [48 * 1024; 75];
+    let small = [2 * 1024; 75];
+    for (action, (every, points)) in [(BIG_ACTION, (64, &big[..])), (SMALL_ACTION, (4, &small[..]))]
     {
         for n in 0..3 {
             let id = format!("run-{n}-{}", action.len());
