@@ -9,31 +9,29 @@
 # begins, and it waits, up to its deadline, for the places still held to be
 # let go. What is still held at the deadline the stop cuts.
 #
-# One word holds both the count of running requests and the mark that the
-# drain began, so an admission and the start of the drain cannot cross: a
-# request either was admitted before the drain began, and the drain waits for
-# it, or is refused.
+# An admission and the start of the drain cannot cross. An admission counts
+# itself in before it reads whether the drain began, and the drain marks
+# itself begun before it reads the count (both sequentially consistent). So
+# either the admission sees the mark, counts itself out again and is refused,
+# or the drain sees the count and waits for the request.
 # =============================================================================
 
 from std.memory import ArcPointer
 
-from atomic_alias import AtomicI64
+from atomic_alias import AtomicI32, AtomicI64
 from clock import Clock
 from sync import Condvar
-
-# The bit of the word that marks a drain begun; the bits below it count the
-# running requests.
-comptime _DRAINING: Int64 = Int64(1) << 62
-
 
 struct _DrainCell(Movable):
     """What a drain and its requests share."""
 
-    var word: AtomicI64
+    var running: AtomicI64  # the requests that hold a place
+    var draining: AtomicI32  # 1 once the drain began
     var idle: Condvar  # given each time a request lets its place go
 
     def __init__(out self):
-        self.word = AtomicI64(Int64(0))
+        self.running = AtomicI64(Int64(0))
+        self.draining = AtomicI32(Int32(0))
         self.idle = Condvar()
 
 
@@ -47,7 +45,7 @@ struct Running(Movable):
         self._cell = cell
 
     def __deinit__(deinit self):
-        _ = self._cell[].word.fetch_sub(Int64(1))
+        _ = self._cell[].running.fetch_sub(Int64(1))
         self._cell[].idle.notify()
 
 
@@ -62,28 +60,28 @@ struct Drain(Copyable, Movable):
 
     def admit(self) -> Optional[Running]:
         """A place for a new request, or none once the drain began."""
-        while True:
-            var word = self._cell[].word.load()
-            if (word & _DRAINING) != 0:
-                return None
-            if self._cell[].word.compare_exchange(word, word + 1):
-                return Running(self._cell)
+        _ = self._cell[].running.fetch_add(Int64(1))
+        if self._cell[].draining.load() != 0:
+            # Refused: count it out again, and give the drain's signal, as
+            # a request that ends does.
+            _ = self._cell[].running.fetch_sub(Int64(1))
+            self._cell[].idle.notify()
+            return None
+        return Running(self._cell)
 
     def begin(self):
         """Begins the drain: from now on `admit` refuses. Begun once, it
         stays begun."""
-        while True:
-            var word = self._cell[].word.load()
-            if self._cell[].word.compare_exchange(word, word | _DRAINING):
-                return
+        self._cell[].draining.store(Int32(1))
 
     def draining(self) -> Bool:
         """True once the drain began."""
-        return (self._cell[].word.load() & _DRAINING) != 0
+        return self._cell[].draining.load() != 0
 
     def running(self) -> Int:
-        """The requests that hold a place."""
-        return Int(self._cell[].word.load() & (_DRAINING - 1))
+        """The requests that hold a place. An admission that is being
+        refused counts in it until it counts itself out again."""
+        return Int(self._cell[].running.load())
 
     def finish[C: Clock](self, clock: C, deadline_ns: UInt64) -> Int:
         """Waits until no request holds a place or `clock` reaches

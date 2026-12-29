@@ -55,6 +55,6 @@ assert_true(Bool(running))
 drain.begin()
 assert_false(Bool(drain.admit()))
 assert_equal(drain.finish(ManualClock(), UInt64(0)), 1)
-running = None
+_ = running^  # the request ends: its place is let go
 assert_equal(drain.finish(ManualClock(), UInt64(0)), 0)
 ```

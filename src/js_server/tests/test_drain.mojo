@@ -189,7 +189,9 @@ def test_each_admitted_request_is_counted_until_it_ends() raises:
     assert_true(Bool(a))
     assert_true(Bool(b))
     assert_equal(drain.running(), 2)
-    a = None
+    # Mojo ends a value after its last use, so each place is let go here,
+    # explicitly, and not earlier.
+    _ = a^
     assert_equal(drain.running(), 1)
     drain.begin()
     assert_true(drain.draining())
@@ -197,7 +199,7 @@ def test_each_admitted_request_is_counted_until_it_ends() raises:
     assert_equal(drain.running(), 1)
     var clock = ManualClock()
     assert_equal(drain.finish(clock, UInt64(0)), 1)
-    b = None
+    _ = b^
     assert_equal(drain.running(), 0)
     assert_equal(drain.finish(clock, UInt64(0)), 0)
     drain.begin()
