@@ -157,12 +157,7 @@ impl JobSizes {
                 (read, curve.is_some(), flat)
             }
             Resource::Memory => {
-                let chain = [
-                    Some(&keys.own),
-                    keys.target.as_ref(),
-                    keys.target_kind.as_ref(),
-                    kind,
-                ];
+                let chain = [Some(&keys.own), keys.target.as_ref(), kind];
                 let chain: Vec<&Key> = chain.into_iter().flatten().collect();
                 for key in &chain {
                     self.load(key, resource, now, cache);
