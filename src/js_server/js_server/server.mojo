@@ -1,0 +1,116 @@
+# =============================================================================
+# js_server/server.mojo -- the server's start, lanes and drain
+# =============================================================================
+#
+# What the Rust server's start makes (crates/js-lease-server/src/program.rs:
+# one tokio runtime with its defaults, as many workers as CPUs and a blocking
+# pool that may grow to 512 threads), made of fixed lanes instead
+# (docs/design/mojo-jobscheduler.md, section 3.2):
+#
+#   * the workers of komira's work-stealing runtime: the CPUs the process may
+#     use (`host_probe.service_worker_count`), unless the start names a count.
+#     They run the tasks: the listeners and their connections, the routes,
+#     the tick loop. The runtime holds at most one task per connection
+#     (`max_connections`) and `SERVICE_TASKS` more;
+#   * the store lane (js_store): one thread per session of the store. Its
+#     queue holds a call of each task and of the two lanes below at once, so
+#     a call waits for a session and is never refused for want of room;
+#   * the Listen lane, of one thread, and the Pass lane, of one thread.
+#
+# No lane grows. `start_line` names their sizes as read back from the lanes.
+#
+# The drain: `drain` refuses new requests, waits up to the drain timeout for
+# the ones running (`Limits.drain_timeout_ms`, as the Rust listener does),
+# then stops the runtime, which cuts what still runs. The lanes end when the
+# server is dropped: their threads run the calls already queued, then end.
+# =============================================================================
+
+from clock import Clock
+from js_config.config import Limits
+from js_state import Store
+from js_store.lane import StoreCall, StoreLane
+
+from async_rt.runtime.fixed_lane import FixedLane
+from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.runtime import (
+    WorkStealingConfig,
+    WorkStealingRuntime,
+)
+from async_rt.work_stealing.task_cell import StealableTask
+
+from js_server.drain import Drain
+from js_server.lanes import (
+    LISTEN_LANE,
+    LaneSizes,
+    PASS_LANE,
+    SERVICE_TASKS,
+    start_line,
+)
+
+comptime _NS_PER_MS = UInt64(1_000_000)
+
+
+struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
+    """The server's lanes, from its start on: the runtime's tasks of type
+    `T`, the store `S` and its calls `C`, and the Listen and Pass lanes'
+    work `W`."""
+
+    var runtime: WorkStealingRuntime[Self.T]
+    """The work-stealing runtime the tasks run on."""
+    var store: StoreLane[Self.S, Self.C]
+    """The store, and its lane of one thread per session."""
+    var listen: FixedLane[Self.W]
+    """The Listen lane, of one thread."""
+    var placement: FixedLane[Self.W]
+    """The Pass lane, of one thread."""
+    var requests: Drain
+    """The running requests, which a drain waits for."""
+    var _drain_ns: UInt64
+
+    def __init__(
+        out self,
+        limits: Limits,
+        var store: Self.S,
+        sessions: Int,
+        worker_threads: Optional[Int],
+    ) raises:
+        """Starts the lanes: the runtime's workers (`worker_threads`, or the
+        CPUs the process may use), `sessions` store sessions, and the Listen
+        and Pass lanes. Raises what the part that refuses its size raises."""
+        var tasks = Int(limits.max_connections) + SERVICE_TASKS
+        var runtime = WorkStealingRuntime[Self.T](
+            WorkStealingConfig(max_tasks=tasks, worker_threads=worker_threads)
+        )
+        # Every task, and the one thread of each of the two lanes below, may
+        # wait on the store at once.
+        var store_lane = StoreLane[Self.S, Self.C](store^, sessions, tasks + 2)
+        var listen = FixedLane[Self.W](LISTEN_LANE, 1, 1)
+        var placement = FixedLane[Self.W](PASS_LANE, 1, 1)
+        self.runtime = runtime^
+        self.store = store_lane^
+        self.listen = listen^
+        self.placement = placement^
+        self.requests = Drain()
+        self._drain_ns = limits.drain_timeout_ms * _NS_PER_MS
+
+    def sizes(self) -> LaneSizes:
+        """The size of each lane, read from the lanes."""
+        return LaneSizes(
+            workers=self.runtime.worker_count(),
+            store=self.store.sessions(),
+            listen=self.listen.thread_count(),
+            placement=self.placement.thread_count(),
+        )
+
+    def start_line(self, version: String) -> String:
+        """The start line of `version`, with the size of each lane."""
+        return start_line(version, self.sizes())
+
+    def drain[K: Clock](mut self, clock: K) -> Int:
+        """Refuses new requests, waits until the running ones finish or
+        `clock` passes the drain timeout, then stops the runtime. Answers
+        how many requests still ran at the deadline: the stop cut them."""
+        self.requests.begin()
+        var cut = self.requests.finish(clock, clock.now_ns() + self._drain_ns)
+        self.runtime.signal_shutdown_all()
+        return cut
