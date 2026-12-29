@@ -537,6 +537,14 @@ fn answer(host_name: &str, reply: &Value, host: &mut Kept, board: &Board) {
                 state.booked.entry(id.to_owned()).or_insert(booked);
                 let judged = match &board.workload {
                     Workload::Profile => {
+                        // A job whose run is over holds nothing, though its stand-in reports its
+                        // end only in its next beat: the ledger judges the jobs the host runs, as
+                        // a server that books by time sees them.
+                        for (other, held) in &host.jobs {
+                            if held.over() {
+                                state.ledger.end(other);
+                            }
+                        }
                         let name = JobName::parse(id);
                         judge_peaks |= name
                             .is_some_and(|n| n.class == Class::Compile && n.phase == Phase::Burst);
