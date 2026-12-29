@@ -133,7 +133,7 @@ pub(crate) fn host_id(index: usize) -> HostId {
 }
 
 /// The id of run `index`.
-fn job_id(index: usize) -> JobId {
+pub(crate) fn job_id(index: usize) -> JobId {
     JobId::parse(&format!("run-{index:07}")).unwrap()
 }
 

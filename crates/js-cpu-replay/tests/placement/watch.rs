@@ -24,6 +24,7 @@
 use std::collections::BTreeMap;
 
 use js_jobs::JobId;
+use js_sched_placer::engine::last_walk::LastWalk;
 use js_sched_placer::place::SchedPlacer;
 use js_sizing::JobCurve;
 use js_types::HostId;
@@ -152,8 +153,20 @@ impl Watch {
         placed: &BTreeMap<usize, Placed>,
     ) {
         let walk = placer.last_walk();
-        let terms: Vec<Option<Vec<(JobId, JobCurve)>>> =
-            hosts.iter().map(|host| placer.memory_terms(host)).collect();
+        let terms = hosts.iter().map(|host| placer.memory_terms(host)).collect();
+        self.saw((ms, &walk, hosts), terms, new, placed);
+    }
+
+    /// The pass at `ms` held and backfilled `walk` and charged `terms` on `hosts` (each host's
+    /// jobs with their terms, `None` where the walk summed none), placing `new`, the replay holding
+    /// `placed`: [`Watch::walked`] with what it read of the placer.
+    fn saw(
+        &mut self,
+        (ms, walk, hosts): (u64, &LastWalk, &[HostId]),
+        terms: Vec<Option<Vec<(JobId, JobCurve)>>>,
+        new: &[(usize, usize)],
+        placed: &BTreeMap<usize, Placed>,
+    ) {
         for (run, _) in new {
             self.resolve(*run, ms);
         }
@@ -311,3 +324,7 @@ impl std::fmt::Display for Watched {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;
