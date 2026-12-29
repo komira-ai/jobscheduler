@@ -16,6 +16,8 @@ use crate::predicted::{self, PredictedError};
 use crate::pressure::{self, PressureError};
 use crate::report::report;
 use crate::rows::{self, RowsError};
+use crate::runs;
+use crate::runs_rows::{self, Span};
 use crate::shadow::{self, ShadowError};
 use crate::sim::Farm;
 use crate::spans;
@@ -53,6 +55,30 @@ pub enum Command {
         #[arg(long)]
         since_ms: u64,
         /// The trace to write; a name ending in `.gz` is written compressed.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Turns an export of the job store's rows (`job/`, `alloc/` and `node/`) into the runs of a
+    /// placement replay.
+    Runs {
+        /// The job store's rows, one per line as `key<TAB>base64(value)`; a name ending in `.gz`
+        /// is read compressed.
+        #[arg(long)]
+        rows: PathBuf,
+        /// The directory the rows are read through a scratch store in.
+        #[arg(long)]
+        scratch: PathBuf,
+        /// The first submit the runs keep, in milliseconds since the Unix epoch: the runs before
+        /// the window teach the placer.
+        #[arg(long)]
+        from_ms: u64,
+        /// The start of the window the replay measures, in milliseconds since the Unix epoch.
+        #[arg(long)]
+        window_ms: u64,
+        /// The end of the window, in milliseconds since the Unix epoch.
+        #[arg(long)]
+        to_ms: u64,
+        /// The runs to write; a name ending in `.gz` is written compressed.
         #[arg(long)]
         out: PathBuf,
     },
@@ -252,6 +278,34 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
                 converted.not_run,
                 converted.other_host,
                 converted.before_cut,
+            )?;
+        }
+        Command::Runs {
+            rows,
+            scratch,
+            from_ms,
+            window_ms,
+            to_ms,
+            out: to,
+        } => {
+            let span = Span {
+                from_ms: *from_ms,
+                window_ms: *window_ms,
+                to_ms: *to_ms,
+            };
+            let converted = runs_rows::convert(&read(rows)?, scratch, span)?;
+            write(to, &runs::write(&converted.runs))?;
+            writeln!(
+                out,
+                "{} job rows: {} runs on {} hosts; {} did not run, {} needed the whole host, {} ran \
+                 outside the Linux x86-64 pool, {} were submitted outside the span",
+                converted.read,
+                converted.runs.runs.len(),
+                converted.runs.hosts.len(),
+                converted.not_run,
+                converted.whole_host,
+                converted.other_host,
+                converted.outside,
             )?;
         }
         Command::Run {

@@ -199,7 +199,7 @@ fn job_of(line: &str, series: bool) -> Option<Job> {
 
 /// `Some(None)` for `-`, `Some(Some(series))` for a well-formed series as [`series_text`]
 /// writes it, `None` for anything else.
-fn series_of(text: &str) -> Option<Option<CpuSeries>> {
+pub(crate) fn series_of(text: &str) -> Option<Option<CpuSeries>> {
     if text == "-" {
         return Some(None);
     }
@@ -225,7 +225,7 @@ fn series_of(text: &str) -> Option<Option<CpuSeries>> {
 
 /// A series as a trace writes it: `-` when absent, else its granularity, its run, `whole` or
 /// `partial`, and its points, separated by colons.
-fn series_text(series: Option<&CpuSeries>) -> String {
+pub(crate) fn series_text(series: Option<&CpuSeries>) -> String {
     series.map_or_else(
         || "-".to_owned(),
         |series| {
@@ -242,12 +242,12 @@ fn series_text(series: Option<&CpuSeries>) -> String {
 }
 
 /// A decimal number.
-fn number<T: FromStr>(text: &str) -> Option<T> {
+pub(crate) fn number<T: FromStr>(text: &str) -> Option<T> {
     text.parse().ok()
 }
 
 /// `Some(None)` for `-`, `Some(Some(n))` for a decimal number, `None` for anything else.
-fn absent_or<T: FromStr>(text: &str) -> Option<Option<T>> {
+pub(crate) fn absent_or<T: FromStr>(text: &str) -> Option<Option<T>> {
     if text == "-" {
         Some(None)
     } else {
@@ -290,7 +290,7 @@ pub fn write(jobs: &[Job]) -> String {
 }
 
 /// A value as a trace writes it: the number, or `-` when absent.
-fn shown<T: ToString>(value: Option<T>) -> String {
+pub(crate) fn shown<T: ToString>(value: Option<T>) -> String {
     value.map_or_else(|| "-".to_owned(), |value| value.to_string())
 }
 

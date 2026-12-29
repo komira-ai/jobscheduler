@@ -111,6 +111,53 @@ fn an_export_converts_to_a_trace_that_replays_compressed_or_not() {
     );
 }
 
+/// `args` as the borrowed strings [`said`] takes.
+fn borrowed(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// Asserts that `runs` reads the store's rows (compressed or not), writes the runs of a placement
+/// replay at the span's origin and window, and says what it counted; and that rows it cannot read
+/// are an error.
+#[test]
+fn runs_turns_store_rows_into_the_runs_of_a_placement_replay() {
+    let scratch = Scratch::new("runs");
+    let rows = scratch.put("rows.tsv", b"");
+    let packed = scratch.path("runs.gz");
+    let dir = scratch.path("");
+    let args = |rows: &str, out: &str| {
+        let span = [
+            "--from-ms",
+            "1000",
+            "--window-ms",
+            "2000",
+            "--to-ms",
+            "3000",
+        ];
+        let mut args = vec!["runs", "--rows", rows, "--scratch", dir.as_str()];
+        args.extend(span);
+        args.extend(["--out", out]);
+        args.into_iter().map(str::to_owned).collect::<Vec<String>>()
+    };
+    let written = args(&rows, &packed);
+    assert_eq!(
+        said(&borrowed(&written)).unwrap(),
+        "0 job rows: 0 runs on 0 hosts; 0 did not run, 0 needed the whole host, 0 ran outside \
+         the Linux x86-64 pool, 0 were submitted outside the span\n"
+    );
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(std::fs::File::open(&packed).unwrap()),
+        &mut text,
+    )
+    .unwrap();
+    let runs = js_cpu_replay::runs::parse(&text).unwrap();
+    assert_eq!((runs.origin_ms, runs.window_ms), (1000, (1000, 2000)));
+    let bad = scratch.put("bad.tsv", b"job/a no tab");
+    let refused = args(&bad, &scratch.path("runs.txt"));
+    assert!(matches!(said(&borrowed(&refused)), Err(Error::Rows(_))));
+}
+
 /// [`RECORD`] with the series its host recorded: five points of 2 s at 2 cores.
 const RECORD_WITH_SERIES: &str = "{\"booked\":{\"cpuMillis\":\"1000\",\"memoryBytes\":\"4294967296\"},\
     \"endedAtMs\":\"20000\",\"hostId\":\"node-1\",\"jobId\":\"a\",\"queueWaitMs\":\"0\",\
