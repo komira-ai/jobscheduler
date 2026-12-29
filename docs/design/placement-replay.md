@@ -167,14 +167,18 @@ To refresh it:
    `alloc/` rows of every allocation freed from the teaching start to a few hours after the window (by the freed index
    `idx/alloc/freed/<store-clock nanoseconds>/<id>`), and every `node/` row, each as `key<TAB>base64(value)`. The
    export names hosts, targets and paths: keep it out of the repository.
-2. `js-cpu-replay runs --rows <rows file> --scratch <directory> --from-ms <teaching start> --window-ms <window start>
-   --to-ms <window end> --keep-taught 64 --keep-before-ms <first opening> --hosts <sampled hosts> --out
-   crates/js-cpu-replay/tests/fixtures/placement.runs.gz` (times in milliseconds since the Unix epoch; hosts by their
-   number in the conversion, from 1, in the order of their names). The file it writes holds numbers and the words of
-   its format only; check it with `zcat` before committing it.
+2. Convert it (times in milliseconds since the Unix epoch; hosts by their number in the conversion, from 1, in the order
+   of their names):
+
+   ```sh
+   js-cpu-replay runs --rows ROWS_FILE --scratch SCRATCH_DIR --from-ms TEACHING_START \
+     --window-ms WINDOW_START --to-ms WINDOW_END --keep-taught 64 --keep-before-ms FIRST_OPENING \
+     --hosts SAMPLED_HOSTS --out crates/js-cpu-replay/tests/fixtures/placement.runs.gz
+   ```
+
+   The file it writes holds numbers and the words of its format only; check it with `zcat` before committing it.
 3. Set the parts (`EVENING`, `NIGHT` in `placement_replay.rs`) to windows that open where the farm had next to no run
-   waiting,
-   run the test, and write the figures it prints into each part's baseline.
+   waiting, run the test, and write the figures it prints into each part's baseline.
 4. Check the hosts' capacities in its report against the server's `js_host_memory_capacity_bytes` and
    `js_host_cpu_capacity_millicores`.
 
@@ -196,3 +200,10 @@ To refresh it:
   behaviour.
 - Passes run on the tick alone; the server also runs one soon after a submit or a beat, so the replay's runs wait up to
   a tick longer. Runs that arrive after a part are left out, so its drain is lighter than the farm's was.
+
+## 8. The rule for placement fixes
+
+A pull request that changes how the placer books or admits CPU or memory to fix an incident adds that incident as a
+replay case of this harness, in a commit of its own that comes first, so that its failing run shows; the fix follows in
+a later commit. There is no waiver. The gate is what checks it: the case fails on the placer before the fix and passes
+after it.

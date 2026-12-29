@@ -269,6 +269,19 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
         ),
         None,
     );
+    // Linux, but not x86-64: outside the pool as the Mac is.
+    source.host(
+        "arm-1",
+        (
+            Some(shape(
+                64_000,
+                128 * GIB,
+                &[("os", "linux"), ("arch", "aarch64")],
+            )),
+            None,
+        ),
+        None,
+    );
     source.host("node-z", (None, None), None);
     // In the pool, and runs nothing: left out, and the hosts after it numbered without it.
     source.host("node-0", (Some(shape(8_000, 16 * GIB, &LINUX)), None), None);
@@ -529,6 +542,7 @@ fn an_allocation_row_that_does_not_read_is_named_by_its_job() {
 fn only_a_short_lowercase_word_is_readable() {
     assert!(readable("mojo_compile"));
     assert!(readable("a"));
+    assert!(readable("x86_64"));
     assert!(readable(&"a".repeat(40)));
     assert!(!readable(&"a".repeat(41)));
     assert!(!readable(""));

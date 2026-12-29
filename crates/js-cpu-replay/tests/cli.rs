@@ -371,6 +371,26 @@ fn an_output_that_refuses_is_an_error_of_each_command() {
     let records = scratch.put("records.jsonl", RECORD.as_bytes());
     let trace = scratch.put("trace.txt", TRACE.as_bytes());
     let out = scratch.path("out.txt");
+    let rows = scratch.put("rows.tsv", b"");
+    let dir = scratch.path("");
+    let runs = vec![
+        "runs",
+        "--rows",
+        rows.as_str(),
+        "--scratch",
+        dir.as_str(),
+        "--from-ms",
+        "1000",
+        "--window-ms",
+        "2000",
+        "--to-ms",
+        "3000",
+        "--out",
+        out.as_str(),
+    ];
+    // Thinned, the first line written is the one that says how many were dropped.
+    let mut thinned = runs.clone();
+    thinned.extend(["--keep-taught", "64", "--keep-before-ms", "1500"]);
     for args in [
         vec![
             "convert",
@@ -382,6 +402,8 @@ fn an_output_that_refuses_is_an_error_of_each_command() {
             out.as_str(),
         ],
         vec!["run", trace.as_str()],
+        runs.clone(),
+        thinned,
     ] {
         let error = run(&parse(&args), &mut Refusing).unwrap_err();
         assert_eq!(error.to_string(), "cannot write the output: refused");
