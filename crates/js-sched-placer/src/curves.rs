@@ -217,13 +217,12 @@ pub enum TermSource {
     /// Its own class's curve at its age.
     Class,
     /// Its target class's curve at its age (its sibling actions'): its own class has kept no CPU
-    /// run that long.
+    /// run.
     Target,
-    /// Its kind's curve at its age: neither its own class nor its target class has kept a CPU run
-    /// that long.
+    /// Its kind's curve at its age: neither its own class nor its target class has kept a CPU run.
     Kind,
-    /// Its flat figure for 62 s: none of its classes has kept a CPU run, or it is at least as old
-    /// as every run they keep.
+    /// Its flat figure for 62 s: none of its classes has kept a CPU run, or it has outlived every
+    /// run of the one it is read by.
     Flat,
     /// Its flat booking for its life: it named its CPU, or its record has not been read.
     Named,

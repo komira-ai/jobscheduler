@@ -1,0 +1,10 @@
+Install the services (root), or with --uninstall take their units away
+
+Usage: js-mdm install [OPTIONS] --config <CONFIG>
+
+Options:
+      --config <CONFIG>    The settings file
+      --bin-dir <BIN_DIR>  Where `fetch` put the archives
+      --uninstall          Stop and disable the units and move their files aside; state and secrets stay
+      --apply              Act; without it the plan is printed
+  -h, --help               Print help

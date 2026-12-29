@@ -174,8 +174,8 @@ is corrected by the host's reading (section 3), not by a margin, and no rule is 
 128 points of a period, each point the recency-weighted mean of what the kept runs used there, a run that had ended
 left out of the points past its end rather than counted 0, rounded to the nearest millicore, with
 no floor (the 250 m step and the clamp of the earlier slot curve are gone), and held to the host's cores per point where a
-host judges it ([curve-sum.md](curve-sum.md), sections 2 and 3). A job past the end of its class's curve is read by its target
-class's and then its kind's when they last longer; one none of whose classes has a point at its age is its flat number for 62 s; its memory is its flat memory figure for as long as it runs (item 8).
+host judges it ([curve-sum.md](curve-sum.md), sections 2 and 3). A job whose class has no kept run, or that has outlived every
+kept run, is its flat number for 62 s; its memory is its flat memory figure for as long as it runs (item 8).
 - **Why the mean of each slot, not its 90th percentile (REPLAY, below).** While the checks gated the curve, only a
   shaped class booked one, and its 90th percentile per slot was its burst where the burst came. Booked for every
   class, the 90th percentile sits near a class's burst wherever its runs' bursts land: the curves booked 3.02 times
@@ -294,7 +294,7 @@ learned less with every full host, the opposite of what the reading corrects.
     whose last run ended earliest go first);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
-  - a job that has outlived every kept run of its class, its target class and (under `--placement-kind-curves on`) its kind;
+  - a job that has outlived every kept run of its class;
   - every class while the mode is `off` or `shadow`.
 - **A job's stored booking is always its flat booking.** It is the figure the allocation records, the agent's
   `cpu.weight`, and what `Capacity::has_room` sums (`crates/js-jobs/src/record.rs:594`): the median of the last 32 runs' mean
@@ -369,9 +369,8 @@ steps, and a maximum over any interval, a fit and a search for a start are exact
 term_j(s) = max(0, curve_j(s) + fade(s) x c_j)               a job's curve, its own correction fading out
 total(s)  = max(0, sum_j term_j(s) + L + fade(s) x h)        the host's sum
 ```
-- A job with no curve (none of its class, target class and kind has a kept run with a point at its age, it named its CPU,
-  or its start is not known) is its flat number for the first 62 s of every walk and nothing after. A job past the end of
-  the curve it is read by is read by the next of its classes that lasts longer ([curve-sum.md](curve-sum.md), section 3).
+- A job with no curve (its class has no kept run, it named its CPU, or it has outlived every run it is read from, or its
+  start is not known) is its flat number for the first 62 s of every walk and nothing after.
 - `L` is what the scheduler books beyond the jobs: the host's leases and VMs, less the jobs' flat numbers, never below 0,
   constant in `s`.
 - `h` is the host term, signed, one per host: the newest reading window's mean demand, less the sum of the terms at 0 of

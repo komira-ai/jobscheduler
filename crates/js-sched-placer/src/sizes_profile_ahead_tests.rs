@@ -151,10 +151,9 @@ fn a_class_with_memory_runs_gives_its_term_in_bytes() {
 /// [`Ahead::term`]). A class never seen is charged the cold figures of the server (two cores, 4
 /// GiB), its term [`FLAT_TERM_MS`] long; a class with runs but a job older than every one of them
 /// has the median of its runs' mean CPU as sampled (999 millicores: the CPU time over the wall time
-/// the job records hold) and of their memory samples (1 GiB) the same way, and so has a job
-/// exactly as old as its longest run, which no class of it has a point for. Catches a flat term
-/// that is not the history's, one that lasts past the fade, and a job that has outlived its runs
-/// read as ended.
+/// the job records hold) and of their memory samples (1 GiB) the same way, and a job as old as its
+/// longest run has an empty term, not a flat one. Catches a flat term that is not the history's,
+/// one that lasts past the fade, and a job that has outlived its runs read as ended.
 #[test]
 fn a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() {
     let tables = Tables::new();
@@ -187,11 +186,8 @@ fn a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() {
         (None, true, GIB)
     );
     let ended = ahead(&sizes, &tables, "both", (Resource::Cpu, 20_000));
-    assert_eq!(
-        (ended.curve.as_ref(), ended.has_run, ended.flat),
-        (None, true, 999)
-    );
-    assert_eq!(ended.term(), JobCurve::held(999, FLAT_TERM_MS));
+    assert!(ended.curve.as_ref().is_some_and(JobCurve::is_empty));
+    assert!(ended.term().is_empty());
 }
 
 /// Asserts that nothing is read while no host's bounds are known (a job's flat figure is held to
@@ -564,21 +560,20 @@ fn a_job_is_read_by_one_curve_to_its_end_and_by_the_next_from_there() {
     }
 }
 
-/// Asserts a job that has outlived its own class's runs, and is read by its target class's, is read
-/// by its kind's from where the target class's end, and that a job still within its own class's
-/// runs is read by its target's and then its kind's from where they end: the action's own run held
-/// 1 GiB for 10 s, the target's other run 2 GiB for 20 s and the kind's other run 3 GiB for 30 s.
-/// The action 15 s old is charged 2 GiB for 5 s and 3 GiB for the 10 s after; at 5 s old, still
-/// within its own run, 1 GiB for 5 s, 2 GiB for the 10 s after and 3 GiB for the 10 s after that;
-/// and under `--placement-kind-curves shadow`, which books nothing by a kind, 15 s old, 2 GiB for
-/// 5 s, and 5 s old, 1 GiB for 5 s and 2 GiB for 10. Catches the kind read past the end of the
-/// class's own runs and left out for a job on its second history, and a job read by its own
-/// class's runs charged nothing past them, though once that old it is charged its kin's.
+/// Asserts a job of an action that has kept a run is read by that class alone, and a job of a new
+/// action by its target class's curve and then its kind's from where the target class's end. The
+/// action `own` kept a run of 1 GiB for 10 s (under the target `t`), the action `near` of the target
+/// `u` a run of 2 GiB for 20 s and the action `far` of another target 3 GiB for 30 s. A job of `own` 5 s old
+/// is charged 1 GiB for 5 s and nothing after; one 15 s old has no curve and a flat figure of 1 GiB.
+/// A new action of the target `u`, 15 s old, is charged 2 GiB for 5 s and 3 GiB for the 10 s after;
+/// at 5 s old, 2 GiB for 15 s and 3 GiB for 10; and under `--placement-kind-curves shadow`, which
+/// books nothing by a kind, 2 GiB for 5 s and 2 GiB for 15. Catches the kind or the target read past
+/// the end of an action's own runs, and a new action charged nothing past its target class's.
 #[test]
-fn a_job_past_its_own_runs_is_read_by_its_target_and_then_by_its_kind() {
+fn a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_its_target_then_kind() {
     let gib = |held: &[u64]| held.iter().map(|gib| gib * GIB).collect::<Vec<u64>>();
     let after = [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];
-    let young = [[1; 5].as_slice(), &[2; 10], &[3; 10]].concat();
+    let young = [[2; 15].as_slice(), &[3; 10]].concat();
     for (kinds, left, within) in [
         (KindCurves::On, gib(&after), gib(&young)),
         (KindCurves::Shadow, gib(&after[..5]), gib(&young[..15])),
@@ -587,63 +582,78 @@ fn a_job_past_its_own_runs_is_read_by_its_target_and_then_by_its_kind() {
         let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
         let runs = [
             ("own", "t", 10, 1_024),
-            ("near", "t", 20, 2_048),
-            ("far", "u", 30, 3_072),
+            ("near", "u", 20, 2_048),
+            ("far", "v", 30, 3_072),
         ];
         for (key, target, secs, mib) in runs {
             let spec = spec_of_action(key, (target, "kind"));
             let run = memory_run_of(&tables, (key, spec), (1, &vec![mib; secs]));
             assert!(sizes.observe(&run, bk()), "{key}");
         }
-        let job = queued_spec(&tables, "job", spec_of_action("own", ("t", "kind")));
-        let keys = JobSizes::mean_keys_of(&job);
-        let held = |age_ms: u64| {
-            let read = read(&sizes, &keys, (Resource::Memory, age_ms)).curve;
-            read.map(|curve| curve.values().to_vec())
+        let held = |action: &str, target: &str, age_ms: u64| {
+            let spec = spec_of_action(action, (target, "kind"));
+            let job = queued_spec(&tables, &format!("job-{action}-{age_ms}"), spec);
+            let keys = JobSizes::mean_keys_of(&job);
+            let read = read(&sizes, &keys, (Resource::Memory, age_ms));
+            (
+                read.curve.map(|curve| curve.values().to_vec()),
+                read.has_run,
+            )
         };
-        assert_eq!(held(15_000), Some(left), "{kinds:?}");
-        assert_eq!(held(5_000), Some(within), "{kinds:?}");
+        assert_eq!(
+            held("own", "t", 5_000),
+            (Some(gib(&[1; 5])), true),
+            "{kinds:?}"
+        );
+        assert_eq!(held("own", "t", 15_000), (None, true), "{kinds:?}");
+        assert_eq!(held("fresh", "u", 15_000), (Some(left), true), "{kinds:?}");
+        assert_eq!(held("fresh", "u", 5_000), (Some(within), true), "{kinds:?}");
     }
 }
 
-/// Asserts CPU follows the same chain as memory: the action's own run used a core for 10 s, its
-/// target's other run 2 cores for 20 s and its kind's other run 3 cores for 30 s (a point a
-/// second). The action 15 s old, past its own run, is read by its target class: 2 cores for 5 s
-/// and its kind's 3 cores for the 10 s after; at 5 s old, still within its own run, by its own
-/// class: a core for 5 s, 2 cores for the 10 s after and 3 cores for the 10 s after that; and
-/// under `--placement-kind-curves shadow`, which books nothing by a kind, 15 s old, 2 cores for 5
-/// s, and 5 s old, a core for 5 s and 2 cores for 10. Catches a CPU term that ends with the
-/// first of its classes' curves, though once that old the job is charged by the next, and a job
-/// past its own class's runs charged its flat figure while its kin have run that long.
+/// Asserts a job of an action that has kept a CPU run is read by that class alone, as its memory
+/// is, in every kind mode: the action `own` kept a run of a core for 10 s, the action `near` of
+/// the same target `t` a run of 2 cores for 20 s and the action `far` of another target 3 cores
+/// for 30 s, all of the kind `kind`. A job of `own` 5 s old is charged a core for 5 s and nothing
+/// after, by its class; one 15 s old has no curve and is charged its flat figure for 62 s. Catches
+/// the target or the kind read past the end of an action's own CPU runs, whose late part is the
+/// longest runs of its kin.
 #[test]
-fn a_job_past_its_own_cpu_runs_is_read_by_its_target_and_then_by_its_kind() {
-    let cores = |held: &[u64]| held.iter().map(|cores| cores * 1_000).collect::<Vec<u64>>();
-    let after = [2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3];
-    let young = [[1; 5].as_slice(), &[2; 10], &[3; 10]].concat();
-    for (kinds, left, within) in [
-        (KindCurves::On, cores(&after), cores(&young)),
-        (KindCurves::Shadow, cores(&after[..5]), cores(&young[..15])),
-    ] {
+fn a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() {
+    for kinds in [KindCurves::On, KindCurves::Shadow, KindCurves::Off] {
         let tables = Tables::new();
         let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
         let runs = [
             ("own", "t", 10, 16),
             ("near", "t", 20, 32),
-            ("far", "u", 30, 48),
+            ("far", "v", 30, 48),
         ];
         for (key, target, secs, sixteenths) in runs {
             let spec = spec_of_action(key, (target, "kind"));
             let run = series_run_of(&tables, (key, spec), (&vec![sixteenths; secs], 1));
             assert!(sizes.observe(&run, bk()), "{key}");
         }
-        let job = queued_spec(&tables, "job", spec_of_action("own", ("t", "kind")));
+        let job = queued_spec(&tables, "job-own", spec_of_action("own", ("t", "kind")));
         let keys = JobSizes::mean_keys_of(&job);
-        let held = |age_ms: u64| {
-            let read = read(&sizes, &keys, (Resource::Cpu, age_ms));
-            let values = read.curve.map(|curve| curve.values().to_vec());
-            (values, read.source)
-        };
-        assert_eq!(held(15_000), (Some(left), TermSource::Target), "{kinds:?}");
-        assert_eq!(held(5_000), (Some(within), TermSource::Class), "{kinds:?}");
+        let young = read(&sizes, &keys, (Resource::Cpu, 5_000));
+        assert_eq!(
+            (
+                young.curve.map(|curve| curve.values().to_vec()),
+                young.source
+            ),
+            (Some(vec![1_000; 5]), TermSource::Class),
+            "{kinds:?}"
+        );
+        let past = read(&sizes, &keys, (Resource::Cpu, 15_000));
+        assert_eq!(
+            (past.curve.as_ref(), past.has_run, past.source),
+            (None, true, TermSource::Flat),
+            "{kinds:?}"
+        );
+        assert_eq!(
+            past.term(),
+            JobCurve::held(past.flat, FLAT_TERM_MS),
+            "{kinds:?}"
+        );
     }
 }

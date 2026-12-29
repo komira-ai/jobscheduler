@@ -49,9 +49,7 @@ pub struct CurveFlags {
     /// class its size-fallback label names): `off` teaches kinds nothing and reads no kind curve;
     /// `shadow` also teaches each run to its kind and records with each placement the kind curve
     /// the job would have booked, booking flat; `on` (the default) books that kind curve as a
-    /// class curve is booked, and charges a job read by its class's or its target class's CPU
-    /// curve its kind's from where that curve ends, when the kind's lasts longer. Nothing is read
-    /// under `--placement-curves off`. Needs
+    /// class curve is booked. Nothing is read under `--placement-curves off`. Needs
     /// `--agent-pool-config`.
     #[arg(long, default_value = "on", value_parser = kind_curves)]
     pub placement_kind_curves: KindCurves,

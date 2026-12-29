@@ -1,0 +1,14 @@
+`js-bundle`: pack a directory into a darwin bundle, print one, verify one, or push one to a registry
+
+Usage: js-bundle <COMMAND>
+
+Commands:
+  pack     Packs directories into a bundle in a new layout directory and prints the manifest digest
+  inspect  Prints a bundle's manifest and config
+  verify   Checks a bundle: the manifest, every blob's digest and length, the media types, the config, and every layer extracted into a scratch directory under the format's rules
+  push     Puts a bundle into a registry under a tag, and prints `pushed` or `unchanged` with the reference by digest. A tag that already names another manifest is refused and left as it is
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help (see more with '--help')
+  -V, --version  Print version

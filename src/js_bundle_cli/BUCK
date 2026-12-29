@@ -1,0 +1,150 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_binary", "mojo_library")
+load("//:buildrules.lock.bzl", "PACKAGES")
+
+# The `js-bundle` program, in Mojo (docs/design/mojo-jobscheduler.md, step J33): the port of the Rust crate
+# `js-bundle-cli`. The library `js_bundle_cli` holds all of it: the command line (komira's `cli_flags` with what clap
+# does and it does not), the help and usage texts, `pack`, `inspect`, `verify` and `push` over `js_bundle` (the format)
+# and `js_oci` (the layout reader and the registry client), and `run_with`, the whole program over its arguments, its two
+# streams and the `Services` it takes from outside. The binary `js-bundle` only forwards `main` to it.
+#
+# `buck2 build //src/js_bundle_cli:js_bundle_cli` runs every test of `test_srcs` and the examples of README.md, and
+# makes the package only once they all pass; `buck2 build //src/js_bundle_cli:js-bundle` makes the program.
+mojo_library(
+    name = "js_bundle_cli",
+    srcs = glob(["js_bundle_cli/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_alert:js_alert",
+        "//src/js_bundle:js_bundle",
+        "//src/js_oci:js_oci",
+        "//src/js_types:js_types",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/connect:connect",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
+        "komira//src/grpc:grpc",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/http_server:http_server",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/oci:oci",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/retry:retry",
+        "komira//src/runtime_paths:runtime_paths",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/supervisor:supervisor",
+        "komira//src/sync:sync",
+        "komira//src/tar:tar",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+        "komira//third_party/s2n-tls:s2n",
+    ],
+    test_srcs = [
+        "tests/test_annotations.mojo",
+        "tests/test_config_golden.mojo",
+        "tests/test_edges.mojo",
+        "tests/test_errors.mojo",
+        "tests/test_help_goldens.mojo",
+        "tests/test_inspect.mojo",
+        "tests/test_pack.mojo",
+        "tests/test_pack_flags.mojo",
+        "tests/test_parse.mojo",
+        "tests/test_push.mojo",
+        "tests/test_registry_dial.mojo",
+        "tests/test_services.mojo",
+        "tests/test_text.mojo",
+        "tests/test_verify.mojo",
+        "tests/test_verify_damage.mojo",
+    ],
+    # The Rust program's help pages, usage errors and the config of its sample bundle, as it prints and writes them.
+    test_data = {
+        "tests/test_config_golden.mojo": {
+            "golden/config.json": "//crates/js-bundle-cli:config.json",
+        },
+        "tests/test_help_goldens.mojo": {
+            "golden/help/help-pack.txt": "//crates/js-bundle-cli:help.help-pack.txt",
+            "golden/help/help-push.txt": "//crates/js-bundle-cli:help.help-push.txt",
+            "golden/help/help.txt": "//crates/js-bundle-cli:help.help.txt",
+            "golden/help/js-bundle-inspect.short.txt": "//crates/js-bundle-cli:help.js-bundle-inspect.short.txt",
+            "golden/help/js-bundle-inspect.txt": "//crates/js-bundle-cli:help.js-bundle-inspect.txt",
+            "golden/help/js-bundle-pack.short.txt": "//crates/js-bundle-cli:help.js-bundle-pack.short.txt",
+            "golden/help/js-bundle-pack.txt": "//crates/js-bundle-cli:help.js-bundle-pack.txt",
+            "golden/help/js-bundle-push.short.txt": "//crates/js-bundle-cli:help.js-bundle-push.short.txt",
+            "golden/help/js-bundle-push.txt": "//crates/js-bundle-cli:help.js-bundle-push.txt",
+            "golden/help/js-bundle-verify.short.txt": "//crates/js-bundle-cli:help.js-bundle-verify.short.txt",
+            "golden/help/js-bundle-verify.txt": "//crates/js-bundle-cli:help.js-bundle-verify.txt",
+            "golden/help/js-bundle.short.txt": "//crates/js-bundle-cli:help.js-bundle.short.txt",
+            "golden/help/js-bundle.txt": "//crates/js-bundle-cli:help.js-bundle.txt",
+            "golden/usage/inspect-digest-without-value.txt": "//crates/js-bundle-cli:usage.inspect-digest-without-value.txt",
+            "golden/usage/inspect-no-layout.txt": "//crates/js-bundle-cli:usage.inspect-no-layout.txt",
+            "golden/usage/inspect-two-layouts.txt": "//crates/js-bundle-cli:usage.inspect-two-layouts.txt",
+            "golden/usage/no-verb.txt": "//crates/js-bundle-cli:usage.no-verb.txt",
+            "golden/usage/pack-annotation-shape.txt": "//crates/js-bundle-cli:usage.pack-annotation-shape.txt",
+            "golden/usage/pack-entrypoint-shape.txt": "//crates/js-bundle-cli:usage.pack-entrypoint-shape.txt",
+            "golden/usage/pack-env-no-op.txt": "//crates/js-bundle-cli:usage.pack-env-no-op.txt",
+            "golden/usage/pack-env-no-value.txt": "//crates/js-bundle-cli:usage.pack-env-no-value.txt",
+            "golden/usage/pack-env-unknown-op.txt": "//crates/js-bundle-cli:usage.pack-env-unknown-op.txt",
+            "golden/usage/pack-license-shape.txt": "//crates/js-bundle-cli:usage.pack-license-shape.txt",
+            "golden/usage/pack-missing-required.txt": "//crates/js-bundle-cli:usage.pack-missing-required.txt",
+            "golden/usage/pack-network-twice.txt": "//crates/js-bundle-cli:usage.pack-network-twice.txt",
+            "golden/usage/pack-network-unknown.txt": "//crates/js-bundle-cli:usage.pack-network-unknown.txt",
+            "golden/usage/pack-out-twice.txt": "//crates/js-bundle-cli:usage.pack-out-twice.txt",
+            "golden/usage/pack-read-unknown.txt": "//crates/js-bundle-cli:usage.pack-read-unknown.txt",
+            "golden/usage/pack-tree-shape.txt": "//crates/js-bundle-cli:usage.pack-tree-shape.txt",
+            "golden/usage/push-no-to.txt": "//crates/js-bundle-cli:usage.push-no-to.txt",
+            "golden/usage/push-password-file-without-user.txt": "//crates/js-bundle-cli:usage.push-password-file-without-user.txt",
+            "golden/usage/push-user-without-password-file.txt": "//crates/js-bundle-cli:usage.push-user-without-password-file.txt",
+            "golden/usage/unknown-flag.txt": "//crates/js-bundle-cli:usage.unknown-flag.txt",
+            "golden/usage/unknown-verb.txt": "//crates/js-bundle-cli:usage.unknown-verb.txt",
+            "golden/usage/verify-no-scratch.txt": "//crates/js-bundle-cli:usage.verify-no-scratch.txt",
+            "golden/usage/verify-scratch-without-value.txt": "//crates/js-bundle-cli:usage.verify-scratch-without-value.txt",
+        },
+    },
+    visibility = ["PUBLIC"],
+)
+
+# The version `js-bundle --version` prints and `pack` writes into the config as `built.tool` (js_bundle_cli/version.mojo
+# reads it as the define JS_VERSION): the workspace version of Cargo.toml, which the Rust program prints, read from the
+# generated table.
+JS_VERSION = PACKAGES["js-bundle-cli"]["version"]
+
+# The program: `main.mojo` forwards to `js_bundle_cli` and holds nothing else.
+mojo_binary(
+    name = "js-bundle",
+    srcs = ["main.mojo"],
+    defines = ["JS_VERSION=" + JS_VERSION],
+    deps = [":js_bundle_cli"],
+    visibility = ["PUBLIC"],
+)

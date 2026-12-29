@@ -1,5 +1,5 @@
 //! Whether the oldest queued job's CPU has room on the hosts the walk judges by their sums
-//! ([`super::curve_room`]): the job read as the walk reads a queued job (its classes' curve from
+//! ([`super::curve_room`]): the job read as the walk reads a queued job (its class's curve from
 //! age 0, or its flat figure for 62 s), tested against each curve host's table as the walk built it
 //! and before it placed anything, as a placement is tested ([`super::curve_table::HostTable::fits`]).
 //! It fits when it fits some host's table. The pass tells it to `/metrics` with the job's wait

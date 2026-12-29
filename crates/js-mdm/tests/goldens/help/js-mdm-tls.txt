@@ -1,0 +1,8 @@
+The TLS certificate over ACME DNS-01 and its renewal (root). Only the checks before the plan refuse without changing anything: the plan runs in two parts, and when the certificate is not there after the issuing unit ran, the run fails (exit 1) with the units already written; run it again once the cause is fixed
+
+Usage: js-mdm tls [OPTIONS] --config <CONFIG>
+
+Options:
+      --config <CONFIG>  The settings file
+      --apply            Act; without it the plan is printed
+  -h, --help             Print help
