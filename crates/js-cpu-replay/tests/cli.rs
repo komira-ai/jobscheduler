@@ -111,6 +111,81 @@ fn an_export_converts_to_a_trace_that_replays_compressed_or_not() {
     );
 }
 
+/// `args` as the borrowed strings [`said`] takes.
+fn borrowed(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+/// Asserts that `runs` reads the store's rows (compressed or not), writes the runs of a placement
+/// replay at the span's origin and window, and says what it counted; and that rows it cannot read
+/// are an error.
+#[test]
+fn runs_turns_store_rows_into_the_runs_of_a_placement_replay() {
+    let scratch = Scratch::new("runs");
+    let rows = scratch.put("rows.tsv", b"");
+    let packed = scratch.path("runs.gz");
+    let dir = scratch.path("");
+    let args = |rows: &str, out: &str| {
+        let span = [
+            "--from-ms",
+            "1000",
+            "--window-ms",
+            "2000",
+            "--to-ms",
+            "3000",
+        ];
+        let mut args = vec!["runs", "--rows", rows, "--scratch", dir.as_str()];
+        args.extend(span);
+        args.extend(["--out", out]);
+        args.into_iter().map(str::to_owned).collect::<Vec<String>>()
+    };
+    let written = args(&rows, &packed);
+    assert_eq!(
+        said(&borrowed(&written)).unwrap(),
+        "0 job rows: 0 runs on 0 hosts; 0 did not run, 0 needed the whole host, 0 ran outside \
+         the Linux x86-64 pool, 0 were submitted outside the span; 0 hosts of the pool ran none\n"
+    );
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(std::fs::File::open(&packed).unwrap()),
+        &mut text,
+    )
+    .unwrap();
+    let runs = js_cpu_replay::runs::parse(&text).unwrap();
+    assert_eq!((runs.origin_ms, runs.window_ms), (1000, (1000, 2000)));
+    let bad = scratch.put("bad.tsv", b"job/a no tab");
+    let refused = args(&bad, &scratch.path("runs.txt"));
+    assert!(matches!(said(&borrowed(&refused)), Err(Error::Rows(_))));
+    // Thinned before a time: the line says how many were dropped.
+    let mut thinned = args(&rows, &scratch.path("thinned.txt"));
+    thinned.extend(["--keep-taught", "64", "--keep-before-ms", "1500"].map(str::to_owned));
+    assert_eq!(
+        said(&borrowed(&thinned)).unwrap(),
+        "kept the last 64 runs of each class, target and kind of those that ended before 1500: 0 \
+         dropped\n0 job rows: 0 runs on 0 hosts; 0 did not run, 0 needed the whole host, 0 ran \
+         outside the Linux x86-64 pool, 0 were submitted outside the span; 0 hosts of the pool ran none\n"
+    );
+    // A sample of hosts, from 1: a host the pool does not have is refused by name (these rows have
+    // no host at all; `tests/runs_rows.rs` keeps the hosts of a pool that has them), and 0 does
+    // not parse.
+    let mut sampled = args(&rows, &scratch.path("sampled.txt"));
+    sampled.extend(["--hosts", "1,3"].map(str::to_owned));
+    assert_eq!(
+        said(&borrowed(&sampled)).unwrap_err().to_string(),
+        "--hosts 1: the pool has 0 hosts"
+    );
+    sampled.extend(["--hosts", "0"].map(str::to_owned));
+    let line = std::iter::once("js-cpu-replay").chain(borrowed(&sampled));
+    assert!(Cli::try_parse_from(line).is_err());
+    // Either without the other is refused.
+    for half in [["--keep-taught", "64"], ["--keep-before-ms", "1500"]] {
+        let mut alone = args(&rows, &scratch.path("alone.txt"));
+        alone.extend(half.map(str::to_owned));
+        let line = std::iter::once("js-cpu-replay").chain(borrowed(&alone));
+        assert!(Cli::try_parse_from(line).is_err(), "{half:?}");
+    }
+}
+
 /// [`RECORD`] with the series its host recorded: five points of 2 s at 2 cores.
 const RECORD_WITH_SERIES: &str = "{\"booked\":{\"cpuMillis\":\"1000\",\"memoryBytes\":\"4294967296\"},\
     \"endedAtMs\":\"20000\",\"hostId\":\"node-1\",\"jobId\":\"a\",\"queueWaitMs\":\"0\",\
@@ -301,6 +376,26 @@ fn an_output_that_refuses_is_an_error_of_each_command() {
     let records = scratch.put("records.jsonl", RECORD.as_bytes());
     let trace = scratch.put("trace.txt", TRACE.as_bytes());
     let out = scratch.path("out.txt");
+    let rows = scratch.put("rows.tsv", b"");
+    let dir = scratch.path("");
+    let runs = vec![
+        "runs",
+        "--rows",
+        rows.as_str(),
+        "--scratch",
+        dir.as_str(),
+        "--from-ms",
+        "1000",
+        "--window-ms",
+        "2000",
+        "--to-ms",
+        "3000",
+        "--out",
+        out.as_str(),
+    ];
+    // Thinned, the first line written is the one that says how many were dropped.
+    let mut thinned = runs.clone();
+    thinned.extend(["--keep-taught", "64", "--keep-before-ms", "1500"]);
     for args in [
         vec![
             "convert",
@@ -312,6 +407,8 @@ fn an_output_that_refuses_is_an_error_of_each_command() {
             out.as_str(),
         ],
         vec!["run", trace.as_str()],
+        runs.clone(),
+        thinned,
     ] {
         let error = run(&parse(&args), &mut Refusing).unwrap_err();
         assert_eq!(error.to_string(), "cannot write the output: refused");
