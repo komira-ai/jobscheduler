@@ -77,6 +77,37 @@ than 64 beats, 64 samples over its life). Judged every 30 s, each judgement cred
 The report also gives the run-seconds the part's runs waited in all, the runs never placed, and the time from the
 part's start until its last run ended.
 
+**Backfill and aging** (`tests/placement/watch.rs`). After each pass from the opening, the replay reads what the
+placer's walk held, placed behind a held job, and charged on each host's memory sum (`SchedPlacer::last_walk` and
+`SchedPlacer::memory_terms`, of the placer's `test-support` feature). The report prints two lines of figures the gate
+does not hold; they say how much two effects of the memory charge of a job read by its own class's curve weigh on
+the recorded runs:
+
+- **Backfill**: a run placed on a host held for a run ahead of it is counted by its memory curve, which ends where its
+  class's runs end; it over-runs when its recorded run ends after that. A held run is delayed by it when it is placed
+  after the start the walk told it while the run behind it ran past its curve's end: from the later of that start and
+  the curve's end to the earlier of the held run's placement and the run behind's end, the most over the runs behind
+  it. The line gives the runs held, those with runs placed behind them, the runs placed behind and how many over-ran,
+  the held runs placed after a start told them, and the held runs delayed, their delays in all, the longest, and how
+  many passed 60 s and 600 s.
+- **Aging**: a pass that places a run on a host is an admission, and the host's sum then, each job's term from that
+  walk on without the readings' correction, is the sum it admitted against. At each pass after it, up to the next
+  admission there, the jobs of that sum still on the host are charged their terms now; the line gives the admissions
+  whose later charged sum exceeded the admitted sum at the same time, the host-seconds it did, the most and the
+  byte-seconds above, the host-seconds part of the excess was charged to runs whose admitted term had ended by then
+  (an own class's run past its class's runs, charged its flat figure), and the host-seconds a host's whole charge now
+  stood above the memory it books.
+
+Measured at the baselines' placer (both parts of section 6): in the evening 6 of the 93 held runs with runs placed
+behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
+at most 9 s; none by more than 60 s. A host's later charged sum exceeded the sum it admitted against after 434 of 1,182
+admissions in the evening (16,430 host-s, at most 30 GiB) and 731 of 2,824 at night (8,605 host-s, at most 228 GiB);
+runs past their admitted term's end were charged in 2,395 and 2,595 of those host-seconds, at most 22 GiB at once. Most
+of the excess is not the own class's end: charging such a run its flat figure past its curve's end from admission on
+leaves 387 and 550 admissions exceeded, and at night costs 23 % more room-waiting (4,601,430 run-s against 3,753,210)
+and 125 more host-seconds above capacity. The backfill's delay is accepted (`crates/js-sched-placer/src/jobs_backfill.rs`)
+and the charge kept ([curve-sum.md](curve-sum.md)).
+
 ## 4. The gate and its thresholds
 
 `gate::judge` holds a replay's report to its baseline and fails:

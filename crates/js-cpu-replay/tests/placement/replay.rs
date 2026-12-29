@@ -59,6 +59,7 @@ use js_types::{
 };
 
 use super::measure::{Measure, Report, at_age};
+use super::watch::Watch;
 
 /// One MiB.
 pub(crate) const MIB: u64 = 1 << 20;
@@ -137,7 +138,7 @@ fn job_id(index: usize) -> JobId {
 }
 
 /// The run of the job `id`.
-fn run_index(id: &JobId) -> usize {
+pub(crate) fn run_index(id: &JobId) -> usize {
     id.as_str()["run-".len()..].parse().unwrap()
 }
 
@@ -487,6 +488,7 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     let (window_from, window_to) = runs.window_ms;
     let open_ms = window_from.saturating_sub(settings.lead_ms);
     let mut measure = Measure::new(runs, settings, farm.memory_capacities());
+    let mut watch = Watch::new(settings.tick_ms, farm.memory_capacities());
     // The runs the farm placed before the opening, in the order it placed them, and the runs
     // the pass places, in arrival order.
     let placed_at = |run: &Run| run.arrive_ms + run.wait_ms;
@@ -579,6 +581,7 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
         }
         beat += 1;
         // 5. The pass, as the server's tick runs it.
+        let mut new = Vec::new();
         for run in farm.pass() {
             waiting.remove(&run);
             let host = farm.host_of(run);
@@ -592,6 +595,10 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             };
             placed.insert(run, at);
             measure.placed(run, at);
+            new.push((run, host));
+        }
+        if opened {
+            watch.walked((ms, &farm.placer, &farm.hosts), &new, &placed);
         }
         // 6. The measure.
         measure.tick(
@@ -621,5 +628,7 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             tick += 1;
         }
     }
-    measure.report(ms, &waiting, (most_waiting, overflowed_ms))
+    let mut report = measure.report(ms, &waiting, (most_waiting, overflowed_ms));
+    report.watched = watch.report(ms);
+    report
 }

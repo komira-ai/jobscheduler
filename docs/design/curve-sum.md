@@ -214,8 +214,13 @@ a job fits iff for every s >= 0:  sum_n curve_n(t_n + s) + curve_new(s) <= capac
 
 for CPU and for memory, with no margin; swap and zswap are the margin, and nothing kills a job for memory. Because a point's
 figure no longer depends on the job's age, the sum a placement is checked against is what the same jobs are counted at later,
-unless a reading or a new job raises it. A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not
-learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
+unless a reading or a new job raises it, or a job read by its own class's curve outlives its class's runs: it is 0 past their
+end in the sum it was admitted against, and its class's flat figure, the mean of its runs' peaks, once it is older than all of
+them, which can be above every point of the curve, as when the runs peak at different times
+(`crates/js-sched-placer/src/memory_aging_tests.rs`). The placement replay measures how often and how far a host's later
+charged sum so exceeds the sum it admitted against ([placement-replay.md](placement-replay.md), section 3), and what
+charging such a job its flat figure past its curve's end from its admission on would cost; the charge is kept as it is.
+A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
 that is fixed where the run is killed, not here.
 
 The cost is known and is measured by the recorder: the case above (19 compiles that held 82,962 MiB, charged 208,101 MiB at 320 s
