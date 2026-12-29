@@ -25,9 +25,9 @@
 //! memory the host's jobs held ([`Engine::memory_heard`]), so a memory prediction is the sum's
 //! total less what it charges for the memory outside the jobs (`N`, [`super::memory_sum`]), which
 //! that reading does not hold. A placement on the host since the prediction drops every
-//! prediction the host keeps (a whole-host job committed there outside the walk as well), as does a job the walks find on the host that its
-//! predictions did not know (one another server placed); a walk that does not offer the host
-//! (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its prediction
+//! prediction the host keeps (a whole-host job committed there outside the walk as well), as
+//! does a job the walks find on the host that its predictions did not know (one another server
+//! placed); a walk that does not offer the host (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its prediction
 //! did not charge. The records are counted since the server started, for `/metrics`
 //! ([`crate::curves::Predictions`]); a host the engine no longer knows leaves them.
 
@@ -263,8 +263,8 @@ impl Engine {
     }
 
     /// Takes the newest window of `host`, which the scheduler has just accepted at `now`, into the
-    /// recorder as the host's CPU reading ([`Engine::cpu_reading`]); nothing for a window that is not
-    /// usable.
+    /// recorder as the host's CPU reading ([`Engine::cpu_reading`]); nothing for a window that is
+    /// not usable.
     pub(super) fn cpu_heard(&mut self, host: &HostId, now: FarmTime) {
         if self.curves == Curves::Off {
             return;
