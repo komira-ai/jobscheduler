@@ -141,7 +141,7 @@ def _contended(mut output: Output):
 
 
 def _cpu_run(
-    tables: Tables, id: String, points: List[UInt16], contended: Bool
+    mut tables: Tables, id: String, points: List[UInt16], contended: Bool
 ) raises -> JobRecord:
     var output = run_output(0, Optional[CpuSeries](cpu_series(points, False)), Optional[MemorySeries]())
     if contended:
@@ -297,7 +297,7 @@ def test_settling_the_series_skips_a_class_the_bound_dropped() raises:
 
 # Teaches `sizes` the runs `from_run` up to `to_run` of the class `tail`, each of 200 s at two
 # seconds a point: 1,024 MiB to the 128th second, 2,048 MiB to the 168th, then 4,096 MiB.
-def _teach_tail(mut sizes: JobSizes, tables: Tables, from_run: Int, to_run: Int) raises:
+def _teach_tail(mut sizes: JobSizes, mut tables: Tables, from_run: Int, to_run: Int) raises:
     var points = _u32s(1_024, 64)
     points.extend(_u32s(2_048, 20))
     points.extend(_u32s(4_096, 16))

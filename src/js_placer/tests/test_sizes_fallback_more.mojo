@@ -116,7 +116,7 @@ def _kind_runs(
 def _five_targets(
     mut tables: Tables, peak: UInt64, cpu_ns: UInt64
 ) raises -> List[JobRecord]:
-    var targets = List[String]("t0", "t1", "t2", "t3", "t4")
+    var targets: List[String] = ["t0", "t1", "t2", "t3", "t4"]
     return _kind_runs(tables, targets, String(KIND), peak, cpu_ns)
 
 
@@ -232,7 +232,7 @@ def test_a_pass_books_a_new_target_from_the_runs_its_kind_had_in_earlier_passes(
     var tables = Tables()
     var sizes = JobSizes.with_cold(MODULE_COLD).with_log(log.copy())
     set_bounds(sizes, Optional[Bounds](bounds()))
-    var targets = List[String]("t0", "t1", "t2", "t3", "t4")
+    var targets: List[String] = ["t0", "t1", "t2", "t3", "t4"]
     for run in range(len(targets)):
         var target = targets[run]
         _ = tables.submit_with(target, _of_kind(target, String(KIND), needs(0, 0)))
@@ -253,14 +253,14 @@ def test_a_pass_books_a_new_target_from_the_runs_its_kind_had_in_earlier_passes(
     assert_true(allocation(tables, "fresh") == booked(1000, 6 * 256 * MIB))
     assert_true(allocation(tables, "named") == booked(500, GIB))
     var logged = _says_sized(log.taken())
-    var expected_lines = List[String](
+    var expected_lines: List[String] = [
         _line("t0", "cold"),
         _line("t1", "fallback"),
         _line("t2", "fallback"),
         _line("t3", "fallback"),
         _line("t4", "fallback"),
         _line("fresh", "fallback"),
-    )
+    ]
     assert_equal(len(logged), len(expected_lines))
     for i in range(len(expected_lines)):
         assert_equal(logged[i], expected_lines[i])
@@ -348,7 +348,7 @@ def _check_kind(mut tables: Tables) raises -> List[JobRecord]:
         light.append(String("check-t", at_))
     var cpu = _secs(10)
     var jobs = _kind_runs(tables, light, "check", GIB * 27 // 100, cpu)
-    jobs.extend(_kind_runs(tables, List[String]("heavy"), "check", 7 * GIB, cpu))
+    jobs.extend(_kind_runs(tables, ["heavy"], "check", 7 * GIB, cpu))
     return jobs^
 
 

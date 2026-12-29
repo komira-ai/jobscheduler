@@ -262,7 +262,7 @@ def test_a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound(
     assert_equal(kept.memory.runs(), MAX_RUNS)
 
 
-def _both(tables: Tables, id: String, class_: String, secs: Int) raises -> JobRecord:
+def _both(mut tables: Tables, id: String, class_: String, secs: Int) raises -> JobRecord:
     return run_with(
         tables,
         id,
@@ -273,7 +273,7 @@ def _both(tables: Tables, id: String, class_: String, secs: Int) raises -> JobRe
     )
 
 
-def _longest_run(tables: Tables, id: String) raises -> JobRecord:
+def _longest_run(mut tables: Tables, id: String) raises -> JobRecord:
     var memory = MemorySeries.new(16, _u32s(512, 125), 2_000_000_000, False)
     assert_true(Bool(memory))
     return run_with(

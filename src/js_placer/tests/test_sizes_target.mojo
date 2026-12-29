@@ -93,12 +93,14 @@ def _spec(test: String) raises -> JobSpec:
 
 # The estimator's key of the class a queued job of `spec` is of.
 def _key_of(var spec: JobSpec) raises -> Key:
-    return key_of(queued_spec(Tables(), "probe", spec^))
+    var tables = Tables()
+    return key_of(queued_spec(tables, "probe", spec^))
 
 
 # The target class's key of a queued job of `spec`.
 def _target_of(var spec: JobSpec) raises -> Optional[Key]:
-    return target_key_of(queued_spec(Tables(), "probe", spec^))
+    var tables = Tables()
+    return target_key_of(queued_spec(tables, "probe", spec^))
 
 
 # The flat figure on `day` of a job whose figure `keys` read, under the bounds the history
@@ -405,8 +407,8 @@ def test_a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() raise
 def test_the_curve_counts_include_the_target_class_as_a_class_of_its_own() raises:
     var tables = Tables()
     var sizes = _sizes_under(Curves.On)
-    var ids = List[String]("cte", "window")
-    var tests = List[String]("test_run_sql_cte", "test_run_sql_window")
+    var ids: List[String] = ["cte", "window"]
+    var tests: List[String] = ["test_run_sql_cte", "test_run_sql_window"]
     for i in range(2):
         var job = _both_run(tables, ids[i], _spec(tests[i]), 16, 1_024, 20)
         assert_true(observe(sizes, job, booked(2_000, 4 * GIB)), ids[i])

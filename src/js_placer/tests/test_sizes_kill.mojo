@@ -72,7 +72,7 @@ def _four() -> Booked:
     return booked(2000, 4 * GIB)
 
 
-def _spec() -> JobSpec:
+def _spec() raises -> JobSpec:
     """A job of `CLASS` that books nothing and may run five times."""
     var spec = of_class(CLASS, needs(0, 0))
     spec.retry = Optional[RetryPolicy](
@@ -195,13 +195,13 @@ def _shadowed(mut tables: Tables, var log: PlaceLog) raises -> JobSizes:
     return sizes^
 
 
-def _has_curve(sizes: JobSizes) -> Bool:
+def _has_curve(sizes: JobSizes) raises -> Bool:
     """Whether the memory shadow reads a memory curve for `CLASS` at a flat booking of 4 GiB."""
     var key = key_of(queued("probe", of_class(CLASS, needs(0, 0))))
     return Bool(memory_curve_of(sizes, key, 4 * GIB, at(0)))
 
 
-def _samples(sizes: JobSizes) -> UInt64:
+def _samples(sizes: JobSizes) raises -> UInt64:
     """The memory samples the history holds of `CLASS`."""
     var key = key_of(queued("probe", of_class(CLASS, needs(0, 0))))
     var found = sizes.summaries.get(key)
@@ -210,13 +210,13 @@ def _samples(sizes: JobSizes) -> UInt64:
     return 0
 
 
-def _next(sizes: JobSizes) -> UInt64:
+def _next(sizes: JobSizes) raises -> UInt64:
     """The memory the next job of `CLASS` books."""
     var got = size(sizes, queued("next", of_class(CLASS, needs(0, 0))))
     return got[1]
 
 
-def _next_cpu(sizes: JobSizes) -> UInt64:
+def _next_cpu(sizes: JobSizes) raises -> UInt64:
     """The CPU the next job of `CLASS` books."""
     var got = size(sizes, queued("n", of_class(CLASS, needs(0, 0))))
     return got[0]
@@ -429,14 +429,14 @@ def test_a_kill_above_what_its_class_charged_it_keeps_the_class_flat_for_sixteen
     assert_true("class=link" in logged[1], logged[1])
 
 
-def _miss_case(var usage: AttemptUsage, case: String) raises:
+def _miss_case(var usage: AttemptUsage, label: String) raises:
     """Asserts that a kill that held 1 MiB more than its 4 GiB booking, as `usage` reports it,
     takes the class off its curve."""
     var tables = Tables()
     var sizes = _shadowed(tables, PlaceLog.silent())
     var job = _retried(tables, "over", _killed(usage^), True)
     freed_run(sizes, job^, _four())
-    assert_false(_has_curve(sizes), case)
+    assert_false(_has_curve(sizes), label)
 
 
 # Asserts that a kill that held 1 MiB more than its 4 GiB booking is a miss whether its series

@@ -146,7 +146,7 @@ def _count(caps: NodeCaps, what: Consumable) -> UInt64:
 def test_the_standard_host_maps_to_its_capacity_and_caps() raises:
     var id = HostId.new("h1")
     var host_shape = _shape(_res_class(8000, GIB, 1, "conformance-gpu"), _pairs())
-    var node = _node(host_shape)
+    var node = _node(host_shape^)
     assert_true(node.capacity == SchedResources.new(8000, GIB).with_gpus(1))
     assert_equal(_count(node.caps, Consumable.Cpus), 8)
     assert_equal(_count(node.caps, Consumable.MemGib), 1)
@@ -158,7 +158,7 @@ def test_the_standard_host_maps_to_its_capacity_and_caps() raises:
 
 
 # The booking keeps cpu and memory in their own axes: unequal values land where
-# they belong.
+# they belong. Catches the CPU and the memory swapped, or one written over the other.
 def test_booking_keeps_each_axis() raises:
     var got = booking(_res_class(1500, 7 * GIB, 2, "a100"))
     assert_equal(got.cpu_millis, 1500)
@@ -206,6 +206,7 @@ def _ask(pairs: List[Tuple[String, String]]) raises -> SchedRequest:
 
 # Capabilities travel both ways: a host's `os` satisfies a request for it and not a
 # request for another; an `arch` in the shape decides what `arch` requests match.
+# Catches a capability dropped on either side, so any host would serve any request.
 def test_capabilities_are_matched() raises:
     var node = _node(_shape(_res(4000, GIB, 0), _with(_with(_pairs(), "os", "linux"), "arch", "arm64")))
     var caps = node.caps.copy()
@@ -236,7 +237,8 @@ def test_a_shape_that_writes_aarch64_is_an_arm64_node() raises:
 
 # Bad capabilities are refused with a typed error, not dropped: a shape with an
 # unknown arch or a non-numeric countable, a request with an unknown key, and a
-# request whose `gpu.kind` capability contradicts its class.
+# request whose `gpu.kind` capability contradicts its class. Catches a bad key or value
+# skipped quietly, so a job lands on a host that cannot run it.
 def test_bad_capabilities_are_refused() raises:
     var none = _res(1000, GIB, 0)
     var unknown_arch = _host_err(_shape(none.copy(), _with(_pairs(), "arch", "sparc")))
@@ -255,7 +257,7 @@ def test_bad_capabilities_are_refused() raises:
 
 
 # A shape that names no `arch` is refused, naming the key, rather than advertised
-# as some architecture.
+# as some architecture. Catches a default architecture filled in for a shape that has none.
 def test_a_shape_without_arch_is_refused() raises:
     var bare = Shape.new(_res(1000, GIB, 0), TextMap())
     var err = _host_err(bare)
@@ -264,7 +266,7 @@ def test_a_shape_without_arch_is_refused() raises:
 
 
 # Cores and memory are reported in whole units, rounded down: 1500 millis is one
-# core and 1.5 GiB is one GiB.
+# core and 1.5 GiB is one GiB. Catches a report rounded up past what the host has.
 def test_partial_cores_and_gib_round_down() raises:
     var node = _node(_shape(_res(1500, UInt64(3) << 29, 0), _pairs()))
     assert_equal(_count(node.caps, Consumable.Cpus), 1)
@@ -273,7 +275,8 @@ def test_partial_cores_and_gib_round_down() raises:
     assert_equal(node.capacity.memory_bytes, UInt64(3) << 29)
 
 
-# A capability that names a key the resources decide does not override them.
+# A capability that names a key the resources decide does not override them. Catches a
+# host that reports more cores or memory than it has through its capabilities.
 def test_resources_decide_their_own_report_keys() raises:
     var pairs = _with(_with(_with(_pairs(), "cpus", "64"), "gpu", "8"), "gpu.kind", "x")
     var node = _node(_shape(_res(2000, 2 * GIB, 0), pairs))
@@ -291,7 +294,7 @@ def _host_id_err(w: WorkerId) raises -> MapError:
 
 
 # A host id becomes a worker with the same text and back; a worker name that is not
-# a host id is refused.
+# a host id is refused. Catches a worker name taken as a host without checking it.
 def test_host_and_worker_ids_round_trip() raises:
     var good = List[String]()
     good.append("h1")
@@ -313,6 +316,7 @@ def test_host_and_worker_ids_round_trip() raises:
 
 
 # A lease prints as `<term>-<seq>`, the text of `js_types::LeaseId`, at the extremes too.
+# Catches a lease text in another order or form than the API's, or one that wraps at the maximum.
 def test_a_lease_prints_as_term_and_seq() raises:
     var terms = List[UInt64]()
     var seqs = List[UInt64]()

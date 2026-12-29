@@ -50,7 +50,7 @@ def _books(
     assert_equal(got[1], memory, msg + " (memory)")
 
 
-def _module_sizes() -> JobSizes:
+def _module_sizes() raises -> JobSizes:
     """Sizes with the cold size of these tests, over the one host of 32 cores and 16 GiB."""
     var sizes = JobSizes.with_cold(MODULE_COLD)
     set_bounds(sizes, Optional[Bounds](bounds()))

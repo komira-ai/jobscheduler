@@ -43,7 +43,7 @@ def _held(group: UInt64, series_mib: UInt32) raises -> JobEnd:
     var out = end.output().value().copy()
     out.memory_series = Optional[MemorySeries](
         MemorySeries.new(
-            1, List[UInt32](100, series_mib, 200), 3_000_000, False
+            1, [UInt32(100), UInt32(series_mib), UInt32(200)], 3_000_000, False
         ).value().copy()
     )
     return JobEnd.exited(0, out^)
@@ -62,7 +62,7 @@ struct _Class(Movable):
     var tables: Tables
     var history: List[_Run]
 
-    def __init__(out self):
+    def __init__(out self) raises:
         self.tables = Tables()
         self.history = List[_Run]()
 

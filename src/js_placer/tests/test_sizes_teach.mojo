@@ -5,9 +5,11 @@
 # in-memory fake, every clock the test's; the reads are counted at the store,
 # never timed.
 #
-# Ported from crates/js-sched-placer/src/sizes_teach_tests.rs (the first six of
-# its thirteen tests; the other seven are in test_sizes_teach_more.mojo, none
-# is left out).
+# Ported from crates/js-sched-placer/src/sizes_teach_tests.rs (five of the
+# first six of its thirteen tests; the sixth, which builds two stores of a
+# thousand ended jobs, is in test_sizes_teach_farm.mojo, and the other seven are
+# in test_sizes_teach_more.mojo, test_sizes_teach_bridge.mojo and
+# test_sizes_teach_pages.mojo; none is left out).
 #
 # Differences from the Rust code:
 #   - The Rust tests drive a `SchedPlacer`; here each server is a `JobSizes`.
@@ -17,8 +19,8 @@
 #     (learn the freed runs, size and place the queued jobs, write the sizes).
 #     The placer's own clock stands at 0 in every test, as in Rust.
 #   - `history`, `live`, `taught_first`, `read_through` and `held_history` are
-#     helpers of `testing_stored` (the Rust helpers of this file, shared by both
-#     halves of it); `farm` is this file's own.
+#     helpers of `testing_stored` (the Rust helpers of this file, shared by every
+#     file it is split into); `farm` is test_sizes_teach_farm.mojo's own.
 #   - `runs` takes the end every run has as a value, where Rust took a closure
 #     that made one.
 # =============================================================================
@@ -139,104 +141,6 @@ def test_a_begun_teaching_reads_the_live_allocations_alone_whatever_the_history(
     assert_true(few.sized == booked(2000, 4 * GIB), "nothing taught yet: cold")
 
 
-struct _Farm(Movable):
-    """What a farm left: the history held, the CPU and memory each job placed
-    was booked, in order, and the pages the teaching read."""
-
-    var history: String
-    var cpu: List[UInt64]
-    var memory: List[UInt64]
-    var pages: Int
-
-    def __init__(out self, var history: String, pages: Int):
-        self.history = history^
-        self.cpu = List[UInt64]()
-        self.memory = List[UInt64]()
-        self.pages = pages
-
-
-def _placed(tables: Tables, id: String, mut farm: _Farm) raises:
-    """Adds what the allocation of `id` booked to `farm`."""
-    var booking = allocation(tables, id)
-    assert_false(booking.is_whole_host(), "a share is booked as a share")
-    farm.cpu.append(booking.cpu_millis)
-    farm.memory.append(booking.memory_bytes)
-
-
-# A start over `history` with 1000 fillers and a job live, then the passes of a farm: a job
-# of `build` placed, the live job and it freed, a job of `link` placed and freed with no pass
-# between, and a job of each class placed after, one pass each. When `first`, the start
-# teaches every ended job before the first pass (`taught_first`); else it begins a teaching and the
-# teaching is read and taught after the passes have freed those jobs. Answers the history once
-# taught, what each job placed was booked, in order, and the pages the teaching read (0 when
-# `first`).
-def _farm(first: Bool) raises -> _Farm:
-    var tables = Tables()
-    var ended = history(tables, 1000)
-    live(tables, "live", "build")
-    var sizes = _placer()
-    var teaching = Optional[Teaching]()
-    if first:
-        assert_equal(taught_first(sizes, tables, ended), 8)
-    else:
-        teaching = Optional[Teaching](begin_teaching(tables.jobs, sizes, at(0), 0))
-    submit(tables, "next", "build")
-    assert_equal(len(_pass(tables, sizes)), 1)
-    finish_at(tables, "live", 3 * GIB)
-    finish_at(tables, "next", 6 * GIB)
-    submit(tables, "late", "link")
-    assert_equal(len(_pass(tables, sizes)), 1, "frees live and next")
-    finish_at(tables, "late", 7 * GIB)
-    var pages = 0
-    if teaching:
-        pages = read_through(teaching.value(), tables.jobs, sizes)
-        assert_false(read_page(teaching.value(), tables.jobs, sizes))
-        _ = tables.store[].take_reads()
-        assert_false(read_page(teaching.value(), tables.jobs, sizes))
-        assert_equal(
-            len(tables.store[].take_reads()), 0, "read through: reads none"
-        )
-    var taught = 8
-    if teaching:
-        taught = teach(sizes, teaching.take(), at(0))
-    assert_equal(taught, 8, "the eight ended runs of the history with a sample")
-    submit(tables, "after-build", "build")
-    assert_equal(len(_pass(tables, sizes)), 1, "frees late")
-    finish_at(tables, "after-build", 2 * GIB)
-    submit(tables, "after-link", "link")
-    assert_equal(len(_pass(tables, sizes)), 1)
-    var farm = _Farm(held_history(sizes), pages)
-    _placed(tables, "next", farm)
-    _placed(tables, "late", farm)
-    _placed(tables, "after-build", farm)
-    _placed(tables, "after-link", farm)
-    return farm^
-
-
-# Asserts that a teaching read and taught after the passes leaves the history, in full, that a
-# start which taught every ended job before its first pass leaves (the same summaries, the
-# same live allocations, nothing held), and books the jobs placed after it the same; that its
-# read pages through every job (two pages for 1000 fillers and the rest); and that a job
-# placed while it is read, before any run was freed, books its cold size, where the other
-# start booked it from the history. The live job at its start, a job placed and freed during
-# it, and one freed after the last pass before it is taught are each taught once, after the
-# ended jobs. Catches a run taught twice (by the read and by a pass), one lost between the
-# read and the passes, and held runs taught before the ended jobs, each of which changes the
-# history.
-def test_a_teaching_taught_after_the_passes_leaves_the_history_of_one_taught_first() raises:
-    var first = _farm(True)
-    var later = _farm(False)
-    assert_equal(later.history, first.history)
-    assert_equal(later.pages, 2)
-    for i in range(2, 4):
-        assert_equal(later.cpu[i], first.cpu[i], "after it: the same")
-        assert_equal(later.memory[i], first.memory[i], "after it: the same")
-    assert_equal(first.cpu[0], 3000, "from the history")
-    assert_equal(first.memory[0], 11 * 256 * MIB, "from the history")
-    assert_equal(later.cpu[0], 2000, "none freed yet: cold")
-    assert_equal(later.memory[0], 4 * GIB, "none freed yet: cold")
-
-
 def _from(tables: Tables, sizes: JobSizes, id: String) raises -> Optional[SizedFrom]:
     """What sized the job `id`, as the sizes read it now."""
     var found = tables.jobs.get_job(JobId.parse(id))
@@ -302,9 +206,9 @@ def test_the_runs_freed_before_any_host_is_known_teach_the_interim_history_once_
     var tables = Tables()
     var sizes = _placer()
     var _teaching = begin_teaching(tables.jobs, sizes, at(0), 0)
-    var ids = List[String]("big", "small")
-    var classes = List[String]("build", "link")
-    var peaks = List[UInt64](20 * GIB, 3 * GIB)
+    var ids: List[String] = ["big", "small"]
+    var classes: List[String] = ["build", "link"]
+    var peaks: List[UInt64] = [20 * GIB, 3 * GIB]
     for i in range(len(ids)):
         live(tables, ids[i], classes[i])
         finish_at(tables, ids[i], peaks[i])
@@ -390,7 +294,6 @@ def test_a_job_named_freed_as_the_teaching_is_taught_is_taught_once() raises:
 
 def main() raises:
     test_a_begun_teaching_reads_the_live_allocations_alone_whatever_the_history()
-    test_a_teaching_taught_after_the_passes_leaves_the_history_of_one_taught_first()
     test_a_job_placed_while_a_teaching_is_read_books_from_the_runs_freed_since_it_began()
     test_the_runs_freed_before_any_host_is_known_teach_the_interim_history_once_one_is()
     test_a_teaching_whose_read_fails_teaches_the_held_runs_alone()

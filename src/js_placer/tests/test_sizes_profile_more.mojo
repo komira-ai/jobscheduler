@@ -31,6 +31,7 @@ from js_placer.testing_profile import (
     class_of,
     cpu_series,
     good,
+    good_like,
     memory_series,
     phased,
     run_ended,
@@ -100,7 +101,7 @@ def _held_at_a_ceiling(mut output: Output):
 
 
 def _cpu_run(
-    tables: Tables, id: String, class_: String, points: List[UInt16], tweak: Int
+    mut tables: Tables, id: String, class_: String, points: List[UInt16], tweak: Int
 ) raises -> JobRecord:
     # tweak: 0 none, 1 contended, 2 held at a ceiling.
     var output = run_output(0, _cpu(points, False), _no_memory())
@@ -329,12 +330,13 @@ def test_a_shaped_class_keeps_its_profile_while_an_hours_classes_run_once_after_
         phased_jobs.append(good(tables, "p" + _padded(n, 2), "phased", phased(32)))
     for i in range(len(phased_jobs)):
         freed_run(sizes, phased_jobs[i].copy(), bk())
+    var first = good(tables, "o" + _padded(0, 4), "once-" + _padded(0, 4), _u16s(16, 10))
     for n in range(4096):
-        var once = good(
-            tables,
+        var once = good_like(
+            first,
             "o" + _padded(n, 4),
             "once-" + _padded(n, 4),
-            _u16s(16, 10),
+            UInt64(n) * 10_000_000_000,
         )
         freed_run(sizes, once^, bk())
     assert_equal(sizes.profiles.value().classes.len(), 4097)

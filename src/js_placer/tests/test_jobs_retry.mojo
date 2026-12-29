@@ -67,7 +67,7 @@ def _retrying(max_attempts: UInt32) raises -> JobSpec:
 
 
 # Records the queued job `name`, which may run three attempts.
-def _queue(tables: Tables, name: String) raises -> JobRecord:
+def _queue(mut tables: Tables, name: String) raises -> JobRecord:
     var new = NewJob(
         id=Optional[JobId](_id(name)),
         spec=_retrying(3),
@@ -92,13 +92,13 @@ def _lost() -> AttemptRecord:
 
 # Places the queued job `name` on `on`, ends that attempt as lost and queues the next one for
 # `not_before_ms`: the job as the retry leaves it, its allocation releasing.
-def _retry_on(tables: Tables, name: String, on: String, not_before_ms: UInt64) raises -> JobRecord:
+def _retry_on(mut tables: Tables, name: String, on: String, not_before_ms: UInt64) raises -> JobRecord:
     _ = tables.jobs.place(_id(name), host(on), _booking())
     return tables.jobs.retry_txn(_id(name), _lost(), store(not_before_ms))
 
 
 # Frees the allocation of `name`, as its host's confirmation does.
-def _free(tables: Tables, name: String) raises:
+def _free(mut tables: Tables, name: String) raises:
     _ = tables.jobs.free(_id(name), EndReason.HostAbsent)
 
 

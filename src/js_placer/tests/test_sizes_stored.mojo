@@ -286,7 +286,7 @@ def test_a_classs_memory_checks_are_written_beside_its_class_row_and_loaded_with
     assert_true(Bool(begun))
     _ = teach_history(first, begun.take(), at(NOW_MS))
     _ = sizes_pass(tables, first, at(NOW_MS))
-    teach_memory(first, tables, "link", 24, List[UInt32](512, 1024, 2048))
+    teach_memory(first, tables, "link", 24, [UInt32(512), UInt32(1024), UInt32(2048)])
     _ = sizes_pass(tables, first, at(NOW_MS))
     var key = key_of_class("link")
     var names = row_names(tables)
@@ -331,12 +331,12 @@ def test_a_memory_checks_row_of_a_class_with_no_class_row_is_unread_and_deleted(
     assert_true(loaded.value() == expected)
     assert_true(memory_of(sizes, good) == checks)
     _ = sizes_pass(tables, sizes, at(NOW_MS))
-    var kept = List[String](
+    var kept: List[String] = [
         row_name(CLASS, good),
         row_name(MEMORY_CHECKS, good),
         row_name(RUN_CURVES, good),
         row_name(SUMMARY, good),
-    )
+    ]
     assert_true(row_names(tables) == kept)
 
 

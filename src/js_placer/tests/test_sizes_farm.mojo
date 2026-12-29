@@ -311,7 +311,7 @@ def test_a_class_held_at_a_quarter_core_rises_to_its_real_use_in_one_run_and_fal
 # down to a quarter core and never let them up.
 def test_runs_still_held_at_their_booking_never_lower_a_class() raises:
     var tables = Tables()
-    var labels = List[String]("no-counters", "counters")
+    var labels: List[String] = ["no-counters", "counters"]
     var throttles = List[Optional[CpuThrottle]]()
     throttles.append(Optional[CpuThrottle]())
     throttles.append(Optional[CpuThrottle](CpuThrottle(1000, 990)))

@@ -116,7 +116,7 @@ def _kind_runs(
 def _five_targets(
     mut tables: Tables, peak: UInt64, cpu_ns: UInt64
 ) raises -> List[JobRecord]:
-    var targets = List[String]("t0", "t1", "t2", "t3", "t4")
+    var targets: List[String] = ["t0", "t1", "t2", "t3", "t4"]
     return _kind_runs(tables, targets, String(KIND), peak, cpu_ns)
 
 
@@ -339,7 +339,7 @@ def test_a_new_target_books_its_kinds_median_not_the_floor_of_another_targets_ki
 def test_a_kind_of_one_run_sizes_a_new_target_and_one_over_the_host_leaves_its_memory_cold() raises:
     var tables = Tables()
     var cpu = _secs(10)
-    var jobs = _kind_runs(tables, List[String]("a0", "a1"), String(KIND), GIB, cpu)
+    var jobs = _kind_runs(tables, ["a0", "a1"], String(KIND), GIB, cpu)
     var fresh = _step("fresh", "fresh")
     var sizes = taught(_head(jobs, 1), booked(2000, 4 * GIB))
     var kind_memory = 6 * 256 * MIB
@@ -348,7 +348,7 @@ def test_a_kind_of_one_run_sizes_a_new_target_and_one_over_the_host_leaves_its_m
     sizes = taught(jobs, booked(2000, 4 * GIB))
     _books(sizes, fresh, 1000, kind_memory, "two runs")
     assert_true(_from(sized_from(sizes, fresh, Day(0)), SizedFrom.Fallback))
-    var huge = _kind_runs(tables, List[String]("h0", "h1"), "huge-kind", 14 * GIB, cpu)
+    var huge = _kind_runs(tables, ["h0", "h1"], "huge-kind", 14 * GIB, cpu)
     var huge_sizes = taught(huge, booked(2000, 16 * GIB))
     var fresh_huge = queued("fresh-huge", _of_kind("fresh", "huge-kind", needs(0, 0)))
     _books(huge_sizes, fresh_huge, 1000, 4 * GIB, "a kind over the host: its CPU, the cold memory")

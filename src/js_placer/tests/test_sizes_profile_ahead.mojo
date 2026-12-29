@@ -83,6 +83,30 @@ def _u64s(value: UInt64, n: Int) -> List[UInt64]:
     return out^
 
 
+def _v16(*values: UInt16) -> List[UInt16]:
+    """The points `values` as a list."""
+    var out = List[UInt16]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
+def _v64(*values: UInt64) -> List[UInt64]:
+    """The values `values` as a list."""
+    var out = List[UInt64]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
+def _vmodes(*values: KindCurves) -> List[KindCurves]:
+    """The kind-curve modes `values` as a list."""
+    var out = List[KindCurves]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
 def _cat16(a: List[UInt16], b: List[UInt16]) -> List[UInt16]:
     var out = a.copy()
     out.extend(b.copy())
@@ -105,7 +129,7 @@ def _read(sizes: JobSizes, keys: MeanKeys, resource: Resource, age_ms: UInt64) r
 
 # What the class of a queued job of `class_` says of its `resource` at `age_ms`.
 def _ahead(
-    sizes: JobSizes, tables: Tables, class_: String, resource: Resource, age_ms: UInt64
+    sizes: JobSizes, mut tables: Tables, class_: String, resource: Resource, age_ms: UInt64
 ) raises -> Ahead:
     var of = String("mem")
     if resource == Resource.Cpu:
@@ -165,14 +189,14 @@ def test_a_class_of_twenty_minute_runs_has_its_burst_at_minute_15_in_a_16_second
 def test_a_class_of_three_second_runs_has_three_points_of_a_second() raises:
     var tables = Tables()
     var sizes = _sizes_in(Curves.On)
-    var job = series_run(tables, "short-0", "short", List[UInt16](16, 32, 16), 1)
+    var job = series_run(tables, "short-0", "short", _v16(16, 32, 16), 1)
     assert_true(observe(sizes, job, bk()))
     var new = _ahead(sizes, tables, "short", Resource.Cpu, 0).curve.value().copy()
     assert_equal(new.period_ms(), 1_000)
-    assert_true(new.values() == List[UInt64](1_000, 2_000, 1_000))
+    assert_true(new.values() == _v64(1_000, 2_000, 1_000))
     var old = _ahead(sizes, tables, "short", Resource.Cpu, 1_500).curve.value().copy()
     assert_equal(old.into_first_ms(), 500)
-    assert_true(old.values() == List[UInt64](2_000, 1_000))
+    assert_true(old.values() == _v64(2_000, 1_000))
     assert_equal(old.value_at(499), 2_000)
     assert_equal(old.value_at(500), 1_000)
 
@@ -218,7 +242,7 @@ def test_a_class_with_no_curve_is_charged_its_flat_figure_for_62_seconds() raise
     assert_equal(past.flat, 999)
     var term = past.term()
     assert_equal(term.period_ms(), 62_000)
-    assert_true(term.values() == List[UInt64](999))
+    assert_true(term.values() == _v64(999))
     past = _ahead(sizes, tables, "both", Resource.Memory, 30_000)
     assert_false(Bool(past.curve))
     assert_true(past.has_run)
@@ -283,7 +307,7 @@ def test_a_cleared_cache_reads_the_runs_learned_since() raises:
     var values = curve.values()
     assert_equal(len(values), 10)
     for i in range(len(values)):
-        assert_true(1_001 <= values[i] and values[i] <= 1_999, String(values[i]))
+        assert_true(UInt64(1_001) <= values[i] and values[i] <= 1_999, String(values[i]))
 
 
 # Asserts the stand-ins of a class that has kept no run: its target class's curve for CPU and
@@ -298,7 +322,7 @@ def test_a_cleared_cache_reads_the_runs_learned_since() raises:
 # its target class has runs, a target read only under one kind mode, a kind curve recorded for a
 # job its target reads, and a stand-in read when the mode does not book by it.
 def test_a_class_with_no_run_is_read_by_its_target_and_by_its_kind_only_when_its_target_has_none() raises:
-    var modes = List[KindCurves](KindCurves.On, KindCurves.Shadow, KindCurves.Off)
+    var modes = _vmodes(KindCurves.On, KindCurves.Shadow, KindCurves.Off)
     for m in range(len(modes)):
         var kinds = modes[m]
         var why = kinds.as_str()
@@ -340,7 +364,7 @@ def test_a_class_with_no_run_is_read_by_its_target_and_by_its_kind_only_when_its
             var mixed = booked_values.value().copy()
             assert_equal(len(mixed), 5)
             for i in range(len(mixed)):
-                assert_true(1_001 <= mixed[i] and mixed[i] < 16_000, String(mixed[i]))
+                assert_true(UInt64(1_001) <= mixed[i] and mixed[i] < UInt64(16_000), String(mixed[i]))
             assert_true(Bool(recorded) and recorded.value() == mixed)
         elif kinds == KindCurves.Shadow:
             assert_false(cpu.has_run)

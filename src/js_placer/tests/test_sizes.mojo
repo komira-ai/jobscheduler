@@ -59,7 +59,7 @@ def _books(
     assert_equal(got[1], memory, msg + " (memory)")
 
 
-def _memory_of(sizes: JobSizes, job: JobRecord) -> UInt64:
+def _memory_of(sizes: JobSizes, job: JobRecord) raises -> UInt64:
     """The memory `sizes` books for `job`."""
     var got = size(sizes, job)
     return got[1]
@@ -177,7 +177,7 @@ def test_runs_size_the_class_from_their_peak_and_cpu_and_a_new_class_from_its_cl
     assert_true(Bool(from_stranger) and from_stranger.value() == SizedFrom.Cold)
 
 
-def _task(at: Int) -> JobSpec:
+def _task(at: Int) raises -> JobSpec:
     """The spec of the action `at`: no command, and the arguments of a build farm's job."""
     var spec = spec_of(needs(0, 0), 600)
     spec.command = List[String]()
@@ -215,7 +215,7 @@ def test_runs_that_differ_only_in_their_arguments_share_one_history() raises:
     _books(sizes, next, 3000, 11 * 256 * MIB)
 
 
-def _labelled(id: String, arg: String) -> JobRecord:
+def _labelled(id: String, arg: String) raises -> JobRecord:
     """The queued job `id` of the class `build` by its label, with the argument `arg`."""
     var spec = of_class("build", needs(0, 0))
     spec.args = _one(arg)

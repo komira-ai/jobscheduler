@@ -34,7 +34,7 @@ def _of_class(class_: String, open_files: UInt64) raises -> JobSpec:
     return of_class(class_, Needs.shape(resources^))
 
 
-def _ran(tables: Tables, id_text: String, class_: String, peak: Optional[UInt64]) raises -> JobRecord:
+def _ran(mut tables: Tables, id_text: String, class_: String, peak: Optional[UInt64]) raises -> JobRecord:
     """A run `id_text` of `class_` that ended reporting `peak` open files at most (none for `None`): its
     ended record."""
     var id = JobId.parse(id_text)

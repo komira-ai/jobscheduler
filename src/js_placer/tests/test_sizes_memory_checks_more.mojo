@@ -356,7 +356,7 @@ def test_the_counts_split_the_classes_with_a_memory_run_from_those_without() rai
 # A successful run `id` of `class_` that names `kind` as its fallback, with the whole series
 # `points` MiB at one second a point.
 def _memory_run_falling_back(
-    tables: Tables, id: String, class_: String, kind: String, points: List[UInt32]
+    mut tables: Tables, id: String, class_: String, kind: String, points: List[UInt32]
 ) raises -> JobRecord:
     var secs = UInt64(len(points))
     var most: UInt32 = 0

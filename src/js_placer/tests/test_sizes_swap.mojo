@@ -99,7 +99,7 @@ def test_a_class_whose_runs_swapped_books_their_peak_plus_their_swap() raises:
 # peak, which books its class above what it used, and an older series taught without its swap.
 def test_a_class_whose_series_counts_swap_books_the_series_peak_with_no_swap_added() raises:
     var plain = MemorySeries.new(
-        1, List[UInt32](2048, 4096), 2_000_000, False
+        1, [UInt32(2048), UInt32(4096)], 2_000_000, False
     ).value().copy()
     var counting = plain.copy()
     counting.counts_swap = True

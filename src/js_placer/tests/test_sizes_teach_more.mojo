@@ -5,8 +5,10 @@
 # what a teaching holds of the pages it read. The job tables on the in-memory
 # fake, every clock the test's; the reads are counted at the store, never timed.
 #
-# Ported from crates/js-sched-placer/src/sizes_teach_tests.rs (the last seven of
-# its thirteen tests; the first six are in test_sizes_teach.mojo, none is left
+# Ported from crates/js-sched-placer/src/sizes_teach_tests.rs (five of the last
+# seven of its thirteen tests; the two that build the largest stores are in
+# test_sizes_teach_bridge.mojo and test_sizes_teach_pages.mojo, and the first
+# six are in test_sizes_teach.mojo and test_sizes_teach_farm.mojo; none is left
 # out).
 #
 # Differences from the Rust code:
@@ -160,55 +162,6 @@ def test_a_pass_before_the_ended_jobs_are_read_books_a_class_from_its_newest_run
     assert_equal(summaries(sizes), summaries(reference))
 
 
-struct _Bridged(Movable):
-    """What a begin of some pages read, and what the next job of `build` then
-    booked."""
-
-    var bridged: Int
-    var sized: Booked
-
-    def __init__(out self, bridged: Int, sized: Booked):
-        self.bridged = bridged
-        self.sized = sized
-
-
-def _bridge(pages: Int) raises -> _Bridged:
-    """A store of four 2 GiB runs of `build` and then a thousand jobs cancelled
-    before they ran, a begin of `pages` pages, and a pass that books the next
-    job of `build`."""
-    var tables = Tables()
-    var build = exited(0, 2 * GIB, 30 * SECOND_NS)
-    _ = runs(tables, "build", 4, "build", booked(2000, 4 * GIB), build)
-    var later = tables.clock.now_ns() // 1_000_000
-    tables.set_ms(later + 60_000)
-    cancelled(tables, 1000)
-    var sizes = _placer()
-    var teaching = begin_teaching(tables.jobs, sizes, at(0), pages)
-    submit(tables, "next", "build")
-    _ = _pass(tables, sizes)
-    return _Bridged(teaching.bridged(), allocation(tables, "next"))
-
-
-# Asserts that a begin reads at most its pages of the newest freed allocations, whatever the
-# store holds: over four 2 GiB runs of `build` and then a thousand jobs cancelled before they
-# ran, a begin of no page reads none and books the next job of `build` cold, one of one page
-# reads the thousand cancelled jobs alone (which teach nothing, so still cold), and one of two
-# pages reads the four runs too and books it from them. Catches a begin that reads the store's
-# whole history, as the start did before it answered ready, and one that reads oldest first.
-def test_a_begin_reads_the_newest_runs_up_to_its_pages_whatever_the_store_holds() raises:
-    var cold = booked(2000, 4 * GIB)
-    var learned = booked(3000, 11 * 256 * MIB)
-    var none = _bridge(0)
-    assert_equal(none.bridged, 0, "none read")
-    assert_true(none.sized == cold, "none read")
-    var one = _bridge(1)
-    assert_equal(one.bridged, 1000, "the cancelled jobs alone")
-    assert_true(one.sized == cold, "the cancelled jobs alone")
-    var two = _bridge(2)
-    assert_equal(two.bridged, 1004, "and the runs before them")
-    assert_true(two.sized == learned, "and the runs before them")
-
-
 # Asserts that a begin whose read of the newest runs fails still begins, with none of them
 # taught: the next job of `build` books its cold size, as a start did before it read them.
 # Catches a start refused, or a teaching not begun, for a read that only warms the sizes.
@@ -224,25 +177,6 @@ def test_a_begin_whose_read_of_the_newest_runs_fails_begins_with_none_of_them() 
     submit(tables, "next", "build")
     _ = _pass(tables, sizes)
     assert_true(allocation(tables, "next") == booked(2000, 4 * GIB), "cold")
-
-
-# Asserts that a teaching keeps none of the ended jobs it read: over 2,500 freed jobs (three
-# pages), what it holds after its second page (every field, as its `Debug` shows it) is as long
-# as what it held after its first, and it is read through in three pages. Catches a
-# teaching that keeps each page's jobs until it is taught, which held a farm's seven days of
-# ended jobs, about 6.9 GiB, until its last page.
-def test_a_teaching_holds_none_of_the_pages_it_read() raises:
-    var tables = Tables()
-    cancelled(tables, 2500)
-    var sizes = _placer()
-    var teaching = begin_teaching(tables.jobs, sizes, at(0), 0)
-    var held = List[String]()
-    while read_page(teaching, tables.jobs, sizes):
-        held.append(teaching_text(teaching))
-    assert_equal(teaching.pages(), 3)
-    assert_equal(len(held), 2)
-    assert_equal(held[1].byte_length(), held[0].byte_length(), "a page's jobs are not kept")
-    assert_equal(teach(sizes, teaching^, at(0)), 0)
 
 
 # Asserts that the ended jobs a page taught size no job until the teaching is taught: after the
@@ -273,8 +207,6 @@ def main() raises:
     test_a_read_that_fails_after_a_page_teaches_none_of_that_page()
     test_learning_the_ended_jobs_answers_a_failed_read_of_them()
     test_a_pass_before_the_ended_jobs_are_read_books_a_class_from_its_newest_runs()
-    test_a_begin_reads_the_newest_runs_up_to_its_pages_whatever_the_store_holds()
     test_a_begin_whose_read_of_the_newest_runs_fails_begins_with_none_of_them()
-    test_a_teaching_holds_none_of_the_pages_it_read()
     test_the_pages_read_size_no_job_until_the_teaching_is_taught()
     print("test_sizes_teach_more: PASS")

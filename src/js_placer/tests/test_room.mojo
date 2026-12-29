@@ -84,7 +84,7 @@ def test_a_share_that_names_no_disk_books_the_hosts_quota_default() raises:
 # Asserts the ledger: a host has room for a placement until the live allocations and the
 # placements added fill it, on CPU and on disk (a placement that names none books the quota
 # default); a freed allocation does not count, and one on a host the pass does not offer
-# changes nothing.
+# changes nothing. Catches a ledger that forgets a placement or keeps a freed allocation.
 def test_the_ledger_sums_live_allocations_and_each_placement_added() raises:
     var tables = _rig()
     var one = tables.hold("one", host("a"), _shape(2000, 2 * GIB, 0))
@@ -116,6 +116,7 @@ def test_the_ledger_sums_live_allocations_and_each_placement_added() raises:
 
 # Asserts that a host with no capacity always has room, one unknown to the ledger too, and
 # that a whole-host booking fits only a host with nothing live on it and shuts it to shares.
+# Catches a whole-host job put beside live jobs, or shares placed on a host a whole job holds.
 def test_a_host_with_no_capacity_always_fits_and_a_whole_host_fits_an_empty_host_only() raises:
     var tables = _rig()
     var held = tables.hold("held", host("a"), Booked.whole_host())

@@ -185,12 +185,12 @@ def test_a_spans_row_of_a_class_with_no_class_row_is_unread_and_deleted() raises
     var held = spans_of(sizes, good)
     assert_true(held[0] == spans and held[1] == 0)
     _ = sizes_pass(tables, sizes, at(NOW_MS))
-    var kept = List[String](
+    var kept: List[String] = [
         row_name(CLASS, good),
         row_name(RUN_CURVES, good),
         row_name(SUMMARY, good),
         row_name(TAIL_SPANS, good),
-    )
+    ]
     assert_true(row_names(tables) == kept)
 
 
@@ -214,11 +214,11 @@ def test_a_class_row_with_no_memory_checks_row_loads_with_empty_windows() raises
     _ = sizes_pass(tables, sizes, at(NOW_MS))
     # The class has no series row either, so its first write stores the series made from its
     # profiles, in the row of that kind alone: it still writes no memory checks row.
-    var kept = List[String](
+    var kept: List[String] = [
         row_name(CLASS, good),
         row_name(RUN_CURVES, good),
         row_name(SUMMARY, good),
-    )
+    ]
     assert_true(row_names(tables) == kept)
 
 
@@ -250,11 +250,11 @@ def test_rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write() ra
     _ = sizes_pass(tables, sizes, at(NOW_MS))
     # The class that decoded had no series row: its first write stores the series made from its
     # profiles.
-    var kept = List[String](
+    var kept: List[String] = [
         row_name(CLASS, good),
         row_name(RUN_CURVES, good),
         row_name(SUMMARY, good),
-    )
+    ]
     assert_true(row_names(tables) == kept)
 
 
@@ -341,7 +341,7 @@ def test_the_row_of_a_summary_an_eviction_dropped_is_deleted() raises:
     var day: UInt64 = 86_400_000
     # One class a day, each a day after the last: the fifth evicts the first. The summaries hold
     # the bytes of four keys (each of this client's keys takes the same), two of them pinned.
-    var classes = List[String]("a", "b", "c", "d", "e")
+    var classes: List[String] = ["a", "b", "c", "d", "e"]
     for step in range(len(classes)):
         tables.set_ms(UInt64(step + 10) * day)
         var job = runs(tables, classes[step], 1, classes[step], booked(2000, 4 * GIB), end)[0].copy()
@@ -385,7 +385,8 @@ def test_a_write_that_did_not_commit_is_written_by_a_next_pass() raises:
     _ = sizes_pass(tables, sizes, at(NOW_MS))
     assert_false(Bool(tables.jobs.sizes_head()), "the write failed")
     var rows = List[SizesChange]()
-    rows.append(SizesChange("sother", Optional[List[UInt8]](List[UInt8](UInt8(1)))))
+    var one: List[UInt8] = [1]
+    rows.append(SizesChange("sother", Optional[List[UInt8]](one^)))
     var other = SizesWrite(
         rows^,
         SizesHead(secs(1), JobsMap[JobId, Booked]()),

@@ -298,7 +298,7 @@ def test_a_job_that_used_more_than_its_booking_raises_the_next_booking_at_once()
 
 def _usual(n: Int) -> List[UInt64]:
     """The peaks of `n` ordinary runs of the farm's `sql` compile: 2.2 to 4.34 GiB."""
-    var mib = List[UInt64](2250, 2560, 3070, 3480, 3990, 4444)
+    var mib = [UInt64(2250), UInt64(2560), UInt64(3070), UInt64(3480), UInt64(3990), UInt64(4444)]
     var out = List[UInt64]()
     for run in range(n):
         out.append(mib[run % len(mib)] * MIB)

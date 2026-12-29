@@ -383,7 +383,7 @@ def _macs_at_1_core() -> ColdCpuOn:
     return ColdCpuOn.new(entries^)
 
 
-def _cold_on(id: String, class_: String, os: Optional[String]) -> JobRecord:
+def _cold_on(id: String, class_: String, os: Optional[String]) raises -> JobRecord:
     """A job of class `class_`, with no runs, that books nothing and names `os` (none for
     `None`)."""
     var spec = of_class(class_, needs(0, 0))

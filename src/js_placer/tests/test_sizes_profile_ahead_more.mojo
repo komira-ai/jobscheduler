@@ -83,6 +83,46 @@ def _u64s(value: UInt64, n: Int) -> List[UInt64]:
     return out^
 
 
+def _v16(*values: UInt16) -> List[UInt16]:
+    """The points `values` as a list."""
+    var out = List[UInt16]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
+def _v32(*values: UInt32) -> List[UInt32]:
+    """The points `values` as a list."""
+    var out = List[UInt32]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
+def _v64(*values: UInt64) -> List[UInt64]:
+    """The values `values` as a list."""
+    var out = List[UInt64]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
+def _vint(*values: Int) -> List[Int]:
+    """The numbers `values` as a list."""
+    var out = List[Int]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
+def _vmodes(*values: KindCurves) -> List[KindCurves]:
+    """The kind-curve modes `values` as a list."""
+    var out = List[KindCurves]()
+    for i in range(len(values)):
+        out.append(values[i])
+    return out^
+
+
 def _cat16(a: List[UInt16], b: List[UInt16]) -> List[UInt16]:
     var out = a.copy()
     out.extend(b.copy())
@@ -105,7 +145,7 @@ def _read(sizes: JobSizes, keys: MeanKeys, resource: Resource, age_ms: UInt64) r
 
 # What the class of a queued job of `class_` says of its `resource` at `age_ms`.
 def _ahead(
-    sizes: JobSizes, tables: Tables, class_: String, resource: Resource, age_ms: UInt64
+    sizes: JobSizes, mut tables: Tables, class_: String, resource: Resource, age_ms: UInt64
 ) raises -> Ahead:
     var of = String("mem")
     if resource == Resource.Cpu:
@@ -131,9 +171,9 @@ def _tail_to(whole: List[UInt64], n: Int) -> List[UInt64]:
 def test_a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kind() raises:
     var tables = Tables()
     var sizes = _sizes_in(Curves.On)
-    var targets = List[String]("lib", "big")
-    var times = List[Int](3, 5)
-    var cpu_secs = List[UInt64](20, 400)
+    var targets: List[String] = ["lib", "big"]
+    var times = _vint(3, 5)
+    var cpu_secs = _v64(20, 400)
     for t in range(2):
         for n in range(times[t]):
             var class_ = targets[t] + ".target"
@@ -146,8 +186,8 @@ def test_a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kin
                 tables, id, Optional[String](), spec^, bk(), end^, 10_000_000_000
             )
             assert_true(observe(sizes, job, bk()), id)
-    var named = List[String]("lib", "new")
-    var flats = List[UInt64](1_999, 39_992)
+    var named: List[String] = ["lib", "new"]
+    var flats = _v64(1_999, 39_992)
     for t in range(2):
         var class_ = named[t] + ".target"
         var spec = spec_of_action(_action_key(named[t], "fresh"), class_, "lib.kind")
@@ -193,7 +233,7 @@ def test_a_cache_reads_each_point_over_the_runs_that_reached_it_and_set_to_ended
     cache.ended0(True)
     var second = _at_points(sizes, keys, cache)
     assert_equal(second[0], 1_000)
-    assert_true(0 < second[1] and second[1] < 2_000, String(second[1]))
+    assert_true(UInt64(0) < second[1] and second[1] < 2_000, String(second[1]))
     cache.ended0(False)
     var third = _at_points(sizes, keys, cache)
     assert_equal(third[0], 1_000)
@@ -255,7 +295,7 @@ def test_a_job_s_memory_charge_at_each_moment_does_not_change_as_it_outlives_the
     expected.extend(_u64s(4 * GIB, 40))
     expected.append(0)
     assert_true(new == expected)
-    var ages = List[UInt64](12_000, 20_000, 24_000, 40_000)
+    var ages = _v64(12_000, 20_000, 24_000, 40_000)
     for i in range(len(ages)):
         var older = _charged_at(sizes, keys, Resource.Memory, ages[i], _moments_from(ages[i]))
         var skip = Int(ages[i] // 1_000)
@@ -282,7 +322,7 @@ def test_a_job_s_cpu_charge_at_each_moment_does_not_change_as_it_outlives_the_sh
     expected.extend(_u64s(2_000, 40))
     expected.append(0)
     assert_true(new == expected)
-    var ages = List[UInt64](12_000, 20_000, 24_000, 40_000)
+    var ages = _v64(12_000, 20_000, 24_000, 40_000)
     for i in range(len(ages)):
         var older = _charged_at(sizes, keys, Resource.Cpu, ages[i], _moments_from(ages[i]))
         var skip = Int(ages[i] // 1_000)
@@ -308,8 +348,8 @@ def test_the_runs_still_running_at_a_moment_weigh_by_how_recently_each_ended() r
     var recent = series_run(tables, "recent-long", "mixed", _u16s(48, 15), 4)
     assert_true(observe(sizes, recent, bk()))
     var keys = mean_keys_of(queued_of(tables, "model", "mixed"))
-    var at_30 = _charged_at(sizes, keys, Resource.Cpu, 0, List[UInt64](30_000))[0]
-    assert_true(2_000 < at_30 and at_30 < 3_000, String(at_30))
+    var at_30 = _charged_at(sizes, keys, Resource.Cpu, 0, _v64(30_000))[0]
+    assert_true(UInt64(2_000) < at_30 and at_30 < UInt64(3_000), String(at_30))
 
 
 def _curve(period_ms: UInt64, age_ms: UInt64, values: List[UInt64]) -> JobCurve:
@@ -325,33 +365,33 @@ def _curve(period_ms: UInt64, age_ms: UInt64, values: List[UInt64]) -> JobCurve:
 # says what the job holds, and points counted from now rather than from the job's start.
 def test_a_job_is_read_by_one_curve_to_its_end_and_by_the_next_from_there() raises:
     var new = followed_by(
-        _curve(1_000, 0, List[UInt64](2, 3)), _curve(1_000, 0, List[UInt64](9, 9, 9, 8)), 0
+        _curve(1_000, 0, _v64(2, 3)), _curve(1_000, 0, _v64(9, 9, 9, 8)), 0
     )
-    assert_true(new == _curve(1_000, 0, List[UInt64](2, 3, 9, 8)))
+    assert_true(new == _curve(1_000, 0, _v64(2, 3, 9, 8)))
     var old = followed_by(
-        _curve(1_000, 1_500, List[UInt64](3)),
-        _curve(1_000, 1_500, List[UInt64](9, 9, 8)),
+        _curve(1_000, 1_500, _v64(3)),
+        _curve(1_000, 1_500, _v64(9, 9, 8)),
         1_500,
     )
-    assert_true(old == _curve(1_000, 1_500, List[UInt64](3, 9, 8)))
+    assert_true(old == _curve(1_000, 1_500, _v64(3, 9, 8)))
     assert_equal(old.value_at(499), 3)
     assert_equal(old.value_at(500), 9)
-    var finer = _curve(1_000, 0, List[UInt64](1, 2, 4, 3, 5))
-    var joined = followed_by(finer^, _curve(4_000, 0, List[UInt64](9, 7, 6)), 0)
-    assert_true(joined == _curve(4_000, 0, List[UInt64](4, 7, 6)))
-    var finer2 = _curve(1_000, 6_000, List[UInt64](5, 6))
-    joined = followed_by(finer2^, _curve(4_000, 6_000, List[UInt64](9, 7)), 6_000)
-    assert_true(joined == _curve(4_000, 6_000, List[UInt64](6, 7)))
-    var coarser = _curve(4_000, 0, List[UInt64](5))
+    var finer = _curve(1_000, 0, _v64(1, 2, 4, 3, 5))
+    var joined = followed_by(finer^, _curve(4_000, 0, _v64(9, 7, 6)), 0)
+    assert_true(joined == _curve(4_000, 0, _v64(4, 7, 6)))
+    var finer2 = _curve(1_000, 6_000, _v64(5, 6))
+    joined = followed_by(finer2^, _curve(4_000, 6_000, _v64(9, 7)), 6_000)
+    assert_true(joined == _curve(4_000, 6_000, _v64(6, 7)))
+    var coarser = _curve(4_000, 0, _v64(5))
     joined = followed_by(
-        coarser^, _curve(1_000, 0, List[UInt64](9, 9, 9, 9, 7, 8)), 0
+        coarser^, _curve(1_000, 0, _v64(9, 9, 9, 9, 7, 8)), 0
     )
-    assert_true(joined == _curve(4_000, 0, List[UInt64](5, 8)))
+    assert_true(joined == _curve(4_000, 0, _v64(5, 8)))
     var fars = List[JobCurve]()
-    fars.append(_curve(1_000, 0, List[UInt64](9, 9)))
-    fars.append(_curve(1_000, 0, List[UInt64](9)))
+    fars.append(_curve(1_000, 0, _v64(9, 9)))
+    fars.append(_curve(1_000, 0, _v64(9)))
     for i in range(len(fars)):
-        var near = _curve(1_000, 0, List[UInt64](2, 3))
+        var near = _curve(1_000, 0, _v64(2, 3))
         assert_true(followed_by(near.copy(), fars[i], 0) == near)
 
 
@@ -373,7 +413,7 @@ struct _Held(Copyable, Movable):
 
 # What the class of the action `action` of the target `target`, `age_ms` old, is read as.
 def _held_of(
-    sizes: JobSizes, tables: Tables, action: String, target: String, age_ms: UInt64
+    sizes: JobSizes, mut tables: Tables, action: String, target: String, age_ms: UInt64
 ) raises -> _Held:
     var spec = spec_of_action(action, target, "kind")
     var job = queued_spec(tables, String("job-", action, "-", age_ms), spec^)
@@ -399,13 +439,13 @@ def _is_held(found: _Held, want: List[UInt64], has_run: Bool) -> Bool:
 # books nothing by a kind, 2 GiB for 5 s and 2 GiB for 15. Catches the kind or the target read past
 # the end of an action's own runs, and a new action charged nothing past its target class's.
 def test_a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_its_target_then_kind() raises:
-    var after = List[UInt64](2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3)
+    var after = _v64(2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3)
     var young = List[UInt64]()
     for _ in range(15):
         young.append(2)
     for _ in range(10):
         young.append(3)
-    var modes = List[KindCurves](KindCurves.On, KindCurves.Shadow)
+    var modes = _vmodes(KindCurves.On, KindCurves.Shadow)
     for m in range(2):
         var kinds = modes[m]
         var left = _gib(after.copy())
@@ -416,10 +456,10 @@ def test_a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_it
         var why = kinds.as_str()
         var tables = Tables()
         var sizes = _sizes_in(Curves.On).with_kind_curves(kinds)
-        var keys_ = List[String]("own", "near", "far")
-        var targets = List[String]("t", "u", "v")
-        var secs = List[Int](10, 20, 30)
-        var mibs = List[UInt32](1_024, 2_048, 3_072)
+        var keys_: List[String] = ["own", "near", "far"]
+        var targets: List[String] = ["t", "u", "v"]
+        var secs = _vint(10, 20, 30)
+        var mibs = _v32(1_024, 2_048, 3_072)
         for i in range(3):
             var spec = spec_of_action(keys_[i], targets[i], "kind")
             var run = memory_run_of(tables, keys_[i], spec^, 1, _u32s(mibs[i], secs[i]))

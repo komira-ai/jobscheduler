@@ -78,7 +78,7 @@ def _placed(
 
 def _floored(
     sizes: JobSizes, job: JobRecord, floor: Optional[UInt64], asked: Needs
-) -> Tuple[UInt64, UInt64]:
+) raises -> Tuple[UInt64, UInt64]:
     """What `sizes` books for a copy of `job` that asks `asked` and whose retry keeps the least
     memory `floor`."""
     var copy = job.copy()

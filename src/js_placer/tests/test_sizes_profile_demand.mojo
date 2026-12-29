@@ -111,16 +111,16 @@ def _steps(n: Int, value: UInt32, m: Int, then: UInt32) -> List[UInt32]:
 
 # The CPU a series holds, in sixteenths of a core-millisecond: each point over the
 # milliseconds it covers, the last over what is left of the run.
-def _work(read: Read) -> UInt64:
-    var g = UInt64(read.granularity_secs) * 1_000
-    var run_ms = read.run_usec // 1_000
+def _work(rd: Read) -> UInt64:
+    var g = UInt64(rd.granularity_secs) * 1_000
+    var run_ms = rd.run_usec // 1_000
     var total: UInt64 = 0
-    for i in range(len(read.points)):
+    for i in range(len(rd.points)):
         var from_ms = UInt64(i) * g
         var to_ms = from_ms + g
         if run_ms < to_ms:
             to_ms = run_ms
-        total += UInt64(read.points[i]) * (to_ms - from_ms)
+        total += UInt64(rd.points[i]) * (to_ms - from_ms)
     return total
 
 

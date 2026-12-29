@@ -45,7 +45,7 @@ def _held(buckets: List[Int], sum_permille: UInt64) -> RatioHistogram:
     return histogram^
 
 
-def _ended(tables: Tables, id: String, booked: Booked, var end: JobEnd) raises -> JobRecord:
+def _ended(mut tables: Tables, id: String, booked: Booked, var end: JobEnd) raises -> JobRecord:
     """A run of class `c` that ended as `end` gives, booked as `booked`, ten seconds long."""
     return ran(tables, id, Optional[String](), of_class("c", needs(0, 0)), booked, end^)
 
@@ -258,7 +258,7 @@ def _mebibytes(value: UInt32, count: Int) -> List[UInt32]:
 
 
 def _series_run(
-    tables: Tables,
+    mut tables: Tables,
     id: String,
     class_: String,
     code: Int32,

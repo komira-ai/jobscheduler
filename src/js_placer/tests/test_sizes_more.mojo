@@ -79,7 +79,7 @@ def _books(
     assert_equal(got[1], memory, msg + " (memory)")
 
 
-def _memory_of(sizes: JobSizes, job: JobRecord) -> UInt64:
+def _memory_of(sizes: JobSizes, job: JobRecord) raises -> UInt64:
     """The memory `sizes` books for `job`."""
     var got = size(sizes, job)
     return got[1]
@@ -92,7 +92,7 @@ def _one_host(cpu_millis: UInt64, memory_bytes: UInt64) -> Optional[Bounds]:
     return bounds_of(hosts)
 
 
-def _module_sizes() -> JobSizes:
+def _module_sizes() raises -> JobSizes:
     """Sizes with the cold size of these tests, over the one host `a` of 32 cores and 16 GiB
     the Rust file's placer opens."""
     var sizes = JobSizes.with_cold(MODULE_COLD)
@@ -280,7 +280,7 @@ def test_days_and_durations_convert_whole_and_saturating() raises:
     assert_equal(micros(1_500_000), UInt64(1500))
 
 
-def _plain(id: String, command: String, flag: String, value: String) -> JobRecord:
+def _plain(id: String, command: String, flag: String, value: String) raises -> JobRecord:
     """The queued job `id` that runs `command` with the arguments `flag` and `value`."""
     var spec = spec_of(needs(0, 0), 600)
     spec.command = List[String]()

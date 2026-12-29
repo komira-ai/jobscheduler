@@ -169,7 +169,7 @@ def _read(period_secs: UInt16, var values: List[UInt64]) -> Optional[CurveRead]:
     return Optional[CurveRead](CurveRead(period_secs, values^))
 
 
-def _has_curve(found: Optional[CurveRead], period_secs: UInt16, var values: List[UInt64]):
+def _has_curve(found: Optional[CurveRead], period_secs: UInt16, var values: List[UInt64]) raises:
     """Asserts that `found` is the curve of `period_secs` and `values`."""
     assert_true(Bool(found), "the class has a curve")
     assert_true(found.value() == CurveRead(period_secs, values^))
@@ -309,11 +309,11 @@ def test_a_series_row_of_a_class_with_no_class_row_or_that_does_not_decode_is_un
     assert_true(loaded.value() == expected)
     assert_true(curves_of(sizes, good) == curves)
     _ = sizes_pass(tables, sizes, at(NOW_MS))
-    var kept = List[String](
+    var kept: List[String] = [
         row_name(CLASS, good),
         row_name(RUN_CURVES, good),
         row_name(SUMMARY, good),
-    )
+    ]
     assert_true(row_names(tables) == kept)
 
 
@@ -329,7 +329,7 @@ def test_the_series_row_of_a_class_an_eviction_dropped_is_deleted() raises:
     _ = sizes_pass(tables, first, at(NOW_MS))
     var old_key = key_of_class("old")
     var new_key = key_of_class("new")
-    var kinds = List[String](CLASS, MEMORY_CHECKS, TAIL_SPANS, RUN_CURVES)
+    var kinds: List[String] = [CLASS, MEMORY_CHECKS, TAIL_SPANS, RUN_CURVES]
     var names = row_names(tables)
     for k in range(len(kinds)):
         assert_true(row_name(kinds[k], old_key) in names, kinds[k])

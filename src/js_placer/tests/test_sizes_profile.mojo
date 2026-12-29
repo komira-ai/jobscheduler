@@ -104,7 +104,7 @@ def test_off_learns_nothing_and_logs_nothing() raises:
 
 
 def _both(
-    tables: Tables, id: String, class_: String, cpu: UInt16, memory: UInt32
+    mut tables: Tables, id: String, class_: String, cpu: UInt16, memory: UInt32
 ) raises -> JobRecord:
     return run_with(
         tables,
