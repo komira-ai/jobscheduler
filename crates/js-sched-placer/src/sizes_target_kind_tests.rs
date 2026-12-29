@@ -258,3 +258,104 @@ fn a_restarted_server_keeps_the_target_kind_class_s_memory_runs() {
             .is_none()
     );
 }
+
+/// Teaches `sizes` the successful run `id` of `spec` whose memory series is `secs` points of
+/// `mib` MiB, one second a point.
+fn teach_memory_run(
+    sizes: &mut JobSizes,
+    tables: &Tables,
+    (id, spec): (&str, JobSpec),
+    (secs, mib): (usize, u32),
+) {
+    let run = memory_run_of(tables, (id, spec), (1, &vec![mib; secs]));
+    assert!(sizes.observe(&run, run_booking()), "{id}");
+}
+
+/// A history that keeps profiles and reads the kinds' curves, taught a test compile of
+/// `run_sql_tests` that names no label (so its run teaches its own class and its target kind
+/// class, not the kind), 20 s at 2 GiB, and `json`'s library 40 s at 1 GiB: the target kind
+/// class's curve is twenty points of 2 GiB and the kind's forty of 1 GiB, no point of either a
+/// mean of two runs.
+fn memory_history(tables: &Tables) -> JobSizes {
+    let mut sizes = sizes_under(Curves::On, KindCurves::On);
+    let cte = keyed(&action("tests", "test_run_sql_cte"));
+    teach_memory_run(&mut sizes, tables, ("cte", cte), (20, 2_048));
+    teach_memory_run(&mut sizes, tables, ("json", json()), (40, 1_024));
+    sizes
+}
+
+/// What a queued probe of `spec`, at age 0, is charged of memory: the class its curve is read
+/// from and the curve's points.
+fn memory_read(sizes: &JobSizes, spec: JobSpec) -> (TermSource, Option<Vec<u64>>) {
+    let keys = JobSizes::mean_keys_of(&probe(spec));
+    let mut cache = CurveCache::default();
+    let ahead = sizes.ahead_of(&keys, Resource::Memory, (0, at(NOW_MS)), &mut cache);
+    let ahead = ahead.expect("bounds are known");
+    (
+        ahead.source,
+        ahead.curve.map(|curve| curve.values().to_vec()),
+    )
+}
+
+/// Asserts a coverage compile whose own class and target class have kept no memory run is
+/// charged its target kind class's memory curve, and past that curve's end its kind's: in
+/// [`memory_history`] a new coverage compile of `run_sql_tests` is charged twenty points of
+/// 2 GiB (the test compile's run) and then twenty of 1 GiB (`json`'s run past 20 s), counted as
+/// its target's. Catches the target kind class left out of the memory chain, which would charge
+/// the compile the kind's forty points of 1 GiB, and the kind read before the target kind class.
+#[test]
+fn a_new_coverage_compile_s_memory_is_its_target_kind_class_s_curve_before_its_kind_s() {
+    let tables = Tables::new();
+    let sizes = memory_history(&tables);
+    let expected = [vec![2 * GIB; 20], vec![GIB; 20]].concat();
+    assert_eq!(
+        memory_read(&sizes, cov("test_run_sql_q6")),
+        (TermSource::Target, Some(expected))
+    );
+}
+
+/// Asserts a coverage compile whose target class has kept a memory run is charged that class's
+/// curve before its target kind class's: [`memory_history`] and a coverage compile of
+/// `run_sql_tests` of 10 s at 3 GiB (taught to the target class, the target kind class and the
+/// kind) charge a new coverage compile ten points of 3 GiB (its target class's), then the target
+/// kind class's ten of 2 GiB past the coverage run's end (the test compile alone runs there), then
+/// the kind's twenty of 1 GiB. Catches the target kind class read before the target class (its
+/// first ten points are a mean of the coverage run and the test compile's, not 3 GiB), and the
+/// target kind class left out of the chain, which would charge 1 GiB from 10 s on.
+#[test]
+fn a_new_coverage_compile_s_memory_is_its_target_class_s_curve_before_its_target_kind_class_s() {
+    let tables = Tables::new();
+    let mut sizes = memory_history(&tables);
+    let window = ("window", cov("test_run_sql_window"));
+    teach_memory_run(&mut sizes, &tables, window, (10, 3_072));
+    let expected = [vec![3 * GIB; 10], vec![2 * GIB; 10], vec![GIB; 20]].concat();
+    assert_eq!(
+        memory_read(&sizes, cov("test_run_sql_q6")),
+        (TermSource::Target, Some(expected))
+    );
+}
+
+/// Asserts a compile with no target kind class, its history key `run_sql_tests`'s target and
+/// program with no output path, is charged its kind's memory curve as before: in
+/// [`memory_history`] it is charged the kind's forty points of 1 GiB, counted as its kind's,
+/// while a coverage compile of the target, with an output path, is charged the target kind
+/// class's twenty points of 2 GiB first. Catches a target kind class read for a key with no
+/// output path, and the target kind class left out of the memory chain, which would charge the
+/// two compiles alike.
+#[test]
+fn a_compile_with_no_target_kind_class_is_charged_its_kind_s_memory_curve() {
+    let tables = Tables::new();
+    let sizes = memory_history(&tables);
+    let words = format!("komira//src/sql_shell:run_sql_tests {COMPILE}");
+    let pathless = spec_of_action(&words, (COV, KIND));
+    assert_eq!(target_kind_of(pathless.clone()), None);
+    assert_eq!(
+        memory_read(&sizes, pathless),
+        (TermSource::Kind, Some(vec![GIB; 40]))
+    );
+    let (_, with_path) = memory_read(&sizes, cov("test_run_sql_q6"));
+    assert_eq!(
+        with_path.map(|curve| curve[..20].to_vec()),
+        Some(vec![2 * GIB; 20])
+    );
+}

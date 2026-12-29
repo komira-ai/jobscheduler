@@ -1,5 +1,5 @@
-# Ported from crates/js-sched-placer/src/sizes_target_kind_tests.rs (all four of its tests are
-# here), with one test of this file's own
+# Ported from crates/js-sched-placer/src/sizes_target_kind_tests.rs (all of its tests are here),
+# with one test of this file's own
 # (`test_a_target_kind_class_is_hashed_as_the_rust_crate_hashes_it_and_reads_two_words_of_a_longer_key`).
 #
 # A job's target kind class (`target_kind_key_of`): the class of its history key's target and
@@ -34,7 +34,7 @@ from js_placer import (
 )
 from js_placer.sizes_mean import MeanKeys, mean_keys_of
 from js_placer.sizes_mean_on import class_mean_memory_of, mean_memory_under
-from js_placer.sizes_profile_ahead import CurveCache, Resource
+from js_placer.sizes_profile_ahead import Ahead, CurveCache, Resource
 from js_placer.sizes_profile_ahead_on import ahead_of, kind_curve_of
 from js_placer.sizes_profile_on import memory_charge_of
 from js_placer.sizes_target import target_key_of, target_kind_key_of
@@ -337,10 +337,112 @@ def test_a_restarted_server_keeps_the_target_kind_class_s_memory_runs() raises:
     assert_false(Bool(memory_charge_of(second, key_of(job), 4 * GIB, now)), "its own class")
 
 
+# Teaches `sizes` the successful run `id` of `spec` whose memory series is `secs` points of `mib`
+# MiB, one second a point.
+def _teach_memory_run(
+    mut tables: Tables, mut sizes: JobSizes, id: String, var spec: JobSpec, secs: Int, mib: UInt32
+) raises:
+    var run = memory_run_of(tables, id, spec^, 1, _rep32(mib, secs))
+    assert_true(observe(sizes, run, run_booking()), id)
+
+
+# A history that keeps profiles and reads the kinds' curves, taught a test compile of
+# `run_sql_tests` that names no label (so its run teaches its own class and its target kind
+# class, not the kind), 20 s at 2 GiB, and `json`'s library 40 s at 1 GiB: the target kind
+# class's curve is twenty points of 2 GiB and the kind's forty of 1 GiB, no point of either a
+# mean of two runs.
+def _memory_history(mut tables: Tables) raises -> JobSizes:
+    var sizes = _sizes_under(Curves.On, KindCurves.On)
+    var cte = _keyed(_action("tests", "test_run_sql_cte"))
+    _teach_memory_run(tables, sizes, "cte", cte^, 20, 2_048)
+    _teach_memory_run(tables, sizes, "json", _json(), 40, 1_024)
+    return sizes^
+
+
+def _held(var into: List[UInt64], value: UInt64, n: Int) -> List[UInt64]:
+    """`into` followed by `n` points of `value`."""
+    for _ in range(n):
+        into.append(value)
+    return into^
+
+
+# What a queued probe of `spec`, at age 0, is charged of memory.
+def _memory_read(sizes: JobSizes, var spec: JobSpec) raises -> Ahead:
+    var keys = mean_keys_of(_probe(spec^))
+    var cache = CurveCache()
+    var ahead = ahead_of(sizes, keys, Resource.Memory, 0, at(NOW_MS), cache)
+    assert_true(Bool(ahead), "bounds are known")
+    return ahead.value().copy()
+
+
+# Asserts `read` is a curve of the points `expected`, read from the class `source` names.
+def _assert_charged(read: Ahead, source: TermSource, expected: List[UInt64], label: String) raises:
+    assert_true(read.source == source, label)
+    assert_true(Bool(read.curve), label)
+    assert_true(read.curve.value().values() == expected, label)
+
+
+# Asserts a coverage compile whose own class and target class have kept no memory run is
+# charged its target kind class's memory curve, and past that curve's end its kind's: in
+# `_memory_history` a new coverage compile of `run_sql_tests` is charged twenty points of
+# 2 GiB (the test compile's run) and then twenty of 1 GiB (`json`'s run past 20 s), counted as
+# its target's. Catches the target kind class left out of the memory chain, which would charge
+# the compile the kind's forty points of 1 GiB, and the kind read before the target kind class.
+def test_a_new_coverage_compile_s_memory_is_its_target_kind_class_s_curve_before_its_kind_s() raises:
+    var tables = Tables()
+    var sizes = _memory_history(tables)
+    var expected = _held(_held(List[UInt64](), 2 * GIB, 20), GIB, 20)
+    var read = _memory_read(sizes, _cov("test_run_sql_q6"))
+    _assert_charged(read, TermSource.Target, expected, "the target kind class's, then the kind's")
+
+
+# Asserts a coverage compile whose target class has kept a memory run is charged that class's
+# curve before its target kind class's: `_memory_history` and a coverage compile of
+# `run_sql_tests` of 10 s at 3 GiB (taught to the target class, the target kind class and the
+# kind) charge a new coverage compile ten points of 3 GiB (its target class's), then the target
+# kind class's ten of 2 GiB past the coverage run's end (the test compile alone runs there), then
+# the kind's twenty of 1 GiB. Catches the target kind class read before the target class (its
+# first ten points are a mean of the coverage run and the test compile's, not 3 GiB), and the
+# target kind class left out of the chain, which would charge 1 GiB from 10 s on.
+def test_a_new_coverage_compile_s_memory_is_its_target_class_s_curve_before_its_target_kind_class_s() raises:
+    var tables = Tables()
+    var sizes = _memory_history(tables)
+    _teach_memory_run(tables, sizes, "window", _cov("test_run_sql_window"), 10, 3_072)
+    var expected = _held(_held(_held(List[UInt64](), 3 * GIB, 10), 2 * GIB, 10), GIB, 20)
+    var read = _memory_read(sizes, _cov("test_run_sql_q6"))
+    _assert_charged(read, TermSource.Target, expected, "the target class's first")
+
+
+# Asserts a compile with no target kind class, its history key `run_sql_tests`'s target and
+# program with no output path, is charged its kind's memory curve as before: in
+# `_memory_history` it is charged the kind's forty points of 1 GiB, counted as its kind's,
+# while a coverage compile of the target, with an output path, is charged the target kind
+# class's twenty points of 2 GiB first. Catches a target kind class read for a key with no
+# output path, and the target kind class left out of the memory chain, which would charge the
+# two compiles alike.
+def test_a_compile_with_no_target_kind_class_is_charged_its_kind_s_memory_curve() raises:
+    var tables = Tables()
+    var sizes = _memory_history(tables)
+    var pathless = String(WORDS)
+    var spec = spec_of_action(pathless, String(COV), String(KIND))
+    assert_false(Bool(_target_kind_of(spec^)), "no target kind class")
+    var read = _memory_read(sizes, spec_of_action(pathless, String(COV), String(KIND)))
+    _assert_charged(read, TermSource.Kind, _held(List[UInt64](), GIB, 40), "the kind's")
+    var with_path = _memory_read(sizes, _cov("test_run_sql_q6"))
+    assert_true(Bool(with_path.curve), "a coverage compile's curve")
+    var values = with_path.curve.value().values()
+    assert_true(len(values) >= 20, "a coverage compile's points")
+    for i in range(20):
+        assert_equal(values[i], 2 * GIB, "a coverage compile's point " + String(i))
+
+
 def main() raises:
     test_a_job_s_target_kind_class_is_its_history_key_s_target_and_program()
     test_a_target_kind_class_is_hashed_as_the_rust_crate_hashes_it_and_reads_two_words_of_a_longer_key()
     test_a_new_coverage_compile_s_flat_figure_is_its_target_s_compiles_of_its_kind()
     test_a_new_coverage_compile_is_read_by_its_target_s_cpu_curve_before_its_kind_s()
     test_a_restarted_server_keeps_the_target_kind_class_s_memory_runs()
+    test_a_new_coverage_compile_s_memory_is_its_target_kind_class_s_curve_before_its_kind_s()
+    test_a_new_coverage_compile_s_memory_is_its_target_class_s_curve_before_its_target_kind_class_s()
+    test_a_compile_with_no_target_kind_class_is_charged_its_kind_s_memory_curve()
     print("test_sizes_target_kind: PASS")
