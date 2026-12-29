@@ -8,26 +8,28 @@
 //! its kind's profiles as well as to its class's, so the kind's curve and its four checks measure
 //! the kind itself, every target of it mixed. A job whose class has a curve (it has kept a CPU
 //! run, [`JobSizes::ahead_of`]) is judged by its class's curve in every kind mode, and one whose
-//! class has none by its target class's (its sibling actions') when that has one, also in every
-//! kind mode: the kind mixes the largest compiles with the smallest, and a new action is like its
-//! siblings, not like its kind. One whose class and target class have none, whose kind has one,
-//! has that curve as its kind curve
+//! class has none by its target class's (its sibling actions') when that has one, else by its
+//! target kind class's (its target's actions of its kind, `sizes_target.rs`), also in every kind
+//! mode: the kind mixes the largest compiles with the smallest, and a new action is like its
+//! siblings, not like its kind. One whose class, target class and target kind class have none,
+//! whose kind has one, has that curve as its kind curve
 //! ([`JobSizes::kind_curve_of`]): under [`KindCurves::Shadow`] it is judged by its flat figure as
 //! before and the placement records the kind curve beside it
 //! (`js_types::CpuPrediction::kind_curve`), for a report to lay against what the job used; under
 //! [`KindCurves::On`] the kind curve is the curve it is judged by, as a class's curve is.
 //!
-//! Under [`KindCurves::On`] the kind's memory curve is read the same way, after the class's and its
-//! target class's: a job none of whose classes has a memory curve with a point at its age, whose
-//! kind has one, is charged the kind's memory curve at its age ([`JobSizes::ahead_of`]), and one
-//! read by its target class's curve is charged the kind's from where that ends (a job whose own
+//! Under [`KindCurves::On`] the kind's memory curve is read the same way, after the class's, its
+//! target class's and its target kind class's: a job none of whose classes has a memory curve with
+//! a point at its age, whose kind has one, is charged the kind's memory curve at its age
+//! ([`JobSizes::ahead_of`]), and one read by its target class's or target kind class's curve is
+//! charged the kind's from where that ends (a job whose own
 //! class has kept a run is read by that class alone, and by no kind's curve); under
 //! [`KindCurves::Shadow`] and [`KindCurves::Off`] it is charged its flat memory figure.
 
 use super::JobSizes;
 
-/// Whether a job whose class and target class have no CPU or memory curve falls back to its
-/// kind's: the server's
+/// Whether a job whose class, target class and target kind class have no CPU or memory curve falls
+/// back to its kind's: the server's
 /// `--placement-kind-curves`. Nothing of it is read under `--placement-curves off`, which keeps
 /// no profiles.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

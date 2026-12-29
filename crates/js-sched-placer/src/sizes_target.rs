@@ -5,12 +5,20 @@
 //! action of its target and kind: its sibling actions'. A new action, whose key has kept no run,
 //! is charged by that history (`crate::engine`'s `memory_sum`) before the kind's, which mixes
 //! every target. Every run is taught to it, as to the job's class and its fallback class.
+//!
+//! A job's target kind class ([`JobSizes::target_kind_key_of`]) is the next nearest: every action
+//! of its target that its kind's program ran, whatever directory it writes under, named by the
+//! first two words of its history key, its target and its program, before its output path. A
+//! build farm's coverage compile of a test (`cov/`) has the test's own compile (`tests/`) there,
+//! the same source files compiled by the same program, where its target class holds only the
+//! target's coverage compiles. A new action whose target class has kept no run is charged by it
+//! before its kind, and every run is taught to it too.
 
 use js_jobs::JobRecord;
 use js_sizing::{Key, Outcome, Run};
 use js_types::SIZE_CLASS_LABEL;
 
-use super::{JobSizes, key_under, label_hash};
+use super::{JobSizes, key_under, label_hash, text_hash};
 
 impl JobSizes {
     /// The estimator's key of `job`'s target class: the class its `size-class` label names, under
@@ -24,12 +32,24 @@ impl JobSizes {
         let taken = [Some(Self::key_of(job)), Self::fallback_key_of(job)];
         key.filter(|key| !taken.contains(&Some(key.clone())))
     }
+
+    /// The estimator's key of `job`'s target kind class: the class of the first two words of its
+    /// history key (its target and its program) when a third follows them (its output path), under
+    /// its client and platform; `None` when it sends no history key or one of fewer words. Its
+    /// hash is of `target-kind`, NUL and those two words, so no history key or label names it.
+    pub(crate) fn target_kind_key_of(job: &JobRecord) -> Option<Key> {
+        let mut words = job.spec.history_key.as_ref()?.as_str().splitn(3, ' ');
+        let mut word = || words.next().filter(|word| !word.is_empty());
+        let (target, kind, _path) = (word()?, word()?, word()?);
+        let text = format!("target-kind\0{target} {kind}");
+        Some(key_under(job, text_hash(&text)))
+    }
 }
 
 /// The keys a run of `job` is taught to, in order: its client's whole history on its platform
-/// unless the run is a memory kill (a kill raises the floor of its class, its target class and
-/// its fallback, never of every class of the client), its fallback class when it names one, its
-/// target class when it has one, and its class.
+/// unless the run is a memory kill (a kill raises the floor of its class, its target class, its
+/// target kind class and its fallback, never of every class of the client), its fallback class
+/// when it names one, its target class and its target kind class when it has them, and its class.
 pub(super) fn keys_of_run(job: &JobRecord, run: &Run) -> Vec<Key> {
     let killed = run.outcome == Outcome::OwnLimitKill;
     let client = (!killed).then(|| JobSizes::client_key_of(job));
@@ -37,6 +57,7 @@ pub(super) fn keys_of_run(job: &JobRecord, run: &Run) -> Vec<Key> {
         client,
         JobSizes::fallback_key_of(job),
         JobSizes::target_key_of(job),
+        JobSizes::target_kind_key_of(job),
         Some(JobSizes::key_of(job)),
     ]
     .into_iter()
@@ -47,3 +68,7 @@ pub(super) fn keys_of_run(job: &JobRecord, run: &Run) -> Vec<Key> {
 #[cfg(test)]
 #[path = "sizes_target_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sizes_target_kind_tests.rs"]
+mod kind_tests;
