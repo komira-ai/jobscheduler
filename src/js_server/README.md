@@ -42,6 +42,61 @@ assert_equal(
 )
 ```
 
+## A start, its lanes and its drain
+
+A start with 2 workers and 3 store sessions: its lanes have those sizes, its start line names them, and a drain with
+nothing running cuts nothing. The task, store-call and lane-work types are the ones later steps give it; here each does
+nothing.
+
+```mojo module
+from std.testing import assert_equal
+from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.task_cell import StealableTask, TaskStep
+from clock import ManualClock
+from js_config.config import Limits
+from js_server.server import Server
+from js_state import Fake, Flaw, Store
+from js_store.lane import StoreCall
+
+
+struct Request(StealableTask):
+    comptime Output = Int
+
+    def __init__(out self):
+        pass
+
+    def step(mut self) -> TaskStep[Int]:
+        return TaskStep[Int].done(0)
+
+    def __deinit__(deinit self):
+        pass
+
+
+struct Call(StoreCall):
+    def __init__(out self):
+        pass
+
+    def call[S: Store](mut self, store: S) raises:
+        pass
+
+
+struct Work(IoWork):
+    def __init__(out self):
+        pass
+
+    def run(mut self) raises:
+        pass
+
+
+def main() raises:
+    var server = Server[Request, Fake, Call, Work](
+        Limits.default(), Fake.with_flaw(ManualClock(), Flaw.NONE), 3, Optional[Int](2)
+    )
+    assert_equal(server.sizes().store, 3)
+    assert_equal(server.start_line("1.2.3"), "js-lease-server: starting 1.2.3: workers 2, store 3, listen 1, pass 1")
+    assert_equal(server.drain(ManualClock()), 0)
+```
+
 ## A drain refuses new requests and waits for the running ones
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->

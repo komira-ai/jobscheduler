@@ -22,10 +22,10 @@
 # is a bounded loop that raises, naming what it waited for, instead of hanging.
 # =============================================================================
 
-from std.ffi import external_call
 from std.memory import ArcPointer
 from std.testing import assert_equal, assert_false, assert_true
 
+from async_rt.runtime.wake_primitives import cpu_pause
 from atomic_alias import AtomicI32, AtomicI64
 from clock import ManualClock
 from containers.slab import Slab
@@ -39,7 +39,9 @@ comptime _SPIN_LIMIT = 100_000_000
 
 
 def _yield():
-    _ = external_call["sched_yield", Int32]()
+    """Gives the CPU to another thread: async_rt's `cpu_pause`, which yields
+    the thread on every platform."""
+    cpu_pause()
 
 
 struct _Counts(Movable):
