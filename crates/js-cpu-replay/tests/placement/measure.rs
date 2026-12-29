@@ -275,9 +275,11 @@ impl<'a> Measure<'a> {
         }
     }
 
-    /// Whether `run` arrived in the window.
+    /// Whether `run` arrived in the window: at or after its start, and before its end (a run that
+    /// arrives later is not replayed).
     fn in_window(&self, run: usize) -> bool {
-        self.runs.runs[run].arrive_ms >= self.runs.window_ms.0
+        let (from, to) = self.runs.window_ms;
+        (from..to).contains(&self.runs.runs[run].arrive_ms)
     }
 
     /// The replay placed `run` as `at` says.

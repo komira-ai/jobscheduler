@@ -1,8 +1,10 @@
 //! The gate: a replay's report held to the baseline checked in beside the runs
 //! (`docs/design/placement-replay.md`, section 4).
 //!
-//! - No host's real memory may stand above its capacity plus its swap at any sample: a host there
-//!   thrashes whatever the baseline says.
+//! - No host's real memory may stand above its capacity plus its swap for longer than the
+//!   baseline's `over_swap_host_secs`, over every host: a host there thrashes. The baseline holds
+//!   what the placer on main already does (none when it is absent), as a debt no change may grow;
+//!   less than it fails too, until the change that pays it writes the new figure.
 //! - The replay may not have stopped for its queue: more runs waiting at once than its bound is a
 //!   placer that keeps runs waiting far past any baseline.
 //! - The over-booking host-seconds and the under-booking run-seconds may move from the baseline by
@@ -25,7 +27,7 @@ pub(crate) const HELD: [(&str, Tolerance); 2] = [
         "over_memory_host_secs",
         Tolerance {
             permille: 50,
-            floor: 600,
+            floor: 60,
         },
     ),
     (
@@ -85,8 +87,16 @@ pub(crate) fn write(report: &Report, comment: &str) -> String {
 /// Why `report` does not pass against `baseline`: one line per failure, none when it passes.
 pub(crate) fn judge(report: &Report, baseline: &BTreeMap<String, u64>) -> Vec<String> {
     let mut failures = Vec::new();
+    let thrashed = report.over_swap_secs();
+    let owed = baseline.get("over_swap_host_secs").copied().unwrap_or(0);
+    if thrashed < owed {
+        failures.push(format!(
+            "over_swap_host_secs: {thrashed}, less than the baseline's {owed}: write the new \
+             figures into the baseline"
+        ));
+    }
     for (index, host) in report.hosts.iter().enumerate() {
-        if host.over_swap_secs > 0 {
+        if thrashed > owed && host.over_swap_secs > 0 {
             failures.push(format!(
                 "host-{}: its runs' real memory stood above its capacity plus its swap for {} s, \
                  at most {} MiB above: the host thrashes",

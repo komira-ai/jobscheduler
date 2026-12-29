@@ -165,10 +165,15 @@ fn runs_turns_store_rows_into_the_runs_of_a_placement_replay() {
          dropped\n0 job rows: 0 runs on 0 hosts; 0 did not run, 0 needed the whole host, 0 ran \
          outside the Linux x86-64 pool, 0 were submitted outside the span; 0 hosts of the pool ran none\n"
     );
-    // A sample of hosts: from 1; 0 is refused.
+    // A sample of hosts, from 1: a host the pool does not have is refused by name (these rows have
+    // no host at all; `tests/runs_rows.rs` keeps the hosts of a pool that has them), and 0 does
+    // not parse.
     let mut sampled = args(&rows, &scratch.path("sampled.txt"));
     sampled.extend(["--hosts", "1,3"].map(str::to_owned));
-    assert!(said(&borrowed(&sampled)).is_ok());
+    assert_eq!(
+        said(&borrowed(&sampled)).unwrap_err().to_string(),
+        "--hosts 1: the pool has 0 hosts"
+    );
     sampled.extend(["--hosts", "0"].map(str::to_owned));
     let line = std::iter::once("js-cpu-replay").chain(borrowed(&sampled));
     assert!(Cli::try_parse_from(line).is_err());

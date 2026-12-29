@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use clap::Parser as _;
 use js_agent_wire::Phase;
 use js_cpu_replay::rows::RowsError;
 use js_cpu_replay::runs::{Host, Run, RunEnd};
@@ -499,6 +500,71 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
     let ends: Vec<RunEnd> = runs.runs[3..].iter().map(|run| run.end).collect();
     assert_eq!(ends, [RunEnd::HostMemory, RunEnd::Cancelled]);
     assert_eq!(runs.runs.len(), 5);
+}
+
+/// Asserts that `runs --hosts` keeps the hosts it names, numbered again from 1 with their runs,
+/// and refuses by name a host the pool does not have.
+#[test]
+fn the_runs_command_keeps_the_hosts_it_names_and_refuses_one_the_pool_lacks() {
+    let scratch = Scratch::new("hosts");
+    let source = Source::new(&scratch.0);
+    source.host("node-a", (Some(shape(8_000, 16 * GIB, &LINUX)), None), None);
+    source.host("node-b", (Some(shape(8_000, 16 * GIB, &LINUX)), None), None);
+    source.advance(SPAN.window_ms);
+    for (id, host) in [("a-1", "node-a"), ("b-1", "node-b")] {
+        let job = source.queue(id, spec(nothing(), None, &[]), None);
+        source.run(
+            &job,
+            host,
+            booked(1000, GIB),
+            (0, 1000),
+            exited(0, None, (None, None)),
+        );
+    }
+    let rows = scratch.0.join("rows.tsv");
+    std::fs::write(&rows, source.export()).unwrap();
+    let out = scratch.0.join("runs.txt");
+    let said = |hosts: &str| {
+        let line = [
+            "js-cpu-replay",
+            "runs",
+            "--rows",
+            rows.to_str().unwrap(),
+            "--scratch",
+            scratch.0.to_str().unwrap(),
+            "--from-ms",
+            "1000",
+            "--window-ms",
+            "100000",
+            "--to-ms",
+            "1000000",
+            "--hosts",
+            hosts,
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        let mut said = Vec::new();
+        js_cpu_replay::run(
+            &js_cpu_replay::Cli::try_parse_from(line).unwrap(),
+            &mut said,
+        )
+        .map(|()| String::from_utf8(said).unwrap())
+    };
+    assert_eq!(
+        said("2").unwrap(),
+        "2 job rows: 1 runs on 1 hosts; 0 did not run, 0 needed the whole host, 0 ran outside \
+         the Linux x86-64 pool, 0 were submitted outside the span; 0 hosts of the pool ran none\n"
+    );
+    let runs = js_cpu_replay::runs::parse(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(runs.hosts.len(), 1);
+    assert_eq!(runs.runs.len(), 1);
+    assert_eq!(runs.runs[0].host, 0);
+    // node-b's run: submitted at 101 s, after node-a's ran its second, 100 s after the origin.
+    assert_eq!(runs.runs[0].arrive_ms, 100_000);
+    assert_eq!(
+        said("3").unwrap_err().to_string(),
+        "--hosts 3: the pool has 2 hosts"
+    );
 }
 
 #[test]

@@ -24,8 +24,8 @@
 //! `docs/design/placement-replay.md`) places again through the placer's own engine.
 //!
 //! The replay reads no clock, random source or environment variable: a trace gives the same
-//! report every time. Only `convert --rows` opens a scratch store, with the wall clock and the
-//! job store's random ids, and neither reaches the trace.
+//! report every time. Only `convert --rows` and `runs` open a scratch store, with the wall clock
+//! and the job store's random ids, and neither reaches the trace or the runs.
 
 #![forbid(unsafe_code)]
 

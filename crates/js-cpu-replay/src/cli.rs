@@ -195,6 +195,14 @@ pub enum Error {
     /// A line of the pressure series or of its records does not read.
     #[error(transparent)]
     Pressure(#[from] PressureError),
+    /// `runs --hosts` names a host the pool does not have.
+    #[error("--hosts {host}: the pool has {hosts} hosts")]
+    NoSuchHost {
+        /// The host named, from 1.
+        host: u32,
+        /// The hosts of the pool.
+        hosts: usize,
+    },
     /// The host-load bound is not met: some hosts did not pass.
     #[error("the host-load bound is not met on {failed} of {hosts} hosts")]
     Unmet {
@@ -311,6 +319,10 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
             };
             let mut converted = runs_rows::convert(&read(rows)?, scratch, span)?;
             if !hosts.is_empty() {
+                let pool = converted.runs.hosts.len();
+                if let Some(&host) = hosts.iter().find(|host| **host as usize > pool) {
+                    return Err(Error::NoSuchHost { host, hosts: pool });
+                }
                 let kept = hosts.iter().map(|host| host - 1).collect();
                 converted.runs.keep_hosts(&kept);
             }

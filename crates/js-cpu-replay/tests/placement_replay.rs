@@ -285,6 +285,25 @@ fn runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill() {
 }
 
 #[test]
+fn a_run_that_arrives_at_the_windows_end_is_left_out_of_the_replay_and_its_figures() {
+    let runs = runs_of(
+        Vec::new(),
+        vec![run(WINDOW.0, 2, (300, 1024)), run(WINDOW.1, 2, (300, 1024))],
+    );
+    let report = replay(&runs, MADE_UP);
+    assert_eq!(
+        (
+            report.window_runs,
+            report.placed,
+            report.never_placed,
+            report.wait_job_secs
+        ),
+        (1, 1, 0, 0),
+        "{report}"
+    );
+}
+
+#[test]
 fn a_replay_gives_the_same_report_every_time() {
     let runs = runs_of(small_runs(), burst_of_large_runs());
     assert_eq!(replay(&runs, MADE_UP), replay(&runs, MADE_UP));
@@ -341,8 +360,8 @@ fn the_gate_passes_a_report_within_its_tolerance_either_way() {
     assert!(gate::judge(&report_of(10_000, 100_000), &baseline_of(10_000, 100_000)).is_empty());
     // 5% of the baseline either way.
     assert!(gate::judge(&report_of(10_500, 95_000), &baseline_of(10_000, 100_000)).is_empty());
-    // The floor where 5% is smaller: 600 host-seconds and 3600 run-seconds.
-    assert!(gate::judge(&report_of(600, 3600), &baseline_of(0, 0)).is_empty());
+    // The floor where 5% is smaller: 60 host-seconds and 3600 run-seconds.
+    assert!(gate::judge(&report_of(60, 3600), &baseline_of(0, 0)).is_empty());
 }
 
 #[test]
@@ -357,11 +376,11 @@ fn the_gate_fails_a_report_worse_than_its_baseline_in_either_direction() {
         failures,
         ["room_job_secs: 105001, worse than the baseline's 100000 by more than 5000"]
     );
-    // Near zero the floor holds: 601 host-seconds is more than the floor of 600.
-    let failures = gate::judge(&report_of(601, 0), &baseline_of(0, 0));
+    // Near zero the floor holds: 61 host-seconds is more than the floor of 60.
+    let failures = gate::judge(&report_of(61, 0), &baseline_of(0, 0));
     assert_eq!(
         failures,
-        ["over_memory_host_secs: 601, worse than the baseline's 0 by more than 600"]
+        ["over_memory_host_secs: 61, worse than the baseline's 0 by more than 60"]
     );
 }
 
@@ -407,7 +426,7 @@ fn a_replay_stops_when_more_runs_wait_than_its_bound_and_the_gate_fails_it() {
 }
 
 #[test]
-fn the_gate_fails_a_host_above_its_capacity_plus_its_swap_whatever_the_baseline() {
+fn the_gate_fails_a_host_above_its_capacity_plus_its_swap_when_the_baseline_has_none() {
     let mut report = report_of(10_000, 0);
     report.hosts[0].over_swap_secs = 5;
     report.hosts[0].most_over_swap_bytes = 3 * MIB;
@@ -416,6 +435,32 @@ fn the_gate_fails_a_host_above_its_capacity_plus_its_swap_whatever_the_baseline(
         [
             "host-1: its runs' real memory stood above its capacity plus its swap for 5 s, at \
              most 3 MiB above: the host thrashes"
+        ]
+    );
+}
+
+#[test]
+fn the_gate_holds_a_hosts_time_above_its_swap_to_the_baselines_and_no_more() {
+    let mut report = report_of(10_000, 0);
+    report.hosts[0].over_swap_secs = 5;
+    report.hosts[0].most_over_swap_bytes = 3 * MIB;
+    let owing = |secs: u64| {
+        let mut baseline = baseline_of(10_000, 0);
+        baseline.insert("over_swap_host_secs".to_owned(), secs);
+        gate::judge(&report, &baseline)
+    };
+    assert_eq!(owing(5), Vec::<String>::new());
+    assert_eq!(
+        owing(4),
+        [
+            "host-1: its runs' real memory stood above its capacity plus its swap for 5 s, at \
+             most 3 MiB above: the host thrashes"
+        ]
+    );
+    assert_eq!(
+        owing(6),
+        [
+            "over_swap_host_secs: 5, less than the baseline's 6: write the new figures into the baseline"
         ]
     );
 }
@@ -443,7 +488,7 @@ fn a_baseline_reads_back_what_was_written_and_names_a_missing_figure() {
     assert_eq!(
         HELD.map(|(name, Tolerance { permille, floor })| (name, permille, floor)),
         [
-            ("over_memory_host_secs", 50, 600),
+            ("over_memory_host_secs", 50, 60),
             ("room_job_secs", 50, 3600)
         ]
     );
