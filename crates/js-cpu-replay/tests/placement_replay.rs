@@ -18,7 +18,7 @@ use js_types::{CpuSeries, MemorySeries};
 
 use placement::gate::{self, HELD, Tolerance};
 use placement::measure::{Report, at_age, utc};
-use placement::replay::{MIB, Settings, replay};
+use placement::replay::{MIB, Placed, Settings, replay, waited_share};
 
 const GIB: u64 = 1 << 30;
 
@@ -176,6 +176,7 @@ fn run(arrive_ms: u64, class: u32, (wall_secs, memory_mib): (u64, u32)) -> Run {
         peak_swap_mib: None,
         cpu_series: CpuSeries::new(8, vec![8; points], wall_secs * 1_000_000, false),
         memory_series: MemorySeries::new(8, vec![memory_mib; points], wall_secs * 1_000_000, false),
+        waited_usec: None,
     }
 }
 
@@ -282,6 +283,86 @@ fn runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill() {
     // The last arrives 9 minutes in and runs 5.
     assert_eq!(report.makespan_secs, 9 * 60 + 300);
     assert!(gate::judge(&report, &baseline_of(0, 0)).is_empty());
+}
+
+/// `count` runs on one small host, one every 30 s from the window's start, each asking for and
+/// using one core and 1 GiB for ten minutes, a task of each waiting for a CPU `waited_permille`
+/// thousandths of its run (none recorded for `None`).
+fn one_core_runs(count: u64, waited_permille: Option<u64>) -> Runs {
+    let window = (0..count)
+        .map(|at| {
+            let wall_secs = 600;
+            let points = usize::try_from(wall_secs / 8 + 1).unwrap();
+            Run {
+                asked_milli: 1000,
+                asked_mib: 1024,
+                cpu_usec: wall_secs * 1_000_000,
+                cpu_series: CpuSeries::new(8, vec![16; points], wall_secs * 1_000_000, false),
+                waited_usec: waited_permille.map(|permille| wall_secs * 1000 * permille),
+                ..run(WINDOW.0 + at * 30_000, 4, (wall_secs, 1024))
+            }
+        })
+        .collect();
+    Runs {
+        hosts: vec![small_host()],
+        ..runs_of(Vec::new(), window)
+    }
+}
+
+#[test]
+fn runs_that_waited_for_a_cpu_while_their_host_had_idle_cores_are_placed_as_if_they_had_not() {
+    // Nine runs of a core on 16 cores, each with a task waiting all its run: when the ninth
+    // comes, the host reads 8 busy cores and 8 waiting, which its 8 idle cores hold, so it is
+    // charged its busy cores and takes the ninth at once, as it would had no task waited.
+    let waited = replay(&one_core_runs(9, Some(1000)), MADE_UP);
+    assert_eq!((waited.placed, waited.never_placed), (9, 0), "{waited}");
+    assert_eq!(waited.wait_job_secs, 0, "{waited}");
+    assert_eq!(waited, replay(&one_core_runs(9, None), MADE_UP));
+}
+
+#[test]
+fn runs_that_waited_for_a_cpu_on_a_host_short_of_cores_hold_back_the_runs_after_them() {
+    // Sixteen runs of a core on 16 cores: with no task waiting, all sixteen run at once; with a
+    // task of each waiting all its run, the waiting beyond the idle cores is charged, the host is
+    // full before its cores are, and the last runs wait for the first to end.
+    let unwaited = replay(&one_core_runs(16, None), MADE_UP);
+    let waited = replay(&one_core_runs(16, Some(1000)), MADE_UP);
+    assert_eq!((unwaited.placed, waited.placed), (16, 16));
+    assert_eq!(unwaited.wait_job_secs, 0, "{unwaited}");
+    assert!(waited.wait_job_secs > 0, "{waited}");
+}
+
+#[test]
+fn a_hosts_waited_share_is_the_most_of_its_running_runs_and_at_most_the_whole_step() {
+    let at = Placed {
+        host: 0,
+        placed_ms: 0,
+        started_ms: 0,
+        ends_ms: 10_000,
+    };
+    let waited = |usec| Run {
+        waited_usec: usec,
+        ..run(0, 0, (10, 100))
+    };
+    // A quarter, a half, twice its run, and none recorded.
+    let runs = [
+        waited(Some(2_500_000)),
+        waited(Some(5_000_000)),
+        waited(Some(20_000_000)),
+        waited(None),
+    ];
+    assert_eq!(waited_share(&runs, &[]), 0);
+    assert_eq!(waited_share(&runs, &[(3, at)]), 0);
+    assert_eq!(waited_share(&runs, &[(0, at), (3, at)]), 250_000);
+    assert_eq!(waited_share(&runs, &[(0, at), (1, at)]), 500_000);
+    assert_eq!(waited_share(&runs, &[(0, at), (2, at)]), 1_000_000);
+    // A run of no wall time counts as one of a millisecond.
+    let instant = Run {
+        waited_usec: Some(1),
+        wall_ms: 0,
+        ..run(0, 0, (10, 100))
+    };
+    assert_eq!(waited_share(&[instant], &[(0, at)]), 1_000);
 }
 
 #[test]

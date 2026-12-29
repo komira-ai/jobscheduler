@@ -75,6 +75,7 @@ fn run(arrive_ms: u64, wall_ms: u64, class: u32, peak_mib: u64) -> Run {
         peak_swap_mib: None,
         cpu_series: None,
         memory_series: None,
+        waited_usec: None,
     }
 }
 

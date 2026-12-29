@@ -29,8 +29,10 @@ placed run uses the CPU and memory it really used, not what the placer predicted
 The runs (`runs.rs`) are the farm's ended jobs of a window, and of the day before it, with what the placer needs to
 place them (their class keys: the action's own class, its target class `size-class` and its kind `size-fallback`; their
 client; what they asked for; their wall limit and priority) and what they really did (their submit time, their wait,
-start delay and wall time, their end, the host they ran on and what it was booked, and the CPU and memory series their
-host recorded over their life). The file names no job, host, client, target or person: hosts are numbered, a class is
+start delay and wall time, their end, the host they ran on and what it was booked, the CPU and memory series their
+host recorded over their life, and how long some task of each waited for a CPU over its life: the `some` total of its
+group's `cpu.pressure`, which the store keeps in each job's usage as `cpu_pressure_some`; a file written before that
+field, or a run whose usage has none, has no waiting). The file names no job, host, client, target or person: hosts are numbered, a class is
 a dense index, and only a kind that is a generic word keeps its name (the farm's kinds are build paths, so the file
 keeps none).
 
@@ -49,9 +51,18 @@ cold memory of 4 GiB, a CPU slack of 1.1), over the job tables on the in-memory 
   with their recorded usage and series, and their allocations are freed; the runs that arrived are submitted at their
   recorded submit time (a run the farm had not placed by the opening, at the opening); placed runs start after their
   recorded start delay; each host reports what its running runs really hold (the sum, and each run's figure, as an
-  agent's beat does); and the placer's pass (`place_jobs_with`, the pass the server's tick runs) places what it will. A
+  agent's beat does), the CPU they used, and the time some task of the host waited for a CPU (its pressure counter, the
+  `some` total of `/proc/pressure/cpu`, below); and the placer's pass (`place_jobs_with`, the pass the server's tick runs) places what it will. A
   placed run runs its recorded wall time on the host the placer chose, using its recorded series. A run that arrives
   after the part measured is left out: what follows the part is the drain of its own runs, for at most six hours.
+- **A host's waiting.** The store keeps no host's pressure counter: an agent's beat carries it, and the job server
+  reads it into its windows without writing it. What it keeps is each run's own waiting. A host's counter counts every
+  moment in which any task of the host waited, so at each moment it is at least each of its runs' own. The replay
+  spreads each run's waiting evenly over its run (its waited time over its wall time, at most all of it) and, at each
+  step, adds to the host's counter the most of the shares of the runs running on it, times the step. The figure is a
+  lower bound on the host's waiting: two runs that waited at different moments count as one, and the tasks outside the
+  jobs (the agent, the storage service) count nothing. A host with no run that recorded waiting waits nothing, and its
+  windows read their busy cores.
 - The tables stay small: an ended job and a freed allocation are kept two minutes, the tables are swept and the store's
   change feed trimmed every minute, and the in-memory store acknowledges a write without copying every row for a
   durable sync (the replay never restarts it). Without these a day of runs costs time quadratic in its length.
@@ -219,7 +230,8 @@ To refresh it:
 - The hindsight judgement counts the runs already on a host, not those the placer would place after: a run counted as
   fitting might have pushed out a later one. It is an upper bound on the room the placer left unused.
 - Readings are exact: each host reports what its runs hold at each beat, with no delay, no non-job memory, and no swap
-  behaviour.
+  behaviour. Its waiting is a lower bound (section 2), so a placer that charges waiting is replayed charging less than it
+  would on the farm.
 - Passes run on the tick alone; the server also runs one soon after a submit or a beat, so the replay's runs wait up to
   a tick longer. Runs that arrive after a part are left out, so its drain is lighter than the farm's was.
 

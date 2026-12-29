@@ -286,6 +286,7 @@ impl Names {
             peak_swap_mib: usage.and_then(|usage| usage.peak_swap_bytes).map(mib),
             cpu_series: result.and_then(|result| result.cpu_series.clone()),
             memory_series: result.and_then(|result| result.memory_series.clone()),
+            waited_usec: usage.and_then(|usage| usage.cpu_pressure_some).map(usec),
         }
     }
 }

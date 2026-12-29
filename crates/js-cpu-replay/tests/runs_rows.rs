@@ -314,7 +314,7 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
         cpu_time: Duration::from_secs(40),
         peak_memory_bytes: 6 * GIB + 1,
         cpu_throttle: None,
-        cpu_pressure_some: None,
+        cpu_pressure_some: Some(Duration::from_millis(2500)),
         cpu_peak: None,
         peak_swap_bytes: Some(3 << 20),
         peak_open_files: None,
@@ -480,6 +480,7 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
             peak_swap_mib: Some(3),
             cpu_series: cpu,
             memory_series: memory,
+            waited_usec: Some(2_500_000),
         }
     );
     let link = &runs.runs[1];
@@ -489,8 +490,14 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
         (2000, 1025, 1)
     );
     assert_eq!(
-        (link.end, link.host, link.cpu_usec, link.peak_swap_mib),
-        (RunEnd::Memory, 0, 0, None)
+        (
+            link.end,
+            link.host,
+            link.cpu_usec,
+            link.peak_swap_mib,
+            link.waited_usec
+        ),
+        (RunEnd::Memory, 0, 0, None, None)
     );
     let same = &runs.runs[2];
     assert_eq!(
