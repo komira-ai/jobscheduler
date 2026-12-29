@@ -53,10 +53,12 @@ presents. `--state-root` is given beside it, as the agent's unit gives it beside
 `--host-id`, `--host-id-from-facts`, `--host-cert` and `--host-key` may not be given with
 `--flags-file` at all.
 
-Without a flags file the verb takes the same values as its own flags:
+Without a flags file the verb takes the same values as its own flags: `--server`, `--ca-cert`, `--host-id` or
+`--host-id-from-facts`, and the host's certificate and key, `--host-cert` and `--host-key` (both, or neither; the verb
+stops with status 2 before it connects if it has neither here nor in `--flags-file`):
 
 ```text
-js-agent cordon --server <url> --state-root <dir> --for 2h
+js-agent cordon --server <url> --host-cert <cert> --host-key <key> --state-root <dir> --for 2h
 ```
 
 It cordons the host under the id the agent registers with. Without a flag that is the
@@ -83,9 +85,12 @@ holder field with `invalid-cordon`.
 ### When the server refuses the certificate
 
 Given neither `--flags-file` nor `--host-cert` and `--host-key`, the verb has no certificate to
-send and the server refuses it. Run it again with `--flags-file` as above: the verb then takes the
-host id and the certificate from the agent's own flags, so it asks for the host the agent registers,
-with what the agent presents.
+send and stops with status 2 before it connects, saying `--host-cert and --host-key: required, here or in the
+--flags-file that names them`. When it has a certificate and the server refuses it (the certificate is of another host,
+or not one the server accepts), the verb ends with status 1, a `credential error` on standard error, and a second line
+that says which host certificate it sent and for which host. Given its own flags only, that line adds how to cordon with
+what the agent presents: run it again with `--flags-file` as above, and the verb takes the host id and the certificate
+from the agent's own flags, so it asks for the host the agent registers, with what the agent presents.
 
 It extends and lifts only its own cordon:
 

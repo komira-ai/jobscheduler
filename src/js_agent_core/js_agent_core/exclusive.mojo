@@ -7,11 +7,14 @@
 # its own lease before it is ready; it is ready once nothing is held on it and
 # the post-job checks of the host pass, and it stays ready for that lease.
 #
-# Differences from Rust: `Quiet` has no `Refused` (only the operator's
-# readiness hook makes one, and the hook comes with the session's
-# `exclusive.rs`, step J15). The `restore` answer after a lease ends comes
-# with it too.
+# `Quiet.refused` is the operator's readiness hook refusing the host (the
+# typed code and the detail of js_agent_core.readiness); the lifecycle itself
+# makes none, and a worker that holds the answer passes it on whole.
+#
+# Not ported: the `restore` answer after a lease ends.
 # =============================================================================
+
+from js_wire import RefusalReason
 
 
 @fieldwise_init
@@ -31,16 +34,20 @@ struct Hold(Copyable, Movable):
 struct Quiet(Copyable, Movable, Equatable, Writable):
     """The lifecycle's answer to whether the host is quiet for its whole-node
     lease: ready, busy (something is held, or the question is about another
-    lease), or unsafe (tainted, or the host's checks found something)."""
+    lease), unsafe (tainted, or the host's checks found something), or
+    refused (the operator's readiness hook refused it, with a typed code)."""
 
     var _v: UInt8
-    # Why the host is unsafe; empty otherwise.
+    # Why the host is unsafe or refused; empty otherwise.
     var detail: String
+    # The code of a refusal; `SetupFailed` for any other answer.
+    var _code: RefusalReason
 
-    def __init__(out self, v: UInt8, var detail: String):
+    def __init__(out self, v: UInt8, var detail: String, code: RefusalReason = RefusalReason.SetupFailed):
         """An answer of the given kind."""
         self._v = v
         self.detail = detail^
+        self._code = code
 
     @staticmethod
     def ready() -> Self:
@@ -58,6 +65,11 @@ struct Quiet(Copyable, Movable, Equatable, Writable):
         """The host is not safe to hand over, for `detail`."""
         return Self(2, detail^)
 
+    @staticmethod
+    def refused(code: RefusalReason, var detail: String) -> Self:
+        """The readiness hook refused the host, with `code` and `detail`."""
+        return Self(3, detail^, code)
+
     def is_ready(self) -> Bool:
         """Whether the host is quiet for the lease."""
         return self._v == 0
@@ -66,17 +78,29 @@ struct Quiet(Copyable, Movable, Equatable, Writable):
         """Whether the answer is busy."""
         return self._v == 1
 
+    def is_refused(self) -> Bool:
+        """Whether the readiness hook refused the host."""
+        return self._v == 3
+
+    def refusal_code(self) -> RefusalReason:
+        """The code of a refusal; `SetupFailed` for an answer that is not
+        one."""
+        return self._code
+
     def __eq__(self, other: Self) -> Bool:
-        return self._v == other._v and self.detail == other.detail
+        return self._v == other._v and self.detail == other.detail and self._code == other._code
 
     def __ne__(self, other: Self) -> Bool:
         return not self == other
 
     def write_to(self, mut writer: Some[Writer]):
-        """Writes `ready`, `busy` or `unsafe: <detail>`."""
+        """Writes `ready`, `busy`, `unsafe: <detail>` or `refused <code>:
+        <detail>`."""
         if self._v == 0:
             writer.write("ready")
         elif self._v == 1:
             writer.write("busy")
-        else:
+        elif self._v == 2:
             writer.write("unsafe: ", self.detail)
+        else:
+            writer.write("refused ", self._code, ": ", self.detail)
