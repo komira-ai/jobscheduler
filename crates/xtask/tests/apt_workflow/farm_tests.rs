@@ -391,7 +391,10 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
         on.replace(lease_url, ""),
         on.replace(lease_sha, ""),
         on.replace(lease_size, ""),
-        on.replace("      js_lease_server_sha256:\n", "      js_lease_server_digest:\n"),
+        on.replace(
+            "      js_lease_server_sha256:\n",
+            "      js_lease_server_digest:\n",
+        ),
         on.replace(
             lease_url,
             &lease_url.replace("required: false", "required: true"),

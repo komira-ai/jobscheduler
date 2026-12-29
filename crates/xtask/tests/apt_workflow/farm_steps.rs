@@ -77,8 +77,8 @@ pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/b
 /// the server's `restart` test came within reach of: docs/farm.md, "Time limits"), and with the
 /// organisation variable FARM_VM_PROPERTIES as `[buildrules_re] vm_properties`, which books a VM
 /// test's VM and, set, puts the VM tests in the suite (the root BUCK). A build of a test target
-/// runs no test, and the three `blackbox.` values go together (buildrules refuses some of them
-/// alone).
+/// runs no test, and each three `blackbox.` values of one package go together (buildrules
+/// refuses some of them alone).
 pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c blackbox.js_lease_server_url={4} -c blackbox.js_lease_server_sha256={5} -c blackbox.js_lease_server_size={6} -c buildrules_re.vm_properties={7} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, inputs.js_lease_server_url, inputs.js_lease_server_sha256, inputs.js_lease_server_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
 /// The stop of buck2's daemon, the one `run:` of the repository that runs buck2.
 pub const KILL_RUN: &str = "\"$RUNNER_TEMP/bin/buck2\" kill";

@@ -66,6 +66,10 @@ BLACKBOX_TESTS = [
     # The released js-lease-server's placement: bookings follow the taught curves at every
     # placement of three bursts.
     "//crates/js-server-blackbox:placer",
+    # The released js-lease-server's placement on the farm's recorded evening burst: no host holds
+    # more than its memory past half a minute, and the server starts nine in ten of the runs the
+    # farm had started by the close.
+    "//crates/js-server-blackbox:recorded",
     # The released js-lease-server's restart: the classes booked by curve, and a class's booking,
     # are the same at the first readiness after a SIGTERM and a start over the same store.
     "//crates/js-server-blackbox:restart",

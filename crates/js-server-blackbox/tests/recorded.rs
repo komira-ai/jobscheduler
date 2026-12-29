@@ -1,7 +1,8 @@
 //! The `recorded` test's judge on its own: the plan of the farm's recorded evening burst read from
 //! js-cpu-replay's file of runs, what a run measures as a stand-in plays it, and the verdict on
 //! what the hosts held, on the burst as the farm itself placed it and on runs written out here.
-//! Nothing here waits, starts a program or opens a socket.
+//! Nothing here waits, starts a program or opens a socket. The counts and sizes asserted of the
+//! recorded runs are the checked-in file's: a new file of runs changes them with it.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -180,11 +181,21 @@ fn the_evening_burst_plays_its_runs_on_host_1_to_3_after_the_runs_that_teach() {
     assert_eq!(plan.play[1_457].id, "run-01457");
     assert_eq!(plan.teach[6_436].id, "teach-06436");
     let part = EVENING_BURST;
-    assert!(plan.play.windows(2).all(|two| two[0].run.arrive_ms <= two[1].run.arrive_ms));
-    assert!(plan.play.iter().all(|job| {
-        (part.open_ms..part.close_ms).contains(&job.run.arrive_ms)
-    }));
-    assert!(plan.teach.windows(2).all(|two| two[0].run.end_ms() <= two[1].run.end_ms()));
+    assert!(
+        plan.play
+            .windows(2)
+            .all(|two| two[0].run.arrive_ms <= two[1].run.arrive_ms)
+    );
+    assert!(
+        plan.play
+            .iter()
+            .all(|job| { (part.open_ms..part.close_ms).contains(&job.run.arrive_ms) })
+    );
+    assert!(
+        plan.teach
+            .windows(2)
+            .all(|two| two[0].run.end_ms() <= two[1].run.end_ms())
+    );
     assert!(plan.teach.iter().all(|job| job.run.end_ms() < part.open_ms));
     let in_flight = recorded()
         .runs
@@ -193,7 +204,10 @@ fn the_evening_burst_plays_its_runs_on_host_1_to_3_after_the_runs_that_teach() {
         .filter(|run| run.arrive_ms < part.close_ms)
         .count();
     assert_eq!(in_flight, 3);
-    assert_eq!(plan.play[0].at_ms(part), plan.play[0].run.arrive_ms - part.open_ms);
+    assert_eq!(
+        plan.play[0].at_ms(part),
+        plan.play[0].run.arrive_ms - part.open_ms
+    );
     assert_eq!(plan.teach[0].at_ms(part), 0);
 }
 
@@ -441,7 +455,11 @@ fn the_evening_bursts_first_six_minutes_as_the_farm_placed_them_pass() {
     let most: Vec<(u64, u64)> = held.iter().map(|h| (h.over_secs, h.most_bytes)).collect();
     assert_eq!(
         most,
-        [(0, 89_716_162_560), (0, 91_834_286_080), (0, 77_115_424_768)]
+        [
+            (0, 89_716_162_560),
+            (0, 91_834_286_080),
+            (0, 77_115_424_768)
+        ]
     );
     assert_eq!(placements.started_by(360_000), 143);
     assert_eq!(plan.farm_started_by(360_000), 143);
@@ -554,7 +572,8 @@ fn the_runs_started_by_the_close_are_held_to_a_share_of_the_farms() {
     );
 }
 
-/// Asserts the placements' book: a job started while it runs on that host is refused, an end is
+/// Asserts the placements' book: a job started while it runs, on that host or another, is
+/// refused (a server that starts one job twice at once), an end is
 /// taken once and only on the host it runs on, a job may start again once it ended (its two
 /// runs both held), and a job is counted once however often it started.
 #[test]
@@ -565,7 +584,11 @@ fn a_job_runs_once_at_a_time_and_ends_where_it_runs() {
     placements.start("host-1", "run-00000", 0).expect("a start");
     assert_eq!(
         placements.start("host-1", "run-00000", 1_000),
-        Err("run-00000 was started on host-1 while it runs there".to_owned())
+        Err("run-00000 was started on host-1 while it runs on host-1".to_owned())
+    );
+    assert_eq!(
+        placements.start("host-2", "run-00000", 1_000),
+        Err("run-00000 was started on host-2 while it runs on host-1".to_owned())
     );
     assert!(!placements.end("host-2", "run-00000", 2_000));
     assert!(!placements.end("host-1", "run-00001", 2_000));
