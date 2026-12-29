@@ -14,7 +14,8 @@
 //!   baseline, so the next change is held to them.
 //!
 //! The baseline is a text file: `#` lines are comments, and every other line is a figure's name
-//! and its value, separated by a space, one per figure of [`Report::figures`].
+//! and its value, separated by a space, one per figure of [`Report::figures`]; a figure named on
+//! two lines is refused.
 
 use std::collections::BTreeMap;
 
@@ -59,9 +60,12 @@ impl Tolerance {
 /// The figures of a baseline file, by name.
 ///
 /// # Errors
-/// The line that is neither a comment nor a name and a number.
+/// The line that is neither a comment nor a name and a number, or that names a figure a line
+/// above it already named: a second line would hide the first.
 pub(crate) fn parse(text: &str) -> Result<BTreeMap<String, u64>, String> {
     let mut figures = BTreeMap::new();
+    // The line each figure is named on.
+    let mut named: BTreeMap<String, usize> = BTreeMap::new();
     for (at, line) in text.lines().enumerate() {
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
@@ -70,6 +74,12 @@ pub(crate) fn parse(text: &str) -> Result<BTreeMap<String, u64>, String> {
             .split_once(' ')
             .and_then(|(name, value)| Some((name.to_owned(), value.parse().ok()?)));
         let (name, value) = figure.ok_or(format!("line {}: not a name and a number", at + 1))?;
+        if let Some(first) = named.insert(name.clone(), at + 1) {
+            return Err(format!(
+                "line {}: {name} is named a second time, first on line {first}",
+                at + 1
+            ));
+        }
         figures.insert(name, value);
     }
     Ok(figures)

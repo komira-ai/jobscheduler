@@ -272,6 +272,87 @@ fn a_run_ends_after_its_arrival_wait_start_delay_and_wall_time() {
     assert_eq!(full_run().end_ms(), 10 + 1500 + 250 + 5500);
 }
 
+/// The error of the file of the one run `run`, and the number of its line.
+fn error_of_run(run: Run) -> (RunsError, usize) {
+    let text = write(&runs_of(vec![run]));
+    (error(&text), text.lines().count())
+}
+
+#[test]
+fn a_run_whose_end_passes_the_largest_time_is_refused_naming_the_field_that_takes_it_past() {
+    let max = u64::MAX;
+    let times = |arrive_ms, wait_ms, start_ms, wall_ms| Run {
+        wait_ms,
+        start_ms,
+        ..run(arrive_ms, wall_ms, 0)
+    };
+    for (run, field) in [
+        (
+            times(max, 1, 0, 0),
+            "wait_ms takes its end past u64::MAX ms",
+        ),
+        (
+            times(max - 1, 1, 1, 0),
+            "start_ms takes its end past u64::MAX ms",
+        ),
+        (
+            times(max - 2, 1, 1, 1),
+            "wall_ms takes its end past u64::MAX ms",
+        ),
+        (
+            times(0, max, 0, 1),
+            "wall_ms takes its end past u64::MAX ms",
+        ),
+    ] {
+        let (error, line) = error_of_run(run);
+        assert_eq!(error, at(line, field));
+        assert_eq!(error.to_string(), format!("line {line}: {field}"));
+    }
+}
+
+#[test]
+fn a_run_that_ends_at_the_largest_time_reads() {
+    let last = Run {
+        wait_ms: 1,
+        start_ms: 1,
+        ..run(u64::MAX - 3, 1, 0)
+    };
+    let runs = parse(&write(&runs_of(vec![last]))).unwrap();
+    assert_eq!(runs.runs[0].end_ms(), u64::MAX);
+}
+
+#[test]
+fn a_run_made_in_code_whose_end_passes_the_largest_time_ends_after_every_other_run() {
+    let past = Run {
+        wait_ms: 2,
+        ..run(u64::MAX - 1, 0, 0)
+    };
+    assert_eq!(past.end_ms(), u64::MAX);
+}
+
+#[test]
+fn a_run_whose_cpu_or_memory_series_has_a_granularity_of_zero_is_refused() {
+    let line = full_line();
+    let fields: Vec<&str> = line.split('\t').collect();
+    // The CPU series and the memory series, the last two fields.
+    let (cpu, memory) = (FIELDS - 2, FIELDS - 1);
+    assert_eq!(fields[cpu], "1:3000000:whole:16,32,8");
+    assert_eq!(fields[memory], "2:5500000:partial:swap:100,2048,4096");
+    for (field, zero) in [
+        (cpu, "0:3000000:whole:16,32,8"),
+        (memory, "0:5500000:partial:swap:100,2048,4096"),
+    ] {
+        let mut changed = fields.clone();
+        changed[field] = zero;
+        let text = format!("{OPENING}{}\n", changed.join("\t"));
+        assert_eq!(
+            error(&text),
+            at(4, "not a run of 21 fields"),
+            "field {field}"
+        );
+    }
+}
+
 /// The arrivals of `runs`, in order.
 fn arrivals(runs: &Runs) -> Vec<u64> {
     runs.runs.iter().map(|run| run.arrive_ms).collect()
