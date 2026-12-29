@@ -1,0 +1,539 @@
+# =============================================================================
+# js_agent_service/listener.mojo -- the agent listener: TLS, HTTP/1.1, limits
+# =============================================================================
+#
+# The port of the agent listener of crates/js-lease-server/src/listener.rs and
+# tls.rs over komira's `ServerTls` (a server certificate, and a client CA that
+# a client's certificate, when it gives one, must chain to) and the HTTP/1.1
+# codec of `http_core`:
+#
+#   * ACCEPT. One thread (`js-agent-acc`) accepts while fewer than
+#     `max_connections` connections are open: the place is taken before the
+#     accept, so a connection past the limit waits in the kernel's backlog.
+#     Each accepted connection takes its place in the server's drain
+#     (`js_server.drain.Drain`) and is handed to the connection lane: a
+#     `FixedLane` of `max_connections` threads (`js-agent-conn`), made at
+#     start, so a connection never waits for a thread and no thread is ever
+#     added.
+#   * HANDSHAKE. Within `handshake_timeout_ms`. A client certificate that
+#     does not chain to the client CA fails the handshake (komira's check);
+#     one that chains but is not a host certificate (`js_server.host_cert`)
+#     is closed with no answer, as the Rust verifier fails the handshake. A
+#     client with no certificate is served: every route answers it 401.
+#   * REQUESTS. Each head within `header_timeout_ms` of the wait for it, its
+#     body within `read_timeout_ms` of the head, its answer within
+#     `write_timeout_ms`. A head komira's parser refuses is answered with the
+#     parser's status (431 for a head past its limits, 400 for the rest) and
+#     the connection closes; a chunked body is answered 411. A body over
+#     `BODY_LIMIT` is not read: the route answers 413 and the connection
+#     closes. The `max_requests`-th answer of a connection, and an answer to
+#     a request that asked for it, says `Connection: close` and closes it.
+#   * DRAIN. Once the drain began, the accept thread stops and closes the
+#     listening socket, an idle connection closes, and a request being served
+#     is answered with `Connection: close`. Once the drain cut what still
+#     runs, every connection closes at its next wait and gives its place
+#     back.
+#
+# Every wait is a poll of the socket of at most `_TICK_MS`, after which the
+# connection reads the drain's cut and its clock again; a deadline is on the
+# listener's clock (`C`), so a test that sets a limit of 0 sees it pass at
+# once. komira has no wait for a socket to take more bytes, so a blocked
+# write polls again after `_WRITE_TICK_MS`.
+#
+# `reload` swaps the server's certificate and key for the connections
+# accepted after it (komira's `ServerTls.swap`, which also reads the client CA
+# again); a reload that fails changes nothing. The TLS state sits behind a
+# lock, so the reload and the accept thread never use it at once.
+# =============================================================================
+
+from std.memory import ArcPointer
+from std.time import sleep
+
+from async_rt.reactor.socket_setup import wait_readable
+from async_rt.runtime.fixed_lane import FixedLane
+from async_rt.runtime.io_lane import IoWork
+from async_rt.runtime.named_thread import NamedThread, ThreadBody
+from async_rt.runtime.tcp_stream import TcpListener, TcpStream
+from atomic_alias import AtomicI32, AtomicI64
+from clock import Clock
+from http_core.codec import HeadersParseOutcome, ParseLimits, parse_request_head
+from http_core.codec.types import HttpMethod
+from http_core.tls import (
+    ServerTls,
+    TLS_OUTCOME_BLOCKED_ON_WRITE,
+    TLS_OUTCOME_DONE,
+    TLS_OUTCOME_ERROR,
+    TlsConnection,
+    client_cert_chain,
+    tls_init,
+)
+from js_config.config import Limits
+from js_registry import Placer, SessionSource
+from js_server.drain import Drain, Running
+from js_server.host_cert import host_of
+from js_types.ids import HostId
+from sync import SpinMutex
+
+from .refused import Reply
+from .routes import AgentRoutes, BODY_LIMIT, Request
+
+
+comptime ACCEPT_THREAD: StaticString = "js-agent-acc"
+"""The name of the accept thread."""
+comptime CONNECTION_LANE: StaticString = "js-agent-conn"
+"""The name of the connection lane and of each of its threads."""
+comptime _TICK_MS: Int = 50
+comptime _WRITE_TICK_MS: Int = 1
+comptime _NS_PER_MS = UInt64(1_000_000)
+comptime _READ_CHUNK: Int = 16384
+comptime _BACKLOG: Int32 = 128
+
+
+def _deadline(now: UInt64, limit_ms: UInt64) -> UInt64:
+    """`now` plus `limit_ms`, saturating."""
+    if limit_ms > (UInt64.MAX - now) // _NS_PER_MS:
+        return UInt64.MAX
+    return now + limit_ms * _NS_PER_MS
+
+
+def _power_of_two_at_least(n: Int) -> Int:
+    var p = 1
+    while p < n:
+        p *= 2
+    return p
+
+
+def _reason(status: Int) -> StaticString:
+    if status == 200:
+        return "OK"
+    if status == 400:
+        return "Bad Request"
+    if status == 401:
+        return "Unauthorized"
+    if status == 403:
+        return "Forbidden"
+    if status == 404:
+        return "Not Found"
+    if status == 405:
+        return "Method Not Allowed"
+    if status == 409:
+        return "Conflict"
+    if status == 411:
+        return "Length Required"
+    if status == 413:
+        return "Payload Too Large"
+    if status == 429:
+        return "Too Many Requests"
+    if status == 431:
+        return "Request Header Fields Too Large"
+    return "Service Unavailable"
+
+
+def answer_text(reply: Reply, close: Bool) -> String:
+    """The HTTP/1.1 answer of `reply`: its status line, `Content-Type` when it
+    has a body, `Content-Length`, its headers, `Allow: POST` on a 405 and
+    `Connection: close` when `close`."""
+    var text = "HTTP/1.1 " + String(reply.status) + " " + String(_reason(reply.status)) + "\r\n"
+    if reply.body.byte_length() > 0:
+        text += "Content-Type: application/json\r\n"
+    text += "Content-Length: " + String(reply.body.byte_length()) + "\r\n"
+    text += reply.headers
+    if reply.status == 405:
+        text += "Allow: POST\r\n"
+    if close:
+        text += "Connection: close\r\n"
+    return text + "\r\n" + reply.body
+
+
+def method_name(method: HttpMethod) -> String:
+    """The name of the methods the routes tell apart; `OTHER` for the rest."""
+    if method.code == HttpMethod.post().code:
+        return "POST"
+    if method.code == HttpMethod.get().code:
+        return "GET"
+    return "OTHER"
+
+
+struct _Tls(Movable):
+    """The listener's TLS, behind its lock."""
+
+    var mutex: SpinMutex
+    var tls: ServerTls
+
+    def __init__(out self, var tls: ServerTls):
+        self.mutex = SpinMutex()
+        self.tls = tls^
+
+
+struct _Shared[P: Placer, S: SessionSource, C: Clock & Copyable](Copyable, Movable):
+    """What the accept thread and every connection share."""
+
+    var routes: AgentRoutes[Self.P, Self.S, Self.C]
+    var limits: Limits
+    var clock: Self.C
+    var requests: Drain
+    var open: ArcPointer[AtomicI64]  # the connections open
+    var stop: ArcPointer[AtomicI32]  # 1 once `stop` was asked
+
+    def __init__(
+        out self,
+        routes: AgentRoutes[Self.P, Self.S, Self.C],
+        limits: Limits,
+        clock: Self.C,
+        requests: Drain,
+    ):
+        self.routes = routes.copy()
+        self.limits = limits.copy()
+        self.clock = clock.copy()
+        self.requests = requests.copy()
+        self.open = ArcPointer(AtomicI64(Int64(0)))
+        self.stop = ArcPointer(AtomicI32(Int32(0)))
+
+
+struct _Slot(Movable):
+    """One of the listener's `max_connections` places, given back when the
+    connection holding it is dropped, served or not."""
+
+    var _open: ArcPointer[AtomicI64]
+
+    def __init__(out self, open: ArcPointer[AtomicI64]):
+        self._open = open
+        _ = self._open[].fetch_add(Int64(1))
+
+    def __deinit__(deinit self):
+        _ = self._open[].fetch_sub(Int64(1))
+
+
+def head_refusal(head: HeadersParseOutcome) -> Optional[Reply]:
+    """The answer of a request head the listener does not serve, after which
+    the connection closes: the parser's status (431 for a head past its
+    limits, 400 for the rest) when it refused the head, 411 for a chunked
+    body; none for a head it serves."""
+    if not head.err.is_ok():
+        return Reply.empty(Int(head.err.status))
+    if head.is_chunked:
+        return Reply.empty(411)
+    return None
+
+
+def _tick(outcome: UInt8) -> Int:
+    """How long a wait for a blocked call polls before it tries again."""
+    return _WRITE_TICK_MS if outcome == TLS_OUTCOME_BLOCKED_ON_WRITE else _TICK_MS
+
+
+struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
+    """One accepted connection, served on a thread of the connection lane."""
+
+    var shared: _Shared[Self.P, Self.S, Self.C]
+    var socket: Optional[TcpStream]
+    var tls: Optional[TlsConnection]
+    var place: Optional[Running]
+    var slot: Optional[_Slot]
+    var fd: Int32
+    var pending: List[UInt8]  # bytes read and not yet used
+
+    def __init__(
+        out self,
+        shared: _Shared[Self.P, Self.S, Self.C],
+        var socket: TcpStream,
+        var tls: TlsConnection,
+        var place: Running,
+        var slot: _Slot,
+        fd: Int32,
+    ):
+        self.shared = shared.copy()
+        self.socket = Optional[TcpStream](socket^)
+        self.tls = Optional[TlsConnection](tls^)
+        self.place = Optional[Running](place^)
+        self.slot = Optional[_Slot](slot^)
+        self.fd = fd
+        self.pending = List[UInt8]()
+
+    def run(mut self) raises:
+        try:
+            self._serve()
+        except:
+            # A connection that cannot be served is closed; the client sees
+            # its end.
+            pass
+        self._close()
+
+    def _close(mut self):
+        """Closes the connection (TLS first, then the socket) and gives its
+        places back: the drain's, then the listener's."""
+        if self.tls:
+            var tls = self.tls.take()
+            _ = tls.shutdown()
+            _ = tls^
+        if self.socket:
+            _ = self.socket.take()
+        self.place = None
+        self.slot = None
+
+    def _wait(self, outcome: UInt8, deadline: UInt64, idle: Bool = False) raises -> Bool:
+        """Waits out a call that `outcome` says blocked: until the socket has
+        bytes to read or a tick passed. False when the call failed, once the
+        drain cut the connection, once `deadline` passed, or, for an `idle`
+        connection (no request begun), once the drain began."""
+        var now = self.shared.clock.now_ns()
+        var drained = idle and self.shared.requests.draining()
+        if outcome == TLS_OUTCOME_ERROR or drained or self.shared.requests.is_cut() or now >= deadline:
+            return False
+        var left = Int((deadline - now) // _NS_PER_MS) + 1
+        _ = wait_readable(self.fd, Int32(-1), min(_tick(outcome), left))
+        return True
+
+    def _handshake(mut self) raises -> Bool:
+        var deadline = _deadline(self.shared.clock.now_ns(), self.shared.limits.handshake_timeout_ms)
+        while True:
+            var outcome = self.tls.value().handshake()
+            if outcome == TLS_OUTCOME_DONE:
+                return True
+            if not self._wait(outcome, deadline):
+                return False
+
+    def _read_more(mut self, deadline: UInt64, idle: Bool = False) raises -> Bool:
+        """Reads what the client sent into `pending`: False at its end, on
+        an error, once `deadline` passed, once the drain cut the connection,
+        or, while `idle`, once the drain began."""
+        while True:
+            var buf = List[UInt8](capacity=_READ_CHUNK)
+            var got = self.tls.value().recv(buf, _READ_CHUNK)
+            if got[0] == TLS_OUTCOME_DONE:
+                for i in range(got[1]):
+                    self.pending.append(buf[i])
+                # No bytes is the client's end.
+                return got[1] > 0
+            if not self._wait(got[0], deadline, idle):
+                return False
+
+    def _send(mut self, text: String) raises -> Bool:
+        """Sends `text` whole within the write timeout: False when it could
+        not be."""
+        var deadline = _deadline(self.shared.clock.now_ns(), self.shared.limits.write_timeout_ms)
+        var data = text.as_bytes()
+        var sent = 0
+        while sent < len(data):
+            var put = self.tls.value().send(data[sent:])
+            if put[0] == TLS_OUTCOME_DONE:
+                sent += put[1]
+            elif not self._wait(put[0], deadline):
+                return False
+        return True
+
+    def _drop_pending(mut self, n: Int):
+        var rest = List[UInt8](capacity=len(self.pending) - n)
+        for i in range(n, len(self.pending)):
+            rest.append(self.pending[i])
+        self.pending = rest^
+
+    def _host(mut self) raises -> Optional[HostId]:
+        """The host the client's certificate names; raises when it gave one
+        that is not a host certificate."""
+        var chain = client_cert_chain(self.tls.value())
+        if len(chain) == 0:
+            return Optional[HostId]()
+        try:
+            return Optional[HostId](host_of(Span(chain[0])))
+        except fault:
+            raise Error(String(fault))
+
+    def _serve(mut self) raises:
+        if not self._handshake():
+            return
+        var host = self._host()
+        var served = UInt32(0)
+        var limits = self.shared.limits.copy()
+        while True:
+            # The head: within the header timeout of the wait for it. An
+            # idle connection closes once the drain began.
+            var deadline = _deadline(self.shared.clock.now_ns(), limits.header_timeout_ms)
+            var head = parse_request_head(Span(self.pending), ParseLimits.defaults())
+            while head.err.is_need_more():
+                if not self._read_more(deadline, len(self.pending) == 0):
+                    return
+                head = parse_request_head(Span(self.pending), ParseLimits.defaults())
+            var refusal = head_refusal(head)
+            if refusal:
+                _ = self._send(answer_text(refusal.value(), True))
+                return
+            self._drop_pending(head.headers_end_off)
+            var length = max(head.content_length, 0)
+            var too_large = length > BODY_LIMIT
+            var body = List[UInt8]()
+            if not too_large:
+                var read_by = _deadline(self.shared.clock.now_ns(), limits.read_timeout_ms)
+                while len(self.pending) < length:
+                    if not self._read_more(read_by):
+                        return
+                for i in range(length):
+                    body.append(self.pending[i])
+                self._drop_pending(length)
+            served += 1
+            var request = Request(
+                method_name(head.request.method), head.request.path.copy(), body^, too_large
+            )
+            var reply = self.shared.routes.serve(request, host)
+            var close = (
+                too_large
+                or head.connection_close
+                or served >= limits.max_requests
+                or self.shared.requests.draining()
+            )
+            if not self._send(answer_text(reply, close)) or close:
+                return
+
+
+struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
+    """The accept thread: it owns the listening socket and the connection
+    lane."""
+
+    var shared: _Shared[Self.P, Self.S, Self.C]
+    var listener: Optional[TcpListener]
+    var tls: ArcPointer[_Tls]
+    var lane: FixedLane[_Connection[Self.P, Self.S, Self.C]]
+
+    def __init__(
+        out self,
+        shared: _Shared[Self.P, Self.S, Self.C],
+        var listener: TcpListener,
+        tls: ArcPointer[_Tls],
+        var lane: FixedLane[_Connection[Self.P, Self.S, Self.C]],
+    ):
+        self.shared = shared.copy()
+        self.listener = Optional[TcpListener](listener^)
+        self.tls = tls
+        self.lane = lane^
+
+    def _stopping(self) -> Bool:
+        return self.shared.stop[].load() != 0 or self.shared.requests.draining()
+
+    def run(mut self) raises:
+        var most = Int64(self.shared.limits.max_connections)
+        var fd = self.listener.value().fd()
+        while not self._stopping():
+            if self.shared.open[].load() >= most:
+                # Every place is taken: the next connection waits in the
+                # backlog until one closes.
+                sleep(Float64(_TICK_MS) / 1000.0)
+            elif wait_readable(fd, Int32(-1), _TICK_MS):
+                var accepted = self.listener.value().try_accept()
+                if accepted.is_ready() and not self._hand_over(Int32(accepted.value())):
+                    break
+        # Closing the listening socket refuses the connections that come
+        # after the drain began.
+        self.listener = None
+
+    def _hand_over(mut self, fd: Int32) -> Bool:
+        """Hands the connection `fd` to the lane, with its places: False,
+        closing it, once the drain began. A connection whose TLS cannot be
+        set up is closed."""
+        var socket = TcpStream(fd)
+        var place = self.shared.requests.admit()
+        if not place:
+            return False
+        var slot = _Slot(self.shared.open)
+        try:
+            var tls = self._connection()
+            tls.bind_fd(fd)
+            # The lane has a thread for every place, so it takes the call; a
+            # call it handed back would close the connection as it is dropped.
+            _ = self.lane.submit(
+                _Connection[Self.P, Self.S, Self.C](self.shared, socket^, tls^, place.take(), slot^, fd), UInt64.MAX
+            )
+        except:
+            pass
+        return True
+
+    def _connection(self) raises -> TlsConnection:
+        ref cell = self.tls[]
+        cell.mutex.lock()
+        try:
+            var conn = cell.tls.connection()
+            cell.mutex.unlock()
+            return conn^
+        except e:
+            cell.mutex.unlock()
+            raise e^
+
+
+struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
+    """The agent listener, accepting from its start until the drain begins
+    or `stop`."""
+
+    var _thread: Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]]
+    var _stop: ArcPointer[AtomicI32]
+    var _tls: ArcPointer[_Tls]
+    var _port: UInt16
+
+    def __init__(
+        out self,
+        var thread: NamedThread[_Accept[Self.P, Self.S, Self.C]],
+        stop: ArcPointer[AtomicI32],
+        tls: ArcPointer[_Tls],
+        port: UInt16,
+    ):
+        """The listener of the given parts; `start` makes one."""
+        self._thread = Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]](thread^)
+        self._stop = stop
+        self._tls = tls
+        self._port = port
+
+    @staticmethod
+    def start(
+        routes: AgentRoutes[Self.P, Self.S, Self.C],
+        requests: Drain,
+        limits: Limits,
+        clock: Self.C,
+        ip_be: UInt32,
+        port: UInt16,
+        cert_pem: String,
+        key_pem: String,
+        client_ca: String,
+    ) raises -> Self:
+        """Listens on `ip_be`:`port` (0: a port the kernel picks), serving
+        `cert_pem` with `key_pem` and asking clients for a certificate that
+        chains to the PEM file `client_ca`, and starts the accept thread and
+        the connection lane. Raises what the TLS setup, the socket or a lane
+        refuses."""
+        tls_init()
+        var alpn: List[String] = ["http/1.1"]
+        var tls = ArcPointer(_Tls(ServerTls(cert_pem, key_pem, alpn, Optional[String](client_ca))))
+        var listener = TcpListener.bind(ip_be, port, _BACKLOG)
+        var bound = listener.local_port()
+        var most = max(Int(limits.max_connections), 1)
+        var lane = FixedLane[_Connection[Self.P, Self.S, Self.C]](
+            String(CONNECTION_LANE), most, _power_of_two_at_least(most)
+        )
+        var shared = _Shared[Self.P, Self.S, Self.C](routes, limits, clock, requests)
+        var stop = shared.stop
+        var thread = NamedThread[_Accept[Self.P, Self.S, Self.C]](
+            String(ACCEPT_THREAD), _Accept[Self.P, Self.S, Self.C](shared, listener^, tls, lane^)
+        )
+        return Self(thread^, stop, tls, bound)
+
+    def port(self) -> UInt16:
+        """The port the listener is bound to."""
+        return self._port
+
+    def reload(self, cert_pem: String, key_pem: String) raises:
+        """Serves `cert_pem` with `key_pem` to the connections accepted from
+        now on, reading the client CA again. Raises, changing nothing, when
+        the pair or the CA is refused."""
+        ref cell = self._tls[]
+        cell.mutex.lock()
+        try:
+            cell.tls.swap(cert_pem, key_pem)
+            cell.mutex.unlock()
+        except e:
+            cell.mutex.unlock()
+            raise e^
+
+    def stop(mut self) raises:
+        """Stops accepting and closes the listening socket, waiting for the
+        accept thread to end. The connections open run on until they close
+        or the drain cuts them."""
+        self._stop[].store(Int32(1))
+        if self._thread:
+            var thread = self._thread.take()
+            _ = thread.join()

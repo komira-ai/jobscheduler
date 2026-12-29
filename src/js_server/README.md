@@ -1,6 +1,7 @@
 # js_server
 
-The server's start, lanes and drain, in Mojo (`docs/design/mojo-jobscheduler.md`, section 3.2 and step J26). The
+The server's start, lanes and drain, and the shape of a host certificate, in Mojo (`docs/design/mojo-jobscheduler.md`,
+section 3.2 and steps J26 and J27). The
 Rust server starts one tokio runtime with its defaults (`crates/js-lease-server/src/program.rs`): as many workers as
 CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed lanes, and none of them grows:
 
@@ -15,17 +16,25 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 |---|---|
 | `js_server.server` | `Server`: the start, which makes the lanes; `sizes` and `start_line`, read from the lanes; `drain` |
 | `js_server.lanes` | `LaneSizes`, `start_line`, the lane names and `SERVICE_TASKS` |
-| `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for |
+| `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for and cuts |
+| `js_server.host_cert` | `host_of` and `CertFault`: the host a host certificate names, or the rule it breaks |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
 <n>, store <n>, listen <n>, pass <n>`.
 
 The drain ports the wait and the cut of the Rust listener's (`accept_all` in `crates/js-lease-server/src/listener.rs`): from the moment it
 begins it refuses new requests; it waits for the running ones until they finish or the drain timeout
-(`--drain-timeout`, 10 s) passes on the clock it is given; then it stops the runtime, which cuts the requests still
-running, and answers how many it cut. A timeout too long to count in nanoseconds waits without a limit.
+(`--drain-timeout`, 10 s) passes on the clock it is given; then it cuts the requests still running (`Drain.cut`, which
+a connection on a thread of its own reads, and the runtime's stop, which drops the tasks), waits without a limit until
+every cut request gave its place back (the second wait of `accept_all`), and answers how many it cut. A timeout too
+long to count in nanoseconds waits without a limit.
 
-Not ported here: the routes, the listeners, the tick loop, the poller and the rest of the Rust stop (the hold, the
+A host certificate (`crates/js-lease-server/src/host_cert.rs`) is an end entity's (not a CA's), with the extended key
+usage `clientAuth` and nothing else, and exactly one DNS name, which is a valid host id: `host_of` answers that host,
+or the first of those rules the certificate breaks, in that order, with the Rust server's text. URI names and the
+subject's CN are not read. Whether the certificate chains to the client CA is the TLS handshake's check.
+
+Not ported here: the routes and the agent listener (`js_agent_service`), the client listener, the tick loop, the poller and the rest of the Rust stop (the hold, the
 final tick), which come with the steps that serve them; this release adds no configuration key or flag.
 
 The examples below are built and run as tests with the package.
@@ -112,4 +121,19 @@ assert_false(Bool(drain.admit()))
 assert_equal(drain.finish(ManualClock(), UInt64(0)), 1)
 _ = running^  # the request ends: its place is let go
 assert_equal(drain.finish(ManualClock(), UInt64(0)), 0)
+drain.cut()
+assert_true(drain.is_cut())
+```
+
+## The host a host certificate names
+
+<!-- mojo-hidden from std.testing import assert_true -->
+```mojo
+from js_server.host_cert import CertFault, host_of
+
+var nothing = List[UInt8]()
+try:
+    _ = host_of(Span(nothing))
+except fault:
+    assert_true(fault == CertFault.Unreadable)
 ```

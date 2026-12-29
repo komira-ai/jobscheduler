@@ -21,9 +21,11 @@
 #
 # The drain: `drain` refuses new requests, waits up to the drain timeout for
 # the ones running (`Limits.drain_timeout_ms`), then stops the runtime, which
-# cuts what still runs: the wait and the cut of the drain in the Rust
-# listener's `accept_all`. A timeout too long to count in nanoseconds waits
-# without a limit. The lanes end when the
+# cuts what still runs (`Drain.cut`, which the connections read, and the
+# runtime's stop, which drops the tasks), then waits without a limit until
+# every cut request gave its place back: the wait, the cut and the second wait
+# of the drain in the Rust listener's `accept_all`. A timeout too long to count
+# in nanoseconds waits without a limit. The lanes end when the
 # server is dropped: their threads run the calls already queued, then end.
 # =============================================================================
 
@@ -113,13 +115,21 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
 
     def drain[K: Clock](mut self, clock: K) -> Int:
         """Refuses new requests, waits until the running ones finish or
-        `clock` passes the drain timeout, then stops the runtime. Answers
-        how many requests still ran at the deadline: the stop cut them."""
+        `clock` passes the drain timeout, then cuts what still runs (the
+        requests' `is_cut`, and the runtime's stop) and waits, without a
+        limit, until every cut request gave its place back. Answers how many
+        requests still ran at the deadline: the cut ended them."""
         self.requests.begin()
         var now = clock.now_ns()
         var deadline = UInt64.MAX
         if self._drain_ns <= UInt64.MAX - now:
             deadline = now + self._drain_ns
         var cut = self.requests.finish(clock, deadline)
+        self.requests.cut()
         self.runtime.signal_shutdown_all()
+        # The cut requests give their places back: a task as the stop drops
+        # it, a connection on a thread of its own once it reads the cut. The
+        # drain returns only when every place is back, with no limit, as the
+        # second wait of the Rust listener's `accept_all`.
+        _ = self.requests.finish(clock, UInt64.MAX)
         return cut
