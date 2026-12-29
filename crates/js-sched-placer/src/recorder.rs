@@ -21,11 +21,11 @@
 //! The first reading of a host at or after a prediction's moment takes it: when the reading is at
 //! most [`FRESH_MS`] after the moment, the pair is recorded ([`Errors`]) for both definitions, what
 //! the reading showed less what was predicted; later, it is dropped unrecorded. A CPU reading is
-//! the newest window's, as the table charges it ([`Engine::cpu_reading`]), a memory reading the memory the host's jobs held
-//! ([`Engine::memory_heard`]), so a memory prediction is the sum's total less what it charges for
-//! the memory outside the jobs (`N`, [`super::memory_sum`]), which that reading does not hold. A
-//! placement on the host since the prediction drops every prediction the host keeps (a whole-host
-//! job committed there outside the walk as well), as does a job the walks find on the host that its
+//! the newest window's, as the table charges it ([`Engine::cpu_reading`]), a memory reading the
+//! memory the host's jobs held ([`Engine::memory_heard`]), so a memory prediction is the sum's
+//! total less what it charges for the memory outside the jobs (`N`, [`super::memory_sum`]), which
+//! that reading does not hold. A placement on the host since the prediction drops every
+//! prediction the host keeps (a whole-host job committed there outside the walk as well), as does a job the walks find on the host that its
 //! predictions did not know (one another server placed); a walk that does not offer the host
 //! (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its prediction
 //! did not charge. The records are counted since the server started, for `/metrics`
