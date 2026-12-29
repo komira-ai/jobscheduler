@@ -333,8 +333,11 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
     // call without its inputs, or with an input renamed, missing, required (the switch for the VM
     // files too, which every other caller leaves out), of another type, with another default or
     // none, out of order, or beside another.
-    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci; empty when vm_files is true or js_release_version is given.\n        type: string\n        required: false\n        default: ''\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: false\n        default: ''\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n      vm_files:\n        description: Build the VM files of js-agent's amd64 package in place of building //:ci; the directory is uploaded as the artifact js-agent-vm-files.\n        type: boolean\n        required: false\n        default: false\n      js_release_version:\n        description: The release version; when given, build the Mojo js's release archive (//src/js_cli:js_release, komira's bundle tarball of the program) in place of building //:ci, and upload it as the artifact dist-js-mojo.\n        type: string\n        required: false\n        default: ''\n";
+    let call = "  workflow_call:\n    inputs:\n      target:\n        description: The one target the last step tests in place of building //:ci; empty when vm_files is true or js_release_version is given.\n        type: string\n        required: false\n        default: ''\n      js_agent_url:\n        description: The address of the js-agent package the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n      js_agent_sha256:\n        description: The SHA-256 of that package.\n        type: string\n        required: false\n        default: ''\n      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n      js_lease_server_url:\n        description: The address of the js-lease-server tarball the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n      js_lease_server_sha256:\n        description: The SHA-256 of that tarball.\n        type: string\n        required: false\n        default: ''\n      js_lease_server_size:\n        description: The size of that tarball in bytes.\n        type: string\n        required: false\n        default: ''\n      vm_files:\n        description: Build the VM files of js-agent's amd64 package in place of building //:ci; the directory is uploaded as the artifact js-agent-vm-files.\n        type: boolean\n        required: false\n        default: false\n      js_release_version:\n        description: The release version; when given, build the Mojo js's release archive (//src/js_cli:js_release, komira's bundle tarball of the program) in place of building //:ci, and upload it as the artifact dist-js-mojo.\n        type: string\n        required: false\n        default: ''\n";
     let size = "      js_agent_size:\n        description: The size of that package in bytes.\n        type: string\n        required: false\n        default: ''\n";
+    let lease_url = "      js_lease_server_url:\n        description: The address of the js-lease-server tarball the target's black-box tests run on.\n        type: string\n        required: false\n        default: ''\n";
+    let lease_sha = "      js_lease_server_sha256:\n        description: The SHA-256 of that tarball.\n        type: string\n        required: false\n        default: ''\n";
+    let lease_size = "      js_lease_server_size:\n        description: The size of that tarball in bytes.\n        type: string\n        required: false\n        default: ''\n";
     let vm_files = "      vm_files:\n        description: Build the VM files of js-agent's amd64 package in place of building //:ci; the directory is uploaded as the artifact js-agent-vm-files.\n        type: boolean\n        required: false\n        default: false\n";
     let release = "      js_release_version:\n        description: The release version; when given, build the Mojo js's release archive (//src/js_cli:js_release, komira's bundle tarball of the program) in place of building //:ci, and upload it as the artifact dist-js-mojo.\n        type: string\n        required: false\n        default: ''\n";
     let on = format!("on:\n  pull_request:\n  push:\n    branches: [main]\n{call}");
@@ -384,6 +387,19 @@ fn the_triggers_are_every_pull_request_and_a_push_to_main() {
         on.replace(vm_files, &vm_files.replace("default: false", "default: ''")),
         on.replace(vm_files, &vm_files.replace("type: boolean", "type: string")),
         on.replace(vm_files, &vm_files.replace("        default: false\n", "")),
+        // A half set of the server tarball's inputs, one required, one of another type.
+        on.replace(lease_url, ""),
+        on.replace(lease_sha, ""),
+        on.replace(lease_size, ""),
+        on.replace("      js_lease_server_sha256:\n", "      js_lease_server_digest:\n"),
+        on.replace(
+            lease_url,
+            &lease_url.replace("required: false", "required: true"),
+        ),
+        on.replace(
+            lease_size,
+            &lease_size.replace("type: string", "type: number"),
+        ),
         on.replace(size, "").replace(
             "      js_agent_url:\n",
             &format!("{size}      js_agent_url:\n"),

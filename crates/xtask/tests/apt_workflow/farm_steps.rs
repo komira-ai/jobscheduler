@@ -15,7 +15,8 @@
 //!   before the first buck2-farm step;
 //! - in this order, after farm-connect: the worker check ([`WORKERS_RUN`]), the build of the
 //!   `buildrules` command line ([`TOOL_ARGS`]), the table's check with it ([`TABLE_RUN`]) and the
-//!   build of `//:ci`, or the test of the caller's target on the caller's js-agent package when
+//!   build of `//:ci`, or the test of the caller's target on the caller's js-agent package and
+//!   js-lease-server tarball when
 //!   release.yml calls the file, or the build of the VM files or of the Mojo js's archive when
 //!   artifacts.yml calls it ([`CI_ARGS`]), each buck2-farm step with a `with:` of exactly
 //!   [`farm_inputs`]; exactly two buck2-farm steps; then the uploads of the VM files
@@ -78,7 +79,7 @@ pub const TABLE_RUN: &str = "cargo xtask farm-table --buck2 \"$RUNNER_TEMP/bin/b
 /// test's VM and, set, puts the VM tests in the suite (the root BUCK). A build of a test target
 /// runs no test, and the three `blackbox.` values go together (buildrules refuses some of them
 /// alone).
-pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
+pub const CI_ARGS: &str = "${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c blackbox.js_lease_server_url={4} -c blackbox.js_lease_server_sha256={5} -c blackbox.js_lease_server_size={6} -c buildrules_re.vm_properties={7} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, inputs.js_lease_server_url, inputs.js_lease_server_sha256, inputs.js_lease_server_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}";
 /// The stop of buck2's daemon, the one `run:` of the repository that runs buck2.
 pub const KILL_RUN: &str = "\"$RUNNER_TEMP/bin/buck2\" kill";
 /// The exact `if:` of [`KILL_RUN`]'s step.

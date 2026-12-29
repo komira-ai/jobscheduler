@@ -1,6 +1,6 @@
 //! The gate before the farm: release.yml's job `blackbox`, which the two jobs that tell the farm
-//! about a release need, and the job `blackbox-package` that reads the package it runs the
-//! black-box tests on, read from the file as text. [`blackbox_problems`] names every way the gate
+//! about a release need, and the job `blackbox-package` that reads the package and the server
+//! tarball it runs the black-box tests on, read from the file as text. [`blackbox_problems`] names every way the gate
 //! differs from this, [`package_problems`] every way `blackbox-package` does, [`gate_problems`]
 //! every way the jobs around the gate do, and [`suite_problems`] every way the root BUCK file's
 //! target does:
@@ -16,14 +16,15 @@
 //! - It calls farm.yml ([`FARM`]) with exactly [`WITH`]: the input `target` = [`TARGET`], the Buck2
 //!   target of the black-box tests, which farm.yml's last step runs `buck2 test` of on the build
 //!   farm in place of `buck2 build //:ci` (`tests/apt_workflow`'s `farm_steps` holds that step),
-//!   and the three outputs of `blackbox-package` as the package the tests run on. [`TARGET`] is
+//!   the three outputs of `blackbox-package` that name the package the tests run on, and the three
+//!   that name the js-lease-server tarball they run on. [`TARGET`] is
 //!   named nowhere else in release.yml but its comments. It grants `contents: read` and
 //!   `id-token: write` (farm.yml's job joins the build farm's network with the token) and passes
 //!   no secret.
 //! - `blackbox-package` is exactly [`PACKAGE_JOB`]: after `plan`, `publish` and `deploy-tool`, on
 //!   each one's success by name, it holds no permission, downloads the `xtask` `deploy-tool` built
-//!   and the files `publish` uploaded, and runs `release blackbox-package` on them, whose three
-//!   lines are its outputs.
+//!   and the files `publish` uploaded, and runs `release blackbox-package` on them, whose lines
+//!   (the package's and the server tarball's address, SHA-256 and size) are its outputs.
 //! - `desired` and `cp-deploy-digest` ([`GATED`]) need `blackbox`; `desired`, whose `if:` has
 //!   `!cancelled()`, also requires `needs.blackbox.result == 'success'`, and so does
 //!   `cp-deploy-digest`'s, which starts `!cancelled() && !failure()` and has no `always()`.
@@ -69,12 +70,16 @@ const FARM: &str = "./.github/workflows/farm.yml";
 /// The Buck2 target of the black-box tests.
 const TARGET: &str = "//:blackbox";
 
-/// The `with:` of `blackbox`, line by line: the target, and the package from `blackbox-package`.
-const WITH: [&str; 4] = [
+/// The `with:` of `blackbox`, line by line: the target, and the package and the server tarball
+/// from `blackbox-package`.
+const WITH: [&str; 7] = [
     "      target: //:blackbox",
     "      js_agent_url: ${{ needs.blackbox-package.outputs.url }}",
     "      js_agent_sha256: ${{ needs.blackbox-package.outputs.sha256 }}",
     "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}",
+    "      js_lease_server_url: ${{ needs.blackbox-package.outputs.lease_server_url }}",
+    "      js_lease_server_sha256: ${{ needs.blackbox-package.outputs.lease_server_sha256 }}",
+    "      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_size }}",
 ];
 
 /// The job `blackbox-package`, but for its comments.
@@ -87,6 +92,9 @@ const PACKAGE_JOB: &str = r#"    if: ${{ !cancelled() && !failure() && github.ev
       url: ${{ steps.package.outputs.url }}
       sha256: ${{ steps.package.outputs.sha256 }}
       size: ${{ steps.package.outputs.size }}
+      lease_server_url: ${{ steps.package.outputs.lease_server_url }}
+      lease_server_sha256: ${{ steps.package.outputs.lease_server_sha256 }}
+      lease_server_size: ${{ steps.package.outputs.lease_server_size }}
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -97,7 +105,7 @@ const PACKAGE_JOB: &str = r#"    if: ${{ !cancelled() && !failure() && github.ev
           name: release-assets
           path: dist
       - run: chmod +x tool/xtask
-      - name: The release's js-agent package, its address, SHA-256 and size
+      - name: The release's js-agent package and js-lease-server tarball, their addresses, SHA-256 and sizes
         id: package
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -160,7 +168,7 @@ fn blackbox_problems(text: &str) -> Vec<String> {
         .collect();
     if with != WITH {
         problems.push(format!(
-            "{GATE} with {with:?}, not the target and the package of {PACKAGE} alone"
+            "{GATE} with {with:?}, not the target, the package and the server tarball of {PACKAGE} alone"
         ));
     }
     if body.contains("secrets") {
@@ -371,8 +379,10 @@ fn suite_problems(text: &str, bucks: &[(String, String)]) -> Vec<String> {
 
 /// Asserts the shape of `blackbox`: it needs `publish`, `blackbox-package` and the black-box test
 /// jobs, runs only when all of them passed (each named by its result, after `!cancelled() &&
-/// !failure()`), and calls farm.yml with the one target named here alone and the package of
-/// `blackbox-package`; each change below is refused.
+/// !failure()`), and calls farm.yml with the one target named here alone and the package and the
+/// server tarball of `blackbox-package`; each change below is refused, among them a server
+/// tarball half given (one or two of its three values dropped), pinned to a literal, taken from
+/// another output, or given the agent's address.
 #[test]
 fn blackbox_tests_the_black_box_target_on_the_farm_after_every_test_job_passed() {
     let text = workflow();
@@ -445,6 +455,39 @@ fn blackbox_tests_the_black_box_target_on_the_farm_after_every_test_job_passed()
             "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n",
             "      js_agent_size: ${{ needs.blackbox-package.outputs.sha256 }}\n",
         ),
+        // A server tarball that is not the release's: a half set, pinned, or another output.
+        (
+            "      js_lease_server_url: ${{ needs.blackbox-package.outputs.lease_server_url }}\n",
+            "",
+        ),
+        (
+            "      js_lease_server_sha256: ${{ needs.blackbox-package.outputs.lease_server_sha256 }}\n",
+            "",
+        ),
+        (
+            "      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_size }}\n",
+            "",
+        ),
+        (
+            "      js_lease_server_url: ${{ needs.blackbox-package.outputs.lease_server_url }}\n      js_lease_server_sha256: ${{ needs.blackbox-package.outputs.lease_server_sha256 }}\n",
+            "",
+        ),
+        (
+            "      js_lease_server_sha256: ${{ needs.blackbox-package.outputs.lease_server_sha256 }}\n      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_size }}\n",
+            "",
+        ),
+        (
+            "      js_lease_server_sha256: ${{ needs.blackbox-package.outputs.lease_server_sha256 }}\n",
+            "      js_lease_server_sha256: 0af7a9fefaf4b997b1deced469caf0518b775c4efeab375975d19b61697674dc\n",
+        ),
+        (
+            "      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_size }}\n",
+            "      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_sha256 }}\n",
+        ),
+        (
+            "      js_lease_server_url: ${{ needs.blackbox-package.outputs.lease_server_url }}\n",
+            "      js_lease_server_url: ${{ needs.blackbox-package.outputs.url }}\n",
+        ),
         (
             "    uses: ./.github/workflows/farm.yml\n",
             "    uses: ./.github/workflows/farm.yml\n    secrets: inherit\n",
@@ -460,7 +503,8 @@ fn blackbox_tests_the_black_box_target_on_the_farm_after_every_test_job_passed()
 
 /// Asserts that `blackbox-package` is the job this test names, and refuses each change below:
 /// another need or a need dropped, a result not named, a permission, another tool, files other
-/// than the published ones, another package or output, and a job that is not there.
+/// than the published ones, another package or output, a server tarball output dropped or pinned
+/// to a literal, and a job that is not there.
 #[test]
 fn the_package_is_read_from_the_published_files_with_no_permission() {
     let text = workflow();
@@ -496,6 +540,18 @@ fn the_package_is_read_from_the_published_files_with_no_permission() {
             "      size: 7232390\n",
         ),
         (
+            "      lease_server_url: ${{ steps.package.outputs.lease_server_url }}\n",
+            "",
+        ),
+        (
+            "      lease_server_sha256: ${{ steps.package.outputs.lease_server_sha256 }}\n",
+            "",
+        ),
+        (
+            "      lease_server_size: ${{ steps.package.outputs.lease_server_size }}\n",
+            "      lease_server_size: 7232390\n",
+        ),
+        (
             "      - run: chmod +x tool/xtask\n",
             "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - run: chmod +x tool/xtask\n",
         ),
@@ -514,8 +570,8 @@ fn the_package_is_read_from_the_published_files_with_no_permission() {
 fn the_black_box_target_is_named_in_one_place() {
     let text = workflow();
     let twice = text.replacen(
-        "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n",
-        "      js_agent_size: ${{ needs.blackbox-package.outputs.size }}\n\n  other:\n    runs-on: ubuntu-24.04\n    env:\n      SUITE: //:blackbox\n    steps:\n      - run: echo \"$SUITE\"\n",
+        "      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_size }}\n",
+        "      js_lease_server_size: ${{ needs.blackbox-package.outputs.lease_server_size }}\n\n  other:\n    runs-on: ubuntu-24.04\n    env:\n      SUITE: //:blackbox\n    steps:\n      - run: echo \"$SUITE\"\n",
         1,
     );
     assert_ne!(twice, text);

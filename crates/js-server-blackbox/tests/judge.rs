@@ -241,15 +241,15 @@ fn a_job_is_expected_to_use_its_class_mean_each_second_and_nothing_after_its_end
 
 /// The bounds, as numbers: the heavy-tail class books at most its largest run's mean rounded up
 /// to a quarter core (4.75 cores, its peaks' 90th percentile being 36); the bimodal class at
-/// least its heavy peak and at most that peak with its margin; a host holds at most four young
-/// jobs (46.5 GiB each of 230.4 GiB); a host's CPU is 88 cores times 1.1.
+/// least its heavy peak and at most that peak with its margin; a host holds at most five young
+/// jobs (46.5 GiB each of 256 GiB); a host's CPU is 88 cores times 1.1.
 #[test]
 fn the_bounds_follow_from_the_profile_and_the_sizing_rules() {
     assert_eq!(compile_cpu_ceiling(), 4750);
     assert_eq!(link_memory_floor(), 31 * GIB);
     assert_eq!(link_memory_ceiling(), 37 * GIB + 512 * MIB);
-    assert_eq!(schedulable_bytes(), 256 * GIB * 9 / 10);
-    assert_eq!(young_per_host(), 4);
+    assert_eq!(schedulable_bytes(), 256 * GIB);
+    assert_eq!(young_per_host(), 5);
     assert_eq!(cpu_capacity_millis(), 96_800);
     assert_eq!(round_up(1, 250), 250);
     assert_eq!(round_up(250, 250), 250);
@@ -322,47 +322,47 @@ fn a_bimodal_job_is_booked_between_its_heavy_peak_and_that_peak_with_its_margin(
 fn a_host_whose_jobs_peaks_pass_its_bookable_memory_is_a_breach() {
     let mut ledger = Ledger::new();
     let fits = booked(1000, 36 * GIB);
-    // The five heavy jobs (146 GiB) and ten light ones (80 GiB) fit; the eleventh light one
-    // passes 230.4 GiB.
-    for i in 0..15 {
+    // The five heavy jobs (146 GiB) and thirteen light ones (103.625 GiB) fit; the fourteenth
+    // light one passes 256 GiB.
+    for i in 0..18 {
         assert_eq!(
             ledger.place(H1, &id(Class::Link, Phase::Burst, i), 0, fits),
             Ok(()),
             "{i}"
         );
     }
-    let job = id(Class::Link, Phase::Burst, 15);
+    let job = id(Class::Link, Phase::Burst, 18);
     assert_eq!(
         ledger.place(H1, &job, 0, fits),
-        Err("placer-node-1, once link-burst-00015 was placed: its jobs hold 233.75 GiB of memory at their peaks, above the 230.39 GiB it may book (16 jobs)".to_owned())
+        Err("placer-node-1, once link-burst-00018 was placed: its jobs hold 257.75 GiB of memory at their peaks, above the 256.00 GiB it may book (19 jobs)".to_owned())
     );
     // Another host's jobs, and the teaching runs, are not counted.
     assert_eq!(
-        ledger.place(H2, &id(Class::Link, Phase::Burst, 16), 0, fits),
+        ledger.place(H2, &id(Class::Link, Phase::Burst, 19), 0, fits),
         Ok(())
     );
     assert!(ledger.end(&job));
     assert!(!ledger.end(&job));
-    assert_eq!(ledger.place(H1, &job, 0, fits), Err("placer-node-1, once link-burst-00015 was placed: its jobs hold 233.75 GiB of memory at their peaks, above the 230.39 GiB it may book (16 jobs)".to_owned()));
+    assert_eq!(ledger.place(H1, &job, 0, fits), Err("placer-node-1, once link-burst-00018 was placed: its jobs hold 257.75 GiB of memory at their peaks, above the 256.00 GiB it may book (19 jobs)".to_owned()));
 }
 
-/// A fifth young job of one class on a host is a breach: its long run does not fit beside four.
+/// A sixth young job of one class on a host is a breach: its long run does not fit beside five.
 #[test]
-fn a_fifth_young_job_on_a_host_is_a_breach() {
+fn a_sixth_young_job_on_a_host_is_a_breach() {
     let mut ledger = Ledger::new();
     let cheap = booked(1000, GIB);
-    for i in 0..4 {
+    for i in 0..5 {
         assert_eq!(
             ledger.place(H1, &id(Class::Young, Phase::Burst, i), 0, cheap),
             Ok(())
         );
     }
     assert_eq!(
-        ledger.place(H1, &id(Class::Young, Phase::Burst, 4), 0, cheap),
-        Err("placer-node-1, once young-burst-00004 was placed: it holds 5 young jobs of one class, above the 4 whose long runs fit its memory".to_owned())
+        ledger.place(H1, &id(Class::Young, Phase::Burst, 5), 0, cheap),
+        Err("placer-node-1, once young-burst-00005 was placed: it holds 6 young jobs of one class, above the 5 whose long runs fit its memory".to_owned())
     );
     assert_eq!(
-        ledger.place(H2, &id(Class::Young, Phase::Burst, 5), 0, cheap),
+        ledger.place(H2, &id(Class::Young, Phase::Burst, 6), 0, cheap),
         Ok(())
     );
 }
