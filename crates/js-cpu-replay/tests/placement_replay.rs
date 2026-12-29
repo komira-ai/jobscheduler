@@ -356,6 +356,25 @@ fn report_of(over: u64, room: u64) -> Report {
 }
 
 #[test]
+fn a_baseline_that_names_a_figure_twice_is_refused_naming_the_figure() {
+    let twice =
+        "# a comment\nover_memory_host_secs 10\nroom_job_secs 5\n\nover_memory_host_secs 0\n";
+    assert_eq!(
+        gate::parse(twice),
+        Err("line 5: over_memory_host_secs is named a second time, first on line 2".to_owned())
+    );
+    // The same value twice is refused all the same: a second line is an edit to look at.
+    let same = "room_job_secs 5\nroom_job_secs 5\n";
+    assert_eq!(
+        gate::parse(same),
+        Err("line 2: room_job_secs is named a second time, first on line 1".to_owned())
+    );
+    // Each figure once reads, whatever its order.
+    let once = "room_job_secs 5\nover_memory_host_secs 10\n";
+    assert_eq!(gate::parse(once), Ok(baseline_of(10, 5)));
+}
+
+#[test]
 fn the_gate_passes_a_report_within_its_tolerance_either_way() {
     assert!(gate::judge(&report_of(10_000, 100_000), &baseline_of(10_000, 100_000)).is_empty());
     // 5% of the baseline either way.
