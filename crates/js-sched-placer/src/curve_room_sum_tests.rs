@@ -559,9 +559,10 @@ fn saturated(waited: u64, cpu: u64, tables: &Tables) -> (Engine, JobRecord) {
 }
 
 /// Asserts that a curve host at 87 of 88 cores busy with a long run queue (some task waiting 950
-/// thousandths of the window) is full: it demanded 87 000 m busy and 82 650 m waiting, 169 650 m,
-/// so 168 650 m above its job of 1000 m; the sum is 169 650 m now and 129 174 m at 2 s, and a job of
-/// 2000 m is refused as `cpu-curve` with 169 650 m counted; the same host where nothing waited
+/// thousandths of the window) is full: it was 87 000 m busy and 82 650 m waiting, of which the one
+/// idle core could have taken 1000 m, so it reads 87 000 m and 81 650 m, 168 650 m, 167 650 m
+/// above its job of 1000 m; the sum is 168 650 m now and 128 414 m at 2 s, and a job of 2000 m is
+/// refused as `cpu-curve` with 168 650 m counted; the same host where nothing waited
 /// has 86 000 m above its job, counts 87 000 m and places a job of 1000 m (88 000 m) and refuses
 /// one of 1001 m. Catches a reading taken from busy cores, which cannot exceed the host's cores, so
 /// that only the booked sum could fill a saturated host.
@@ -570,12 +571,12 @@ fn a_curve_host_at_87_of_88_busy_with_a_long_run_queue_is_full() {
     let tables = Tables::new();
     let (mut engine, job) = saturated(4_750_000, 2_000, &tables);
     let table = sum_of(&mut engine, "a");
-    assert_eq!(totals(&table, &[0, 2_000]), [169_650, 129_174]);
+    assert_eq!(totals(&table, &[0, 2_000]), [168_650, 128_414]);
     let (placed, _) = walk(&mut engine, &[job], (&["a"], NOW_MS));
     assert_eq!(placed, BTreeMap::new());
     let figures = said(&mut engine, "a");
-    let counted = ("named".to_owned(), 169_650, 2_000, LIMIT);
-    assert_eq!(figures, Some((counted, (0, 168_650))));
+    let counted = ("named".to_owned(), 168_650, 2_000, LIMIT);
+    assert_eq!(figures, Some((counted, (0, 167_650))));
 
     for (cpu, fits) in [(1_000, true), (1_001, false)] {
         let tables = Tables::new();
