@@ -219,7 +219,19 @@ end in the sum it was admitted against, and its class's flat figure, the mean of
 them, which can be above every point of the curve, as when the runs peak at different times
 (`crates/js-sched-placer/src/memory_aging_tests.rs`). The placement replay measures how often and how far a host's later
 charged sum so exceeds the sum it admitted against ([placement-replay.md](placement-replay.md), section 3), and what
-charging such a job its flat figure past its curve's end from its admission on would cost; the charge is kept as it is.
+charging such a job its flat figure past its curve's end from its admission on would cost. The charge is kept as it is,
+with no margin (swap and zswap are the margin): on the farm's recorded evening and night, both other charges lose at night
+on both the time above capacity and the waiting with room, and leave most of the admissions exceeded.
+
+| Charge of an own-class job past its curve's end | Admissions later exceeded (evening, night) | Host-s over capacity (evening, night) | Run-s waited with room (evening, night) |
+|---|---|---|---|
+| As it is: 0 past the curve, the flat figure past every run | 434 of 1,182; 731 of 2,824 | 1,210; 785 | 60,450; 3,753,210 |
+| X: the curve, then the flat figure past its end | 387 of 1,172; 550 of 2,799 | 1,155; 910 | 57,630; 4,601,430 |
+| Y: the larger of the curve and the flat figure, then the flat figure | 361 of 1,157; 577 of 2,770 | 1,030; 1,395 | 59,580; 4,918,260 |
+
+The time above capacity that remains is not this case: it is the young mixed-class case, a young job of a class whose
+runs mix sizes, which a separate change to the placer fixes.
+
 A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
 that is fixed where the run is killed, not here.
 
