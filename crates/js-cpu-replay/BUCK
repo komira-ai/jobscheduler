@@ -1,3 +1,13 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The recorded runs of the placement replay gate, which the black-box test of the released
+# server's placement on recorded load plays too (crates/js-server-blackbox, its extra_srcs);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/placement.runs.gz",
+    src = "tests/fixtures/placement.runs.gz",
+    mode = "reference",
+    visibility = ["//crates/js-server-blackbox:"],
+)

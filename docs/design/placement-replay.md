@@ -1,0 +1,231 @@
+# The placement replay gate: recorded farm runs placed again by the placer, measured both ways
+
+Status: built. Two parts of a recorded day of the farm's runs are checked in with their baselines, and the gate runs in
+the Buck2 test `//crates/js-cpu-replay:test`, which depends on `js-sched-placer` and `js-sizing` and so runs again
+whenever either changes. The replay's tests on made-up runs also run in `ci.yml`'s test and coverage jobs; the two
+recorded parts do not (section 4, run time).
+
+Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` and the `runs` command (an export of the
+job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
+`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` (the recorded runs), and
+`tests/fixtures/placement.evening.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
+them to).
+
+## 1. Why
+
+A change to how the placer charges or admits CPU or memory reaches the one job server of the farm when it merges. Over
+five weeks such changes swung between two failures: packing hosts past the memory they hold (hosts swapping, their
+runs slowed or killed) and refusing runs that fit while hosts sat idle. Each was found on the farm, after its deploy.
+The placer's own tests build their job histories by hand and assert what the placer thinks it booked, not what the
+runs really used, and none checks both directions on one realistic workload. `js-cpu-replay`'s CPU replay
+([cpu-over-time.md](cpu-over-time.md)) replays recorded runs through a simulator of its own, for CPU only, and gates
+nothing; `js-sim-cell` ([simulation.md](../simulation.md)) runs nightly and is no check of pull requests.
+
+The gate places recorded farm runs again through the placer's own engine and measures what really happened: each
+placed run uses the CPU and memory it really used, not what the placer predicted.
+
+## 2. The replay
+
+The runs (`runs.rs`) are the farm's ended jobs of a window, and of the day before it, with what the placer needs to
+place them (their class keys: the action's own class, its target class `size-class` and its kind `size-fallback`; their
+client; what they asked for; their wall limit and priority) and what they really did (their submit time, their wait,
+start delay and wall time, their end, the host they ran on and what it was booked, and the CPU and memory series their
+host recorded over their life). The file names no job, host, client, target or person: hosts are numbered, a class is
+a dense index, and only a kind that is a generic word keeps its name (the farm's kinds are build paths, so the file
+keeps none).
+
+The replay (`tests/placement/replay.rs`) builds a `SchedPlacer` as the job server builds it from the farm's flags
+(`--placement-curves on`, every host a curve host and a memory-curve host, kind curves on, a cold CPU of 4 cores and a
+cold memory of 4 GiB, a CPU slack of 1.1), over the job tables on the in-memory store, on a clock it moves:
+
+- **Hosts** are the farm's Linux x86-64 hosts as the job server's host rows record them: each host's cores, the memory
+  it reports (the rows record it already cut to the pool's booked share, which is what the server's
+  `js_host_memory_capacity_bytes` reports, so the replay books all of it) and its swap.
+- **Before the opening** (an hour before the part measured), the farm's own placements run as they ran: each run is
+  submitted and placed on its recorded host with its recorded booking at the step the farm placed it in, and runs and
+  ends with its recorded usage and series. The placer's passes learn each as its allocation is freed, as the
+  server's do. The replay moves a minute at a time here: nothing it measures happens before the opening.
+- **From the opening, every 5 s** (the server's `--tick` and the agents' beat): the runs whose recorded run is over end
+  with their recorded usage and series, and their allocations are freed; the runs that arrived are submitted at their
+  recorded submit time (a run the farm had not placed by the opening, at the opening); placed runs start after their
+  recorded start delay; each host reports what its running runs really hold (the sum, and each run's figure, as an
+  agent's beat does); and the placer's pass (`place_jobs_with`, the pass the server's tick runs) places what it will. A
+  placed run runs its recorded wall time on the host the placer chose, using its recorded series. A run that arrives
+  after the part measured is left out: what follows the part is the drain of its own runs, for at most six hours.
+- The tables stay small: an ended job and a freed allocation are kept two minutes, the tables are swept and the store's
+  change feed trimmed every minute, and the in-memory store acknowledges a write without copying every row for a
+  durable sync (the replay never restarts it). Without these a day of runs costs time quadratic in its length.
+- The replay is deterministic: it reads no clock, random source or environment variable, and mints allocation ids in
+  order.
+
+## 3. What it measures, in both directions on the same run
+
+Sampled every 5 s from the part's start until its last run ends (`tests/placement/measure.rs`). A run's memory at an
+age is its recorded series' point for that span, which is the most of the span, so a sample never reads less than the
+run held.
+
+**Over-booking**, per host and over time: the sum of the running runs' real memory against the memory the host offers
+for booking. The report gives the host-seconds above it and the most above, the host-seconds above it plus the host's
+swap and the most above that, the stretches above it by host and time, and the real CPU sum against the host's cores
+the same way.
+
+**Under-booking**: the run-seconds a run of the part waited while, with hindsight from the recorded series, some host
+could have taken it: its series, from the start it would have had, added to the real series of the runs already on
+that host stays within the host's memory and CPU capacity at every sampled second (a sample a beat, or for a run longer
+than 64 beats, 64 samples over its life). Judged every 30 s, each judgement crediting 30 s.
+
+The report also gives the run-seconds the part's runs waited in all, the runs never placed, and the time from the
+part's start until its last run ended.
+
+## 4. The gate and its thresholds
+
+`gate::judge` holds a replay's report to its baseline and fails:
+
+- when the hosts' real memory sums stand above their capacity plus their swap (the host thrashes) for longer, over every
+  host, than the baseline's `over_swap_host_secs`. A part's baseline holds what the placer on main already does there
+  as a debt no change may grow: none at night, and 90 host-seconds in the evening, where the placer on main (that of
+  #1578) packs one host past its capacity plus its swap at 20:19-20:24Z (the farm itself stood above capacity on two of
+  these hosts at 20:17-20:23Z). Less than the baseline fails too, until the
+  placer fix that pays the debt writes the new figure (section 8);
+- when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
+  keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
+  most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
+  most that waited at once;
+- when the over-booking host-seconds (`over_memory_host_secs`) or the under-booking run-seconds (`room_job_secs`) move
+  from the baseline by more than their tolerance: 5 % of the baseline or a floor of 60 host-seconds and 3,600
+  run-seconds, whichever is larger. Worse fails. Better by more than the tolerance fails too, as the coverage ratchet
+  does: the change that improves them writes its figures into the baseline, so the next change is held to them.
+
+Why these tolerances: the replay is deterministic, so a figure moves only when the placer places differently. A change
+that only reorders ties (two hosts with equal room) moves runs between hosts and shifts the figures by a little; 5 %
+lets such a change through without a baseline edit. The floors keep the gate from failing on a few samples when a figure
+is small: 60 host-seconds is one host over its capacity for a minute (twelve samples), 3,600 run-seconds one run
+waiting an hour. The over-booking floor was 600 host-seconds until the runs of section 5: there it let the placer of
+#1567 stand 35 % longer above capacity at night (1,060 host-seconds against 785) without failing, as 600 is three
+quarters of the night's baseline. A floor only has to cover a figure near zero, and the recorded parts' figures are not.
+
+A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
+prints them, in that file's format, when it fails) and says in its body why they moved.
+
+**Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
+run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases take a few
+seconds. Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
+night part at the baseline's commit (100 in the evening), where the farm had 1,238 waiting at 02:00Z. A placer that
+keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
+build, it would take hours, so their nextest runs leave the two parts out (`.config/nextest.toml`'s default filter)
+and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
+farm's cache.
+
+**Sampled, and how.** A whole day did not fit that time: replayed whole and optimised, the first 23.5 hours of the
+recorded day took 15 minutes, with its busiest hours still to come.
+So the gate measures two parts of the recorded day, each opening where the farm had next to no run waiting, so that a
+part starts as the farm stood (section 6), and it samples the hosts: three of the pool's ten busy hosts, with the runs they
+ran (each host carries the load it really carried, so a sampled host is as full as the farm's were).
+
+## 5. What it catches
+
+The replay's own tests (`placement_replay.rs`) show each direction on made-up runs, on two hosts of 16 cores and
+64 GiB with 16 GiB of swap:
+
+- `a_placer_that_books_far_below_what_runs_hold_packs_hosts_past_their_memory`: a class taught by thirty runs of 1 GiB,
+  then twenty runs of it that hold 20 GiB for ten minutes. The placer books each at 1 GiB and places all twenty at
+  once: both hosts stand far above their memory and their swap, and the gate fails on both.
+- `a_placer_that_books_far_above_what_runs_hold_keeps_them_waiting_while_hosts_have_room`: forty runs that ask for
+  60 GiB and hold 1 GiB run one a host at a time, and the hindsight counts over 100,000 run-seconds of waiting with room;
+  the gate fails on `room_job_secs` alone.
+- `runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill`: nothing waits and nothing overfills; the gate
+  passes.
+
+On the recorded parts, with the placer (`crates/js-sched-placer`) of each commit and everything else as on this page's
+commit:
+
+| Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
+|---|---|---:|---:|---:|---:|---|
+| main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the baseline |
+| | night | 785 | 0 | 3,753,210 | 4,148,977 | passes: the baseline |
+| 5cc556061 (#1567) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the same placements as main |
+| | night | 1,060 | 0 | 4,117,230 | 4,508,937 | fails: over-booking (+275, tolerance 60) and under-booking (+364,020, tolerance 187,660) |
+| e15345c1b (before #1578) | evening | 1,130 | 0 | 84,420 | 102,037 | fails: under-booking (+23,970, tolerance 3,600); over-booking and above swap better than the baseline |
+| | night | 900 | 0 | 6,652,260 | 7,176,992 | fails: under-booking (+2,899,050) and over-booking (+115) |
+
+The placer before #1578 keeps runs waiting with room for 40 % longer in the evening and 77 % longer at night, the
+under-booking #1578 fixed; it also packs no host past its swap in the evening, where the placer of #1578 does for 90 s
+(section 4). The placer of #1567 books the night's runs too little and too much at once: its hosts stand above capacity
+35 % longer and its runs wait with room 10 % longer. Each figure comes from one run of the test binary on the build farm
+with that commit's `crates/js-sched-placer/src` and this page's commit otherwise (the test binary took 1,121 s at main,
+956 s on 5cc556061 and 2,220 s on e15345c1b); the verdicts are the gate's thresholds of section 4 applied to them.
+
+## 6. The trace: its source, and how to refresh it
+
+The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
+16:00Z teaches the placer, and the gate measures two parts of what follows.
+
+- **The evening**, 2026-12-28 17:00Z to 21:00Z (opening at 16:00Z): the burst of 19:20-19:31Z, when about forty new test
+  targets with no runs of their own were sized from their kind's curve (5.49 GB at 174 s) and really held 6-22 GB for
+  7-17 minutes. The farm had 13 runs waiting at 16:00Z and none from 17:00Z to 19:00Z.
+- **The night**, 2026-12-28 23:00Z to 2026-12-29 03:00Z (opening at 22:00Z): the busiest hours of the day (about 5,000
+  runs an hour on the three hosts kept), with the burst of 01:50-02:20Z, coverage compiles of the same
+  targets booked 3-4 GB that held 15-21 GB. The farm had no run waiting from 21:00Z to 00:00Z.
+
+As the farm placed them (the recorded placement, measured the same way in 10 s buckets), the evening's three hosts stood
+above their capacity for 1,440 host-seconds and its runs waited 49,008 run-seconds; the night's, 2,130 host-seconds and
+9,330,200 run-seconds. No host stood above its capacity plus its swap.
+
+What the file keeps, to stay small (14 MB compressed; 105,451 runs):
+
+- **Hosts 2, 8 and 9** of the pool's ten busy hosts, numbered 1-3 in the file, and the runs they ran: the hosts the
+  farm packed past their capacity in the bursts (all three in the evening's, 8 and 9 in the night's; host 2 was the one
+  host of the pool above its capacity plus its swap on the recorded day). The pool's hosts that ran nothing are left
+  out by the conversion. Every host kept has the same cores, memory and swap.
+- Of the runs that ended before the evening's opening, only the last 288 to end of each class, target class and kind
+  that runs again after it. The placer's history of a class reaches no further back: its heavy mode comes back over the
+  last 256 to 288 runs, and a kind's kill floor counts kills within 256 runs of the kind (`js-sched-placer`'s `sizes`).
+  The rest teach nothing the placer still holds, but a class's failed runs count among its 288 though they teach
+  nothing, so a class with many recent failures keeps less of its history than the farm's placer had.
+
+To refresh it:
+
+1. Export the job store's rows read-only (a `READ ONLY` transaction of `SELECT`s, nothing written): the `job/` and
+   `alloc/` rows of every allocation freed from the teaching start to a few hours after the window (by the freed index
+   `idx/alloc/freed/<store-clock nanoseconds>/<id>`), and every `node/` row, each as `key<TAB>base64(value)`. The
+   export names hosts, targets and paths: keep it out of the repository.
+2. Convert it (times in milliseconds since the Unix epoch; hosts by their number in the conversion, from 1, in the order
+   of their names):
+
+   ```sh ignore (reads a store export kept outside the repository; js-cpu-replay is not on the docs tool path)
+   js-cpu-replay runs --rows ROWS_FILE --scratch SCRATCH_DIR --from-ms TEACHING_START \
+     --window-ms WINDOW_START --to-ms WINDOW_END --keep-taught 288 --keep-before-ms FIRST_OPENING \
+     --hosts SAMPLED_HOSTS --out crates/js-cpu-replay/tests/fixtures/placement.runs.gz
+   ```
+
+   The file it writes holds numbers and the words of its format only; check it with `zcat` before committing it.
+3. Set the parts (`EVENING`, `NIGHT` in `placement_replay.rs`) to windows that open where the farm had next to no run
+   waiting, run the test, and write the figures it prints into each part's baseline.
+4. Check the hosts' capacities in its report against the server's `js_host_memory_capacity_bytes` and
+   `js_host_cpu_capacity_millicores`.
+
+## 7. Limits
+
+- Three of ten hosts, and two parts of a day: a defect that shows only on other hosts' mixes, or at other hours, is not
+  seen.
+- The replay places only runs that ran: a job cancelled or refused before it ran has no series and is left out, and a
+  retried job is its last attempt. Whole-host jobs and hosts outside the Linux x86-64 pool are left out.
+- A run whose host recorded no memory series is charged its recorded peak for its whole run; one with no CPU series its
+  mean CPU.
+- Runs keep their recorded wall time wherever they are placed: a run slowed by a full host in the replay does not run
+  longer, and one killed for memory on the farm is not killed in the replay (and one killed on the farm is replayed as
+  killed). The replay's over-booking is therefore what the placement would have caused, not what the hosts would then
+  have done.
+- The hindsight judgement counts the runs already on a host, not those the placer would place after: a run counted as
+  fitting might have pushed out a later one. It is an upper bound on the room the placer left unused.
+- Readings are exact: each host reports what its runs hold at each beat, with no delay, no non-job memory, and no swap
+  behaviour.
+- Passes run on the tick alone; the server also runs one soon after a submit or a beat, so the replay's runs wait up to
+  a tick longer. Runs that arrive after a part are left out, so its drain is lighter than the farm's was.
+
+## 8. The rule for placement fixes
+
+A pull request that changes how the placer books or admits CPU or memory to fix an incident adds that incident as a
+replay case of this harness, in a commit of its own that comes first, so that its failing run shows; the fix follows in
+a later commit. There is no waiver. The gate is what checks it: the case fails on the placer before the fix and passes
+after it.

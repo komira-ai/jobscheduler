@@ -13,16 +13,22 @@ publish.workspace = true
 # farm's command line as a child process over that Postgres, plays stand-in agents over the real
 # agent wire, and submits jobs over the job service's gateway. The library is what the driver
 # judges by: the replay profile of each job class, the bounds the server's bookings are held to
-# at every placement, the reader of the server's metrics, what a failed run says of the memory under it
-# (src/stall.rs) and the packer that turns a release's
-# tarball into a package the farm job takes. Its own tests (tests/judge.rs and tests/stall.rs)
-# run everywhere.
+# at every placement, the plan of the part of the farm's recorded runs the `recorded` test plays
+# and the judge of what its hosts held (src/recorded.rs, src/held.rs), the reader of the server's
+# metrics, what a failed run says of the memory under it (src/stall.rs) and the packer that turns
+# a release's tarball into a package the farm job takes. Its own tests (tests/judge.rs,
+# tests/recorded.rs and tests/stall.rs) run everywhere.
 
-# The drivers of the two blackbox_test targets, `placer` and `restart` (tests/bin/placer.rs and
-# tests/bin/restart.rs, which share tests/bin/driver/). Not shipped.
+# The drivers of the three blackbox_test targets, `placer`, `recorded` and `restart`
+# (tests/bin/placer.rs, tests/bin/recorded.rs and tests/bin/restart.rs, which share
+# tests/bin/driver/). Not shipped.
 [[bin]]
 name = "js-server-blackbox-placer"
 path = "tests/bin/placer.rs"
+
+[[bin]]
+name = "js-server-blackbox-recorded"
+path = "tests/bin/recorded.rs"
 
 [[bin]]
 name = "js-server-blackbox-restart"
@@ -37,9 +43,15 @@ path = "tests/bin/pack.rs"
 [dependencies]
 # The farm's command line and pool files, what fills them in, and the wait on an injected clock.
 js-blackbox = { path = "../js-blackbox" }
+# The reader of the file of recorded runs the `recorded` test plays (`runs`), and its runs.
+js-cpu-replay = { path = "../js-cpu-replay" }
+# The CPU and memory series a recorded run carries.
+js-types = { path = "../js-types" }
 # The packer's reading of a gzip'd tarball and writing of the package's members.
 flate2.workspace = true
 tar.workspace = true
+# The reason the file of recorded runs does not read.
+thiserror.workspace = true
 
 # Everything the driver uses besides the library is for Linux alone, where the farm job runs.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -65,7 +77,8 @@ workspace = true
 [package.metadata.buildrules]
 # The farm lane's `//:ci` (docs/farm.md) checks the format of, builds and lints this package but
 # does not run its tests as build actions: the driver is run by the blackbox_test targets, and
-# ci.yml runs tests/judge.rs and tests/stall.rs with the workspace, its coverage job measuring the library.
+# ci.yml runs tests/judge.rs, tests/recorded.rs and tests/stall.rs with the workspace, its coverage
+# job measuring the library.
 
 [package.metadata.buildrules.actions]
 ci = ["fmt", "lint"]

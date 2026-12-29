@@ -16,6 +16,8 @@ use crate::predicted::{self, PredictedError};
 use crate::pressure::{self, PressureError};
 use crate::report::report;
 use crate::rows::{self, RowsError};
+use crate::runs;
+use crate::runs_rows::{self, Span};
 use crate::shadow::{self, ShadowError};
 use crate::sim::Farm;
 use crate::spans;
@@ -53,6 +55,43 @@ pub enum Command {
         #[arg(long)]
         since_ms: u64,
         /// The trace to write; a name ending in `.gz` is written compressed.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Turns an export of the job store's rows (`job/`, `alloc/` and `node/`) into the runs of a
+    /// placement replay.
+    Runs {
+        /// The job store's rows, one per line as `key<TAB>base64(value)`; a name ending in `.gz`
+        /// is read compressed.
+        #[arg(long)]
+        rows: PathBuf,
+        /// The directory the rows are read through a scratch store in.
+        #[arg(long)]
+        scratch: PathBuf,
+        /// The first submit the runs keep, in milliseconds since the Unix epoch: the runs before
+        /// the window teach the placer.
+        #[arg(long)]
+        from_ms: u64,
+        /// The start of the window the replay measures, in milliseconds since the Unix epoch.
+        #[arg(long)]
+        window_ms: u64,
+        /// The end of the window, in milliseconds since the Unix epoch.
+        #[arg(long)]
+        to_ms: u64,
+        /// Of the runs that ended before `--keep-before-ms`, keeps only the last this many to end
+        /// of each class, target class and kind: what a placer that keeps a class's last runs
+        /// learns from them.
+        #[arg(long, requires = "keep_before_ms")]
+        keep_taught: Option<usize>,
+        /// The time before which `--keep-taught` thins the runs, in milliseconds since the Unix
+        /// epoch.
+        #[arg(long, requires = "keep_taught")]
+        keep_before_ms: Option<u64>,
+        /// Keeps only these hosts, by their number in the runs (from 1), and the runs that ran on
+        /// them: a sample of the farm whose every host carries the load it really carried.
+        #[arg(long, value_delimiter = ',', value_parser = clap::value_parser!(u32).range(1..))]
+        hosts: Vec<u32>,
+        /// The runs to write; a name ending in `.gz` is written compressed.
         #[arg(long)]
         out: PathBuf,
     },
@@ -156,6 +195,14 @@ pub enum Error {
     /// A line of the pressure series or of its records does not read.
     #[error(transparent)]
     Pressure(#[from] PressureError),
+    /// `runs --hosts` names a host the pool does not have.
+    #[error("--hosts {host}: the pool has {hosts} hosts")]
+    NoSuchHost {
+        /// The host named, from 1.
+        host: u32,
+        /// The hosts of the pool.
+        hosts: usize,
+    },
     /// The host-load bound is not met: some hosts did not pass.
     #[error("the host-load bound is not met on {failed} of {hosts} hosts")]
     Unmet {
@@ -252,6 +299,58 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
                 converted.not_run,
                 converted.other_host,
                 converted.before_cut,
+            )?;
+        }
+        Command::Runs {
+            rows,
+            scratch,
+            from_ms,
+            window_ms,
+            to_ms,
+            keep_taught,
+            keep_before_ms,
+            hosts,
+            out: to,
+        } => {
+            let span = Span {
+                from_ms: *from_ms,
+                window_ms: *window_ms,
+                to_ms: *to_ms,
+            };
+            let mut converted = runs_rows::convert(&read(rows)?, scratch, span)?;
+            if !hosts.is_empty() {
+                let pool = converted.runs.hosts.len();
+                if let Some(&host) = hosts.iter().find(|host| **host as usize > pool) {
+                    return Err(Error::NoSuchHost { host, hosts: pool });
+                }
+                let kept = hosts.iter().map(|host| host - 1).collect();
+                converted.runs.keep_hosts(&kept);
+            }
+            if let Some((keep, before_ms)) = keep_taught.zip(*keep_before_ms) {
+                let runs = &mut converted.runs;
+                let had = runs.runs.len();
+                runs.keep_last_taught(before_ms.saturating_sub(runs.origin_ms), keep);
+                writeln!(
+                    out,
+                    "kept the last {keep} runs of each class, target and kind of those that ended \
+                     before {before_ms}: {} dropped",
+                    had - runs.runs.len()
+                )?;
+            }
+            write(to, &runs::write(&converted.runs))?;
+            writeln!(
+                out,
+                "{} job rows: {} runs on {} hosts; {} did not run, {} needed the whole host, {} ran \
+                 outside the Linux x86-64 pool, {} were submitted outside the span; {} hosts of the \
+                 pool ran none",
+                converted.read,
+                converted.runs.runs.len(),
+                converted.runs.hosts.len(),
+                converted.not_run,
+                converted.whole_host,
+                converted.other_host,
+                converted.outside,
+                converted.idle_hosts,
             )?;
         }
         Command::Run {

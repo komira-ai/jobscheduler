@@ -1,0 +1,92 @@
+# =============================================================================
+# js_server/drain.mojo -- the requests a drain waits for
+# =============================================================================
+#
+# The port of the wait and the cut of the request drain of the Rust server's
+# listener (crates/js-lease-server/src/listener.rs, `accept_all`), whose
+# closing of the listener comes with the listeners' step: a request holds a
+# place while it runs, a drain refuses new requests from the moment it
+# begins, and it waits, up to its deadline, for the places still held to be
+# let go. What is still held at the deadline the stop cuts.
+#
+# An admission and the start of the drain cannot cross. An admission counts
+# itself in before it reads whether the drain began, and the drain marks
+# itself begun before it reads the count (both sequentially consistent). So
+# either the admission sees the mark, counts itself out again and is refused,
+# or the drain sees the count and waits for the request.
+# =============================================================================
+
+from std.memory import ArcPointer
+
+from atomic_alias import AtomicI32, AtomicI64
+from clock import Clock
+from sync import Condvar
+
+struct _DrainCell(Movable):
+    """What a drain and its requests share."""
+
+    var running: AtomicI64  # the requests that hold a place
+    var draining: AtomicI32  # 1 once the drain began
+    var idle: Condvar  # given each time a request lets its place go
+
+    def __init__(out self):
+        self.running = AtomicI64(Int64(0))
+        self.draining = AtomicI32(Int32(0))
+        self.idle = Condvar()
+
+
+struct Running(Movable):
+    """The place of one running request. Letting it go (dropping it) ends
+    the request for the drain."""
+
+    var _cell: ArcPointer[_DrainCell]
+
+    def __init__(out self, cell: ArcPointer[_DrainCell]):
+        self._cell = cell
+
+    def __deinit__(deinit self):
+        _ = self._cell[].running.fetch_sub(Int64(1))
+        self._cell[].idle.notify()
+
+
+struct Drain(Copyable, Movable):
+    """The server's running requests, and whether a drain began. Copies
+    share one count."""
+
+    var _cell: ArcPointer[_DrainCell]
+
+    def __init__(out self):
+        self._cell = ArcPointer[_DrainCell](_DrainCell())
+
+    def admit(self) -> Optional[Running]:
+        """A place for a new request, or none once the drain began."""
+        _ = self._cell[].running.fetch_add(Int64(1))
+        if self._cell[].draining.load() != 0:
+            # Refused: count it out again, and give the drain's signal, as
+            # a request that ends does.
+            _ = self._cell[].running.fetch_sub(Int64(1))
+            self._cell[].idle.notify()
+            return None
+        return Running(self._cell)
+
+    def begin(self):
+        """Begins the drain: from now on `admit` refuses. Begun once, it
+        stays begun."""
+        self._cell[].draining.store(Int32(1))
+
+    def draining(self) -> Bool:
+        """True once the drain began."""
+        return self._cell[].draining.load() != 0
+
+    def running(self) -> Int:
+        """The requests that hold a place. An admission that is being
+        refused counts in it until it counts itself out again."""
+        return Int(self._cell[].running.load())
+
+    def finish[C: Clock](self, clock: C, deadline_ns: UInt64) -> Int:
+        """Waits until no request holds a place or `clock` reaches
+        `deadline_ns`, and answers how many still hold one."""
+        while self.running() > 0:
+            if not self._cell[].idle.wait_until(clock, deadline_ns):
+                break
+        return self.running()
