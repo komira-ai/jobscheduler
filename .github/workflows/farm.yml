@@ -30,10 +30,13 @@
 #
 # The release calls it too (`workflow_call`), as its job `blackbox`, the gate before the fleet
 # (release.yml): the caller names one target (`target`, `//:blackbox`, the black-box tests of the
-# release) and the js-agent package they run on (`js_agent_url`, `js_agent_sha256` and
-# `js_agent_size`, the release's own .deb), and the last step runs `buck2 test` of that target
-# with `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`
-# and `-- --timeout 1800` (each test's time limit in buck2's test runner, whose default of 600 s
+# release), the js-agent package they run on (`js_agent_url`, `js_agent_sha256` and
+# `js_agent_size`, the release's own .deb) and the js-lease-server tarball they run on
+# (`js_lease_server_url`, `js_lease_server_sha256` and `js_lease_server_size`, the release's own),
+# and the last step runs `buck2 test` of that target with `-c blackbox.js_agent_url=... -c
+# blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...` and `-c
+# blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=... -c
+# blackbox.js_lease_server_size=...`, and `-- --timeout 1800` (each test's time limit in buck2's test runner, whose default of 600 s
 # the server's `restart` test, 5 to 8.5 minutes on a green run, came within reach of: docs/farm.md,
 # "Time limits")
 # instead of `buck2 build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files`,
@@ -118,6 +121,21 @@ on:
         default: ''
       js_agent_size:
         description: The size of that package in bytes.
+        type: string
+        required: false
+        default: ''
+      js_lease_server_url:
+        description: The address of the js-lease-server tarball the target's black-box tests run on.
+        type: string
+        required: false
+        default: ''
+      js_lease_server_sha256:
+        description: The SHA-256 of that tarball.
+        type: string
+        required: false
+        default: ''
+      js_lease_server_size:
+        description: The size of that tarball in bytes.
         type: string
         required: false
         default: ''
@@ -276,7 +294,9 @@ jobs:
       # documentation site behind its checks, the guest image's test, which builds the image, and
       # the VM files of js-agent's amd64 package);
       # or, when release.yml calls this file as `blackbox`, `buck2 test` of the caller's
-      # target on the caller's js-agent package, each test given 1800 s by the test runner, with
+      # target on the caller's js-agent package and js-lease-server tarball (the six `-c
+      # blackbox.js_agent_*` and `-c blackbox.js_lease_server_*` keys), each test given 1800 s by
+      # the test runner, with
       # the farm's words for a VM (`[buildrules_re] vm_properties`) from the organisation variable
       # FARM_VM_PROPERTIES: empty while it is unset, and the suite then holds no VM test (BUCK);
       # or, when artifacts.yml calls it as `vm-files`, `buck2 build` of the VM files alone, the
@@ -287,7 +307,7 @@ jobs:
         uses: komira-ai/komira/.github/actions/buck2-farm@901015765e514feea45246b4c955a917180eff59
         timeout-minutes: 120
         with:
-          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c buildrules_re.vm_properties={4} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
+          args: ${{ inputs.vm_files && format('build //packaging/js-agent-vm:files --out {0}/js-agent-vm-files', runner.temp) || inputs.js_release_version && format('build //src/js_cli:js_release -c js.release_version={0} --out {1}/js-mojo/js-{0}-linux-x86_64.tar.gz', inputs.js_release_version, runner.temp) || inputs.target && format('test {0} -c blackbox.js_agent_url={1} -c blackbox.js_agent_sha256={2} -c blackbox.js_agent_size={3} -c blackbox.js_lease_server_url={4} -c blackbox.js_lease_server_sha256={5} -c blackbox.js_lease_server_size={6} -c buildrules_re.vm_properties={7} -- --timeout 1800', inputs.target, inputs.js_agent_url, inputs.js_agent_sha256, inputs.js_agent_size, inputs.js_lease_server_url, inputs.js_lease_server_sha256, inputs.js_lease_server_size, vars.FARM_VM_PROPERTIES) || 'build //:ci //:mojo //:docs //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files' }}
           assert-remote: ${{ runner.temp }}/bin/assert_remote
           buck2: ${{ runner.temp }}/bin/buck2
       # The VM files of the release, for artifacts.yml's `deb-amd64`, which puts them into js-agent's

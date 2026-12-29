@@ -3,7 +3,8 @@
 //! the blackbox runner runs once it has unpacked the released server and a Postgres onto the build
 //! farm's base image, with the root they were put onto (`/` on the farm) as its one argument. The
 //! test is its exit status. Its scenario is `driver/placer.rs`; what it shares with
-//! `js-server-blackbox-restart` is in `driver/` (`entry.rs` says what the driver does).
+//! `js-server-blackbox-recorded` and `js-server-blackbox-restart` is in `driver/` (`entry.rs`
+//! says what the driver does).
 //!
 //! It is a `[[bin]]` (Cargo.toml) and not a test target because buildrules compiles every test
 //! target with libtest's harness, whose `main` would take the root for a test name filter. It is
@@ -29,6 +30,9 @@ mod placer;
 #[cfg(target_os = "linux")]
 #[path = "driver/postgres.rs"]
 mod postgres;
+#[cfg(target_os = "linux")]
+#[path = "driver/recorded.rs"]
+mod recorded;
 #[cfg(target_os = "linux")]
 #[path = "driver/restart.rs"]
 mod restart;

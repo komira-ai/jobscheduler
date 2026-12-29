@@ -1,5 +1,5 @@
-//! What both scenarios work on: the store, the server over it, the job service's client, and
-//! the three stand-in agents, each in a session.
+//! What every scenario works on: the store, the server over it, the job service's client, and
+//! the stand-in agents of the hosts the scenario plays, each in a session.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -7,14 +7,15 @@ use std::time::Duration;
 
 use js_blackbox::Seen;
 use js_client::{Client, HostIdentity};
-use js_server_blackbox::profile::{HOSTS, JobName};
+use js_server_blackbox::profile::JobName;
+use js_server_blackbox::recorded::Job;
 
 use crate::host::{put, watch};
 use crate::jobs::Gateway;
 use crate::pki::{SERVER_NAME, ca, host_identity, server_identity};
 use crate::postgres::Postgres;
 use crate::server::{Files, Server};
-use crate::stand_in::{self, Board};
+use crate::stand_in::{self, Board, Shape, Workload};
 
 /// How long the server may take to be ready after a start.
 pub const READY_WITHIN: Duration = Duration::from_secs(120);
@@ -44,8 +45,13 @@ pub struct Rig {
 
 impl Rig {
     /// Starts the store and the server with the programs under `root`, its files under `dir`, and
-    /// the stand-ins, each welcomed.
-    pub fn start(root: &std::path::Path, dir: &std::path::Path) -> Rig {
+    /// a stand-in for each of `hosts`, playing `workload`, each welcomed.
+    pub fn start(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        hosts: Vec<Shape>,
+        workload: Workload,
+    ) -> Rig {
         let postgres = Postgres::start(root, dir);
         let ca = ca();
         let (pem, key) = server_identity();
@@ -62,9 +68,11 @@ impl Rig {
             REQUEST_LIMIT,
         )
         .expect("the job service's client");
-        let board = Arc::new(Board::new(files.metrics_addr()));
+        let board = Arc::new(Board::new(files.metrics_addr(), workload));
         let mut stand_ins = Vec::new();
-        for host in HOSTS {
+        let playing = hosts.len();
+        for shape in hosts {
+            let host = shape.name.as_str();
             let (cert, key) = host_identity(&ca, host);
             let cert_path = dir.join(format!("{host}/host.crt"));
             let key_path = dir.join(format!("{host}/host.key"));
@@ -79,7 +87,7 @@ impl Rig {
             .expect("a stand-in's client");
             let board = Arc::clone(&board);
             stand_ins.push(std::thread::spawn(move || {
-                stand_in::run(host, &agent, &board)
+                stand_in::run(&shape, &agent, &board)
             }));
         }
         let rig = Rig {
@@ -92,7 +100,7 @@ impl Rig {
         watch(|w| {
             w.until(WELCOMED_WITHIN, &mut || {
                 let welcomed = rig.board.state().welcomed.len();
-                match welcomed == HOSTS.len() {
+                match welcomed == playing {
                     true => Seen::Yes,
                     false => Seen::No(format!("{welcomed} of the stand-in hosts welcomed")),
                 }
@@ -127,10 +135,44 @@ impl Rig {
         })
     }
 
+    /// Submits every recorded job of `jobs` as its run was submitted, on [`SUBMITTERS`] threads,
+    /// each over its share of `jobs`.
+    pub fn submit_recorded(&self, jobs: &[Job]) -> Result<(), String> {
+        let share = jobs.len().div_ceil(SUBMITTERS).max(1);
+        std::thread::scope(|scope| {
+            let threads: Vec<_> = jobs
+                .chunks(share)
+                .map(|chunk| {
+                    let gateway = &self.gateway;
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .try_for_each(|job| gateway.submit_recorded(job))
+                    })
+                })
+                .collect();
+            threads.into_iter().try_for_each(|thread| {
+                thread
+                    .join()
+                    .unwrap_or_else(|_| Err("a submitter panicked".to_owned()))
+            })
+        })
+    }
+
     /// Waits up to `limit` for every job of `names` to end (its stand-in's report acknowledged),
     /// failing at once on a breach the stand-ins saw.
     pub fn wait_ended(&self, names: &[JobName], limit: Duration, what: &str) -> Result<(), String> {
         let ids: Vec<String> = names.iter().map(JobName::id).collect();
+        self.wait_ids_ended(&ids, limit, what)
+    }
+
+    /// Waits up to `limit` for every job of `ids` to end, failing at once on a breach.
+    pub fn wait_ids_ended(
+        &self,
+        ids: &[String],
+        limit: Duration,
+        what: &str,
+    ) -> Result<(), String> {
         watch(|w| {
             w.hold_until(limit, &mut || {
                 self.board.breach()?;

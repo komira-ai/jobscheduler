@@ -2032,13 +2032,16 @@ dependencies = [
  "hex",
  "js-blackbox",
  "js-client",
+ "js-cpu-replay",
  "js-state",
  "js-system-clock",
  "js-testkit",
+ "js-types",
  "rcgen",
  "rustix",
  "serde_json",
  "tar",
+ "thiserror",
 ]
 
 [[package]]
