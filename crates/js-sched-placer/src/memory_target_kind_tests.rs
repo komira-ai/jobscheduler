@@ -5,7 +5,7 @@
 //! target and whose last runs were the short ones.
 //!
 //! The rig is build host `host-8` as the job server's log recorded it, 01:50 to 02:20 UTC of
-//! the night it thrashed. Every coverage compile of `run_sql_tests` that ended in the eight hours
+//! the night it thrashed. Every coverage compile of `run_sql_tests` that ended in the seven hours
 //! before ended without success, so neither their own classes nor their target class kept a run.
 //! The 64 compiles of the same target and kind that last ended before the burst, the target's
 //! non-coverage compiles of the same test files ([`RUN_SQL_TESTS`]), held 9,460 to 11,840 MiB for
@@ -269,14 +269,15 @@ fn a_new_coverage_compile_is_charged_its_targets_compiles_of_its_kind_before_its
 /// Asserts the burst `host-8` took is charged by its target's compiles: the walk that offers it
 /// the ten jobs beside its 29,201,911,411 bytes places all ten (the host books 228,653,490,176),
 /// and then holds at its largest at least those bytes, nine times the least a compile of the
-/// target held (9,460 MiB) and `sql_e2e_shell`'s 16,033 MiB: 130,140,283,507 bytes. Catches the
+/// target held (9,460 MiB) and `sql_e2e_shell`'s 16,033 MiB: 135,289,491,059 bytes. Catches the
 /// nine charged their kind's 3,436 MiB to their 192nd second, which left the host's sum at about
 /// 45 GB, as its placement lines logged (`booked_max_after_bytes` 45,440,865,762 after the last),
 /// and the host open to the compiles that followed.
 ///
 /// The ten are all placed after the change too: charged what the target's compiles held, nine of
 /// them and `sql_e2e_shell` fit the 199 GB the host had free. They held 15 to 21 GB each, more
-/// than any run of their kin, because no coverage compile of the target ever finished to teach it.
+/// than any run of their kin: none of the target's coverage compiles that ended in the seven hours
+/// before had succeeded, so no run taught what a coverage compile of it holds.
 #[test]
 fn the_burst_host_8_took_is_charged_its_targets_compiles() {
     let (mut engine, tables) = farm();
@@ -294,7 +295,7 @@ fn the_burst_host_8_took_is_charged_its_targets_compiles() {
     assert_eq!(placed_on(&decided), all);
     let held = charge(&engine, "host-8").unwrap();
     let least = OTHERS + 9 * LEAST_MIB * MIB + u64::from(E2E_MIB) * MIB;
-    assert_eq!(least, 130_140_283_507);
+    assert_eq!(least, 135_289_491_059);
     let most = held.peak().total;
     assert!(most >= least, "{most} bytes at most");
     assert!(most <= ROOM, "{most} bytes at most");
