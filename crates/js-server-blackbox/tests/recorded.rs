@@ -39,7 +39,8 @@ const BURST_MS: u64 = EVENING_BURST.close_ms - EVENING_BURST.open_ms;
 /// the host the farm ran it on at the time the farm started it, and ended when its run ended.
 fn as_the_farm_placed(plan: &Plan, keep: impl Fn(usize) -> bool) -> Placements {
     let mut placements = Placements::new();
-    for (at, job) in plan.play.iter().enumerate().filter(|(at, _)| keep(*at)) {
+    let kept = plan.play.iter().enumerate().filter(|(at, _)| keep(*at));
+    for (_, job) in kept {
         let run = &job.run;
         let start = run.arrive_ms + run.wait_ms + run.start_ms - plan.part.open_ms;
         let host = &plan.hosts[usize::try_from(run.host).expect("a host index")].name;
