@@ -1,3 +1,27 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The records files, which the Mojo tests of src/js_scaler read (its `test_data`): the golden files of versions 1 and
+# 2, and `records_mojo.json`, a file with every field the Mojo writer emits set, which tests/mojo_record.rs reads
+# with the Rust reader. Exported by reference, so each stays at its path.
+export_file(
+    name = "tests/golden/records_mojo.json",
+    src = "tests/golden/records_mojo.json",
+    mode = "reference",
+    visibility = ["//src/js_scaler:"],
+)
+
+export_file(
+    name = "tests/golden/records_v1.json",
+    src = "tests/golden/records_v1.json",
+    mode = "reference",
+    visibility = ["//src/js_scaler:"],
+)
+
+export_file(
+    name = "tests/golden/records_v2.json",
+    src = "tests/golden/records_v2.json",
+    mode = "reference",
+    visibility = ["//src/js_scaler:"],
+)

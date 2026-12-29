@@ -15,11 +15,14 @@ crate `js-sched`, in several steps. So far it holds, one module for each Rust fi
 - its backfill and whole-host state: `backfill` (`src/backfill.rs`: `Backfill`, `Ask`, `kept`), `queue`
   (`src/queue.rs`: the walk of a queue in order, with backfill) and the package `whole` (`bar`, `tie` and `drain`,
   from `src/scheduler/whole/bar.rs`, `tie.rs` and the types of `src/scheduler/whole.rs`), with `ordered`, the map
-  and sets they keep their state in for Rust's `BTreeMap` and `BTreeSet`.
+  and sets they keep their state in for Rust's `BTreeMap` and `BTreeSet`;
+- pass 2 of the placement walk, on `js_elastic`: `acquire` (`src/acquire.rs`: `needs_acquire`, `pick`, the views and
+  the decision) and `failover` (`src/failover.rs`: `AcquireMemory`, what the walk asks next after a refusal). Like the
+  Rust crate's root they are not re-exported at the package root: import `js_sched.acquire` and `js_sched.failover`.
 
 The scheduler itself (`src/scheduler.rs` and `src/scheduler/`, with its own methods of whole-host placement: the
 drain order, the round and its caps, the hold, the restore) and the modules only it uses (servable work, probes,
-reservation records, the queue status, acquisition, failover) are not ported yet.
+reservation records, the queue status) are not ported yet.
 
 It is pure: it reads no clock, sleeps nowhere and opens no socket. Every time is a `FarmTime` the caller passes in,
 and every duration is `UInt64` nanoseconds, as in `js_types.sched`. A Rust `Option` is an `Optional`. The public

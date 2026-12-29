@@ -1,0 +1,108 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The scaler of jobscheduler's elastic pools, in Mojo (docs/design/mojo-jobscheduler.md, step J12): the port of the
+# Rust crate `js-scaler`. It holds the scaler's records and the text of their file (read and written byte for byte as
+# the Rust crate does, against the same fixtures), the pool's settings, what a step reads and returns, the caps, the
+# billed time and the server-wide totals, the rule that judges a launched machine's hello against its offer, and the
+# step itself: the hosts, the reconcile of the records with the cloud's list, the launches with pass 2's pick of an
+# offer and its failover, the failure brake, and the finish. It builds on `js_types`, `js_elastic`, `js_sched` and
+# their closures. The tests of the cloud files run the step against the fake cloud (`js_elastic_fake`, in `deps`
+# because the simulation `testing_cloud` is a module of the package).
+#
+# `buck2 build //src/js_scaler:js_scaler` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_scaler",
+    srcs = glob(["js_scaler/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_caps:js_caps",
+        "//src/js_elastic:js_elastic",
+        "//src/js_elastic_fake:js_elastic_fake",
+        "//src/js_sched:js_sched",
+        "//src/js_sizing:js_sizing",
+        "//src/js_types:js_types",
+        "//src/js_whole:js_whole",
+        "komira//src/async_api:async_api",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/hashing:hashing",
+        "komira//src/json:json",
+    ],
+    # Files of crates/js-scaler, in the test's directory, which the Rust tests read too: the records files of
+    # versions 1 and 2, and the file the Mojo writer writes, which the Rust reader reads.
+    test_data = {
+        "tests/test_golden_files.mojo": {
+            "golden/records_mojo.json": "//crates/js-scaler:tests/golden/records_mojo.json",
+            "golden/records_v1.json": "//crates/js-scaler:tests/golden/records_v1.json",
+            "golden/records_v2.json": "//crates/js-scaler:tests/golden/records_v2.json",
+        },
+        "tests/test_records_file.mojo": {
+            "golden/records_v1.json": "//crates/js-scaler:tests/golden/records_v1.json",
+            "golden/records_v2.json": "//crates/js-scaler:tests/golden/records_v2.json",
+        },
+    },
+    test_srcs = [
+        "tests/test_accounting_day.mojo",
+        "tests/test_accounting_planned.mojo",
+        "tests/test_block.mojo",
+        "tests/test_brake_clear.mojo",
+        "tests/test_brake_growth.mojo",
+        "tests/test_brake_restart.mojo",
+        "tests/test_brake_strikes.mojo",
+        "tests/test_budget_go.mojo",
+        "tests/test_budget_month.mojo",
+        "tests/test_budget_more.mojo",
+        "tests/test_budget_totals.mojo",
+        "tests/test_caps.mojo",
+        "tests/test_cloud_crash.mojo",
+        "tests/test_cloud_refusals.mojo",
+        "tests/test_cloud_spend.mojo",
+        "tests/test_cloud_spend_bound.mojo",
+        "tests/test_cloud_stuck.mojo",
+        "tests/test_demand.mojo",
+        "tests/test_downtime.mojo",
+        "tests/test_failover_answers.mojo",
+        "tests/test_failover_refusals.mojo",
+        "tests/test_failover_unknown.mojo",
+        "tests/test_golden_files.mojo",
+        "tests/test_hardening_hold.mojo",
+        "tests/test_hardening_times.mojo",
+        "tests/test_hosts.mojo",
+        "tests/test_job_requirements.mojo",
+        "tests/test_launchable.mojo",
+        "tests/test_lifecycle_boot.mojo",
+        "tests/test_lifecycle_drain.mojo",
+        "tests/test_lifecycle_idle.mojo",
+        "tests/test_lifecycle_keep.mojo",
+        "tests/test_lifecycle_lost.mojo",
+        "tests/test_lifecycle_short.mojo",
+        "tests/test_lifetime_age.mojo",
+        "tests/test_lifetime_churn.mojo",
+        "tests/test_lifetime_cloud.mojo",
+        "tests/test_machines.mojo",
+        "tests/test_parts.mojo",
+        "tests/test_periodic.mojo",
+        "tests/test_pick.mojo",
+        "tests/test_providers_later.mojo",
+        "tests/test_providers_named.mojo",
+        "tests/test_providers_walk.mojo",
+        "tests/test_reclaim.mojo",
+        "tests/test_records_file.mojo",
+        "tests/test_records_offer.mojo",
+        "tests/test_recovery_answers.mojo",
+        "tests/test_recovery_lists.mojo",
+        "tests/test_recovery_restore.mojo",
+        "tests/test_reserved.mojo",
+        "tests/test_restart_hold.mojo",
+        "tests/test_safety.mojo",
+        "tests/test_verify.mojo",
+        "tests/test_verify_step.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

@@ -7,8 +7,9 @@ load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 # predicate over the horizon, the shape guard, the plausibility check, the head reservation's start time, the
 # refusals and the counters), its load score (the previous ranking, the score's keys, pack limit and
 # tie-breaks, and the scorer), backfill, the walk of a queue in order, and the whole-host state that needs no
-# scheduler (bars, the tie rule, marks and the drain state). It builds on `js_types`, `js_caps`, `js_sizing` and
-# `js_whole` and their closures.
+# scheduler (bars, the tie rule, marks and the drain state), and pass 2 of the placement walk: which machine provider
+# is asked for which offer (`acquire`) and what the walk does when a provider refuses (`failover`). It builds on
+# `js_types`, `js_caps`, `js_sizing`, `js_whole` and `js_elastic` and their closures.
 #
 # `buck2 build //src/js_sched:js_sched` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
@@ -20,9 +21,11 @@ mojo_library(
     # The full transitive closure of the Mojo libraries this package builds on.
     deps = [
         "//src/js_caps:js_caps",
+        "//src/js_elastic:js_elastic",
         "//src/js_sizing:js_sizing",
         "//src/js_types:js_types",
         "//src/js_whole:js_whole",
+        "komira//src/async_api:async_api",
         "komira//src/atomic_alias:atomic_alias",
         "komira//src/awslc:awslc",
         "komira//src/containers:containers",
@@ -32,6 +35,9 @@ mojo_library(
         "komira//src/json:json",
     ],
     test_srcs = [
+        "tests/test_acquire_gate.mojo",
+        "tests/test_acquire_limits.mojo",
+        "tests/test_acquire_policy.mojo",
         "tests/test_admission.mojo",
         "tests/test_admission_config.mojo",
         "tests/test_admission_guard.mojo",
@@ -46,6 +52,9 @@ mojo_library(
         "tests/test_admission_totals.mojo",
         "tests/test_backfill.mojo",
         "tests/test_cordon.mojo",
+        "tests/test_failover_memory.mojo",
+        "tests/test_failover_types.mojo",
+        "tests/test_failover_walk.mojo",
         "tests/test_fence.mojo",
         "tests/test_input.mojo",
         "tests/test_load_shares.mojo",
