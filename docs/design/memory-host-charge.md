@@ -763,6 +763,30 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
 - **A key whose runs are never kept** (READ). A key whose runs all fail, are cancelled or are ended
   keeps no run, so its jobs stay on its target class's rows for as long as that lasts, and on its
   flat figure, raised by their reports, when the target class has none either.
+- **When a target class holds only coverage compiles** (MEASURED, the job service's log). A build farm
+  names a coverage compile's target class by its target, its kind and its first directory (`cov/`),
+  so it holds the target's coverage compiles alone. Every one of the 78 coverage compiles of one
+  engine-sized target that ended in seven hours ended without success, so neither their keys nor
+  their target class kept a run, and they were charged their kind's curve: 3.3 to 4.3 GB to their
+  third minute, its last 64 runs being short compiles. They held 15 to 21 GB for 8 to 12 minutes;
+  a build host took nine of them in 16 s, its swap filled and the kernel killed seven compiles. A
+  placement line of one such compile said `sized_from` `class` beside the kind's curve: that word
+  names what booked it flat (its own class held a peak with no series), not the curve its host
+  charged it.
+- **The target kind class.** A job whose history key has a target, a program and an output path
+  has a target kind class: the class of those first two words (`target_kind_key_of`,
+  `crates/js-sched-placer/src/sizes_target.rs`), every action of its target that its kind's program
+  ran, whatever directory it writes under. Every run is taught to it. A job whose own class and
+  target class have kept no run is charged its rows before its kind's, and past their end by the
+  next that lasts longer; its flat figure takes its mean after its target class's and before its
+  fallback class's. It is the nearest history that measures the same work after the target class:
+  a coverage compile of a test compiles the same sources with the same program as the test's own
+  compile, which its target kind class holds, where its kind mixes every target. No margin, floor
+  or setting is added (`crates/js-sched-placer/src/memory_target_kind_tests.rs`). The cost: a new
+  library compile of a target whose test compiles are large is charged what they held at its age
+  until its own first run ends, measured use of its kin, not a margin. A coverage compile still
+  holds more than the target's compiles without coverage (15 to 21 GB against 9,460 to 11,840 MiB), so
+  it is charged less than it holds until a coverage compile of its target finishes.
 
 ### Step H. Never charge a job below its own report, and test a job by the row it is charged
 Built (the change after komira-ai/jobscheduler#1491), and replaced by the sum: a report now replaces a job's term now and

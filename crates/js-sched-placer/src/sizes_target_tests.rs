@@ -277,7 +277,8 @@ fn a_node_pressure_kill_is_scored_in_the_target_class_s_check_too() {
 /// Asserts that a target class with a profile and no kept memory run charges nothing by rows and
 /// gives a new key its mean peak: runs of three actions that peaked at 3 GiB and 5 GiB (two
 /// compiles of `sdk_exec`) and 1 GiB (one of another target) and recorded no memory series leave
-/// five classes with a profile (three action keys and two targets) and none with a memory run;
+/// seven classes with a profile (three action keys, two targets and their two target kind classes)
+/// and none with a memory run;
 /// the `sdk_exec` target has no memory charge and an unscored memory basis, and a compile of
 /// `sdk_exec` that never ran has the target's mean peak of 4 GiB as its flat figure, not the
 /// 3 GiB mean of the whole client. Catches a target class that is read as a source of rows
@@ -297,7 +298,7 @@ fn a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() {
     );
     teach_end(&mut sizes, &tables, ("json", json), end(GIB));
     let (kept, flat, _) = sizes.memory_curve_counts();
-    assert_eq!((kept, flat), (0, 5), "profiles, none with a memory run");
+    assert_eq!((kept, flat), (0, 7), "profiles, none with a memory run");
     let target = target_of(spec("test_run_sql_q6")).unwrap();
     let now = at(NOW_MS);
     assert!(sizes.memory_charge_of(&target, 4 * GIB, now).is_none());
@@ -313,11 +314,12 @@ fn a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() {
 
 /// Asserts that the counts of classes with and without a kept run count a target class as a class
 /// of its own: one run each of two compiles of `sdk_exec` that record both series and one run of
-/// a compile of another target that records a memory series alone leave five classes with a
-/// profile (three action keys, the `sdk_exec` target and the other target; the kind is not taught
-/// and the client's whole history keeps none). The memory counts are 5 with a kept run and none
-/// without; the CPU counts are 3 with and 2 without, the other target's class and its action key
-/// having kept no CPU run. Catches a target class left out of either count.
+/// a compile of another target that records a memory series alone leave seven classes with a
+/// profile (three action keys, the `sdk_exec` target and the other target, and each target's
+/// target kind class; the kind is not taught and the client's whole history keeps none). The
+/// memory counts are 7 with a kept run and none without; the CPU counts are 4 with and 3 without,
+/// the other target's two classes and its action key having kept no CPU run. Catches a target
+/// class or a target kind class left out of either count.
 #[test]
 fn the_curve_counts_include_the_target_class_as_a_class_of_its_own() {
     let tables = Tables::new();
@@ -338,7 +340,7 @@ fn the_curve_counts_include_the_target_class_as_a_class_of_its_own() {
     let run = memory_run_of(&tables, ("json", json), (1, &points));
     assert!(sizes.observe(&run, booked(2_000, 4 * GIB)), "json");
     let (kept, flat, _) = sizes.memory_curve_counts();
-    assert_eq!((kept, flat), (5, 0), "memory runs");
+    assert_eq!((kept, flat), (7, 0), "memory runs");
     let (kept, flat, _) = sizes.curve_counts();
-    assert_eq!((kept, flat), (3, 2), "CPU runs");
+    assert_eq!((kept, flat), (4, 3), "CPU runs");
 }

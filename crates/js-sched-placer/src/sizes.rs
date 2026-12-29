@@ -91,8 +91,8 @@
 //! the runs of the newest freed allocations the start read, and the runs the passes freed since
 //! (the cold size only for a class, a fallback and a client with no run among them), which the
 //! teaching then drops, or keeps as the history when its read did not end. A run is taught to the job's class and, when the job names one, to its fallback class
-//! (once, when the two are one class), and to its target class when it has one (the module
-//! `target`), and, unless it is a memory kill, to its client's whole
+//! (once, when the two are one class), to its target class and target kind class when it has them
+//! (the module `target`), and, unless it is a memory kill, to its client's whole
 //! history on its platform ([`JobSizes::client_key_of`]).
 //!
 //! A run is one sample of [`js_sizing::Run`]:
@@ -165,8 +165,8 @@
 //! (`docs/design/placement-profiles-live.md`); a job that names its CPU books it flat. Under
 //! [`Curves::Shadow`] the placer reads the same curve only to log where it would have placed
 //! the job (`Engine::judge_in_shadow`), and places by the sized number. A job whose class has
-//! no curve has its target class's curve when that has one, else its kind's when the kind has
-//! one (`sizes_kind.rs`, under
+//! no curve has its target class's curve, else its target kind class's (module `target`), else
+//! its kind's when the kind has one (`sizes_kind.rs`, under
 //! `--placement-kind-curves`): recorded with its placement under `shadow`, read as its class's
 //! would be under `on`.
 

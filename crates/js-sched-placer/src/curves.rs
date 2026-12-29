@@ -216,10 +216,12 @@ pub const TERM_OFFSETS_MS: [u64; 2] = [0, 60_000];
 pub enum TermSource {
     /// Its own class's curve at its age.
     Class,
-    /// Its target class's curve at its age (its sibling actions'): its own class has kept no CPU
+    /// Its target class's curve at its age (its sibling actions'), or, when that has kept none,
+    /// its target kind class's (its target's actions of its kind): its own class has kept no CPU
     /// run.
     Target,
-    /// Its kind's curve at its age: neither its own class nor its target class has kept a CPU run.
+    /// Its kind's curve at its age: none of its own class, its target class and its target kind
+    /// class has kept a CPU run.
     Kind,
     /// Its flat figure for 62 s: none of its classes has kept a CPU run, or it has outlived every
     /// run of the one it is read by.
