@@ -148,7 +148,7 @@ fn a_curve_hosts_cpu_prediction_is_its_table_and_the_newest_window_meets_it() {
 #[test]
 fn a_cpu_prediction_is_met_by_the_busy_cores_and_the_waiting_beyond_the_idle_ones() {
     for ((busy, waited_usec), read, above) in [
-        ((50_000, 4_500_000), 57_000, 26_800),
+        ((50_000, 4_500_000), 57_000, 26_800_i128),
         ((87_000, 4_750_000), 168_650, 138_450),
     ] {
         let mut engine = walked_pressed();
