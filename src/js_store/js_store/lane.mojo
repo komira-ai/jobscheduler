@@ -61,14 +61,14 @@ struct _Session[S: Store, C: StoreCall](IoWork):
     """A call as the lane runs it: the call and the store it runs against."""
 
     var store: ArcPointer[Self.S]
-    var body: Self.C
+    var body: Optional[Self.C]  # taken once, by the caller's `wait`
 
     def __init__(out self, store: ArcPointer[Self.S], var body: Self.C):
         self.store = store
-        self.body = body^
+        self.body = Optional[Self.C](body^)
 
     def run(mut self) raises:
-        self.body.call(self.store[])
+        self.body.value().call(self.store[])
 
 
 struct StoreWait[S: Store, C: StoreCall](Movable):
@@ -88,7 +88,7 @@ struct StoreWait[S: Store, C: StoreCall](Movable):
         it left it. Raises, naming the lane, what the call raised."""
         _ = self._call.wait(MonotonicClock())
         var session = self._call.take_work()
-        return session.body^
+        return session.body.take()
 
 
 struct StoreLane[S: Store, C: StoreCall](Movable):

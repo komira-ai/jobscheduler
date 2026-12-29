@@ -23,8 +23,8 @@ The example below is built and run as a test with the package.
 
 ## A call waits for a free session
 
-<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
-```mojo
+```mojo module
+from std.testing import assert_equal, assert_true
 from clock import ManualClock
 from js_state import Cond, Fake, Flaw, Store, Txn
 from js_store.lane import StoreCall, StoreLane
