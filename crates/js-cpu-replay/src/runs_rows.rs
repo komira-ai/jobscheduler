@@ -51,6 +51,8 @@ pub struct Converted {
     pub other_host: usize,
     /// Job rows of a job submitted before the span or at or after its end.
     pub outside: usize,
+    /// Hosts of the pool that ran none of the runs, which the runs leave out.
+    pub idle_hosts: usize,
 }
 
 /// One MiB.
@@ -147,6 +149,10 @@ pub fn convert(text: &str, scratch: &Path, span: Span) -> Result<Converted, Rows
         names: names.readable,
         runs,
     };
+    let pool_size = converted.runs.hosts.len();
+    let run_on = converted.runs.hosts_run_on();
+    converted.runs.keep_hosts(&run_on);
+    converted.idle_hosts = pool_size - run_on.len();
     Ok(converted)
 }
 

@@ -143,7 +143,7 @@ fn runs_turns_store_rows_into_the_runs_of_a_placement_replay() {
     assert_eq!(
         said(&borrowed(&written)).unwrap(),
         "0 job rows: 0 runs on 0 hosts; 0 did not run, 0 needed the whole host, 0 ran outside \
-         the Linux x86-64 pool, 0 were submitted outside the span\n"
+         the Linux x86-64 pool, 0 were submitted outside the span; 0 hosts of the pool ran none\n"
     );
     let mut text = String::new();
     std::io::Read::read_to_string(
@@ -156,6 +156,29 @@ fn runs_turns_store_rows_into_the_runs_of_a_placement_replay() {
     let bad = scratch.put("bad.tsv", b"job/a no tab");
     let refused = args(&bad, &scratch.path("runs.txt"));
     assert!(matches!(said(&borrowed(&refused)), Err(Error::Rows(_))));
+    // Thinned before a time: the line says how many were dropped.
+    let mut thinned = args(&rows, &scratch.path("thinned.txt"));
+    thinned.extend(["--keep-taught", "64", "--keep-before-ms", "1500"].map(str::to_owned));
+    assert_eq!(
+        said(&borrowed(&thinned)).unwrap(),
+        "kept the last 64 runs of each class, target and kind of those that ended before 1500: 0 \
+         dropped\n0 job rows: 0 runs on 0 hosts; 0 did not run, 0 needed the whole host, 0 ran \
+         outside the Linux x86-64 pool, 0 were submitted outside the span; 0 hosts of the pool ran none\n"
+    );
+    // A sample of hosts: from 1; 0 is refused.
+    let mut sampled = args(&rows, &scratch.path("sampled.txt"));
+    sampled.extend(["--hosts", "1,3"].map(str::to_owned));
+    assert!(said(&borrowed(&sampled)).is_ok());
+    sampled.extend(["--hosts", "0"].map(str::to_owned));
+    let line = std::iter::once("js-cpu-replay").chain(borrowed(&sampled));
+    assert!(Cli::try_parse_from(line).is_err());
+    // Either without the other is refused.
+    for half in [["--keep-taught", "64"], ["--keep-before-ms", "1500"]] {
+        let mut alone = args(&rows, &scratch.path("alone.txt"));
+        alone.extend(half.map(str::to_owned));
+        let line = std::iter::once("js-cpu-replay").chain(borrowed(&alone));
+        assert!(Cli::try_parse_from(line).is_err(), "{half:?}");
+    }
 }
 
 /// [`RECORD`] with the series its host recorded: five points of 2 s at 2 cores.

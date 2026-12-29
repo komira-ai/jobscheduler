@@ -2,14 +2,19 @@
 //! the job server runs), through the pass the server runs over its job tables, here on the
 //! in-memory fake store, on a clock the replay moves.
 //!
-//! Before the replay opens (`lead_ms` before the window), the runs that ended by then are written
-//! to the tables as they ran (submitted, placed on their recorded host with their recorded booking,
-//! started and ended with their recorded usage and series), and the placer learns them as the server
-//! does when it starts (`learn_ended`). From then on, every `tick_ms`:
+//! The replay runs from the file's origin. A run the farm placed before the replay opens (`lead_ms`
+//! before the window) runs as it ran: submitted and placed on its recorded host with its recorded
+//! booking at its recorded placement, started and ended with its recorded usage and series. The
+//! passes learn each as it ends, as the server's do. A run placed from the opening on is submitted
+//! at its arrival (or at the opening) and placed by the pass; a run that arrives after the window
+//! is left out, so what follows the window is the drain of its own runs. At each step
+//! (`teach_tick_ms` before the opening, where the passes only learn, and `tick_ms`, the server's
+//! tick, from it):
 //!
 //! 1. the runs whose recorded run is over end, with their recorded usage and series, and their
 //!    allocations are freed (the next pass teaches them, as the server's does);
-//! 2. the runs that arrived are submitted;
+//! 2. the runs that arrived are submitted, and those the farm placed before the opening are placed
+//!    as it placed them;
 //! 3. the placed runs whose recorded start delay is over start;
 //! 4. each host reports what its running runs really hold now, from their recorded series: the
 //!    sum and each run's figure, as an agent's beat does;
@@ -19,6 +24,12 @@
 //!
 //! Nothing reads a clock, a random source or the environment: allocation ids are minted in order,
 //! and a file of runs gives the same report every time.
+//!
+//! The tables stay small, as the replay goes on for days of runs: an ended job and a freed
+//! allocation are kept two minutes (the passes have taught them by then), the tables' sweep runs
+//! every minute and the change feed, which nothing of the pass reads, is trimmed as often. The
+//! fake store is the one that acknowledges a write without its sync: the replay never restarts it,
+//! and the sync's durable copy of every row on every commit would make the replay quadratic.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -29,6 +40,7 @@ use js_cpu_replay::runs::{Host, Run, RunEnd, Runs};
 use js_jobs::{
     Booked, Capacity, ClientName, Constraints, EndReason, IdSource, JobEnd, JobFiles, JobId,
     JobSpec, JobState, JobStore, MintError, Needs, NetworkPolicy, NewJob, Output, ResourceUsage,
+    Retention,
 };
 use js_registry::Placer as _;
 use js_sched::{Backfill, LoadConfig, MemoryPercent};
@@ -38,6 +50,7 @@ use js_sched_placer::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
 use js_sched_placer::place::SchedPlacer;
 use js_sched_placer::sizes::{ColdSize, Curves};
 use js_state::Clock as _;
+use js_state::Store as _;
 use js_state::fake::{Fake, Flaw};
 use js_types::sched::usage::NodeLoad;
 use js_types::{
@@ -49,6 +62,12 @@ use super::measure::{Measure, Report, at_age};
 
 /// One MiB.
 pub(crate) const MIB: u64 = 1 << 20;
+
+/// How long the tables keep an ended job and a freed allocation.
+const KEPT: Duration = Duration::from_secs(120);
+
+/// Every how many milliseconds the tables are swept and the change feed trimmed.
+const SWEEP_MS: u64 = 60_000;
 
 /// How the replay places the runs: the server's settings, the farm's, and the replay's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,16 +82,24 @@ pub(crate) struct Settings {
     pub(crate) cpu_slack_permille: u64,
     /// What each host holds outside its jobs, as its agent reports it.
     pub(crate) nonjob_bytes: u64,
-    /// How often the replay moves on: the server's tick and the agents' beat.
+    /// How often the replay moves on from the opening: the agents' beat, and the step of the
+    /// measure.
     pub(crate) tick_ms: u64,
-    /// How long before the window the replay places runs: the runs that ended before then teach
-    /// the placer at its start.
+    /// How often the replay moves on before the opening, where the farm's own placements run and
+    /// each pass only learns what ended.
+    pub(crate) teach_tick_ms: u64,
+    /// How long before the window the pass places runs: the runs the farm placed before then run
+    /// as it placed them, and teach the placer as they end.
     pub(crate) lead_ms: u64,
     /// Every how many ticks the measure judges whether a waiting run would have fitted a host.
     pub(crate) room_every: u64,
     /// How long after the window the replay goes on for the runs of the window still waiting or
     /// running; a run of the window not placed by then is counted as never placed.
     pub(crate) drain_ms: u64,
+    /// The most runs that may wait at once: past it the replay stops and the report says when.
+    /// Each pass walks the whole queue, so a placer that keeps runs waiting would otherwise make
+    /// the replay run for hours, slower the worse it places.
+    pub(crate) most_waiting: usize,
 }
 
 /// A sink that ignores whatever a pass tells it.
@@ -254,6 +281,7 @@ struct Farm<'a> {
     runs: &'a Runs,
     settings: Settings,
     store_clock: Arc<js_state::ManualClock>,
+    store: Arc<Fake>,
     jobs: JobStore<Fake, InOrder>,
     clock: ManualClock,
     placer: SchedPlacer,
@@ -266,8 +294,15 @@ impl<'a> Farm<'a> {
     /// every host of `runs`.
     fn new(runs: &'a Runs, settings: Settings) -> Self {
         let store_clock = Arc::new(js_state::ManualClock::default());
-        let fake = Fake::with_flaw(Arc::clone(&store_clock), Flaw::None);
-        let jobs = JobStore::new(Arc::new(fake), InOrder::default()).unwrap();
+        let store = Arc::new(Fake::with_flaw(
+            Arc::clone(&store_clock),
+            Flaw::AckBeforeSync,
+        ));
+        let kept = Retention::new(KEPT).unwrap();
+        let jobs = JobStore::new(Arc::clone(&store), InOrder::default())
+            .unwrap()
+            .with_retention(kept)
+            .with_allocation_retention(kept);
         let clock = ManualClock::new(Timestamp::from_millis(runs.origin_ms));
         let engine = EngineSettings {
             backfill: Backfill::enforced(Duration::from_secs(30 * 24 * 3600))
@@ -283,6 +318,7 @@ impl<'a> Farm<'a> {
             runs,
             settings,
             store_clock,
+            store,
             jobs,
             clock,
             placer,
@@ -351,45 +387,29 @@ impl<'a> Farm<'a> {
         self.jobs.end_and_free(&job_id(index), end, reason).unwrap();
     }
 
-    /// Writes the runs that ended before `open_ms` as they ran, in the order of what happened to
-    /// them, and teaches the placer from the tables as the server does when it starts.
-    fn teach(&self, open_ms: u64) -> Vec<bool> {
-        let mut taught = vec![false; self.runs.runs.len()];
-        let mut events = Vec::new();
-        for (index, run) in self.runs.runs.iter().enumerate() {
-            let started = run.arrive_ms + run.wait_ms + run.start_ms;
-            let ended = started + run.wall_ms;
-            if ended >= open_ms {
-                continue;
-            }
-            taught[index] = true;
-            events.push((run.arrive_ms, 0, index));
-            events.push((started, 1, index));
-            events.push((ended, 2, index));
+    /// Submits run `index` and places it on its recorded host with its recorded booking, as the
+    /// farm did.
+    fn place_as_recorded(&self, index: usize) {
+        let run = &self.runs.runs[index];
+        let booked = Booked::Shape {
+            cpu_millis: run.booked_milli,
+            memory_bytes: run.booked_mib * MIB,
+            disk_bytes: 0,
+            accelerators: 0,
+            open_files: 0,
+        };
+        self.submit(index);
+        let host = host_id(usize::try_from(run.host).unwrap());
+        self.jobs.place(&job_id(index), host, booked).unwrap();
+    }
+
+    /// The tables' sweep: the jobs and allocations past their retention go, and the change feed
+    /// is trimmed.
+    fn sweep(&self) {
+        self.jobs.tick().unwrap();
+        if let Some(head) = self.store.head().unwrap() {
+            self.store.trim_feed(head).unwrap();
         }
-        events.sort_unstable();
-        for (ms, what, index) in events {
-            self.set_ms(ms);
-            match what {
-                0 => self.submit(index),
-                1 => {
-                    let run = &self.runs.runs[index];
-                    let booked = Booked::Shape {
-                        cpu_millis: run.booked_milli,
-                        memory_bytes: run.booked_mib * MIB,
-                        disk_bytes: 0,
-                        accelerators: 0,
-                        open_files: 0,
-                    };
-                    let host = host_id(usize::try_from(run.host).unwrap());
-                    self.jobs.place(&job_id(index), host, booked).unwrap();
-                    self.start(index);
-                }
-                _ => self.end(index),
-            }
-        }
-        self.placer.learn_ended(&self.jobs).unwrap();
-        taught
     }
 
     /// A beat of host `index` at `ms`, the `seq`-th: what its running runs hold now and the CPU
@@ -466,22 +486,41 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     let farm = Farm::new(runs, settings);
     let (window_from, window_to) = runs.window_ms;
     let open_ms = window_from.saturating_sub(settings.lead_ms);
-    let taught = farm.teach(open_ms);
     let mut measure = Measure::new(runs, settings, farm.memory_capacities());
-    // The runs still to arrive, in arrival order; those that arrived before the replay opens
-    // arrive as it opens.
-    let mut arrivals = (0..runs.runs.len())
-        .filter(|index| !taught[*index])
+    // The runs the farm placed before the opening, in the order it placed them, and the runs
+    // the pass places, in arrival order.
+    let placed_at = |run: &Run| run.arrive_ms + run.wait_ms;
+    let (mut recorded, replayed): (Vec<usize>, Vec<usize>) =
+        (0..runs.runs.len()).partition(|index| placed_at(&runs.runs[*index]) < open_ms);
+    recorded.sort_by_key(|index| (placed_at(&runs.runs[*index]), *index));
+    let mut recorded = recorded.into_iter().peekable();
+    // A run that arrives after the window is left out: what follows the window is the drain of
+    // the window's own runs.
+    let mut arrivals = replayed
+        .into_iter()
+        .filter(|index| runs.runs[*index].arrive_ms < window_to)
         .peekable();
     let mut waiting: BTreeSet<usize> = BTreeSet::new();
     let mut placed: BTreeMap<usize, Placed> = BTreeMap::new();
     let mut started: BTreeSet<usize> = BTreeSet::new();
     let mut cpu_used = vec![0u64; runs.hosts.len()];
     let stop_ms = window_to + settings.drain_ms;
-    let mut ms = open_ms;
+    let mut ms = 0;
+    // The ticks from the opening; the beats count every tick.
     let mut tick = 0u64;
+    let mut beat = 0u64;
+    let mut swept = 0;
+    let mut most_waiting = 0;
+    let mut overflowed_ms = None;
     loop {
         farm.set_ms(ms);
+        let opened = ms >= open_ms;
+        // Before the opening, a coarser step that lands on the opening.
+        let step = if opened {
+            settings.tick_ms
+        } else {
+            settings.teach_tick_ms.min(open_ms - ms)
+        };
         // 1. Ends.
         let ended: Vec<usize> = placed
             .iter()
@@ -490,17 +529,30 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
             .collect();
         for run in ended {
             let at = placed.remove(&run).unwrap();
-            if started.remove(&run) {
-                farm.end(run);
-            } else {
+            if !started.remove(&run) {
                 // Placed and over before its start was due: it starts and ends at once.
                 farm.start(run);
-                farm.end(run);
             }
+            farm.end(run);
             measure.ended(run, at);
         }
-        // 2. Arrivals.
-        while let Some(run) = arrivals.next_if(|run| runs.runs[*run].arrive_ms <= ms) {
+        // 2. Arrivals: the runs the farm placed before the opening are placed as it placed them;
+        // from the opening, the others are submitted for the pass.
+        while let Some(run) = recorded.next_if(|run| placed_at(&runs.runs[*run]) <= ms) {
+            farm.place_as_recorded(run);
+            let record = &runs.runs[run];
+            let started_ms = placed_at(record) + record.start_ms;
+            let at = Placed {
+                host: usize::try_from(record.host).unwrap(),
+                placed_ms: placed_at(record),
+                started_ms,
+                ends_ms: started_ms + record.wall_ms,
+            };
+            placed.insert(run, at);
+        }
+        while let Some(run) =
+            arrivals.next_if(|run| ms >= open_ms && runs.runs[*run].arrive_ms <= ms)
+        {
             farm.submit(run);
             waiting.insert(run);
         }
@@ -522,10 +574,11 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
                 .iter()
                 .map(|(run, at)| at_age(&runs.runs[*run], ms - at.started_ms).1)
                 .sum();
-            cpu_used[host] += cpu_now * settings.tick_ms;
-            farm.beat(host, tick + 1, (ms, cpu_used[host]), running);
+            cpu_used[host] += cpu_now * step;
+            farm.beat(host, beat + 1, (ms, cpu_used[host]), running);
         }
-        // 5. The pass.
+        beat += 1;
+        // 5. The pass, as the server's tick runs it.
         for run in farm.pass() {
             waiting.remove(&run);
             let host = farm.host_of(run);
@@ -544,18 +597,29 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
         measure.tick(
             ms,
             &placed,
-            (&waiting, tick.is_multiple_of(settings.room_every)),
+            (&waiting, opened && tick.is_multiple_of(settings.room_every)),
         );
+        if ms / SWEEP_MS != swept {
+            swept = ms / SWEEP_MS;
+            farm.sweep();
+        }
         let window_done = ms >= window_to
+            && arrivals.peek().is_none()
             && !waiting
                 .iter()
                 .any(|run| runs.runs[*run].arrive_ms >= window_from)
             && !placed.values().any(|at| at.placed_ms >= window_from);
-        if window_done || ms >= stop_ms {
+        most_waiting = most_waiting.max(waiting.len());
+        if waiting.len() > settings.most_waiting {
+            overflowed_ms = Some(ms);
+        }
+        if window_done || ms >= stop_ms || overflowed_ms.is_some() {
             break;
         }
-        ms += settings.tick_ms;
-        tick += 1;
+        ms += step;
+        if opened {
+            tick += 1;
+        }
     }
-    measure.report(ms, &waiting)
+    measure.report(ms, &waiting, (most_waiting, overflowed_ms))
 }

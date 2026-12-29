@@ -1,0 +1,12 @@
+# The placement replay gate's baseline for the evening (docs/design/placement-replay.md,
+# section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
+# moves them past their tolerance writes the figures its run prints here, and says in its pull
+# request why they moved.
+over_memory_host_secs 1025
+most_over_memory_mib 51341
+over_swap_host_secs 0
+over_cpu_host_secs 1290
+room_job_secs 57120
+wait_job_secs 71486
+never_placed 0
+makespan_secs 14574

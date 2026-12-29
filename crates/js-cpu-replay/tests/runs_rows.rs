@@ -270,6 +270,8 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
         None,
     );
     source.host("node-z", (None, None), None);
+    // In the pool, and runs nothing: left out, and the hosts after it numbered without it.
+    source.host("node-0", (Some(shape(8_000, 16 * GIB, &LINUX)), None), None);
 
     // Before the span: counted out.
     let early = source.queue("early", spec(nothing(), None, &[]), None);
@@ -412,9 +414,10 @@ fn an_exports_runs_carry_their_classes_times_series_and_hosts() {
             converted.not_run,
             converted.whole_host,
             converted.other_host,
-            converted.outside
+            converted.outside,
+            converted.idle_hosts
         ),
-        (2, 2, 1, 2)
+        (2, 2, 1, 2, 1)
     );
     let runs = &converted.runs;
     assert_eq!(runs.origin_ms, 1_000);

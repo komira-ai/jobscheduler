@@ -1,10 +1,14 @@
 //! The placement replay gate (`docs/design/placement-replay.md`): recorded farm runs placed again
 //! through the placer's own engine, what really ran measured in both directions, and held to the
-//! baseline checked in beside the runs.
+//! baselines checked in beside the runs.
 //!
-//! The tests on made-up runs show the replay and its measure see each kind of defect: a placer
-//! that books runs far below what they hold packs hosts past their memory, and one that books runs
-//! far above keeps them waiting while hosts have room.
+//! The gate is two tests, one for each part of the farm's recorded day it measures
+//! (`fixtures/placement.runs.gz`): `the_recorded_farm_evening_replays_within_its_baseline` holds
+//! the replay of the evening, 2026-12-28 17:00Z to 21:00Z, to `fixtures/placement.evening.baseline`,
+//! and `the_recorded_farm_night_replays_within_its_baseline` that of the night, 23:00Z to 03:00Z,
+//! to `fixtures/placement.night.baseline`. The tests on made-up runs show the replay and its
+//! measure see each kind of defect: a placer that books runs far below what they hold packs hosts
+//! past their memory, and one that books runs far above keeps them waiting while hosts have room.
 
 mod placement;
 
@@ -18,6 +22,104 @@ use placement::replay::{MIB, Settings, replay};
 
 const GIB: u64 = 1 << 30;
 
+/// The farm's recorded runs: its Linux x86-64 hosts that ran work, sampled (the design page,
+/// section 6, says which and how), the runs they ran from 2026-12-28 17:00Z to 2026-12-29 03:00Z,
+/// and the runs of the day before that teach the placer.
+const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
+
+/// The figures the replay of the evening gives on main, which the gate holds it to.
+const EVENING_BASELINE: &str = include_str!("fixtures/placement.evening.baseline");
+
+/// The figures the replay of the night gives on main, which the gate holds it to.
+const NIGHT_BASELINE: &str = include_str!("fixtures/placement.night.baseline");
+
+/// The evening the gate measures, in milliseconds since the Unix epoch: 2026-12-28 17:00Z to
+/// 21:00Z, the burst of 19:20Z and what followed it. The farm had no run waiting from 17:00Z.
+const EVENING: (u64, u64) = (1_798_477_200_000, 1_798_491_600_000);
+
+/// The night the gate measures, in milliseconds since the Unix epoch: 2026-12-28 23:00Z to
+/// 2026-12-29 03:00Z, the busiest hours of the recorded day and the burst of 01:50Z. The farm had
+/// no run waiting from 22:00Z.
+const NIGHT: (u64, u64) = (1_798_498_800_000, 1_798_513_200_000);
+
+/// The settings of the replays of [`RECORDED`]: the farm's flags (the pool books the memory its
+/// hosts report, which the host rows record already cut to the pool's share; a cold job books 4
+/// cores and 4 GiB; a CPU slack of 1.1), a beat and a pass every 5 s from the opening as the
+/// server's tick and the agents' beat run, a hindsight judgement every 30 s, a step of a minute
+/// before the opening, the replay opening an hour before the part it measures and going on at most
+/// 6 h after it, and stopping should more than 4,000 runs wait at once: over three times the most
+/// the farm had waiting for these hosts at the start of any hour of the recorded day (1,238, at
+/// 2026-12-29 02:00Z).
+const FARM: Settings = Settings {
+    memory_percent: 100,
+    cold: ColdSize {
+        cpu_millis: 4000,
+        memory_bytes: 4 * GIB,
+    },
+    cpu_slack_permille: 100,
+    nonjob_bytes: 0,
+    tick_ms: 5000,
+    teach_tick_ms: 60_000,
+    lead_ms: 3_600_000,
+    room_every: 6,
+    drain_ms: 6 * 3_600_000,
+    most_waiting: 4000,
+};
+
+/// The runs of [`RECORDED`], measured from `from_ms` to `to_ms` (since the Unix epoch).
+fn recorded((from_ms, to_ms): (u64, u64)) -> Runs {
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(RECORDED), &mut text).unwrap();
+    let mut runs = js_cpu_replay::runs::parse(&text).unwrap();
+    runs.window_ms = (from_ms - runs.origin_ms, to_ms - runs.origin_ms);
+    runs
+}
+
+/// What a baseline written from a failing run says above its figures.
+fn baseline_comment(part: &str) -> String {
+    format!(
+        "The placement replay gate's baseline for the {part} (docs/design/placement-replay.md,
+section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
+moves them past their tolerance writes the figures its run prints here, and says in its pull
+request why they moved."
+    )
+}
+
+/// Replays `part` of [`RECORDED`] and holds it to `baseline`, failing with every failure, the
+/// report and the figures as a baseline writes them.
+fn gate_part(part: &str, window: (u64, u64), baseline: &str) {
+    let report = replay(&recorded(window), FARM);
+    let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
+    assert!(
+        failures.is_empty(),
+        "the placement replay gate failed for the {part}:\n{}\n\n{report}\nthe figures, as the \
+         baseline writes them:\n{}",
+        failures.join("\n"),
+        gate::write(&report, &baseline_comment(part))
+    );
+    println!("the {part}:\n{report}");
+}
+
+#[test]
+fn the_recorded_farm_evening_replays_within_its_baseline() {
+    gate_part("evening", EVENING, EVENING_BASELINE);
+}
+
+#[test]
+fn the_recorded_farm_night_replays_within_its_baseline() {
+    gate_part("night", NIGHT, NIGHT_BASELINE);
+}
+
+#[test]
+fn each_baseline_names_every_figure_the_gate_holds() {
+    for baseline in [EVENING_BASELINE, NIGHT_BASELINE] {
+        let baseline = gate::parse(baseline).unwrap();
+        for (name, _) in HELD {
+            assert!(baseline.contains_key(name), "{name}");
+        }
+    }
+}
+
 /// The settings of the replays of made-up runs: the farm's flags, a beat every 5 s, a hindsight
 /// judgement every beat, the replay opening 10 minutes before the window.
 const MADE_UP: Settings = Settings {
@@ -29,9 +131,11 @@ const MADE_UP: Settings = Settings {
     cpu_slack_permille: 100,
     nonjob_bytes: 0,
     tick_ms: 5000,
+    teach_tick_ms: 5000,
     lead_ms: 600_000,
     room_every: 1,
     drain_ms: 4 * 3_600_000,
+    most_waiting: 1000,
 };
 
 /// A host of 16 cores and 64 GiB whose agent reports its memory as its jobs' cap and a swap of
@@ -270,6 +374,35 @@ fn the_gate_fails_a_report_better_than_its_baseline_until_the_baseline_is_writte
             "over_memory_host_secs: 94999, better than the baseline's 100000 by more than 5000: \
              write the new figures into the baseline"
         ]
+    );
+}
+
+#[test]
+fn a_replay_stops_when_more_runs_wait_than_its_bound_and_the_gate_fails_it() {
+    // The forty runs of 60 GiB that hold 1 GiB, one a host at a time: 38 wait at the first pass.
+    let asking: Vec<Run> = (0..40)
+        .map(|_| Run {
+            asked_milli: 1000,
+            asked_mib: 60 * 1024,
+            ..run(WINDOW.0, 2, (300, 1024))
+        })
+        .collect();
+    let bounded = Settings {
+        most_waiting: 10,
+        ..MADE_UP
+    };
+    let report = replay(&runs_of(Vec::new(), asking), bounded);
+    assert_eq!(report.overflowed_ms, Some(WINDOW.0), "{report}");
+    assert_eq!((report.placed, report.never_placed), (2, 38), "{report}");
+    assert_eq!(report.most_waiting, 38);
+    let failures = gate::judge(&report, &baseline_of(0, 0));
+    assert_eq!(
+        failures[0],
+        format!(
+            "38 runs waited at once at {} UTC, past the replay's bound, and it stopped there: the \
+             placer keeps runs waiting",
+            utc(report.origin_ms, WINDOW.0)
+        )
     );
 }
 

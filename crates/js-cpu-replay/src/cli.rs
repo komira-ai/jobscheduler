@@ -78,6 +78,19 @@ pub enum Command {
         /// The end of the window, in milliseconds since the Unix epoch.
         #[arg(long)]
         to_ms: u64,
+        /// Of the runs that ended before `--keep-before-ms`, keeps only the last this many to end
+        /// of each class, target class and kind: what a placer that keeps a class's last runs
+        /// learns from them.
+        #[arg(long, requires = "keep_before_ms")]
+        keep_taught: Option<usize>,
+        /// The time before which `--keep-taught` thins the runs, in milliseconds since the Unix
+        /// epoch.
+        #[arg(long, requires = "keep_taught")]
+        keep_before_ms: Option<u64>,
+        /// Keeps only these hosts, by their number in the runs (from 1), and the runs that ran on
+        /// them: a sample of the farm whose every host carries the load it really carried.
+        #[arg(long, value_delimiter = ',', value_parser = clap::value_parser!(u32).range(1..))]
+        hosts: Vec<u32>,
         /// The runs to write; a name ending in `.gz` is written compressed.
         #[arg(long)]
         out: PathBuf,
@@ -286,6 +299,9 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
             from_ms,
             window_ms,
             to_ms,
+            keep_taught,
+            keep_before_ms,
+            hosts,
             out: to,
         } => {
             let span = Span {
@@ -293,12 +309,28 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
                 window_ms: *window_ms,
                 to_ms: *to_ms,
             };
-            let converted = runs_rows::convert(&read(rows)?, scratch, span)?;
+            let mut converted = runs_rows::convert(&read(rows)?, scratch, span)?;
+            if !hosts.is_empty() {
+                let kept = hosts.iter().map(|host| host - 1).collect();
+                converted.runs.keep_hosts(&kept);
+            }
+            if let Some((keep, before_ms)) = keep_taught.zip(*keep_before_ms) {
+                let runs = &mut converted.runs;
+                let had = runs.runs.len();
+                runs.keep_last_taught(before_ms.saturating_sub(runs.origin_ms), keep);
+                writeln!(
+                    out,
+                    "kept the last {keep} runs of each class, target and kind of those that ended \
+                     before {before_ms}: {} dropped",
+                    had - runs.runs.len()
+                )?;
+            }
             write(to, &runs::write(&converted.runs))?;
             writeln!(
                 out,
                 "{} job rows: {} runs on {} hosts; {} did not run, {} needed the whole host, {} ran \
-                 outside the Linux x86-64 pool, {} were submitted outside the span",
+                 outside the Linux x86-64 pool, {} were submitted outside the span; {} hosts of the \
+                 pool ran none",
                 converted.read,
                 converted.runs.runs.len(),
                 converted.runs.hosts.len(),
@@ -306,6 +338,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), Error> {
                 converted.whole_host,
                 converted.other_host,
                 converted.outside,
+                converted.idle_hosts,
             )?;
         }
         Command::Run {

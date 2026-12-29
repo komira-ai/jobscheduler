@@ -266,3 +266,101 @@ fn a_memory_series_reads_only_when_well_formed() {
         assert_eq!(memory_series_of(text), None, "{text}");
     }
 }
+
+#[test]
+fn a_run_ends_after_its_arrival_wait_start_delay_and_wall_time() {
+    assert_eq!(full_run().end_ms(), 10 + 1500 + 250 + 5500);
+}
+
+/// The arrivals of `runs`, in order.
+fn arrivals(runs: &Runs) -> Vec<u64> {
+    runs.runs.iter().map(|run| run.arrive_ms).collect()
+}
+
+#[test]
+fn only_the_last_runs_of_each_class_target_and_kind_that_recur_are_kept_before_the_cut() {
+    let with = |arrive_ms: u64, class: u32, target: Option<u32>, kind: Option<u32>| Run {
+        target,
+        kind,
+        ..run(arrive_ms, 100, class)
+    };
+    let mut runs = runs_of(vec![
+        // Class 1: three runs before the cut; the last two stay.
+        with(0, 1, None, None),
+        with(10, 1, None, None),
+        with(20, 1, None, None),
+        // Class 2: its first run is the third of its class to end, and stays as the only run
+        // of target 5.
+        with(30, 2, Some(5), None),
+        with(40, 2, None, None),
+        with(50, 2, None, None),
+        // Kind 6: classes 3 and 4 recur in no later run, so their runs stay only as the kind's
+        // last two.
+        with(60, 3, None, Some(6)),
+        with(70, 4, None, Some(6)),
+        with(80, 4, None, Some(6)),
+        // Class 7 recurs in no later run: its run goes.
+        with(90, 7, None, None),
+        // Ends at the cut (1000 + 100): kept whatever its class.
+        with(1000, 1, None, None),
+        // After the cut: class 2, target 5 and kind 6 recur.
+        with(2000, 2, None, None),
+        with(3000, 8, Some(5), None),
+        with(4000, 9, None, Some(6)),
+    ]);
+    runs.keep_last_taught(1100, 2);
+    assert_eq!(
+        arrivals(&runs),
+        [10, 20, 30, 40, 50, 70, 80, 1000, 2000, 3000, 4000]
+    );
+    // Keeping one: class 1's last, class 2's last and target 5's only run, and kind 6's last.
+    runs.keep_last_taught(1100, 1);
+    assert_eq!(arrivals(&runs), [20, 30, 50, 80, 1000, 2000, 3000, 4000]);
+    // Keeping none drops every run before the cut.
+    runs.keep_last_taught(1100, 0);
+    assert_eq!(arrivals(&runs), [1000, 2000, 3000, 4000]);
+}
+
+#[test]
+fn of_two_runs_that_end_together_the_later_in_the_file_is_kept() {
+    let mut runs = runs_of(vec![run(0, 100, 1), run(0, 100, 1), run(5000, 100, 1)]);
+    runs.runs[1].client = 7;
+    runs.keep_last_taught(1000, 1);
+    assert_eq!(arrivals(&runs), [0, 5000]);
+    assert_eq!(runs.runs[0].client, 7);
+}
+
+#[test]
+fn keeping_hosts_keeps_their_runs_and_numbers_them_again_in_order() {
+    let mut runs = runs_of(Vec::new());
+    let third = Host {
+        cpu_millis: 4000,
+        ..runs.hosts[0]
+    };
+    runs.hosts.push(third);
+    runs.runs = (0..3)
+        .map(|host| Run {
+            host,
+            ..run(u64::from(host), 100, host)
+        })
+        .collect();
+    assert_eq!(runs.hosts_run_on(), BTreeSet::from([0, 1, 2]));
+    runs.keep_hosts(&BTreeSet::from([0, 2, 9]));
+    assert_eq!(
+        runs.hosts
+            .iter()
+            .map(|host| host.cpu_millis)
+            .collect::<Vec<_>>(),
+        [88_000, 4000]
+    );
+    assert_eq!(
+        runs.runs
+            .iter()
+            .map(|run| (run.class, run.host))
+            .collect::<Vec<_>>(),
+        [(0, 0), (2, 1)]
+    );
+    assert_eq!(runs.hosts_run_on(), BTreeSet::from([0, 1]));
+    runs.keep_hosts(&BTreeSet::new());
+    assert!(runs.hosts.is_empty() && runs.runs.is_empty());
+}

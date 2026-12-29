@@ -23,7 +23,7 @@
 //! `whole` or `partial`, then (memory only) `swap` or `noswap`, then its points separated by
 //! commas, the fields separated by colons.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use js_types::{CpuSeries, MemorySeries};
@@ -150,6 +150,81 @@ pub struct Runs {
     pub names: BTreeMap<u32, String>,
     /// The runs, in arrival order.
     pub runs: Vec<Run>,
+}
+
+impl Run {
+    /// When it ended, in milliseconds since the origin: its arrival, wait, start delay and wall
+    /// time.
+    #[must_use]
+    pub fn end_ms(&self) -> u64 {
+        self.arrive_ms + self.wait_ms + self.start_ms + self.wall_ms
+    }
+
+    /// The classes it teaches: its class, its target class and its kind.
+    fn keys(&self) -> impl Iterator<Item = u32> {
+        std::iter::once(self.class)
+            .chain(self.target)
+            .chain(self.kind)
+    }
+}
+
+impl Runs {
+    /// Of the runs that ended before `cut_ms`, keeps only those among the last `keep` to end of
+    /// their class, of their target class or of their kind, for a class, target class or kind
+    /// that a run ending at or after `cut_ms` has: all a placer that keeps a class's last `keep`
+    /// runs learns from them for the runs it then places. Every run that ends at or after
+    /// `cut_ms` stays, and the runs kept stay in arrival order.
+    pub fn keep_last_taught(&mut self, cut_ms: u64, keep: usize) {
+        let later: BTreeSet<u32> = self
+            .runs
+            .iter()
+            .filter(|run| run.end_ms() >= cut_ms)
+            .flat_map(Run::keys)
+            .collect();
+        let mut taught: Vec<usize> = (0..self.runs.len())
+            .filter(|index| self.runs[*index].end_ms() < cut_ms)
+            .collect();
+        // The last to end first; of two that end together, the later in the file first.
+        taught.sort_by_key(|index| std::cmp::Reverse((self.runs[*index].end_ms(), *index)));
+        let mut seen: BTreeMap<u32, usize> = BTreeMap::new();
+        let mut dropped = vec![false; self.runs.len()];
+        for index in taught {
+            let run = &self.runs[index];
+            let wanted = run
+                .keys()
+                .any(|key| later.contains(&key) && seen.get(&key).copied().unwrap_or(0) < keep);
+            for key in run.keys() {
+                *seen.entry(key).or_insert(0) += 1;
+            }
+            dropped[index] = !wanted;
+        }
+        let mut index = 0;
+        self.runs.retain(|_| {
+            index += 1;
+            !dropped[index - 1]
+        });
+    }
+
+    /// Keeps only the hosts of `hosts` (by index) and the runs that ran on them, the hosts
+    /// numbered again in their order.
+    pub fn keep_hosts(&mut self, hosts: &BTreeSet<u32>) {
+        let mut index = 0u32;
+        self.hosts.retain(|_| {
+            index += 1;
+            hosts.contains(&(index - 1))
+        });
+        self.runs.retain(|run| hosts.contains(&run.host));
+        for run in &mut self.runs {
+            // Its new number: how many kept hosts come before it.
+            run.host = hosts.range(..run.host).fold(0, |count, _| count + 1);
+        }
+    }
+
+    /// The hosts (by index) that a run ran on.
+    #[must_use]
+    pub fn hosts_run_on(&self) -> BTreeSet<u32> {
+        self.runs.iter().map(|run| run.host).collect()
+    }
 }
 
 /// Why a file of runs does not read.

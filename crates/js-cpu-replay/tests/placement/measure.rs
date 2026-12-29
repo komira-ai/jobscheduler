@@ -114,6 +114,11 @@ pub(crate) struct Report {
     pub(crate) wait_job_secs: u64,
     /// From the window's start until the last run of the window ended, in seconds.
     pub(crate) makespan_secs: u64,
+    /// The most runs that waited at once, from the opening.
+    pub(crate) most_waiting: u64,
+    /// When the replay stopped because more runs waited than its bound (`Settings::most_waiting`),
+    /// in milliseconds since the origin; `None` when it ran to its end.
+    pub(crate) overflowed_ms: Option<u64>,
 }
 
 impl Report {
@@ -180,13 +185,15 @@ impl std::fmt::Display for Report {
         let (from, to) = self.window_ms;
         writeln!(
             f,
-            "window {} to {} UTC, tick {} s: {} runs, {} placed, {} never placed",
+            "window {} to {} UTC, tick {} s: {} runs, {} placed, {} never placed, at most {} waiting \
+             at once",
             utc(self.origin_ms, from),
             utc(self.origin_ms, to),
             self.tick_ms / 1000,
             self.window_runs,
             self.placed,
-            self.never_placed
+            self.never_placed,
+            self.most_waiting
         )?;
         for (name, value) in self.figures() {
             writeln!(f, "{name} {value}")?;
@@ -350,11 +357,23 @@ impl<'a> Measure<'a> {
     /// that some host could have taken at `ms`.
     fn judge_room(&mut self, ms: u64, placed: &BTreeMap<usize, Placed>, waiting: &BTreeSet<usize>) {
         let step = self.settings.tick_ms;
-        // What the runs already on each host really hold and use from `ms` on, a sample a step.
+        let judged: Vec<usize> = waiting
+            .iter()
+            .copied()
+            .filter(|run| self.in_window(*run))
+            .collect();
+        let life = |run: &Run| run.start_ms + run.wall_ms;
+        let Some(horizon) = judged.iter().map(|run| life(&self.runs.runs[*run])).max() else {
+            return;
+        };
+        // What the runs already on each host really hold and use from `ms` on, a sample a step,
+        // as far as the longest life of a waiting run.
+        let horizon = usize::try_from(horizon.div_ceil(step)).unwrap();
         let mut ahead: Vec<Vec<(u64, u64)>> = vec![Vec::new(); self.runs.hosts.len()];
         for (run, at) in placed {
             let profile = &mut ahead[at.host];
-            let samples = usize::try_from(at.ends_ms.saturating_sub(ms).div_ceil(step)).unwrap();
+            let left = usize::try_from(at.ends_ms.saturating_sub(ms).div_ceil(step)).unwrap();
+            let samples = left.min(horizon);
             if profile.len() < samples {
                 profile.resize(samples, (0, 0));
             }
@@ -368,12 +387,9 @@ impl<'a> Measure<'a> {
             }
         }
         let credit = self.settings.room_every * step / 1000;
-        for run in waiting {
-            if !self.in_window(*run) {
-                continue;
-            }
-            let record = &self.runs.runs[*run];
-            let life = record.start_ms + record.wall_ms;
+        for run in judged {
+            let record = &self.runs.runs[run];
+            let life = life(record);
             // A sample a step, or coarser for a long run: at most ROOM_SAMPLES.
             let every = life.div_ceil(ROOM_SAMPLES).div_ceil(step).max(1) * step;
             let fits = (0..self.runs.hosts.len()).any(|host| {
@@ -399,7 +415,12 @@ impl<'a> Measure<'a> {
     }
 
     /// The report, the replay having stopped at `ms` with `waiting` still waiting.
-    pub(crate) fn report(mut self, ms: u64, waiting: &BTreeSet<usize>) -> Report {
+    pub(crate) fn report(
+        mut self,
+        ms: u64,
+        waiting: &BTreeSet<usize>,
+        (most_waiting, overflowed_ms): (usize, Option<u64>),
+    ) -> Report {
         for open in std::mem::take(&mut self.open).into_iter().flatten() {
             self.episodes.push(open);
         }
@@ -429,6 +450,8 @@ impl<'a> Measure<'a> {
             room_job_secs: self.room_job_secs,
             wait_job_secs: wait_ms / 1000,
             makespan_secs: self.last_end_ms.saturating_sub(self.runs.window_ms.0) / 1000,
+            most_waiting: most_waiting as u64,
+            overflowed_ms,
         }
     }
 }

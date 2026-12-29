@@ -3,6 +3,8 @@
 //!
 //! - No host's real memory may stand above its capacity plus its swap at any sample: a host there
 //!   thrashes whatever the baseline says.
+//! - The replay may not have stopped for its queue: more runs waiting at once than its bound is a
+//!   placer that keeps runs waiting far past any baseline.
 //! - The over-booking host-seconds and the under-booking run-seconds may move from the baseline by
 //!   at most their tolerance, either way. Worse fails: the change packs hosts past what they hold,
 //!   or keeps runs waiting while a host had room. Better by more than the tolerance fails too, as
@@ -93,6 +95,14 @@ pub(crate) fn judge(report: &Report, baseline: &BTreeMap<String, u64>) -> Vec<St
                 host.most_over_swap_bytes >> 20
             ));
         }
+    }
+    if let Some(ms) = report.overflowed_ms {
+        failures.push(format!(
+            "{} runs waited at once at {} UTC, past the replay's bound, and it stopped there: \
+             the placer keeps runs waiting",
+            report.most_waiting,
+            super::measure::utc(report.origin_ms, ms)
+        ));
     }
     let figures: BTreeMap<&str, u64> = report.figures().into_iter().collect();
     for (name, tolerance) in HELD {
