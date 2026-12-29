@@ -158,7 +158,8 @@ pub fn convert(text: &str, scratch: &Path, span: Span) -> Result<Converted, Rows
 
 /// The hosts of the Linux x86-64 pool the host rows of `jobs` name, by name.
 fn pool(jobs: &JobStore<SqliteStore>) -> Result<BTreeMap<js_types::HostId, Host>, RowsError> {
-    let (_, rows) = jobs.nodes().map_err(|e| RowsError::Store(e.to_string()))?;
+    let unread = RowsError::Store("the host rows did not read from the scratch store".to_owned());
+    let (_, rows) = jobs.nodes().ok().ok_or(unread)?;
     let mut hosts = BTreeMap::new();
     for row in rows {
         let record = row.record;

@@ -192,7 +192,7 @@ To refresh it:
 2. Convert it (times in milliseconds since the Unix epoch; hosts by their number in the conversion, from 1, in the order
    of their names):
 
-   ```sh
+   ```sh ignore (reads a store export kept outside the repository; js-cpu-replay is not on the docs tool path)
    js-cpu-replay runs --rows ROWS_FILE --scratch SCRATCH_DIR --from-ms TEACHING_START \
      --window-ms WINDOW_START --to-ms WINDOW_END --keep-taught 288 --keep-before-ms FIRST_OPENING \
      --hosts SAMPLED_HOSTS --out crates/js-cpu-replay/tests/fixtures/placement.runs.gz
