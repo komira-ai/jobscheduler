@@ -27,8 +27,8 @@ const NOW_SUM: u64 = READ + 200;
 /// which its class holds at the quarter core (250 m) the rest of its 140 s.
 const AT_60: u64 = 849;
 
-/// The host's pressure counter (the `some` total of `/proc/pressure/cpu`, counting from boot) at the
-/// readings of [`walked_pressed`]: what it held at boot.
+/// The host's pressure counter (the `some` total of `/proc/pressure/cpu`, counting from boot) at
+/// the readings of [`walked_pressed`]: what it held at boot.
 const SINCE_BOOT_USEC: u64 = 7_000_000_000;
 
 /// An engine over host `a` with a job of `early` a second old (a quarter core, bursting to 22 000

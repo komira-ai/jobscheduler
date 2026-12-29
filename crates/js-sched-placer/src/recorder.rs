@@ -27,9 +27,10 @@
 //! that reading does not hold. A placement on the host since the prediction drops every
 //! prediction the host keeps (a whole-host job committed there outside the walk as well), as
 //! does a job the walks find on the host that its predictions did not know (one another server
-//! placed); a walk that does not offer the host (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its prediction
-//! did not charge. The records are counted since the server started, for `/metrics`
-//! ([`crate::curves::Predictions`]); a host the engine no longer knows leaves them.
+//! placed); a walk that does not offer the host (cordoned, draining, held) drops what it kept. So
+//! a recorded reading holds no job its prediction did not charge. The records are counted since
+//! the server started, for `/metrics` ([`crate::curves::Predictions`]); a host the engine no
+//! longer knows leaves them.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

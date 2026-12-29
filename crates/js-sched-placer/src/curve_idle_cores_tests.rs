@@ -151,3 +151,27 @@ fn a_host_whose_waiting_fits_its_idle_cores_reads_its_busy_cores() {
         assert_eq!(sum_now(&mut engine), busy, "{busy} m busy");
     }
 }
+
+/// Asserts that a host near its cores with many tasks waiting is charged the waiting beyond its
+/// few idle cores, and refuses a job that does not fit beside it: 100 of 112 cores busy, some task
+/// waiting 900 thousandths of the window (90 000 m, 78 000 m beyond the 12 000 m idle), reads
+/// 178 000 m and refuses a job of 4000 m with that counted. With 200 thousandths waited (20 000 m,
+/// 8000 m beyond) it reads 108 000 m: a job of 4000 m fills it to its 112 000 m and is placed, one
+/// of 4001 m is refused. Catches a rule that forgives the waiting of a host that is not quite full,
+/// which a host over-booked for CPU a few cores short of its limit would escape.
+#[test]
+fn a_host_near_its_cores_with_tasks_waiting_refuses_a_job_that_does_not_fit() {
+    let mut heavy = host_read(60_000, &[(100_000, 900)]);
+    assert_eq!(sum_now(&mut heavy), 178_000);
+    let refused = ("queued".to_owned(), 178_000, 4_000, CORES);
+    assert_eq!(ask(&mut heavy, 4_000), (false, Some(refused)));
+
+    for (cpu, fits) in [(4_000, true), (4_001, false)] {
+        let mut engine = host_read(60_000, &[(100_000, 200)]);
+        assert_eq!(sum_now(&mut engine), 108_000, "{cpu} m");
+        let (placed, refused) = ask(&mut engine, cpu);
+        assert_eq!(placed, fits, "{cpu} m");
+        let expected = (!fits).then(|| ("queued".to_owned(), 108_000, cpu, CORES));
+        assert_eq!(refused, expected, "{cpu} m");
+    }
+}
