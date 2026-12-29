@@ -331,7 +331,12 @@ def curves_at_0(sizes: JobSizes, key: Key) -> CurvesRead:
     points in millicores, and its memory period and points in MiB, as a new job
     of it is charged."""
     var keys = MeanKeys(
-        key.copy(), Optional[Key](), Optional[Key](), key.copy(), String()
+        key.copy(),
+        Optional[Key](),
+        Optional[Key](),
+        Optional[Key](),
+        key.copy(),
+        String(),
     )
     return CurvesRead(
         _read_of(sizes, keys, Resource.Cpu, False),

@@ -94,8 +94,8 @@ def memory_curve_counts(sizes: JobSizes) -> Tuple[UInt64, UInt64, MemoryClassChe
     """How many classes with a profile have kept a memory run (charged by their
     rows on the hosts whose memory the walk judges under `Curves.On`) and how
     many have not (charged flat), and how many pass each of the six memory
-    checks (`MemoryClassChecks`); all 0 when profiles are not kept. A kind's or
-    target class's profile counts as its own class."""
+    checks (`MemoryClassChecks`); all 0 when profiles are not kept. A kind's,
+    target class's or target kind class's profile counts as its own class."""
     var checks = MemoryClassChecks()
     var learned = 0
     var total = 0
@@ -120,7 +120,8 @@ def memory_curve_counts(sizes: JobSizes) -> Tuple[UInt64, UInt64, MemoryClassChe
 def cpu_basis(sizes: JobSizes, key: Key, curve: Optional[JobCurve]) -> CpuBasis:
     """What `key`'s class predicts of a job's CPU, for a job that left its CPU at
     0, given `curve`, the job's term at age 0 (`ahead_of`) when its class, its
-    target class or (under `--placement-kind-curves on`) its kind has a curve:
+    target class, its target kind class or (under `--placement-kind-curves on`)
+    its kind has a curve:
     that curve in the slots of a prediction (`prediction_slots`) when there is
     one; else `CpuBasis.NoProfile` while no profiles are kept or the hosts'
     bounds are not known, or for a class with no profile; else (a class whose
@@ -183,7 +184,8 @@ def curve_counts(sizes: JobSizes) -> Tuple[UInt64, UInt64, ClassChecks]:
     """How many classes with a profile have kept a CPU run (book their curve
     under `Curves.On`) and how many have not (book flat), and how many pass each
     of the four checks (`ClassChecks`); all 0 when profiles are not kept. A
-    kind's or a target class's profile is counted as the class it is keyed as."""
+    kind's, a target class's or a target kind class's profile is counted as the
+    class it is keyed as."""
     var checks = ClassChecks()
     var learned = 0
     var total = 0
@@ -216,7 +218,8 @@ def profile_kill(mut sizes: JobSizes, job: JobRecord, kill: Kill, log: Bool):
 
 def profile_run(mut sizes: JobSizes, job: JobRecord, run: Run, log: Bool):
     """Checks the run of `job`, `run` as the estimator takes it, against its
-    class's profiles (its target class's, its kind's while kinds are taught) and
+    class's profiles (its target class's, its target kind class's, its kind's
+    while kinds are taught) and
     learns it, when profiles are kept; logs the check when `log` is set. A job
     with no result has no run. Its CPU is learned as it would have run with room
     for it, by the squeeze of the host it ran on (`sizes_profile_demand`)."""
@@ -251,9 +254,9 @@ def log_checks_start(sizes: JobSizes, ended_jobs: Int, took_ns: UInt64):
 
 
 def class_changed(mut stored: Stored, profiles: Profiles, job: JobRecord, kinds: Bool):
-    """Counts the profiles of `job`'s class, its target class, and its kind when
-    `kinds` is set, changed in `stored`, when `profiles` hold them (a run that
-    made no class changed none)."""
+    """Counts the profiles of `job`'s class, its target class, its target kind
+    class, and its kind when `kinds` is set, changed in `stored`, when
+    `profiles` hold them (a run that made no class changed none)."""
     var keys = List[Key]()
     keys.append(key_of(job))
     var alsos = also_of(job, kinds)

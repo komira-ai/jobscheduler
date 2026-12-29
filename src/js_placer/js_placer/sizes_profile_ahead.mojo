@@ -97,7 +97,8 @@ struct Ahead(Copyable, Equatable, Movable):
     longest of them (its term is 0)."""
     var has_run: Bool
     """Whether the class has a curve: a kept run of the resource, its own, its
-    target class's or (under `KindCurves.On`) its kind's."""
+    target class's, its target kind class's or (under `KindCurves.On`) its
+    kind's."""
     var flat: UInt64
     """What the job is charged flat when it has no curve: in millicores for
     CPU, in bytes for memory."""
@@ -244,12 +245,14 @@ def followed_by(near: JobCurve, far: JobCurve, age_ms: UInt64) -> JobCurve:
 
 def source_of(keys: MeanKeys, key: Key) -> TermSource:
     """Which of a job's classes, whose keys are `keys`, `key` is: its own, its
-    target class or (any other) its kind."""
+    target class (its target kind class counted as its target's: both are its
+    target's runs) or (any other) its kind."""
     if key == keys.own:
         return TermSource.Class
-    if keys.target:
-        if keys.target.value() == key:
-            return TermSource.Target
+    if keys.target and keys.target.value() == key:
+        return TermSource.Target
+    if keys.target_kind and keys.target_kind.value() == key:
+        return TermSource.Target
     return TermSource.Kind
 
 

@@ -1,16 +1,19 @@
 # js_placer
 
 The placer of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3, step J13): the port of the Rust
-crate `js-sched-placer`, for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so the
-engine that drives one (`engine.rs`, `place.rs`, the passes of `jobs*.rs` and `whole*.rs`, the memory and curve rooms
-of `memory_room.rs` and `curve_room.rs`, `refusals.rs`, `recorder.rs`) and the tests that place through it wait for the
-step that ports the scheduler. What is here, one module for each Rust file or part of one:
+crate `js-sched-placer` as main has it with komira-ai/jobscheduler#1580 (a new action is charged its target's actions
+of its kind before its kind), for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so
+the engine that drives one (`engine.rs`, `place.rs`, the passes of `jobs*.rs` and `whole*.rs`, the memory and curve
+rooms of `memory_room.rs` and `curve_room.rs`, `refusals.rs`, `recorder.rs`) and the tests that place through it wait
+for the step that ports the scheduler. What is here, one module for each Rust file or part of one:
 
 - the learned sizes of the jobs that book nothing: `sizes` (the struct `JobSizes`), `sizes_base` (the cold size, the
-  key and name of a job's class, the run a finished job teaches, the bounds of the hosts), `sizes_target`,
-  `sizes_mean`, `sizes_kind`, `sizes_retried` and `sizes_kill`, with the functions over a `JobSizes` in the modules
-  whose names end in `_on` (`sizes_on`: `sized`, `sized_from`, `set_bounds`, `log_sized`; `sizes_observe_on`:
-  `freed`, `placed`, `observe`, `learn_freed`; and one for each Rust file whose `impl JobSizes` they port);
+  key and name of a job's class, the run a finished job teaches, the bounds of the hosts), `sizes_target` (a job's
+  target class, its sibling actions', and its target kind class, its target's actions of its kind, named by its
+  history key's first two words), `sizes_mean`, `sizes_kind`, `sizes_retried` and `sizes_kill`, with the functions
+  over a `JobSizes` in the modules whose names end in `_on` (`sizes_on`: `sized`, `sized_from`, `set_bounds`,
+  `log_sized`; `sizes_observe_on`: `freed`, `placed`, `observe`, `learn_freed`; and one for each Rust file whose
+  `impl JobSizes` they port);
 - the profiles of the classes: `sizes_class` (`Curves`, `ClassProfile`), `sizes_profile` (`Profiles`),
   `sizes_profile_read`, `sizes_profile_part`, `sizes_profile_bound`, `sizes_profile_demand`, `sizes_profile_curves`
   and `sizes_profile_ahead` (the CPU and memory a class is read ahead, `Ahead`, `CurveCache`);

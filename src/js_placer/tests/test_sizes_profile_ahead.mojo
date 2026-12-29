@@ -1,5 +1,5 @@
-# Ported from crates/js-sched-placer/src/sizes_profile_ahead_tests.rs (the first eight of its fifteen tests).
-# The other seven are in test_sizes_profile_ahead_more.mojo.
+# Ported from crates/js-sched-placer/src/sizes_profile_ahead_tests.rs (the first eight of its sixteen tests).
+# The other eight are in test_sizes_profile_ahead_more.mojo.
 #
 # What a job's class says of the job (`ahead_of`): its term of each resource, from the
 # class's curve read at the job's own age, or its flat figure. Runs of the job tables on the

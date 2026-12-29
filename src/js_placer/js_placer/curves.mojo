@@ -105,14 +105,14 @@ struct MemoryCurveHosts(Copyable, Equatable, Movable):
 struct CurveSettings(Copyable, Equatable, Movable):
     """The settings of the live curve mode, read once at the server's start; by
     default, every host books by curve, and a class with no curve books its
-    target class's when that has one, else its kind's when the kind has one
-    (`KindCurves.On`)."""
+    target class's when that has one, else its target kind class's, else its
+    kind's when the kind has one (`KindCurves.On`)."""
 
     var hosts: CurveHosts
     """The hosts that book by curve."""
     var kinds: KindCurves
-    """Whether a class with no curve, whose target class has none, falls back to
-    its kind's."""
+    """Whether a class with no curve, whose target class and target kind class
+    have none, falls back to its kind's."""
     var memory_hosts: MemoryCurveHosts
     """The hosts, among those that book CPU by curve, whose memory is booked by
     the sum of each job's memory curve at its age; every such host by default."""
@@ -333,11 +333,12 @@ struct TermSource(Comparable, Copyable, Equatable, ImplicitlyCopyable, Movable, 
 
     # Its own class's curve at its age.
     comptime Class = TermSource(0)
-    # Its target class's curve at its age (its sibling actions'): its own class
-    # has kept no CPU run.
+    # Its target class's curve at its age (its sibling actions'), or, when that
+    # has kept none, its target kind class's (its target's actions of its kind):
+    # its own class has kept no CPU run.
     comptime Target = TermSource(1)
-    # Its kind's curve at its age: neither its own class nor its target class
-    # has kept a CPU run.
+    # Its kind's curve at its age: none of its own class, its target class and
+    # its target kind class has kept a CPU run.
     comptime Kind = TermSource(2)
     # Its flat figure for 62 s: none of its classes has kept a CPU run, or it
     # has outlived every run of the one it is read by.

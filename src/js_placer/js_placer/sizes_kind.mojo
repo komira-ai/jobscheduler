@@ -1,6 +1,6 @@
 # =============================================================================
 # sizes_kind.mojo: the kind's curve, the CPU curve a job falls back to when
-# neither its own class nor its target class has one
+# none of its own class, its target class and its target kind class has one
 # (`docs/design/placement-profiles-live.md`, "The kind's curve"), as flat sizing
 # falls back from a class to its kind: the server's `--placement-kind-curves`.
 #
@@ -8,11 +8,12 @@
 # is not `KindCurves.Off` and profiles are kept, every run is taught to its
 # kind's profiles as well as to its class's. A job whose class has a curve is
 # judged by its class's curve in every kind mode, and one whose class has none
-# by its target class's when that has one; one whose class and target class have
-# none, whose kind has one, has that curve as its kind curve: under
-# `KindCurves.Shadow` it is judged by its flat figure and the placement records
-# the kind curve beside it, under `KindCurves.On` the kind curve is the curve it
-# is judged by.
+# by its target class's when that has one, else by its target kind class's (its
+# target's actions of its kind, sizes_target.mojo); one whose class, target
+# class and target kind class have none, whose kind has one, has that curve as
+# its kind curve: under `KindCurves.Shadow` it is judged by its flat figure and
+# the placement records the kind curve beside it, under `KindCurves.On` the kind
+# curve is the curve it is judged by.
 #
 # The port of crates/js-sched-placer/src/sizes_kind.rs: the `KindCurves` type.
 # The functions that read a `JobSizes` (`kind_curves`, `teaches_kinds`) are in

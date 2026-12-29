@@ -7,12 +7,12 @@
 # `crates/js-sched-placer/src/sizes_profile_ahead.rs` (lines 112-293). The
 # types and the free functions of that file are `sizes_profile_ahead.mojo`.
 #
-# A CPU curve is the first of the job's own class's, its target class's and
-# (under `KindCurves.On`) its kind's that has kept a CPU run, read at the job's
-# age. A memory curve is its own class's alone when that has kept a run; for a
-# class that has kept none it is the first of the target class's and the
-# kind's with a point at the job's age, followed past its end by the next that
-# lasts longer (`followed_by`).
+# A CPU curve is the first of the job's own class's, its target class's, its
+# target kind class's and (under `KindCurves.On`) its kind's that has kept a CPU
+# run, read at the job's age. A memory curve is its own class's alone when that
+# has kept a run; for a class that has kept none it is the first of the target
+# class's, the target kind class's and the kind's with a point at the job's age,
+# followed past its end by the next that lasts longer (`followed_by`).
 #
 # Differences from Rust:
 # - Methods of `JobSizes` are free functions taking `sizes` first; the tuple
@@ -71,15 +71,16 @@ def ahead_of(
     says of its `resource` (`Ahead`); none while no host's bounds are known.
     `cache` holds the curves read so far at `now`.
 
-    A CPU curve is the first of its own class's, its target class's and (under
-    `KindCurves.On`) its kind's that has kept a CPU run, read at `age_ms`: a job
-    that has outlived that one's runs has no curve, and is not read by the next.
-    A memory curve is its own class's alone when that has kept a run (none past
-    its end, and none once the job has outlived every run: its flat figure); for
-    a class that has kept none it is the first of the target class's and the
-    kind's with a point at `age_ms`, followed past its end by the next that
-    lasts longer (`followed_by`). Whatever a class's checks say, a class that
-    has kept a run has its curve."""
+    A CPU curve is the first of its own class's, its target class's, its target
+    kind class's and (under `KindCurves.On`) its kind's that has kept a CPU run,
+    read at `age_ms`: a job that has outlived that one's runs has no curve, and
+    is not read by the next. A memory curve is its own class's alone when that
+    has kept a run (none past its end, and none once the job has outlived every
+    run: its flat figure); for a class that has kept none it is the first of the
+    target class's, the target kind class's and the kind's with a point at
+    `age_ms`, followed past its end by the next that lasts longer
+    (`followed_by`). Whatever a class's checks say, a class that has kept a run
+    has its curve."""
     if not sizes.bounds:
         return Optional[Ahead]()
     var bounds = sizes.bounds.value()
@@ -95,6 +96,8 @@ def ahead_of(
         var chain = List[Key]()
         if keys.target:
             chain.append(keys.target.value().copy())
+        if keys.target_kind:
+            chain.append(keys.target_kind.value().copy())
         if kind:
             chain.append(kind.value().copy())
         var held = _curve_key(sizes, keys, chain, resource, now, cache)
@@ -109,6 +112,8 @@ def ahead_of(
         chain.append(keys.own.copy())
         if keys.target:
             chain.append(keys.target.value().copy())
+        if keys.target_kind:
+            chain.append(keys.target_kind.value().copy())
         if kind:
             chain.append(kind.value().copy())
         var kept = List[_Kept]()
@@ -129,8 +134,9 @@ def ahead_of(
                 by = kept[0].key.copy()
         else:
             # A job of a class that has kept no run is read by the first of its
-            # target class's and its kind's with a point at its age, and past
-            # that curve's end by the next one that lasts longer.
+            # target class's, its target kind class's and its kind's with a point
+            # at its age, and past that curve's end by the next one that lasts
+            # longer.
             var whole = Optional[JobCurve]()
             for i in range(len(kept)):
                 var read = _read_at(kept[i].curve, age_ms, ended0)
@@ -153,8 +159,9 @@ def ahead_of(
 def kind_curve_of(
     sizes: JobSizes, keys: MeanKeys, now: FarmTime, mut cache: CurveCache
 ) -> Optional[JobCurve]:
-    """The curve of the kind of a job of `keys` when neither the job's class nor
-    its target class has a CPU curve and its kind has one, read at age 0, while
+    """The curve of the kind of a job of `keys` when none of the job's class, its
+    target class and its target kind class has a CPU curve and its kind has one,
+    read at age 0, while
     kinds are taught (`KindCurves.Off` teaches none): the curve a job falls back
     to under `KindCurves.On` and the one a placement records beside the flat
     booking under `KindCurves.Shadow`. None while no host's bounds are known."""
@@ -166,6 +173,8 @@ def kind_curve_of(
     var chain = List[Key]()
     if keys.target:
         chain.append(keys.target.value().copy())
+    if keys.target_kind:
+        chain.append(keys.target_kind.value().copy())
     if Bool(_curve_key(sizes, keys, chain, Resource.Cpu, now, cache)):
         return Optional[JobCurve]()
     _load(sizes, kind, Resource.Cpu, now, cache)
@@ -179,7 +188,8 @@ def flat_cpu_of(sizes: JobSizes, keys: MeanKeys, day: Day, bounds: Bounds) -> UI
     """What a job whose keys are `keys` is charged flat for its CPU on `day`, in
     millicores: the median of the means of the recent runs
     (`Summary.curve_cpu_millis`) of the first of its class, its target class, its
-    fallback class and its client's whole history that has a CPU sample; else
+    target kind class, its fallback class and its client's whole history that
+    has a CPU sample; else
     the cold CPU set for its operating system, else the server's, held at the
     cores of the largest host. No step, no least booking and no share of a host
     is applied."""
@@ -187,6 +197,8 @@ def flat_cpu_of(sizes: JobSizes, keys: MeanKeys, day: Day, bounds: Bounds) -> UI
     chain.append(keys.own.copy())
     if keys.target:
         chain.append(keys.target.value().copy())
+    if keys.target_kind:
+        chain.append(keys.target_kind.value().copy())
     if keys.fallback:
         chain.append(keys.fallback.value().copy())
     chain.append(keys.client.copy())

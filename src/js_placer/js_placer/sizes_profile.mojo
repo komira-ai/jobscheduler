@@ -58,7 +58,7 @@ from js_placer.sizes_profile_bound import Classes
 from js_placer.sizes_profile_demand import Squeeze
 from js_placer.sizes_profile_part import Part, Shown, part, series_of, usable
 from js_placer.sizes_profile_read import Read
-from js_placer.sizes_target import target_key_of
+from js_placer.sizes_target import target_key_of, target_kind_key_of
 from js_placer.telemetry import CurveChecks
 
 # The target of every line this module logs.
@@ -156,8 +156,8 @@ struct Profiles(Copyable, Movable):
         squeeze: Optional[Squeeze],
     ) -> Tuple[Part, Part]:
         """Checks and learns both dimensions of the successful run of `job` that
-        `result` records, in its class, target class and (with `kinds`) kind
-        (`also_of`); answers its class's."""
+        `result` records, in its class, target class, target kind class and (with
+        `kinds`) kind (`also_of`); answers its class's."""
         var ended_ms = millis(result.timing.ended_at.ns)
         var key = key_of(job)
         var class_ = self.learn_take(key, ended_ms)
@@ -179,7 +179,8 @@ struct Profiles(Copyable, Movable):
         kinds: Bool,
     ):
         """Scores `kill`, a run of `job` its host's memory ended, in its class's
-        check 3 (and its target class's, and its kind's when `kinds` is set): a
+        check 3 (and its target class's, its target kind class's, and its kind's
+        when `kinds` is set): a
         miss when it held more up to the kill than it was charged, its booking
         (`Kill.held`). A kill with neither a series nor an exact peak is not
         scored. Logs its class's score to `log` when `log_on` is set."""
@@ -225,9 +226,10 @@ struct Profiles(Copyable, Movable):
         kinds: Bool,
         squeeze: Optional[Squeeze],
     ):
-        """Checks and learns the run of `job` that `result` records, `run` as the
-        estimator takes it, in its class, its target class and, when `kinds` is
-        set, its kind; logs its class's check to `log` when `log_on` is set."""
+        """Checks and learns the run of `job` that `result` records, `run` as
+        the estimator takes it, in its class, its target class, its target kind
+        class and, when `kinds` is set, its kind; logs its class's check to
+        `log` when `log_on` is set."""
         if run.outcome == Outcome.NodePressureKill:
             var ended_ms = millis(result.timing.ended_at.ns)
             var exact_peak = Optional[UInt64]()
@@ -436,8 +438,9 @@ def check_class(
 def also_of(job: JobRecord, kinds: Bool) -> List[Key]:
     """The keys of the other classes a run of `job` teaches: its kind when
     `kinds` is set (the class its `size-fallback` label names,
-    `fallback_key_of`), and its target class (`target_key_of`), whose memory
-    runs charge a job of a class that has kept none."""
+    `fallback_key_of`), its target class (`target_key_of`) and its target kind
+    class (`target_kind_key_of`), whose memory runs charge a job of a class that
+    has kept none."""
     var out = List[Key]()
     if kinds:
         var kind = fallback_key_of(job)
@@ -446,4 +449,7 @@ def also_of(job: JobRecord, kinds: Bool) -> List[Key]:
     var target = target_key_of(job)
     if target:
         out.append(target.take())
+    var target_kind = target_kind_key_of(job)
+    if target_kind:
+        out.append(target_kind.take())
     return out^

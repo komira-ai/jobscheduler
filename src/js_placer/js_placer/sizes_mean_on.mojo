@@ -217,8 +217,9 @@ def _mean_in(
 ) -> UInt64:
     """The mean memory a host's memory sum charges `keys`' job flat on `day`
     under `bounds`: its own class's mean held at the host's memory, else its
-    target class's, its fallback's or its client's mean when that is below the
-    host's memory, else the cold memory of its operating system."""
+    target class's, its target kind class's, its fallback's or its client's mean
+    when that is below the host's memory, else the cold memory of its operating
+    system."""
     var own = summaries.mean_memory(keys.own, day)
     if own:
         if own.value() > bounds.host_memory:
@@ -226,6 +227,10 @@ def _mean_in(
         return own.value()
     if keys.target:
         var found = _stand_in(summaries, keys.target.value(), day, bounds)
+        if found:
+            return found.value()
+    if keys.target_kind:
+        var found = _stand_in(summaries, keys.target_kind.value(), day, bounds)
         if found:
             return found.value()
     if keys.fallback:
