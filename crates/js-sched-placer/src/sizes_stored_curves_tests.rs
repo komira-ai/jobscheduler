@@ -39,6 +39,7 @@ fn curves_at_0(placer: &SchedPlacer, key: &Key) -> (Option<Curve>, Option<Curve>
     let keys = MeanKeys {
         own: key.clone(),
         target: None,
+        target_kind: None,
         fallback: None,
         client: key.clone(),
         os: String::new(),

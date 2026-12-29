@@ -12,8 +12,8 @@
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
 //! reads a class's CPU runs once it has kept one ([`JobSizes::ahead_of`]), to judge the job's CPU
 //! by its curve on the curve hosts (`docs/design/placement-profiles-live.md`), its target class's
-//! when the class has none, and its kind's when neither has one and the kind mode says so
-//! (`super::kind`); under [`Curves::Shadow`] it reads
+//! when the class has none, else its target kind class's (`super::target`), and its kind's when
+//! none has one and the kind mode says so (`super::kind`); under [`Curves::Shadow`] it reads
 //! the same curve only to log each job the curve would place differently from the flat placement
 //! it makes. The four checks gate nothing: each class's are
 //! logged with its check line and counted on `/metrics` ([`JobSizes::curve_counts`]). Their
@@ -800,11 +800,15 @@ fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord, kind
 }
 
 /// The keys of the other classes a run of `job` teaches: its kind when `kinds` is set (the class
-/// its `size-fallback` label names, [`JobSizes::fallback_key_of`]), and its target class
-/// ([`JobSizes::target_key_of`]), whose memory runs charge a job of a class that has kept none.
+/// its `size-fallback` label names, [`JobSizes::fallback_key_of`]), its target class
+/// ([`JobSizes::target_key_of`]) and its target kind class ([`JobSizes::target_kind_key_of`]),
+/// whose memory runs charge a job of a class that has kept none.
 fn also_of(job: &JobRecord, kinds: bool) -> impl Iterator<Item = Key> {
     let kind = kinds.then(|| JobSizes::fallback_key_of(job)).flatten();
-    kind.into_iter().chain(JobSizes::target_key_of(job))
+    let target = JobSizes::target_key_of(job);
+    kind.into_iter()
+        .chain(target)
+        .chain(JobSizes::target_kind_key_of(job))
 }
 
 #[cfg(test)]

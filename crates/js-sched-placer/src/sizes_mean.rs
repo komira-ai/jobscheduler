@@ -1,15 +1,16 @@
 //! The flat figure of a job's memory term (`docs/design/memory-host-charge.md`, section 3.4): what
 //! a host's memory sum (`crate::engine`'s `memory_sum`) charges, for as long as it runs, a job none
-//! of whose class, target class and kind has a memory curve with a point at its age.
+//! of whose class, target class, target kind class and kind has a memory curve with a point at its
+//! age.
 
 use js_jobs::JobRecord;
 use js_sizing::{Bounds, Day, Key};
 
 use super::JobSizes;
 
-/// What a job's rows and flat figure are read from: its class, its target class when it has one,
-/// its fallback class when it names one, its client's whole history, and the operating system it
-/// names, for the cold memory.
+/// What a job's rows and flat figure are read from: its class, its target class and its target
+/// kind class when it has them, its fallback class when it names one, its client's whole history,
+/// and the operating system it names, for the cold memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MeanKeys {
     /// Its class's key ([`JobSizes::key_of`]).
@@ -17,6 +18,9 @@ pub(crate) struct MeanKeys {
     /// Its target class's key ([`JobSizes::target_key_of`]): the class whose rows charge it while
     /// its own class has kept no memory run.
     pub(crate) target: Option<Key>,
+    /// Its target kind class's key ([`JobSizes::target_kind_key_of`]): the class whose rows charge
+    /// it while neither its own class nor its target class has kept a memory run.
+    pub(crate) target_kind: Option<Key>,
     /// Its fallback class's key ([`JobSizes::fallback_key_of`]).
     pub(crate) fallback: Option<Key>,
     /// Its client's key ([`JobSizes::client_key_of`]).
@@ -31,6 +35,7 @@ impl JobSizes {
         MeanKeys {
             own: Self::key_of(job),
             target: Self::target_key_of(job),
+            target_kind: Self::target_kind_key_of(job),
             fallback: Self::fallback_key_of(job),
             client: Self::client_key_of(job),
             os: job.spec.constraints.os.clone().unwrap_or_default(),
@@ -40,16 +45,17 @@ impl JobSizes {
     /// The flat figure on `day` of a job whose figure `keys` read, under `bounds`, which the
     /// caller holds: the plain mean of its class's last 32 memory samples
     /// ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has (a figure there
-    /// books the whole host); else the mean of its target class's, else of its fallback class's,
-    /// else of its client's whole history, each only below that memory; else the cold memory set
-    /// for its operating system, else the server's (`cold_memory_bytes`). No margin, step, least
-    /// booking or kill floor.
+    /// books the whole host); else the mean of its target class's, else of its target kind
+    /// class's, else of its fallback class's, else of its client's whole history, each only below
+    /// that memory; else the cold memory set for its operating system, else the server's
+    /// (`cold_memory_bytes`). No margin, step, least booking or kill floor.
     pub(super) fn mean_memory_under(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
         let summaries = self.sizing();
         let mean = |key: &Key| summaries.mean_memory(key, day);
         let stand_in = |key: &Key| mean(key).filter(|memory| *memory < bounds.host_memory);
         let own = mean(&keys.own).map(|memory| memory.min(bounds.host_memory));
         own.or_else(|| keys.target.as_ref().and_then(stand_in))
+            .or_else(|| keys.target_kind.as_ref().and_then(stand_in))
             .or_else(|| keys.fallback.as_ref().and_then(stand_in))
             .or_else(|| stand_in(&keys.client))
             .unwrap_or_else(|| self.cold_memory_on(&keys.os, bounds))

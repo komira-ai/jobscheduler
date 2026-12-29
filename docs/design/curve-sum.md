@@ -61,7 +61,7 @@ cancelled and one queued again after its attempt was stopped may still have a co
 their allocation is freed. For memory every job stays a term until then.
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its target class's runs, else its
-kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job whose own class has kept a run is read by its own class's curve alone: the curve ends where its class's runs end and is 0 past that, and a job that has outlived every one of them (or is exactly as old as the longest) has no curve, so it is charged its class's flat figure for as long as it runs. The target class's and the kind's curves past that point are the target's longest compiles, not this action's: read by them, every small action of a large target was booked at the target's biggest peak at its latest time, and the placer refused nearly every job (`crates/js-sched-placer/src/memory_own_class_tests.rs`). A job whose own class has kept no run is read by its target class's curve, else its kind's, and past the end of the one it is read by by the next of them that lasts longer, from where the one before it ends: that is the curve it is read by once it is that old,
+kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job whose own class has kept a run is read by its own class's curve alone: the curve ends where its class's runs end and is 0 past that, and a job that has outlived every one of them (or is exactly as old as the longest) has no curve, so it is charged its class's flat figure for as long as it runs. The target class's and the kind's curves past that point are the target's longest compiles, not this action's: read by them, every small action of a large target was booked at the target's biggest peak at its latest time, and the placer refused nearly every job (`crates/js-sched-placer/src/memory_own_class_tests.rs`). For CPU, a job is read by the first of its classes that has kept a CPU run alone, to the end of that curve and 0 past it, and never by a later one: past an action's own runs its target class's and its kind's curves are their longest runs, which most of the action's jobs never reach, and read by them every young compile would be charged its kin's longest compiles from the walk that places it (`crates/js-sched-placer/src/curve_own_short_tests.rs`). For memory, a job whose own class has kept no run is read by its target class's curve, else its kind's, and past the end of the one it is read by by the next of them that lasts longer, from where the one before it ends: that is the curve it is read by once it is that old,
 so it is tested and charged by it from the walk that places it (a class's runs to finish first are its shortest). The joined curve has the longer of the two periods, each point
 the largest figure in it. A job is 0 only past the end of the curve it is read by, or of the last of the curves that follow it. A job that **has no curve** has, for
 CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
@@ -72,6 +72,17 @@ runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its target class's
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
 target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
 CPU or its memory, or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
+
+Wherever this section reads a job's target class, for CPU and for memory, for its curve and for its flat figure, it reads its
+target kind class next, before its kind: every action of its target that its kind's program ran, named by the target and
+program words of its history key, before its output path (`target_kind_key_of`, `crates/js-sched-placer/src/sizes_target.rs`).
+A build farm's target class of a coverage compile holds only the target's coverage compiles; its target kind class also holds
+the target's compiles of the same test files without coverage, which the same program compiles. Every run is taught to it.
+MEASURED (the job service's log, a build host thrashing with its swap full and seven compiles killed): the coverage compiles of
+one engine-sized target had kept no run, since every one of the 78 that ended in the seven hours before ended without success,
+and they were charged their kind's curve, 3.3 to 4.3 GB to their third minute, whose last 64 runs were short compiles; the
+target's 64 last compiles of the same test files had held 9,460 to 11,840 MiB for 539 to 1,130 s
+(`crates/js-sched-placer/src/memory_target_kind_tests.rs`).
 
 ## 4. The host sum
 
