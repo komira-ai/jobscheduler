@@ -210,14 +210,18 @@ fn farm() -> (Engine, Tables) {
     let on = "host-8";
     let (mut engine, tables) = world((Curves::On, naming(&[on])), &[on], BIG);
     for (n, (test, most, secs)) in RUN_SQL_TESTS.into_iter().enumerate() {
-        let run = (&*format!("tests-{n}"), &*run_sql_tests("tests", test), TESTS);
+        let run = (
+            &*format!("tests-{n}"),
+            &*run_sql_tests("tests", test),
+            TESTS,
+        );
         teach_run(&mut engine, &tables, run, &flat(most, secs));
     }
     let run = ("e2e-run", &*e2e(), E2E);
     teach_run(&mut engine, &tables, run, &[E2E_MIB; E2E_POINTS]);
     for n in 0..64 {
         let key = format!("komira//src/plan_harness:plan_harness {COMPILE} cov/tests/t{n}/t{n}");
-        let run = (&*format!("short-{n}"), &*key, SHORT);
+        let run = (&*format!("plan-harness-{n}"), &*key, SHORT);
         teach_run(&mut engine, &tables, run, &[KIND_MIB; KIND_POINTS]);
     }
     (engine, tables)
@@ -258,7 +262,10 @@ fn a_new_coverage_compile_is_charged_its_targets_compiles_of_its_kind_before_its
     let open = open_of(&[("host-8", Some(ROOM))]);
     walk(&mut engine, &[compile], &open, &[], NOW_MS);
     let running = [0, 180_000, 200_000, SHORTEST_S * 1_000 - 1_000];
-    for (age, term) in running.iter().zip(terms(&engine, "window_frames", &running)) {
+    for (age, term) in running
+        .iter()
+        .zip(terms(&engine, "window_frames", &running))
+    {
         let within = (LEAST_MIB * MIB..=MOST_MIB * MIB).contains(&term);
         assert!(within, "{term} bytes at {age} ms");
     }
