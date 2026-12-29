@@ -442,18 +442,7 @@ def main() raises:
     test_a_new_coverage_compile_s_flat_figure_is_its_target_s_compiles_of_its_kind()
     test_a_new_coverage_compile_is_read_by_its_target_s_cpu_curve_before_its_kind_s()
     test_a_restarted_server_keeps_the_target_kind_class_s_memory_runs()
-    var failed = String()
-    try:
-        test_a_new_coverage_compile_s_memory_is_its_target_kind_class_s_curve_before_its_kind_s()
-    except e:
-        failed += " target-kind-before-kind(" + String(e) + ")"
-    try:
-        test_a_new_coverage_compile_s_memory_is_its_target_class_s_curve_before_its_target_kind_class_s()
-    except e:
-        failed += " target-before-target-kind(" + String(e) + ")"
-    try:
-        test_a_compile_with_no_target_kind_class_is_charged_its_kind_s_memory_curve()
-    except e:
-        failed += " no-target-kind(" + String(e) + ")"
-    raise Error("CHECK: the new memory tests that failed:" + failed)
+    test_a_new_coverage_compile_s_memory_is_its_target_kind_class_s_curve_before_its_kind_s()
+    test_a_new_coverage_compile_s_memory_is_its_target_class_s_curve_before_its_target_kind_class_s()
+    test_a_compile_with_no_target_kind_class_is_charged_its_kind_s_memory_curve()
     print("test_sizes_target_kind: PASS")

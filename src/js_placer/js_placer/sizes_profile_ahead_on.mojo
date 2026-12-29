@@ -112,6 +112,8 @@ def ahead_of(
         chain.append(keys.own.copy())
         if keys.target:
             chain.append(keys.target.value().copy())
+        if keys.target_kind:
+            chain.append(keys.target_kind.value().copy())
         if kind:
             chain.append(kind.value().copy())
         var kept = List[_Kept]()
