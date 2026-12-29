@@ -154,10 +154,24 @@ pub struct Runs {
 
 impl Run {
     /// When it ended, in milliseconds since the origin: its arrival, wait, start delay and wall
-    /// time.
+    /// time. A run [`parse`] reads always ends at or before `u64::MAX`, as it refuses one whose
+    /// end would pass it; a run made in code whose end would pass it ends at `u64::MAX`, after
+    /// every other run.
     #[must_use]
     pub fn end_ms(&self) -> u64 {
-        self.arrive_ms + self.wait_ms + self.start_ms + self.wall_ms
+        self.checked_end_ms().unwrap_or(u64::MAX)
+    }
+
+    /// When it ended, as [`Run::end_ms`]; else the field whose addition takes its end past
+    /// `u64::MAX`, as a file of runs refuses it.
+    fn checked_end_ms(&self) -> Result<u64, &'static str> {
+        self.arrive_ms
+            .checked_add(self.wait_ms)
+            .ok_or("wait_ms takes its end past u64::MAX ms")?
+            .checked_add(self.start_ms)
+            .ok_or("start_ms takes its end past u64::MAX ms")?
+            .checked_add(self.wall_ms)
+            .ok_or("wall_ms takes its end past u64::MAX ms")
     }
 
     /// The classes it teaches: its class, its target class and its kind.
@@ -250,7 +264,8 @@ const FIELDS: usize = 21;
 ///
 /// # Errors
 /// [`RunsError`] for a wrong header, a header line out of its place or not well formed, a line
-/// that is not a run, or a run that arrives before the one above it.
+/// that is not a run (a series of granularity 0 is not well formed), a run whose end would pass
+/// `u64::MAX` milliseconds, or a run that arrives before the one above it.
 pub fn parse(text: &str) -> Result<Runs, RunsError> {
     const ORIGIN: &str = "not `# origin-ms <n>`";
     const WINDOW: &str = "not `# window-ms <from> <to>` with from at or before to";
@@ -301,6 +316,7 @@ pub fn parse(text: &str) -> Result<Runs, RunsError> {
             runs.names.insert(class, name);
         } else {
             let run = run_of(line).ok_or(bad(line_no, "not a run of 21 fields"))?;
+            run.checked_end_ms().map_err(|what| bad(line_no, what))?;
             if runs
                 .runs
                 .last()
