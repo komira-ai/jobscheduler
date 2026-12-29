@@ -1,4 +1,4 @@
-# Ported from crates/js-sched-placer/src/sizes_profile_ahead_tests.rs (the last seven of its fifteen tests).
+# Ported from crates/js-sched-placer/src/sizes_profile_ahead_tests.rs (the last eight of its sixteen tests).
 # The first eight are in test_sizes_profile_ahead.mojo.
 #
 # What a job's class says of the job (`ahead_of`): its term of each resource, from the
@@ -15,7 +15,7 @@ from std.testing import assert_equal, assert_false, assert_true
 from js_sizing import ClassCurve, JobCurve, TailSpans
 from js_types.sched import FarmTime, Resources as Capacity
 
-from js_placer import Curves, JobSizes, KindCurves, bounds_of, observe, set_bounds
+from js_placer import Curves, JobSizes, KindCurves, TermSource, bounds_of, observe, set_bounds
 from js_placer.sizes_mean import MeanKeys, mean_keys_of
 from js_placer.sizes_profile_ahead import (
     Ahead,
@@ -474,6 +474,41 @@ def test_a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_it
         assert_true(_is_held(_held_of(sizes, tables, "fresh", "u", 5_000), within, True), why)
 
 
+# Asserts a job of an action that has kept a CPU run is read by that class alone, as its memory
+# is, in every kind mode: the action `own` kept a run of a core for 10 s, the action `near` of
+# the same target `t` a run of 2 cores for 20 s and the action `far` of another target 3 cores
+# for 30 s, all of the kind `kind`. A job of `own` 5 s old is charged a core for 5 s and nothing
+# after, by its class; one 15 s old has no curve and is charged its flat figure for 62 s. Catches
+# the target or the kind read past the end of an action's own CPU runs, whose late part is the
+# longest runs of its kin.
+def test_a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() raises:
+    var modes = _vmodes(KindCurves.On, KindCurves.Shadow, KindCurves.Off)
+    for m in range(3):
+        var kinds = modes[m]
+        var why = kinds.as_str()
+        var tables = Tables()
+        var sizes = _sizes_in(Curves.On).with_kind_curves(kinds)
+        var keys_: List[String] = ["own", "near", "far"]
+        var targets: List[String] = ["t", "t", "v"]
+        var secs = _vint(10, 20, 30)
+        var sixteenths = _v16(16, 32, 48)
+        for i in range(3):
+            var spec = spec_of_action(keys_[i], targets[i], "kind")
+            var run = series_run_of(tables, keys_[i], spec^, _u16s(sixteenths[i], secs[i]), 1)
+            assert_true(observe(sizes, run, bk()), keys_[i])
+        var job = queued_spec(tables, "job-own", spec_of_action("own", "t", "kind"))
+        var keys = mean_keys_of(job)
+        var young = _read(sizes, keys, Resource.Cpu, 5_000)
+        assert_true(Bool(young.curve), why)
+        assert_true(young.curve.value().values() == _u64s(1_000, 5), why)
+        assert_true(young.source == TermSource.Class, why)
+        var past = _read(sizes, keys, Resource.Cpu, 15_000)
+        assert_false(Bool(past.curve), why)
+        assert_true(past.has_run, why)
+        assert_true(past.source == TermSource.Flat, why)
+        assert_true(past.term() == JobCurve.held(past.flat, FLAT_TERM_MS), why)
+
+
 def main() raises:
     test_a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kind()
     test_a_cache_reads_each_point_over_the_runs_that_reached_it_and_set_to_ended0_counts_ended_runs_0()
@@ -482,4 +517,5 @@ def main() raises:
     test_the_runs_still_running_at_a_moment_weigh_by_how_recently_each_ended()
     test_a_job_is_read_by_one_curve_to_its_end_and_by_the_next_from_there()
     test_a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_its_target_then_kind()
+    test_a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs()
     print("test_sizes_profile_ahead_more: PASS")

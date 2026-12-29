@@ -125,6 +125,7 @@ mojo_library(
         "tests/test_sizes_stored_more.mojo",
         "tests/test_sizes_swap.mojo",
         "tests/test_sizes_target.mojo",
+        "tests/test_sizes_target_kind.mojo",
         "tests/test_sizes_teach.mojo",
         "tests/test_sizes_teach_bridge.mojo",
         "tests/test_sizes_teach_cover.mojo",

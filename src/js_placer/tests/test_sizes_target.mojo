@@ -364,7 +364,8 @@ def test_a_node_pressure_kill_is_scored_in_the_target_class_s_check_too() raises
 # Asserts that a target class with a profile and no kept memory run charges nothing by rows and
 # gives a new key its mean peak: runs of three actions that peaked at 3 GiB and 5 GiB (two
 # compiles of `sdk_exec`) and 1 GiB (one of another target) and recorded no memory series leave
-# five classes with a profile (three action keys and two targets) and none with a memory run;
+# seven classes with a profile (three action keys, two targets and their two target kind classes)
+# and none with a memory run;
 # the `sdk_exec` target has no memory charge and an unscored memory basis, and a compile of
 # `sdk_exec` that never ran has the target's mean peak of 4 GiB as its flat figure, not the
 # 3 GiB mean of the whole client. Catches a target class that is read as a source of rows
@@ -381,7 +382,7 @@ def test_a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() raise
     _teach_peak(tables, sizes, "json", json^, GIB, wide)
     var counts = memory_curve_counts(sizes)
     assert_equal(counts[0], 0, "profiles, none with a memory run")
-    assert_equal(counts[1], 5, "profiles, none with a memory run")
+    assert_equal(counts[1], 7, "profiles, none with a memory run")
     var target = _target_of(_spec("test_run_sql_q6")).value().copy()
     var now = at(NOW_MS)
     assert_false(Bool(memory_charge_of(sizes, target, 4 * GIB, now)))
@@ -399,11 +400,12 @@ def test_a_target_class_with_no_memory_run_gives_a_new_key_its_mean_peak() raise
 
 # Asserts that the counts of classes with and without a kept run count a target class as a class
 # of its own: one run each of two compiles of `sdk_exec` that record both series and one run of
-# a compile of another target that records a memory series alone leave five classes with a
-# profile (three action keys, the `sdk_exec` target and the other target; the kind is not taught
-# and the client's whole history keeps none). The memory counts are 5 with a kept run and none
-# without; the CPU counts are 3 with and 2 without, the other target's class and its action key
-# having kept no CPU run. Catches a target class left out of either count.
+# a compile of another target that records a memory series alone leave seven classes with a
+# profile (three action keys, the `sdk_exec` target and the other target, and each target's
+# target kind class; the kind is not taught and the client's whole history keeps none). The
+# memory counts are 7 with a kept run and none without; the CPU counts are 4 with and 3 without,
+# the other target's two classes and its action key having kept no CPU run. Catches a target
+# class or a target kind class left out of either count.
 def test_the_curve_counts_include_the_target_class_as_a_class_of_its_own() raises:
     var tables = Tables()
     var sizes = _sizes_under(Curves.On)
@@ -418,11 +420,11 @@ def test_the_curve_counts_include_the_target_class_as_a_class_of_its_own() raise
     var run = memory_run_of(tables, "json", json^, 1, _rep32(1_024, 20))
     assert_true(observe(sizes, run, booked(2_000, 4 * GIB)), "json")
     var memory = memory_curve_counts(sizes)
-    assert_equal(memory[0], 5, "memory runs")
+    assert_equal(memory[0], 7, "memory runs")
     assert_equal(memory[1], 0, "memory runs")
     var cpu = curve_counts(sizes)
-    assert_equal(cpu[0], 3, "CPU runs")
-    assert_equal(cpu[1], 2, "CPU runs")
+    assert_equal(cpu[0], 4, "CPU runs")
+    assert_equal(cpu[1], 3, "CPU runs")
 
 
 def main() raises:
