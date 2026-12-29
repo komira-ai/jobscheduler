@@ -146,6 +146,7 @@ filegroup(
         "//src/js_mdm:js_mdm",
         "//src/js_mdm_core:js_mdm_core",
         "//src/js_oci:js_oci",
+        "//src/js_placer:js_placer",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
         "//src/js_provider_lambdalabs:js_provider_lambdalabs",
