@@ -82,3 +82,96 @@ var host = HostId.new("builder-1")
 assert_equal(host_id(worker(host)).as_str(), "builder-1")
 assert_equal(lease_text(LeaseId.new(3, 7)), "3-7")
 ```
+
+## A host's room takes what its capacity leaves, and a share books its quota disk
+
+A host offered with a capacity of 8 cores, 16 GiB of memory and 16 GiB of disk, with 7 cores booked on it, has room
+for one more core and not for a millicore above it; a host that offers a quota disk books it for a share that names no
+disk, and a host with no open-file table takes a job whatever its open files.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_jobs import AllocationRecord, Booked, Capacity
+from js_placer import OpenHost, Room, booked_on
+from js_sched.ordered import OrderedMap
+from js_sizing import GIB
+from js_types import HostId
+
+var a = HostId.new("a")
+var offered = OpenHost()
+offered.capacity = Optional[Capacity](
+    Capacity(cpu_millis=8_000, memory_bytes=16 * GIB, disk_bytes=16 * GIB, accelerators=0, open_files=None)
+)
+offered.quota_disk_bytes = Optional[UInt64](5 * GIB)
+assert_true(offered.takes_open_files(Booked.shape(1_000, GIB, 0, 0, UInt64.MAX)))
+var open = OrderedMap[HostId, OpenHost]()
+open.insert(a.copy(), offered^)
+
+var room = Room.of(open, List[AllocationRecord]())
+room.add(a, Booked.shape(7_000, GIB, 0, 0, 0))
+assert_true(room.fits(a, Booked.shape(1_000, GIB, 0, 0, 0)))
+assert_false(room.fits(a, Booked.shape(1_001, GIB, 0, 0, 0)))
+
+assert_equal(booked_on(open, a, Booked.shape(1_000, GIB, 0, 0, 0)).disk_bytes, 5 * GIB)
+assert_equal(booked_on(open, HostId.new("b"), Booked.shape(1_000, GIB, 0, 0, 0)).disk_bytes, UInt64(0))
+```
+
+## A host's curve table refuses a job where the sum with it passes the cores
+
+A host of 88 cores with 2 cores leased and a job that holds 80 cores from the first second on: a new job that wants
+10 cores from the first second is refused there, with 82 cores counted, and one that wants 6 cores fits.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_placer import HostTable
+from js_sched import RefusalKind
+from js_sizing import HostSum, JobCurve, JobTerm
+
+var table = HostTable.new(HostSum(List[JobTerm](), 2_000, 0), 88_000)
+var held: List[UInt64] = [0, 80_000, 80_000]
+table.add(JobCurve(1_000, 0, held^))
+
+var big: List[UInt64] = [0, 10_000]
+var refusal = table.first_over(JobCurve(1_000, 0, big.copy()))
+assert_true(Bool(refusal))
+assert_true(refusal.value().kind == RefusalKind.CpuCurve)
+assert_equal(refusal.value().counted, UInt64(82_000))
+assert_equal(refusal.value().limit, UInt64(88_000))
+assert_false(table.fits(JobCurve(1_000, 0, big^)))
+
+var small: List[UInt64] = [0, 6_000]
+assert_true(table.fits(JobCurve(1_000, 0, small^)))
+```
+
+## The retry filter offers a job that holds no allocation
+
+`placeable` offers the queue as it is when no job is held back; a job whose allocation is still live is left out.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_jobs import AllocationRecord, Booked, JobRecord, Needs
+from js_placer import OpenHost, placeable
+from js_placer.testing import Tables, at, spec_of
+from js_sched.ordered import OrderedMap
+from js_types import HostId, JobId, Resources
+
+var tables = Tables()
+var needs = Needs.shape(Resources.new(1_000, UInt64(1) << 30, 0, Optional[String]()))
+var job = tables.submit_with("j", spec_of(needs^, 600))
+var open = OrderedMap[HostId, OpenHost]()
+open.insert(HostId.new("b"), OpenHost())
+var queued = List[JobRecord]()
+queued.append(job.copy())
+
+var none = List[AllocationRecord]()
+var offered = placeable(queued, none, open, at(0))
+assert_false(offered.changed)
+assert_equal(len(offered.jobs), 1)
+
+var placed = tables.jobs.place(JobId.parse("j"), HostId.new("a"), Booked.shape(1_000, UInt64(1) << 30, 0, 0, 0))
+var live = List[AllocationRecord]()
+live.append(placed[1].copy())
+var held_back = placeable(queued, live, open, at(0))
+assert_true(held_back.changed)
+assert_equal(len(held_back.jobs), 0)
+```
