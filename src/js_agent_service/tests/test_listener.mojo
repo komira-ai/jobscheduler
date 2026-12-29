@@ -334,8 +334,11 @@ def test_a_drain_closes_an_idle_connection_and_waits_for_it() raises:
     assert_equal(drain.running(), 1, "the kept-alive connection holds its place")
     drain.begin()
     assert_equal(drain.finish(ManualClock(), UInt64.MAX), 0)
-    assert_true(_refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"))
     listener.stop()
+    assert_true(
+        _refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"),
+        "the listening socket is closed once the accept thread ended",
+    )
     _ = raw^
 
 
@@ -406,7 +409,7 @@ def test_the_answer_text() raises:
         answer_text(Reply.empty(405), True),
         "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: POST\r\nConnection: close\r\n\r\n",
     )
-    var reasons: List[Int] = [400, 401, 403, 404, 409, 411, 413, 429, 431, 503]
+    var reasons: List[Int] = [400, 401, 403, 404, 409, 411, 413, 414, 429, 431, 501, 503, 505, 599]
     var texts: List[String] = [
         "Bad Request",
         "Unauthorized",
@@ -415,9 +418,13 @@ def test_the_answer_text() raises:
         "Conflict",
         "Length Required",
         "Payload Too Large",
+        "URI Too Long",
         "Too Many Requests",
         "Request Header Fields Too Large",
+        "Not Implemented",
         "Service Unavailable",
+        "HTTP Version Not Supported",
+        "Error",
     ]
     for i in range(len(reasons)):
         var line = answer_text(Reply.empty(reasons[i]), False)

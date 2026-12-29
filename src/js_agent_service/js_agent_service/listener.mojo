@@ -23,8 +23,9 @@
 #   * REQUESTS. Each head within `header_timeout_ms` of the wait for it, its
 #     body within `read_timeout_ms` of the head, its answer within
 #     `write_timeout_ms`. A head komira's parser refuses is answered with the
-#     parser's status (431 for a head past its limits, 400 for the rest) and
-#     the connection closes; a chunked body is answered 411. A body over
+#     parser's status and the connection closes; a chunked body is answered
+#     411. `Expect: 100-continue` is not answered (the agent never sends it):
+#     such a client sends its body after its own wait, or the read times out. A body over
 #     `BODY_LIMIT` is not read: the route answers 413 and the connection
 #     closes. The `max_requests`-th answer of a connection, and an answer to
 #     a request that asked for it, says `Connection: close` and closes it.
@@ -124,9 +125,17 @@ def _reason(status: Int) -> StaticString:
         return "Payload Too Large"
     if status == 429:
         return "Too Many Requests"
+    if status == 414:
+        return "URI Too Long"
     if status == 431:
         return "Request Header Fields Too Large"
-    return "Service Unavailable"
+    if status == 501:
+        return "Not Implemented"
+    if status == 503:
+        return "Service Unavailable"
+    if status == 505:
+        return "HTTP Version Not Supported"
+    return "Error"
 
 
 def answer_text(reply: Reply, close: Bool) -> String:
@@ -206,9 +215,9 @@ struct _Slot(Movable):
 
 def head_refusal(head: HeadersParseOutcome) -> Optional[Reply]:
     """The answer of a request head the listener does not serve, after which
-    the connection closes: the parser's status (431 for a head past its
-    limits, 400 for the rest) when it refused the head, 411 for a chunked
-    body; none for a head it serves."""
+    the connection closes: the status komira's parser gives the head it
+    refused (400, 414, 431, 501 or 505), 411 for a chunked body; none for a
+    head it serves."""
     if not head.err.is_ok():
         return Reply.empty(Int(head.err.status))
     if head.is_chunked:
@@ -416,13 +425,26 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
                 # Every place is taken: the next connection waits in the
                 # backlog until one closes.
                 sleep(Float64(_TICK_MS) / 1000.0)
-            elif wait_readable(fd, Int32(-1), _TICK_MS):
+            elif self._readable(fd):
                 var accepted = self.listener.value().try_accept()
-                if accepted.is_ready() and not self._hand_over(Int32(accepted.value())):
-                    break
+                if accepted.is_ready():
+                    if not self._hand_over(Int32(accepted.value())):
+                        break
+                elif not accepted.is_would_block():
+                    # An accept that failed (out of files, say) is tried
+                    # again a tick later, not at once.
+                    sleep(Float64(_TICK_MS) / 1000.0)
         # Closing the listening socket refuses the connections that come
         # after the drain began.
         self.listener = None
+
+    def _readable(self, fd: Int32) -> Bool:
+        """Whether a connection waits to be accepted, after at most a tick. A
+        wait a signal broke off counts as none: the loop waits again."""
+        try:
+            return wait_readable(fd, Int32(-1), _TICK_MS)
+        except:
+            return False
 
     def _hand_over(mut self, fd: Int32) -> Bool:
         """Hands the connection `fd` to the lane, with its places: False,
@@ -459,7 +481,8 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
 
 struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
     """The agent listener, accepting from its start until the drain begins
-    or `stop`."""
+    or `stop`. A listener dropped without `stop` leaves its accept thread
+    running until the drain begins."""
 
     var _thread: Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]]
     var _stop: ArcPointer[AtomicI32]
@@ -468,16 +491,16 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
 
     def __init__(
         out self,
-        var thread: NamedThread[_Accept[Self.P, Self.S, Self.C]],
-        stop: ArcPointer[AtomicI32],
-        tls: ArcPointer[_Tls],
-        port: UInt16,
+        *,
+        var _thread: NamedThread[_Accept[Self.P, Self.S, Self.C]],
+        _stop: ArcPointer[AtomicI32],
+        _tls: ArcPointer[_Tls],
+        _port: UInt16,
     ):
-        """The listener of the given parts; `start` makes one."""
-        self._thread = Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]](thread^)
-        self._stop = stop
-        self._tls = tls
-        self._port = port
+        self._thread = Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]](_thread^)
+        self._stop = _stop
+        self._tls = _tls
+        self._port = _port
 
     @staticmethod
     def start(
@@ -510,7 +533,7 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
         var thread = NamedThread[_Accept[Self.P, Self.S, Self.C]](
             String(ACCEPT_THREAD), _Accept[Self.P, Self.S, Self.C](shared, listener^, tls, lane^)
         )
-        return Self(thread^, stop, tls, bound)
+        return Self(_thread=thread^, _stop=stop, _tls=tls, _port=bound)
 
     def port(self) -> UInt16:
         """The port the listener is bound to."""

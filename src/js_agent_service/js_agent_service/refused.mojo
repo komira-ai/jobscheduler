@@ -28,10 +28,6 @@ comptime CERTIFICATE_HOST_MISMATCH: StaticString = "certificate-host-mismatch"
 """The code of a request about another host than the certificate's (403)."""
 comptime DISPATCH_NOT_SERVED: StaticString = "dispatch-not-served"
 """The code of a dispatch poll to a server without job tables (409)."""
-comptime INVALID_CORDON: StaticString = "invalid-cordon"
-"""The code of a cordon or uncordon body that cannot be read (400)."""
-comptime NOT_FOUND: StaticString = "not-found"
-"""The code of a host path that names no action (404)."""
 
 
 struct Reply(Copyable, Movable, Writable):
@@ -39,12 +35,12 @@ struct Reply(Copyable, Movable, Writable):
     content type and length (each line ending `\\r\\n`), and the body, which
     is JSON unless it is empty."""
 
-    # The HTTP status.
     var status: Int
-    # The headers beside `Content-Type` and `Content-Length`.
+    """The HTTP status."""
     var headers: String
-    # The body: compact JSON, or empty.
+    """The headers beside `Content-Type` and `Content-Length`."""
     var body: String
+    """The body: compact JSON, or empty."""
 
     def __init__(out self, status: Int, var headers: String, var body: String):
         """The answer of the given parts."""

@@ -68,14 +68,14 @@ struct Request(Movable):
     query) and its body, or that the body was longer than `BODY_LIMIT` and
     was not read."""
 
-    # The method, as sent (`POST`, `GET`).
     var method: String
-    # The path, without the query.
+    """The method: `POST`, `GET`, or `OTHER` for the rest."""
     var path: String
-    # The body; empty when it was too large.
+    """The path, without the query."""
     var body: List[UInt8]
-    # Whether the body was longer than `BODY_LIMIT`.
+    """The body; empty when it was too large."""
     var too_large: Bool
+    """Whether the body was longer than `BODY_LIMIT`."""
 
     def __init__(out self, var method: String, var path: String, var body: List[UInt8], too_large: Bool):
         """The request of the given parts."""
