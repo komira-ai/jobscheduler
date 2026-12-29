@@ -320,11 +320,11 @@ fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_targets
     let peaked = without_series_of(&tables, "own", spec);
     assert!(engine.sizes().observe(&peaked, run_booking()));
     let compile = queued(&tables, "make_date");
-    let from = engine.sizes().sized_from(&compile, js_sizing::Day(0));
-    assert_eq!(from, Some(SizedFrom::Class));
     assert!(JobSizes::target_key_of(&compile).is_some());
     let open = open_of(&[("host-8", Some(ROOM))]);
-    walk(&mut engine, &[compile], &open, &[], NOW_MS);
+    walk(&mut engine, &[compile.clone()], &open, &[], NOW_MS);
+    let from = engine.sizes().sized_from(&compile, js_sizing::Day(0));
+    assert_eq!(from, Some(SizedFrom::Class));
     let ages = [0, 200_000, SHORTEST_S * 1_000 - 1_000];
     for (age, term) in ages.iter().zip(terms(&engine, "make_date", &ages)) {
         let within = (LEAST_MIB * MIB..=MOST_MIB * MIB).contains(&term);
