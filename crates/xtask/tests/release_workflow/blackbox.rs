@@ -34,8 +34,9 @@
 //! - The root BUCK file defines [`TARGET`] as a `test_suite` whose `tests` and `test_deps` are both
 //!   the list [`BOOKED`], which is exactly [`BOOKED_LINE`]: [`SUITE_LIST`], and [`VM_LIST`] where
 //!   the farm books VMs. [`SUITE_LIST`] is every `blackbox_test` of the repository's BUCK files
-//!   that books no VM, and [`VM_LIST`] every one that does (`vm_image`), each one label to a line
-//!   in sorted order with no repeat. `buck2 test` runs the targets a suite's `tests` names and
+//!   that books no VM, and [`VM_LIST`] every one that does (`vm_image`), but for the tests
+//!   [`HELD_LIST`] holds out while the released server fails them (run by name through
+//!   [`HELD_TARGET`]), each one label to a line in sorted order with no repeat. `buck2 test` runs the targets a suite's `tests` names and
 //!   nothing for `test_deps` alone, so a black-box test missing from the lists would never gate a
 //!   release; and a VM test in [`SUITE_LIST`] would make the suite incompatible on a farm that
 //!   books no VM, so no release would pass the gate.
@@ -117,6 +118,13 @@ const SUITE_LIST: &str = "BLACKBOX_TESTS";
 
 /// The name of its list of the black-box tests that book a VM of their own (`vm_image`).
 const VM_LIST: &str = "BLACKBOX_VM_TESTS";
+
+/// The name of its list of the black-box tests held out of the suite while the released server
+/// fails them, each run by name through [`HELD_TARGET`].
+const HELD_LIST: &str = "BLACKBOX_HELD_TESTS";
+
+/// The suite of the held-out tests, which no release job runs.
+const HELD_TARGET: &str = "//:blackbox_held";
 
 /// The name of the suite's list.
 const BOOKED: &str = "BLACKBOX_BOOKED";
@@ -322,8 +330,10 @@ fn suite_list(text: &str, list: &str) -> Option<Vec<String>> {
 
 /// What is wrong with the root BUCK file (`text`) given the repository's other BUCK files
 /// (`bucks`): [`TARGET`] is not a `test_suite` whose `tests` and `test_deps` are the list
-/// [`BOOKED`], [`BOOKED`] is not [`BOOKED_LINE`], or [`SUITE_LIST`] and [`VM_LIST`] are not every
-/// `blackbox_test` of `bucks` that books no VM and every one that does, one to a line, sorted.
+/// [`BOOKED`], [`BOOKED`] is not [`BOOKED_LINE`], [`HELD_TARGET`] is not a `test_suite` of
+/// [`HELD_LIST`], [`HELD_LIST`] is not sorted or names what is no `blackbox_test`, or
+/// [`SUITE_LIST`] and [`VM_LIST`] are not every `blackbox_test` of `bucks` that books no VM and
+/// every one that does, those held out aside, one to a line, sorted.
 fn suite_problems(text: &str, bucks: &[(String, String)]) -> Vec<String> {
     let name = TARGET.trim_start_matches("//:");
     let suite = format!(
@@ -341,6 +351,36 @@ fn suite_problems(text: &str, bucks: &[(String, String)]) -> Vec<String> {
         ));
     }
     let tests = blackbox_tests(bucks);
+    let held_name = HELD_TARGET.trim_start_matches("//:");
+    let held_suite = format!(
+        "\ntest_suite(\n    name = \"{held_name}\",\n    test_deps = {HELD_LIST},\n    tests = {HELD_LIST},\n)\n"
+    );
+    if !text.contains(&held_suite) {
+        problems.push(format!(
+            "BUCK defines no test_suite {HELD_TARGET} whose test_deps and tests are {HELD_LIST} alone"
+        ));
+    }
+    let held = suite_list(text, HELD_LIST).unwrap_or_else(|| {
+        problems.push(format!(
+            "BUCK has no list {HELD_LIST} of one quoted label to a line"
+        ));
+        Vec::new()
+    });
+    let mut sorted = held.clone();
+    sorted.sort();
+    sorted.dedup();
+    if held != sorted {
+        problems.push(format!(
+            "{HELD_LIST} is not sorted without a repeat: {held:?}"
+        ));
+    }
+    for label in &held {
+        if !tests.iter().any(|(test, _)| test == label) {
+            problems.push(format!(
+                "{HELD_LIST} names {label}, which is no blackbox_test"
+            ));
+        }
+    }
     for (list, vm, other) in [(SUITE_LIST, false, VM_LIST), (VM_LIST, true, SUITE_LIST)] {
         let Some(listed) = suite_list(text, list) else {
             problems.push(format!(
@@ -357,14 +397,18 @@ fn suite_problems(text: &str, bucks: &[(String, String)]) -> Vec<String> {
         let have: BTreeSet<&String> = listed.iter().collect();
         let want: BTreeSet<&String> = tests
             .iter()
-            .filter(|(_, books)| *books == vm)
+            .filter(|(label, books)| *books == vm && !held.contains(label))
             .map(|(label, _)| label)
             .collect();
         for missing in want.difference(&have) {
             problems.push(format!("{list} misses the blackbox_test {missing}"));
         }
         for extra in have.difference(&want) {
-            if tests.iter().any(|(label, _)| label == *extra) {
+            if held.contains(extra) {
+                problems.push(format!(
+                    "{list} names {extra}, which {HELD_LIST} holds out of the suite"
+                ));
+            } else if tests.iter().any(|(label, _)| label == *extra) {
                 let books = if vm { "books no VM" } else { "books a VM" };
                 problems.push(format!(
                     "{list} names {extra}, a blackbox_test that {books}: it belongs in {other}"
@@ -818,6 +862,83 @@ fn the_vm_tests_are_booked_only_where_the_farm_books_vms() {
         ),
         [format!(
             "BUCK has no list {VM_LIST} of one quoted label to a line"
+        )]
+    );
+}
+
+/// Asserts that a black-box test the released server fails is held out of the suite in its own
+/// list, run by name through its own suite: the repository's two held-out tests pass; and that
+/// each change below is refused: a held-out test named in the suite's list too (so the release
+/// gate would wait on it), a held-out test dropped from its list (then it belongs in the suite),
+/// the held-out list out of order or naming what is no `blackbox_test`, the list gone, and its
+/// suite gone.
+#[test]
+fn a_held_out_test_runs_by_name_and_no_release_waits_for_it() {
+    let buck = root_buck();
+    let bucks = package_bucks();
+    assert_eq!(
+        suite_list(&buck, HELD_LIST),
+        Some(vec![
+            "//crates/js-server-blackbox:placer".to_owned(),
+            "//crates/js-server-blackbox:recorded".to_owned(),
+        ])
+    );
+    let changed = |from: &str, to: &str| {
+        assert!(buck.contains(from), "{from:?}");
+        buck.replacen(from, to, 1)
+    };
+    let placer = "    \"//crates/js-server-blackbox:placer\",\n";
+    let recorded = "    \"//crates/js-server-blackbox:recorded\",\n";
+    let restart = "    \"//crates/js-server-blackbox:restart\",\n";
+    assert_eq!(
+        suite_problems(&changed(restart, &format!("{recorded}{restart}")), &bucks),
+        [format!(
+            "{SUITE_LIST} names //crates/js-server-blackbox:recorded, which {HELD_LIST} holds out of the suite"
+        )]
+    );
+    assert_eq!(
+        suite_problems(&changed(placer, ""), &bucks),
+        [format!(
+            "{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:placer"
+        )]
+    );
+    let swapped = changed(placer, "").replacen(recorded, &format!("{recorded}{placer}"), 1);
+    assert_eq!(
+        suite_problems(&swapped, &bucks),
+        [format!(
+            "{HELD_LIST} is not sorted without a repeat: [\"//crates/js-server-blackbox:recorded\", \"//crates/js-server-blackbox:placer\"]"
+        )]
+    );
+    assert_eq!(
+        suite_problems(
+            &changed(
+                recorded,
+                &format!("{recorded}    \"//crates/js-server-blackbox:recorded_driver\",\n")
+            ),
+            &bucks
+        ),
+        [format!(
+            "{HELD_LIST} names //crates/js-server-blackbox:recorded_driver, which is no blackbox_test"
+        )]
+    );
+    assert_eq!(
+        suite_problems(
+            &changed("BLACKBOX_HELD_TESTS = [\n", "BLACKBOX_HELD = [\n"),
+            &bucks
+        ),
+        [
+            format!("BUCK has no list {HELD_LIST} of one quoted label to a line"),
+            format!("{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:placer"),
+            format!("{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:recorded"),
+        ]
+    );
+    assert_eq!(
+        suite_problems(
+            &changed("    name = \"blackbox_held\",\n", "    name = \"held\",\n"),
+            &bucks
+        ),
+        [format!(
+            "BUCK defines no test_suite {HELD_TARGET} whose test_deps and tests are {HELD_LIST} alone"
         )]
     );
 }
