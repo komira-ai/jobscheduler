@@ -375,11 +375,11 @@ def _memory_read(sizes: JobSizes, var spec: JobSpec) raises -> Ahead:
     return ahead.value().copy()
 
 
-# Asserts `read` is a curve of the points `expected`, read from the class `source` names.
-def _assert_charged(read: Ahead, source: TermSource, expected: List[UInt64], label: String) raises:
-    assert_true(read.source == source, label)
-    assert_true(Bool(read.curve), label)
-    assert_true(read.curve.value().values() == expected, label)
+# Asserts `got` is a curve of the points `expected`, read from the class `source` names.
+def _assert_charged(got: Ahead, source: TermSource, expected: List[UInt64], label: String) raises:
+    assert_true(got.source == source, label)
+    assert_true(Bool(got.curve), label)
+    assert_true(got.curve.value().values() == expected, label)
 
 
 # Asserts a coverage compile whose own class and target class have kept no memory run is
@@ -392,8 +392,8 @@ def test_a_new_coverage_compile_s_memory_is_its_target_kind_class_s_curve_before
     var tables = Tables()
     var sizes = _memory_history(tables)
     var expected = _held(_held(List[UInt64](), 2 * GIB, 20), GIB, 20)
-    var read = _memory_read(sizes, _cov("test_run_sql_q6"))
-    _assert_charged(read, TermSource.Target, expected, "the target kind class's, then the kind's")
+    var got = _memory_read(sizes, _cov("test_run_sql_q6"))
+    _assert_charged(got, TermSource.Target, expected, "the target kind class's, then the kind's")
 
 
 # Asserts a coverage compile whose target class has kept a memory run is charged that class's
@@ -409,8 +409,8 @@ def test_a_new_coverage_compile_s_memory_is_its_target_class_s_curve_before_its_
     var sizes = _memory_history(tables)
     _teach_memory_run(tables, sizes, "window", _cov("test_run_sql_window"), 10, 3_072)
     var expected = _held(_held(_held(List[UInt64](), 3 * GIB, 10), 2 * GIB, 10), GIB, 20)
-    var read = _memory_read(sizes, _cov("test_run_sql_q6"))
-    _assert_charged(read, TermSource.Target, expected, "the target class's first")
+    var got = _memory_read(sizes, _cov("test_run_sql_q6"))
+    _assert_charged(got, TermSource.Target, expected, "the target class's first")
 
 
 # Asserts a compile with no target kind class, its history key `run_sql_tests`'s target and
@@ -426,8 +426,8 @@ def test_a_compile_with_no_target_kind_class_is_charged_its_kind_s_memory_curve(
     var pathless = String(WORDS)
     var spec = spec_of_action(pathless, String(COV), String(KIND))
     assert_false(Bool(_target_kind_of(spec^)), "no target kind class")
-    var read = _memory_read(sizes, spec_of_action(pathless, String(COV), String(KIND)))
-    _assert_charged(read, TermSource.Kind, _held(List[UInt64](), GIB, 40), "the kind's")
+    var got = _memory_read(sizes, spec_of_action(pathless, String(COV), String(KIND)))
+    _assert_charged(got, TermSource.Kind, _held(List[UInt64](), GIB, 40), "the kind's")
     var with_path = _memory_read(sizes, _cov("test_run_sql_q6"))
     assert_true(Bool(with_path.curve), "a coverage compile's curve")
     var values = with_path.curve.value().values()
