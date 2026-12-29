@@ -696,3 +696,7 @@ mod swap_tests;
 #[cfg(test)]
 #[path = "memory_switch_tests.rs"]
 mod switch_tests;
+
+#[cfg(test)]
+#[path = "memory_target_kind_tests.rs"]
+mod target_kind_tests;
