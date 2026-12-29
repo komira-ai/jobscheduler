@@ -322,7 +322,13 @@ fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_targets
     let compile = queued(&tables, "make_date");
     assert!(JobSizes::target_key_of(&compile).is_some());
     let open = open_of(&[("host-8", Some(ROOM))]);
-    walk(&mut engine, &[compile.clone()], &open, &[], NOW_MS);
+    walk(
+        &mut engine,
+        std::slice::from_ref(&compile),
+        &open,
+        &[],
+        NOW_MS,
+    );
     let from = engine.sizes().sized_from(&compile, js_sizing::Day(0));
     assert_eq!(from, Some(SizedFrom::Class));
     let ages = [0, 200_000, SHORTEST_S * 1_000 - 1_000];

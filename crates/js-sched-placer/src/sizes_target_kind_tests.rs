@@ -90,12 +90,13 @@ fn teach_peak(sizes: &mut JobSizes, tables: &Tables, (id, spec): (&str, JobSpec)
 
 /// Asserts a job's target kind class is named by its history key's first two words when a third
 /// follows them: a coverage compile and a test compile of `run_sql_tests` share it, a compile of
-/// another target has another, and it is the class of no history key and no label of those two
-/// words (a key of `target-kind`, NUL and them). A job has none with no history key, with a key of
-/// one or two words, or with an empty word among the first three (two spaces in a row, a space at
-/// the end). Catches the class read from the label, from a key of no output path (which would name
-/// one action's class twice) or across targets, and a target kind class that a job naming its two
-/// words as its own key or label would share.
+/// another target has another, and it is neither the class of a history key of those two words
+/// (it is a key of `target-kind`, NUL and them) nor the test compile's target class. A job has
+/// none with no history key, with a key of one or two words, or with an empty word among the first
+/// three (two spaces in a row, a space at the end). Catches the class read from the label, from a
+/// key of no output path (which would name one action's class twice) or across targets, and a
+/// target kind class that a job naming its two words as its own key would share, or that is the
+/// target class itself.
 #[test]
 fn a_job_s_target_kind_class_is_its_history_key_s_target_and_program() {
     let target_kind = target_kind_of(cov("test_run_sql_q6")).unwrap();
@@ -106,10 +107,8 @@ fn a_job_s_target_kind_class_is_its_history_key_s_target_and_program() {
     assert_ne!(target_kind_of(json()), Some(target_kind.clone()));
     let words = format!("komira//src/sql_shell:run_sql_tests {COMPILE}");
     assert_ne!(JobSizes::key_of(&probe(keyed(&words))), target_kind);
-    assert_ne!(
-        JobSizes::key_of(&probe(of_class(&words, needs(0, 0)))),
-        target_kind
-    );
+    let target = JobSizes::target_key_of(&probe(tests("test_run_sql_cte")));
+    assert_ne!(target, Some(target_kind));
     assert_eq!(target_kind_of(of_class(TESTS, needs(0, 0))), None);
     assert_eq!(target_kind_of(keyed(&words)), None);
     assert_eq!(
@@ -181,9 +180,10 @@ fn cpu_run(tables: &Tables, (id, spec): (&str, JobSpec), (cpu, secs): (u16, usiz
 
 /// Asserts a coverage compile whose target's test compile kept a CPU run is read by that run's
 /// curve (counted as its target's, 4 cores at age 0) with that class's CPU as its flat figure
-/// (4,000 millicores), and has no kind curve; while a compile of another target of the kind,
-/// whose target kind class kept none, has the kind's curve and the kind's median CPU (1,000
-/// millicores, of the test compile's 4 cores and `json`'s two runs of 1 core). Catches the target
+/// (3,999 millicores: the run's CPU time over the wall time its record holds, a little over its
+/// 20 s), and has no kind curve; while a compile of another target of the kind, whose target kind
+/// class kept none, has the kind's curve and the kind's median CPU (999 millicores, of the test
+/// compile's 4 cores and `json`'s two runs of 1 core, measured the same way). Catches the target
 /// kind class left out of the CPU chain, the flat CPU or the kind curve's test, each of which
 /// would read the kind's mixed runs for every coverage compile.
 #[test]
@@ -207,11 +207,11 @@ fn a_new_coverage_compile_is_read_by_its_target_s_cpu_curve_before_its_kind_s() 
         (ahead.source, first, ahead.flat, kind_curve.is_some())
     };
     let new = read(cov("test_run_sql_q6"));
-    assert_eq!(new, (TermSource::Target, Some(4_000), 4_000, false));
+    assert_eq!(new, (TermSource::Target, Some(4_000), 3_999, false));
     let other = format!("komira//src/csv:csv {COMPILE} ungated/csv.mojoc");
     let other = spec_of_action(&other, ("csv.mojo-compile.ungated.build", KIND));
     let (source, _, flat, kind_curve) = read(other);
-    assert_eq!((source, flat, kind_curve), (TermSource::Kind, 1_000, true));
+    assert_eq!((source, flat, kind_curve), (TermSource::Kind, 999, true));
 }
 
 /// Asserts a restarted server keeps the target kind class's memory runs: a test compile of
