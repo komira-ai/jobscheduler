@@ -3,16 +3,19 @@
 
 use js_sched::LoadView;
 
-use super::{ended_in_reading, host_term, in_reading, leases_of, ran_in, ran_ms, reading_of};
+use super::{
+    charged, ended_in_reading, host_term, in_reading, leases_of, ran_in, ran_ms, reading_of,
+};
 
 /// A host charged by its bookings (`predicted` CPU of its leases, `left` the CPU the predicate
-/// charges before a new lease, `vm` of VMs), whose newest window demanded `newest` millicores
-/// (`None`: no window), `fallback` when its reading is not usable.
+/// charges before a new lease, `vm` of VMs), whose newest window demanded `newest` millicores, all
+/// of them busy (`None`: no window), `fallback` when its reading is not usable.
 fn view(fallback: bool, (predicted, left, vm): (u64, u64, u64), newest: Option<u32>) -> LoadView {
     LoadView {
         fallback,
         measured_cpu_millis: newest,
         measured_newest_cpu_millis: newest,
+        measured_newest_busy_cpu_millis: newest,
         measured_busy_cpu_millis: newest,
         working_set_bytes: None,
         left_cpu_millis: left,
@@ -49,26 +52,78 @@ fn what_the_scheduler_holds_beyond_the_jobs_is_its_leases_and_vms_less_their_fla
     assert_eq!(leases_of(&low, 10_000), 5_000);
 }
 
-/// Asserts the reading is the newest window's demand and the VMs' CPU, and none when the host has
-/// no usable reading or no window: 84 000 m demanded and 3000 m of VMs read 87 000 m; a host in
-/// fallback and one with no newest window read none. Catches the larger of two windows used in
-/// place of the newest, a reading of a host the scheduler charges by its bookings, and VMs left
-/// out.
+/// The cores of the hosts of these tests: 88 000 m.
+const CORES: u64 = 88_000;
+
+/// Asserts the reading is the newest window's and the VMs' CPU, and none when the host has no
+/// usable reading or no window: 84 000 m busy with none waiting and 3000 m of VMs read 87 000 m; a
+/// host in fallback and one with no newest window read none. Of a window 60 000 m busy and 90 000
+/// m demanded on 88 cores, the 30 000 m waiting is beyond the 28 000 m idle by 2000 m: it reads
+/// 62 000 m, and 65 000 m with the VMs. A view that gives the demand without the busy cores is
+/// charged the demand whole. Catches the larger of two windows used in place of the newest, a
+/// reading of a host the scheduler charges by its bookings, VMs left out, the whole demand charged
+/// where cores stood idle, and a view without busy cores read as idle.
 #[test]
 fn the_reading_is_the_newest_window_and_the_vms_and_none_when_it_is_not_usable() {
     assert_eq!(
-        reading_of(&view(false, (0, 0, 3_000), Some(84_000))),
+        reading_of(&view(false, (0, 0, 3_000), Some(84_000)), CORES),
         Some(87_000)
     );
-    assert_eq!(reading_of(&view(false, (0, 0, 0), Some(0))), Some(0));
-    assert_eq!(reading_of(&view(true, (0, 0, 0), Some(84_000))), None);
-    assert_eq!(reading_of(&view(false, (0, 0, 0), None)), None);
+    assert_eq!(reading_of(&view(false, (0, 0, 0), Some(0)), CORES), Some(0));
+    assert_eq!(
+        reading_of(&view(true, (0, 0, 0), Some(84_000)), CORES),
+        None
+    );
+    assert_eq!(reading_of(&view(false, (0, 0, 0), None), CORES), None);
     let mut older = view(false, (0, 0, 0), None);
     older.measured_cpu_millis = Some(50_000);
     assert_eq!(
-        reading_of(&older),
+        reading_of(&older, CORES),
         None,
         "the older window is not the newest"
+    );
+    let mut waited = view(false, (0, 0, 3_000), Some(90_000));
+    waited.measured_newest_busy_cpu_millis = Some(60_000);
+    assert_eq!(reading_of(&waited, CORES), Some(65_000));
+    waited.measured_newest_busy_cpu_millis = None;
+    assert_eq!(
+        reading_of(&waited, CORES),
+        Some(93_000),
+        "no busy cores said"
+    );
+}
+
+/// Asserts what a window charges: the busy cores, and of the waiting only what is beyond the idle
+/// cores. On 112 000 m: 60 000 m busy and 54 000 m waiting (52 000 m idle) is 62 000 m; 80 000 m
+/// busy and 32 000 m waiting, exactly the idle cores, is 80 000 m; 56 000 m busy and 28 000 m
+/// waiting, within them, is 56 000 m; none waiting is the busy cores; 112 000 m busy and 56 000 m
+/// waiting (none idle) is 168 000 m, and 111 000 m busy and 55 500 m waiting is 165 500 m. Busy
+/// cores above the host's (a reading over its cores) have none idle and charge the whole demand,
+/// as does a host whose cores are not known (0). A demand below the busy cores adds nothing, and
+/// the charge never passes the demand, up to the largest. Catches the waiting charged before the
+/// idle cores are full, the idle cores subtracted from the busy ones, an idle count that wraps when
+/// the busy cores pass the host's, and an overflow.
+#[test]
+fn a_window_charges_its_busy_cores_and_the_waiting_beyond_its_idle_cores() {
+    let cores = 112_000;
+    assert_eq!(charged(60_000, 114_000, cores), 62_000);
+    assert_eq!(charged(80_000, 112_000, cores), 80_000);
+    assert_eq!(charged(56_000, 84_000, cores), 56_000);
+    assert_eq!(charged(100_000, 100_000, cores), 100_000);
+    assert_eq!(charged(112_000, 168_000, cores), 168_000);
+    assert_eq!(charged(111_000, 166_500, cores), 165_500);
+    assert_eq!(
+        charged(120_000, 150_000, cores),
+        150_000,
+        "busy above the cores"
+    );
+    assert_eq!(charged(60_000, 114_000, 0), 114_000, "cores not known");
+    assert_eq!(charged(60_000, 50_000, cores), 60_000, "demand below busy");
+    assert_eq!(charged(u64::MAX, u64::MAX, cores), u64::MAX);
+    assert_eq!(
+        charged(u64::MAX - 1, u64::MAX, 0),
+        u64::MAX,
+        "the largest demand"
     );
 }
 

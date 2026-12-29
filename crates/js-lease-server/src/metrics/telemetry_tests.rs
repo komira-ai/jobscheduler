@@ -52,6 +52,7 @@ fn load_view(fallback: bool, measured: Option<u32>, working_set: Option<u64>) ->
         fallback,
         measured_cpu_millis: measured,
         measured_newest_cpu_millis: measured,
+        measured_newest_busy_cpu_millis: measured,
         measured_busy_cpu_millis: measured,
         working_set_bytes: working_set,
         left_cpu_millis: 5000,

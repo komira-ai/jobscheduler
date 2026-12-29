@@ -470,6 +470,15 @@ impl Engine {
         (cores, scale(cores, 1000 + slack, 1000))
     }
 
+    /// What the newest window of `host` read, as its table charges it ([`reading::reading_of`]):
+    /// `None` for a host with no usable reading.
+    pub(super) fn cpu_reading(&self, host: &HostId) -> Option<u64> {
+        let worker = map::worker(host);
+        let (cores, _) = self.limit_of(&worker);
+        let view = self.sched.load_view(&worker);
+        view.and_then(|view| reading::reading_of(&view, cores))
+    }
+
     /// The table of `host` as the walk at `now` finds it: a term for each of its live jobs but those
     /// its host reported ended ([`Ended::ByHost`]), held to the host's cores, `L` and the host term
     /// of its reading ([`reading`]), with what the terms add up to by the history each is read from
@@ -506,7 +515,9 @@ impl Engine {
         let leases = view
             .as_ref()
             .map_or(0, |view| reading::leases_of(view, flat_sum));
-        let read = view.as_ref().and_then(reading::reading_of);
+        let read = view
+            .as_ref()
+            .and_then(|view| reading::reading_of(view, cores));
         let read = read.zip(self.reading_window(host));
         let host_term = read.map_or(0, |(read, window)| {
             let ran = started_at
@@ -806,7 +817,6 @@ pub(super) use fill::Fill;
 
 #[path = "curve_reading.rs"]
 mod reading;
-pub(super) use reading::reading_of;
 
 #[path = "curve_table.rs"]
 mod table;

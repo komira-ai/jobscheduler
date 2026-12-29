@@ -351,31 +351,45 @@ fn the_busy_cores_are_those_of_the_window_the_demand_is_read_from() {
     assert_eq!(said, (Some(84_000), Some(70_000)));
 }
 
-/// Behaviour: the newest window's demand is read alone, so a fall shows at once, where the
-/// demand the load view reports as measured is the larger of the last two windows; before any
-/// window there is none.
+/// Behaviour: the newest window's demand and its busy cores are read alone, so a fall shows at
+/// once, where the demand the load view reports as measured is the larger of the last two
+/// windows; before any window there is neither. Catches the newest busy figure read from the
+/// older window, or from the window the larger demand came from.
 #[test]
 fn the_newest_window_is_read_alone() {
-    let readings = |windows: [Option<u32>; 2]| Readings {
+    let readings = |windows: [Option<u32>; 2], busy: [Option<u32>; 2]| Readings {
         last: NodeLoad::default(),
         arrived: FarmTime::from_millis(0),
         windows,
-        busy: [None, None],
+        busy,
     };
     let mut load = WorkerLoad::default();
     assert_eq!(load.measured_newest(), None);
-    load.readings = Some(readings([None, None]));
+    assert_eq!(load.measured_newest_busy(), None);
+    load.readings = Some(readings([None, None], [None, None]));
     assert_eq!(load.measured_newest(), None);
-    load.readings = Some(readings([Some(20_000), Some(84_000)]));
+    assert_eq!(load.measured_newest_busy(), None);
+    load.readings = Some(readings(
+        [Some(20_000), Some(84_000)],
+        [Some(15_000), Some(70_000)],
+    ));
     assert_eq!(
         (load.measured(), load.measured_newest()),
         (Some(84_000), Some(20_000))
     );
-    load.readings = Some(readings([Some(84_000), Some(20_000)]));
+    assert_eq!(
+        (load.measured_busy(), load.measured_newest_busy()),
+        (Some(70_000), Some(15_000))
+    );
+    load.readings = Some(readings(
+        [Some(84_000), Some(20_000)],
+        [Some(70_000), Some(15_000)],
+    ));
     assert_eq!(
         (load.measured(), load.measured_newest()),
         (Some(84_000), Some(84_000))
     );
+    assert_eq!(load.measured_newest_busy(), Some(70_000));
 }
 
 /// Behaviour: the load view the placer reads a host by gives the newest window's demand apart from
@@ -383,7 +397,8 @@ fn the_newest_window_is_read_alone() {
 /// a fifth of it (84 000 m demanded), the second runs 10 cores with no waiting (10 000 m); the
 /// view's measured demand is the larger of the two windows (84 000 m, a fall is believed after two
 /// windows) and its newest is the second alone (10 000 m, so a fall lowers the placer's sum at
-/// once). Catches a view whose newest figure is the measured one.
+/// once). Its newest busy cores are those of the newest window (70 000 m, then 10 000 m). Catches
+/// a view whose newest figure is the measured one, and newest busy cores taken from another window.
 #[test]
 fn the_load_view_reads_the_newest_window_apart_from_the_larger_of_the_last_two() {
     let mut load = WorkerLoad::default();
@@ -405,11 +420,13 @@ fn the_load_view_reads_the_newest_window_apart_from_the_larger_of_the_last_two()
     let view = super::super::LoadView::of(&load, &capacity, at(10_000), &cfg);
     let said = (view.measured_cpu_millis, view.measured_newest_cpu_millis);
     assert_eq!(said, (Some(84_000), Some(84_000)));
+    assert_eq!(view.measured_newest_busy_cpu_millis, Some(70_000));
     let second = read(3, 400_000_000, 1_001_000);
     load.accept(second, at(15_000), held, &cfg, &mut counters);
     let view = super::super::LoadView::of(&load, &capacity, at(15_000), &cfg);
     let said = (view.measured_cpu_millis, view.measured_newest_cpu_millis);
     assert_eq!(said, (Some(84_000), Some(10_000)));
+    assert_eq!(view.measured_newest_busy_cpu_millis, Some(10_000));
 }
 
 /// Catches: a VM lease's CPU time counted by the plausibility check (a VM runs outside the

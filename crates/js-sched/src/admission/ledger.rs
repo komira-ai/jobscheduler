@@ -562,6 +562,13 @@ impl WorkerLoad {
         self.readings.as_ref().and_then(|r| r.windows[0])
     }
 
+    /// The cores busy, in millicores, over the newest window alone: the part of
+    /// [`WorkerLoad::measured_newest`] a CPU ran. `None` exactly when that is. It is said, and
+    /// decides nothing here.
+    pub(crate) fn measured_newest_busy(&self) -> Option<u32> {
+        self.readings.as_ref().and_then(|r| r.busy[0])
+    }
+
     /// The cores busy, in millicores, over the window [`WorkerLoad::measured`] reads: the part of
     /// its demand a CPU ran, the rest being the busy cores times the share of the window in which
     /// some task waited for a CPU. Of two windows that demanded the same, the newest. `None`

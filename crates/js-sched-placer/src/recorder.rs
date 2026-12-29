@@ -21,7 +21,7 @@
 //! The first reading of a host at or after a prediction's moment takes it: when the reading is at
 //! most [`FRESH_MS`] after the moment, the pair is recorded ([`Errors`]) for both definitions, what
 //! the reading showed less what was predicted; later, it is dropped unrecorded. A CPU reading is
-//! the newest window's mean, a memory reading the memory the host's jobs held
+//! the newest window's, as the table charges it ([`Engine::cpu_reading`]), a memory reading the memory the host's jobs held
 //! ([`Engine::memory_heard`]), so a memory prediction is the sum's total less what it charges for
 //! the memory outside the jobs (`N`, [`super::memory_sum`]), which that reading does not hold. A
 //! placement on the host since the prediction drops every prediction the host keeps (a whole-host
@@ -38,10 +38,8 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
-use super::curve_room::reading_of;
 use super::memory_shadow::FRESH_MS;
 use crate::curves::{HostErrors, Predictions, RECORD_OFFSETS_MS, RecordDefinition, RecordResource};
-use crate::map;
 use crate::sizes::Curves;
 
 /// The offsets a prediction is kept at.
@@ -195,8 +193,7 @@ impl Engine {
             .map(|(host, table)| (host.clone(), row(|offset| table.total_at(offset))))
             .collect();
         for (host, survivor) in tables {
-            let view = self.sched.load_view(&map::worker(&host));
-            if view.as_ref().and_then(reading_of).is_none() {
+            if self.cpu_reading(&host).is_none() {
                 continue;
             }
             let (knew, mut waiting) = self.waiting_of(&host, on);
@@ -266,14 +263,13 @@ impl Engine {
     }
 
     /// Takes the newest window of `host`, which the scheduler has just accepted at `now`, into the
-    /// recorder as the host's CPU reading ([`reading_of`]); nothing for a window that is not
+    /// recorder as the host's CPU reading ([`Engine::cpu_reading`]); nothing for a window that is not
     /// usable.
     pub(super) fn cpu_heard(&mut self, host: &HostId, now: FarmTime) {
         if self.curves == Curves::Off {
             return;
         }
-        let view = self.sched.load_view(&map::worker(host));
-        if let Some(read) = view.as_ref().and_then(reading_of) {
+        if let Some(read) = self.cpu_reading(host) {
             self.record_heard(host, RecordResource::Cpu, read, now);
         }
     }
