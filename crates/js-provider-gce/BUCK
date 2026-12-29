@@ -1,3 +1,426 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The fixture `api/accelerator_types_aggregated.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/accelerator_types_aggregated.json",
+    src = "tests/fixtures/api/accelerator_types_aggregated.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/billing_skus_page1.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/billing_skus_page1.json",
+    src = "tests/fixtures/api/billing_skus_page1.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/billing_skus_page2.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/billing_skus_page2.json",
+    src = "tests/fixtures/api/billing_skus_page2.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_already_exists_409.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_already_exists_409.json",
+    src = "tests/fixtures/api/error_already_exists_409.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_auth_error_401.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_auth_error_401.json",
+    src = "tests/fixtures/api/error_auth_error_401.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_backend_error_503.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_backend_error_503.json",
+    src = "tests/fixtures/api/error_backend_error_503.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_bad_request_400.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_bad_request_400.json",
+    src = "tests/fixtures/api/error_bad_request_400.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_billing_permission_denied_403.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_billing_permission_denied_403.json",
+    src = "tests/fixtures/api/error_billing_permission_denied_403.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_billing_resource_exhausted_429.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_billing_resource_exhausted_429.json",
+    src = "tests/fixtures/api/error_billing_resource_exhausted_429.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_forbidden_403.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_forbidden_403.json",
+    src = "tests/fixtures/api/error_forbidden_403.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_internal_error_500.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_internal_error_500.json",
+    src = "tests/fixtures/api/error_internal_error_500.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_invalid_400.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_invalid_400.json",
+    src = "tests/fixtures/api/error_invalid_400.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_not_found_404.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_not_found_404.json",
+    src = "tests/fixtures/api/error_not_found_404.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_quota_exceeded_403.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_quota_exceeded_403.json",
+    src = "tests/fixtures/api/error_quota_exceeded_403.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_rate_limit_exceeded_403.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_rate_limit_exceeded_403.json",
+    src = "tests/fixtures/api/error_rate_limit_exceeded_403.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/error_rate_limit_exceeded_429.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_rate_limit_exceeded_429.json",
+    src = "tests/fixtures/api/error_rate_limit_exceeded_429.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/instances_aggregated_list_empty.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/instances_aggregated_list_empty.json",
+    src = "tests/fixtures/api/instances_aggregated_list_empty.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/instances_aggregated_list_page1.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/instances_aggregated_list_page1.json",
+    src = "tests/fixtures/api/instances_aggregated_list_page1.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/instances_aggregated_list_page2.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/instances_aggregated_list_page2.json",
+    src = "tests/fixtures/api/instances_aggregated_list_page2.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/instances_delete_operation.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/instances_delete_operation.json",
+    src = "tests/fixtures/api/instances_delete_operation.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/instances_get_provisioning.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/instances_get_provisioning.json",
+    src = "tests/fixtures/api/instances_get_provisioning.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/instances_insert_operation.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/instances_insert_operation.json",
+    src = "tests/fixtures/api/instances_insert_operation.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/machine_types_aggregated_page1.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/machine_types_aggregated_page1.json",
+    src = "tests/fixtures/api/machine_types_aggregated_page1.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/machine_types_aggregated_page2.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/machine_types_aggregated_page2.json",
+    src = "tests/fixtures/api/machine_types_aggregated_page2.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/regions_get_us_central1.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/regions_get_us_central1.json",
+    src = "tests/fixtures/api/regions_get_us_central1.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/zone_operations_get_done.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/zone_operations_get_done.json",
+    src = "tests/fixtures/api/zone_operations_get_done.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/zone_operations_get_done_quota_exceeded.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/zone_operations_get_done_quota_exceeded.json",
+    src = "tests/fixtures/api/zone_operations_get_done_quota_exceeded.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/zone_operations_get_done_zone_resource_pool_exhausted.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/zone_operations_get_done_zone_resource_pool_exhausted.json",
+    src = "tests/fixtures/api/zone_operations_get_done_zone_resource_pool_exhausted.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `api/zone_operations_get_running.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/zone_operations_get_running.json",
+    src = "tests/fixtures/api/zone_operations_get_running.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `credential/test-key.json`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/credential/test-key.json",
+    src = "tests/fixtures/credential/test-key.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/altered-signature.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/altered-signature.jwt",
+    src = "tests/fixtures/identity/altered-signature.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/bare-issuer.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/bare-issuer.jwt",
+    src = "tests/fixtures/identity/bare-issuer.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/claims-not-base64.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/claims-not-base64.jwt",
+    src = "tests/fixtures/identity/claims-not-base64.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/claims-not-json.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/claims-not-json.jwt",
+    src = "tests/fixtures/identity/claims-not-json.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/good.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/good.jwt",
+    src = "tests/fixtures/identity/good.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/hs256.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/hs256.jwt",
+    src = "tests/fixtures/identity/hs256.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/missing-claim.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/missing-claim.jwt",
+    src = "tests/fixtures/identity/missing-claim.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/modulus.hex`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/modulus.hex",
+    src = "tests/fixtures/identity/modulus.hex",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/no-alg.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/no-alg.jwt",
+    src = "tests/fixtures/identity/no-alg.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/no-compute-engine.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/no-compute-engine.jwt",
+    src = "tests/fixtures/identity/no-compute-engine.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/no-google.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/no-google.jwt",
+    src = "tests/fixtures/identity/no-google.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/no-issuer.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/no-issuer.jwt",
+    src = "tests/fixtures/identity/no-issuer.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/no-kid.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/no-kid.jwt",
+    src = "tests/fixtures/identity/no-kid.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/other-instance.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/other-instance.jwt",
+    src = "tests/fixtures/identity/other-instance.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/other-issuer.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/other-issuer.jwt",
+    src = "tests/fixtures/identity/other-issuer.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/other-project.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/other-project.jwt",
+    src = "tests/fixtures/identity/other-project.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
+
+# The fixture `identity/unknown-kid.jwt`, which the Mojo package src/js_provider_gce reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/unknown-kid.jwt",
+    src = "tests/fixtures/identity/unknown-kid.jwt",
+    mode = "reference",
+    visibility = ["//src/js_provider_gce:"],
+)
