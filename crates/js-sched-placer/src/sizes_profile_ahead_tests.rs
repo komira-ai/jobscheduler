@@ -10,6 +10,7 @@ use js_types::sched::Resources as Capacity;
 
 use super::super::tests::{bk, sizes_with};
 use super::{Ahead, CurveCache, FLAT_TERM_MS, Resource, followed_by};
+use crate::curves::TermSource;
 use crate::engine::rig::Tables;
 use crate::sizes::curve_rig::{
     memory_run_at, memory_run_of, queued_of, queued_spec, series_run, series_run_of,
@@ -607,5 +608,52 @@ fn a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_its_targ
         assert_eq!(held("own", "t", 15_000), (None, true), "{kinds:?}");
         assert_eq!(held("fresh", "u", 15_000), (Some(left), true), "{kinds:?}");
         assert_eq!(held("fresh", "u", 5_000), (Some(within), true), "{kinds:?}");
+    }
+}
+
+/// Asserts a job of an action that has kept a CPU run is read by that class alone, as its memory
+/// is, in every kind mode: the action `own` kept a run of a core for 10 s, the action `near` of
+/// the same target `t` a run of 2 cores for 20 s and the action `far` of another target 3 cores
+/// for 30 s, all of the kind `kind`. A job of `own` 5 s old is charged a core for 5 s and nothing
+/// after, by its class; one 15 s old has no curve and is charged its flat figure for 62 s. Catches
+/// the target or the kind read past the end of an action's own CPU runs, whose late part is the
+/// longest runs of its kin.
+#[test]
+fn a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() {
+    for kinds in [KindCurves::On, KindCurves::Shadow, KindCurves::Off] {
+        let tables = Tables::new();
+        let mut sizes = sizes_in(Curves::On).with_kind_curves(kinds);
+        let runs = [
+            ("own", "t", 10, 16),
+            ("near", "t", 20, 32),
+            ("far", "v", 30, 48),
+        ];
+        for (key, target, secs, sixteenths) in runs {
+            let spec = spec_of_action(key, (target, "kind"));
+            let run = series_run_of(&tables, (key, spec), (&vec![sixteenths; secs], 1));
+            assert!(sizes.observe(&run, bk()), "{key}");
+        }
+        let job = queued_spec(&tables, "job-own", spec_of_action("own", ("t", "kind")));
+        let keys = JobSizes::mean_keys_of(&job);
+        let young = read(&sizes, &keys, (Resource::Cpu, 5_000));
+        assert_eq!(
+            (
+                young.curve.map(|curve| curve.values().to_vec()),
+                young.source
+            ),
+            (Some(vec![1_000; 5]), TermSource::Class),
+            "{kinds:?}"
+        );
+        let past = read(&sizes, &keys, (Resource::Cpu, 15_000));
+        assert_eq!(
+            (past.curve.as_ref(), past.has_run, past.source),
+            (None, true, TermSource::Flat),
+            "{kinds:?}"
+        );
+        assert_eq!(
+            past.term(),
+            JobCurve::held(past.flat, FLAT_TERM_MS),
+            "{kinds:?}"
+        );
     }
 }
