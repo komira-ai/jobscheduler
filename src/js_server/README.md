@@ -20,10 +20,10 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
 <n>, store <n>, listen <n>, pass <n>`.
 
-The drain is the Rust listener's (`accept_all` in `crates/js-lease-server/src/listener.rs`): from the moment it
+The drain ports the wait and the cut of the Rust listener's (`accept_all` in `crates/js-lease-server/src/listener.rs`): from the moment it
 begins it refuses new requests; it waits for the running ones until they finish or the drain timeout
 (`--drain-timeout`, 10 s) passes on the clock it is given; then it stops the runtime, which cuts the requests still
-running, and answers how many it cut.
+running, and answers how many it cut. A timeout too long to count in nanoseconds waits without a limit.
 
 Not ported here: the routes, the listeners, the tick loop, the poller and the rest of the Rust stop (the hold, the
 final tick), which come with the steps that serve them; this release adds no configuration key or flag.

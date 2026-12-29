@@ -11,9 +11,10 @@
 # waits in the lane's queue for a free one, in the order the calls were made.
 #
 # The queue is komira's `FixedLane` (async_rt/runtime/fixed_lane.mojo) and is
-# bounded: it holds `waiting` calls, rounded up to a power of two. The server
-# makes it hold a call of each task it may run at once, each of which makes
-# one store call at a time, so a call never finds it full. A call past it is
+# bounded: it holds `waiting` calls, rounded up to a power of two and to at
+# least 2 (the ring of `channel.mpsc` needs two places to tell a full place
+# from a free one). The server sizes it for a call of each task it may run
+# and of its Listen and Pass lanes (js_server/server.mojo). A call past it is
 # refused by name, and no thread is added for it.
 #
 # A call waits without a deadline. A caller that gave up on a call its session
@@ -100,7 +101,7 @@ struct StoreLane[S: Store, C: StoreCall](Movable):
 
     def __init__(out self, var store: Self.S, sessions: Int, waiting: Int) raises:
         """Starts `sessions` threads, one per session, with a queue for at
-        least `waiting` calls that wait for one. Raises, naming the lane,
+        least `waiting` calls that wait for one (and at least 2). Raises, naming the lane,
         for fewer than one session or no room for a waiting call."""
         if sessions < 1:
             raise Error(
@@ -114,7 +115,7 @@ struct StoreLane[S: Store, C: StoreCall](Movable):
                 + ": the calls that may wait for a session must be at least 1, got "
                 + String(waiting)
             )
-        var queue = 1
+        var queue = 2
         while queue < waiting:
             queue *= 2
         self._store = ArcPointer[Self.S](store^)

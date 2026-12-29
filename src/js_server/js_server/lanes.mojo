@@ -19,9 +19,11 @@ comptime PASS_LANE = "js-pass"
 a time, as the Rust server's poller does (crates/js-lease-server/src/poller.rs)."""
 
 comptime SERVICE_TASKS: Int = 32
-"""The tasks the server runs beside one per connection: the listeners and
-the readiness route (5), the tick loop, the elastic checks, the 8 callback
-deliverers, the 8 log-credential mints, and room for the provider calls."""
+"""The tasks the runtime may hold beside one per connection. Today's server
+runs 23 such tasks at most (the four listeners and the readiness route, the
+tick loop, the elastic checks, the 8 callback deliverers and the 8
+log-credential mints); the rest is room for the provider calls, which have
+no count of their own today."""
 
 
 @fieldwise_init

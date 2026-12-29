@@ -12,6 +12,9 @@
 #     request still running, which the stop then cuts: its task ends
 #     cancelled, and it is no longer counted;
 #   * a drain with nothing running returns at once, having cut nothing;
+#   * a drain timeout too long to count in nanoseconds (`UInt64.MAX` ms, on a
+#     clock that already reads past 0) waits without a limit for the running
+#     request, which finishes, instead of wrapping to a deadline already past;
 #   * each admitted request is counted until it ends, a request admitted
 #     after the drain began is refused, and a wait whose time is up answers
 #     with what is still running.
@@ -161,6 +164,20 @@ def test_a_drain_with_nothing_running_returns_at_once() raises:
     assert_false(Bool(server.requests.admit()))
 
 
+def test_a_drain_timeout_too_long_to_count_waits_for_the_running_request() raises:
+    """A drain timeout of `UInt64.MAX` ms, and a clock that reads 5 s: the
+    deadline does not wrap to one already past, so the drain waits for the
+    running request, which finishes, and cuts nothing."""
+    var server = _server(UInt64.MAX)
+    var counts = ArcPointer(_Counts())
+    var request = server.runtime.spawn(_Request(_admit(server), server.requests, counts))
+    var clock = ManualClock(UInt64(5_000_000_000))
+    assert_equal(server.drain(clock), 0)
+    assert_equal(counts[].finished.load(), Int64(1))
+    assert_equal(request^.join().kind(), OUTCOME_DONE)
+    _ = server^
+
+
 def test_each_admitted_request_is_counted_until_it_ends() raises:
     """Two admitted requests count 2; one ending leaves 1; once the drain
     began a new one is refused; a wait whose time is up answers 1, and the
@@ -191,5 +208,6 @@ def main() raises:
     test_a_drain_finishes_the_running_requests_and_refuses_new_ones()
     test_a_drain_whose_time_is_up_counts_the_request_still_running_which_is_cut()
     test_a_drain_with_nothing_running_returns_at_once()
+    test_a_drain_timeout_too_long_to_count_waits_for_the_running_request()
     test_each_admitted_request_is_counted_until_it_ends()
     print("test_drain: PASS")

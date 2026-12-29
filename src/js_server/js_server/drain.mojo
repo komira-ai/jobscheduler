@@ -2,8 +2,9 @@
 # js_server/drain.mojo -- the requests a drain waits for
 # =============================================================================
 #
-# The port of the request drain of the Rust server's listener
-# (crates/js-lease-server/src/listener.rs, `accept_all`): a request holds a
+# The port of the wait and the cut of the request drain of the Rust server's
+# listener (crates/js-lease-server/src/listener.rs, `accept_all`), whose
+# closing of the listener comes with the listeners' step: a request holds a
 # place while it runs, a drain refuses new requests from the moment it
 # begins, and it waits, up to its deadline, for the places still held to be
 # let go. What is still held at the deadline the stop cuts.

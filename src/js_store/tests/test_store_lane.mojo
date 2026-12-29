@@ -14,7 +14,8 @@
 #   * a call that raises hands its error back to its caller, and its session
 #     serves the next call;
 #   * a call past the most the lane was made to hold waiting is refused, and
-#     adds no session;
+#     adds no session; the queue has at least 2 places, for a lane made for
+#     fewer;
 #   * a session count, or a count of waiting calls, below 1 is refused by name.
 #
 # No case reads the time or sleeps: each wait for a session thread's progress
@@ -27,6 +28,7 @@ from std.testing import assert_equal, assert_false, assert_true
 
 from atomic_alias import AtomicI32, AtomicI64
 from clock import ManualClock
+from containers.slab import Slab
 from js_state import Cond, Fake, Flaw, Store, Txn
 
 from js_store.lane import DEFAULT_SESSIONS, StoreCall, StoreLane, StoreWait
@@ -117,7 +119,7 @@ def test_a_store_call_waits_for_a_free_session_and_the_lane_does_not_grow() rais
     var counts = ArcPointer(_Counts())
     var lane = StoreLane[Fake, _Put](_fake(), sessions=2, waiting=8)
     assert_equal(lane.sessions(), 2)
-    var waits = List[StoreWait[Fake, _Put]]()
+    var waits = Slab[StoreWait[Fake, _Put]]()
     for i in range(5):
         waits.append(lane.submit(_Put(counts, "k/" + String(i), gated=True)))
     _await_entered(counts, Int64(2), "two calls to hold the two sessions")
@@ -171,28 +173,31 @@ def test_a_call_that_raises_hands_its_error_back_and_its_session_serves_the_next
 
 
 def test_a_call_past_the_waiting_bound_is_refused_and_adds_no_session() raises:
-    """One session and room for one waiting call: with a call holding the
-    session and one waiting, a third is refused by name, and the lane keeps
-    its one session. The two it took both run once the gate opens."""
+    """One session and room for one waiting call, which the queue rounds up
+    to its least, 2: with a call holding the session and two waiting, a
+    fourth is refused by name, and the lane keeps its one session. The three
+    it took all run once the gate opens, in the order they were made."""
     var counts = ArcPointer(_Counts())
     var lane = StoreLane[Fake, _Put](_fake(), sessions=1, waiting=1)
     var holding = lane.submit(_Put(counts, "k/0", gated=True))
     _await_entered(counts, Int64(1), "the first call to hold the session")
     var queued = lane.submit(_Put(counts, "k/1", gated=True))
+    var last = lane.submit(_Put(counts, "k/2", gated=True))
     var text = String()
     try:
-        _ = lane.submit(_Put(counts, "k/2"))
+        _ = lane.submit(_Put(counts, "k/3"))
     except e:
         text = String(e)
     assert_equal(
         text,
-        "js-store: the 1 places of the lane's queue each hold a call that waits for one of the store's 1 sessions",
+        "js-store: the 2 places of the lane's queue each hold a call that waits for one of the store's 1 sessions",
     )
     assert_equal(lane.sessions(), 1)
     counts[].gate.store(Int32(1))
     assert_equal(holding.wait().held, 1)
     assert_equal(queued.wait().held, 2)
-    assert_equal(counts[].entered.load(), Int64(2))
+    assert_equal(last.wait().held, 3)
+    assert_equal(counts[].entered.load(), Int64(3))
     assert_equal(lane.sessions(), 1)
 
 

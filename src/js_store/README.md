@@ -12,7 +12,8 @@ the calls were made.
 
 A call waits for its session without a deadline: a call the caller had given up on would still run later, so the
 lane has no "late" answer. Its queue holds the calls that may wait at once (the server makes room for a call of each
-of its tasks), rounded up to a power of two; a call past it is refused by name, and no thread is added for it.
+of its tasks and of its Listen and Pass lanes), rounded up to a power of two and to at least 2; a call past it is
+refused by name, and no thread is added for it.
 
 Not ported here: the rest of the Rust server's `store.rs` and `job_store.rs` (the open that waits for the SQLite
 writer lock, the import of the old kept files, the trim of the change feed), which the steps that serve the routes
@@ -46,9 +47,9 @@ def main() raises:
     var lane = StoreLane[Fake, Put](Fake.with_flaw(ManualClock(), Flaw.NONE), sessions=2, waiting=8)
     var first = lane.submit(Put("jobs/1"))
     var second = lane.submit(Put("jobs/2"))
-    var third = lane.submit(Put("jobs/3"))
     _ = first.wait()
     _ = second.wait()
+    var third = lane.submit(Put("jobs/3"))
     assert_equal(third.wait().keys, 3)
     assert_true(third.answered())
     assert_equal(lane.sessions(), 2)

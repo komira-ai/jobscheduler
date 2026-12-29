@@ -12,16 +12,18 @@
 #     They run the tasks: the listeners and their connections, the routes,
 #     the tick loop. The runtime holds at most one task per connection
 #     (`max_connections`) and `SERVICE_TASKS` more;
-#   * the store lane (js_store): one thread per session of the store. Its
-#     queue holds a call of each task and of the two lanes below at once, so
-#     a call waits for a session and is never refused for want of room;
+#   * the store lane (js_store): one thread per session of the store. A call
+#     waits in its queue for a session; the queue is sized for a call of each
+#     task and of the two lanes below, and a call past it is refused by name;
 #   * the Listen lane, of one thread, and the Pass lane, of one thread.
 #
 # No lane grows. `start_line` names their sizes as read back from the lanes.
 #
 # The drain: `drain` refuses new requests, waits up to the drain timeout for
-# the ones running (`Limits.drain_timeout_ms`, as the Rust listener does),
-# then stops the runtime, which cuts what still runs. The lanes end when the
+# the ones running (`Limits.drain_timeout_ms`), then stops the runtime, which
+# cuts what still runs: the wait and the cut of the drain in the Rust
+# listener's `accept_all`. A timeout too long to count in nanoseconds waits
+# without a limit. The lanes end when the
 # server is dropped: their threads run the calls already queued, then end.
 # =============================================================================
 
@@ -84,14 +86,17 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         # Every task, and the one thread of each of the two lanes below, may
         # wait on the store at once.
         var store_lane = StoreLane[Self.S, Self.C](store^, sessions, tasks + 2)
-        var listen = FixedLane[Self.W](LISTEN_LANE, 1, 1)
-        var placement = FixedLane[Self.W](PASS_LANE, 1, 1)
+        var listen = FixedLane[Self.W](LISTEN_LANE, 1, 2)
+        var placement = FixedLane[Self.W](PASS_LANE, 1, 2)
         self.runtime = runtime^
         self.store = store_lane^
         self.listen = listen^
         self.placement = placement^
         self.requests = Drain()
-        self._drain_ns = limits.drain_timeout_ms * _NS_PER_MS
+        # A timeout too long to count in nanoseconds waits without a limit.
+        self._drain_ns = UInt64.MAX
+        if limits.drain_timeout_ms <= UInt64.MAX // _NS_PER_MS:
+            self._drain_ns = limits.drain_timeout_ms * _NS_PER_MS
 
     def sizes(self) -> LaneSizes:
         """The size of each lane, read from the lanes."""
@@ -111,6 +116,10 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         `clock` passes the drain timeout, then stops the runtime. Answers
         how many requests still ran at the deadline: the stop cut them."""
         self.requests.begin()
-        var cut = self.requests.finish(clock, clock.now_ns() + self._drain_ns)
+        var now = clock.now_ns()
+        var deadline = UInt64.MAX
+        if self._drain_ns <= UInt64.MAX - now:
+            deadline = now + self._drain_ns
+        var cut = self.requests.finish(clock, deadline)
         self.runtime.signal_shutdown_all()
         return cut
