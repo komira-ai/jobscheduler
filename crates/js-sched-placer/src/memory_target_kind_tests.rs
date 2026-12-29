@@ -4,20 +4,20 @@
 //! kind (every action of its target that its kind's program ran) before its kind, which mixes every
 //! target and whose last runs were the short ones.
 //!
-//! The rig is build host `skylake-8` as the job server's log recorded it, 01:50 to 02:20 UTC of
+//! The rig is build host `host-8` as the job server's log recorded it, 01:50 to 02:20 UTC of
 //! the night it thrashed. Every coverage compile of `run_sql_tests` that ended in the eight hours
 //! before ended without success, so neither their own classes nor their target class kept a run.
 //! The 64 compiles of the same target and kind that last ended before the burst, the target's
 //! non-coverage compiles of the same test files ([`RUN_SQL_TESTS`]), held 9,460 to 11,840 MiB for
 //! 539 to 1,130 s. The kind's curve, which charged the burst, read 3,602,208,085 bytes to its
-//! 180th second and nothing after ([`KIND_MIB`]): its last 64 runs were short compiles. At
+//! 192nd second and nothing after ([`KIND_MIB`]): its last 64 runs were short compiles. At
 //! 02:10:24 the host's sum stood at 29,201,911,411 bytes at its largest ([`OTHERS`]), of the
 //! 228,653,490,176 it books ([`ROOM`]); in the next 16 s it took nine coverage compiles of
 //! `run_sql_tests` and one of `sql_e2e_shell` ([`BURST`]), which its class's one run charged
-//! 16,033 MiB to its 616th second. The burst's compiles then each held 15 to 21 GB for 8 to 12
+//! 16,033 MiB to its 624th second. The burst's compiles then each held 15 to 21 GB for 8 to 12
 //! minutes; the host's swap filled and the kernel killed seven of them.
 //!
-//! The runs are taught flat at the most each held, at 8 s a point: the log has no series.
+//! The runs are taught flat at the most each held, at 16 s a point: the log has no series.
 
 use js_jobs::{JobId, JobRecord};
 
@@ -37,21 +37,23 @@ const MIB: u64 = 1 << 20;
 /// The memory the scheduler's hosts have: enough for every flat booking of the tests.
 const BIG: u64 = 256 << 30;
 
-/// What `skylake-8` books (`memory_capacity_bytes` of its placement lines).
+/// What `host-8` books (`memory_capacity_bytes` of its placement lines).
 const ROOM: u64 = 228_653_490_176;
 
-/// The largest total of `skylake-8`'s sum before the burst (`booked_max_before_bytes` of the
+/// The largest total of `host-8`'s sum before the burst (`booked_max_before_bytes` of the
 /// burst's first placement).
 const OTHERS: u64 = 29_201_911_411;
 
-/// The seconds of a point of the runs' memory series.
-const EVERY: u32 = 8;
+/// The seconds of a point of the runs' memory series: a series holds at most 128 points, and the
+/// longest run lasted 1,130 s.
+const EVERY: u32 = 16;
 
-/// The kind's short runs: 3,602,208,085 bytes rounded up to MiB, for 23 points of 8 s.
+/// The kind's short runs: 3,602,208,085 bytes (its curve's most at 02:10:37) rounded up to MiB,
+/// for 12 points of 16 s (its curve's most at 02:10:24 was at its 192nd second).
 const KIND_MIB: u32 = 3_436;
 
 /// The points of a short run of the kind.
-const KIND_POINTS: usize = 23;
+const KIND_POINTS: usize = 12;
 
 /// The `size-class` label of `run_sql_tests`'s coverage compiles: their target, kind and `cov`.
 const COV: &str = "run-sql-tests.mojo-compile.cov.build";
@@ -79,10 +81,10 @@ const MOST_MIB: u64 = 11_840;
 const SHORTEST_S: u64 = 539;
 const LONGEST_S: u64 = 1_130;
 
-/// What `sql_e2e_shell`'s coverage compile's own run held, in MiB, and its points of 8 s (its
-/// curve's most was at its 616th second).
+/// What `sql_e2e_shell`'s coverage compile's own run held, in MiB (its curve's most,
+/// 16,811,819,008 bytes), and its points of 16 s (that most was at its 616th second).
 const E2E_MIB: u32 = 16_033;
-const E2E_POINTS: usize = 78;
+const E2E_POINTS: usize = 39;
 
 /// The 64 compiles of `run_sql_tests` of the kind that last ended before the burst, as the log
 /// recorded them, oldest first: the test (`test_run_sql_` left out), the most it held in MiB and
@@ -154,7 +156,7 @@ const RUN_SQL_TESTS: [(&str, u32, u32); 64] = [
     ("join_kinds", 10_651, 955),
 ];
 
-/// The jobs `skylake-8` took from 02:10:24 to 02:10:40, in order: `run_sql_tests`'s coverage
+/// The jobs `host-8` took from 02:10:24 to 02:10:40, in order: `run_sql_tests`'s coverage
 /// compiles of these tests (`test_run_sql_` left out), and, fourth, `sql_e2e_shell`'s (`e2e`).
 const BURST: [&str; 10] = [
     "window_frames",
@@ -197,15 +199,15 @@ fn teach_run(
     assert!(engine.sizes().observe(&job, run_booking()), "{id}");
 }
 
-/// The points of 8 s a run of `secs` seconds holding `mib` fills.
+/// The points of [`EVERY`] seconds a run of `secs` seconds holding `mib` fills.
 fn flat(mib: u32, secs: u32) -> Vec<u32> {
     vec![mib; secs.div_ceil(EVERY) as usize]
 }
 
-/// An engine over `skylake-8`, its memory judged by curve, taught the target's 64 compiles of the
+/// An engine over `host-8`, its memory judged by curve, taught the target's 64 compiles of the
 /// kind, `sql_e2e_shell`'s coverage compile's run and then the kind's 64 short runs.
 fn farm() -> (Engine, Tables) {
-    let on = "skylake-8";
+    let on = "host-8";
     let (mut engine, tables) = world((Curves::On, naming(&[on])), &[on], BIG);
     for (n, (test, most, secs)) in RUN_SQL_TESTS.into_iter().enumerate() {
         let run = (&*format!("tests-{n}"), &*run_sql_tests("tests", test), TESTS);
@@ -232,9 +234,9 @@ fn queued(tables: &Tables, id: &str) -> JobRecord {
     queued_spec(tables, id, spec)
 }
 
-/// The charge of `job` on `skylake-8` at each of `ages_ms` after the last walk.
+/// The charge of `job` on `host-8` at each of `ages_ms` after the last walk.
 fn terms(engine: &Engine, job: &str, ages_ms: &[u64]) -> Vec<u64> {
-    let held = charge(engine, "skylake-8").unwrap();
+    let held = charge(engine, "host-8").unwrap();
     let job = JobId::parse(job).unwrap();
     ages_ms
         .iter()
@@ -246,29 +248,29 @@ fn terms(engine: &Engine, job: &str, ages_ms: &[u64]) -> Vec<u64> {
 /// charged its target's compiles of its kind from age 0 to the end of the shortest of them, each
 /// point at least the least any of them held and at most the most (the mean of those still
 /// running), and nothing past the longest: at 0, at the kind's 180th second and past it, and at
-/// the shortest's 538th second. Catches the job charged its kind's short runs, 3,436 MiB to its
-/// 184th second and nothing after, while its target's compiles of the same test files held 9,460
+/// the shortest's 538th second; and nothing 200 s past the longest. Catches the job charged its
+/// kind's short runs, 3,436 MiB to its 192nd second and nothing after, while its target's compiles of the same test files held 9,460
 /// to 11,840 MiB for nine minutes and more.
 #[test]
 fn a_new_coverage_compile_is_charged_its_targets_compiles_of_its_kind_before_its_kind() {
     let (mut engine, tables) = farm();
     let compile = queued(&tables, "window_frames");
-    let open = open_of(&[("skylake-8", Some(ROOM))]);
+    let open = open_of(&[("host-8", Some(ROOM))]);
     walk(&mut engine, &[compile], &open, &[], NOW_MS);
     let running = [0, 180_000, 200_000, SHORTEST_S * 1_000 - 1_000];
     for (age, term) in running.iter().zip(terms(&engine, "window_frames", &running)) {
         let within = (LEAST_MIB * MIB..=MOST_MIB * MIB).contains(&term);
         assert!(within, "{term} bytes at {age} ms");
     }
-    let past = [(LONGEST_S + 16) * 1_000];
+    let past = [(LONGEST_S + 200) * 1_000];
     assert_eq!(terms(&engine, "window_frames", &past), [0]);
 }
 
-/// Asserts the burst `skylake-8` took is charged by its target's compiles: the walk that offers it
+/// Asserts the burst `host-8` took is charged by its target's compiles: the walk that offers it
 /// the ten jobs beside its 29,201,911,411 bytes places all ten (the host books 228,653,490,176),
 /// and then holds at its largest at least those bytes, nine times the least a compile of the
 /// target held (9,460 MiB) and `sql_e2e_shell`'s 16,033 MiB: 130,140,283,507 bytes. Catches the
-/// nine charged their kind's 3,436 MiB to their 184th second, which left the host's sum at about
+/// nine charged their kind's 3,436 MiB to their 192nd second, which left the host's sum at about
 /// 45 GB, as its placement lines logged (`booked_max_after_bytes` 45,440,865,762 after the last),
 /// and the host open to the compiles that followed.
 ///
@@ -276,21 +278,21 @@ fn a_new_coverage_compile_is_charged_its_targets_compiles_of_its_kind_before_its
 /// them and `sql_e2e_shell` fit the 199 GB the host had free. They held 15 to 21 GB each, more
 /// than any run of their kin, because no coverage compile of the target ever finished to teach it.
 #[test]
-fn the_burst_skylake_8_took_is_charged_its_targets_compiles() {
+fn the_burst_host_8_took_is_charged_its_targets_compiles() {
     let (mut engine, tables) = farm();
     let others = running(
         &mut engine,
-        ("skylake-8", "others"),
+        ("host-8", "others"),
         (None, OTHERS),
         Some(600_000),
     );
-    hear(&mut engine, "skylake-8", (1, OTHERS), NOW_MS - 1_000);
+    hear(&mut engine, "host-8", (1, OTHERS), NOW_MS - 1_000);
     let queue = BURST.map(|id| queued(&tables, id));
-    let open = open_of(&[("skylake-8", Some(ROOM))]);
-    let decided = walk(&mut engine, &queue, &open, &[("skylake-8", others)], NOW_MS);
-    let all: Vec<String> = BURST.iter().map(|id| format!("{id}@skylake-8")).collect();
+    let open = open_of(&[("host-8", Some(ROOM))]);
+    let decided = walk(&mut engine, &queue, &open, &[("host-8", others)], NOW_MS);
+    let all: Vec<String> = BURST.iter().map(|id| format!("{id}@host-8")).collect();
     assert_eq!(placed_on(&decided), all);
-    let held = charge(&engine, "skylake-8").unwrap();
+    let held = charge(&engine, "host-8").unwrap();
     let least = OTHERS + 9 * LEAST_MIB * MIB + u64::from(E2E_MIB) * MIB;
     assert_eq!(least, 130_140_283_507);
     let most = held.peak().total;
@@ -313,7 +315,7 @@ fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_targets
     let from = engine.sizes().sized_from(&compile, js_sizing::Day(0));
     assert_eq!(from, Some(SizedFrom::Class));
     assert!(JobSizes::target_key_of(&compile).is_some());
-    let open = open_of(&[("skylake-8", Some(ROOM))]);
+    let open = open_of(&[("host-8", Some(ROOM))]);
     walk(&mut engine, &[compile], &open, &[], NOW_MS);
     let ages = [0, 200_000, SHORTEST_S * 1_000 - 1_000];
     for (age, term) in ages.iter().zip(terms(&engine, "make_date", &ages)) {
