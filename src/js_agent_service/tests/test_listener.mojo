@@ -1,0 +1,443 @@
+# =============================================================================
+# test_listener.mojo: the agent service over the wire (js_agent_service.
+# listener, with the routes and js_server's drain).
+#
+# The listener serves komira's `localhost` test certificate on 127.0.0.1 at a
+# port the kernel picks, asking clients for a certificate of the test host CA
+# (tests/fixtures/host_certs, staged from js_server). The agent side is the
+# Mojo agent of js_agent_core (its `Session` over its `HttpTransport`) and,
+# for what the session never sends, a plain client of komira's http_client.
+# The cases:
+#   * the Mojo agent says hello and is registered (epoch 1, the pool's
+#     interval), then its heartbeat is taken, over TLS with `farm-1`'s host
+#     certificate; the registry holds `farm-1` live;
+#   * a client with no certificate is answered 401
+#     `host-certificate-required` on every route, and a GET of a route with
+#     a certificate 405 with no body;
+#   * the agent with `farm-2`'s certificate saying hello as `farm-1` is told
+#     403 `certificate-host-mismatch`, which its session takes as fatal;
+#   * a host certificate of the wrong shape (a CA's, `serverAuth` too, no
+#     extended key usage, two DNS names, none, a name that is no host id) is
+#     refused: the connection closes with no HTTP answer, so the agent's
+#     request fails, and the host is never admitted; a client certificate of
+#     another CA fails the handshake the same way;
+#   * a handshake timeout of 0 closes a connection at its first wait, so no
+#     request is answered;
+#   * a connection limit of 1 request answers each with `Connection: close`
+#     and the agent goes on over new connections;
+#   * a reload to a certificate of another CA is what the next connection is
+#     served (the agent, trusting the first CA, fails), a reload back serves
+#     again, and a reload of a key that is not the certificate's raises and
+#     changes nothing;
+#   * the drain: a connection open and idle closes once the drain began, and
+#     the listener takes no new connection; a client that connects and sends
+#     nothing still runs at the drain's deadline, and the cut ends it, the
+#     drain's wait returning only once it gave its place back;
+#   * a connection limit of 1: an open connection takes the only place, and
+#     the next is served once it closes;
+#   * a head the parser refuses is answered with its status and a chunked
+#     body 411.
+#
+# No case reads the time or asserts on one: the limits are on a
+# `ManualClock` (a limit of 0 has passed at once, the others never pass).
+# =============================================================================
+
+from std.pathlib import Path
+from std.testing import assert_equal, assert_false, assert_true
+
+from async_rt.ops.waker_sink import NoopSink
+from async_rt.reactor.socket_setup import inet_loopback_be
+from async_rt.runtime.blocking_runtime import BlockingRuntime
+from async_rt.runtime.tcp_stream import TcpStream
+from clock import ManualClock
+from http_client import (
+    BytesBody,
+    ClientIdentity,
+    ClientTlsConnector,
+    HeaderMap,
+    HttpClient,
+    HttpClientConfig,
+    TlsTrust,
+    Url,
+    build_get_request,
+    build_request_with_body,
+    method_post,
+)
+from http_core.transport.kernel_tcp import KernelTcpConnector
+from js_agent_core.fake import FixedJitter
+from js_agent_core.session import Session
+from js_agent_core.transport import HttpTransport
+from js_agent_core.verdict import Note
+from js_agent_service.listener import AgentListener, answer_text, head_refusal, method_name
+from js_agent_service.refused import Reply
+from js_agent_service.routes import AgentRoutes, HEARTBEAT_PATH, HELLO_PATH
+from js_config.config import HelloLimit, Limits
+from js_registry import SequentialSessions
+from js_registry.testing import Fixture, TestPlacer, fixture, hello, host
+from js_server.drain import Drain
+from js_types import HostState
+from js_wire import DISPATCH_PATH
+from http_core.codec import HeadersParseOutcome, ParseLimits, parse_request_head
+from http_core.codec.types import HttpMethod
+
+comptime _Routes = AgentRoutes[TestPlacer, SequentialSessions, ManualClock]
+comptime _Listener = AgentListener[TestPlacer, SequentialSessions, ManualClock]
+comptime _Agent = Session[HttpTransport, FixedJitter, ManualClock]
+comptime _Tls = ClientTlsConnector[KernelTcpConnector]
+comptime _Rt = BlockingRuntime[NoopSink]
+comptime CERTS: StaticString = "tests/fixtures/host_certs/"
+comptime TLS: StaticString = "src/http_core/tests/fixtures/tls/"
+comptime _SPIN_CAP: Int = 1 << 36
+
+
+def _text(path: String) raises -> String:
+    return Path(path).read_text()
+
+
+def _start_with(fx: Fixture, drain: Drain, limits: Limits) raises -> _Listener:
+    """A listener of the fixture's registry on loopback, serving komira's
+    `localhost` certificate."""
+    return _Listener.start(
+        _Routes(fx.registry, HelloLimit(60, 1000), fx.clock.copy()),
+        drain,
+        limits,
+        fx.clock.copy(),
+        inet_loopback_be(),
+        UInt16(0),
+        _text(String(TLS) + "leaf_cert.pem"),
+        _text(String(TLS) + "leaf_key.pem"),
+        String(CERTS) + "host_ca.pem",
+    )
+
+
+def _start(fx: Fixture, drain: Drain) raises -> _Listener:
+    return _start_with(fx, drain, Limits.default())
+
+
+def _url(listener: _Listener) -> String:
+    return "https://localhost:" + String(listener.port())
+
+
+def _transport(listener: _Listener, cert: String, key: String) raises -> HttpTransport:
+    return HttpTransport.connect(_url(listener), cert, key, Optional[String](String(TLS) + "root_ca.pem"))
+
+
+def _agent_of(listener: _Listener, name: String, says: String) raises -> _Agent:
+    """The Mojo agent presenting the host certificate `name` of the test CA,
+    saying hello as host `says`."""
+    var transport = _transport(listener, String(CERTS) + name + "_cert.pem", String(CERTS) + name + "_key.pem")
+    return _Agent(hello(says), transport^, FixedJitter(0), ManualClock(start_ns=UInt64(1) << 50))
+
+
+def _finish(mut listener: _Listener, drain: Drain) raises:
+    """Stops the listener and cuts what still runs, as the server's drain
+    does, waiting for every connection to give its place back."""
+    drain.begin()
+    listener.stop()
+    drain.cut()
+    _ = drain.finish(ManualClock(), UInt64.MAX)
+
+
+struct _Caller(Movable):
+    """A plain HTTPS client of the listener, with or without a host
+    certificate."""
+
+    var http: HttpClient[_Tls]
+    var rt: _Rt
+    var base: String
+
+    def __init__(out self, listener: _Listener, cert: Optional[String]) raises:
+        var trust = TlsTrust.from_pem_file(String(TLS) + "root_ca.pem")
+        var identity = Optional[ClientIdentity]()
+        if cert:
+            identity = ClientIdentity(
+                String(CERTS) + cert.value() + "_cert.pem", String(CERTS) + cert.value() + "_key.pem"
+            )
+        var tls = _Tls(KernelTcpConnector.new(), trust^, identity)
+        self.http = HttpClient[_Tls](config=HttpClientConfig.defaults(), connector=tls^)
+        self.rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+        self.base = _url(listener)
+
+    def post(mut self, path: String, body: String) raises -> Tuple[Int, String]:
+        var headers = HeaderMap()
+        headers.append("Content-Type", "application/json")
+        var request = build_request_with_body(
+            method_post(), Url.parse(self.base + path), headers^, BytesBody.from_str(body)
+        )
+        ref reactor = self.rt.reactor()
+        var response = self.http.send_buffered[_Rt](request^, reactor)
+        var text = String(unsafe_from_utf8=Span(response.body.bytes_ref()))
+        return (Int(response.status), text^)
+
+    def get(mut self, path: String) raises -> Tuple[Int, String]:
+        var request = build_get_request(Url.parse(self.base + path), HeaderMap())
+        ref reactor = self.rt.reactor()
+        var response = self.http.send_buffered[_Rt](request^, reactor)
+        var text = String(unsafe_from_utf8=Span(response.body.bytes_ref()))
+        return (Int(response.status), text^)
+
+
+def _interval_ms(fx: Fixture) -> UInt64:
+    return fx.registry.heartbeat_interval() // 1_000_000
+
+
+def test_the_mojo_agent_is_registered_and_heard_over_tls() raises:
+    """The agent's hello is welcomed (epoch 1, the pool's interval) and its
+    heartbeat taken; the registry holds `farm-1` live."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var agent = _agent_of(listener, "farm_1", "farm-1")
+    var welcomed = agent.tick()
+    assert_false(welcomed.fatal)
+    assert_true(welcomed.note.value() == Note.registered(1, _interval_ms(fx)))
+    var beat = agent.tick()
+    assert_false(beat.fatal)
+    assert_equal(beat.after_ms, _interval_ms(fx), "the heartbeat was taken")
+    var own = fx.registry.own_host(host("farm-1"))
+    assert_true(own.value().host.state == HostState.Live)
+    _finish(listener, drain)
+
+
+def test_no_certificate_is_401_and_a_wrong_method_405() raises:
+    """Without a certificate each route is 401 with the exact body; with one,
+    a GET of the hello route is 405 with no body."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var bare = _Caller(listener, Optional[String]())
+    for path in [HELLO_PATH, HEARTBEAT_PATH, DISPATCH_PATH]:
+        var got = bare.post(String(path), hello("farm-1").encode())
+        assert_equal(got[0], 401)
+        assert_equal(got[1], '{"error":"host-certificate-required"}')
+    var certified = _Caller(listener, Optional[String]("farm_1"))
+    var wrong = certified.get(String(HELLO_PATH))
+    assert_equal(wrong[0], 405)
+    assert_equal(wrong[1], "")
+    var admitted = certified.post(String(HELLO_PATH), hello("farm-1").encode())
+    assert_equal(admitted[0], 200, admitted[1])
+    _finish(listener, drain)
+
+
+def test_another_hosts_certificate_is_403_and_fatal() raises:
+    """`farm-2`'s certificate saying hello as `farm-1` is 403
+    `certificate-host-mismatch`, fatal to the agent, and admits no one."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var agent = _agent_of(listener, "farm_2", "farm-1")
+    var step = agent.tick()
+    assert_true(step.fatal, "a certificate of another host is fatal to the agent")
+    var raw = _Caller(listener, Optional[String]("farm_2"))
+    var got = raw.post(String(HELLO_PATH), hello("farm-1").encode())
+    assert_equal(got[0], 403)
+    assert_equal(got[1], '{"error":"certificate-host-mismatch"}')
+    assert_false(Bool(fx.registry.own_host(host("farm-1"))))
+    assert_false(Bool(fx.registry.own_host(host("farm-2"))))
+    _finish(listener, drain)
+
+
+def _refused(listener: _Listener, cert: String, key: String) raises -> Bool:
+    """Whether a hello as `farm-1` over a connection presenting `cert` gets
+    no answer at all."""
+    var transport = _transport(listener, cert, key)
+    try:
+        _ = transport.post(String(HELLO_PATH), hello("farm-1").encode())
+    except:
+        return True
+    return False
+
+
+def test_a_host_certificate_of_the_wrong_shape_is_refused() raises:
+    """Each certificate of the wrong shape, though it chains to the host CA,
+    gets no answer; so does a client certificate of another CA; and no host
+    is admitted. The good certificate is then answered."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    for name in ["authority", "server_too", "no_usage", "two_names", "no_name", "bad_id"]:
+        var cert = String(CERTS) + String(name) + "_cert.pem"
+        var key = String(CERTS) + String(name) + "_key.pem"
+        assert_true(_refused(listener, cert, key), String(name))
+    assert_true(
+        _refused(listener, String(TLS) + "client_cert.pem", String(TLS) + "client_key.pem"),
+        "a certificate of another CA",
+    )
+    assert_false(Bool(fx.registry.own_host(host("farm-1"))))
+    assert_false(
+        _refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"),
+        "the host certificate is answered",
+    )
+    _finish(listener, drain)
+
+
+def test_a_handshake_timeout_of_zero_answers_nothing() raises:
+    """A handshake timeout of 0 has passed at the handshake's first wait: the
+    connection closes and the request fails."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var limits = Limits.default()
+    limits.handshake_timeout_ms = 0
+    var listener = _start_with(fx, drain, limits)
+    assert_true(_refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"))
+    _finish(listener, drain)
+
+
+def test_one_request_per_connection_closes_each() raises:
+    """With `max_requests` 1 every answer closes its connection, and the
+    agent's hello, heartbeat and next heartbeat each go over a new one."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var limits = Limits.default()
+    limits.max_requests = 1
+    var listener = _start_with(fx, drain, limits)
+    var agent = _agent_of(listener, "farm_1", "farm-1")
+    assert_true(agent.tick().note.value() == Note.registered(1, _interval_ms(fx)))
+    assert_equal(agent.tick().after_ms, _interval_ms(fx))
+    assert_equal(agent.tick().after_ms, _interval_ms(fx))
+    _finish(listener, drain)
+
+
+def test_a_reload_serves_the_next_connections() raises:
+    """After a reload to a certificate of another CA, the agent (trusting the
+    first CA) is not answered; after a reload back it is; a reload of a key
+    that is not the certificate's raises and changes nothing."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var good = String(CERTS) + "farm_1_cert.pem"
+    var good_key = String(CERTS) + "farm_1_key.pem"
+    listener.reload(_text(String(TLS) + "other_leaf_cert.pem"), _text(String(TLS) + "other_leaf_key.pem"))
+    assert_true(_refused(listener, good, good_key), "the other CA's server certificate is served")
+    listener.reload(_text(String(TLS) + "leaf_cert.pem"), _text(String(TLS) + "leaf_key.pem"))
+    assert_false(_refused(listener, good, good_key), "the first certificate is served again")
+    var failed = False
+    try:
+        listener.reload(_text(String(TLS) + "leaf_cert.pem"), _text(String(TLS) + "other_leaf_key.pem"))
+    except:
+        failed = True
+    assert_true(failed, "a key that is not the certificate's is refused")
+    assert_false(_refused(listener, good, good_key), "and the certificate in place stays")
+    _finish(listener, drain)
+
+
+def test_a_drain_closes_an_idle_connection_and_waits_for_it() raises:
+    """A connection stays open after its answer, holding its place; once the
+    drain began it closes, the drain returns with nothing cut, and the
+    listener takes no new connection."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var raw = _Caller(listener, Optional[String]("farm_1"))
+    var got = raw.post(String(HELLO_PATH), hello("farm-1").encode())
+    assert_equal(got[0], 200)
+    assert_equal(drain.running(), 1, "the kept-alive connection holds its place")
+    drain.begin()
+    assert_equal(drain.finish(ManualClock(), UInt64.MAX), 0)
+    assert_true(_refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"))
+    listener.stop()
+    _ = raw^
+
+
+def test_a_cut_ends_a_handshake_and_the_drain_waits_for_it() raises:
+    """A client that connects and sends nothing holds its place through the
+    drain's deadline (a handshake is not idle); the cut ends it, and the
+    drain's wait returns only once it gave its place back."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var silent = TcpStream.connect_loopback[NoopSink](reactor, listener.port())
+    for _ in range(_SPIN_CAP):
+        if drain.running() == 1:
+            break
+    assert_equal(drain.running(), 1, "the silent connection was accepted")
+    drain.begin()
+    assert_equal(drain.finish(ManualClock(), UInt64(0)), 1, "at the deadline it still runs")
+    drain.cut()
+    assert_equal(drain.finish(ManualClock(), UInt64.MAX), 0)
+    listener.stop()
+    _ = silent^
+
+
+def test_a_connection_past_the_limit_waits_for_a_place() raises:
+    """With `max_connections` 1, an open connection takes the only place;
+    once it closes, the next connection is served."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var limits = Limits.default()
+    limits.max_connections = 1
+    var listener = _start_with(fx, drain, limits)
+    var first = _Caller(listener, Optional[String]("farm_1"))
+    assert_equal(first.post(String(HELLO_PATH), hello("farm-1").encode())[0], 200)
+    assert_equal(drain.running(), 1)
+    _ = first^
+    var second = _Caller(listener, Optional[String]("farm_1"))
+    assert_equal(second.post(String(HELLO_PATH), hello("farm-1").encode())[0], 200)
+    _finish(listener, drain)
+
+
+def _head(text: String) -> HeadersParseOutcome:
+    var bytes = List[UInt8]()
+    for b in text.as_bytes():
+        bytes.append(b)
+    return parse_request_head(Span(bytes), ParseLimits.defaults())
+
+
+def test_a_head_the_listener_does_not_serve() raises:
+    """A head the parser refuses is answered with its status, a chunked body
+    411; a head the listener serves has no refusal."""
+    assert_equal(head_refusal(_head("GARBAGE\r\n\r\n")).value().status, 400)
+    var chunked = _head("POST /v1/agent/hello HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
+    assert_equal(head_refusal(chunked).value().status, 411)
+    assert_false(Bool(head_refusal(_head("POST /v1/agent/hello HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n"))))
+
+
+def test_the_answer_text() raises:
+    """An answer with a body names its type and length; a 405 says what it
+    allows; a closing one says so; an unknown method is named `OTHER`."""
+    var json = answer_text(Reply(200, "Pragma: no-cache\r\n", "{}"), False)
+    assert_equal(
+        json,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nPragma: no-cache\r\n\r\n{}",
+    )
+    assert_equal(
+        answer_text(Reply.empty(405), True),
+        "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nAllow: POST\r\nConnection: close\r\n\r\n",
+    )
+    var reasons: List[Int] = [400, 401, 403, 404, 409, 411, 413, 429, 431, 503]
+    var texts: List[String] = [
+        "Bad Request",
+        "Unauthorized",
+        "Forbidden",
+        "Not Found",
+        "Conflict",
+        "Length Required",
+        "Payload Too Large",
+        "Too Many Requests",
+        "Request Header Fields Too Large",
+        "Service Unavailable",
+    ]
+    for i in range(len(reasons)):
+        var line = answer_text(Reply.empty(reasons[i]), False)
+        assert_true(line.startswith("HTTP/1.1 " + String(reasons[i]) + " " + texts[i] + "\r\n"), line)
+    assert_equal(method_name(HttpMethod.post()), "POST")
+    assert_equal(method_name(HttpMethod.get()), "GET")
+    assert_equal(method_name(HttpMethod.put()), "OTHER")
+
+
+def main() raises:
+    test_the_mojo_agent_is_registered_and_heard_over_tls()
+    test_no_certificate_is_401_and_a_wrong_method_405()
+    test_another_hosts_certificate_is_403_and_fatal()
+    test_a_host_certificate_of_the_wrong_shape_is_refused()
+    test_a_handshake_timeout_of_zero_answers_nothing()
+    test_one_request_per_connection_closes_each()
+    test_a_reload_serves_the_next_connections()
+    test_a_drain_closes_an_idle_connection_and_waits_for_it()
+    test_a_cut_ends_a_handshake_and_the_drain_waits_for_it()
+    test_a_connection_past_the_limit_waits_for_a_place()
+    test_a_head_the_listener_does_not_serve()
+    test_the_answer_text()
+    print("test_listener: PASS")

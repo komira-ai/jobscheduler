@@ -1,10 +1,10 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
-# The server's start, lanes and drain, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2 and step J26): the
-# workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the store lane of
-# js_store, a Listen lane and a Pass lane of one thread each, the start line that names their sizes, and the drain
-# that waits for the requests running when it begins (crates/js-lease-server/src/program.rs, drain.rs and the drain
-# of listener.rs).
+# The server's start, lanes and drain, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2 and steps J26 and
+# J27): the workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the store lane
+# of js_store, a Listen lane and a Pass lane of one thread each, the start line that names their sizes, the drain
+# that waits for the requests running when it begins and then for the ones it cut, and the shape of a host
+# certificate (crates/js-lease-server/src/program.rs, drain.rs, host_cert.rs and the drain of listener.rs).
 #
 # `buck2 build //src/js_server:js_server` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
@@ -68,9 +68,26 @@ mojo_library(
         "komira//src/uuid:uuid",
         "komira//src/zlib:zlib",
     ],
+    # The host certificates test_host_cert reads: one test CA and the certificates it signed, of each shape.
+    test_data = {
+        "tests/test_host_cert.mojo": {
+            "tests/fixtures/host_certs": ":tests/fixtures/host_certs",
+        },
+    },
     test_srcs = [
         "tests/test_drain.mojo",
+        "tests/test_host_cert.mojo",
         "tests/test_start.mojo",
     ],
+    visibility = ["PUBLIC"],
+)
+
+# The test CA's certificate, and the host certificates it signed (PEM, DER and their throwaway keys), which the
+# tests of this package and of src/js_agent_service stage (test_data); exported by reference, so they stay at their
+# path. tests/fixtures/host_certs/README.md says how they were made.
+export_file(
+    name = "tests/fixtures/host_certs",
+    src = "tests/fixtures/host_certs",
+    mode = "reference",
     visibility = ["PUBLIC"],
 )

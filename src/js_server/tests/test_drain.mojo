@@ -11,6 +11,10 @@
 #     `serve_returns_after_the_cut_connections_are_dropped`) counts the
 #     request still running, which the stop then cuts: its task ends
 #     cancelled, and it is no longer counted;
+#   * a drain whose time is up returns only once a cut request that runs on
+#     a thread of its own, as a connection does, has read the cut and given
+#     its place back (the second, unbounded wait of `accept_all`, which
+#     `serve_returns_after_the_cut_connections_are_dropped` asserts);
 #   * a drain with nothing running returns at once, having cut nothing;
 #   * a drain timeout too long to count in nanoseconds (`UInt64.MAX` ms, on a
 #     clock that already reads past 0) waits without a limit for the running
@@ -20,7 +24,8 @@
 #     with what is still running.
 #
 # No case reads the time or sleeps: the drain's deadline is on a
-# `ManualClock`, and the requests finish when they see the drain begin.
+# `ManualClock`, and the requests finish when they see the drain begin (or,
+# for the request on its own thread, the cut).
 # =============================================================================
 
 from std.memory import ArcPointer
@@ -32,6 +37,7 @@ from js_config.config import Limits
 from js_state import Fake, Flaw, Store
 
 from async_rt.runtime.io_lane import IoWork
+from async_rt.runtime.named_thread import NamedThread, ThreadBody
 from async_rt.work_stealing.task_cell import (
     OUTCOME_CANCELLED,
     OUTCOME_DONE,
@@ -85,6 +91,33 @@ struct _Request(StealableTask):
 
     def __deinit__(deinit self):
         pass
+
+
+comptime _SPIN_CAP: Int = 1 << 36
+
+
+struct _OwnThread(ThreadBody):
+    """A request on a thread of its own, as a connection runs: it holds its
+    place until it reads the cut, then counts itself finished and lets its
+    place go. One that never sees the cut lets its place go and fails."""
+
+    var running: Optional[Running]
+    var drain: Drain
+    var counts: ArcPointer[_Counts]
+
+    def __init__(out self, var running: Running, drain: Drain, counts: ArcPointer[_Counts]):
+        self.running = Optional[Running](running^)
+        self.drain = drain.copy()
+        self.counts = counts
+
+    def run(mut self) raises:
+        for _ in range(_SPIN_CAP):
+            if self.drain.is_cut():
+                _ = self.counts[].finished.fetch_add(Int64(1))
+                self.running = None
+                return
+        self.running = None
+        raise Error("the request never saw the cut")
 
 
 struct _Call(StoreCall):
@@ -157,6 +190,24 @@ def test_a_drain_whose_time_is_up_counts_the_request_still_running_which_is_cut(
     _ = server^
 
 
+def test_a_drain_returns_only_after_a_cut_request_gave_its_place_back() raises:
+    """A drain timeout of 0 and a request on a thread of its own that ends
+    only when it reads the cut: the drain answers that it cut one request,
+    and returns only after that request counted itself finished and let its
+    place go."""
+    var server = _server(UInt64(0))
+    var counts = ArcPointer(_Counts())
+    var thread = NamedThread[_OwnThread]("js-test-cut", _OwnThread(_admit(server), server.requests, counts))
+    assert_false(server.requests.is_cut())
+    var cut = server.drain(ManualClock())
+    assert_equal(cut, 1)
+    assert_true(server.requests.is_cut())
+    assert_equal(counts[].finished.load(), Int64(1))
+    assert_equal(server.requests.running(), 0)
+    _ = thread.join()
+    _ = server^
+
+
 def test_a_drain_with_nothing_running_returns_at_once() raises:
     """No request runs: the drain cuts nothing and refuses what comes after."""
     var server = _server(UInt64(10000))
@@ -204,11 +255,16 @@ def test_each_admitted_request_is_counted_until_it_ends() raises:
     assert_equal(drain.finish(clock, UInt64(0)), 0)
     drain.begin()
     assert_true(drain.draining())
+    assert_false(drain.is_cut())
+    drain.cut()
+    drain.cut()
+    assert_true(drain.is_cut())
 
 
 def main() raises:
     test_a_drain_finishes_the_running_requests_and_refuses_new_ones()
     test_a_drain_whose_time_is_up_counts_the_request_still_running_which_is_cut()
+    test_a_drain_returns_only_after_a_cut_request_gave_its_place_back()
     test_a_drain_with_nothing_running_returns_at_once()
     test_a_drain_timeout_too_long_to_count_waits_for_the_running_request()
     test_each_admitted_request_is_counted_until_it_ends()

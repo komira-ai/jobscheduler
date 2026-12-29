@@ -1,0 +1,105 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The agent service of the lease server, in Mojo (docs/design/mojo-jobscheduler.md, sections 2.2 and 3.2, step J27):
+# the agent routes over the registry of js_registry for a server with no job tables (hello, heartbeat and the
+# dispatch poll's session check), their refusal answers and the hello rate limit, and the agent listener (TLS with
+# the host certificate through komira's http_core, HTTP/1.1, the connection limits and the drain of js_server). The
+# port of crates/js-lease-server/src/agent_api.rs, agent_api/{dispatch,limit,refused}.rs, rate.rs, tls.rs and the
+# agent listener of listener.rs.
+#
+# `buck2 build //src/js_agent_service:js_agent_service` runs every test of `test_srcs` and the examples of README.md,
+# and makes the package only once they all pass.
+mojo_library(
+    name = "js_agent_service",
+    srcs = glob(["js_agent_service/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on: js_registry, js_server and their
+    # closures, and the TLS library under http_core.
+    deps = [
+        "//src/js_caps:js_caps",
+        "//src/js_config:js_config",
+        "//src/js_elastic:js_elastic",
+        "//src/js_hostbook:js_hostbook",
+        "//src/js_registry:js_registry",
+        "//src/js_server:js_server",
+        "//src/js_state:js_state",
+        "//src/js_store:js_store",
+        "//src/js_types:js_types",
+        "//src/js_whole:js_whole",
+        "//src/js_wire:js_wire",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/cli_flags:cli_flags",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/datetime:datetime",
+        "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
+        "komira//src/db_sqlite:db_sqlite",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/retry:retry",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/sync:sync",
+        "komira//src/toml:toml",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+        "komira//third_party/s2n-tls:s2n",
+    ],
+    # The test CA's host certificates (js_server) and the TLS certificates of komira's http_core: the server's
+    # `localhost` certificate and the CA its clients trust, and a client certificate of another CA.
+    test_data = {
+        "tests/test_listener.mojo": {
+            "src/http_core/tests/fixtures/tls/client_cert.pem": "komira//src/http_core:tests/fixtures/tls/client_cert.pem",
+            "src/http_core/tests/fixtures/tls/client_key.pem": "komira//src/http_core:tests/fixtures/tls/client_key.pem",
+            "src/http_core/tests/fixtures/tls/leaf_cert.pem": "komira//src/http_core:tests/fixtures/tls/leaf_cert.pem",
+            "src/http_core/tests/fixtures/tls/leaf_key.pem": "komira//src/http_core:tests/fixtures/tls/leaf_key.pem",
+            "src/http_core/tests/fixtures/tls/other_leaf_cert.pem": "komira//src/http_core:tests/fixtures/tls/other_leaf_cert.pem",
+            "src/http_core/tests/fixtures/tls/other_leaf_key.pem": "komira//src/http_core:tests/fixtures/tls/other_leaf_key.pem",
+            "src/http_core/tests/fixtures/tls/root_ca.pem": "komira//src/http_core:tests/fixtures/tls/root_ca.pem",
+            "tests/fixtures/host_certs": "//src/js_server:tests/fixtures/host_certs",
+        },
+    },
+    # The Mojo agent (its session and its transport), which the wire tests run against the listener.
+    test_deps = [
+        "//src/js_agent_core:js_agent_core",
+    ],
+    test_srcs = [
+        "tests/test_limit.mojo",
+        "tests/test_listener.mojo",
+        "tests/test_refused.mojo",
+        "tests/test_routes.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
