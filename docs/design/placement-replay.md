@@ -115,7 +115,8 @@ lets such a change through without a baseline edit. The floors keep the gate fro
 is small: 60 host-seconds is one host over its capacity for a minute (twelve samples), 3,600 run-seconds one run
 waiting an hour. The over-booking floor was 600 host-seconds until the runs of section 5: there it let the placer of
 #1567 stand 35 % longer above capacity at night (1,060 host-seconds against 785) without failing, as 600 is three
-quarters of the night's baseline. A floor only has to cover a figure near zero, and the recorded parts' figures are not.
+quarters of the night's baseline. A floor only has to cover a figure near zero, and the day's parts' figures are not; in the incident's hours the hosts
+stand above their memory for 30 host-seconds, and there the floor governs.
 
 A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
 prints them, in that file's format, when it fails) and says in its body why they moved.
@@ -187,8 +188,8 @@ above their capacity for 1,440 host-seconds and its runs waited 49,008 run-secon
 9,330,200 run-seconds. No host stood above its capacity plus its swap.
 
 The file was written before the runs' waiting was a field of the format: its hosts wait nothing (section 2), and its
-windows read their busy cores. Converted again from the same export, the same runs carry their waiting and the file is
-otherwise the same, line for line.
+windows read their busy cores. A conversion of the same export with the field, made once to measure the parts with
+waiting and not committed, gave the same runs line for line, each with its waiting.
 
 What the file keeps, to stay small (14 MB compressed; 105,451 runs):
 
@@ -213,10 +214,10 @@ CPU, so a host 60 cores busy whose tasks waited 90 % of the window read 114 core
 1,346,623 run-seconds in all (3,581 of the hours' 7,894 runs waited over a minute; the runs file's own wait times).
 
 - **Hosts 1, 2 and 3** of the conversion (numbered by their names, the ten 112-core hosts being the pool's only hosts
-  that ran work in the export): of the ten, the three on which the most of the server's refusals for CPU in minutes
-  under 85 % busy would have fitted had the waiting counted only beyond the idle cores (45, 43 and 42 such refusals, of
-  the ten hosts' 390, read from the server's log of 14:00Z to 16:00Z). The hosts refused at about the same rate, so the
-  three stand for the rest.
+  that ran work in the export). Of the server's logged refusals for CPU in the minutes a host was under 85 % busy, 390
+  over the ten hosts would have fitted had the waiting counted only beyond the idle cores (read from the server's log of
+  14:00Z to 16:00Z); these three had the most, 45, 43 and 42 (a fourth host also had 42). The hosts refused at about
+  the same rate, so the three stand for the rest.
 - Of the runs that ended before the opening, only the last 288 of each class, target class and kind, as for the day's
   file. 9.6 MB compressed; 69,859 runs.
 - Converted from a read-only export of the store's rows of every allocation freed from 2026-12-28 13:00Z to 2026-12-29
