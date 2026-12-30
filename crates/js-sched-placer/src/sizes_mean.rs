@@ -1,7 +1,8 @@
 //! The flat figure of a job's memory term (`docs/design/memory-host-charge.md`, section 3.4): what
 //! a host's memory sum (`crate::engine`'s `memory_sum`) charges, for as long as it runs, a job none
 //! of whose class, target class, target kind class and kind has a memory curve with a point at its
-//! age.
+//! age, or whose chain of those classes ends, before any curve, at a class whose runs measured a
+//! memory figure and whose profile keeps no run ([`JobSizes::measured_memory`]).
 
 use js_jobs::JobRecord;
 use js_sizing::{Bounds, Day, Key};
@@ -16,10 +17,11 @@ pub(crate) struct MeanKeys {
     /// Its class's key ([`JobSizes::key_of`]).
     pub(crate) own: Key,
     /// Its target class's key ([`JobSizes::target_key_of`]): the class whose rows charge it while
-    /// its own class has kept no memory run.
+    /// its own class has kept no memory run and measured no memory figure.
     pub(crate) target: Option<Key>,
     /// Its target kind class's key ([`JobSizes::target_kind_key_of`]): the class whose rows charge
-    /// it while neither its own class nor its target class has kept a memory run.
+    /// it while neither its own class nor its target class has kept a memory run or measured a
+    /// memory figure.
     pub(crate) target_kind: Option<Key>,
     /// Its fallback class's key ([`JobSizes::fallback_key_of`]).
     pub(crate) fallback: Option<Key>,
@@ -50,15 +52,37 @@ impl JobSizes {
     /// that memory; else the cold memory set for its operating system, else the server's
     /// (`cold_memory_bytes`). No margin, step, least booking or kill floor.
     pub(super) fn mean_memory_under(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
-        let summaries = self.sizing();
-        let mean = |key: &Key| summaries.mean_memory(key, day);
-        let stand_in = |key: &Key| mean(key).filter(|memory| *memory < bounds.host_memory);
-        let own = mean(&keys.own).map(|memory| memory.min(bounds.host_memory));
-        own.or_else(|| keys.target.as_ref().and_then(stand_in))
-            .or_else(|| keys.target_kind.as_ref().and_then(stand_in))
-            .or_else(|| keys.fallback.as_ref().and_then(stand_in))
-            .or_else(|| stand_in(&keys.client))
+        let chain = [
+            Some(&keys.own),
+            keys.target.as_ref(),
+            keys.target_kind.as_ref(),
+            keys.fallback.as_ref(),
+            Some(&keys.client),
+        ];
+        let mut chain = chain.into_iter().flatten();
+        chain
+            .find_map(|key| self.measured_memory(keys, key, day, bounds))
             .unwrap_or_else(|| self.cold_memory_on(&keys.os, bounds))
+    }
+
+    /// The flat figure the class `key`, one of the classes `keys` name, gives on `day` under
+    /// `bounds`, as [`JobSizes::mean_memory_under`] reads it: the plain mean of its last 32 memory
+    /// samples ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has for the
+    /// job's own class and only below that memory for any other. `None` when its fresh summary
+    /// holds no such figure: no run of the class measured a memory the job may be charged.
+    pub(super) fn measured_memory(
+        &self,
+        keys: &MeanKeys,
+        key: &Key,
+        day: Day,
+        bounds: &Bounds,
+    ) -> Option<u64> {
+        let mean = self.sizing().mean_memory(key, day);
+        if *key == keys.own {
+            mean.map(|memory| memory.min(bounds.host_memory))
+        } else {
+            mean.filter(|memory| *memory < bounds.host_memory)
+        }
     }
 
     /// The plain mean of the last 32 memory samples of `key`'s class on `day`, in bytes
