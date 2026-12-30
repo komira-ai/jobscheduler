@@ -68,7 +68,7 @@ the largest figure in it. A job is 0 only past the end of the curve it is read b
 CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
 a job none of whose class, target class and kind has a kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
 `None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of
-periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the flat figure. For memory it is a job whose own class has kept a run and that is older than every one of them, or exactly as old as the longest; or a job whose own class has kept no run and none of whose target class and kind has a curve with a point at its age. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the flat figure. For memory it is a job whose own class has kept a run and that is older than every one of them, or exactly as old as the longest; or a job whose own class has kept no run and none of whose target class and kind has a curve with a point at its age; or a job whose chain ends, before any curve, at a class whose runs measured a memory figure (below). The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
 runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its target class's, its kind's, its client's, and the cold CPU (22 cores by default,
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
 target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
@@ -84,6 +84,17 @@ one engine-sized target had kept no run, since every one of the 78 that ended in
 and they were charged their kind's curve, 3.3 to 4.3 GB to their third minute, whose last 64 runs were short compiles; the
 target's 64 last compiles of the same test files had held 9,460 to 11,840 MiB for 539 to 1,130 s
 (`crates/js-sched-placer/src/memory_target_kind_tests.rs`).
+
+For memory, a class of the chain (its own, its target class, its target kind class, its kind) that has kept no run but whose
+runs measured a memory figure (its fresh summary holds a mean, `JobSizes::measured_memory`) ends the chain: no class after it
+is read, and a job none of whose classes before it has a curve has no curve, so it is charged, for as long as it runs, the most
+that class's last 32 runs measured (`Summaries::max_memory`, the largest of its summary's memory samples), with no margin. Such a class is one the profiles' bound dropped (they hold at most 256 MiB, `PROFILE_BYTES`, and drop the
+classes whose last run ended earliest, while the summaries keep them), or one none of whose runs recorded a whole memory
+series. A job whose own class measured is therefore never charged as a new action: it is charged the most its own runs held,
+and a new action whose target class measured is charged the most its target class's runs held, not its target kind class's
+curve
+([memory-host-charge.md](memory-host-charge.md), section 6, step G, "When the profiles' bound drops a class";
+`crates/js-sched-placer/src/memory_own_dropped_tests.rs`).
 
 ## 4. The host sum
 

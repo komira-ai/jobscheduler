@@ -1,14 +1,15 @@
 # The placement replay gate: recorded farm runs placed again by the placer, measured both ways
 
-Status: built. Two parts of a recorded day of the farm's runs are checked in with their baselines, and the gate runs in
-the Buck2 test `//crates/js-cpu-replay:test`, which depends on `js-sched-placer` and `js-sizing` and so runs again
-whenever either changes. The replay's tests on made-up runs also run in `ci.yml`'s test and coverage jobs; the two
-recorded parts do not (section 4, run time).
+Status: built. Two parts of a recorded day of the farm's runs, and a third part of an incident's recorded runs, are
+checked in with their baselines, and the gate runs in the Buck2 test `//crates/js-cpu-replay:test`, which depends on
+`js-sched-placer` and `js-sizing` and so runs again whenever either changes. The replay's tests on made-up runs also run
+in `ci.yml`'s test and coverage jobs; the three recorded parts do not (section 4, run time).
 
 Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` and the `runs` command (an export of the
 job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
-`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` (the recorded runs), and
-`tests/fixtures/placement.evening.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
+`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` and
+`tests/fixtures/placement.incident.runs.gz` (the recorded runs), and `tests/fixtures/placement.evening.baseline`,
+`tests/fixtures/placement.incident.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
 them to).
 
 ## 1. Why
@@ -43,8 +44,9 @@ cold memory of 4 GiB, a CPU slack of 1.1), over the job tables on the in-memory 
   `js_host_memory_capacity_bytes` reports, so the replay books all of it) and its swap.
 - **The class profiles** are bounded as the server bounds them: by the budget of a quarter of the memory limit of
   the server the runs were recorded on (its `MemTotal`, 30.4 GiB, with no container limit, so 7.6 GiB), kept for the
-  history retention's 90 days, through `SchedPlacer::with_profile_budget`. The baselines were written on main, whose
-  placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`) whatever the replay built it with. The report prints what
+  history retention's 90 days, through `SchedPlacer::with_profile_budget`. The day's baselines were written on main,
+  whose placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`) whatever the replay built it with; the incident's
+  (section 6) under the budget. The report prints what
   the profiles held against the budget and how many classes were let go, and the gate fails a part in which any class
   was let go or the profiles went over their budget (classes a job names are never let go, so over the budget means
   the classes the replay holds in use do not fit): a replay placer that bounds nothing could not show a class's curve
@@ -115,7 +117,7 @@ curve or after its end; then the runs with the most of it, with the class, how t
 peak of its booked curve, what it held and how long. The table is the build action's output of
 `//crates/js-cpu-replay:test`'s `placement_replay` test.
 
-Measured at the placer before komira-ai/jobscheduler#1593 (both parts of section 6; main's row of section 5): in the evening 6 of the 93 held runs with runs placed
+Measured at the placer before komira-ai/jobscheduler#1593 (the day's two parts of section 6; main's row of section 5): in the evening 6 of the 93 held runs with runs placed
 behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
 at most 9 s; none by more than 60 s. A host's later charged sum exceeded the sum it admitted against after 434 of 1,182
 admissions in the evening (16,430 host-s, at most 30 GiB) and 731 of 2,824 at night (8,605 host-s, at most 228 GiB);
@@ -156,11 +158,14 @@ A pull request that knowingly changes the figures writes the report's figures in
 prints them, in that file's format, when it fails) and says in its body why they moved.
 
 **Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
-run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases take a few
-seconds. Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
+of the day run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases
+take a few seconds. The incident's part (section 6) takes about 12 minutes on its own, on one core of a build host.
+With it, the test is longer: the PR check of the commit that added it waited on the test alone for 48 minutes (the
+build's log, from its first wait line on the test to its last). Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
 night part at the baseline's commit (100 in the evening), where the farm had 1,238 waiting at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
-build, it would take hours, so their nextest runs leave the two parts out (`.config/nextest.toml`'s default filter)
+build, it would take hours, so their nextest runs leave the parts out (`.config/nextest.toml`'s default filter, by the
+`the_recorded_farm_` names of their tests)
 and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
 farm's cache.
 
@@ -168,7 +173,9 @@ farm's cache.
 recorded day took 15 minutes, with its busiest hours still to come.
 So the gate measures two parts of the recorded day, each opening where the farm had next to no run waiting, so that a
 part starts as the farm stood (section 6), and it samples the hosts: three of the pool's ten busy hosts, with the runs they
-ran (each host carries the load it really carried, so a sampled host is as full as the farm's were).
+ran (each host carries the load it really carried, so a sampled host is as full as the farm's were). The incident's part
+is cut otherwise, for the reasons section 6 gives: ninety minutes on every host of the pool, opening with the runs the
+farm had waiting.
 
 ## 5. What it catches
 
@@ -229,7 +236,8 @@ against 15,041): CPU keeps the survivor mean.
 ## 6. The trace: its source, and how to refresh it
 
 The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
-16:00Z teaches the placer, and the gate measures two parts of what follows.
+16:00Z teaches the placer, and the gate measures two parts of what follows. A third part, an incident's, has runs of its
+own (below).
 
 - **The evening**, 2026-12-28 17:00Z to 21:00Z (opening at 16:00Z): the burst of 19:20-19:31Z, when about forty new test
   targets with no runs of their own were sized from their kind's curve (5.49 GB at 174 s) and really held 6-22 GB for
@@ -254,6 +262,46 @@ What the file keeps, to stay small (14 MB compressed; 105,451 runs):
   The rest teach nothing the placer still holds, but a class's failed runs count among its 288 though they teach
   nothing, so a class with many recent failures keeps less of its history than the farm's placer had.
 
+**The coverage compiles' incident** has a file of its own (`placement.incident.runs.gz`, 39 MB compressed; 278,020 runs)
+and a part of its own, 2026-12-29 21:00Z to 22:30Z (opening at 20:00Z), held to `placement.incident.baseline`. A build
+host took coverage compiles whose own classes and target classes the profiles' bound (`PROFILE_BYTES`, 256 MiB) had
+dropped while their summaries kept them, so they were charged their target kind class's curve, the target's test
+compiles' (4.3 GB to their 400th second, nothing after), while each held 13 to 20 GB
+([memory-host-charge.md](memory-host-charge.md), section 6, step G). The file is cut
+differently from the day's, because the incident needs the bound to drop those classes in the replay as it did on the
+farm:
+
+- **Every host of the pool that ran work** (ten), not a sample. The profiles hold every class the pool's runs teach,
+  whatever host ran them; with three hosts' runs the replay teaches too few classes to fill the bound, and the
+  incident does not happen: on hosts 2, 6 and 10 alone (those the farm packed past their capacity, or capacity plus
+  swap, in the incident) the placer on main stood above no host's capacity.
+- **The runs from 2026-12-29 02:00Z** teach the placer, thinned as the day's are (the last 288 runs of each class,
+  target class and kind before the opening). The coverage compiles last ran at about 14:20Z, and what the pool ran in
+  the hours after them fills the bound. Taught from 10:00Z instead, the replay's profiles keep those classes, and the
+  placer on main and one that charges a measured class its own runs stand above capacity alike (260 and 265
+  host-seconds).
+- **The farm had runs waiting at the opening**, 1,372 at 20:00Z and 1,526 at 21:00Z: it was this busy all evening, so
+  no opening near the incident has next to none. The replay submits them at the opening, as it does any run the farm
+  had not placed by then.
+- **Its cost**: the replay of the part takes about 12 minutes on one core, against a few minutes for each part of the
+  day, and its file is the larger.
+
+As the farm placed them (its runs' recorded memory series summed per host in 10 s buckets), host 10 stood above its
+capacity plus its swap at 21:29Z, and hosts 2 and 6 above their capacity for 750 and 3,620 host-seconds from 20:00Z to
+02:00Z. In the replay the placer on main stands above capacity for 920 host-seconds, at most 30.6 GB, 560 of them on host 10 at 21:22-21:33Z; no host stands
+above its capacity plus its swap, as the replay counts no memory outside the jobs (section 7). That was under the
+256 MiB bound. The placer that charges a job whose memory chain ends at a class that kept no run but measured its
+memory the most that class's runs measured ([memory-host-charge.md](memory-host-charge.md), section 6, step G) stood
+above capacity there for 170 host-seconds, at most 16.1 GB, all on host 9 at 21:37-21:43Z, and kept runs waiting for
+less (2,958,600 run-seconds for room, from 4,601,640).
+
+Under the budget (above), the profiles hold every class the part's runs teach (300 MiB of 7,782 MiB, none let go), so
+the coverage compiles keep their own curves and the incident does not happen: the placer stands above capacity for 330
+host-seconds without that charge and 350 with it (it never applies, and the two are within the gate's tolerance), at
+most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above capacity plus swap.
+`placement.incident.baseline` holds the figures of the placer with both. The part holds the placer to the farm's load
+of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
+
 To refresh it:
 
 1. Export the job store's rows read-only (a `READ ONLY` transaction of `SELECT`s, nothing written): the `job/` and
@@ -277,8 +325,8 @@ To refresh it:
 
 ## 7. Limits
 
-- Three of ten hosts, and two parts of a day: a defect that shows only on other hosts' mixes, or at other hours, is not
-  seen.
+- Three of ten hosts, and two parts of a day, besides the incident's ninety minutes on all ten: a defect that shows only
+  on other hosts' mixes, or at other hours, is not seen.
 - The replay places only runs that ran: a job cancelled or refused before it ran has no series and is left out, and a
   retried job is its last attempt. Whole-host jobs and hosts outside the Linux x86-64 pool are left out.
 - A run whose host recorded no memory series is charged its recorded peak for its whole run; one with no CPU series its

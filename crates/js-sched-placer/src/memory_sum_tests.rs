@@ -421,13 +421,14 @@ fn an_ended_run_is_left_out_of_the_points_past_its_end() {
     assert_eq!(term_of(&older, "ends-old", &at), [1200, 1200, 0].map(mib));
 }
 
-/// Asserts a class with no kept run is its flat figure for as long as the job runs: the class
-/// `plain` records no memory series, so it keeps no memory run, and its three runs peaked at 1, 2
-/// and 6 GiB. A job of it is charged their mean, 3 GiB, from now to the end of its life (at 0, just
-/// before 62 s and at 62 s), not its flat booking (7.5 GiB), a percentile of the peaks, a margin, a
-/// cold figure or nothing once 62 s have passed. Catches each of those.
+/// Asserts a class with no kept run whose runs measured their peaks is the most they measured for
+/// as long as the job runs: the class `plain` records no memory series, so it keeps no memory run,
+/// and its three runs peaked at 1, 2 and 6 GiB. A job of it is charged the largest, 6 GiB, from now
+/// to the end of its life (at 0, just before 62 s and at 62 s), not their mean (3 GiB), its flat
+/// booking (7.5 GiB), a margin on the peak, a cold figure or nothing once 62 s have passed. Catches
+/// each of those.
 #[test]
-fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
+fn a_class_with_no_kept_run_is_the_most_of_its_peaks_for_its_life() {
     let (mut engine, tables) = world(Curves::Shadow);
     for (n, peak) in [GIB, 2 * GIB, 6 * GIB].into_iter().enumerate() {
         let job = peak_run(&tables, (&format!("plain-{n}"), "plain"), peak);
@@ -448,7 +449,7 @@ fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
     let held = sum_of(&mut engine, "a");
     let at = [0, 61_999, 62_000, 10_000_000_000];
-    assert_eq!(term_of(&held, "plain-run", &at), [3 * GIB; 4]);
+    assert_eq!(term_of(&held, "plain-run", &at), [6 * GIB; 4]);
 }
 
 /// Asserts a key never seen takes the server's cold memory for its life: nothing was taught, so the

@@ -27,7 +27,8 @@
 //! is as old as the longest) has no curve: its memory is its flat figure (its class's last 32
 //! samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the server when no history
 //! has one), which the host's memory sum charges for as long as the job runs (`crate::engine`'s
-//! `memory_sum`). A job whose own class has kept no run (a new action) is read by the first, of its
+//! `memory_sum`). A job whose own class has kept no run and measured no memory figure (a new
+//! action) is read by the first, of its
 //! target class's, its target kind class's and (under [`KindCurves::On`]) its kind's, that has a
 //! point at the job's age, and past that curve's end by the next of them that lasts longer
 //! ([`followed_by`]), the curve it is read by once it is that old: a class's runs to finish first
@@ -35,6 +36,16 @@
 //! them, then charged its kin's runs once it is older, with no new placement. A job read by the
 //! last of them, or by one none after it outlasts, ends where that curve's runs end; a job neither
 //! has a point for has no curve and is charged its flat figure as above.
+//!
+//! A class whose profile keeps no memory run but whose runs measured a memory figure (its fresh
+//! summary's mean, [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
+//! drops a class whose last run is hours old once the farm's classes fill it, or none of its runs
+//! recorded a whole series) ends the chain where it stands: no class after it is read, and a job
+//! with no curve before it is charged, as its flat figure for as long as it runs, the most that
+//! class's last 32 runs measured (`js_sizing::Summaries::max_memory`, held at the most memory a
+//! host has), with no margin. A coverage compile whose own runs held 16 GB is so charged what they
+//! held, not its target's test compiles' curve, which its target kind class keeps; a new action
+//! whose target class is so dropped is charged the most its target's coverage compiles held.
 
 use std::collections::BTreeMap;
 
@@ -126,8 +137,11 @@ impl JobSizes {
     /// its own class's alone when that has kept a run (none past its end, and none once the job has
     /// outlived every run: its flat figure); for a class that has kept none it is the first of the
     /// target class's, the target kind class's and the kind's with a point at `age_ms`, followed
-    /// past its end by the next that lasts longer ([`followed_by`]). Whatever a class's checks say,
-    /// a class that has kept a run has its curve.
+    /// past its end by the next that lasts longer ([`followed_by`]). A class of the memory chain
+    /// with no curve but a memory figure its runs measured ([`JobSizes::measured_memory`]) ends the
+    /// chain: no curve after it is read, and a job none of whose classes before it has one has no
+    /// curve (its flat figure). Whatever a class's checks say, a class that has kept a run has its
+    /// curve.
     pub(crate) fn ahead_of(
         &self,
         keys: &MeanKeys,
@@ -168,7 +182,17 @@ impl JobSizes {
                 for key in &chain {
                     self.load(key, resource, now, cache);
                 }
-                let kept = chain
+                // A class whose runs measured a memory figure but whose profile keeps no run of
+                // it (the profiles' bound dropped the class, or no run recorded a whole series)
+                // ends the chain: no class after it is read, and a job with no curve before it
+                // is charged the most that class's recent runs measured, with no margin.
+                let day = day_of(now);
+                let ends = chain.iter().position(|key| {
+                    cache.get(key, resource).is_none()
+                        && self.measured_memory(keys, key, day, bounds).is_some()
+                });
+                let read = &chain[..ends.unwrap_or(chain.len())];
+                let kept = read
                     .iter()
                     .filter_map(|key| Some((*key, cache.get(key, resource)?)));
                 let kept: Vec<(&Key, &ClassCurve)> = kept.collect();
@@ -195,7 +219,10 @@ impl JobSizes {
                         (whole, by)
                     })
                 };
-                let flat = self.mean_memory_under(keys, day_of(now), bounds);
+                let mean = self.mean_memory_under(keys, day, bounds);
+                let ended_by = ends.filter(|_| kept.is_empty());
+                let most = ended_by.and_then(|at| self.sizing().max_memory(chain[at], day));
+                let flat = most.map_or(mean, |most| most.min(bounds.host_memory));
                 (curve, !kept.is_empty(), flat)
             }
         };
