@@ -233,3 +233,6 @@ fn the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds() {
     assert!(PROFILE_BYTES / bytes(&longest[0]) >= 2_000);
     assert!(bytes(&one) < 2_300, "{}", bytes(&one));
 }
+
+#[path = "sizes_profile_use_tests.rs"]
+mod in_use;
