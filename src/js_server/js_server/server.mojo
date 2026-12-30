@@ -11,7 +11,10 @@
 #     use (`host_probe.service_worker_count`), unless the start names a count.
 #     They run the tasks: the listeners and their connections, the routes,
 #     the tick loop. The runtime holds at most one task per connection
-#     (`max_connections`) and `SERVICE_TASKS` more;
+#     (`max_connections`) and `SERVICE_TASKS` more. Its blocking pool is
+#     the smallest komira takes (`BLOCKING_THREADS`, `BLOCKING_QUEUE`), as no
+#     task hands it a job, and its reactor's table holds a registration for
+#     each task and each queued pool job;
 #   * the store lane (js_store): one thread per session of the store. A call
 #     waits in its queue for a session; the queue is sized for a call of each
 #     task and of the two lanes below, and a call past it is refused by name;
@@ -48,6 +51,8 @@ from async_rt.work_stealing.task_cell import StealableTask
 
 from js_server.drain import Drain
 from js_server.lanes import (
+    BLOCKING_QUEUE,
+    BLOCKING_THREADS,
     LISTEN_LANE,
     LaneSizes,
     PASS_LANE,
@@ -87,7 +92,15 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         and Pass lanes. Raises what the part that refuses its size raises."""
         var tasks = Int(limits.max_connections) + SERVICE_TASKS
         var runtime = WorkStealingRuntime[Self.T](
-            WorkStealingConfig(max_tasks=tasks, worker_threads=worker_threads)
+            WorkStealingConfig(
+                blocking_queue=BLOCKING_QUEUE,
+                blocking_threads=BLOCKING_THREADS,
+                # A registration for each task, and the pool's completion
+                # entries, which the table counts too.
+                max_registrations=tasks + BLOCKING_QUEUE,
+                max_tasks=tasks,
+                worker_threads=worker_threads,
+            )
         )
         # Every task, and the one thread of each of the two lanes below, may
         # wait on the store at once.

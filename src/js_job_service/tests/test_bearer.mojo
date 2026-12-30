@@ -15,6 +15,8 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
+from async_rt.ops.waker_sink import NoopSink
+from async_rt.runtime.blocking_runtime import BlockingRuntime
 from http_core.codec.types import HttpRequest, HttpResponse
 from http_server.middleware import RequestContext
 
@@ -30,6 +32,9 @@ from js_job_service.testing import (
     clients,
 )
 
+comptime _Rt = BlockingRuntime[NoopSink]
+"""The runtime whose reactor is handed to `before`, as the serve round hands its own."""
+
 
 def _request(authorization: Optional[String]) -> HttpRequest:
     var req = HttpRequest()
@@ -43,7 +48,9 @@ def _before(
     mut check: Bearer, authorization: Optional[String], mut ctx: RequestContext
 ) raises -> Optional[HttpResponse]:
     var req = _request(authorization)
-    return check.before(req, ctx)
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    return check.before[_Rt](req, ctx, reactor)
 
 
 def _admits(token: String, name: String, role: Role) raises:
@@ -122,7 +129,9 @@ def test_the_name_and_the_role_come_from_the_token_and_not_the_request() raises:
     var req = _request(Optional[String]("Bearer " + String(TOKEN_CI)))
     req.headers[String("client")] = String("ops")
     req.headers[String("role")] = String("operator")
-    var answer = check.before(req, ctx)
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var answer = check.before[_Rt](req, ctx, reactor)
     assert_false(Bool(answer))
     assert_equal(caller_of(ctx).value(), Caller(String("ci"), Role.Client))
 

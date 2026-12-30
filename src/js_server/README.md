@@ -112,6 +112,7 @@ nothing.
 ```mojo module
 from std.testing import assert_equal
 from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.step_io import StepIo
 from async_rt.work_stealing.task_cell import StealableTask, TaskStep
 from clock import ManualClock
 from js_config.config import Limits
@@ -126,7 +127,7 @@ struct Request(StealableTask):
     def __init__(out self):
         pass
 
-    def step(mut self) -> TaskStep[Int]:
+    def step(mut self, mut io: StepIo) -> TaskStep[Int]:
         return TaskStep[Int].done(0)
 
     def __deinit__(deinit self):
