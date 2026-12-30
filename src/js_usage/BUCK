@@ -1,0 +1,135 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The measured usage of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, step J12): the port of the Rust crate
+# `js-usage`, in several steps (the x2 export of the Rust crate is not ported). So far the package holds the node
+# series with its hour rows and its prune, the plain input types of a reading and their conversions to the scheduler's
+# types, the profile key, the ring of runs with its stored row and its fit, the curves in memory, the recorder, the sink
+# seam, the tail counters, the profile store, the history of ended allocations (rows, pages, prune) and the hub. The
+# stored rows are held to the bytes of the files in crates/js-usage/tests/fixtures, which the Rust crate reads as well. The
+# tail counters and the history also run on a Postgres server of the test's own (src/js_state_testdb), as the job store
+# suite does.
+#
+# `buck2 build //src/js_usage:js_usage` runs every test of `test_srcs` and the examples of README.md, and makes the
+# package only once they all pass.
+mojo_library(
+    name = "js_usage",
+    srcs = glob(["js_usage/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # js_state and js_types, and the full transitive closure of the Mojo libraries they build on.
+    deps = [
+        "//src/js_state:js_state",
+        "//src/js_types:js_types",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/datetime:datetime",
+        "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
+        "komira//src/db_sqlite:db_sqlite",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/retry:retry",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+    ],
+    test_srcs = [
+        "tests/test_convert.mojo",
+        "tests/test_curves.mojo",
+        "tests/test_fit.mojo",
+        "tests/test_fixtures.mojo",
+        "tests/test_history_memory.mojo",
+        "tests/test_history_outcome.mojo",
+        "tests/test_history_page.mojo",
+        "tests/test_history_postgres.mojo",
+        "tests/test_history_row.mojo",
+        "tests/test_history_series.mojo",
+        "tests/test_history_store.mojo",
+        "tests/test_hour_row.mojo",
+        "tests/test_hours.mojo",
+        "tests/test_hub_beats.mojo",
+        "tests/test_hub_history.mojo",
+        "tests/test_hub_schedule.mojo",
+        "tests/test_instance_rows.mojo",
+        "tests/test_key.mojo",
+        "tests/test_kits.mojo",
+        "tests/test_node_series.mojo",
+        "tests/test_ordered.mojo",
+        "tests/test_profile_row.mojo",
+        "tests/test_profile_store.mojo",
+        "tests/test_profile_store_rows.mojo",
+        "tests/test_profile_store_shared.mojo",
+        "tests/test_prune.mojo",
+        "tests/test_recorder_bounds.mojo",
+        "tests/test_recorder_ended.mojo",
+        "tests/test_recorder_leases.mojo",
+        "tests/test_recorder_readings.mojo",
+        "tests/test_ring.mojo",
+        "tests/test_sink.mojo",
+        "tests/test_tail_cases.mojo",
+        "tests/test_tail_cases_more.mojo",
+        "tests/test_tail_gate.mojo",
+        "tests/test_tail_postgres.mojo",
+        "tests/test_tail_values.mojo",
+        "tests/test_testkit.mojo",
+        "tests/test_utf8.mojo",
+        "tests/test_varint.mojo",
+    ],
+    # The stored-row fixtures of the Rust crate, staged for the one test that reads them.
+    test_data = {
+        "tests/test_fixtures.mojo": {
+            "src/js_usage/tests/fixtures/ended_before.bin": "//crates/js-usage:tests/fixtures/ended_before.bin",
+            "src/js_usage/tests/fixtures/ended_full.bin": "//crates/js-usage:tests/fixtures/ended_full.bin",
+            "src/js_usage/tests/fixtures/hour.bin": "//crates/js-usage:tests/fixtures/hour.bin",
+            "src/js_usage/tests/fixtures/profile.bin": "//crates/js-usage:tests/fixtures/profile.bin",
+            "src/js_usage/tests/fixtures/tail_count.bin": "//crates/js-usage:tests/fixtures/tail_count.bin",
+            "src/js_usage/tests/fixtures/tail_edges.bin": "//crates/js-usage:tests/fixtures/tail_edges.bin",
+            "src/js_usage/tests/fixtures/tail_sum.bin": "//crates/js-usage:tests/fixtures/tail_sum.bin",
+        },
+        "tests/test_history_postgres.mojo": {
+            "postgres": "//src/js_state_testdb:postgres",
+        },
+        "tests/test_tail_postgres.mojo": {
+            "postgres": "//src/js_state_testdb:postgres",
+        },
+    },
+    # The test server of the Postgres run (src/js_state_testdb) with what it builds on beyond `deps`: supervisor
+    # (initdb and the server are its children).
+    test_deps = [
+        "//src/js_state_testdb:js_state_testdb",
+        "komira//src/supervisor:supervisor",
+    ],
+    visibility = ["PUBLIC"],
+)

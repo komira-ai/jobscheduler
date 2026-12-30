@@ -197,11 +197,12 @@ fn a_new_action_is_charged_at_an_age_what_it_is_charged_once_it_is_that_old() {
 }
 
 /// Asserts a compile whose own action has kept a run is charged that run to its end and nothing
-/// after, though its target's and its kind's runs last longer: its own run held 2,048 MiB for 80 s,
-/// and it is charged 2,048 MiB to its 80th second and 0 from there. Catches the kind's long runs
-/// added past the end of a job whose own run says when it ends.
+/// after it, its target's and kind's runs not following it: its own run held 2,048 MiB for 80 s, so
+/// it is charged 2,048 MiB to its 80th second and 0 from there, also at its 300th second, where
+/// only the kind's long runs reach. Catches a job of an action with a run of its own charged its
+/// kin's long compiles past that run.
 #[test]
-fn an_action_with_a_run_of_its_own_ends_where_that_run_ended() {
+fn an_action_with_a_run_of_its_own_is_charged_nothing_past_that_run() {
     let (mut engine, tables) = farm();
     let run = ("own", &*sql_shell("union_all"), SQL_SHELL);
     teach_run(&mut engine, &tables, run, (EVERY, &[2_048; 10]));
@@ -210,7 +211,8 @@ fn an_action_with_a_run_of_its_own_ends_where_that_run_ended() {
     walk(&mut engine, &[compile], &open, &[], NOW_MS);
     let held = charge(&engine, "skylake-9").unwrap();
     let job = JobId::parse("union_all").unwrap();
-    let at = [0, 79_999, 80_000, 300_000];
+    let at = [0, 79_999, 300_000, KIND_ENDS_MS];
     let terms = at.map(|ms| held.job_at(&job, ms).unwrap());
     assert_eq!(terms, [2_048 * MIB, 2_048 * MIB, 0, 0]);
+    assert_eq!(held.job_at(&job, 80_000), Some(0));
 }

@@ -12,8 +12,8 @@
 //! books or places under [`Curves::Off`] and [`Curves::Shadow`]. Under [`Curves::On`] the placer
 //! reads a class's CPU runs once it has kept one ([`JobSizes::ahead_of`]), to judge the job's CPU
 //! by its curve on the curve hosts (`docs/design/placement-profiles-live.md`), its target class's
-//! when the class has none, and its kind's when neither has one and the kind mode says so
-//! (`super::kind`); under [`Curves::Shadow`] it reads
+//! when the class has none, else its target kind class's (`super::target`), and its kind's when
+//! none has one and the kind mode says so (`super::kind`); under [`Curves::Shadow`] it reads
 //! the same curve only to log each job the curve would place differently from the flat placement
 //! it makes. The four checks gate nothing: each class's are
 //! logged with its check line and counted on `/metrics` ([`JobSizes::curve_counts`]). Their
@@ -48,9 +48,11 @@
 //! can be read beside what the run recorded. It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
-//! no memory curve for the class. The profiles of all classes hold at most
-//! [`bound::PROFILE_BYTES`], each class's bytes counted as it learns; past it the classes whose
-//! last run ended earliest go ([`bound`]). A restart loads them from the sizes the last server
+//! no memory curve for the class. The profiles of all classes hold at most their budget
+//! ([`ProfileBudget`], a share of the server's memory limit), each class's bytes counted as it
+//! learns; past nine tenths of it the classes idle past the history retention are released in the
+//! background, and at the budget the classes whose last run ended earliest are evicted, but never
+//! a class a job queued, placed or running names ([`bound`]). A restart loads them from the sizes the last server
 //! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
 //! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
 //! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
@@ -62,7 +64,7 @@
 //! from them: the host sum of the placer reads it for each job on a curve host.
 //! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
-use js_jobs::{JobRecord, JobResult};
+use js_jobs::{JobId, JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checks, HeldOut, HeldOutWindow, JobCurve, Key,
     MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
@@ -84,6 +86,7 @@ use ahead::prediction_slots;
 pub(super) mod ahead;
 #[path = "sizes_profile_bound.rs"]
 mod bound;
+pub use bound::ProfileBudget;
 #[path = "sizes_profile_curves.rs"]
 mod curves;
 #[path = "sizes_profile_demand.rs"]
@@ -281,7 +284,7 @@ impl ClassProfile {
     }
 }
 
-/// The profiles of every class, holding at most [`bound::PROFILE_BYTES`] bytes in all.
+/// The profiles of every class, holding at most their budget's bytes in all ([`ProfileBudget`]).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Profiles {
     classes: bound::Classes,
@@ -351,6 +354,42 @@ impl Profiles {
     /// Every class that has profiles, in key order.
     pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.classes.keys()
+    }
+
+    /// Takes the place of `replaced`: held to its budget, counting on its counters.
+    pub(super) fn carry_from(&mut self, replaced: &Profiles) {
+        self.classes.carry_from(&replaced.classes);
+    }
+
+    /// Bounds the profiles by `budget`, evicting at once while they hold more than it.
+    pub(super) fn set_budget(&mut self, budget: ProfileBudget) {
+        self.classes.set_budget(budget);
+    }
+
+    /// The background release of the profiles at `now_ms` ([`bound`]); how many classes went.
+    pub(super) fn release(&mut self, now_ms: u64) -> usize {
+        self.classes.release(now_ms)
+    }
+
+    /// Whether `job` names its classes already ([`bound::Classes::name`]).
+    pub(super) fn is_named(&self, job: &JobId) -> bool {
+        self.classes.is_named(job)
+    }
+
+    /// Names the classes `keys` as in use by `job` ([`bound::Classes::name`]).
+    pub(super) fn name(&mut self, job: JobId, keys: Vec<Key>) {
+        self.classes.name(job, keys);
+    }
+
+    /// Lets go the jobs `keep` does not say are queued, placed or running
+    /// ([`bound::Classes::retain_named`]).
+    pub(super) fn retain_named(&mut self, keep: impl Fn(&JobId) -> bool) {
+        self.classes.retain_named(keep);
+    }
+
+    /// What the profiles hold against their budget.
+    pub(super) fn memory(&self) -> crate::telemetry::ProfileMemory {
+        self.classes.memory()
     }
 
     /// Gives the class `key` the memory checks a server kept for it as `checks`, counting its bytes
@@ -621,6 +660,15 @@ impl JobSizes {
         MemoryCurve::of(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
+    /// Drops from the profiles, as their bound drops classes, every class whose last run ended at
+    /// or before `ended_ms`, keeping the others (`bound`); the summaries the flat sizes read keep
+    /// every class. The history keeps profiles.
+    #[cfg(test)]
+    pub(crate) fn drop_profiles_ended_by(&mut self, ended_ms: u64) {
+        let profiles = self.profiles.as_mut().expect("profiles are kept");
+        profiles.classes.bound_to_ended_after(ended_ms);
+    }
+
     /// The memory curve `key`'s class holds, from the class's first kept memory run
     /// ([`MemoryCurve::from_first_run`]), for a job whose flat memory booking is `flat_bytes`, at
     /// `now`: the rows the tests read the memory checks and the sum against. `None`: profiles not
@@ -800,11 +848,15 @@ fn class_changed(stored: &mut Stored, profiles: &Profiles, job: &JobRecord, kind
 }
 
 /// The keys of the other classes a run of `job` teaches: its kind when `kinds` is set (the class
-/// its `size-fallback` label names, [`JobSizes::fallback_key_of`]), and its target class
-/// ([`JobSizes::target_key_of`]), whose memory runs charge a job of a class that has kept none.
+/// its `size-fallback` label names, [`JobSizes::fallback_key_of`]), its target class
+/// ([`JobSizes::target_key_of`]) and its target kind class ([`JobSizes::target_kind_key_of`]),
+/// whose memory runs charge a job of a class that has kept none.
 fn also_of(job: &JobRecord, kinds: bool) -> impl Iterator<Item = Key> {
     let kind = kinds.then(|| JobSizes::fallback_key_of(job)).flatten();
-    kind.into_iter().chain(JobSizes::target_key_of(job))
+    let target = JobSizes::target_key_of(job);
+    kind.into_iter()
+        .chain(target)
+        .chain(JobSizes::target_kind_key_of(job))
 }
 
 #[cfg(test)]

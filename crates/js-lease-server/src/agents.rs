@@ -26,6 +26,7 @@ use std::time::Duration;
 
 use js_agent_wire::{Heartbeat, Hello, Taint};
 use js_registry::{Binding, Credential, OsSessions, Registry};
+use js_sched_placer::sizes::{Curves, ProfileBudget};
 use js_state::Revision;
 use js_types::{HostId, ProviderId};
 use tracing::{error, info, warn};
@@ -44,6 +45,7 @@ use crate::job_expiry::JobLimits;
 use crate::job_sizes::Sizes;
 use crate::job_store::{self, FeedTrim, HistoryTrim, ServerJobs};
 use crate::logs::{self, LogGrants};
+use crate::memory_limit::profile_budget;
 use crate::metrics::Meter;
 use crate::poller::Poller;
 use crate::rate::HelloLimiter;
@@ -264,6 +266,7 @@ fn placed_in(
         job_sources,
         providers,
         dispatch,
+        memory_root,
     } = *agents;
     // An orphan is ended once listed for longer than any job may run.
     let job_limits = job_limits.with_orphan_after(backfill.max_job_wall);
@@ -284,7 +287,19 @@ fn placed_in(
         memory_schedulable_percent = memory.get(),
         "the placement engine books this share of the memory each host reports"
     );
-    let placer = placer(backfill, load, (memory, cold, curves), cold_on, clock);
+    // The class profiles hold at most a share of the server's own memory limit, read now; under
+    // `--placement-curves off` the placer keeps none, so there is nothing to read or log.
+    let profiles = match curves.mode {
+        Curves::Off => ProfileBudget::default(),
+        Curves::Shadow | Curves::On => profile_budget(&memory_root, usage.history_retention_days),
+    };
+    let placer = placer(
+        backfill,
+        load,
+        (memory, cold, curves),
+        (cold_on, profiles),
+        clock,
+    );
     let later: Vec<_> = more.into_iter().map(|more| split(more.pool).0).collect();
     let pools = (pool, later);
     let registry = Registry::with_pools(pools, clock.clone(), OsSessions, placer.clone())

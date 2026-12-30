@@ -330,19 +330,15 @@ fn a_job_with_no_memory_run_of_its_own_is_charged_its_kinds_memory_curve_under_o
     }
 }
 
-/// Asserts that a job that has outlived the runs of its own class is charged its kind's memory
-/// curve read at its age, and its flat figure once it has outlived the kind's too: the class `own`
-/// kept runs of 10 s at 1 GiB, its kind `early` runs of 30 s at 2 GiB. A job of `own` 15 s old is
-/// charged the kind's fifteen points left of 2 GiB (2,147,483,648 bytes) under `on`; a job 40 s
-/// old has no curve and has a kept run; under `shadow` the job 15 s old has no curve. Catches an
-/// outlived job given no curve while another class has a point at its age, and a kind's curve
-/// read from its start rather than from the job's age.
+/// Asserts that a job that has outlived the runs of its own class has no curve, in every kind mode,
+/// and is charged its class's flat figure, not its kind's memory curve: the class `own` kept runs of
+/// 10 s at 1 GiB, its kind `early` runs of 30 s at 2 GiB. A job of `own` 15 s old, and one 40 s old,
+/// have no curve, a kept run and a flat figure of 1 GiB; a job 5 s old is charged its class's five
+/// points left of 1 GiB and nothing after them, with no kind's curve following. Catches an
+/// outlived job, or one within its class's runs, charged the kind's long compiles.
 #[test]
-fn a_job_that_outlived_its_class_s_memory_runs_is_charged_its_kinds_curve_at_its_age() {
-    for (kinds, left) in [
-        (KindCurves::On, Some(vec![2 * GIB; 15])),
-        (KindCurves::Shadow, None),
-    ] {
+fn a_job_that_outlived_its_class_s_memory_runs_is_charged_its_flat_figure_not_its_kinds_curve() {
+    for kinds in [KindCurves::On, KindCurves::Shadow, KindCurves::Off] {
         let tables = Tables::new();
         let mut sizes = sizes_in(kinds);
         for n in 0..3 {
@@ -350,12 +346,14 @@ fn a_job_that_outlived_its_class_s_memory_runs_is_charged_its_kinds_curve_at_its
             assert!(sizes.observe(&own, booked(2000, 4 * GIB)), "own-{n}");
         }
         teach_kind_memory(&mut sizes, &tables, ("early", 3), (30, 2_048));
-        let got = memory_ahead(&sizes, &tables, ("own", "early"), 15_000);
-        assert!(got.has_run, "{kinds:?}");
-        let values = got.curve.map(|curve| curve.values().to_vec());
-        assert_eq!(values, left, "{kinds:?}");
-        let got = memory_ahead(&sizes, &tables, ("own", "early"), 40_000);
-        assert_eq!((got.curve, got.has_run), (None, true), "{kinds:?}");
+        for age_ms in [15_000, 40_000] {
+            let got = memory_ahead(&sizes, &tables, ("own", "early"), age_ms);
+            assert_eq!(
+                (got.curve, got.has_run, got.flat),
+                (None, true, GIB),
+                "{kinds:?} {age_ms} ms old"
+            );
+        }
         let own = memory_ahead(&sizes, &tables, ("own", "early"), 5_000);
         let values = own.curve.map(|curve| curve.values().to_vec());
         assert_eq!(values, Some(vec![GIB; 5]), "{kinds:?}");

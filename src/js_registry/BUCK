@@ -1,0 +1,97 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The registry of hosts that register themselves, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3): the port of
+# the Rust crate `js-registry`. It holds the sessions and credentials, the refusals, the pool settings, a host's load,
+# the whole-host prepare rules, the placer trait, the records and the host view, and the `Registry` with the admission
+# of a hello, the heartbeat, adoption, cordons, marks, taints, node rows and the `static` capacity provider. The tests
+# that ask the engine of the placer where a request is placed wait for the placer package (step J13). It builds on
+# `js_types`, `js_wire`, `js_caps`, `js_whole`, `js_hostbook` and `js_elastic` and their closures, and on komira's
+# `clock`, `crypto` and `sync`.
+#
+# `buck2 build //src/js_registry:js_registry` runs every test of `test_srcs` and the examples of README.md, and
+# makes the package only once they all pass.
+mojo_library(
+    name = "js_registry",
+    srcs = glob(["js_registry/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_caps:js_caps",
+        "//src/js_elastic:js_elastic",
+        "//src/js_hostbook:js_hostbook",
+        "//src/js_types:js_types",
+        "//src/js_whole:js_whole",
+        "//src/js_wire:js_wire",
+        "komira//src/async_api:async_api",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/clock:clock",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+        "komira//src/sync:sync",
+    ],
+    # The conformance suite its capacity tests run on the static provider.
+    test_deps = ["//src/js_elastic_conformance:js_elastic_conformance"],
+    # The bodies release v0.1.208 sent, which the Rust test reads too, in the test's directory, and the package's own
+    # sources, which the architecture test scans for the ways the registry used to place by itself.
+    test_data = {
+        "tests/test_architecture.mojo": {"registry_src/" + source[len("js_registry/"):]: source for source in glob(["js_registry/**/*.mojo"])},
+        "tests/test_previous_release_heartbeat.mojo": {"v0.1.208": "//crates/js-agent-wire:tests/fixtures/v0.1.208"},
+    },
+    test_srcs = [
+        "tests/test_admission.mojo",
+        "tests/test_agent_report.mojo",
+        "tests/test_architecture.mojo",
+        "tests/test_beat.mojo",
+        "tests/test_binding.mojo",
+        "tests/test_capacity.mojo",
+        "tests/test_capacity_caps.mojo",
+        "tests/test_capacity_observe.mojo",
+        "tests/test_check_heartbeat.mojo",
+        "tests/test_config.mojo",
+        "tests/test_cordon.mojo",
+        "tests/test_credential.mojo",
+        "tests/test_disk_floor.mojo",
+        "tests/test_ending.mojo",
+        "tests/test_forget_host.mojo",
+        "tests/test_gpu_passthrough_hello.mojo",
+        "tests/test_heartbeat_reply.mojo",
+        "tests/test_host_certificate.mojo",
+        "tests/test_host_contract.mojo",
+        "tests/test_host_swap.mojo",
+        "tests/test_isa_level.mojo",
+        "tests/test_job_requirements.mojo",
+        "tests/test_judge_hello.mojo",
+        "tests/test_load.mojo",
+        "tests/test_load_seconds.mojo",
+        "tests/test_mac_pool_shape.mojo",
+        "tests/test_memory_percent.mojo",
+        "tests/test_node_cache.mojo",
+        "tests/test_node_rows.mojo",
+        "tests/test_placed_by_hello.mojo",
+        "tests/test_placed_by_hello_latest.mojo",
+        "tests/test_placer.mojo",
+        "tests/test_placer_hooks.mojo",
+        "tests/test_previous_release_heartbeat.mojo",
+        "tests/test_providers_down.mojo",
+        "tests/test_registry_edges.mojo",
+        "tests/test_reported_capacity.mojo",
+        "tests/test_scale_marks.mojo",
+        "tests/test_session.mojo",
+        "tests/test_several_pools.mojo",
+        "tests/test_share_class.mojo",
+        "tests/test_silence.mojo",
+        "tests/test_taint_agent_word.mojo",
+        "tests/test_taint_cleared.mojo",
+        "tests/test_taint_host.mojo",
+        "tests/test_taint_stored.mojo",
+        "tests/test_uncapped_pool.mojo",
+        "tests/test_whole_node_config.mojo",
+        "tests/test_whole_prepare_exclusion.mojo",
+        "tests/test_whole_reasons.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

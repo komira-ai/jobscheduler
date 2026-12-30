@@ -51,7 +51,8 @@ for a class that has a run.
 
 The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
 past the last point any kept run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
-summed at their own ages, and a term ends where the class's runs end. A new job is a job of age 0.
+summed at their own ages, and a term ends where the class's runs end (for memory, where the last of its classes' runs end,
+below). A new job is a job of age 0.
 
 For CPU, a job whose host reported its end (it exited, or was stopped at its wall limit, for its own or its host's memory, or for a failed input) is no
 term from then on. Its allocation is still held, and its flat booking with it, until the host's next listing leaves the
@@ -60,21 +61,39 @@ cancelled and one queued again after its attempt was stopped may still have a co
 their allocation is freed. For memory every job stays a term until then.
 
 A class with no kept run of its own is read as its kin where there is one: for CPU, as its target class's runs, else its
-kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job read by its target class's curve is read by its kind's from where the target's
-ends, when the kind's lasts longer: that is the curve it is read by once it is that old, so it is tested and charged by it
-from the walk that places it. The first of a target's actions to finish are its shortest, and an action that outlives them
-would otherwise be placed as if it ended with them. The joined curve has the longer of the two periods, each point the
-largest figure in it. A job read by its own class's curve is 0 past that class's runs, whatever its kin's last. A job that **has no curve** has, for
+kind's (`--placement-kind-curves`, on by default); for memory, as its target class's, else its kind's (under the same flag). For memory, a job whose own class has kept a run is read by its own class's curve alone: the curve ends where its class's runs end and is 0 past that, and a job that has outlived every one of them (or is exactly as old as the longest) has no curve, so it is charged its class's flat figure for as long as it runs. The target class's and the kind's curves past that point are the target's longest compiles, not this action's: read by them, every small action of a large target was booked at the target's biggest peak at its latest time, and the placer refused nearly every job (`crates/js-sched-placer/src/memory_own_class_tests.rs`). For CPU, a job is read by the first of its classes that has kept a CPU run alone, to the end of that curve and 0 past it, and never by a later one: past an action's own runs its target class's and its kind's curves are their longest runs, which most of the action's jobs never reach, and read by them every young compile would be charged its kin's longest compiles from the walk that places it (`crates/js-sched-placer/src/curve_own_short_tests.rs`). For memory, a job whose own class has kept no run is read by its target class's curve, else its kind's, and past the end of the one it is read by by the next of them that lasts longer, from where the one before it ends: that is the curve it is read by once it is that old,
+so it is tested and charged by it from the walk that places it (a class's runs to finish first are its shortest). The joined curve has the longer of the two periods, each point
+the largest figure in it. A job is 0 only past the end of the curve it is read by, or of the last of the curves that follow it. A job that **has no curve** has, for
 CPU, its flat figure for the first 62 s and nothing after; for memory, its flat figure for as long as it runs. For CPU that is
 a job none of whose class, target class and kind has a kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
 `None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of
-periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the flat figure. For memory it is a job none
-of whose class, target class and kind has a curve with a point at its age: a job older than every kept run of its class, or
-exactly as old as the longest, is read by the next of them that has one. The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
+periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the flat figure. For memory it is a job whose own class has kept a run and that is older than every one of them, or exactly as old as the longest; or a job whose own class has kept no run and none of whose target class and kind has a curve with a point at its age; or a job whose chain ends, before any curve, at a class whose runs measured a memory figure (below). The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
 runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else its target class's, its kind's, its client's, and the cold CPU (22 cores by default,
 never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else its
 target class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
 CPU or its memory, or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
+
+Wherever this section reads a job's target class, for CPU and for memory, for its curve and for its flat figure, it reads its
+target kind class next, before its kind: every action of its target that its kind's program ran, named by the target and
+program words of its history key, before its output path (`target_kind_key_of`, `crates/js-sched-placer/src/sizes_target.rs`).
+A build farm's target class of a coverage compile holds only the target's coverage compiles; its target kind class also holds
+the target's compiles of the same test files without coverage, which the same program compiles. Every run is taught to it.
+MEASURED (the job service's log, a build host thrashing with its swap full and seven compiles killed): the coverage compiles of
+one engine-sized target had kept no run, since every one of the 78 that ended in the seven hours before ended without success,
+and they were charged their kind's curve, 3.3 to 4.3 GB to their third minute, whose last 64 runs were short compiles; the
+target's 64 last compiles of the same test files had held 9,460 to 11,840 MiB for 539 to 1,130 s
+(`crates/js-sched-placer/src/memory_target_kind_tests.rs`).
+
+For memory, a class of the chain (its own, its target class, its target kind class, its kind) that has kept no run but whose
+runs measured a memory figure (its fresh summary holds a mean, `JobSizes::measured_memory`) ends the chain: no class after it
+is read, and a job none of whose classes before it has a curve has no curve, so it is charged, for as long as it runs, the most
+that class's last 32 runs measured (`Summaries::max_memory`, the largest of its summary's memory samples), with no margin. Such a class is one the profiles' bound dropped (they hold at most 256 MiB, `PROFILE_BYTES`, and drop the
+classes whose last run ended earliest, while the summaries keep them), or one none of whose runs recorded a whole memory
+series. A job whose own class measured is therefore never charged as a new action: it is charged the most its own runs held,
+and a new action whose target class measured is charged the most its target class's runs held, not its target kind class's
+curve
+([memory-host-charge.md](memory-host-charge.md), section 6, step G, "When the profiles' bound drops a class";
+`crates/js-sched-placer/src/memory_own_dropped_tests.rs`).
 
 ## 4. The host sum
 
@@ -162,6 +181,14 @@ memory is the 90th-percentile curve of its profile, which no host is charged by.
 - The booked gauges (`js_host_cpu_booked_millicores`, `js_host_memory_booked_bytes`) are the sum at `s = 0` on a host booked by
   curve; the flat bookings stay as `..._flat_...`, and `..._max_...` and `..._max_offset_seconds` give the largest total and
   where it is first reached ([configuration.md](configuration.md), "The metrics port").
+- The line that logs a placement the history sized (`a job the history sized was placed`) says, when the walk that placed the
+  job held its host's memory sum, what the placement did to it: the most the job's memory curve reaches from age 0 and the
+  first offset it does (`memory_peak_bytes`, `memory_peak_offset_ms`), the sum's largest total before and after the job was
+  added (`booked_max_before_bytes`, `booked_max_after_bytes`), the memory the host books (`memory_capacity_bytes`), and whether
+  the walk judged the host's memory by the sum (`memory_judged`). A host whose sum stands over its memory can then be told
+  from the log: a placement whose `booked_max_before_bytes` was already over, or whose jobs are charged more later than when
+  they were placed, is the placer's; one that was within it and whose jobs then held more than their curves is the
+  prediction's.
 - The recorder (`js_host_sum_prediction_*`) keeps, as a walk begins, what each host's CPU and memory sums predict now and 60,
   300 and 900 s ahead, by the sum placement reads (`survivor`: each point the mean of only the runs that reached it,
   `ClassCurve::at`) and by the earlier reading (`ended0`: a run that ended counts 0, conditioned on the job's own age,
@@ -198,8 +225,25 @@ a job fits iff for every s >= 0:  sum_n curve_n(t_n + s) + curve_new(s) <= capac
 
 for CPU and for memory, with no margin; swap and zswap are the margin, and nothing kills a job for memory. Because a point's
 figure no longer depends on the job's age, the sum a placement is checked against is what the same jobs are counted at later,
-unless a reading or a new job raises it. A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not
-learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
+unless a reading or a new job raises it, or a job read by its own class's curve outlives its class's runs: it is 0 past their
+end in the sum it was admitted against, and its class's flat figure, the mean of its runs' peaks, once it is older than all of
+them, which can be above every point of the curve, as when the runs peak at different times
+(`crates/js-sched-placer/src/memory_aging_tests.rs`). The placement replay measures how often and how far a host's later
+charged sum so exceeds the sum it admitted against ([placement-replay.md](placement-replay.md), section 3), and what
+charging such a job its flat figure past its curve's end from its admission on would cost. The charge is kept as it is,
+with no margin (swap and zswap are the margin): on the farm's recorded evening and night, both other charges lose at night
+on both the time above capacity and the waiting with room, and leave most of the admissions exceeded.
+
+| Charge of an own-class job past its curve's end | Admissions later exceeded (evening, night) | Host-s over capacity (evening, night) | Run-s waited with room (evening, night) |
+|---|---|---|---|
+| As it is: 0 past the curve, the flat figure past every run | 434 of 1,182; 731 of 2,824 | 1,210; 785 | 60,450; 3,753,210 |
+| X: the curve, then the flat figure past its end | 387 of 1,172; 550 of 2,799 | 1,155; 910 | 57,630; 4,601,430 |
+| Y: the larger of the curve and the flat figure, then the flat figure | 361 of 1,157; 577 of 2,770 | 1,030; 1,395 | 59,580; 4,918,260 |
+
+The time above capacity that remains is not this case: it is the young mixed-class case, a young job of a class whose
+runs mix sizes, which a separate change to the placer fixes.
+
+A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
 that is fixed where the run is killed, not here.
 
 The cost is known and is measured by the recorder: the case above (19 compiles that held 82,962 MiB, charged 208,101 MiB at 320 s

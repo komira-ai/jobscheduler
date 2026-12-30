@@ -1,7 +1,7 @@
 //! `cargo xtask release image-digest`, run as the built binary: the three lines it prints for an
 //! image `release image` wrote, and its exit statuses (1 for a refusal, 2 for flags clap rejects).
 //! Then `cargo xtask release blackbox-package`, which reads the same published files for the
-//! release's js-agent package, the same way.
+//! release's js-agent package and js-lease-server tarball, the same way.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -89,7 +89,8 @@ fn the_digest_of_the_image_release_image_wrote() {
 
 /// Asserts that, for a release's amd64 js-agent package listed in `SHA256SUMS`, `release
 /// blackbox-package` exits 0 and prints the release's address of the package, its SHA-256 and its
-/// size; and that a package that is not the listed file exits 1 with the reason on stderr and
+/// size, and the same three for the release's server tarball; and that a package that is not the
+/// listed file exits 1 with the reason on stderr and
 /// nothing on stdout.
 #[test]
 fn the_package_the_black_box_tests_are_run_on() {
@@ -98,7 +99,15 @@ fn the_package_the_black_box_tests_are_run_on() {
     let bytes = b"!<arch>\nthe package";
     std::fs::write(dir.join(package), bytes).expect("package");
     let digest = hex::encode(Sha256::digest(bytes));
-    std::fs::write(dir.join("SHA256SUMS"), format!("{digest}  {package}\n")).expect("sums");
+    let tarball = "js-lease-server-4.5.6-x86_64-unknown-linux-musl.tar.gz";
+    let tarball_bytes = b"\x1f\x8bthe server";
+    std::fs::write(dir.join(tarball), tarball_bytes).expect("tarball");
+    let tarball_digest = hex::encode(Sha256::digest(tarball_bytes));
+    std::fs::write(
+        dir.join("SHA256SUMS"),
+        format!("{digest}  {package}\n{tarball_digest}  {tarball}\n"),
+    )
+    .expect("sums");
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_xtask"))
             .args(["release", "blackbox-package", "--dist"])
@@ -113,8 +122,9 @@ fn the_package_the_black_box_tests_are_run_on() {
     assert_eq!(
         String::from_utf8(out.stdout).expect("utf-8"),
         format!(
-            "url=https://github.com/komira-ai/jobscheduler/releases/download/v4.5.6/{package}\nsha256={digest}\nsize={}\n",
-            bytes.len()
+            "url=https://github.com/komira-ai/jobscheduler/releases/download/v4.5.6/{package}\nsha256={digest}\nsize={}\nlease_server_url=https://github.com/komira-ai/jobscheduler/releases/download/v4.5.6/{tarball}\nlease_server_sha256={tarball_digest}\nlease_server_size={}\n",
+            bytes.len(),
+            tarball_bytes.len()
         )
     );
 

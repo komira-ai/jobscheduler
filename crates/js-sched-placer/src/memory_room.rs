@@ -20,10 +20,14 @@
 //! curve read from the job's age on, each point the   recency-weighted mean of the kept runs still
 //! running there (a run that ended is left out of   the points past its end, never counted 0, so
 //! what a job is charged at a moment of its age does   not change as it outlives the shorter runs;
-//! a term ends where the class's longest run ends); a   job whose class has kept no run, or that
-//! has outlived every kept run, is read the same way by   its target class's curve, else its kind's
-//! (the class its `size-fallback` label names, under   `--placement-kind-curves on`), from its age,
-//! the kind's following from where the target class's ends;
+//! the term ends where the class's runs end; a job that has outlived every kept run of its class is
+//! its class's flat figure, below, not its target class's curve); a   job whose class has kept no
+//! run and none of whose runs measured a memory figure is read by its target class's curve, else
+//! its kind's (the class its `size-fallback`
+//! label names, under   `--placement-kind-curves on`), from its age, the kind's following from
+//! where the target class's ends; a class of that chain that has kept no run but whose runs
+//! measured a memory figure (the profiles' bound dropped it) ends the chain, and a job with no
+//! curve before it is the most that class's last 32 runs measured, with no margin;
 //! a job none of whose classes has a curve with a   point at its age is its flat figure (the mean
 //! of its class's last 32 peaks, else its target   class's, its kind's or its client's, else the
 //! cold memory) for as long as it runs: a job whose   memory demand is not known never drops out of
@@ -253,6 +257,16 @@ impl HostCharge {
             .into_iter()
             .map(|total| total.saturating_sub(leases))
             .collect()
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl HostCharge {
+    /// Each job of the sum with its term's curve, the readings' correction left out, in the
+    /// sum's order ([`super::last_walk`]).
+    pub(super) fn curves(&self) -> Vec<(JobId, JobCurve)> {
+        let curves = self.sum.terms().iter().map(|term| term.curve().clone());
+        self.jobs.iter().cloned().zip(curves).collect()
     }
 }
 
@@ -622,6 +636,10 @@ impl Engine {
 mod aging_tests;
 
 #[cfg(test)]
+#[path = "memory_backfill_tests.rs"]
+mod backfill_tests;
+
+#[cfg(test)]
 #[path = "memory_burst_tests.rs"]
 mod burst_tests;
 
@@ -654,6 +672,14 @@ mod nonjob_tests;
 mod outgrown_tests;
 
 #[cfg(test)]
+#[path = "memory_own_class_tests.rs"]
+mod own_class_tests;
+
+#[cfg(test)]
+#[path = "memory_own_short_tests.rs"]
+mod own_short_tests;
+
+#[cfg(test)]
 #[path = "memory_paths_tests.rs"]
 mod paths_tests;
 
@@ -668,6 +694,10 @@ mod rest_of_life_tests;
 #[cfg(test)]
 #[path = "memory_room_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "memory_own_dropped_tests.rs"]
+mod own_dropped_tests;
 
 #[cfg(test)]
 #[path = "memory_room_pass_tests.rs"]
@@ -688,3 +718,7 @@ mod swap_tests;
 #[cfg(test)]
 #[path = "memory_switch_tests.rs"]
 mod switch_tests;
+
+#[cfg(test)]
+#[path = "memory_target_kind_tests.rs"]
+mod target_kind_tests;

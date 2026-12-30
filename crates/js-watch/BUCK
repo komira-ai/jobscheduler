@@ -1,3 +1,26 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The help text of the program and of its two commands, which the Mojo package src/js_watch reads in its tests (its `test_data`) and
+# which tests/help.rs holds the Rust program to; exported by reference, so each stays at its path.
+export_file(
+    name = "tests/goldens/js-watch.txt",
+    src = "tests/goldens/js-watch.txt",
+    mode = "reference",
+    visibility = ["//src/js_watch:"],
+)
+
+export_file(
+    name = "tests/goldens/js-watch-abort.txt",
+    src = "tests/goldens/js-watch-abort.txt",
+    mode = "reference",
+    visibility = ["//src/js_watch:"],
+)
+
+export_file(
+    name = "tests/goldens/js-watch-run.txt",
+    src = "tests/goldens/js-watch-run.txt",
+    mode = "reference",
+    visibility = ["//src/js_watch:"],
+)

@@ -55,8 +55,20 @@
 //! host's memory sum), whichever is later: every kept run of its class had ended by then. A job
 //! whose CPU or memory it named, or whose class has kept no run for its CPU curve, or none of whose
 //! class, target class and kind (under `--placement-kind-curves on`) has kept a run for its memory
-//! curve, has no end the walk can tell, and is placed on such a held host never. Its memory curve
-//! is the first of those classes' with a point at age 0 (`JobSizes::ahead_of`).
+//! curve before a class of them whose runs measured a memory figure and that kept none, has no end
+//! the walk can tell, and is placed on such a held host never. Its memory curve is its own class's
+//! when that has kept a run, else the first of its target class's and its kind's with a point at
+//! age 0, none past a class that kept no run and measured a memory figure (`JobSizes::ahead_of`).
+//!
+//! **Behind a held job, past its class's runs.** On a host whose memory the walk judges by its sum,
+//! a job behind a held job is judged by its memory curve from now, which for a job whose own class
+//! has kept a run ends where its class's runs end (and [`Engine::job_end`] reads the same end on a
+//! held host not judged by its sums). A job that runs on past every run of its class is charged
+//! its class's flat figure from then on, so the held job, whose start counted it gone, can be
+//! refused at that start and wait until both fit or the job behind ends (`memory_backfill_tests`).
+//! This is accepted, measured on the farm's recorded runs (`docs/design/placement-replay.md`,
+//! section 3): of the held jobs with jobs placed behind them, 6 of 93 in the evening and 42 of 689
+//! at night were so delayed, 20 s in all in the evening and 112 s at night, none by more than 9 s.
 //!
 //! **Same size.** Two jobs are the same size when they ask the same of a host and the walk would
 //! offer and judge them alike: the same request but for its key (each job's own id), the same
@@ -131,6 +143,14 @@ impl QueueBackfill<usize, HostId> for JobWalk<'_> {
         let host = self
             .engine
             .shadowed_try(walker, place, self.now, &mut self.settled);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let holders = &self.holders;
+            let held = host
+                .as_ref()
+                .and_then(|host| holders.get(host).map(|holder| (host, &holder.job)));
+            self.engine.note_backfilled(&walker.job, held);
+        }
         self.tainted
             .extend(host.clone().filter(|_| walker.host_isolation));
         host

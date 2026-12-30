@@ -1,0 +1,11 @@
+Checks a bundle: the manifest, every blob's digest and length, the media types, the config, and every layer extracted into a scratch directory under the format's rules
+
+Usage: js-bundle verify [OPTIONS] --scratch <SCRATCH> <LAYOUT>
+
+Arguments:
+  <LAYOUT>  The layout directory
+
+Options:
+      --digest <DIGEST>    The manifest digest. Without it the layout must list exactly one manifest
+      --scratch <SCRATCH>  A directory to make and extract the layers into; it must not exist and is removed when the command ends
+  -h, --help               Print help

@@ -1,0 +1,3 @@
+error: invalid value 'wide' for '--network <NETWORK>': unknown variant `wide`, expected one of `off`, `loopback`, `on`
+
+For more information, try '--help'.

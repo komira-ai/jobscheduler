@@ -17,7 +17,7 @@ What differs from the Rust crate, in short (each point is also in the header of 
 - **One caller.** The store is a value one lane uses, so it has no mutex around its table, no flight shared between
   callers, no waiting counter and no panic guards; `TreeStats` has `trees`, `used` and `pinned`. The lock file still
   refuses a second store on one directory.
-- **The extractor is not here.** The store takes an `Unpacker`; step J33 supplies the real one. The tests use
+- **The extractor is not here.** The store takes an `Unpacker`, which a caller wires to `js_bundle`'s `unpack_layer_file`. The tests use
   `fakes.TarUnpacker`, which reads uncompressed tars (`LayerEncoding.Tar`).
 - **Seams are values.** The clock is komira's `Clock` (`ManualClock` in tests); free space is a `SpaceReader`; the crash
   hook is a `CrashHook` (`NoCrash` in production).

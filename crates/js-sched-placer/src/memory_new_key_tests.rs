@@ -247,10 +247,11 @@ fn charged_alone(
         .collect()
 }
 
-/// Asserts a key with a kept run of its own is charged its own row, not its target class's: a
-/// coverage test compile of `sdk_exec` whose own run held 4,096 MiB for 400 s is charged 4,096 MiB
-/// for its next 90 s, where its sibling actions held 15,360 MiB. Catches the target class read ahead of the
-/// job's own class.
+/// Asserts a key with a kept run of its own is charged its own row, not its target class's, and
+/// nothing past it: a coverage test compile of `sdk_exec` 310 s old, whose own run held 4,096 MiB
+/// for 400 s, is charged 4,096 MiB for its next 90 s, where its sibling actions held 15,360 MiB,
+/// and 0 from there, its siblings' 15,360 MiB not following. Catches the target class read ahead of
+/// the job's own class, and the target's long compiles charged past the job's own run.
 #[test]
 fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let (mut engine, tables) = farm();

@@ -369,6 +369,10 @@ impl SchedPlacer {
         };
         let sinks = (starts, &watched as &dyn PassMetrics);
         let (placed, next) = self.place_queued(jobs, hosts, sinks, (&tables, resume));
+        // The class profiles idle past the history retention are released before the write, so
+        // it deletes their rows (`crate::sizes`).
+        let at = self.now();
+        self.engine().sizes().release_profiles(at);
         // What the pass taught and placed is kept for the next server (`crate::sizes`).
         self.write_sizes(jobs);
         if !watched.failed.get() {

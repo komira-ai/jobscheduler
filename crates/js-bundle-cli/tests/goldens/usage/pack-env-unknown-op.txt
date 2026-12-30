@@ -1,0 +1,3 @@
+error: invalid value 'frob:X=1' for '--env <OP:NAME=VALUE>': unknown variant `frob`, expected one of `set`, `prepend`, `append`, `default`
+
+For more information, try '--help'.

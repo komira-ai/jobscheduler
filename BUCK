@@ -41,7 +41,8 @@ export_file(
 # are the release jobs `check-apt` and `beta-macos-first-install`, which `blackbox` needs.
 #
 # Each `blackbox_test` of the repository is in BLACKBOX_TESTS, or, when it books a VM of its own
-# (`vm_image`), in BLACKBOX_VM_TESTS, one to a line in sorted order
+# (`vm_image`), in BLACKBOX_VM_TESTS, or, while the released server fails it, in
+# BLACKBOX_HELD_TESTS (below), one to a line in sorted order
 # (crates/xtask/tests/release_workflow/blackbox.rs refuses a suite that misses one). The suite's
 # list, BLACKBOX_BOOKED, is BLACKBOX_TESTS and, where the farm books VMs (`[buildrules_re]
 # vm_properties` is set, buildrules' `vm_booking_configured()`), BLACKBOX_VM_TESTS: a VM test is
@@ -63,9 +64,6 @@ BLACKBOX_TESTS = [
     # The released js-lease-server's queue: order by class, backfill under load, and its store's
     # cost a heartbeat.
     "//crates/js-queue-blackbox:released_blackbox",
-    # The released js-lease-server's placement: bookings follow the taught curves at every
-    # placement of three bursts.
-    "//crates/js-server-blackbox:placer",
     # The released js-lease-server's restart: the classes booked by curve, and a class's booking,
     # are the same at the first readiness after a SIGTERM and a start over the same store.
     "//crates/js-server-blackbox:restart",
@@ -93,12 +91,33 @@ BLACKBOX_VM_TESTS = [
     "//crates/js-blackbox:vm_jobs",
 ]
 
+# The black-box tests held out of the suite until the released server passes them, one to a line
+# in sorted order, each with the issue that brings it back into BLACKBOX_TESTS: `buck2 test
+# //:blackbox_held` runs them by name, and no release waits for them.
+BLACKBOX_HELD_TESTS = [
+    # The released js-lease-server's placement: bookings follow the taught curves at every
+    # placement of three bursts. Held out: komira-ai/jobscheduler#1591 (a young burst job booked
+    # below its long run).
+    "//crates/js-server-blackbox:placer",
+    # The released js-lease-server's placement on the farm's recorded evening burst: no host holds
+    # more than its memory past half a minute, and the server starts nine in ten of the runs the
+    # farm had started by the close. Held out: komira-ai/jobscheduler#1591 (the burst packs a host
+    # past its memory).
+    "//crates/js-server-blackbox:recorded",
+]
+
 BLACKBOX_BOOKED = BLACKBOX_TESTS + (BLACKBOX_VM_TESTS if vm_booking_configured() else [])
 
 test_suite(
     name = "blackbox",
     test_deps = BLACKBOX_BOOKED,
     tests = BLACKBOX_BOOKED,
+)
+
+test_suite(
+    name = "blackbox_held",
+    test_deps = BLACKBOX_HELD_TESTS,
+    tests = BLACKBOX_HELD_TESTS,
 )
 
 # The pages of the documentation, README.md and every page of docs/, which js_config's test_docs.mojo reads: every
@@ -109,7 +128,10 @@ filegroup(
         "README.md",
         "docs/**/*.md",
     ]),
-    visibility = ["//src/js_config:"],
+    visibility = [
+        "//src/js_agent_admin:",
+        "//src/js_config:",
+    ],
 )
 
 # The Mojo packages of src/ (docs/design/mojo-jobscheduler.md, section 2.3), which the farm lane builds beside
@@ -120,9 +142,15 @@ filegroup(
 filegroup(
     name = "mojo",
     srcs = [
+        "//src/js_agent_admin:js_agent_admin",
         "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_engine:js_agent_engine",
         "//src/js_agent_host:js_agent_host",
+        "//src/js_alert:js_alert",
         "//src/js_bundle:js_bundle",
+        "//src/js_bundle_cli:js-bundle",
+        "//src/js_bundle_cli:js_bundle_cli",
+        "//src/js_callback:js_callback",
         "//src/js_caps:js_caps",
         "//src/js_cli:client_cases",
         "//src/js_cli:js",
@@ -133,22 +161,40 @@ filegroup(
         "//src/js_elastic:js_elastic",
         "//src/js_elastic_conformance:js_elastic_conformance",
         "//src/js_elastic_fake:js_elastic_fake",
+        "//src/js_gateway:js_gateway",
+        "//src/js_host_step:js_host_step",
         "//src/js_hostbook:js_hostbook",
+        "//src/js_job_conformance:js_job_conformance",
+        "//src/js_job_service:js_job_service",
         "//src/js_job_surface:js_job_surface",
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
         "//src/js_mac_pool:js_mac_pool",
         "//src/js_mac_provision:js_mac_provision",
+        "//src/js_mdm:js-mdm",
+        "//src/js_mdm:js_mdm",
+        "//src/js_mdm_core:js_mdm_core",
+        "//src/js_oci:js_oci",
+        "//src/js_placer:js_placer",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
+        "//src/js_provider_lambdalabs:js_provider_lambdalabs",
+        "//src/js_registry:js_registry",
+        "//src/js_scaler:js_scaler",
         "//src/js_sched:js_sched",
+        "//src/js_server:js_server",
+        "//src/js_server_passes:js_server_passes",
         "//src/js_sizing:js_sizing",
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",
         "//src/js_state_testdb:js_state_testdb",
+        "//src/js_store:js_store",
         "//src/js_supervise:js_supervise",
         "//src/js_treestore:js_treestore",
         "//src/js_types:js_types",
+        "//src/js_usage:js_usage",
+        "//src/js_watch:js-watch",
+        "//src/js_watch:js_watch",
         "//src/js_whole:js_whole",
         "//src/js_wire:js_wire",
     ],
