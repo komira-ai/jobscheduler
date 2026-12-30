@@ -182,6 +182,10 @@ As the farm placed them (the recorded placement, measured the same way in 10 s b
 above their capacity for 1,440 host-seconds and its runs waited 49,008 run-seconds; the night's, 2,130 host-seconds and
 9,330,200 run-seconds. No host stood above its capacity plus its swap.
 
+The file was written before the runs' waiting was a field of the format: its hosts wait nothing (section 2), and its
+windows read their busy cores. Converted again from the same export, the same runs carry their waiting and the file is
+otherwise the same, line for line.
+
 What the file keeps, to stay small (14 MB compressed; 105,451 runs):
 
 - **Hosts 2, 8 and 9** of the pool's ten busy hosts, numbered 1-3 in the file, and the runs they ran: the hosts the
