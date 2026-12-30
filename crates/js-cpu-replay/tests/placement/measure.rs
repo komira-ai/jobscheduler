@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use js_cpu_replay::runs::{Run, Runs};
 use js_sched_placer::telemetry::ProfileMemory;
 
+use super::by_job::{Booking, ByJob};
 use super::replay::{MIB, Placed, Settings};
 use super::watch::Watched;
 
@@ -124,6 +125,9 @@ pub(crate) struct Report {
     /// What the replay read of the placer's walks: the backfill and the aging of the sums hosts
     /// admitted against, which the gate does not hold ([`super::watch`]).
     pub(crate) watched: Watched,
+    /// The host-seconds above capacity by the runs that held more than their booked curves
+    /// ([`super::by_job`]), which the gate does not hold.
+    pub(crate) by_job: String,
     /// What the placer's class profiles held at the end of the replay against the budget the
     /// server derives from its memory limit, and the classes let go: the gate holds none let go
     /// ([`super::gate::judge`]).
@@ -269,6 +273,7 @@ pub(crate) struct Measure<'a> {
     placed: BTreeMap<usize, Placed>,
     room_job_secs: u64,
     last_end_ms: u64,
+    by_job: ByJob<'a>,
 }
 
 impl<'a> Measure<'a> {
@@ -295,6 +300,7 @@ impl<'a> Measure<'a> {
             placed: BTreeMap::new(),
             room_job_secs: 0,
             last_end_ms: runs.window_ms.0,
+            by_job: ByJob::new(runs, settings.tick_ms),
         }
     }
 
@@ -305,15 +311,17 @@ impl<'a> Measure<'a> {
         (from..to).contains(&self.runs.runs[run].arrive_ms)
     }
 
-    /// The replay placed `run` as `at` says.
-    pub(crate) fn placed(&mut self, run: usize, at: Placed) {
+    /// The replay's pass placed `run` as `at` says, booked as `booking` says.
+    pub(crate) fn placed(&mut self, run: usize, at: Placed, booking: Booking) {
         if self.in_window(run) {
             self.placed.insert(run, at);
         }
+        self.by_job.placed(run, at, booking);
     }
 
     /// `run`, placed as `at` says, ended.
     pub(crate) fn ended(&mut self, run: usize, at: Placed) {
+        self.by_job.ended(run);
         if self.in_window(run) {
             self.last_end_ms = self.last_end_ms.max(at.ends_ms);
         }
@@ -348,6 +356,12 @@ impl<'a> Measure<'a> {
             let report = &mut self.hosts[host];
             let capacity = self.capacities[host];
             if memory > capacity {
+                let on: Vec<(usize, u64)> = placed
+                    .iter()
+                    .filter(|(_, at)| at.host == host && at.started_ms <= ms)
+                    .map(|(run, at)| (*run, ms - at.started_ms))
+                    .collect();
+                self.by_job.over(&on);
                 let over = memory - capacity;
                 report.over_memory_secs += tick_secs;
                 report.most_over_memory_bytes = report.most_over_memory_bytes.max(over);
@@ -478,6 +492,7 @@ impl<'a> Measure<'a> {
             most_waiting: most_waiting as u64,
             overflowed_ms,
             watched: Watched::default(),
+            by_job: self.by_job.text(),
             profiles: None,
         }
     }

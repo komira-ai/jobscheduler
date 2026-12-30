@@ -2,11 +2,11 @@
 # section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
 # moves them past their tolerance writes the figures its run prints here, and says in its pull
 # request why they moved.
-over_memory_host_secs 1210
-most_over_memory_mib 90302
-over_swap_host_secs 90
-over_cpu_host_secs 1245
+over_memory_host_secs 1215
+most_over_memory_mib 64219
+over_swap_host_secs 0
+over_cpu_host_secs 1345
 room_job_secs 60450
-wait_job_secs 74737
+wait_job_secs 74547
 never_placed 0
 makespan_secs 14574

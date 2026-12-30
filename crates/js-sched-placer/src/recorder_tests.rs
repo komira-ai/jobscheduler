@@ -421,14 +421,18 @@ fn teach_one(
 
 /// Asserts the two definitions differ where a class's runs end at different points: `mixed` was
 /// run 12 times for 50 s at 1 GiB and 12 times for 120 s at 3 GiB, all ending within a step of the
-/// weight's decay (so they weigh the same). A job of it 10 s old, on a host whose reading (2 GiB)
-/// is what it holds (the mean of the two kinds of run at that age), is predicted by `ended0` (a run
-/// that has ended counts 0) at 2 GiB now, 1.5 GiB at 60 s ahead (the age of 70 s, which only the
-/// long runs reached: 12 of 24 at 3 GiB) and 0 beyond the runs, and by `survivor` at 2 GiB now,
-/// 3 GiB at 60 s ahead (the mean of the runs that reached it) and 0 beyond. Readings of 2 GiB at
-/// each moment give the pairs: at 60 s `ended0` reads 0.5 GiB above and `survivor` 1 GiB below.
-/// Catches a survivor definition that is the other's, a run that ended counted by its last point,
-/// and a definition that is not kept apart from the other.
+/// weight's decay (so they weigh the same). A job of it 10 s old, on a host whose reading is 2 GiB,
+/// is predicted by `ended0` (a run that has ended counts 0) at 2 GiB now (the mean of the two kinds
+/// of run at that age), 1.5 GiB at 60 s ahead (the age of 70 s, which only the long runs reached:
+/// 12 of 24 at 3 GiB) and 0 beyond the runs; by `survivor` at 3 GiB now (a young job is charged
+/// the runs that go on: the largest of the mean of all 24 runs, 2 GiB, and of the 12 long ones,
+/// 3 GiB), 3 GiB at 60 s ahead and 0 beyond. The host's reading of 2 GiB is 1 GiB below the
+/// survivor curve now, and that term fades to 2% by 60 s, so `survivor` is predicted 3 GiB less
+/// 2% of 1 GiB (21 474 836 bytes) at 60 s. Readings of 2 GiB at each moment give the pairs: now
+/// `ended0` and `survivor` are both met (the host term brings the sum to the reading), at 60 s
+/// `ended0` reads 0.5 GiB above and `survivor` 1 GiB less 21 474 836 bytes below. Catches a
+/// survivor definition that is the other's (a mean of the runs still running, 2 GiB now), a run
+/// that ended counted by its last point, and a definition that is not kept apart from the other.
 #[test]
 fn the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() {
     let tables = Tables::new();
@@ -466,7 +470,7 @@ fn the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() {
     };
     let gib = i128::from(GIB);
     assert_eq!(signed(0), (0, 0, 1, 1));
-    assert_eq!(signed(1), (gib / 2, -gib, 1, 1));
+    assert_eq!(signed(1), (gib / 2, -gib + gib / 50, 1, 1));
     assert_eq!(signed(2), (2 * gib, 2 * gib, 1, 1));
     assert_eq!(signed(3), (2 * gib, 2 * gib, 1, 1));
 }
