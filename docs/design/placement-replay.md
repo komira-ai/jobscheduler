@@ -237,8 +237,9 @@ same row, since those compiles' own classes and target had no finished run, so t
 to charge. No curve read from recent runs foresees them; whether such jobs are spread across hosts, limited per pass
 before a reading, or charged otherwise is the owner's choice that section 9 of `curve-sum.md` names (a job whose own
 class has no run is read by its kin). The table is printed by `buck2 build //crates/js-cpu-replay:test`, as the
-output of the `placement_replay` test's action (`buck2 build //crates/js-cpu-replay:js-cpu-replay-0.1.0_6546e6b628
---out <file>`, the action `buck2 uquery 'deps(//crates/js-cpu-replay:test, 1)'` names), under `the night:`. Over its cores a host stands
+output of the `placement_replay` test's action, under `the night:`. To keep that output, build the action
+`//crates/js-cpu-replay:js-cpu-replay-0.1.0_6546e6b628` with `--out` and a file name (the action that
+`buck2 uquery 'deps(//crates/js-cpu-replay:test, 1)'` names). Over its cores a host stands
 1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645). Read the same way for CPU as well, the replay
 keeps hosts above capacity 10 host-seconds in each part and over their cores 880 and 1,550 host-seconds, but runs wait
 with room 8.7 times as long in the evening and 5.1 times at night, and the night's last run ends 3,755 s later (18,796 s
