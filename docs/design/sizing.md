@@ -235,6 +235,7 @@ action's cancel does not raise every new action of its target), and the booking 
 beside the class's summary in a row of their own (`b`, `crates/js-sched-placer/src/sizes_stored.rs`), so a restart keeps them and
 a build before them reads the summaries this one writes and loses only the bounds. The job service gives no lost job a result, so
 on this farm a bound comes from cancelled runs.
+
 A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
 group's `memory.peak`, exact whatever the run's length) and no CPU sample: the placer hands the estimator a one-second wall and no CPU time for it. A run's CPU sample is its mean: its CPU time over its wall time, which every run
 reports. The most cores its group used over any five seconds of the run, which the agent measures from the group's `cpu.stat` every

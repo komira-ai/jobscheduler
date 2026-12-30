@@ -25,8 +25,8 @@
 //!   cancelled runs are not samples. A lost or cancelled run with a measured peak gives its key a
 //!   lower bound instead: its peak plus its swap peak, kept below the host. The largest bound of
 //!   the key's last 32 runs that gave a sample or a bound ([`Summaries::memory_lower_bound`]) is
-//!   in no estimate, mean, curve or floor of the key: the caller charges at least it. A node-pressure kill (its host ran short of memory, not
-//!   its own limit) is a held sample of its peak plus its swap peak, whatever its wall time:
+//!   in no estimate, mean, curve or floor of the key: the caller charges at least it. A
+//!   node-pressure kill (its host ran short of memory, not its own limit) is a held sample of its peak plus its swap peak, whatever its wall time:
 //!   what it held until the kill is a lower bound of its need, and it sets no floor. A success that reached its
 //!   booking ([`Run::limit_hits`] above zero: the caller judges it) needed at least the
 //!   booking: it is a held sample of `max(peak, booked)`, so its key books a step above the

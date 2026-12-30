@@ -60,8 +60,9 @@ fn a_lost_run_with_a_measured_peak_gives_a_lower_bound_too() {
 }
 
 /// Asserts the bound is the run's peak plus its swap peak, as a node-pressure kill's held sample
-/// is, and is kept a byte below the host when that sum reaches it. Catches the swap left out (a
-/// run whose memory was pushed out reads short of its need) and a bound that books a whole host.
+/// is, and is kept a byte below the host when that sum reaches it, so a host of no memory gives
+/// none. Catches the swap left out (a run whose memory was pushed out reads short of its need), a
+/// bound that books a whole host, and a bound of 0 kept as one.
 #[test]
 fn the_lower_bound_adds_the_swap_peak_and_stays_below_the_host() {
     let mut s = Summaries::default();
@@ -75,6 +76,17 @@ fn the_lower_bound_adds_the_swap_peak_and_stays_below_the_host() {
     let mut s = Summaries::default();
     s.observe(&bare(), &swapped, DAY, &small);
     assert_eq!(s.memory_lower_bound(&bare(), DAY), Some(16 * GIB - 1));
+    let none = Bounds {
+        host_memory: 1,
+        ..Bounds::default()
+    };
+    let mut s = Summaries::default();
+    s.observe(&bare(), &swapped, DAY, &none);
+    assert_eq!(
+        s.memory_lower_bound(&bare(), DAY),
+        None,
+        "a host of no memory"
+    );
 }
 
 /// Asserts a cancelled run with no measured peak, or a peak of 0 (zero is not a measurement),

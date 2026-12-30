@@ -162,7 +162,7 @@ fn bound_slot(samples: u64, bounds: u64) -> usize {
     (samples.wrapping_add(bounds) % RING as u64) as usize
 }
 
-/// Everything the estimator keeps for one key (about 1,100 bytes, and 264 more on the heap for a
+/// Everything the estimator keeps for one key (about 850 bytes, and 264 more on the heap for a
 /// key with lower bounds, which the stores' byte bounds do not count). Fields are crate private;
 /// [`Summary::encode`] and [`Summary::decode`] are the storage form, and
 /// [`Summary::encode_bounds`] and [`Summary::with_bounds`] that of its lower bounds.
