@@ -143,7 +143,7 @@ Section 8 has the questions for the owner, each with a recommendation. In short:
    owner (question 7).
 8. The pack limit reads the largest total of the sum: yes.
 9. Gate `on` on a replay that shows no loss against the flat step: yes.
-10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour, and since bounded by bytes, not by a count: 256 MiB (`PROFILE_BYTES`) (question 10).
+10. Leave `MAX_PROFILES` at 2048 for now: yes, at first; raised to 16,384 once the canary showed classes of 64 runs evicted within the hour, and since bounded by bytes, not by a count: first a fixed 256 MiB, now a budget of a quarter of the server's memory limit (question 10).
 
 ## 2. What the live mode books
 
@@ -290,8 +290,10 @@ learned less with every full host, the opposite of what the reading corrects.
   corrects. A margin per job on top would book every host x% emptier for the same effect. Question 1 asks to confirm.
 - **Who is its flat number for 62 s:**
   - a class whose profile has kept no CPU run;
-  - a class evicted past the profiles' bound (the profiles are bounded by 256 MiB of bytes, `PROFILE_BYTES`, and the classes
-    whose last run ended earliest go first);
+  - a class evicted past the profiles' budget (a quarter of the server's memory limit, read at its start; the classes
+    no job names go first, the one whose last run ended earliest first, and none whose last run ended within the
+    history retention before the budget is reached; a class a queued, placed or running job names is never evicted:
+    question 10);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
   - a job that has outlived every kept run of its class;
@@ -853,7 +855,8 @@ against them, not built in this one.
   replaces the flat CPU checks.
 - **`MAX_PROFILES`.** It is 2048, against 5,335 classes seen in 4 h. Only 330 of them had 16 lines, and eviction
   takes the earliest last run, so the classes that can pass check 1 are the ones kept (INFERRED). Question 10.
-  The canary measured otherwise, and the cap became 16,384, then a bound of 256 MiB of bytes (question 10).
+  The canary measured otherwise, and the cap became 16,384, then a bound of 256 MiB of bytes, then a budget of a quarter
+  of the server's memory limit (question 10).
 
 ## 8. Open questions for the owner
 1. **A margin per job on the flat number?**
@@ -918,13 +921,54 @@ against them, not built in this one.
     about 42 KB with 64 runs of 128 s or more (COMPUTED from the structs, `class_bytes` in
     `crates/js-sched-placer/src/sizes_profile_bound.rs`; before the windows stopped doubling their buffer on the run past
     their size, about 53 KB), so 16,384 classes were anything from about 20 MiB to about 830 MiB. The profiles now hold
-    at most `PROFILE_BYTES`, 256 MiB, each class's bytes counted as it learns; past it the classes whose last run ended
+    at most a fixed 256 MiB (since a budget of the memory limit, below), each class's bytes counted as it learns; past it the classes whose last run ended
     earliest go, found through an index by last run (`O(log n)`, not a scan of every class). The 27,579 classes of the
     farm's last three days need about 140 MiB, and all 70,219 of its seven-day job store about 273 MiB, a third of them
     classes no job names any more (COMPUTED, with the allocator's rounding); 256 MiB still holds about 6,000 classes at
     the most a class holds, four times the 1,467 classes that ran 24 times or more in a day (MEASURED from the job
     store). The flat summaries are bounded the same way (`js_sizing::MAX_BYTES`, a quarter of it per client, about
     60,000 keys), trimmed by last run rather than by the day last seen and the key's order.
+    **Since a budget of the server's memory limit, not a fixed 256 MiB.** The fixed bound dropped the curves of classes
+    still in use: with the series of each run kept, the classes that ran in one day hold about 800 MiB, so a class that
+    ran every few hours lost its curve and was booked from a fallback far below what it used. The classes that
+    learned a run in the last day of a 29-hour export of the job store, each with the runs the export holds behind it,
+    were 60,692 classes and 799 MiB (a median class 5.5 KB, the 90th percentile 37 KB, 11,074 classes of 64 runs);
+    those of the last three days 110,716 classes and 954 MiB, and those of the 3.6 days two exports cover together
+    141,861 classes and 1,028 MiB (COMPUTED offline from the exported job rows by the byte count of `class_bytes`, which
+    the computation matches exactly on the two class sizes the tests measure; the runs a class kept from before the
+    exports are not in them, so these are lower bounds). The job store keeps seven days of ended jobs, so nothing
+    measures seven or thirty days. Now the budget is a quarter of the memory limit of the server's process, read once
+    at its start: the lower of the lowest `memory.max` of its cgroup and the cgroups above it and the host's `MemTotal`
+    (`crates/js-lease-server/src/memory_limit.rs`), logged with where it was read. A quarter, because the profiles are the one part of the
+    server that grows with the farm's classes, and the rest is bounded by its own constants and the farm's queue, not by
+    the limit: the flat summaries at most 64 MiB as counted for one client (`js_sizing::MAX_BYTES_PER_INSTANCE`), the
+    job tables of a pass and its walkers some tens of MiB at the queue's peak of about 4,600 jobs in the export, the
+    curve cache at most about 40 MiB, and the process itself; about half a GiB in all, with a teaching's interim
+    summaries (ESTIMATED from the code's bounds, not measured: `process_resident_memory_bytes` on `/metrics` measures
+    the whole). `class_bytes` counts no allocator rounding or spare tree slots, which add about a tenth to a quarter
+    (ESTIMATED). So on a limit of 4 GiB the budget is 1,024 MiB, the last day's 799 MiB is under the release's nine
+    tenths of it, and the profiles at their whole budget with that overhead and the rest of the server take under
+    2 GiB, half the limit; under about 3.1 GiB a quarter no longer holds the last day's classes, and
+    `js_profile_classes_dropped_total{reason="budget"}` shows it. A start that finds no learned sizes teaches them into
+    the teaching's copy while the live profiles it replaces are empty (the passes hold their runs until it is taught),
+    so the profiles are held once. At each pass, once the profiles hold more than nine tenths of the budget, the classes
+    whose last run ended before the history retention (`--history-retention-days`) are released, the earliest first,
+    until they hold four fifths of it; a class whose last run ended within the retention goes only at the budget itself,
+    the earliest first. **A class in use is never let go.** A class is in use while a job queued, placed or running
+    names it: the job's own class, its target class, its target kind class and its kind, the classes its curves are read
+    from. The pass names the classes of every queued job before it teaches the jobs freed, the walk names those it
+    walks, the engine names a live job once it reads its record, and a job that has ended or left the queue names
+    nothing. The release and the eviction take the classes no job names, the earliest last run first; a class in use is
+    kept out of the index they go by while it is in use. When the classes in use alone hold more than the budget, they
+    are all kept, `js_profile_held_bytes` shows more than `js_profile_budget_bytes`, `js_profile_over_budget` is 1,
+    `js_profile_over_budget_total` counts the crossing, `js_profile_classes_dropped_total` stays where it is, and one
+    warning is logged for each crossing (`the class profiles hold more than their budget, every class left is one a job
+    names, so none is let go`). A server with no limit to read (no procfs) bounds nothing. `/metrics` shows the bytes
+    held, the budget, the classes dropped by reason and whether the profiles are over the budget
+    (`js_profile_held_bytes`, `js_profile_budget_bytes`, `js_profile_classes_dropped_total`, `js_profile_over_budget`,
+    `js_profile_over_budget_total`). The placement replay bounds its placer by the same budget, derived from the
+    recorded server's memory limit (30.4 GiB, so 7.6 GiB; `placement-replay.md`), and its gate fails a part in which any
+    class was let go.
 
 ## 9. Considered and not chosen
 - **Keep today's peak booking and use the curve only to hold jobs back** (this document's first version, and

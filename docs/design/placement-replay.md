@@ -42,6 +42,14 @@ cold memory of 4 GiB, a CPU slack of 1.1), over the job tables on the in-memory 
 - **Hosts** are the farm's Linux x86-64 hosts as the job server's host rows record them: each host's cores, the memory
   it reports (the rows record it already cut to the pool's booked share, which is what the server's
   `js_host_memory_capacity_bytes` reports, so the replay books all of it) and its swap.
+- **The class profiles** are bounded as the server bounds them: by the budget of a quarter of the memory limit of
+  the server the runs were recorded on (its `MemTotal`, 30.4 GiB, with no container limit, so 7.6 GiB), kept for the
+  history retention's 90 days, through `SchedPlacer::with_profile_budget`. The baselines were written on main, whose
+  placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`) whatever the replay built it with. The report prints what
+  the profiles held against the budget and how many classes were let go, and the gate fails a part in which any class
+  was let go or the profiles went over their budget (classes a job names are never let go, so over the budget means
+  the classes the replay holds in use do not fit): a replay placer that bounds nothing could not show a class's curve
+  dropped.
 - **Before the opening** (an hour before the part measured), the farm's own placements run as they ran: each run is
   submitted and placed on its recorded host with its recorded booking at the step the farm placed it in, and runs and
   ends with its recorded usage and series. The placer's passes learn each as its allocation is freed, as the

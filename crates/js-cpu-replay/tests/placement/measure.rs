@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_cpu_replay::runs::{Run, Runs};
+use js_sched_placer::telemetry::ProfileMemory;
 
 use super::replay::{MIB, Placed, Settings};
 use super::watch::Watched;
@@ -123,6 +124,10 @@ pub(crate) struct Report {
     /// What the replay read of the placer's walks: the backfill and the aging of the sums hosts
     /// admitted against, which the gate does not hold ([`super::watch`]).
     pub(crate) watched: Watched,
+    /// What the placer's class profiles held at the end of the replay against the budget the
+    /// server derives from its memory limit, and the classes let go: the gate holds none let go
+    /// ([`super::gate::judge`]).
+    pub(crate) profiles: Option<ProfileMemory>,
 }
 
 impl Report {
@@ -201,6 +206,19 @@ impl std::fmt::Display for Report {
         )?;
         for (name, value) in self.figures() {
             writeln!(f, "{name} {value}")?;
+        }
+        if let Some(profiles) = &self.profiles {
+            let mib = |bytes: u64| bytes / MIB;
+            writeln!(
+                f,
+                "class profiles: {} MiB held of a budget of {} MiB, {} classes released, {} evicted, \
+                 over the budget {} times",
+                mib(profiles.held_bytes),
+                profiles.budget_bytes.map_or(0, mib),
+                profiles.released,
+                profiles.evicted,
+                profiles.over_budget_total
+            )?;
         }
         writeln!(
             f,
@@ -460,6 +478,7 @@ impl<'a> Measure<'a> {
             most_waiting: most_waiting as u64,
             overflowed_ms,
             watched: Watched::default(),
+            profiles: None,
         }
     }
 }

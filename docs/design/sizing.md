@@ -247,7 +247,8 @@ every row before it listens, a page of a thousand at a time, and holds what they
 those of its last pass. Its first pass therefore books every job as the last server's next pass would have, and teaches the jobs freed
 since that server's last write as that pass would have; it reads no ended job, and `/readyz/sizes` answers 200 `nothing to teach` from
 its start. What it reads is bounded by what the history keeps (a row per key and per class: at most 65,536 keys, 4096 more kept for their
-safety state and 16,384 classes), never by the store's history. A row that does not decode leaves its key or class cold and is deleted
+safety state, and the classes the profiles' budget holds, a quarter of the server's memory limit, to which the classes it reads are
+held once read), never by the store's history. A row that does not decode leaves its key or class cold and is deleted
 by the next write; a head this build cannot read (a later build's) is taken over and its rows deleted, and the start teaches the
 history as below.
 

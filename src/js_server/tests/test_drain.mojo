@@ -10,7 +10,11 @@
 #   * a drain whose time is up (a `drain_timeout` of 0, as the Rust case
 #     `serve_returns_after_the_cut_connections_are_dropped`) counts the
 #     request still running, which the stop then cuts: its task ends
-#     cancelled, and it is no longer counted;
+#     cancelled, and the drain returns only once the cut request's place was
+#     let go (the Rust accept loop's second wait for every permit): the place is
+#     held until the task is dropped, which happens when the thread that joins
+#     the task has its outcome, so the count is 0 when the drain returns and the
+#     joiner's outcome is CANCELLED;
 #   * a drain with nothing running returns at once, having cut nothing;
 #   * a drain timeout too long to count in nanoseconds (`UInt64.MAX` ms, on a
 #     clock that already reads past 0) waits without a limit for the running
@@ -20,18 +24,22 @@
 #     with what is still running.
 #
 # No case reads the time or sleeps: the drain's deadline is on a
-# `ManualClock`, and the requests finish when they see the drain begin.
+# `ManualClock`, and the requests finish when they see the drain begin. The wait
+# for a joiner's end is the lane call's own wait, on the machine's clock, with no
+# deadline.
 # =============================================================================
 
 from std.memory import ArcPointer
 from std.testing import assert_equal, assert_false, assert_true
 
 from atomic_alias import AtomicI64
-from clock import ManualClock
+from clock import ManualClock, MonotonicClock
 from js_config.config import Limits
 from js_state import Fake, Flaw, Store
 
+from async_rt.runtime.fixed_lane import LANE_ANSWERED
 from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.runtime import WorkStealingJoinHandle
 from async_rt.work_stealing.task_cell import (
     OUTCOME_CANCELLED,
     OUTCOME_DONE,
@@ -96,11 +104,23 @@ struct _Call(StoreCall):
 
 
 struct _Work(IoWork):
+    """Work for the Listen lane: it joins the task it holds, from the lane's
+    thread (outside the runtime), and keeps how the task ended."""
+
+    var handle: Optional[WorkStealingJoinHandle[_Request]]
+    var kind: UInt8
+
     def __init__(out self):
-        pass
+        self.handle = None
+        self.kind = UInt8(255)
+
+    def __init__(out self, var handle: WorkStealingJoinHandle[_Request]):
+        self.handle = Optional[WorkStealingJoinHandle[_Request]](handle^)
+        self.kind = UInt8(255)
 
     def run(mut self) raises:
-        pass
+        if self.handle:
+            self.kind = self.handle.take().join().kind()
 
 
 comptime _Started = Server[_Request, Fake, _Call, _Work]
@@ -142,18 +162,24 @@ def test_a_drain_finishes_the_running_requests_and_refuses_new_ones() raises:
 
 
 def test_a_drain_whose_time_is_up_counts_the_request_still_running_which_is_cut() raises:
-    """A drain timeout of 0 and a request that never finishes: the drain
-    answers that one request still runs; the stop cuts it, its task ends
-    cancelled, and it is no longer counted."""
+    """A drain timeout of 0 and a request that never finishes, whose task a
+    thread of the Listen lane joins: the drain answers that one request still
+    ran, the stop cut it, and the drain returns only once the cut task was
+    dropped, so no request holds a place when it returns and the task ended
+    cancelled."""
     var server = _server(UInt64(0))
     var counts = ArcPointer(_Counts())
     var held = server.runtime.spawn(_Request(_admit(server), server.requests, counts, holds=True))
+    var submitted = server.listen.submit(_Work(held^), UInt64.MAX)
+    assert_true(submitted.accepted())
+    var joiner = submitted.take_call()
     var cut = server.drain(ManualClock())
     assert_equal(cut, 1)
-    var outcome = held^.join()
-    assert_equal(outcome.kind(), OUTCOME_CANCELLED)
-    assert_equal(counts[].finished.load(), Int64(0))
     assert_equal(server.requests.running(), 0)
+    assert_equal(joiner.wait(MonotonicClock()), LANE_ANSWERED)
+    var joined = joiner.take_work()
+    assert_equal(joined.kind, OUTCOME_CANCELLED)
+    assert_equal(counts[].finished.load(), Int64(0))
     _ = server^
 
 

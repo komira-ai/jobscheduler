@@ -709,6 +709,9 @@ impl SchedPlacer {
         };
         let (live, queued, marks) = (&tables.live, &tables.queued, &tables.marks);
         let (store_now, oldest) = super::jobs_oldest::read(jobs, tables);
+        // The classes of every job queued or live are in use, whether this pass walks it or not,
+        // before the jobs freed teach their classes (`crate::sizes`).
+        self.engine().sizes().retain_in_use(queued, live);
         self.learn_freed(jobs, live);
         let now = self.now();
         let ready = placeable(queued, live, hosts.open, now);

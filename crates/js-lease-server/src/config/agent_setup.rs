@@ -2,7 +2,7 @@
 //! clock and id source its job store is opened on ([`Config::with_job_sources`]).
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use js_registry::PoolConfig;
@@ -18,6 +18,7 @@ use crate::agent_pool;
 use crate::error::StartupError;
 use crate::job_expiry::JobLimits;
 use crate::job_store::{JobSources, JobStoreSetup, ServerIds};
+use crate::memory_limit::SYSTEM_ROOT;
 use crate::rate::HelloLimit;
 
 /// What `--agent-pool-config` and the hello limit decided.
@@ -68,6 +69,9 @@ pub(crate) struct AgentSetup {
     /// `server.dispatch_lease_secs` and `server.dispatch_recheck_ms`, or their defaults: what
     /// the dispatch poll is timed by.
     pub(crate) dispatch: DispatchTimes,
+    /// The root the server's memory limit is read under at its start (`crate::memory_limit`):
+    /// `/`, unless [`crate::Config::with_memory_root`] gave another.
+    pub(crate) memory_root: PathBuf,
 }
 
 /// A pool after the first: what registers into it.
@@ -205,7 +209,18 @@ pub(super) fn agents(
         job_sources: JobSources::default(),
         providers: None,
         dispatch: DispatchTimes::default(),
+        memory_root: PathBuf::from(SYSTEM_ROOT),
     }))
+}
+
+impl Config {
+    /// The same configuration reading the server's memory limit, which the budget of the
+    /// placer's class profiles is a share of, under `root` in place of `/`: its
+    /// `proc/self/cgroup`, its `proc/meminfo` and its `sys/fs/cgroup`.
+    pub fn with_memory_root(mut self, root: PathBuf) -> Self {
+        self.agents.memory_root = root;
+        self
+    }
 }
 
 /// `--cold-memory-bytes-on` and `--cold-cpu-millis-on`: the cold memory and the cold CPU of
