@@ -32,7 +32,7 @@ from js_placer.sizes_base import day_of
 from js_placer.sizes_kind import KindCurves
 from js_placer.sizes_kind_on import kind_curves_of, teaches_kinds
 from js_placer.sizes_mean import MeanKeys
-from js_placer.sizes_mean_on import mean_memory_under
+from js_placer.sizes_mean_on import class_max_memory_of, mean_memory_under, measured_memory
 from js_placer.sizes_profile_ahead import (
     Ahead,
     CurveCache,
@@ -79,7 +79,10 @@ def ahead_of(
     run: its flat figure); for a class that has kept none it is the first of the
     target class's, the target kind class's and the kind's with a point at
     `age_ms`, followed past its end by the next that lasts longer
-    (`followed_by`). Whatever a class's checks say, a class that has kept a run
+    (`followed_by`). A class of the memory chain with no curve but a memory
+    figure its runs measured (`measured_memory`) ends the chain: no curve after
+    it is read, and a job none of whose classes before it has one has no curve
+    (its flat figure). Whatever a class's checks say, a class that has kept a run
     has its curve."""
     if not sizes.bounds:
         return Optional[Ahead]()
@@ -116,12 +119,22 @@ def ahead_of(
             chain.append(keys.target_kind.value().copy())
         if kind:
             chain.append(kind.value().copy())
+        # A class whose runs measured a memory figure but whose profile keeps no
+        # run of it (the profiles' bound dropped the class, or no run recorded a
+        # whole series) ends the chain: no class after it is read, and a job
+        # with no curve before it is charged the most that class's recent runs
+        # measured, with no margin.
+        var day = day_of(now)
+        var ends = Optional[Int]()
         var kept = List[_Kept]()
-        for key in chain:
-            _load(sizes, key, resource, now, cache)
-            var found = cache.get(key, resource)
+        for i in range(len(chain)):
+            _load(sizes, chain[i], resource, now, cache)
+            var found = cache.get(chain[i], resource)
             if found:
-                kept.append(_Kept(key.copy(), found.value().copy()))
+                kept.append(_Kept(chain[i].copy(), found.value().copy()))
+            elif Bool(measured_memory(sizes, keys, chain[i], day, bounds)):
+                ends = Optional[Int](i)
+                break
         if len(kept) > 0 and kept[0].key == keys.own:
             # A job whose own class has kept a run is read by that class alone:
             # its curve to its end, nothing past it, and, once it has outlived
@@ -149,7 +162,13 @@ def ahead_of(
                     by = kept[i].key.copy()
             curve = whole^
         has_run = len(kept) > 0
-        flat = mean_memory_under(sizes, keys, day_of(now), bounds)
+        flat = mean_memory_under(sizes, keys, day, bounds)
+        if ends and len(kept) == 0:
+            var most = class_max_memory_of(sizes, chain[ends.value()], day)
+            if most:
+                flat = most.value()
+                if flat > bounds.host_memory:
+                    flat = bounds.host_memory
     var source = TermSource.Flat
     if curve and by:
         source = source_of(keys, by.value())

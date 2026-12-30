@@ -4,7 +4,9 @@
 # The ported tests of crates/js-callback/src/url.rs: `a_literal_host_gives_its_
 # address_and_a_name_none`, `each_accepted_form_gives_its_host_and_port`,
 # `each_refused_form_names_its_fault`, `each_fault_has_its_word_and_text` and
-# `a_urls_debug_shows_its_host_alone`.
+# `a_urls_debug_shows_its_host_alone`. Two cases are added to those of Rust: the bound
+# is 2048 (`test_the_longest_url_is_2048_bytes`) and is a number of bytes checked
+# first (`test_the_length_is_counted_in_bytes_and_checked_first`).
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -58,6 +60,11 @@ def _fault(text: String) -> Optional[UrlError]:
     except e:
         return Optional[UrlError](e)
     return Optional[UrlError]()
+
+
+def test_the_longest_url_is_2048_bytes() raises:
+    """Asserts `MAX_URL_LEN` is 2048, the bound the job API names."""
+    assert_equal(MAX_URL_LEN, 2048)
 
 
 def test_a_literal_host_gives_its_address_and_a_name_none() raises:
@@ -156,6 +163,22 @@ def test_each_refused_form_names_its_fault() raises:
         assert_equal(got.value(), faults[i], msg=texts[i])
 
 
+def test_the_length_is_counted_in_bytes_and_checked_first() raises:
+    """Asserts that a URL of 2048 bytes made of a path with one two-byte
+    character is refused as `not_printable_ascii` (not accepted as 2047
+    characters), and that one past the bound with a space is `too_long` (the
+    length is checked first)."""
+    var two_bytes = "https://h.example/" + _rep("p", MAX_URL_LEN - 20) + "é"
+    assert_equal(two_bytes.byte_length(), MAX_URL_LEN)
+    var got = _fault(two_bytes)
+    assert_true(Bool(got))
+    assert_equal(got.value(), UrlError.not_printable_ascii())
+    var long_and_spaced = "https://h.example/ " + _rep("p", MAX_URL_LEN)
+    var long_got = _fault(long_and_spaced)
+    assert_true(Bool(long_got))
+    assert_equal(long_got.value(), UrlError.too_long())
+
+
 def test_each_fault_has_its_word_and_text() raises:
     """Asserts each fault's word and its whole text, none of which holds any
     of a URL."""
@@ -177,6 +200,8 @@ def test_each_fault_has_its_word_and_text() raises:
     assert_equal(UrlError.bad_port().code(), "bad-port")
     assert_equal(String(UrlError.bad_port()), "a callback URL's port is 1 to 65535")
     assert_true(UrlError.bad_port() != UrlError.no_host())
+    assert_false(UrlError.too_long() == UrlError.not_https())
+    assert_true(UrlError.fragment() == UrlError.fragment())
 
 
 def test_a_urls_debug_shows_its_host_alone() raises:
@@ -192,9 +217,11 @@ def test_a_urls_debug_shows_its_host_alone() raises:
 
 
 def main() raises:
+    test_the_longest_url_is_2048_bytes()
     test_a_literal_host_gives_its_address_and_a_name_none()
     test_each_accepted_form_gives_its_host_and_port()
     test_each_refused_form_names_its_fault()
+    test_the_length_is_counted_in_bytes_and_checked_first()
     test_each_fault_has_its_word_and_text()
     test_a_urls_debug_shows_its_host_alone()
     print("test_url: PASS")

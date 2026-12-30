@@ -24,6 +24,8 @@
 #     clients (`LiveClients`, the tick) is not ported.
 # =============================================================================
 
+from async_rt.reactor.reactor import Reactor
+from async_rt.runtime.runtime_trait import Runtime
 from http_core.codec.types import HttpRequest, HttpResponse
 from http_server.middleware import Middleware, RequestContext
 
@@ -71,14 +73,19 @@ struct Bearer(Middleware, Movable, Deinitable):
         var text = token.take()
         return identify(self.clients, text.as_bytes())
 
-    def before(
+    def before[
+        RT: Runtime
+    ](
         mut self,
         mut req: HttpRequest,
         mut ctx: RequestContext,
+        mut reactor: Reactor[RT.Sink],
     ) raises -> Optional[HttpResponse]:
         """Puts the client's name and role in `ctx` and lets the request
         through; answers 401 with an empty body to a request that presents no
-        client's token."""
+        client's token. The check does no I/O, so the serve round's `reactor`
+        goes unused."""
+        _ = reactor
         var who = self.caller(req)
         if who:
             ctx.attributes.set(String(CLIENT_ATTRIBUTE), who.value().name.copy())

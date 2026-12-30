@@ -1,12 +1,16 @@
 # The placement replay gate's baseline for the night (docs/design/placement-replay.md,
-# section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
-# moves them past their tolerance writes the figures its run prints here, and says in its pull
-# request why they moved.
-over_memory_host_secs 1370
-most_over_memory_mib 48165
+# section 4): the figures the replay of that part of placement.runs.gz gives at the placer of the
+# change that wrote them. A change that moves them past their tolerance writes the figures its run
+# prints here, and says in its pull request why they moved.
+#
+# They are the figures of the placer that charges a job at least the lower bound its own class's
+# cancelled runs measured, and ends the memory chain at a class whose only runs were cancelled.
+# The placer before it stood above capacity for 1,190 host-seconds, at most 36,792 MiB.
+over_memory_host_secs 310
+most_over_memory_mib 12027
 over_swap_host_secs 0
-over_cpu_host_secs 4420
-room_job_secs 4190580
-wait_job_secs 4732752
+over_cpu_host_secs 4625
+room_job_secs 3799590
+wait_job_secs 4075767
 never_placed 0
-makespan_secs 15171
+makespan_secs 14946

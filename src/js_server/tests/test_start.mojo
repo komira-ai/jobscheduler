@@ -28,6 +28,7 @@ from js_config.config import Limits
 from js_state import Fake, Flaw, Store
 
 from async_rt.runtime.io_lane import IoWork
+from async_rt.work_stealing.step_io import StepIo
 from async_rt.work_stealing.task_cell import StealableTask, TaskStep
 from js_server.lanes import LaneSizes, start_line
 from js_server.server import Server
@@ -44,7 +45,7 @@ struct _Task(StealableTask):
     def __init__(out self, a: Int):
         self.a = a
 
-    def step(mut self) -> TaskStep[Int]:
+    def step(mut self, mut io: StepIo) -> TaskStep[Int]:
         return TaskStep[Int].done(self.a)
 
     def __deinit__(deinit self):

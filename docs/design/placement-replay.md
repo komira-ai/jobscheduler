@@ -1,6 +1,6 @@
 # The placement replay gate: recorded farm runs placed again by the placer, measured both ways
 
-Status: built. Two parts of a recorded day of the farm's runs and a part of each of two incidents' recorded runs
+Status: built. Three parts of a recorded day of the farm's runs and a part of each of two incidents' recorded runs
 (section 6) are checked in with their baselines, and the gate runs in the Buck2 test `//crates/js-cpu-replay:test`,
 which depends on `js-sched-placer` and `js-sizing` and so runs again whenever either changes. The replay's tests on
 made-up runs also run in `ci.yml`'s test and coverage jobs; the recorded parts do not (section 4, run time).
@@ -9,9 +9,9 @@ Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` 
 job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
 `tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz`,
 `tests/fixtures/placement.cpu-incident.runs.gz` and `tests/fixtures/placement.incident.runs.gz` (the recorded runs), and
-`tests/fixtures/placement.cpu-incident.baseline`, `tests/fixtures/placement.evening.baseline`,
-`tests/fixtures/placement.incident.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
-them to).
+`tests/fixtures/placement.cancelled.baseline`, `tests/fixtures/placement.cpu-incident.baseline`,
+`tests/fixtures/placement.evening.baseline`, `tests/fixtures/placement.incident.baseline` and
+`tests/fixtures/placement.night.baseline` (the figures the gate holds them to).
 
 ## 1. Why
 
@@ -121,7 +121,16 @@ the recorded runs:
   (an own class's run past its class's runs, charged its flat figure), and the host-seconds a host's whole charge now
   stood above the memory it books.
 
-Measured at the baselines' placer (the day's two parts of section 6): in the evening 6 of the 93 held runs with runs placed
+**By run** (`tests/placement/by_job.rs`). After each recorded part's gate passes, the test writes, past the test
+harness's capture, a table the gate does not hold: every sample above capacity shares its 5 s among the runs on that
+host by how far each held above the curve it was booked at placement (its term in `SchedPlacer::memory_terms`, read
+by its age), a sample where none held above it counted apart. The rows are what the run's class, target and kind had
+taught by its placement (finished runs that taught a memory series) and whether the sample fell within its booked
+curve or after its end; then the runs with the most of it, with the class, how the run was sized, its placement, the
+peak of its booked curve, what it held and how long. The table is the build action's output of
+`//crates/js-cpu-replay:test`'s `placement_replay` test.
+
+Measured at the placer before komira-ai/jobscheduler#1593 (the day's two parts of section 6; main's row of section 5): in the evening 6 of the 93 held runs with runs placed
 behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
 at most 9 s; none by more than 60 s. A host's later charged sum exceeded the sum it admitted against after 434 of 1,182
 admissions in the evening (16,430 host-s, at most 30 GiB) and 731 of 2,824 at night (8,605 host-s, at most 228 GiB);
@@ -137,13 +146,13 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
 
 - when the hosts' real memory sums stand above their capacity plus their swap (the host thrashes) for longer, over every
   host, than the baseline's `over_swap_host_secs`. A part's baseline holds what the placer on main already does there
-  as a debt no change may grow. On the recorded runs with their waiting, the placer on main packs no host past its
-  capacity plus its swap in any part. On the day's runs before they carried their waiting, the placer of #1578 packed
-  one in the evening for 90 host-seconds, at 20:19-20:24Z (the farm itself stood above capacity on two of these hosts
-  at 20:17-20:23Z). The placer that charges a host's waiting only beyond its idle cores packs that host past its
-  capacity plus its swap at 20:19-20:24Z for 145 host-seconds on the runs with their waiting; the evening's baseline
-  keeps main's 0, so the gate fails on it until a fix of memory booking pays it. Less than the baseline fails too, until
-  the placer fix that pays the debt writes the new figure (section 8);
+  as a debt no change may grow: none in any part now. The placer of #1578 packed host-1 past its capacity plus its
+  swap at 20:19-20:24Z for 90 s, by up to 24.2 GiB (the farm itself stood above capacity on two of these hosts at
+  20:17-20:23Z), which the young job's reading (#1593) and the lower bound of cancelled runs ([sizing.md](sizing.md),
+  7.7, "A run cancelled or lost") each paid. On the day's runs with their waiting, the placer that charges a host's
+  waiting only beyond its idle cores packed that host past its capacity plus its swap there for 145 host-seconds before
+  those fixes. Less than the baseline fails too, until the placer fix that pays the debt writes the new figure
+  (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
@@ -202,14 +211,25 @@ The replay's own tests (`placement_replay.rs`) show each direction on made-up ru
   the gate fails on `room_job_secs` alone.
 - `runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill`: nothing waits and nothing overfills; the gate
   passes.
+- `a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds`: on one host of 64 GiB, a class of
+  nine runs of 20 s at 512 MiB and one of 40 s at 30 GiB, whose job arrives 40 s after an older job of another class,
+  of 60 s at 40 GiB, started. Booked at the long run's 30 GiB from its first second, it waits the 20 s the older job
+  has left (`wait_job_secs` 20), and the host is never above its memory; booked at the ten runs' mean (3.45 GiB) for
+  its first 20 s, it was placed beside the older job at once, and the host stood 15 host-seconds above its memory.
 
 On the recorded parts, with the placer (`crates/js-sched-placer`) of each commit and everything else as on this page's
 commit:
 
 | Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
 |---|---|---:|---:|---:|---:|---|
-| main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the baseline |
-| | night | 785 | 0 | 3,753,210 | 4,148,977 | passes: the baseline |
+| a young job's memory read by the runs that go on (komira-ai/jobscheduler#1593) | evening | 1,215 | 0 | 60,450 | 74,547 | passes: the baseline |
+| | night | 1,190 | 0 | 3,820,590 | 4,235,307 | passes: the baseline |
+| | incident | 185 | 0 | 2,071,470 | 2,119,748 | passes: the baseline |
+| the same, with CPU points read by the runs that go on too (not taken) | evening | 10 | 0 | 526,290 | 538,217 | fails: under-booking (+465,840, tolerance 3,600); over-booking better than the baseline |
+| | night | 10 | 0 | 19,649,070 | 19,791,012 | fails: under-booking (+15,828,480, tolerance 191,029); over-booking better than the baseline |
+| main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passed: the baseline before komira-ai/jobscheduler#1593 |
+| | night | 785 | 0 | 3,753,210 | 4,148,977 | passed: the baseline before komira-ai/jobscheduler#1593 |
+| main at 1607e46b3 (#1598) | incident | 350 | 0 | 2,172,630 | 2,217,058 | passed: the baseline before komira-ai/jobscheduler#1593 |
 | 5cc556061 (#1567) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the same placements as main |
 | | night | 1,060 | 0 | 4,117,230 | 4,508,937 | fails: over-booking (+275, tolerance 60) and under-booking (+364,020, tolerance 187,660) |
 | e15345c1b (before #1578) | evening | 1,130 | 0 | 84,420 | 102,037 | fails: under-booking (+23,970, tolerance 3,600); over-booking and above swap better than the baseline |
@@ -223,11 +243,45 @@ with that commit's `crates/js-sched-placer/src` and this page's commit otherwise
 956 s on 5cc556061 and 2,220 s on e15345c1b); the verdicts are the gate's thresholds of section 4 applied to them.
 These runs read the day's file before its runs carried their waiting (section 6), so their hosts waited nothing.
 
+The young job's memory reading (`docs/design/curve-sum.md`, section 8) books a young job of a class whose runs mix short
+small runs and long large ones at the long runs from its first second. In the evening no host passes its swap any more
+(90 host-seconds before), and the most a host stands above capacity falls from 88.2 to 62.7 GiB; time above capacity is
+flat (1,215 host-seconds against 1,210). At night hosts stand above capacity 52 % longer (1,190 against 785) and at
+most 35.9 GiB above, against 24.0. The by-run table (section 3) puts that time on runs whose own class and target had
+no run: its row of runs only their kind had taught, past their booked curve, holds 710 host-seconds on main and 1,117
+with the reading, and every other row together 2 fewer. That row is twelve compiles of one new target, sized from the
+fallback by their kind's curve (booked 3.1 to 4.6 GiB at their peaks, to at most 210 s; held 30 to 42 GiB for 35 to
+51 minutes), placed at the same second on the same host with the reading and without it. Inferred, not measured:
+placing the young jobs later moves what is placed beside those compiles, not the compiles themselves. Neither the
+profiles that keep every class a job names (komira-ai/jobscheduler#1597) nor the charge of a class's own largest peak
+when it kept no curve (#1598) pays that time: the night measured with both gives the same 1,190 host-seconds and the
+same row, since those compiles' own classes and target had no finished run, so there was no class to keep and no peak
+to charge. No curve read from recent runs foresees them; whether such jobs are spread across hosts, limited per pass
+before a reading, or charged otherwise is the owner's choice that section 9 of `curve-sum.md` names (a job whose own
+class has no run is read by its kin). The table is printed by `buck2 build //crates/js-cpu-replay:test`, as the
+output of the `placement_replay` test's action, under `the night:`. To keep that output, build the action
+`//crates/js-cpu-replay:js-cpu-replay-0.1.0_6546e6b628` with `--out` and a file name (the action that
+`buck2 uquery 'deps(//crates/js-cpu-replay:test, 1)'` names). Over its cores a host stands
+1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645). Read the same way for CPU as well, the replay
+keeps hosts above capacity 10 host-seconds in each part and over their cores 880 and 1,550 host-seconds, but runs wait
+with room 8.7 times as long in the evening and 5.1 times at night, and the night's last run ends 3,755 s later (18,796 s
+against 15,041): CPU keeps the survivor mean.
+
+The lower bound of cancelled runs ([sizing.md](sizing.md), 7.7, "A run cancelled or lost"), which ends the memory chain
+at a class whose only runs were cancelled and raises a term below its own class's bound, against main at 639eb3275
+(#1593), from one run of the test binary on the build farm: in the evening no host stands above capacity (1,215
+host-seconds before, at most 64.2 GiB), and runs wait with room 14 % longer (68,910 run-seconds against 60,450); at
+night hosts stand above capacity 310 host-seconds (1,190 before), at most 11.7 GiB (35.9 before), and runs wait with
+room 1 % less (3,799,590 against 3,837,990); in the incident 110 host-seconds above capacity (185 before) and
+2,034,750 run-seconds waited with room (2,071,470 before); in the cancelled coverage compiles' part no host above
+capacity (675 host-seconds before, at most 62.7 GiB on host-1). No part's last run ends later by more than its
+tolerance.
+
 ## 6. The trace: its source, and how to refresh it
 
 The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
-16:00Z teaches the placer, and the gate measures two parts of what follows. Two incidents' parts have runs of their own
-(below).
+16:00Z teaches the placer, and the gate measures three parts of what follows. Two incidents' parts have runs of their
+own (below).
 
 - **The evening**, 2026-12-28 17:00Z to 21:00Z (opening at 16:00Z): the burst of 19:20-19:31Z, when about forty new test
   targets with no runs of their own were sized from their kind's curve (5.49 GB at 174 s) and really held 6-22 GB for
@@ -235,6 +289,11 @@ The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 0
 - **The night**, 2026-12-28 23:00Z to 2026-12-29 03:00Z (opening at 22:00Z): the busiest hours of the day (about 5,000
   runs an hour on the three hosts kept), with the burst of 01:50-02:20Z, coverage compiles of the same
   targets booked 3-4 GB that held 15-21 GB. The farm had no run waiting from 21:00Z to 00:00Z.
+- **The cancelled coverage compiles**, 2026-12-28 20:19Z to 20:24Z (opening at 16:00Z, as the evening does, so its hosts
+  hold at 20:19Z what they hold in the evening's replay), held to `placement.cancelled.baseline`: the minutes when
+  coverage compiles whose classes had ended only cancelled runs, at about 24 GB each, were charged as if they had never
+  run, and the placer of #1578 packed host-1 past its capacity plus its swap for 90 s (88.2 GiB above its capacity at
+  most). With the lower bound no host stands above its capacity there.
 
 As the farm placed them (the recorded placement, measured the same way in 10 s buckets), the evening's three hosts stood
 above their capacity for 1,440 host-seconds and its runs waited 49,008 run-seconds; the night's, 2,130 host-seconds and
@@ -314,8 +373,14 @@ less (2,958,600 run-seconds for room, from 4,601,640).
 Under the budget (above), the profiles hold every class the part's runs teach (300 MiB of 7,782 MiB, none let go), so
 the coverage compiles keep their own curves and the incident does not happen: the placer stands above capacity for 330
 host-seconds without that charge and 350 with it (it never applies, and the two are within the gate's tolerance), at
-most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above capacity plus swap.
-`placement.incident.baseline` holds the figures of the placer with both. The part holds the placer to the farm's load
+most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above capacity plus swap. The placer that
+also reads a young job's memory by the runs that go on past its age (komira-ai/jobscheduler#1593) stands above
+capacity for 185 host-seconds, at most 10.9 GiB, on hosts 7 and 8 (21:17-21:39Z), none above capacity plus swap, and
+keeps runs waiting with room for less (2,071,470 run-seconds, from 2,172,630).
+The placer that also charges a job at least its own class's lower bound from cancelled runs, and ends the memory
+chain at a class whose only runs were cancelled, stands above capacity for 110 host-seconds, at most 15.2 GiB, all on
+host 1, none above capacity plus swap, and keeps runs waiting with room for less again (2,034,750 run-seconds).
+`placement.incident.baseline` holds the figures of the placer with all four. The part holds the placer to the farm's load
 of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
 
 To refresh it:

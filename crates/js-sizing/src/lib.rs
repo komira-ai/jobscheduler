@@ -22,8 +22,11 @@
 //!   and a wall time of at least one second, or an own-limit memory kill. A kill is a
 //!   sample of at least its booking, the limit it died at (a host that kills a job for
 //!   memory holds it at its booking). Failed non-OOM runs and lost or
-//!   cancelled runs are not samples. A node-pressure kill (its host ran short of memory, not
-//!   its own limit) is a held sample of its peak plus its swap peak, whatever its wall time:
+//!   cancelled runs are not samples. A lost or cancelled run with a measured peak gives its key a
+//!   lower bound instead: its peak plus its swap peak, kept below the host. The largest bound of
+//!   the key's last 32 runs that gave a sample or a bound ([`Summaries::memory_lower_bound`]) is
+//!   in no estimate, mean, curve or floor of the key: the caller charges at least it. A
+//!   node-pressure kill (its host ran short of memory, not its own limit) is a held sample of its peak plus its swap peak, whatever its wall time:
 //!   what it held until the kill is a lower bound of its need, and it sets no floor. A success that reached its
 //!   booking ([`Run::limit_hits`] above zero: the caller judges it) needed at least the
 //!   booking: it is a held sample of `max(peak, booked)`, so its key books a step above the
@@ -135,7 +138,9 @@
 //!   quiet ones); the n=3 and n=4 columns are the default booking.
 //! * **Storage.** [`Summary::encode`] writes a versioned, checksummed, fixed-size
 //!   record (counters and days beyond sane bounds are corrupt); [`Summary::decode`] returns `None` for anything else, and a key whose row
-//!   does not decode starts cold.
+//!   does not decode starts cold. A key's lower bounds are a record of their own
+//!   ([`Summary::encode_bounds`], [`Summaries::insert_encoded_bounds`]), so the summary's record
+//!   is the one a build before them reads; one that does not decode gives the key no bound.
 //!
 //! # Profiles
 //!
@@ -195,9 +200,10 @@
 //! the same end time and evicted with the same run. A [`ClassCurve`] reads them at one period: 128
 //! points of the smallest power-of-two number of seconds that covers the longest kept run and is no
 //! finer than any run's own points, each run brought to it by the same pairing and never
-//! interpolated. [`ClassCurve::at`] gives a job of a given age its [`JobCurve`]: the
-//! recency-weighted mean, at each point from the job's own, of the kept runs still running there (a
-//! run that ended is left out of the points past its end), rounded to the nearest once (millicores
+//! interpolated. [`ClassCurve::at`] gives a job of a given age its [`JobCurve`]: at each point
+//! from the job's own, over the kept runs still running there (a run that ended is left out of the
+//! points past its end), their recency-weighted mean for CPU and, for memory, the largest such mean
+//! over the runs at least as long as one of them, rounded to the nearest once (millicores
 //! for CPU, bytes for memory), with no floor, margin or percentile; `None` when the job has
 //! outlived every kept run. A class with no series for a run (one stored before series were) is
 //! converted from its profile ([`RunCurves::completed`]).

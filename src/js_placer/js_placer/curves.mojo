@@ -466,8 +466,9 @@ struct RecordDefinition(Comparable, Copyable, Equatable, ImplicitlyCopyable, Mov
     # mean over every kept run of the class that lasted as long as the job has,
     # a run that ended counting 0.
     comptime Ended0 = RecordDefinition(0)
-    # The sum placement reads: each point the weighted mean over only the runs
-    # that reached it, which leaves out the runs that ended.
+    # The sum placement reads (`js_sizing.ClassCurve.at`): each point read over
+    # only the runs that reached it, which leaves out the runs that ended (for
+    # memory, the largest mean over the runs at least as long as one of them).
     comptime Survivor = RecordDefinition(1)
 
     def __init__(out self, v: UInt8):

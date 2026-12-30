@@ -5,7 +5,7 @@
 //! memory figure and whose profile keeps no run ([`JobSizes::measured_memory`]).
 
 use js_jobs::JobRecord;
-use js_sizing::{Bounds, Day, Key};
+use js_sizing::{Bounds, Day, JobCurve, Key};
 
 use super::JobSizes;
 
@@ -67,7 +67,9 @@ impl JobSizes {
 
     /// The flat figure the class `key`, one of the classes `keys` name, gives on `day` under
     /// `bounds`, as [`JobSizes::mean_memory_under`] reads it: the plain mean of its last 32 memory
-    /// samples ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has for the
+    /// samples ([`js_sizing::Summaries::mean_memory`]), else, for a class none of whose recent runs
+    /// gave a sample, the lower bound its cancelled or lost runs measured
+    /// ([`js_sizing::Summaries::memory_lower_bound`]); held at the most memory a host has for the
     /// job's own class and only below that memory for any other. `None` when its fresh summary
     /// holds no such figure: no run of the class measured a memory the job may be charged.
     pub(super) fn measured_memory(
@@ -77,7 +79,10 @@ impl JobSizes {
         day: Day,
         bounds: &Bounds,
     ) -> Option<u64> {
-        let mean = self.sizing().mean_memory(key, day);
+        let sizing = self.sizing();
+        let mean = sizing
+            .mean_memory(key, day)
+            .or_else(|| sizing.memory_lower_bound(key, day));
         if *key == keys.own {
             mean.map(|memory| memory.min(bounds.host_memory))
         } else {
@@ -92,6 +97,29 @@ impl JobSizes {
     #[cfg(test)]
     pub(crate) fn class_mean_memory_of(&self, key: &Key, day: Day) -> Option<u64> {
         self.sizing().mean_memory(key, day)
+    }
+
+    /// The memory term of a job whose figure `keys` read, its curve (with what it is read from) or
+    /// its flat figure when it has none, raised on `day` under `bounds` to the lower bound of its
+    /// own class ([`js_sizing::Summaries::memory_lower_bound`]: the most a recent run of the class
+    /// held before it was cancelled or lost, its peak plus its swap peak), held at the most memory
+    /// a host has. A term whose largest figure (its curve's largest point, else its flat figure)
+    /// is below the bound is the bound, flat, with no curve; any other term is as it is, and so is
+    /// every term of a class with no bound. No margin: the bound is what the run measured.
+    pub(super) fn at_least_bound<K>(
+        &self,
+        keys: &MeanKeys,
+        day: Day,
+        bounds: &Bounds,
+        (curve, flat): (Option<(JobCurve, K)>, u64),
+    ) -> (Option<(JobCurve, K)>, u64) {
+        let bound = self.sizing().memory_lower_bound(&keys.own, day);
+        let bound = bound.map(|bound| bound.min(bounds.host_memory));
+        let largest = curve.as_ref().map_or(flat, |(curve, _)| {
+            curve.values().iter().copied().fold(0, u64::max)
+        });
+        let raised = bound.filter(|bound| largest < *bound);
+        (curve.filter(|_| raised.is_none()), raised.unwrap_or(flat))
     }
 
     /// The largest of the last 32 memory samples of `key`'s class on `day`, in bytes

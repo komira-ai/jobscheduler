@@ -1,4 +1,4 @@
-# Ported from crates/js-sched-placer/src/sizes_profile_ahead_tests.rs (the last eight of its sixteen tests).
+# Ported from crates/js-sched-placer/src/sizes_profile_ahead_tests.rs (the last nine of its seventeen tests).
 # The first eight are in test_sizes_profile_ahead.mojo.
 #
 # What a job's class says of the job (`ahead_of`): its term of each resource, from the
@@ -12,7 +12,7 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_sizing import ClassCurve, JobCurve, TailSpans
+from js_sizing import ClassCurve, Day, JobCurve, Key, TailSpans
 from js_types.sched import FarmTime, Resources as Capacity
 
 from js_placer import Curves, JobSizes, KindCurves, TermSource, bounds_of, observe, set_bounds
@@ -509,6 +509,55 @@ def test_a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() ra
         assert_true(past.term() == JobCurve.held(past.flat, FLAT_TERM_MS), why)
 
 
+# The most the runs of the class `key` measured on `day`, in bytes: the Rust `class_max_memory_of`, a
+# test method of `JobSizes` that reads `Summaries.max_memory` of the history a job is sized from (the
+# interim history of a teaching that is held, else the history).
+def _class_max_memory_of(sizes: JobSizes, key: Key, day: Day) -> Optional[UInt64]:
+    if sizes.held:
+        return sizes.held.value().interim.max_memory(key, day)
+    return sizes.summaries.max_memory(key, day)
+
+
+# Asserts a class that kept no memory run but measured a memory figure ends the chain after a
+# class that kept a curve, and leaves that job's flat figure the mean: `lib`'s compiles `one`
+# (1 GiB for 10 s) and `three` (3 GiB for 10 s) teach its target class, its target kind class and
+# its kind, and a compile of another target teaches the kind alone a run of 20 s. With the target
+# kind class's curve gone from the cache (as when the profiles' bound has dropped it, which it
+# does to no class before its target class's), a new compile of `lib` is read by its target
+# class's curve, ten points that its kind's longer curve does not follow, and its flat figure is
+# its target class's mean, 2 GiB, not the target kind class's most, 3 GiB. Catches the most of
+# the class that ended the chain charged to a job a class before it reads, and a class after the
+# end read.
+def test_a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after_a_class_with_one() raises:
+    var tables = Tables()
+    var sizes = _sizes_in(Curves.On).with_kind_curves(KindCurves.On)
+    var tests: List[String] = ["one", "three"]
+    var mibs = _v32(1_024, 3_072)
+    for i in range(2):
+        var spec = spec_of_action(_action_key("lib", tests[i]), "lib.target", "lib.kind")
+        var run = memory_run_of(tables, tests[i], spec^, 1, _u32s(mibs[i], 10))
+        assert_true(observe(sizes, run, bk()), tests[i])
+    var other = spec_of_action(_action_key("other", "long"), "other.target", "lib.kind")
+    var long = memory_run_of(tables, "long", other^, 1, _u32s(1_024, 20))
+    assert_true(observe(sizes, long, bk()))
+    var fresh = spec_of_action(_action_key("lib", "fresh"), "lib.target", "lib.kind")
+    var keys = mean_keys_of(queued_spec(tables, "fresh", fresh^))
+    assert_true(Bool(keys.target_kind), "a target kind class")
+    var kin = keys.target_kind.value().copy()
+    var most = _class_max_memory_of(sizes, kin, Day(0))
+    assert_true(Bool(most))
+    assert_equal(most.value(), 3 * GIB)
+    var cache = CurveCache()
+    cache.put(kin, Resource.Memory, Optional[ClassCurve]())
+    var answer = ahead_of(sizes, keys, Resource.Memory, 0, _now(), cache)
+    assert_true(Bool(answer), "bounds are known")
+    var memory = answer.value().copy()
+    assert_true(memory.has_run)
+    assert_true(Bool(memory.curve))
+    assert_equal(len(memory.curve.value().values()), 10)
+    assert_equal(memory.flat, 2 * GIB)
+
+
 def main() raises:
     test_a_class_with_no_cpu_sample_is_charged_flat_by_its_target_before_its_kind()
     test_a_cache_reads_each_point_over_the_runs_that_reached_it_and_set_to_ended0_counts_ended_runs_0()
@@ -518,4 +567,5 @@ def main() raises:
     test_a_job_is_read_by_one_curve_to_its_end_and_by_the_next_from_there()
     test_a_job_of_an_action_with_runs_is_read_by_it_alone_and_a_new_action_by_its_target_then_kind()
     test_a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs()
+    test_a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after_a_class_with_one()
     print("test_sizes_profile_ahead_more: PASS")

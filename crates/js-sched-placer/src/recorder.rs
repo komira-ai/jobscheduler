@@ -212,8 +212,8 @@ impl Engine {
         }
     }
 
-    /// Keeps the memory predictions of each host with a memory sum, by its sum (the survivors of
-    /// each class) and by the sum built again with ended runs counting 0.
+    /// Keeps the memory predictions of each host with a memory sum, by its sum (each class read
+    /// over the runs that reached each point) and by the sum built again with ended runs counting 0.
     fn record_memory(&mut self, on: &BTreeMap<HostId, BTreeSet<JobId>>, now: FarmTime) {
         let charges = self.remaining.charges.iter();
         let charges: Vec<(HostId, Row, u64)> = charges

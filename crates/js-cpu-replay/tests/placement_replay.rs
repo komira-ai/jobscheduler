@@ -5,6 +5,9 @@
 //! The gate is a test for each part of the farm's recorded runs it measures, each held to the
 //! baseline beside its runs:
 //!
+//! - `the_recorded_farm_cancelled_coverage_compiles_replay_within_their_baseline`: 2026-12-28
+//!   20:19Z to 20:24Z of `fixtures/placement.runs.gz`, when coverage compiles whose classes had
+//!   each ended only cancelled runs were placed together, to `fixtures/placement.cancelled.baseline`;
 //! - `the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline`: the incident of
 //!   `fixtures/placement.incident.runs.gz`, 2026-12-29 21:00Z to 22:30Z, when a build host took
 //!   coverage compiles charged another class's curve, to `fixtures/placement.incident.baseline`;
@@ -44,6 +47,12 @@ const SERVER_MEMORY: u64 = 304 * GIB / 10;
 /// and the runs of the day before that teach the placer.
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 
+/// The figures the replay of the cancelled coverage compiles gives at the placer that charges a job
+/// at least the lower bound its own class's cancelled runs measured and ends the memory chain at a
+/// class whose only runs were cancelled (no host above its capacity; the placer of #1578 stood
+/// above its capacity plus its swap for 90 host-seconds), which the gate holds it to.
+const CANCELLED_BASELINE: &str = include_str!("fixtures/placement.cancelled.baseline");
+
 /// The farm's recorded runs of the hours in which the placer refused jobs for CPU on hosts with
 /// idle cores: its ten 112-core hosts (the design page, section 6, says how they were taken), the
 /// runs they ran from 2026-12-29 13:00Z to 16:00Z, and the runs of the day before that teach
@@ -60,16 +69,22 @@ const CPU_INCIDENT_BASELINE: &str = include_str!("fixtures/placement.cpu-inciden
 const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
 
 /// The figures the replay of the incident gives at the placer that holds every class a job names
-/// within its profiles' budget and charges a job whose memory chain ends at a class that kept no
-/// curve but measured its memory the most that class's runs measured (350 host-seconds above
-/// capacity, none above capacity plus swap; the placer without that charge gives 330, since no
-/// class is let go here), which the gate holds it to. Under the earlier 256 MiB bound the placer
-/// without that charge gave 920 host-seconds above capacity on this part, and with it 170.
+/// within its profiles' budget, charges a job whose memory chain ends at a class that kept no
+/// curve but measured its memory the most that class's runs measured, and reads a young job's
+/// memory by the runs that go on past its age, and charges a job at least the lower bound its own
+/// class's cancelled runs measured (110 host-seconds above capacity, none above capacity plus
+/// swap), which the gate holds it to. The placer before that bound gave 185, before that reading
+/// 350, and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
+/// the placer without that charge gave 920 host-seconds above capacity on this part, and with
+/// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
-/// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
-/// 22:30Z, the coverage compiles a build host took at 21:31Z, whose classes' curves the profiles'
-/// bound had dropped, so that they were charged another class's.
+/// The part of the incident's recorded runs the gate measures, in milliseconds since the Unix
+/// epoch: 2026-12-29 21:00Z to 22:30Z. On the farm, a build host took coverage compiles at 21:31Z
+/// whose classes' curves the profiles' old bound had dropped, so they were charged another
+/// class's. The replay bounds the profiles by the server's budget, which lets no class go here, so
+/// the incident does not happen in it: the part holds the placer to the farm's load of those
+/// hours, a guard that no change does worse there.
 const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
 /// The figures the replay of the evening gives on main, which the gate holds it to.
@@ -91,6 +106,19 @@ const CPU_INCIDENT: (u64, u64) = (1_798_552_800_000, 1_798_560_000_000);
 /// 2026-12-29 03:00Z, the busiest hours of the recorded day and the burst of 01:50Z. The farm had
 /// no run waiting from 22:00Z.
 const NIGHT: (u64, u64) = (1_798_498_800_000, 1_798_513_200_000);
+
+/// The incident of the evening the gate measures as a part of its own, in milliseconds since the
+/// Unix epoch: 2026-12-28 20:19Z to 20:24Z, when host-1 took coverage compiles whose own classes had
+/// ended one run each, cancelled at a peak of about 23 GiB, and stood above its memory plus its
+/// swap from 20:22Z.
+const CANCELLED: (u64, u64) = (1_798_489_140_000, 1_798_489_440_000);
+
+/// The settings of the replay of [`CANCELLED`]: the farm's, opening where the evening's replay
+/// opens (2026-12-28 16:00Z), so that its hosts hold at 20:19Z what they hold in the evening's.
+const CANCELLED_FARM: Settings = Settings {
+    lead_ms: CANCELLED.0 - EVENING.0 + FARM.lead_ms,
+    ..FARM
+};
 
 /// The settings of the replays of [`RECORDED`]: the farm's flags (the pool books the memory its
 /// hosts report, which the host rows record already cut to the pool's share; a cold job books 4
@@ -137,10 +165,13 @@ prints here, and says in its pull request why they moved."
     )
 }
 
-/// Replays `part` of `file` and holds it to `baseline`, failing with every failure, the report
-/// and the figures as a baseline writes them.
-fn gate_part(part: &str, (file, window): (&[u8], (u64, u64)), baseline: &str) {
-    let report = replay(&recorded(file, window), FARM);
+/// Replays `part` of `file` under `settings` and holds it to `baseline`, failing with every
+/// failure, the report and the figures as a baseline writes them. When it passes, it writes the
+/// report and the host-seconds above capacity by run ([`placement::by_job`]) to the process's
+/// standard output itself, past the test harness's capture of `println!`, so that the output of
+/// the build of `//crates/js-cpu-replay:test`, which is the test binary's own, keeps them.
+fn gate_part(part: &str, (file, window, settings): (&[u8], (u64, u64), Settings), baseline: &str) {
+    let report = replay(&recorded(file, window), settings);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
     assert!(
         failures.is_empty(),
@@ -149,17 +180,31 @@ fn gate_part(part: &str, (file, window): (&[u8], (u64, u64)), baseline: &str) {
         failures.join("\n"),
         gate::write(&report, &baseline_comment(part))
     );
-    println!("the {part}:\n{report}");
+    let text = format!("the {part}:\n{report}\n{}", report.by_job);
+    std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes()).unwrap();
+}
+
+#[test]
+fn the_recorded_farm_cancelled_coverage_compiles_replay_within_their_baseline() {
+    gate_part(
+        "cancelled coverage compiles",
+        (RECORDED, CANCELLED, CANCELLED_FARM),
+        CANCELLED_BASELINE,
+    );
 }
 
 #[test]
 fn the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline() {
-    gate_part("incident", (INCIDENT_RECORDED, INCIDENT), INCIDENT_BASELINE);
+    gate_part(
+        "incident",
+        (INCIDENT_RECORDED, INCIDENT, FARM),
+        INCIDENT_BASELINE,
+    );
 }
 
 #[test]
 fn the_recorded_farm_evening_replays_within_its_baseline() {
-    gate_part("evening", (RECORDED, EVENING), EVENING_BASELINE);
+    gate_part("evening", (RECORDED, EVENING, FARM), EVENING_BASELINE);
 }
 
 /// The CPU incident's hours: on hosts about half busy whose tasks waited for a CPU, a placer that
@@ -168,18 +213,19 @@ fn the_recorded_farm_evening_replays_within_its_baseline() {
 /// the idle cores.
 #[test]
 fn the_recorded_farm_hours_of_cpu_refused_on_idle_cores_replay_within_their_baseline() {
-    let hours = (CPU_INCIDENT_RECORDED, CPU_INCIDENT);
+    let hours = (CPU_INCIDENT_RECORDED, CPU_INCIDENT, FARM);
     gate_part("CPU incident", hours, CPU_INCIDENT_BASELINE);
 }
 
 #[test]
 fn the_recorded_farm_night_replays_within_its_baseline() {
-    gate_part("night", (RECORDED, NIGHT), NIGHT_BASELINE);
+    gate_part("night", (RECORDED, NIGHT, FARM), NIGHT_BASELINE);
 }
 
 #[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
     for baseline in [
+        CANCELLED_BASELINE,
         CPU_INCIDENT_BASELINE,
         EVENING_BASELINE,
         INCIDENT_BASELINE,
@@ -312,6 +358,86 @@ fn a_placer_that_books_far_below_what_runs_hold_packs_hosts_past_their_memory() 
             .to_string()
             .contains("stretches above capacity:\n  host-"),
         "{report}"
+    );
+}
+
+/// A run of class `class` (its kind 1) that arrives at `arrive_ms` and holds `memory_mib` for
+/// `wall_secs`, using half a core, recorded a second a point; it ran on host 0 booked a core and
+/// its memory.
+fn run_by_second(arrive_ms: u64, class: u32, (wall_secs, memory_mib): (u64, u32)) -> Run {
+    let points = usize::try_from(wall_secs).unwrap();
+    let usec = wall_secs * 1_000_000;
+    Run {
+        cpu_series: CpuSeries::new(1, vec![8; points], usec, false),
+        memory_series: MemorySeries::new(1, vec![memory_mib; points], usec, false),
+        ..run(arrive_ms, class, (wall_secs, memory_mib))
+    }
+}
+
+/// A young job of a mixed class on one small host: a class of nine runs of 20 s at 512 MiB and one
+/// of 40 s at 30 GiB (class 1), whose job in the window holds 30 GiB for 40 s, arrives 40 s after a
+/// job of a class of 60 s runs at 40 GiB (class 3) started on the host's 64 GiB. Booked at the long
+/// run's 30 GiB from its first second, it waits for the older job to end, at least the 20 s the
+/// older job has left, and the host is never above its memory. Catches a young job booked at the
+/// ten runs' mean (3.45 GiB) for its first 20 s, which places it beside the older job at once: 70
+/// GiB on 64 until the older job ends.
+#[test]
+fn a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds() {
+    let mut taught: Vec<Run> = (0..9u64)
+        .map(|at| run_by_second(at * 60_000, 1, (20, 512)))
+        .collect();
+    taught.push(run_by_second(9 * 60_000, 1, (40, 30 * 1024)));
+    taught.extend((10..14u64).map(|at| run_by_second(at * 60_000, 3, (60, 40 * 1024))));
+    let window = vec![
+        run_by_second(WINDOW.0, 3, (60, 40 * 1024)),
+        run_by_second(WINDOW.0 + 40_000, 1, (40, 30 * 1024)),
+    ];
+    let runs = Runs {
+        hosts: vec![small_host()],
+        ..runs_of(taught, window)
+    };
+    let report = replay(&runs, MADE_UP);
+    assert_eq!((report.placed, report.never_placed), (2, 0), "{report}");
+    assert_eq!(report.over_memory_secs(), 0, "{report}");
+    assert_eq!(report.wait_job_secs, 20, "{report}");
+    assert_eq!(report.room_job_secs, 0, "{report}");
+}
+
+/// Asserts the host-seconds above capacity are shared, run by run, by what each run held above the
+/// curve it was booked: of twenty runs of 20 GiB for ten minutes, booked by their class's minute
+/// at 1 GiB, every run shares the first minute as one whose own class had runs, within its booked
+/// curve, and the rest as one older than its booked curve, the two rows hold every host-second
+/// above capacity, and all twenty runs are listed. Catches a share given to a run that held no
+/// more than its curve, a sample's time counted twice, and a share past a run's curve counted
+/// as within it.
+#[test]
+fn the_host_seconds_above_capacity_are_shared_by_what_each_run_held_above_its_curve() {
+    let report = replay(&runs_of(small_runs(), burst_of_large_runs()), MADE_UP);
+    let rows: Vec<Vec<&str>> = report
+        .by_job
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| what"))
+        .map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect())
+        .collect();
+    let named: Vec<(&str, &str)> = rows.iter().map(|row| (row[0], row[1])).collect();
+    assert_eq!(
+        named,
+        vec![
+            ("own class had runs; within its booked curve", "20"),
+            ("own class had runs; older than its booked curve", "20")
+        ],
+        "{}",
+        report.by_job
+    );
+    let host_secs: u64 = rows.iter().map(|row| row[2].parse::<u64>().unwrap()).sum();
+    assert_eq!(host_secs, report.over_memory_secs(), "{}", report.by_job);
+    assert!(
+        report
+            .by_job
+            .contains("the runs with the most of it (20 of 20 on a host above capacity)"),
+        "{}",
+        report.by_job
     );
 }
 
