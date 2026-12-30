@@ -309,12 +309,15 @@ fn the_burst_host_8_took_is_charged_its_targets_compiles() {
 }
 
 /// Asserts a coverage compile whose own class holds a peak but no memory run (a run with no memory
-/// series, as `make_date`'s held when the burst took it: its placement line said `sized_from`
-/// `class` and charged its kind's 3,341,025,280 bytes) is booked flat from its own class and
-/// charged its target's compiles, each point within what they held. Catches a class with a peak of
-/// its own and no curve read by its kind's short runs while its target's compiles ran long.
+/// series, whose peak is its group's `memory.peak`: 1 GiB here) is booked flat from its own class
+/// and charged the most that class's runs measured, its own run's 1 GiB, at its start, at 200 s, at
+/// its target's shortest compile's 538th second and 200 s past their longest: what its own run
+/// measured, not its target's compiles' rows (9,460 to 11,840 MiB). Catches a class whose own run
+/// measured its memory read by its kin's curve because it keeps no memory run: on a build farm,
+/// coverage compiles whose own classes the profiles' bound had dropped were read by their target's
+/// test compiles, one low figure for every file (`memory_own_dropped_tests.rs`).
 #[test]
-fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_targets_compiles() {
+fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_own_peak_for_its_life() {
     let (mut engine, tables) = farm();
     let spec = spec_of_action(&run_sql_tests("cov", "make_date"), (COV, KIND));
     let peaked = without_series_of(&tables, "own", spec);
@@ -331,9 +334,14 @@ fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_targets
     );
     let from = engine.sizes().sized_from(&compile, js_sizing::Day(0));
     assert_eq!(from, Some(SizedFrom::Class));
-    let ages = [0, 200_000, SHORTEST_S * 1_000 - 1_000];
-    for (age, term) in ages.iter().zip(terms(&engine, "make_date", &ages)) {
-        let within = (LEAST_MIB * MIB..=MOST_MIB * MIB).contains(&term);
-        assert!(within, "{term} bytes at {age} ms");
-    }
+    let own = JobSizes::key_of(&compile);
+    let most = engine.sizes().class_max_memory_of(&own, js_sizing::Day(0));
+    assert_eq!(most, Some(1_024 * MIB));
+    let ages = [
+        0,
+        200_000,
+        SHORTEST_S * 1_000 - 1_000,
+        (LONGEST_S + 200) * 1_000,
+    ];
+    assert_eq!(terms(&engine, "make_date", &ages), [1_024 * MIB; 4]);
 }

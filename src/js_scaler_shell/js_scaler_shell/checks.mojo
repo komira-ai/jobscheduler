@@ -427,7 +427,7 @@ struct Schedule(Copyable, Movable):
         return RETRY_MAX_NS if retry > RETRY_MAX_NS else retry
 
 
-struct Checker[P: CapacityProvider, N: NetworkMode, C: Clock & Copyable](Copyable, Movable):
+struct Checker[P: CapacityProvider, N: NetworkMode & Copyable & Deinitable, C: Clock & Copyable](Copyable, Movable):
     """What the check loop of one pool holds. The server calls `step` at each
     tick of its loop."""
 

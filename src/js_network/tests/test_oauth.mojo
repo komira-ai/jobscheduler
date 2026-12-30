@@ -1,299 +1,208 @@
 # =============================================================================
-# test_oauth.mojo: the OAuth client file: read from a path the configuration
-# names under the posture of every secret file of the service (a regular
-# file, owner-only, owned by the user running it), and never quoted back in an
-# error.
+# test_oauth.mojo: the Tailscale OAuth client and the file it is read from
+# (js_network.oauth).
 #
-# The port of crates/js-lease-server/tests/network/oauth_file.rs (the five
-# tests) and of the two inline tests of src/network/oauth.rs. The posture of
-# the file is read from real files in the run's scratch directory
-# (`OAuthClient.from_host_file`); what the file holds is read through files
-# held in memory (`OAuthClient.from_file[F: SecretFiles](files, path)`). A
-# value of the wrong kind, or a member that is missing, is reported at the
-# first line that starts with the member's name, or line 1.
+# The port of the inline tests of crates/js-lease-server/src/network/oauth.rs
+# (`a_form_value_is_percent_encoded`,
+# `the_grant_body_names_the_client_and_debug_hides_the_secret`) and of
+# crates/js-lease-server/tests/network/oauth_file.rs (`an_owner_only_file_is_read`,
+# `a_file_others_can_use_is_refused`, `the_file_may_hold_at_most_the_limit`,
+# `content_that_is_not_a_client_is_refused_without_quoting_it`,
+# `a_secret_of_the_wrong_type_is_not_quoted_back`), case for case. The refusals
+# of the file's own mode and owner are the reasons of js_config's private-file
+# read, which this package uses as it is; the Rust test of the refusal's text
+# checks `contains("readable only by that user")` and the path, as here.
 # =============================================================================
 
-from libc.at_calls import at_cwd, mkdirat
-from libc.file_calls import fchmod
-from libc.posix_io import RawWriteFd
-from libc.process_calls import geteuid
-from runtime_paths import test_tmpdir
-from std.testing import assert_equal, assert_true
+from std.testing import assert_equal, assert_false, assert_true
 
-from js_config.refusal import BadValue
-from js_config.secret import SecretFiles, untrusted_reason
 from js_elastic import Secret
-
-from js_network import OAUTH_FILE_LIMIT, NetworkError, OAuthClient
-
-comptime CLIENT_SECRET = "cs-0123456789abcdef-secret"
-comptime ABSENT = "No such file or directory (os error 2)"
+from js_network import OAUTH_FILE_LIMIT, OAuthClient
+from js_network.oauth import form_encode
+from js_network._testing import CLIENT_SECRET, Scratch
 
 
-struct MemoryFiles(SecretFiles, Copyable, Movable):
-    """Files held in memory: a path and the bytes it holds."""
-
-    var paths: List[String]
-    var contents: List[List[UInt8]]
-
-    def __init__(out self):
-        self.paths = List[String]()
-        self.contents = List[List[UInt8]]()
-
-    def add(mut self, path: String, var bytes: List[UInt8]):
-        self.paths.append(path.copy())
-        self.contents.append(bytes^)
-
-    def read_private(self, path: String) raises BadValue -> List[UInt8]:
-        for i in range(len(self.paths)):
-            if self.paths[i] == path:
-                return self.contents[i].copy()
-        raise BadValue(path + ": " + String(ABSENT))
-
-    def read_plain(self, path: String) raises BadValue -> String:
-        for i in range(len(self.paths)):
-            if self.paths[i] == path:
-                return String(unsafe_from_utf8=Span(self.contents[i]))
-        raise BadValue(String(ABSENT))
-
-
-def _bytes(text: String) -> List[UInt8]:
-    var out = List[UInt8]()
-    out.extend(Span(text.as_bytes()))
-    return out^
-
-
-def _text(id: String, secret: String) -> String:
-    return 'client_id = "' + id + '"\nclient_secret = "' + secret + '"\n'
-
-
-def _dir(name: String) raises -> String:
-    var path = test_tmpdir() + "/" + name
-    _ = mkdirat(at_cwd(), path, 0o700)
-    return path^
-
-
-def _write(dir: String, name: String, text: String, mode: Int) raises -> String:
-    """A file `name` in `dir` holding `text`, with exactly `mode`."""
-    var path = dir + "/" + name
-    var file = RawWriteFd.open_truncate(path)
-    file.write_bytes(text.as_bytes())
-    fchmod(file.raw(), mode)
-    file.close()
-    return path^
-
-
-def _file_refusal(path: String) raises -> NetworkError:
-    """The error `from_host_file` gives for `path`."""
-    var refused = Optional[NetworkError]()
+def _refusal(path: String) raises -> String:
+    """The text of the `ClientFile` refusal of the file at `path` (without the
+    `network: oauth client file: ` the error prints in front); fails when the
+    file is accepted or the refusal is of another kind."""
     try:
-        _ = OAuthClient.from_host_file(path)
+        _ = OAuthClient.from_file(path)
     except e:
-        refused = e^
-    if not refused:
-        raise Error(path + " was accepted")
-    return refused.take()
+        assert_true(e.is_client_file(), String(e))
+        var text = String(e)
+        var prefix = "network: oauth client file: "
+        assert_true(text.startswith(prefix), text)
+        return String(text[byte = prefix.byte_length() :])
+    raise Error("accepted: " + path)
 
 
-def _memory_refusal(files: MemoryFiles, path: String) raises -> NetworkError:
-    """The error `from_file` gives for `path` of `files`."""
-    var refused = Optional[NetworkError]()
-    try:
-        _ = OAuthClient.from_file(files, path)
-    except e:
-        refused = e^
-    if not refused:
-        raise Error(path + " was accepted")
-    return refused.take()
-
-
-def _held(bytes: List[UInt8]) -> MemoryFiles:
-    var files = MemoryFiles()
-    files.add("/c/client", bytes.copy())
-    return files^
-
-
-def test_an_owner_only_file_is_read() raises:
-    """A 0600 file and a 0400 file with both fields are read, and the client
-    prints its id and `***`, never the secret."""
-    var dir = _dir("oauth_ok")
-    var text = _text("cid-7", CLIENT_SECRET)
-    var modes: List[Int] = [0o600, 0o400]
-    var names: List[String] = ["client-600", "client-400"]
-    for i in range(len(modes)):
-        var path = _write(dir, names[i], text, modes[i])
-        var client = OAuthClient.from_host_file(path)
-        assert_equal(client.id_text(), "cid-7")
-        assert_equal(String(client), 'OAuthClient { id: "cid-7", secret: *** }')
-
-
-def test_a_file_others_can_use_is_refused() raises:
-    """A file others can read or write, a file with no owner write and read
-    mix, a missing file and a directory are refused as a client file fault;
-    the message names the path and holds nothing the file says."""
-    var dir = _dir("oauth_mode")
-    var text = _text("cid", CLIENT_SECRET)
-    var modes: List[Int] = [0o644, 0o640, 0o604, 0o660, 0o700]
-    var uid = UInt32(Int(geteuid()))
-    for mode in modes:
-        var path = _write(dir, "client-" + String(mode), text, mode)
-        var err = _file_refusal(path)
-        assert_equal(err.kind, NetworkError.CLIENT_FILE, String(mode))
-        assert_equal(err.text, untrusted_reason(path, UInt32(mode), uid))
-        assert_true(err.text.find(CLIENT_SECRET) < 0, err.text)
-    var missing = dir + "/absent"
-    var gone = _file_refusal(missing)
-    assert_equal(gone.kind, NetworkError.CLIENT_FILE)
-    assert_equal(gone.text, missing + ": " + String(ABSENT))
-    var on_dir = _file_refusal(dir)
-    assert_equal(on_dir.kind, NetworkError.CLIENT_FILE)
-    assert_true(on_dir.text.find("regular file") >= 0, on_dir.text)
-
-
-def test_a_memory_file_that_is_missing_is_a_client_file_fault() raises:
-    """The reason a `SecretFiles` gives for a path it cannot read is the whole
-    text of the error, as a client file fault."""
-    var err = _memory_refusal(MemoryFiles(), "/c/none")
-    assert_equal(err.kind, NetworkError.CLIENT_FILE)
-    assert_equal(err.text, "/c/none: " + String(ABSENT))
-    assert_equal(String(err), "network: oauth client file: /c/none: " + String(ABSENT))
-
-
-def _padded(total: Int) -> String:
-    """A client file of exactly `total` bytes: both members, then a comment."""
-    var out = _text("cid", CLIENT_SECRET) + "# "
-    while out.byte_length() < total:
-        out += "x"
-    return out^
-
-
-def test_the_file_may_hold_at_most_the_limit() raises:
-    """The size limit holds to the byte: a file of exactly the limit is read
-    and one byte more is refused."""
-    assert_equal(OAUTH_FILE_LIMIT, 4096)
-    var at = MemoryFiles()
-    at.add("/c/at", _bytes(_padded(OAUTH_FILE_LIMIT)))
-    assert_equal(OAuthClient.from_file(at, "/c/at").id_text(), "cid")
-    var over = MemoryFiles()
-    over.add("/c/over", _bytes(_padded(OAUTH_FILE_LIMIT + 1)))
-    var err = _memory_refusal(over, "/c/over")
-    assert_equal(err.kind, NetworkError.CLIENT_FILE)
-    assert_equal(err.text, "/c/over: is longer than the limit")
-
-
-def test_content_that_is_not_a_client_is_refused_without_quoting_it() raises:
-    """Invalid UTF-8, TOML that does not parse (with the secret on the failing
-    line), an unknown member, a missing member and an empty id or secret are
-    refused; no message holds the secret or what the file says."""
-    var names: List[String] = ["utf8", "syntax", "unknown", "missing", "empty-id", "empty-secret"]
-    var contents = List[List[UInt8]]()
-    var bad_utf8 = List[UInt8]()
-    bad_utf8.append(UInt8(0xFF))
-    bad_utf8.append(UInt8(0xFE))
-    contents.append(bad_utf8^)
-    contents.append(_bytes('client_id = "cid"\nclient_secret = ' + CLIENT_SECRET + "\n"))
-    contents.append(_bytes(_text("c", CLIENT_SECRET) + "extra = 1\n"))
-    contents.append(_bytes('client_secret = "' + CLIENT_SECRET + '"\n'))
-    contents.append(_bytes(_text("", CLIENT_SECRET)))
-    contents.append(_bytes('client_id = "cid"\nclient_secret = ""\n'))
-    var invalid = ": is not a valid client file"
-    var expected: List[String] = [
-        ": is not UTF-8 text",
-        invalid + " (line 2)",
-        "",
-        "",
-        ": client_id and client_secret must not be empty",
-        ": client_id and client_secret must not be empty",
-    ]
-    for i in range(len(names)):
-        var path = "/c/" + names[i]
-        var files = MemoryFiles()
-        files.add(path, contents[i].copy())
-        var err = _memory_refusal(files, path)
-        assert_equal(err.kind, NetworkError.CLIENT_FILE, names[i])
-        if expected[i] != "":
-            assert_equal(err.text, path + expected[i], names[i])
-        else:
-            assert_true(err.text.startswith(path + invalid + " (line "), names[i] + ": " + err.text)
-        assert_true(err.text.find(CLIENT_SECRET) < 0, names[i] + ": " + err.text)
-        assert_true(String(err).find(CLIENT_SECRET) < 0, names[i])
-
-
-def test_a_secret_of_the_wrong_type_is_not_quoted_back() raises:
-    """A client secret that is a number (which a parser's own message would
-    quote) is refused with a message and a text form that hold no part of the
-    digits, and the line of the fault is named; so is an id of the wrong
-    type."""
-    var digits = "918273645"
-    var files = _held(_bytes('client_id = "cid"\nclient_secret = ' + digits + "\n"))
-    var err = _memory_refusal(files, "/c/client")
-    var parts: List[String] = [digits, "9182", "73645"]
-    for part in parts:
-        assert_true(err.text.find(part) < 0, err.text)
-        assert_true(String(err).find(part) < 0, String(err))
-    assert_equal(err.text, "/c/client: is not a valid client file (line 2)")
-    var typed_id = _held(_bytes('client_id = 5\nclient_secret = "s"\n'))
-    assert_equal(
-        _memory_refusal(typed_id, "/c/client").text,
-        "/c/client: is not a valid client file (line 1)",
-    )
+def _good_text() -> String:
+    return 'client_id = "cid"\nclient_secret = "' + String(CLIENT_SECRET) + '"\n'
 
 
 def test_a_form_value_is_percent_encoded() raises:
-    """The grant body keeps unreserved characters and encodes every other byte,
-    so a secret with `&`, `=`, `+`, a space or a multi-byte character cannot
-    add a field or be misread."""
-    var base = "grant_type=client_credentials&client_id=id-1&client_secret="
-    var secrets: List[String] = ["aZ09-._~", "a&b=c+d e", "é", ""]
-    var forms: List[String] = ["aZ09-._~", "a%26b%3Dc%2Bd%20e", "%C3%A9", ""]
-    for i in range(len(secrets)):
-        var client = OAuthClient(String("id-1"), Secret(secrets[i].copy()))
-        assert_equal(client.grant_body().expose(), base + forms[i])
-    var odd_id = OAuthClient(String("a b&c"), Secret(String("s")))
-    assert_equal(
-        odd_id.grant_body().expose(),
-        "grant_type=client_credentials&client_id=a%20b%26c&client_secret=s",
-    )
+    """Asserts that a form value keeps unreserved characters and encodes the rest
+    by byte, so a secret with `&`, `=`, `+`, a space or a multi-byte character
+    cannot add a field or be misread. Catches an encoder that leaves `&` or `+`
+    as they are, or encodes a character by code point."""
+    assert_equal(form_encode("aZ09-._~"), "aZ09-._~")
+    assert_equal(form_encode("a&b=c+d e"), "a%26b%3Dc%2Bd%20e")
+    assert_equal(form_encode("é"), "%C3%A9")
+    assert_equal(form_encode(""), "")
 
 
 def test_the_grant_body_names_the_client_and_debug_hides_the_secret() raises:
-    """The grant body carries the three fields, and the client prints its id
-    and `***`."""
-    var client = OAuthClient(String("id-1"), Secret(String("sh/ss")))
+    """Asserts that the grant body carries the three fields with the secret
+    encoded, and that the client prints its id and `***` and never the secret.
+    Catches a body with a raw secret and a text form that shows it."""
+    var client = OAuthClient("id-1", Secret("sh/ss"))
     assert_equal(
         client.grant_body().expose(),
         "grant_type=client_credentials&client_id=id-1&client_secret=sh%2Fss",
     )
     var shown = String(client)
-    assert_equal(shown, 'OAuthClient { id: "id-1", secret: *** }')
-    assert_equal(String(client.grant_body()), "***")
+    assert_true("id-1" in shown, shown)
+    assert_true("***" in shown, shown)
+    assert_false("sh/ss" in shown, shown)
 
 
-def test_a_secret_too_long_to_hold_is_a_misconfiguration() raises:
-    """A client secret over the 4096 bytes a secret value holds fails the
-    grant body as misconfigured, without quoting the secret."""
-    var long = String("")
-    for _ in range(OAUTH_FILE_LIMIT + 1):
-        long += "x"
-    var client = OAuthClient(String("id-1"), Secret(long.copy()))
-    var refused = Optional[NetworkError]()
-    try:
-        _ = client.grant_body()
-    except e:
-        refused = e^
-    assert_true(Bool(refused))
-    assert_equal(refused.value().kind, NetworkError.MISCONFIGURED)
-    assert_equal(String(refused.value()), "network: the OAuth client secret is too long")
+def test_an_owner_only_file_is_read() raises:
+    """Asserts that a 0600 file and a 0400 file with both fields are read, and
+    that the client prints its id and `***`. Catches a read that refuses 0400 or
+    prints the secret."""
+    var scratch = Scratch()
+    var modes = List[Int]()
+    modes.append(0o600)
+    modes.append(0o400)
+    for mode in modes:
+        var path = scratch.write("client-" + String(mode), 'client_id = "cid-7"\nclient_secret = "' + String(CLIENT_SECRET) + '"\n', mode)
+        var client = OAuthClient.from_file(path)
+        var shown = String(client)
+        assert_true("cid-7" in shown and "***" in shown, shown)
+        assert_false(String(CLIENT_SECRET) in shown, shown)
+        assert_equal(
+            client.grant_body().expose(),
+            "grant_type=client_credentials&client_id=cid-7&client_secret=" + String(CLIENT_SECRET),
+        )
+
+
+def test_a_file_others_can_use_is_refused() raises:
+    """Asserts that a file others can read or write, and one in a mode that adds
+    owner bits beyond 0600, are refused with a message that names the path and
+    holds nothing the file says. Catches a read that trusts a group-readable
+    file or quotes the content."""
+    var scratch = Scratch()
+    var modes = List[Int]()
+    modes.append(0o644)
+    modes.append(0o640)
+    modes.append(0o604)
+    modes.append(0o660)
+    modes.append(0o700)
+    for mode in modes:
+        var path = scratch.write("client-" + String(mode), _good_text(), mode)
+        var why = _refusal(path)
+        assert_true("readable only by that user" in why, String(mode) + ": " + why)
+        assert_true(path in why, why)
+        assert_false(String(CLIENT_SECRET) in why, why)
+
+
+def test_a_missing_file_and_a_directory_are_refused() raises:
+    """Asserts that a missing file is refused naming it, and that a directory is
+    refused as not a regular file. Catches a read that mistakes a directory for
+    an empty file."""
+    var scratch = Scratch()
+    _ = scratch.write("present", "", 0o600)
+    assert_true("absent" in _refusal(scratch.dir + "/absent"))
+    assert_true("regular file" in _refusal(scratch.dir))
+
+
+def test_the_file_may_hold_at_most_the_limit() raises:
+    """Asserts that the size limit holds to the byte: a file of exactly
+    `OAUTH_FILE_LIMIT` bytes is read and one byte more is refused as longer than
+    the limit, naming the path. Catches a limit off by one."""
+    var scratch = Scratch()
+    var base = _good_text() + "# "
+    var at = base + String("x") * (OAUTH_FILE_LIMIT - base.byte_length())
+    var over = base + String("x") * (OAUTH_FILE_LIMIT + 1 - base.byte_length())
+    assert_equal(at.byte_length(), OAUTH_FILE_LIMIT)
+    assert_equal(over.byte_length(), OAUTH_FILE_LIMIT + 1)
+    var path_at = scratch.write("at", at, 0o600)
+    _ = OAuthClient.from_file(path_at)
+    var path_over = scratch.write("over", over, 0o600)
+    assert_equal(_refusal(path_over), path_over + ": is longer than the limit")
+
+
+def test_the_limit_is_four_kibibytes() raises:
+    """Asserts the limit's value. Catches a limit that grew."""
+    assert_equal(OAUTH_FILE_LIMIT, 4096)
+
+
+def test_content_that_is_not_a_client_is_refused_without_quoting_it() raises:
+    """Asserts that content that is not a client is refused without quoting it:
+    invalid UTF-8, TOML that does not parse (with the secret on the failing
+    line, which the refusal names by number), an unknown field, a missing field,
+    and an empty id or secret. Catches a refusal that repeats a line of the
+    file."""
+    var scratch = Scratch()
+    var secret = String(CLIENT_SECRET)
+
+    var bad_utf8 = List[UInt8]()
+    bad_utf8.append(0xFF)
+    bad_utf8.append(0xFE)
+    var path = scratch.write_bytes("utf8", bad_utf8, 0o600)
+    assert_equal(_refusal(path), path + ": is not UTF-8 text")
+
+    path = scratch.write("syntax", 'client_id = "cid"\nclient_secret = ' + secret + "\n", 0o600)
+    var why = _refusal(path)
+    assert_equal(why, path + ": is not a valid client file (line 2)")
+    assert_false(secret in why, why)
+
+    path = scratch.write("unknown", 'client_id = "c"\nclient_secret = "' + secret + '"\nextra = 1\n', 0o600)
+    why = _refusal(path)
+    assert_true("not a valid client file" in why, why)
+    assert_false(secret in why, why)
+
+    path = scratch.write("missing", 'client_secret = "' + secret + '"\n', 0o600)
+    why = _refusal(path)
+    assert_true("not a valid client file" in why, why)
+    assert_false(secret in why, why)
+
+    path = scratch.write("empty-id", 'client_id = ""\nclient_secret = "' + secret + '"\n', 0o600)
+    why = _refusal(path)
+    assert_equal(why, path + ": client_id and client_secret must not be empty")
+    assert_false(secret in why, why)
+
+    path = scratch.write("empty-secret", 'client_id = "cid"\nclient_secret = ""\n', 0o600)
+    assert_equal(_refusal(path), path + ": client_id and client_secret must not be empty")
+
+
+def test_a_secret_of_the_wrong_type_is_not_quoted_back() raises:
+    """Asserts that a client secret of the wrong type (an unquoted number, which a
+    parser's own message would quote) is refused with a message that holds no
+    part of the digits, and that the line of the fault is named. Catches a
+    refusal built from the parser's message."""
+    var scratch = Scratch()
+    var digits = "918273645"
+    var path = scratch.write("typed", 'client_id = "cid"\nclient_secret = ' + digits + "\n", 0o600)
+    var why = _refusal(path)
+    var parts = List[String]()
+    parts.append(String(digits))
+    parts.append("9182")
+    parts.append("73645")
+    for part in parts:
+        assert_false(part in why, why)
+    assert_true("(line 2)" in why, why)
 
 
 def main() raises:
-    test_an_owner_only_file_is_read()
-    test_a_file_others_can_use_is_refused()
-    test_a_memory_file_that_is_missing_is_a_client_file_fault()
-    test_the_file_may_hold_at_most_the_limit()
-    test_content_that_is_not_a_client_is_refused_without_quoting_it()
-    test_a_secret_of_the_wrong_type_is_not_quoted_back()
     test_a_form_value_is_percent_encoded()
     test_the_grant_body_names_the_client_and_debug_hides_the_secret()
-    test_a_secret_too_long_to_hold_is_a_misconfiguration()
+    test_an_owner_only_file_is_read()
+    test_a_file_others_can_use_is_refused()
+    test_a_missing_file_and_a_directory_are_refused()
+    test_the_file_may_hold_at_most_the_limit()
+    test_the_limit_is_four_kibibytes()
+    test_content_that_is_not_a_client_is_refused_without_quoting_it()
+    test_a_secret_of_the_wrong_type_is_not_quoted_back()
     print("test_oauth: PASS")

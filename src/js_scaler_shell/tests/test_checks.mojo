@@ -39,7 +39,7 @@
 #     `Schedule.delay(failures: UInt32) -> UInt64` (nanoseconds).
 #   - `struct SharedHealth` (a handle: a copy shares the value): `SharedHealth()`
 #     and `snapshot() -> Health`.
-#   - `struct Checker[P: CapacityProvider, N: NetworkMode, C: Clock]` made with
+#   - `struct Checker[P: CapacityProvider, N: NetworkMode & Copyable & Deinitable, C: Clock]` made with
 #     keywords `pool`, `provider`, `mode: Optional[N]`, `mode_error:
 #     Optional[NetworkError]` (why the mode could not be built; `mode` is then
 #     empty), `floor`, `pins`, `clock`, `health: SharedHealth`, `journal`; its
@@ -212,7 +212,7 @@ struct _Mode(NetworkMode, Copyable, Movable):
     def check(self) raises NetworkError:
         self.seen[].asked += 1
         if self.seen[].failure:
-            raise NetworkError.misconfigured(self.seen[].failure.value())
+            raise NetworkError.Misconfigured(self.seen[].failure.value())
 
     def forget(self, host: HostName) raises NetworkError:
         pass
@@ -721,7 +721,7 @@ def test_a_network_mode_that_could_not_be_built_fails_the_network_check() raises
         provider=cloud.copy(),
         mode=Optional[_Mode](),
         mode_error=Optional[NetworkError](
-            NetworkError.misconfigured(
+            NetworkError.Misconfigured(
                 String("server.advertise_url is not set, so a launched host has nowhere to dial")
             )
         ),

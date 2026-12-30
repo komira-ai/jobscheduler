@@ -52,7 +52,7 @@ use super::engine::jobs::Decided;
 use super::engine::jobs_resume::Resume;
 use super::engine::jobs_seen::{Kept, Seen};
 use super::engine::{Engine, Settings};
-use super::sizes::{ColdCpuOn, ColdMemoryOn, day_of};
+use super::sizes::{ColdCpuOn, ColdMemoryOn, ProfileBudget, day_of};
 use super::telemetry::Telemetry;
 
 /// The placer the registry is given: it keeps the engine, the scheduler that places the
@@ -159,6 +159,16 @@ impl SchedPlacer {
             engine: Mutex::new(engine.with_curve_settings(curve)),
             ..self
         }
+    }
+
+    /// The same placer, the class profiles of its sizes bounded by `budget` (a share of the
+    /// server's memory limit, [`ProfileBudget::of_memory_limit`]): a class whose last run ended
+    /// within the budget's keep window is let go only at the budget itself. A placer whose curve
+    /// mode keeps no profiles has nothing to bound. A placer never given one bounds nothing.
+    #[must_use]
+    pub fn with_profile_budget(self, budget: ProfileBudget) -> Self {
+        self.engine().sizes().set_profile_budget(budget);
+        self
     }
 
     /// What `/metrics` reads of the curve mode ([`Engine::curve_view`]): the class counts

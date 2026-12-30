@@ -27,7 +27,7 @@
 #     name, plan: Optional[String], plan_error: Optional[String], secret_slots:
 #     List[String])`; `NoOffer(request, dimension)`; `Next` with `planned:
 #     Optional[NextLaunch]` and `no_offer: Optional[NoOffer]`, exactly one set.
-#   - `Pool[P: CapacityProvider, N: NetworkMode, R: PlanRenderer]`, made with
+#   - `Pool[P: CapacityProvider, N: NetworkMode & Copyable & Deinitable, R: PlanRenderer]`, made with
 #     keywords `name`, `kind`, `network_kind`, `exec: Optional[ExecMode]`, `launch`,
 #     `max_instances: Int`, `max_spend_per_hour_cents: UInt64`, `health:
 #     SharedHealth`, `provider`, `mode: Optional[N]`, `mode_error:
@@ -424,7 +424,7 @@ def _pool(
     var error = Optional[NetworkError]()
     if not mode_built:
         error = Optional[NetworkError](
-            NetworkError.misconfigured(String("tailscale: no static build is pinned in this release"))
+            NetworkError.Misconfigured(String("tailscale: no static build is pinned in this release"))
         )
     return Pool[_Cloud, _Mode, _Renderer](
         name=String("burst"),

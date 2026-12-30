@@ -1,35 +1,40 @@
-"""`js_network`: the network modes of the scaler shell (docs/design/mojo-jobscheduler.md, step J30): how a machine the
-service launches reaches the service.
+"""How a launched machine reaches the service (step J31 of
+`docs/design/mojo-jobscheduler.md`; the port of crates/js-lease-server/src/network).
 
-The port of `src/network` of the Rust crate `js-lease-server`. A `NetworkMode` adds boot steps and a per-launch secret
-to a launch (`prepare`, `describe`) and has two lifecycle hooks (`check`, `forget`). A provider never sees a mode.
+A `NetworkMode` contributes boot steps and a per-launch secret to a launch's plan
+(`prepare` and `describe`), checks that it can issue what a launch needs (`check`)
+and cleans up after a released host (`forget`). The package holds the contract
+with its `LaunchCtx`, `Contribution`, `SlotSecret` and its errors (`NetworkError`,
+`ApiFailure`); `DefaultMode`, which adds nothing; `OAuthClient`, the Tailscale
+OAuth client read from an owner-only file; `TailscaleApi`, the access token kept by
+an injected clock, an auth key per launch and the delete of a device; and
+`TailscaleMode`, the boot steps that join a host to a tailnet, with its
+`TailscaleSettings`.
 
-- `DefaultMode` adds nothing: the host uses the network it already has.
-- `OAuthClient` is the OAuth client file of a tailnet.
-- `parse_base`, `is_loopback`, `path_segment`, `cut` and `has_http_host` are the rules for the texts of a request.
-- `Exchange` is the one-request transport; `classify` says what failure a status is.
-- `TailscaleApi` is the client of one tailnet (the access token, an auth key per launch, the delete of a device) and
-  `TailscaleMode` is the mode that joins a host to it.
-- `AnyMode` is the one type that stands for the mode a pool file chooses at run time.
+Time is `UInt64` nanoseconds. The package reads no environment and no clock of its
+own: `TailscaleApi` is given a komira `Clock`. The public API takes and returns
+owned values only, no pointers. `js_network/_testing.mojo` and `js_network/_kit.mojo`
+are the tests' kit; nothing here imports them.
 """
 
-from .any_mode import AnyMode
-from .address import Base, QUOTED, cut, has_http_host, is_loopback, parse_base, path_segment
 from .default import DefaultMode
-from .error import ApiFailure, NetworkError, duration_debug
-from .http import ANSWER_LIMIT, Answer, Exchange, classify
-from .mode import Contribution, LaunchCtx, NetworkMode, SlotSecret
+from .mode import ApiFailure, Contribution, LaunchCtx, NetworkError, NetworkMode, SlotSecret
 from .oauth import OAUTH_FILE_LIMIT, OAuthClient
 from .tailscale import (
     AUTH_KEY_PATH,
     AUTH_KEY_SLOT,
     KEY_DESCRIPTION_MAX,
-    MAX_KEY_VALID_FOR_SECS,
+    MAX_KEY_VALID_FOR_NS,
     SOCKET_PATH,
     SOCKET_WAIT_ATTEMPTS,
     TailscaleMode,
     TailscaleSettings,
-    key_description,
-    valid_tag,
 )
-from .tailscale_api import API_BASE, API_TIMEOUT_MS, FORGET_ATTEMPTS, TOKEN_REFRESH_MARGIN_NS, TailscaleApi
+from .tailscale_api import (
+    ANSWER_LIMIT,
+    API_BASE,
+    API_TIMEOUT_NS,
+    FORGET_ATTEMPTS,
+    TOKEN_REFRESH_MARGIN_NS,
+    TailscaleApi,
+)

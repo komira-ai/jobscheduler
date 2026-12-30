@@ -272,7 +272,7 @@ def _secret_slots(plan: BootPlan) -> List[String]:
     return slots^
 
 
-struct Pool[P: CapacityProvider, N: NetworkMode, R: PlanRenderer](Copyable, Movable):
+struct Pool[P: CapacityProvider, N: NetworkMode & Copyable & Deinitable, R: PlanRenderer](Copyable, Movable):
     """An elastic pool."""
 
     var name: String

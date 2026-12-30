@@ -24,7 +24,7 @@
 #   - `trait PayloadRenderer(Copyable, Movable)`:
 #       `def payload(self, plan: BootPlan, secrets: List[SlotSecret], limit: Int)
 #        raises BootError -> BootPayload`.
-#   - `Launcher[P: CapacityProvider, N: NetworkMode, R: PayloadRenderer]`, made
+#   - `Launcher[P: CapacityProvider, N: NetworkMode & Copyable & Deinitable, R: PayloadRenderer]`, made
 #     with `Launcher[P, N, R](provider, mode, renderer, scheduler, scheduler_url,
 #     agents: OrderedMap[String, Artifact], journal)`; `with_provider(var self,
 #     provider) -> Self`, `with_catalogs(var self, catalogs: Catalogs[P]) -> Self`,
@@ -247,7 +247,7 @@ struct _Mode(NetworkMode, Copyable, Movable):
         self.seen[].hosts.append(launch.host.as_str())
         self.seen[].valid_for.append(launch.valid_for_ns)
         if self.fail_prepare:
-            raise NetworkError.misconfigured(String("no key can be made"))
+            raise NetworkError.Misconfigured(String("no key can be made"))
         var contribution = Contribution.empty()
         contribution.steps.append(
             BootStep.SecretFile(String("/etc/net.key"), SlotName(self.slot))
@@ -270,7 +270,7 @@ struct _Mode(NetworkMode, Copyable, Movable):
     def forget(self, host: HostName) raises NetworkError:
         self.seen[].forgotten.append(host.as_str())
         if self.fail_forget:
-            raise NetworkError.device_delete(ApiFailure.rejected(403))
+            raise NetworkError.DeviceDelete(ApiFailure.Rejected(403))
 
 
 # What the renderer was given.

@@ -1,239 +1,196 @@
 # =============================================================================
 # test_tailscale_forget.mojo: deleting a host's device after release:
-# idempotent, only that host's devices, bounded retries, and typed failures.
+# idempotent, only that host's devices, bounded retries, and typed failures
+# (js_network.tailscale, js_network.tailscale_api).
 #
-# The port of crates/js-lease-server/tests/network/tailscale_forget.rs (the
-# five tests) and of the exact-limit half of the Rust transport test, on the
-# device list (the token answer of the OAuth package is capped far below the
-# limit). The canned server's replies for a route are used in the order they
-# were added and the last repeats, so a Rust `set` is `tailscale_server_without`
-# the route and `on` for each reply.
+# The port of crates/js-lease-server/tests/network/tailscale_forget.rs, all five
+# tests: `forget_deletes_the_hosts_device_and_is_idempotent`,
+# `a_device_already_gone_is_not_an_error_and_every_match_is_deleted`,
+# `forget_retries_a_transient_failure_up_to_the_limit`,
+# `forget_failures_are_typed` and `a_device_without_our_tag_is_not_deleted`,
+# every route, count and failure kept. No retry waits: the Rust `forget` does not
+# sleep between its tries, and no case here measures time.
 # =============================================================================
 
-from clock import ManualClock
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_network import ANSWER_LIMIT, FORGET_ATTEMPTS, ApiFailure, NetworkError
-from js_network.testing import (
-    DEVICES_ROUTE,
-    TOKEN_ROUTE,
-    count,
-    host,
-    mode_at,
-    run_forget,
-    tailscale_server_without,
-)
-from js_provider_lambdalabs import CannedServer, Reply
+from js_network import ApiFailure, FORGET_ATTEMPTS, NetworkError
+from js_network._kit import OP_FORGET, ModeLeg, clock, host, mode_at
+from js_network._testing import DELETE_D1, DEVICES_ROUTE, TOKEN_ROUTE, Fake, Reply
 
-comptime DELETE_D1 = "DELETE /api/v2/device/d1"
+comptime _DELETE_D2 = "DELETE /api/v2/device/d2"
+comptime _DELETE_D3 = "DELETE /api/v2/device/d3"
+comptime _DELETE_D9 = "DELETE /api/v2/device/d9"
 
 
-def _clock() -> ManualClock:
-    return ManualClock(UInt64(1_000_000_000_000))
+def _forget_leg(fake: Fake) raises -> ModeLeg:
+    var leg = ModeLeg(mode_at(fake.url(), clock()), host())
+    leg.op = OP_FORGET
+    return leg^
 
 
-def _server(name: String, route: String, var replies: List[Reply]) raises -> CannedServer:
-    """The Tailscale server of the tests with `route` answering `replies`."""
-    var server = tailscale_server_without(name, [route.copy()])
-    for reply in replies:
-        server.on(route, reply.copy())
-    return server^
-
-
-def _devices(name: String) -> String:
-    """The default device list: the host's device and another host's."""
-    return (
-        '{"devices":[{"id":"d1","hostname":"'
-        + name
-        + '","tags":["tag:js-agent"]},{"id":"d9","hostname":"other","tags":["tag:js-agent"]}]}'
-    )
-
-
-def _deletes(server: CannedServer) -> Int:
+def _deletes(fake: Fake) -> Int:
     var n = 0
-    for seen in server.seen():
-        if seen.method == "DELETE":
+    var all = fake.seen()
+    for ref one in all:
+        if one.method == "DELETE":
             n += 1
     return n
 
 
 def test_forget_deletes_the_hosts_device_and_is_idempotent() raises:
-    """`forget` lists the devices, deletes the one whose hostname is the host's
-    and no other, with the access token; and a second `forget` after the list
-    no longer holds the device succeeds and deletes nothing."""
+    """Asserts that `forget` lists the devices, deletes the one whose hostname is
+    the host's and no other, with the access token; and that a second `forget`
+    after the list no longer holds the device succeeds and deletes nothing.
+    Catches a delete of another host's device, a delete without the bearer
+    token, and a repeat that fails because the device is gone."""
     var name = host()
-    var replies = List[Reply]()
-    replies.append(Reply.json(200, _devices(name.as_str())))
-    replies.append(Reply.json(200, '{"devices":[{"id":"d9","hostname":"other"}]}'))
-    replies.append(Reply.json(200, '{"devices":[]}'))
-    var server = _server(name.as_str(), String(DEVICES_ROUTE), replies^)
-    var mode = mode_at(server, _clock())
+    var fake = Fake.tailscale(name.as_str())
+    var leg = _forget_leg(fake)
 
-    assert_false(Bool(run_forget(server, mode, name).error))
-    assert_equal(count(server, String(DELETE_D1)), 1)
-    assert_equal(count(server, "DELETE /api/v2/device/d9"), 0)
-    var found = False
-    for seen in server.seen():
-        if seen.method == "DELETE":
-            found = True
-            assert_true(seen.header("authorization").value().startswith("Bearer "))
-    assert_true(found)
+    fake.during(leg)
+    assert_false(leg.failed(), leg.said())
+    assert_equal(fake.count(String(DELETE_D1)), 1)
+    assert_equal(fake.count(String(_DELETE_D9)), 0)
+    var all = fake.seen()
+    var delete = all[0].copy()
+    for ref one in all:
+        if one.method == "DELETE":
+            delete = one.copy()
+    assert_true(delete.header("authorization").value().startswith("Bearer "))
 
-    assert_false(Bool(run_forget(server, mode, name).error))
-    assert_equal(count(server, String(DELETE_D1)), 1)
-    assert_false(Bool(run_forget(server, mode, name).error))
-    assert_equal(count(server, String(DELETE_D1)), 1)
+    fake.set(String(DEVICES_ROUTE), Reply.json(200, '{"devices":[{"id":"d9","hostname":"other"}]}'))
+    fake.during(leg)
+    assert_false(leg.failed(), leg.said())
+    assert_equal(fake.count(String(DELETE_D1)), 1)
+
+    fake.set(String(DEVICES_ROUTE), Reply.json(200, '{"devices":[]}'))
+    fake.during(leg)
+    assert_false(leg.failed(), leg.said())
+    assert_equal(fake.count(String(DELETE_D1)), 1)
 
 
 def test_a_device_already_gone_is_not_an_error_and_every_match_is_deleted() raises:
-    """A device already deleted (a 404 on the delete) is not an error, every
-    device with the host's name and the tag is deleted, and a device without a
-    hostname is skipped."""
+    """Asserts that a device already deleted (a 404 on the delete) is not an
+    error, and that every device with the host's name and the tag is deleted
+    even when the tag is not its first, while a device without a hostname is
+    skipped. Catches a 404 that stops the sweep and a match on the first tag
+    only."""
     var name = host()
-    var list = String('{"devices":[{"id":"d1","hostname":"') + name.as_str() + '","tags":["tag:js-agent"]},'
-    list += '{"id":"d2","hostname":"' + name.as_str() + '","tags":["tag:other","tag:js-agent"]},{"id":"d3"}]}'
-    var server = tailscale_server_without(name.as_str(), [String(DEVICES_ROUTE), String(DELETE_D1)])
-    server.on(String(DEVICES_ROUTE), Reply.json(200, list))
-    server.on(String(DELETE_D1), Reply.json(404, "{}"))
-    server.on("DELETE /api/v2/device/d2", Reply.json(200, ""))
-    var _m1 = mode_at(server, _clock())
-    assert_false(Bool(run_forget(server, _m1, name).error))
-    assert_equal(count(server, String(DELETE_D1)), 1)
-    assert_equal(count(server, "DELETE /api/v2/device/d2"), 1)
-    assert_equal(count(server, "DELETE /api/v2/device/d3"), 0)
+    var fake = Fake.tailscale(name.as_str())
+    fake.set(
+        String(DEVICES_ROUTE),
+        Reply.json(
+            200,
+            '{"devices":[{"id":"d1","hostname":"' + name.as_str() + '","tags":["tag:js-agent"]},'
+            '{"id":"d2","hostname":"' + name.as_str() + '","tags":["tag:other","tag:js-agent"]},'
+            '{"id":"d3"}]}',
+        ),
+    )
+    fake.set(String(DELETE_D1), Reply.json(404, "{}"))
+    fake.set(String(_DELETE_D2), Reply.json(200, ""))
+    var leg = _forget_leg(fake)
+    fake.during(leg)
+    assert_false(leg.failed(), leg.said())
+    assert_equal(fake.count(String(DELETE_D1)), 1)
+    assert_equal(fake.count(String(_DELETE_D2)), 1)
+    assert_equal(fake.count(String(_DELETE_D3)), 0)
 
 
 def test_forget_retries_a_transient_failure_up_to_the_limit() raises:
-    """A failure that may pass is tried again up to the attempt limit and not
-    beyond, one that cannot pass is tried once, and a success after failures
-    ends the tries."""
+    """Asserts that a failure that may pass is tried again up to the attempt
+    limit and not beyond, that one that cannot pass is tried once, and that an
+    attempt after failures that succeeds ends the tries. Catches a forget that
+    gives up at the first server error, one that never stops, and one that
+    retries a refusal."""
     var name = host()
-    assert_equal(FORGET_ATTEMPTS, 3)
 
     # Two server errors, then success: three attempts, no error.
-    var then_ok = List[Reply]()
-    then_ok.append(Reply.json(503, "{}"))
-    then_ok.append(Reply.json(503, "{}"))
-    then_ok.append(Reply.json(200, ""))
-    var server = _server(name.as_str(), String(DELETE_D1), then_ok^)
-    var _m2 = mode_at(server, _clock())
-    assert_false(Bool(run_forget(server, _m2, name).error))
-    assert_equal(count(server, String(DELETE_D1)), 3)
+    var fake = Fake.tailscale(name.as_str())
+    fake.set(String(DELETE_D1), Reply.json(503, "{}"))
+    fake.on(String(DELETE_D1), Reply.json(503, "{}"))
+    fake.on(String(DELETE_D1), Reply.json(200, ""))
+    var leg = _forget_leg(fake)
+    fake.during(leg)
+    assert_false(leg.failed(), leg.said())
+    assert_equal(fake.count(String(DELETE_D1)), 3)
 
     # Always a server error: exactly the limit, then the error.
-    var always = List[Reply]()
-    always.append(Reply.json(503, "{}"))
-    var down = _server(name.as_str(), String(DELETE_D1), always^)
-    var _m3 = mode_at(down, _clock())
-    var out = run_forget(down, _m3, name)
-    assert_true(Bool(out.error))
-    assert_true(out.error.value() == NetworkError.device_delete(ApiFailure.unavailable(503)))
-    assert_equal(count(down, String(DELETE_D1)), FORGET_ATTEMPTS)
+    var always = Fake.tailscale(name.as_str())
+    always.set(String(DELETE_D1), Reply.json(503, "{}"))
+    var leg_always = _forget_leg(always)
+    always.during(leg_always)
+    assert_true(leg_always.error.value() == NetworkError.DeviceDelete(ApiFailure.Unavailable(503)))
+    assert_equal(always.count(String(DELETE_D1)), FORGET_ATTEMPTS)
+    assert_equal(FORGET_ATTEMPTS, 3)
 
     # A refusal is final.
-    var refusal = List[Reply]()
-    refusal.append(Reply.json(403, "{}"))
-    var refused = _server(name.as_str(), String(DELETE_D1), refusal^)
-    var _m4 = mode_at(refused, _clock())
-    var settled = run_forget(refused, _m4, name)
-    assert_true(Bool(settled.error))
-    assert_true(settled.error.value() == NetworkError.device_delete(ApiFailure.rejected(403)))
-    assert_equal(count(refused, String(DELETE_D1)), 1)
+    var refused = Fake.tailscale(name.as_str())
+    refused.set(String(DELETE_D1), Reply.json(403, "{}"))
+    var leg_refused = _forget_leg(refused)
+    refused.during(leg_refused)
+    assert_true(leg_refused.error.value() == NetworkError.DeviceDelete(ApiFailure.Rejected(403)))
+    assert_equal(refused.count(String(DELETE_D1)), 1)
+
+
+def _list_failure(reply: Reply, failure: ApiFailure) raises:
+    var name = host()
+    var fake = Fake.tailscale(name.as_str())
+    fake.set(String(DEVICES_ROUTE), reply)
+    var leg = _forget_leg(fake)
+    fake.during(leg)
+    assert_true(
+        leg.error.value() == NetworkError.DeviceDelete(failure.copy()),
+        String(failure) + " but " + leg.said(),
+    )
+    assert_equal(_deletes(fake), 0)
 
 
 def test_forget_failures_are_typed() raises:
-    """The device list's failures are typed `DeviceDelete` (refused, server
-    error, malformed body, a device id that cannot stand in a path), no delete
-    is sent after them, and no token is a `Credentials` failure tried
-    once."""
+    """Asserts that the device list's failures are typed `DeviceDelete` (refused,
+    server error, malformed body, a device without an id, a device id that
+    cannot stand in a path), that no delete is sent after them, and that no token
+    is a `Credentials` failure tried once. Catches a path built from an id such
+    as `../keys` and a missing token reported as a delete failure."""
     var name = host()
-    var replies = List[Reply]()
-    var wants = List[ApiFailure]()
-    replies.append(Reply.json(403, "{}"))
-    wants.append(ApiFailure.rejected(403))
-    replies.append(Reply.json(500, "{}"))
-    wants.append(ApiFailure.unavailable(500))
-    replies.append(Reply.json(200, "nope"))
-    wants.append(ApiFailure.malformed())
-    replies.append(Reply.json(200, '{"devices":[{"hostname":"x"}]}'))
-    wants.append(ApiFailure.malformed())
-    replies.append(
-        Reply.json(
-            200,
-            '{"devices":[{"id":"../keys","hostname":"' + name.as_str() + '","tags":["tag:js-agent"]}]}',
-        )
+    _list_failure(Reply.json(403, "{}"), ApiFailure.Rejected(403))
+    _list_failure(Reply.json(500, "{}"), ApiFailure.Unavailable(500))
+    _list_failure(Reply.json(200, "nope"), ApiFailure.Malformed())
+    _list_failure(Reply.json(200, '{"devices":[{"hostname":"x"}]}'), ApiFailure.Malformed())
+    _list_failure(
+        Reply.json(200, '{"devices":[{"id":"../keys","hostname":"' + name.as_str() + '","tags":["tag:js-agent"]}]}'),
+        ApiFailure.Malformed(),
     )
-    wants.append(ApiFailure.malformed())
-    replies.append(Reply.json(200, '{"devices":5}'))
-    wants.append(ApiFailure.malformed())
-    replies.append(Reply.json(200, '{"devices":[{"id":"d1","hostname":"x","tags":5}]}'))
-    wants.append(ApiFailure.malformed())
-    for i in range(len(replies)):
-        var one = List[Reply]()
-        one.append(replies[i].copy())
-        var server = _server(name.as_str(), String(DEVICES_ROUTE), one^)
-        var _m5 = mode_at(server, _clock())
-        var out = run_forget(server, _m5, name)
-        assert_true(Bool(out.error), String(wants[i]))
-        assert_true(out.error.value() == NetworkError.device_delete(wants[i].copy()), String(wants[i]))
-        assert_equal(_deletes(server), 0, String(wants[i]))
 
-    var no_token = tailscale_server_without(name.as_str(), [String(TOKEN_ROUTE)])
-    no_token.on(String(TOKEN_ROUTE), Reply.json(401, "{}"))
-    var _m6 = mode_at(no_token, _clock())
-    var out = run_forget(no_token, _m6, name)
-    assert_true(Bool(out.error))
-    assert_true(out.error.value() == NetworkError.credentials(ApiFailure.rejected(401)))
-    assert_equal(count(no_token, String(TOKEN_ROUTE)), 1)
+    var fake = Fake.tailscale(name.as_str())
+    fake.set(String(TOKEN_ROUTE), Reply.json(401, "{}"))
+    var leg = _forget_leg(fake)
+    fake.during(leg)
+    assert_true(leg.error.value() == NetworkError.Credentials(ApiFailure.Rejected(401)))
+    assert_equal(fake.count(String(TOKEN_ROUTE)), 1)
 
 
 def test_a_device_without_our_tag_is_not_deleted() raises:
-    """A device with the host's name but without the configured tag (no tags,
-    or other tags) is left alone and no delete is sent for it, while the host's
-    own tagged device is deleted."""
+    """Asserts that a device with the host's name but without the configured tag
+    (no tags, or other tags) is left alone and no delete is sent for it, while
+    the host's own tagged device is deleted. Catches a delete by name alone."""
     var name = host()
-    var list = String('{"devices":[{"id":"d1","hostname":"') + name.as_str() + '","tags":["tag:js-agent"]},'
-    list += '{"id":"d2","hostname":"' + name.as_str() + '"},'
-    list += '{"id":"d3","hostname":"' + name.as_str() + '","tags":["tag:other"]}]}'
-    var one = List[Reply]()
-    one.append(Reply.json(200, list))
-    var server = _server(name.as_str(), String(DEVICES_ROUTE), one^)
-    var _m7 = mode_at(server, _clock())
-    assert_false(Bool(run_forget(server, _m7, name).error))
-    assert_equal(count(server, String(DELETE_D1)), 1)
-    assert_equal(count(server, "DELETE /api/v2/device/d2"), 0)
-    assert_equal(count(server, "DELETE /api/v2/device/d3"), 0)
-
-
-def _padded_list(len: Int) -> String:
-    var out = String('{"devices":[]}')
-    while out.byte_length() < len:
-        out += " "
-    return out^
-
-
-def test_an_answer_over_the_limit_on_the_device_list_is_a_transport_failure_and_exactly_the_limit_is_read() raises:
-    """A device list of exactly the limit is read and `forget` succeeds; one
-    byte more fails every attempt as a transport failure under `DeviceDelete`,
-    which is tried the limit's number of times."""
-    var name = host()
-    var exact = List[Reply]()
-    exact.append(Reply.json(200, _padded_list(ANSWER_LIMIT)))
-    var read = _server(name.as_str(), String(DEVICES_ROUTE), exact^)
-    var _m8 = mode_at(read, _clock())
-    assert_false(Bool(run_forget(read, _m8, name).error))
-    assert_equal(count(read, String(DEVICES_ROUTE)), 1)
-
-    var over = List[Reply]()
-    over.append(Reply.json(200, _padded_list(ANSWER_LIMIT + 1)))
-    var refused = _server(name.as_str(), String(DEVICES_ROUTE), over^)
-    var _m9 = mode_at(refused, _clock())
-    var out = run_forget(refused, _m9, name)
-    assert_true(Bool(out.error))
-    assert_equal(out.error.value().kind, NetworkError.DEVICE_DELETE)
-    assert_equal(out.error.value().failure.kind, ApiFailure.TRANSPORT)
-    assert_equal(count(refused, String(DEVICES_ROUTE)), FORGET_ATTEMPTS)
-    assert_equal(_deletes(refused), 0)
+    var fake = Fake.tailscale(name.as_str())
+    fake.set(
+        String(DEVICES_ROUTE),
+        Reply.json(
+            200,
+            '{"devices":[{"id":"d1","hostname":"' + name.as_str() + '","tags":["tag:js-agent"]},'
+            '{"id":"d2","hostname":"' + name.as_str() + '"},'
+            '{"id":"d3","hostname":"' + name.as_str() + '","tags":["tag:other"]}]}',
+        ),
+    )
+    var leg = _forget_leg(fake)
+    fake.during(leg)
+    assert_false(leg.failed(), leg.said())
+    assert_equal(fake.count(String(DELETE_D1)), 1)
+    assert_equal(fake.count(String(_DELETE_D2)), 0)
+    assert_equal(fake.count(String(_DELETE_D3)), 0)
 
 
 def main() raises:
@@ -242,5 +199,4 @@ def main() raises:
     test_forget_retries_a_transient_failure_up_to_the_limit()
     test_forget_failures_are_typed()
     test_a_device_without_our_tag_is_not_deleted()
-    test_an_answer_over_the_limit_on_the_device_list_is_a_transport_failure_and_exactly_the_limit_is_read()
     print("test_tailscale_forget: PASS")

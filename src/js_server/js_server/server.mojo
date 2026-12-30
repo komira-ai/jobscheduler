@@ -11,7 +11,10 @@
 #     use (`host_probe.service_worker_count`), unless the start names a count.
 #     They run the tasks: the listeners and their connections, the routes,
 #     the tick loop. The runtime holds at most one task per connection
-#     (`max_connections`) and `SERVICE_TASKS` more;
+#     (`max_connections`) and `SERVICE_TASKS` more. Its blocking pool is
+#     the smallest komira takes (`BLOCKING_THREADS`, `BLOCKING_QUEUE`), as no
+#     task hands it a job, and its reactor's table holds a registration for
+#     each task and each queued pool job;
 #   * the store lane (js_store): one thread per session of the store. A call
 #     waits in its queue for a session; the queue is sized for a call of each
 #     task and of the two lanes below, and a call past it is refused by name;
@@ -21,10 +24,19 @@
 #
 # The drain: `drain` refuses new requests, waits up to the drain timeout for
 # the ones running (`Limits.drain_timeout_ms`), then stops the runtime, which
-# cuts what still runs: the wait and the cut of the drain in the Rust
-# listener's `accept_all`. A timeout too long to count in nanoseconds waits
-# without a limit. The lanes end when the
-# server is dropped: their threads run the calls already queued, then end.
+# cuts what still runs (`Drain.cut`, which the connections read, and the
+# runtime's stop, which cancels the tasks), and then waits, with no deadline,
+# until every request place is let go: the wait and the cut of the drain in
+# the Rust listener's `accept_all`, which after its cut waits for all the
+# connection permits again so that the cut tasks are dropped (the router
+# clone released, the job store's file free for a restart) before `serve`
+# returns. A task's place is let go when the task is dropped, which is when
+# nothing holds its handle any more: a request task is spawned and its handle
+# dropped (detached), as the accept loop does, or joined from another thread.
+# A connection on a thread of its own lets its place go once it reads the
+# cut. A timeout too long to count in nanoseconds waits without a limit. The
+# lanes end when the server is dropped: their threads run the calls already
+# queued, then end.
 # =============================================================================
 
 from clock import Clock
@@ -42,6 +54,8 @@ from async_rt.work_stealing.task_cell import StealableTask
 
 from js_server.drain import Drain
 from js_server.lanes import (
+    BLOCKING_QUEUE,
+    BLOCKING_THREADS,
     LISTEN_LANE,
     LaneSizes,
     PASS_LANE,
@@ -81,7 +95,15 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         and Pass lanes. Raises what the part that refuses its size raises."""
         var tasks = Int(limits.max_connections) + SERVICE_TASKS
         var runtime = WorkStealingRuntime[Self.T](
-            WorkStealingConfig(max_tasks=tasks, worker_threads=worker_threads)
+            WorkStealingConfig(
+                blocking_queue=BLOCKING_QUEUE,
+                blocking_threads=BLOCKING_THREADS,
+                # A registration for each task, and the pool's completion
+                # entries, which the table counts too.
+                max_registrations=tasks + BLOCKING_QUEUE,
+                max_tasks=tasks,
+                worker_threads=worker_threads,
+            )
         )
         # Every task, and the one thread of each of the two lanes below, may
         # wait on the store at once.
@@ -113,13 +135,22 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
 
     def drain[K: Clock](mut self, clock: K) -> Int:
         """Refuses new requests, waits until the running ones finish or
-        `clock` passes the drain timeout, then stops the runtime. Answers
-        how many requests still ran at the deadline: the stop cut them."""
+        `clock` passes the drain timeout, then cuts what still runs (the
+        requests' `is_cut`, and the runtime's stop) and waits, with no
+        deadline, until every request place is let go: the cut requests have
+        been dropped when this returns. Answers how many requests still ran
+        at the deadline: the cut ended them."""
         self.requests.begin()
         var now = clock.now_ns()
         var deadline = UInt64.MAX
         if self._drain_ns <= UInt64.MAX - now:
             deadline = now + self._drain_ns
         var cut = self.requests.finish(clock, deadline)
+        self.requests.cut()
         self.runtime.signal_shutdown_all()
+        # A connection on a thread of its own lets its place go once it reads
+        # the cut, a task once it is dropped: the drain returns only when
+        # every place is back, with no deadline, as the second wait of the
+        # Rust listener's `accept_all`.
+        _ = self.requests.finish(clock, UInt64.MAX)
         return cut

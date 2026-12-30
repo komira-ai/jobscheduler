@@ -20,8 +20,10 @@ once the farm answers. The job signs nothing: `attest` of `artifacts.yml` attest
 second is the Mojo `js`'s archive: `artifacts.yml` calls `farm.yml` as its job `js-mojo` with `js_release_version` set to the release version and no target, the last step runs `buck2 build //src/js_cli:js_release -c js.release_version=<version> --out <file>`, which writes komira's bundle tarball `js-<version>-linux-x86_64.tar.gz` only once its checks passed, and the step after it uploads the file as the artifact `dist-js-mojo`, a release file that `sums` takes; `sums` needs the job, so the farm's outage holds the release back here too. The
 third is the gate before the fleet. `release.yml` calls `farm.yml` as its job `blackbox`, the
 gate before the fleet, with the target of the release's black-box tests (`target: //:blackbox`)
-and the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`): the
-last step runs `buck2 test` of that target on that package in place of `buck2 build //:ci //:mojo //:docs
+the release's own js-agent package (`js_agent_url`, `js_agent_sha256`, `js_agent_size`) and its
+own js-lease-server tarball (`js_lease_server_url`, `js_lease_server_sha256`,
+`js_lease_server_size`): the last step runs `buck2 test` of that target on that package and that
+server in place of `buck2 build //:ci //:mojo //:docs
 //:docs_check_dist //images/vm-guest:test //packaging/js-agent-vm:files`, with the same setup and `local: 0` (a
 build of a test target runs no test), and the release tells the fleet about itself only when every test passed
 ([release.md](release.md), step 8a). So

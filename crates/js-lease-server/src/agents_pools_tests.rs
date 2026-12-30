@@ -1,5 +1,6 @@
 //! The agent side over several pools, assembled in process from the flags as the server
-//! assembles it: no listener is bound and no connection is made.
+//! assembles it: no listener is bound and no connection is made. Also the budget of the class
+//! profiles the agent side gives its placer, from the memory limit it reads at the start.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -7,12 +8,13 @@ use std::path::Path;
 
 use js_agent_wire::Taint;
 use js_registry::{Binding, Credential, PoolConfig};
+use js_sched_placer::sizes::Curves;
 use js_testkit::dir::TestDir;
 use js_types::{ClassId, HostId, ManualClock, ProviderId, Timestamp};
 
 use crate::agent_pool::shipped_class;
 use crate::agent_state::BindingStore;
-use crate::agents::{assemble, state_path};
+use crate::agents::{assemble, assemble_placed, state_path};
 use crate::api::rig::{Lines, process_sink};
 use crate::clock::SharedClock;
 use crate::config::{Cli, Config};
@@ -142,4 +144,52 @@ fn a_start_logs_the_taints_and_cordons_it_puts_back() {
     assert!(put[0].ends_with(&format!("{message} {first}")), "{text}");
     let second = "host=host-b when=\"start\" cordon_until_ms=2000000";
     assert!(put[1].ends_with(&format!("{message} {second}")), "{text}");
+}
+
+/// Asserts that the agent side reads the server's memory limit under the root the configuration
+/// names, gives its placer a quarter of it as the budget of the class profiles, which the placer
+/// reports as `/metrics` reads it, and logs at the start the limit, where it was read, the same
+/// budget and the history retention the release keeps. Catches a budget that does not reach the
+/// placer, one logged other than the one used, and a limit read from the host's own files in
+/// place of the root given.
+#[test]
+fn the_start_gives_the_placer_a_quarter_of_the_memory_limit_and_logs_it() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/agents_pools");
+    let dir = TestDir::under(&root, "budget");
+    let system = TestDir::under(&root, "budget_system");
+    let put = |path: &str, text: &str| {
+        let path = system.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put("proc/self/cgroup", "0::/js\n");
+    put("sys/fs/cgroup/js/memory.max", "12884901888\n");
+    put("proc/meminfo", "MemTotal:       67108864 kB\n");
+    let clock = SharedClock::new(ManualClock::new(Timestamp::from_millis(1_000_000)));
+    let mut config = two_pools(dir.path()).with_memory_root(system.path().to_path_buf());
+    config.agents.curves.mode = Curves::On;
+    let state = config.state_file.clone();
+    let lines = Lines::default();
+    process_sink();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(lines.clone())
+        .with_ansi(false)
+        .without_time()
+        .with_target(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let (_, placer) = assemble_placed(config.agents, config.usage, &clock, &state, None).unwrap();
+    drop(guard);
+    let budget = placer
+        .telemetry()
+        .profiles
+        .and_then(|held| held.budget_bytes);
+    assert_eq!(budget, Some(3 << 30));
+    let text = lines.take();
+    let message = "the class profiles hold at most this share of the server's memory limit";
+    let logged: Vec<&str> = text.lines().filter(|line| line.contains(message)).collect();
+    let line = format!(
+        " INFO {message} limit_bytes=12884901888 source=cgroup budget_bytes=3221225472 keep_days=90"
+    );
+    assert_eq!(logged, [line.as_str()], "{text}");
 }

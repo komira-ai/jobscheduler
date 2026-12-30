@@ -421,13 +421,14 @@ fn an_ended_run_is_left_out_of_the_points_past_its_end() {
     assert_eq!(term_of(&older, "ends-old", &at), [1200, 1200, 0].map(mib));
 }
 
-/// Asserts a class with no kept run is its flat figure for as long as the job runs: the class
-/// `plain` records no memory series, so it keeps no memory run, and its three runs peaked at 1, 2
-/// and 6 GiB. A job of it is charged their mean, 3 GiB, from now to the end of its life (at 0, just
-/// before 62 s and at 62 s), not its flat booking (7.5 GiB), a percentile of the peaks, a margin, a
-/// cold figure or nothing once 62 s have passed. Catches each of those.
+/// Asserts a class with no kept run whose runs measured their peaks is the most they measured for
+/// as long as the job runs: the class `plain` records no memory series, so it keeps no memory run,
+/// and its three runs peaked at 1, 2 and 6 GiB. A job of it is charged the largest, 6 GiB, from now
+/// to the end of its life (at 0, just before 62 s and at 62 s), not their mean (3 GiB), its flat
+/// booking (7.5 GiB), a margin on the peak, a cold figure or nothing once 62 s have passed. Catches
+/// each of those.
 #[test]
-fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
+fn a_class_with_no_kept_run_is_the_most_of_its_peaks_for_its_life() {
     let (mut engine, tables) = world(Curves::Shadow);
     for (n, peak) in [GIB, 2 * GIB, 6 * GIB].into_iter().enumerate() {
         let job = peak_run(&tables, (&format!("plain-{n}"), "plain"), peak);
@@ -448,7 +449,7 @@ fn a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life() {
     hear(&mut engine, "b", GIB, NOW_MS - 1_000);
     let held = sum_of(&mut engine, "a");
     let at = [0, 61_999, 62_000, 10_000_000_000];
-    assert_eq!(term_of(&held, "plain-run", &at), [3 * GIB; 4]);
+    assert_eq!(term_of(&held, "plain-run", &at), [6 * GIB; 4]);
 }
 
 /// Asserts a key never seen takes the server's cold memory for its life: nothing was taught, so the
@@ -798,4 +799,77 @@ fn a_reading_that_saw_a_job_keeps_all_it_shows_beyond_the_jobs() {
         let expected = (!fits).then_some((5 * GIB, gib * GIB, ROOM));
         assert_eq!(figures, expected, "{gib} GiB");
     }
+}
+
+/// Teaches the class `young` as the black-box placer test teaches its young class: nine runs of
+/// 2 s at 1 GiB and one of 40 s at 46.5 GiB (47,616 MiB), a second a point.
+fn teach_young(engine: &mut Engine, tables: &Tables) {
+    let mut series = vec![held(2, 1_024); 9];
+    series.push(held(40, 47_616));
+    teach_all(engine, tables, "young", &series);
+}
+
+/// `running` jobs of `young` 39 s old live on `a`, which a reading shows holding their 46.5 GiB
+/// each, and a queued job of `young`, walked over `a` held to `limit`: the placements.
+fn young_beside(running: u64, limit: u64) -> (Engine, Vec<String>) {
+    let (mut engine, tables) = world(Curves::On);
+    teach_young(&mut engine, &tables);
+    let model = queued_of(&tables, "young-model", "young");
+    for n in 0..running {
+        let name = format!("young-old-{n}");
+        live(&mut engine, ("a", &name), (Some(&model), 8 * GIB), 39_000);
+    }
+    hear(&mut engine, "a", running * mib(47_616), NOW_MS - 1_000);
+    let queued = [queued_of(&tables, "young-new", "young")];
+    let placed = place(&mut engine, &queued, limit);
+    (engine, placed)
+}
+
+/// Asserts a queued job of a class of nine short small runs and one long large one (the black-box
+/// placer test's young class) is booked the long run's 47,616 MiB from its first second to its
+/// 40th, and nothing after: the long run is the only run that reaches its later seconds. Catches
+/// the mean of the ten runs at its first two seconds (5,683.2 MiB), the term that let a host hold
+/// six such jobs.
+#[test]
+fn a_young_job_of_short_small_and_long_large_runs_is_booked_the_long_run_from_its_first_second() {
+    let (mut engine, tables) = world(Curves::On);
+    teach_young(&mut engine, &tables);
+    hear(&mut engine, "a", GIB, NOW_MS - 1_000);
+    hear(&mut engine, "b", GIB, NOW_MS - 1_000);
+    walk(&mut engine, &[]);
+    let queued = queued_of(&tables, "young-new", "young");
+    let booked = engine.queued_memory(&queued, 8 * GIB, at(NOW_MS));
+    let at = [0, 999, 1_000, 1_999, 2_000, 39_999, 40_000];
+    let want = [47_616, 47_616, 47_616, 47_616, 47_616, 47_616, 0].map(mib);
+    assert_eq!(at.map(|ms| booked.value_at(ms)), want);
+    assert_eq!(booked.end_ms(), 40_000);
+}
+
+/// Asserts a host of 256 GiB running five young jobs whose long runs end in 1 s refuses a sixth
+/// as `memory-curve` at its first second, with the five jobs' 232.5 GiB counted and its 46.5 GiB
+/// new: six would hold 279 GiB until the five end. Catches the young job booked the ten runs'
+/// mean at its first two seconds, which fits beside the five (238 GiB) and places it.
+#[test]
+fn a_host_running_five_young_jobs_that_end_in_a_second_refuses_a_sixth() {
+    let (mut engine, placed) = young_beside(5, 256 * GIB);
+    assert!(placed.is_empty(), "{placed:?}");
+    let refused = engine.take_refused();
+    let (job, refusal) = refused
+        .latest(&host("a"), RefusalKind::MemoryCurve)
+        .unwrap();
+    assert_eq!(job.to_string(), "young-new");
+    let figures = (refusal.counted, refusal.new, refusal.limit);
+    assert_eq!(figures, (5 * mib(47_616), mib(47_616), 256 * GIB));
+}
+
+/// Asserts a young job is placed beside four on a host held to five long runs exactly (5 x 47,616
+/// MiB) and refused on one held to a MiB less: its booking is the long run's figure, with
+/// nothing added and nothing taken off. Catches a margin on the booking (refused at the exact
+/// limit) and a booking below the long run (placed a MiB under it).
+#[test]
+fn a_young_job_is_placed_where_the_long_runs_fit_exactly_and_refused_a_mib_short() {
+    let (_, placed) = young_beside(4, 5 * mib(47_616));
+    assert_eq!(placed, ["young-new@a"]);
+    let (_, placed) = young_beside(4, 5 * mib(47_616) - MIB);
+    assert!(placed.is_empty(), "{placed:?}");
 }

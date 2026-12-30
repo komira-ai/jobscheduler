@@ -76,7 +76,7 @@ trait PayloadRenderer(Copyable, Movable, Deinitable):
         ...
 
 
-struct Launcher[P: CapacityProvider, N: NetworkMode, R: PayloadRenderer](
+struct Launcher[P: CapacityProvider, N: NetworkMode & Copyable & Deinitable, R: PayloadRenderer](
     Copyable, Movable
 ):
     """What a launch needs besides the scaler's decision: the pool's providers,

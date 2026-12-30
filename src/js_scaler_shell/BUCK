@@ -19,6 +19,7 @@ mojo_library(
     # The full transitive closure of the Mojo libraries this package builds on.
     deps = [
         "//src/js_alert:js_alert",
+        "//src/js_bootstrap:js_bootstrap",
         "//src/js_caps:js_caps",
         "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",
