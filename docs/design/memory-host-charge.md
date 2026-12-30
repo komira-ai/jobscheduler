@@ -787,6 +787,39 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   until its own first run ends, measured use of its kin, not a margin. A coverage compile still
   holds more than the target's compiles without coverage (15 to 21 GB against 9,460 to 11,840 MiB), so
   it is charged less than it holds until a coverage compile of its target finishes.
+- **When the profiles' bound drops a class.** MEASURED (the job service's log, read by the operator):
+  in the three hours before a build host thrashed (64 job actions holding 212 GiB of its 250 and all
+  of its 63 GiB of swap), each of 25 placements of one target's coverage compiles, across different
+  test files, logged `sized_from` `class` beside `memory_peak_bytes` 4,472,176,640 at
+  `memory_peak_offset_ms` 400,000, one figure for every file; two other targets' coverage compiles
+  showed one figure each too. Another build host had taken 14 of the target's coverage compiles
+  within five minutes, which each held 10.6 to 17 GB with their swap. MEASURED (the job store's rows
+  of the day before, decoded offline): each of the target's 95 coverage compiles of 32 test files
+  succeeded with a whole memory series, holding 13,103 to 20,479 MiB for 576 to 1,038 s; none was
+  killed, cancelled or cut short. Its 339 test compiles of the same files held 5.3 GiB at the median
+  for 336 s at the median (427 s at the longest), and the 64 compiles of the target and program to
+  end last were all test compiles, whose mean at their 360th second was 4,086 MiB. INFERRED from the
+  code: the profiles hold at most 256 MiB (`PROFILE_BYTES`) and drop the classes whose last run
+  ended earliest, while the summaries the flat sizes read keep them; an estimate from those rows
+  (each class's last 64 runs at the bytes their series take, not a measurement of the server) puts
+  the day's classes at about 400 MiB, so a class whose last run is hours old is dropped. A coverage
+  compile's own class and its target class, run a few times a day, were dropped, and its own peaks
+  still sized it flat (`sized_from` `class`), but its memory curve was read by the next class of
+  the chain that had one, its target kind class: the test compiles' curve, 4,265 MiB at its 400th
+  second and nothing after.
+- **What changed** (`crates/js-sched-placer/src/memory_own_dropped_tests.rs`). A class of the chain
+  that has kept no memory run but whose runs measured a memory figure (its fresh summary's mean,
+  `JobSizes::measured_memory`) ends the chain: no class after it is read, and a job with no curve
+  before it is charged that class's mean for as long as it runs. A coverage compile whose own runs
+  were measured is so charged what they held, whatever its file; a new action whose target class
+  was dropped is charged its target class's mean, the target's coverage compiles', not the target
+  kind class's test compiles. A class with a peak and no whole series (the bullet "When a target
+  class holds only coverage compiles" above) is charged its own peaks too. No margin, floor,
+  multiplier or setting is added, and the bound is not changed.
+- **The cost.** Such a job is charged its class's mean flat for its whole life: more than a curve
+  would charge it before its peak and after it, and the backfill cannot tell when it ends, so it is
+  not placed on a host held for another job. Until its class keeps a run again (its next run that
+  records a whole series), its host is booked for it at that figure.
 
 ### Step H. Never charge a job below its own report, and test a job by the row it is charged
 Built (the change after komira-ai/jobscheduler#1491), and replaced by the sum: a report now replaces a job's term now and
