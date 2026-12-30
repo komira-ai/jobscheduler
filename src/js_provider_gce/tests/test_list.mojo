@@ -156,7 +156,7 @@ def test_a_list_asks_for_the_scheduler_label_and_walks_every_page() raises:
     statuses.append(InstanceStatus.Staging())
     statuses.append(InstanceStatus.Running())
     for n in range(len(statuses)):
-        account.fake.add_instance(ours(stranger(n + 1), statuses[n], "a" + String(n + 1)))
+        account.fake.add_instance(ours(stranger(n + 1), statuses[n].copy(), "a" + String(n + 1)))
     account.fake.paginate(2)
     var listed = r.provider.list()
     var want: List[Int] = [1, 2, 4, 5]

@@ -24,25 +24,25 @@ from js_provider_lambdalabs.first_launch_rig import BASE, FIRST, Rig, SleepActio
 comptime _PRINTED = "teardown command (run it if this process dies): first_launch "
 
 
-def _lines(out: String) -> List[String]:
+def _lines(text: String) -> List[String]:
     var found = List[String]()
-    for line in out.split("\n"):
+    for line in text.split("\n"):
         found.append(String(line))
     return found^
 
 
-def _printed_flags(out: String) raises -> String:
-    for line in _lines(out):
+def _printed_flags(text: String) raises -> String:
+    for line in _lines(text):
         if line.startswith(_PRINTED):
             return String(line.removeprefix(_PRINTED))
-    raise Error("no teardown line:\n" + out)
+    raise Error("no teardown line:\n" + text)
 
 
-def _assert_interrupted_and_terminated(r: Rig, status: Int, out: String) raises:
-    assert_equal(status, 1, out)
-    assert_true("teardown forced: interrupted" in out, out)
-    assert_true("STOP: the run did not reach active; the instance is terminated" in out, out)
-    assert_true("result: terminated" in out, out)
+def _assert_interrupted_and_terminated(r: Rig, status: Int, text: String) raises:
+    assert_equal(status, 1, text)
+    assert_true("teardown forced: interrupted" in text, text)
+    assert_true("STOP: the run did not reach active; the instance is terminated" in text, text)
+    assert_true("result: terminated" in text, text)
     assert_equal(r.fake.count(Call.Launch), 1)
     assert_equal(r.fake.count(Call.Terminate), 1)
     assert_true(r.status_of(FIRST) == HostStatus.Terminating())

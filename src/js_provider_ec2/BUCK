@@ -93,6 +93,8 @@ mojo_library(
         "tests/test_http_catalog.mojo",
         "tests/test_http_credential.mojo",
         "tests/test_http_launch.mojo",
+        "tests/test_http_more.mojo",
+        "tests/test_records.mojo",
         "tests/test_http_pricing.mojo",
         "tests/test_http_wire.mojo",
         "tests/test_identity.mojo",

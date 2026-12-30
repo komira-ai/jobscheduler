@@ -97,16 +97,18 @@ def _with_key(rest: String) raises -> TomlValue:
 
 def _built(table: TomlValue, live: Bool) raises -> Built[HttpApi, ManualClock]:
     var files = _files(_bytes(_SECRET + "\n"))
+    var ctx = _context(files, live)
     try:
-        return build(table, _context(files, live))
+        return build(table, ctx)
     except refused:
         raise Error(refused.field + ": " + refused.reason)
 
 
 def _refused_by(table: TomlValue, files: _Files) raises -> Refused:
     """The refusal of `build`; fails when the table was accepted."""
+    var ctx = _context(files, False)
     try:
-        _ = build(table, _context(files, False))
+        _ = build(table, ctx)
     except refused:
         return refused^
     raise Error("the table should be refused")

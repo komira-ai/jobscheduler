@@ -13,7 +13,7 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_network import NetworkError, cut, is_loopback, parse_base, path_segment
+from js_network import NetworkError, cut, has_http_host, is_loopback, parse_base, path_segment
 
 comptime BAD_URL = "api_url must be https://host[:port], or http:// with a loopback host, with no path or credentials"
 
@@ -136,10 +136,69 @@ def test_a_refused_base_url_is_not_echoed() raises:
         assert_equal(String(err), "network: " + String(BAD_URL))
 
 
+def test_malformed_addresses_are_not_loopback() raises:
+    """An address is loopback only when it is read whole: a group that is too
+    long or not hex, a dotted tail that is not an address, an IPv4 address
+    with a part that is empty, too long, or not a number, and an IPv6 address
+    that is not `::1` are not."""
+    var bad: List[String] = [
+        "1:2:3:4:5:6:7:8",
+        "1::1",
+        "::A",
+        "::g",
+        "::12345",
+        "::1.2.3",
+        "::1.2.3.x",
+        "127..0.1",
+        "127.0.0.0001",
+        "127.0.0.a",
+    ]
+    for host in bad:
+        assert_false(is_loopback(host), host)
+    assert_true(is_loopback(String("::0001")))
+    assert_true(is_loopback(String("0:0:0:0:0:0:0:0001")))
+
+
+def test_a_base_url_with_a_bad_authority_is_refused() raises:
+    """A host with no closing bracket, text after the bracket that is not a
+    port, a port that is empty, too long, not a number or over 65535, an empty
+    host, and a space or control character in the authority are refused."""
+    var bad: List[String] = [
+        "http://[::1",
+        "http://[::1]x",
+        "http://[::1]:x",
+        "http://127.0.0.1:",
+        "http://127.0.0.1:123456",
+        "http://127.0.0.1:x",
+        "http://127.0.0.1:65536",
+        "http://:80",
+        "https://exa mple.org",
+        "https://example.org\n",
+    ]
+    for url in bad:
+        assert_equal(_refusal(url).kind, NetworkError.MISCONFIGURED, url)
+    assert_equal(parse_base(String("http://127.0.0.1:65535")).base, "http://127.0.0.1:65535")
+
+
+def test_which_urls_are_http_with_a_host() raises:
+    """An `http` or `https` URL with a host, whatever follows the host, is
+    one; another scheme, an empty host, and a space or control character are
+    not."""
+    var ok: List[String] = ["http://example.org", "https://example.org:7301", "http://example.org/path", "https://h?x=1"]
+    for url in ok:
+        assert_true(has_http_host(url), url)
+    var bad: List[String] = ["ftp://example.org", "http://", "https:///x", "http://a b", "http://a\tb", "example.org", ""]
+    for url in bad:
+        assert_false(has_http_host(url), url)
+
+
 def main() raises:
     test_which_texts_stand_as_a_path_segment()
     test_which_hosts_are_loopback()
     test_an_error_text_is_cut_at_two_hundred_characters()
     test_a_base_url_is_https_or_loopback_http_with_no_path()
     test_a_refused_base_url_is_not_echoed()
+    test_malformed_addresses_are_not_loopback()
+    test_a_base_url_with_a_bad_authority_is_refused()
+    test_which_urls_are_http_with_a_host()
     print("test_address: PASS")

@@ -165,6 +165,18 @@ def test_a_contribution_writes_its_secret_as_stars() raises:
     assert_true(shown.find("slot-a") >= 0, shown)
 
 
+def test_a_contribution_with_two_secrets_writes_both_slots() raises:
+    """Each secret of a contribution is written by its slot with `***`, the
+    slots told apart by a comma."""
+    var contribution = Contribution.empty()
+    contribution.secrets.append(SlotSecret(SlotName(String("slot-a")), Secret(String("first-secret"))))
+    contribution.secrets.append(SlotSecret(SlotName(String("slot-b")), Secret(String("second-secret"))))
+    assert_equal(
+        String(contribution),
+        'Contribution { steps: [], secrets: [(SlotName("slot-a"), ***), (SlotName("slot-b"), ***)] }',
+    )
+
+
 def main() raises:
     test_only_transport_and_server_failures_are_transient()
     test_a_failure_is_equal_to_the_same_failure_only()
@@ -175,4 +187,5 @@ def main() raises:
     test_a_duration_is_written_in_the_unit_rust_picks()
     test_an_empty_contribution_has_no_step_and_no_secret()
     test_a_contribution_writes_its_secret_as_stars()
+    test_a_contribution_with_two_secrets_writes_both_slots()
     print("test_error: PASS")

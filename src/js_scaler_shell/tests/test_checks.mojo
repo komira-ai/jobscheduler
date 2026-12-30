@@ -763,6 +763,27 @@ def test_a_network_mode_that_could_not_be_built_fails_the_network_check() raises
     assert_equal(len(failing_health.snapshot().reasons()), 0)
 
 
+def test_a_pool_with_neither_a_mode_nor_a_reason_adds_no_network_reason() raises:
+    """(new) A pool that holds no network mode and no error for it adds no
+    reason of the network half: the pass holds when the provider's checks do."""
+    var cloud = _Cloud()
+    cloud.state[].offers.append(_priced("gpu-1"))
+    var health = SharedHealth()
+    var bare = Checker[_Cloud, _Mode, ManualClock](
+        pool=String("burst"),
+        provider=cloud.copy(),
+        mode=Optional[_Mode](),
+        mode_error=Optional[NetworkError](),
+        floor=_floor(0),
+        pins=Optional[AgentPins](),
+        clock=ManualClock(1_000 * _MS_NS),
+        health=health.copy(),
+        journal=Journal.recording(),
+    )
+    assert_true(bare.once())
+    assert_equal(len(health.snapshot().reasons()), 0)
+
+
 def main() raises:
     test_a_failing_pool_backs_off_to_five_minutes_and_a_pass_that_holds_resets_it()
     print("test_a_failing_pool_backs_off_to_five_minutes_and_a_pass_that_holds_resets_it: PASS")
@@ -788,3 +809,5 @@ def main() raises:
     print("test_a_pass_that_changes_the_state_logs_the_transition: PASS")
     test_a_network_mode_that_could_not_be_built_fails_the_network_check()
     print("test_a_network_mode_that_could_not_be_built_fails_the_network_check: PASS")
+    test_a_pool_with_neither_a_mode_nor_a_reason_adds_no_network_reason()
+    print("test_a_pool_with_neither_a_mode_nor_a_reason_adds_no_network_reason: PASS")

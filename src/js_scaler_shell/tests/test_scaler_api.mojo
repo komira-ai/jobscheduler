@@ -24,6 +24,7 @@ from js_scaler_shell.testing import (
     START,
     count_prefix,
     job,
+    mins,
     live,
     record,
     records_of,
@@ -74,8 +75,14 @@ def test_in_flight_is_listed_only_during_the_acquire_call() raises:
 def test_save_errors_count() raises:
     """Each tick whose save fails adds one to `save_errors`, a tick whose save
     succeeds adds nothing, and the count starts at none."""
-    var r = rig(records_of(record("js-save", Phase.Registered)), live())
+    var r = rig(records_of(record("js-save", Phase.Booting)), live())
     assert_equal(r.scaler.save_errors(), 0)
+    # A machine past its boot timeout is given up on once its host has been unheard
+    # from on complete views for the boot hold, which changes the records and so is
+    # written: the first tick starts that count, the second decides.
+    r.advance(mins(16))
+    r.tick()
+    r.advance(mins(5))
     r.world[].save_ok = False
     for _ in range(3):
         r.tick()
@@ -100,6 +107,13 @@ def test_settings_and_state_accessors() raises:
     assert_equal(r.scaler.state().records.instances[0].name, "js-state")
 
 
+def test_a_scaler_with_no_sink_has_no_alerts_pending() raises:
+    """(new) A scaler that was given no alert sink holds no alert for one: none
+    is pending."""
+    var r = rig(Records(), live())
+    assert_equal(r.scaler.alerts_pending(), 0)
+
+
 def main() raises:
     test_reset_brake_names_a_server_pool_or_a_pool_with_a_brake_and_nothing_else()
     print("test_reset_brake_names_a_server_pool_or_a_pool_with_a_brake_and_nothing_else: PASS")
@@ -109,3 +123,5 @@ def main() raises:
     print("test_save_errors_count: PASS")
     test_settings_and_state_accessors()
     print("test_settings_and_state_accessors: PASS")
+    test_a_scaler_with_no_sink_has_no_alerts_pending()
+    print("test_a_scaler_with_no_sink_has_no_alerts_pending: PASS")

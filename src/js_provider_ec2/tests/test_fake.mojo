@@ -230,7 +230,7 @@ def test_a_launch_creates_one_instance_and_a_repeated_token_creates_none() raise
     assert_true(rows[0].instance_type == InstanceType("m7.large"))
     assert_true(rows[0].zone == Zone("zone-a1"))
     assert_equal(rows[0].image.as_str(), "ami-0123456789abcdef0")
-    assert_equal(len(first.as_str()), 19)
+    assert_equal(first.as_str().byte_length(), 19)
     assert_true(_launch(fake, "a") == first)
     assert_equal(fake.launched(), 1)
     var recorded = fake.run_requests()

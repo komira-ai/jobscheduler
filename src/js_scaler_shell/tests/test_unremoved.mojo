@@ -175,7 +175,7 @@ def test_a_file_that_cannot_be_read_stops_the_start() raises:
     _put(path, _bytes("not json"), 0o600)
     var damaged = _load_refusal(file)
     assert_true(damaged.startswith(named))
-    assert_true(len(damaged) > len(named))
+    assert_true(damaged.byte_length() > named.byte_length())
 
     _put(path, _bytes('{"version":2,"hosts":[]}'), 0o600)
     assert_equal(_load_refusal(file), named + "version Some(2), this reader reads 1")
@@ -195,7 +195,7 @@ def test_a_file_that_cannot_be_read_stops_the_start() raises:
 
     remove(path)
     mkdir(path)
-    assert_true(len(_load_refusal(file)) > 0)
+    assert_true(_load_refusal(file).byte_length() > 0)
 
 
 def test_encode_sorts_and_drops_duplicates() raises:
@@ -216,8 +216,12 @@ def test_encode_sorts_and_drops_duplicates() raises:
     assert_equal(round[1], "js-é")
     assert_equal(_decode_refusal('{"version":2,"hosts":[]}'), "version Some(2), this reader reads 1")
     assert_equal(_decode_refusal("[]"), "version None, this reader reads 1")
-    assert_true(len(_decode_refusal("not json")) > 0)
+    assert_true(_decode_refusal("not json").byte_length() > 0)
     assert_equal(_decode_refusal('{"version":1,"hosts":[]}'), "")
+    assert_equal(_decode_refusal('{"version":"1","hosts":[]}'), "version None, this reader reads 1")
+    assert_true(_decode_refusal('{"version":1,"hosts":"js-a"}').byte_length() > 0)
+    assert_true(_decode_refusal('{"version":1,"hosts":["js-a",1]}').byte_length() > 0)
+    assert_true(_decode_refusal('{"version":1}').byte_length() > 0)
 
 
 def main() raises:

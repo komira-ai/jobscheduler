@@ -355,6 +355,22 @@ def test_a_second_provider_with_the_same_id_replaces_the_first() raises:
     assert_true(_shows(catalogs.view(first.id(), _t0()), _list_b()))
 
 
+def test_providers_are_held_in_the_order_of_their_ids_whatever_the_order_given() raises:
+    """(new) Providers given by descending id are all held and each reads its own
+    catalog; the probe of a provider the catalogs do not hold says its lock is free."""
+    var later = CountingCloud.new("zz-cloud")
+    var earlier = CountingCloud.new("aa-cloud")
+    later.set(_list_a())
+    earlier.set(_list_b())
+    var catalogs = Catalogs[CountingCloud]().with_journal(
+        Journal.recording()
+    ).with_provider(later, HOUR_NS, HOUR_NS).with_provider(earlier, HOUR_NS, HOUR_NS)
+    _refresh(catalogs, _t0())
+    assert_true(_shows(catalogs.view(later.id(), _t0()), _list_a()))
+    assert_true(_shows(catalogs.view(earlier.id(), _t0()), _list_b()))
+    assert_true(catalogs.cache_is_free(ProviderId.new("stranger-cloud")))
+
+
 def test_the_provider_is_not_called_while_the_cache_lock_is_held() raises:
     """(ported) The provider is not called with the cache's lock held: during
     the provider's catalog call a probe of the cache of the provider's own id
@@ -428,3 +444,5 @@ def main() raises:
     print("test_the_provider_is_not_called_while_the_cache_lock_is_held: PASS")
     test_a_catalog_of_a_fake_clouds_answers_fills_the_cache()
     print("test_a_catalog_of_a_fake_clouds_answers_fills_the_cache: PASS")
+    test_providers_are_held_in_the_order_of_their_ids_whatever_the_order_given()
+    print("test_providers_are_held_in_the_order_of_their_ids_whatever_the_order_given: PASS")

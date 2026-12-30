@@ -269,6 +269,23 @@ def test_the_grant_body_names_the_client_and_debug_hides_the_secret() raises:
     assert_equal(String(client.grant_body()), "***")
 
 
+def test_a_secret_too_long_to_hold_is_a_misconfiguration() raises:
+    """A client secret over the 4096 bytes a secret value holds fails the
+    grant body as misconfigured, without quoting the secret."""
+    var long = String("")
+    for _ in range(OAUTH_FILE_LIMIT + 1):
+        long += "x"
+    var client = OAuthClient(String("id-1"), Secret(long.copy()))
+    var refused = Optional[NetworkError]()
+    try:
+        _ = client.grant_body()
+    except e:
+        refused = e^
+    assert_true(Bool(refused))
+    assert_equal(refused.value().kind, NetworkError.MISCONFIGURED)
+    assert_equal(String(refused.value()), "network: the OAuth client secret is too long")
+
+
 def main() raises:
     test_an_owner_only_file_is_read()
     test_a_file_others_can_use_is_refused()
@@ -278,4 +295,5 @@ def main() raises:
     test_a_secret_of_the_wrong_type_is_not_quoted_back()
     test_a_form_value_is_percent_encoded()
     test_the_grant_body_names_the_client_and_debug_hides_the_secret()
+    test_a_secret_too_long_to_hold_is_a_misconfiguration()
     print("test_oauth: PASS")

@@ -244,9 +244,9 @@ def test_the_provider_is_named_gce_launches_and_sends_no_notices() raises:
     no checks of its own, and that the payload limit is the 256 KiB the cloud
     takes as one metadata value."""
     var lab = _fresh(1)
-    assert_true(lab.provider.id() == PROVIDER_ID)
+    assert_true(lab.provider.id() == materialize[PROVIDER_ID]())
     assert_equal(lab.provider.id().as_str(), "gce")
-    assert_true(ProviderId.new("gce") == PROVIDER_ID)
+    assert_true(ProviderId.new("gce") == materialize[PROVIDER_ID]())
     assert_true(lab.provider.can_launch())
     assert_false(Bool(lab.provider.events()))
     assert_equal(len(lab.provider.host_prep(candidate())), 0)

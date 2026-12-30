@@ -187,7 +187,7 @@ def _removed(key: String) raises -> String:
     return _members_except(_fixture(), key, "", Optional[JsonValue]())
 
 
-def _from_key_file(content: String) raises -> Credentials:
+def _from_key_file(content: String) raises CredentialError -> Credentials:
     var env = MapEnv()
     env.set(KEY_FILE_VARIABLE, "key-dir/key.json")
     var files = MapFiles()
@@ -594,7 +594,7 @@ def test_one_token_is_shared_by_every_client() raises:
     _ = ask(server, api, Ask.prices(region))
     _ = ask(server, api, Ask.region_quotas(project, region))
     _ = _get(server, api)
-    var reference = OperationRef(project=project, zone=Zone.new(_ZONE), name="operation-one")
+    var reference = OperationRef(project=project.copy(), zone=Zone.new(_ZONE), name="operation-one")
     _ = ask(server, api, Ask.operation(reference))
     assert_equal(_requests_to(server, _TOKEN_ROUTE), 1)
     var seen = server.seen()

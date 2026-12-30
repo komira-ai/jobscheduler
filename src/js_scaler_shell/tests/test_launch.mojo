@@ -303,7 +303,7 @@ struct _Renderer(PayloadRenderer, Copyable, Movable):
         var slots = List[String]()
         var text = "rendered:" + plan.pool + ":" + plan.host.as_str()
         for i in range(len(secrets)):
-            var slot = String(secrets[i].slot)
+            var slot = secrets[i].slot.value.copy()
             for seen in slots:
                 if seen == slot:
                     raise BootError("the slot " + slot + " is filled twice")

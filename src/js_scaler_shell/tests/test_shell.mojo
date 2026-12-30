@@ -357,7 +357,9 @@ def test_the_state_is_read_while_a_provider_call_is_blocked() raises:
         if probes[i].call == "acquire":
             acquire = i
     assert_true(acquire >= 1)
-    assert_equal(len(probes[acquire].state.records.instances), 1)
+    # The memory is swapped in at the end of the tick, so a reader inside the
+    # provider's call still sees the records of the tick before.
+    assert_equal(len(probes[acquire].state.records.instances), 0)
     assert_equal(len(r.scaler.state().records.instances), 1)
 
 

@@ -132,7 +132,7 @@ def test_each_variant_row_resolves_to_its_own_variant() raises:
     assert_equal(entry("gpu_4x_a100").value().spelling(), String(NVIDIA_A100))
     for row in TYPES():
         var accelerator = row.accelerator().value().copy()
-        var variant = Model.parse(row.spelling()).canonical().variant
+        var variant = Model.parse(row.spelling()).canonical().variant.copy()
         if variant:
             assert_equal(variant.value().memory_per_device, row.memory_gib * _GIB, row.instance_type)
             assert_true(_form_eq(Optional[FormFactor](variant.value().form_factor), row.form_factor), row.instance_type)

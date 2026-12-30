@@ -191,7 +191,7 @@ def test_a_silent_host_that_books_nothing_is_released_and_one_that_holds_a_job_i
 
     r.advance(secs(5))
     r.tick()
-    var released = r.scaler.state().silent_released
+    var released = r.scaler.state().silent_released.copy()
     assert_equal(len(released), 1)
     assert_equal(released[0], "js-silent-free")
     assert_true(

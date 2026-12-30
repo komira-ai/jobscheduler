@@ -170,9 +170,9 @@ def test_list_instances_reads_every_scope_and_sends_the_filter_and_token() raise
     assert_equal(page.items[1].zone.as_str(), "region-one-b")
     assert_equal(page.items[2].name, "js-vm-three")
     assert_equal(page.items[2].zone.as_str(), "region-one-b")
-    assert_true(page.items[0].status == InstanceStatus.Running)
-    assert_true(page.items[1].status == InstanceStatus.Staging)
-    assert_true(page.items[2].status == InstanceStatus.Terminated)
+    assert_true(page.items[0].status == InstanceStatus.Running())
+    assert_true(page.items[1].status == InstanceStatus.Staging())
+    assert_true(page.items[2].status == InstanceStatus.Terminated())
     assert_equal(page.next_page_token.value(), "page-3")
     assert_false(page.unreachable)
 

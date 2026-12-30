@@ -156,7 +156,7 @@ struct _Tag(CapacityProvider, Copyable, Movable):
 
     def capacity(self) -> Capacity:
         self._note("capacity")
-        return Capacity(supplied=UInt32(len(self.tag) + (1 if self.tag == "b" else 0)), can_add=Optional[UInt32]())
+        return Capacity(supplied=UInt32(self.tag.byte_length() + (1 if self.tag == "b" else 0)), can_add=Optional[UInt32]())
 
     def checks(self) -> List[CheckResult]:
         self._note("checks")
@@ -184,7 +184,11 @@ struct _Tag(CapacityProvider, Copyable, Movable):
         self._note("list")
         if self.tag == "c":
             raise ProviderError("the list of c failed")
-        var chosen = fixture_offer("a10", 60)
+        var chosen: Offer
+        try:
+            chosen = fixture_offer("a10", 60)
+        except:
+            raise ProviderError("the offer could not be built")
         var out = List[Held]()
         out.append(
             Held(
@@ -384,7 +388,8 @@ def test_events_are_the_variants_stream_or_none() raises:
     assert_true(Bool(first))
     assert_true(first.value() == ProviderEvent.Reclaimed(HostRef("e-b")))
     assert_false(Bool(stream.value().next()))
-    var other = _gce(log).events().value().next()
+    var other_stream = _gce(log).events()
+    var other = other_stream.value().next()
     assert_true(other.value() == ProviderEvent.Reclaimed(HostRef("e-c")))
 
 
@@ -426,6 +431,20 @@ def test_a_copy_is_the_same_provider() raises:
     assert_true(_is(_taken(log), "b:payload_limit", "b:payload_limit"))
 
 
+def test_a_variant_with_notices_has_a_stream_in_whichever_slot_holds_it() raises:
+    """(new) The stream of the variant held is its own whichever of the three it
+    is: a Lambda provider that sends notices has a stream of them, and the EC2 and
+    Compute Engine providers that send none have no stream."""
+    var log = ArcPointer[_Log](_Log())
+    var stream = _Any.lambdalabs(_Tag("d", log)).events()
+    assert_true(Bool(stream))
+    var first = stream.value().next()
+    assert_true(first.value() == ProviderEvent.Reclaimed(HostRef("e-d")))
+    assert_false(Bool(stream.value().next()))
+    assert_false(Bool(_Any.ec2(_Tag("a", log)).events()))
+    assert_false(Bool(_Any.gce(_Tag("a", log)).events()))
+
+
 def main() raises:
     test_each_call_forwards_to_the_variant_it_holds()
     print("test_each_call_forwards_to_the_variant_it_holds: PASS")
@@ -437,3 +456,5 @@ def main() raises:
     print("test_the_catalog_future_polls_the_variants_future: PASS")
     test_a_copy_is_the_same_provider()
     print("test_a_copy_is_the_same_provider: PASS")
+    test_a_variant_with_notices_has_a_stream_in_whichever_slot_holds_it()
+    print("test_a_variant_with_notices_has_a_stream_in_whichever_slot_holds_it: PASS")

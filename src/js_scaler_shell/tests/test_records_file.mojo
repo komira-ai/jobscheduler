@@ -172,7 +172,7 @@ def test_a_file_that_cannot_be_read_as_records_stops_the_start() raises:
 
     remove(path)
     mkdir(path)
-    assert_true(len(_refusal(file)) > 0)
+    assert_true(_refusal(file).byte_length() > 0)
 
 
 def test_load_of_a_missing_file_is_empty_records() raises:

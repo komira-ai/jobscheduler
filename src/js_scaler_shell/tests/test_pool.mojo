@@ -92,7 +92,17 @@ from js_scaler_shell.pool import (
     dimension_name,
     preview_host,
 )
-from js_types import Accelerator, AcceleratorNeed, ExecMode, IsaLevel, MemoryHeadroom, Model, ProviderId, Vendor
+from js_types import (
+    Accelerator,
+    AcceleratorNeed,
+    ExecMode,
+    IsaLevel,
+    MemoryHeadroom,
+    Model,
+    ProviderId,
+    Resources,
+    Vendor,
+)
 
 comptime _URL = "https://sched.example.org:7301"
 comptime _TEN_MINUTES_NS: UInt64 = 600_000_000_000
@@ -168,6 +178,7 @@ def test_a_request_that_misses_only_on_the_level_is_named_isa_level() raises:
     chosen."""
     var wanted = fixture_demand()
     wanted.accelerator = Optional[AcceleratorNeed]()
+    wanted.resources = Resources.new(1000, GIB, 0, Optional[String]())
     wanted.isa_level = Optional[IsaLevel](IsaLevel.parse("x86-64-v3"))
     var none = _cpu("none")
     var low = _cpu("low")
@@ -440,6 +451,15 @@ def _wanted() raises -> Wanted:
     return Wanted(request=String("req-1"), demand=fixture_demand())
 
 
+def _wanted_any_arch() raises -> Wanted:
+    """What a launch would be for, whatever the architecture of the offer (the
+    plan of an offer of another architecture than the demand's is what is
+    asked for)."""
+    var demand = fixture_demand()
+    demand.arch = Optional[String]()
+    return Wanted(request=String("req-1"), demand=demand^)
+
+
 def _planned(next: Next) raises -> NextLaunch:
     assert_true(Bool(next.planned))
     assert_false(Bool(next.no_offer))
@@ -518,7 +538,7 @@ def test_a_missing_advertise_url_or_agent_or_mode_is_the_plan_error() raises:
 
     var mode = _Mode()
     var no_url = _planned(
-        _pool(mode, _Renderer(mode.asked), Optional[String]()).next_launch(_wanted(), offers)
+        _pool(mode, _Renderer(mode.asked), Optional[String]()).next_launch(_wanted_any_arch(), offers)
     )
     assert_equal(no_url.plan_error.value(), "server.advertise_url is not set")
     assert_false(Bool(no_url.plan))
@@ -527,13 +547,13 @@ def test_a_missing_advertise_url_or_agent_or_mode_is_the_plan_error() raises:
     assert_equal(no_url.name, preview_host().as_str())
 
     var neither = _planned(
-        _pool(mode, _Renderer(mode.asked), Optional[String](), False).next_launch(_wanted(), arm)
+        _pool(mode, _Renderer(mode.asked), Optional[String](), False).next_launch(_wanted_any_arch(), arm)
     )
     assert_equal(neither.plan_error.value(), "server.advertise_url is not set")
 
     var no_agent = _planned(
         _pool(mode, _Renderer(mode.asked), Optional[String](String(_URL))).next_launch(
-            _wanted(), arm
+            _wanted_any_arch(), arm
         )
     )
     assert_equal(no_agent.plan_error.value(), "the agent binary for arm64 is not available")
@@ -541,7 +561,7 @@ def test_a_missing_advertise_url_or_agent_or_mode_is_the_plan_error() raises:
 
     var unbuilt = _planned(
         _pool(mode, _Renderer(mode.asked), Optional[String](String(_URL)), False).next_launch(
-            _wanted(), offers
+            _wanted_any_arch(), offers
         )
     )
     assert_equal(
@@ -552,13 +572,55 @@ def test_a_missing_advertise_url_or_agent_or_mode_is_the_plan_error() raises:
 
     var refused = _planned(
         _pool(mode, _Renderer(mode.asked, True), Optional[String](String(_URL))).next_launch(
-            _wanted(), offers
+            _wanted_any_arch(), offers
         )
     )
     assert_equal(refused.plan_error.value(), "the slot network.key is filled twice")
     assert_false(Bool(refused.plan))
     assert_equal(len(refused.secret_slots), 0)
     assert_equal(mode.asked[].prepares, 0)
+
+
+def test_an_offer_with_no_zone_is_chosen_before_one_with_a_zone_at_the_same_price_and_id() raises:
+    """(new) At one price, one GPU count and one id the offer with no zone is
+    chosen before the one with a zone, whatever the order of the catalog."""
+    var wanted = _accelerator_demand("nvidia-a10", 1)
+    var zoned = fixture_offer("same", 100)
+    zoned.zone = Optional[String]("z1")
+    var bare = fixture_offer("same", 100)
+    bare.zone = Optional[String]()
+    assert_false(Bool(choose(_offers(zoned, bare), wanted).offer.value().zone))
+    assert_false(Bool(choose(_offers(bare, zoned), wanted).offer.value().zone))
+
+
+def test_a_pool_with_neither_a_mode_nor_a_reason_says_the_mode_is_not_built() raises:
+    """(new) A pool that holds no mode and no error for it cannot make a plan, and
+    says so."""
+    var asked = ArcPointer[_Asked](_Asked())
+    var pool = Pool[_Cloud, _Mode, _Renderer](
+        name=String("burst"),
+        kind=String("lambdalabs"),
+        network_kind=String("default"),
+        exec=Optional[ExecMode](ExecMode.Container),
+        launch=String("live"),
+        max_instances=4,
+        max_spend_per_hour_cents=1000,
+        health=SharedHealth(),
+        provider=_Cloud(),
+        mode=Optional[_Mode](),
+        mode_error=Optional[NetworkError](),
+        floor=Floor(gpus=0, gpu_class=Optional[Model]()),
+        floor_demand=fixture_demand(),
+        memory=MemoryHeadroom.full(64 * GIB),
+        advertise=Optional[String](String(_URL)),
+        agents=_agents(),
+        renderer=_Renderer(asked),
+    )
+    var offers = List[Offer]()
+    offers.append(fixture_offer("a10", 129))
+    var next = _planned(pool.next_launch(_wanted(), offers))
+    assert_equal(next.plan_error.value(), "the network mode is not built")
+    assert_false(Bool(next.plan))
 
 
 def main() raises:
@@ -582,3 +644,7 @@ def main() raises:
     print("test_a_pool_with_no_offer_says_the_request_and_the_dimension: PASS")
     test_a_missing_advertise_url_or_agent_or_mode_is_the_plan_error()
     print("test_a_missing_advertise_url_or_agent_or_mode_is_the_plan_error: PASS")
+    test_an_offer_with_no_zone_is_chosen_before_one_with_a_zone_at_the_same_price_and_id()
+    print("test_an_offer_with_no_zone_is_chosen_before_one_with_a_zone_at_the_same_price_and_id: PASS")
+    test_a_pool_with_neither_a_mode_nor_a_reason_says_the_mode_is_not_built()
+    print("test_a_pool_with_neither_a_mode_nor_a_reason_says_the_mode_is_not_built: PASS")

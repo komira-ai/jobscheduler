@@ -36,10 +36,10 @@ def _plan(acquire: String, name: String, zone: Optional[String]) raises -> Acqui
     )
 
 
-def _call_that_raises(out: Out, plan: AcquirePlan) raises:
+def _call_that_raises(flight: Out, plan: AcquirePlan) raises:
     """A provider call that fails: the entry is ended in `finally`, as the
     shell's launch ends it."""
-    var landing = out.begin(plan, at(5))
+    var landing = flight.begin(plan, at(5))
     try:
         raise Error("the provider is down")
     finally:

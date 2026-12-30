@@ -166,6 +166,8 @@ def test_forget_failures_are_typed() raises:
     wants.append(ApiFailure.malformed())
     replies.append(Reply.json(200, '{"devices":5}'))
     wants.append(ApiFailure.malformed())
+    replies.append(Reply.json(200, '{"devices":[{"id":"d1","hostname":"x","tags":5}]}'))
+    wants.append(ApiFailure.malformed())
     for i in range(len(replies)):
         var one = List[Reply]()
         one.append(replies[i].copy())

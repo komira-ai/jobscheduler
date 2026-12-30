@@ -49,9 +49,9 @@ def _repeat(text: String, n: Int) -> String:
     return out^
 
 
-def _contains_all(out: String, needles: List[String]):
+def _contains_all(text: String, needles: List[String]) raises:
     for needle in needles:
-        assert_true(needle in out, String('"') + needle + '" missing:\n' + out)
+        assert_true(needle in text, String('"') + needle + '" missing:\n' + text)
 
 
 def _expect_usage(r: Rig, extra: List[String], message: String) raises:
@@ -84,7 +84,7 @@ def test_a_dry_run_launches_nothing_and_prints_the_plan_with_its_hash() raises:
         ],
     )
     assert_true("api: " + String(BASE) in run.out, run.out)
-    assert_equal(len(hash_of(run.out)), 16)
+    assert_equal(hash_of(run.out).byte_length(), 16)
     assert_equal(r.fake.launched(), 0)
     assert_equal(r.fake.count(Call.Launch), 0)
     assert_false(exists(r.state))

@@ -231,7 +231,7 @@ def _text(lines: List[String]) -> String:
     return out + "]"
 
 
-def _two(calls: ArcPointer[_Calls], broken_b: Bool = False) -> Providers[_Owner]:
+def _two(calls: ArcPointer[_Calls], broken_b: Bool = False) raises -> Providers[_Owner]:
     var providers = List[_Owner]()
     providers.append(_Owner("a", _owns("i-a"), calls))
     providers.append(_Owner("b", _owns("i-b"), calls, broken_b))

@@ -424,7 +424,7 @@ def test_credentials_never_appear_in_the_text_of_an_error_the_client_or_the_keys
         var authorization = header_of(request, "authorization").value()
         var at = authorization.find("Signature=")
         assert_true(at >= 0)
-        signatures.append(String(authorization[at + 10 :]))
+        signatures.append(String(authorization[byte = at + 10 :]))
     assert_equal(len(signatures), 5)
     var secrets: List[String] = [
         secret,

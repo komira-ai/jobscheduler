@@ -3,9 +3,9 @@
 # Unknown fields are ignored, so the API may add fields; a field the
 # documentation marks optional may be missing.
 #
-# The port of `wire.rs` of the Rust crate js-provider-lambdalabs for the three
-# reads and the terminate (the launch, firewall ruleset and ssh key bodies are
-# step J30). serde's strictness is rebuilt by hand: a required member missing
+# The port of `wire.rs` of the Rust crate js-provider-lambdalabs: the three
+# reads, the terminate, the launch and the firewall ruleset and ssh key calls.
+# serde's strictness is rebuilt by hand: a required member missing
 # or of another kind, a number that is not a non-negative integer where one
 # goes, and a member named twice in an object that is a record are each
 # `Malformed("unexpected answer shape (line L, column C)")`, which quotes
@@ -18,12 +18,23 @@
 # shape error.
 # =============================================================================
 
-from json import JsonValue, parse_json_value
+from json import JsonValue, parse_json_value, write_json_string
 
 from js_elastic import HostStatus
 
 from .error import ApiError, ErrorCode, KEPT, plain
-from .model import Architecture, Instance, InstanceId, InstanceTypeOffer, InvalidInstanceId, Region, Tag
+from .model import (
+    Architecture,
+    FirewallRuleset,
+    Instance,
+    InstanceId,
+    InstanceTypeOffer,
+    InvalidInstanceId,
+    LaunchRequest,
+    Region,
+    SshKey,
+    Tag,
+)
 
 comptime _MAX_U32: UInt64 = 4294967295
 comptime _MAX_U64: UInt64 = 18446744073709551615
@@ -467,6 +478,204 @@ def terminated(body: String) raises ApiError -> List[InstanceId]:
         return _terminated(body)
     except e:
         raise _placed(e, body)
+
+
+# --- the launch, the firewall rulesets and the ssh keys ------------------------------------
+
+
+def _put(mut buf: List[UInt8], text: StringSlice):
+    """Appends `text` as it is."""
+    for b in text.as_bytes():
+        buf.append(b)
+
+
+def _put_string(mut buf: List[UInt8], text: String):
+    """Appends `text` as a JSON string."""
+    write_json_string(buf, text)
+
+
+def _text_of(buf: List[UInt8]) -> String:
+    return String(unsafe_from_utf8=Span(buf))
+
+
+def launch_body(request: LaunchRequest) -> String:
+    """The body of a launch call: the region, the type, one ssh key name, the
+    name and the tags; the user data only when there is some, and the ruleset
+    ids only when there are any."""
+    var buf = List[UInt8]()
+    _put(buf, '{"region_name":')
+    _put_string(buf, request.region)
+    _put(buf, ',"instance_type_name":')
+    _put_string(buf, request.instance_type)
+    _put(buf, ',"ssh_key_names":[')
+    _put_string(buf, request.ssh_key)
+    _put(buf, '],"name":')
+    _put_string(buf, request.name)
+    _put(buf, ',"tags":[')
+    for i in range(len(request.tags)):
+        if i > 0:
+            _put(buf, ",")
+        _put(buf, '{"key":')
+        _put_string(buf, request.tags[i].key)
+        _put(buf, ',"value":')
+        _put_string(buf, request.tags[i].value)
+        _put(buf, "}")
+    _put(buf, "]")
+    if request.user_data:
+        _put(buf, ',"user_data":')
+        _put_string(buf, request.user_data.value().expose())
+    if len(request.firewall_ruleset_ids) > 0:
+        _put(buf, ',"firewall_rulesets":[')
+        for i in range(len(request.firewall_ruleset_ids)):
+            if i > 0:
+                _put(buf, ",")
+            _put(buf, '{"id":')
+            _put_string(buf, request.firewall_ruleset_ids[i])
+            _put(buf, "}")
+        _put(buf, "]")
+    _put(buf, "}")
+    return _text_of(buf)
+
+
+def _launched(body: String) raises ApiError -> List[InstanceId]:
+    var doc = _envelope(body)
+    _ = _page_token(doc)
+    var data = _field(doc, "data")
+    _record(data)
+    var listed = _field(data, "instance_ids")
+    if not listed.is_array():
+        raise _shape()
+    var texts = List[String]()
+    for i in range(listed.array_len()):
+        texts.append(_text(_at(listed, i)))
+    var ids = List[InstanceId]()
+    for text in texts:
+        ids.append(_id(text))
+    return ids^
+
+
+def launched(body: String) raises ApiError -> List[InstanceId]:
+    """The ids a launch answer lists.
+
+    Raises `ApiError.Malformed` when the body is not the documented shape or an
+    id is not an instance id."""
+    try:
+        return _launched(body)
+    except e:
+        raise _placed(e, body)
+
+
+def _ruleset(value: JsonValue) raises ApiError -> FirewallRuleset:
+    _record(value)
+    var id = _text(_field(value, "id"))
+    var name = _text(_field(value, "name"))
+    var region = _region_name(_field(value, "region"))
+    var rules = _field(value, "rules")
+    if not rules.is_array():
+        raise _shape()
+    return FirewallRuleset(id=id^, name=name^, region=region^, rules=rules.array_len())
+
+
+def _region_name(value: JsonValue) raises ApiError -> String:
+    """The name of a region object."""
+    _record(value)
+    return _text(_field(value, "name"))
+
+
+def _rulesets(body: String) raises ApiError -> List[FirewallRuleset]:
+    var doc = _envelope(body)
+    _ = _page_token(doc)
+    var data = _field(doc, "data")
+    if not data.is_array():
+        raise _shape()
+    var found = List[FirewallRuleset]()
+    for i in range(data.array_len()):
+        found.append(_ruleset(_at(data, i)))
+    return found^
+
+
+def rulesets(body: String) raises ApiError -> List[FirewallRuleset]:
+    """The rulesets of a `GET /firewall-rulesets` body: a ruleset that does not
+    say what it holds is `ApiError.Malformed`, not an empty one."""
+    try:
+        return _rulesets(body)
+    except e:
+        raise _placed(e, body)
+
+
+def _one_ruleset(body: String) raises ApiError -> FirewallRuleset:
+    var doc = _envelope(body)
+    _ = _page_token(doc)
+    return _ruleset(_field(doc, "data"))
+
+
+def one_ruleset(body: String) raises ApiError -> FirewallRuleset:
+    """The ruleset of a `POST /firewall-rulesets` body."""
+    try:
+        return _one_ruleset(body)
+    except e:
+        raise _placed(e, body)
+
+
+def ruleset_body(region: String, name: String) -> String:
+    """The body of a create-ruleset call: a name, a region and no rules."""
+    var buf = List[UInt8]()
+    _put(buf, '{"name":')
+    _put_string(buf, name)
+    _put(buf, ',"region":')
+    _put_string(buf, region)
+    _put(buf, ',"rules":[]}')
+    return _text_of(buf)
+
+
+def _key(value: JsonValue) raises ApiError -> SshKey:
+    _record(value)
+    return SshKey(id=_text(_field(value, "id")), name=_text(_field(value, "name")))
+
+
+def _keys(body: String) raises ApiError -> List[SshKey]:
+    var doc = _envelope(body)
+    _ = _page_token(doc)
+    var data = _field(doc, "data")
+    if not data.is_array():
+        raise _shape()
+    var found = List[SshKey]()
+    for i in range(data.array_len()):
+        found.append(_key(_at(data, i)))
+    return found^
+
+
+def keys(body: String) raises ApiError -> List[SshKey]:
+    """The keys of a `GET /ssh-keys` body."""
+    try:
+        return _keys(body)
+    except e:
+        raise _placed(e, body)
+
+
+def _one_key(body: String) raises ApiError -> SshKey:
+    var doc = _envelope(body)
+    _ = _page_token(doc)
+    return _key(_field(doc, "data"))
+
+
+def one_key(body: String) raises ApiError -> SshKey:
+    """The key of a `POST /ssh-keys` body. Only the id and the name are read:
+    the private half of a made pair is not kept."""
+    try:
+        return _one_key(body)
+    except e:
+        raise _placed(e, body)
+
+
+def key_body(name: String) -> String:
+    """The body of an add-key call: a name and no public key, which has the API
+    make a pair."""
+    var buf = List[UInt8]()
+    _put(buf, '{"name":')
+    _put_string(buf, name)
+    _put(buf, "}")
+    return _text_of(buf)
 
 
 # --- an error body ------------------------------------------------------------------------

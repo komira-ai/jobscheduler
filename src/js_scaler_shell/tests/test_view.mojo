@@ -168,7 +168,7 @@ def test_an_arm64_request_fits_an_aarch64_offer() raises:
 
 
 def _level(claim: List[Tuple[String, String]], booked: List[Tuple[String, String]]) raises -> Optional[IsaLevel]:
-    return offer_of(_shape(0, claim), _shape(0, booked), ExecMode.Container).isa_level
+    return offer_of(_shape(0, claim), _shape(0, booked), ExecMode.Container).isa_level.copy()
 
 
 def test_a_hosts_offer_states_the_level_the_pool_books() raises:

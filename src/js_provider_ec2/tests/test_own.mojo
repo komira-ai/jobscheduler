@@ -73,13 +73,16 @@ def _instance(tags: List[Tag]) raises -> Instance:
     )
 
 
-def _refused(labels: List[Tag]) raises -> Optional[LabelError]:
-    var owner = _owner()
+def _try_tags(owner: Owner, acquire: AcquireId, name: HostName, labels: List[Tag]) -> Optional[LabelError]:
     try:
-        _ = owner.tags(_acquire(), _name_of("one"), labels)
+        _ = owner.tags(acquire, name, labels)
     except e:
         return Optional[LabelError](e^)
     return Optional[LabelError]()
+
+
+def _refused(labels: List[Tag]) raises -> Optional[LabelError]:
+    return _try_tags(_owner(), _acquire(), _name_of("one"), labels)
 
 
 def test_a_name_is_owned_by_the_scheduler_that_derived_it() raises:

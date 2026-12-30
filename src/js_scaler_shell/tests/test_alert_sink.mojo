@@ -207,9 +207,9 @@ def test_a_url_the_sink_may_not_dial_is_refused_at_the_url_key() raises:
             "server.alert_webhook_url: the URL needs a host and no space, control character, user or fragment",
         ),
     ]
-    for case in cases:
-        var refused = _refused(_keys(case[0], token), files)
-        assert_equal(String(refused), case[1])
+    for entry in cases:
+        var refused = _refused(_keys(entry[0], token), files)
+        assert_equal(String(refused), entry[1])
         assert_equal(refused.place.value(), "server.alert_webhook_url")
         assert_false("SECRET" in String(refused))
     assert_true(Bool(alert_sink(_keys("https://hooks.example.org/hook", token), files)))

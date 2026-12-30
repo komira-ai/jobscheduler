@@ -508,7 +508,7 @@ def test_the_provider_states_what_it_is_and_what_it_carries() raises:
     attached.append(AttachedAccelerator(type_name=AcceleratorTypeName("nvidia-l4"), count=1))
     account.fake.add_machine_type(machine("g2-standard-4", 4, attached^, "X86_64"))
     var provider = _built(_table('allowed_machine_types = ["g2-standard-4"]'), True, account).provider.copy()
-    assert_true(provider.id() == PROVIDER_ID)
+    assert_true(provider.id() == materialize[PROVIDER_ID]())
     assert_true(provider.can_launch())
     assert_equal(provider.payload_limit(), PAYLOAD_LIMIT)
     assert_equal(PAYLOAD_LIMIT, 256 * 1024)
@@ -526,7 +526,7 @@ def test_the_provider_states_what_it_is_and_what_it_carries() raises:
     var models = List[Model]()
     for each in listed:
         if each.accelerator:
-            models.append(each.accelerator.value().model)
+            models.append(each.accelerator.value().model.copy())
     assert_true(len(models) > 0)
     for model in models:
         for known in before.accelerators():

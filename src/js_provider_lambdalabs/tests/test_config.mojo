@@ -115,7 +115,7 @@ def test_a_region_list_is_region_codes() raises:
     var config = _config(5)
     var good: List[String] = ["us-west-1", "region-a"]
     assert_false(Bool(_regions(config, good)))
-    var kept = config.regions(good).region_codes
+    var kept = config.regions(good).region_codes.copy()
     assert_true(Bool(kept))
     assert_equal(len(kept.value()), 2)
     assert_equal(kept.value()[0], "us-west-1")

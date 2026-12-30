@@ -45,6 +45,7 @@ from js_provider_gce.launch import (
     InstanceKey,
     InstanceName,
     InstanceRef,
+    Label,
     ListFilter,
     NetworkInterface,
     OperationRef,

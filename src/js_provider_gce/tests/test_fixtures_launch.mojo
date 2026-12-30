@@ -252,7 +252,7 @@ def test_an_instance_is_read_with_its_status_and_labels() raises:
     var want = Instance(
         id=_id(_INSTANCE_ID),
         name=_INSTANCE_NAME,
-        status=InstanceStatus.Provisioning,
+        status=InstanceStatus.Provisioning(),
         labels=labels^,
         machine_type=MachineTypeName("n1-standard-4"),
         zone=_zone(_ZONE_A),
@@ -333,13 +333,13 @@ def test_the_list_by_ownership_marks_walks_two_pages_and_maps_every_status() rai
     assert_false(Bool(second.next_page_token))
     assert_false(second.unreachable)
     assert_equal(len(first.items), 3)
-    assert_true(first.items[0] == _owned(1, InstanceStatus.Provisioning, _ZONE_A, "n1-standard-4"))
-    assert_true(first.items[1] == _owned(2, InstanceStatus.Staging, _ZONE_A, "n1-standard-4"))
-    assert_true(first.items[2] == _owned(3, InstanceStatus.Running, _ZONE_A, "a2-highgpu-1g"))
+    assert_true(first.items[0] == _owned(1, InstanceStatus.Provisioning(), _ZONE_A, "n1-standard-4"))
+    assert_true(first.items[1] == _owned(2, InstanceStatus.Staging(), _ZONE_A, "n1-standard-4"))
+    assert_true(first.items[2] == _owned(3, InstanceStatus.Running(), _ZONE_A, "a2-highgpu-1g"))
     assert_equal(len(second.items), 3)
-    assert_true(second.items[0] == _owned(4, InstanceStatus.Stopping, _ZONE_B, "n1-standard-4"))
-    assert_true(second.items[1] == _owned(5, InstanceStatus.Terminated, _ZONE_B, "n1-standard-4"))
-    assert_true(second.items[2] == _owned(6, InstanceStatus.Suspended, _ZONE_B, "n1-standard-4"))
+    assert_true(second.items[0] == _owned(4, InstanceStatus.Stopping(), _ZONE_B, "n1-standard-4"))
+    assert_true(second.items[1] == _owned(5, InstanceStatus.Terminated(), _ZONE_B, "n1-standard-4"))
+    assert_true(second.items[2] == _owned(6, InstanceStatus.Suspended(), _ZONE_B, "n1-standard-4"))
     var states = List[HostStatus]()
     for instance in first.items:
         states.append(instance.status.status())

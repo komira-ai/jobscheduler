@@ -156,7 +156,7 @@ def test_a_type_not_in_the_catalog_is_skipped() raises:
     is not the table's; each is named in the row faults with its reason, and a
     list with no fault has none."""
     var table = _allow(["gpu_1x_rtx6000", "gpu_1x_a10", "gpu_8x_a100", "gpu_4x_a100"])
-    var api = [
+    var api: List[InstanceTypeOffer] = [
         _kind("gpu_1x_rtx6000", 1, ["r1"]),
         _kind("gpu_1x_a10", 1, ["r1"]),
         _kind("gpu_4x_a100", 2, ["r1"]),
@@ -176,7 +176,7 @@ def test_a_type_not_in_the_catalog_is_skipped() raises:
 def test_a_known_type_not_on_the_allow_list_is_not_offered() raises:
     """A type the catalog table knows and Lambda offers is not offered when
     the allow list does not name it, and is once the list does."""
-    var api = [_kind("gpu_1x_a10", 1, ["r1"]), _kind("gpu_8x_h100_sxm5", 8, ["r1"])]
+    var api: List[InstanceTypeOffer] = [_kind("gpu_1x_a10", 1, ["r1"]), _kind("gpu_8x_h100_sxm5", 8, ["r1"])]
     var listed = offers(_allow(["gpu_1x_a10"]), api, _no_limit())
     assert_true(_same(_ids(listed.offers), ["gpu_1x_a10"]))
     var both = offers(_allow(["gpu_1x_a10", "gpu_8x_h100_sxm5"]), api, _no_limit())
@@ -249,7 +249,7 @@ def test_only_limits_the_regions_offered() raises:
     """With `only` naming `r2` just that region is offered; naming a region
     no type has gives no offer; naming none (an empty list) gives none."""
     var table = _allow(["gpu_1x_a10"])
-    var api = [_kind("gpu_1x_a10", 1, ["r1", "r2"])]
+    var api: List[InstanceTypeOffer] = [_kind("gpu_1x_a10", 1, ["r1", "r2"])]
     var only_r2 = offers(table, api, Optional[List[String]](["r2"]))
     assert_equal(len(only_r2.offers), 1)
     assert_equal(only_r2.offers[0].zone.value(), "r2")

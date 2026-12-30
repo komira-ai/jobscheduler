@@ -103,21 +103,29 @@ def _account() -> FakeEc2:
     return fake^
 
 
+def _build(table: TomlValue, ctx: Context[ManualClock], var api: FakeEc2) raises Refused -> Built[FakeEc2, ManualClock]:
+    return build_over(table, ctx, api^)
+
+
 def _built(table: TomlValue, live: Bool, fake: FakeEc2) raises -> Built[FakeEc2, ManualClock]:
-    try:
-        return build_over(table, _context(live), fake.copy())
-    except refused:
-        raise Error(refused.field + ": " + refused.reason)
+    return _build(table, _context(live), fake.copy())
 
 
-def _refusal(table: TomlValue) raises -> Refused:
-    var ctx = _context(False)
+def _attempt(table: TomlValue, ctx: Context[ManualClock]) -> Optional[Refused]:
+    """The refusal of `table`, if it is refused."""
     var api = _account()
     try:
         _ = build_over(table, ctx, api^)
     except refused:
-        return refused^
-    raise Error("the table should be refused")
+        return Optional[Refused](refused^)
+    return Optional[Refused]()
+
+
+def _refusal(table: TomlValue) raises -> Refused:
+    var found = _attempt(table, _context(False))
+    if not found:
+        raise Error("the table should be refused")
+    return found.take()
 
 
 def _expect(table: TomlValue, field: String, reason: String) raises:

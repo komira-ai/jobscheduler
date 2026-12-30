@@ -453,7 +453,7 @@ def test_get_instance_is_one_get_by_name_or_id_and_reads_the_record() raises:
     var want = Instance(
         id=_id("1234567890123456789"),
         name="js-vm-one",
-        status=InstanceStatus.Running,
+        status=InstanceStatus.Running(),
         labels=labels^,
         machine_type=MachineTypeName("q9-standard-2"),
         zone=_zone(_ZONE),

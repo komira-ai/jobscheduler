@@ -497,8 +497,9 @@ def test_a_lost_answer_leaves_the_effect_for_every_launch_call() raises:
 
     fake.lose_after_next(Method.MachineTypes, ApiError.Timeout())
     var lost = False
+    var project = _project()
     try:
-        _ = fake.machine_types(_project(), List[Zone]())
+        _ = fake.machine_types(project, List[Zone]())
     except e:
         lost = e == ApiError.Timeout()
     assert_true(lost)

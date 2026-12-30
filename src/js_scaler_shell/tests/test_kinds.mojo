@@ -74,6 +74,7 @@ from js_elastic import (
     Acquired,
     BootPayload,
     HostName,
+    Purchase,
     Reason,
     RefusalCode,
     SchedulerId,
@@ -158,28 +159,31 @@ def _lambda_table(rest: String) raises -> TomlValue:
 def _built(
     kind: String, table: TomlValue, launch: LaunchMode, max_instances: UInt64 = 4
 ) raises -> ElasticBuilt[ManualClock]:
+    var ctx = _ctx(_Files(String(_SECRET) + "\n"), launch, max_instances)
     try:
-        return Kinds[ManualClock].standard().build(
-            kind, table, _ctx(_Files(String(_SECRET) + "\n"), launch, max_instances)
-        )
+        return Kinds[ManualClock].standard().build(kind, table, ctx)
     except refused:
         raise Error(kind + " " + refused.field + ": " + refused.reason)
 
 
 def _refusal(kind: String, table: TomlValue, files: _Files) raises -> KindError:
+    var ctx = _ctx(files, LaunchMode.Plan)
     try:
-        _ = Kinds[ManualClock].standard().build(kind, table, _ctx(files, LaunchMode.Plan))
+        _ = Kinds[ManualClock].standard().build(kind, table, ctx)
     except refused:
         return refused^
     raise Error("the table should be refused")
 
 
-def _request(scheduler: String, acquire: String, offer_id: String) raises -> AcquireRequest:
-    """A request named for `scheduler` for the offer `offer_id` of an x86_64
-    machine in the zone `zone-a1`."""
+def _request(
+    scheduler: String, acquire: String, offer_id: String, zone: String = "zone-a1"
+) raises -> AcquireRequest:
+    """A request named for `scheduler` for the on-demand offer `offer_id` of an
+    x86_64 machine in the zone `zone` (`zone-a1` unless given)."""
     var id = AcquireId.new(acquire)
     var offer = fixture_offer(offer_id, 100)
-    offer.zone = Optional[String]("zone-a1")
+    offer.zone = Optional[String](zone)
+    offer.purchase = Optional[Purchase](Purchase.OnDemand())
     return AcquireRequest(
         acquire=id.copy(),
         pool=String("gpu"),
@@ -290,8 +294,9 @@ def test_an_unknown_kind_is_refused_on_field_kind_with_the_known_names() raises:
     var quoted = _texts('"x"', '"we\\"ird"', '""')
     for i in range(len(names)):
         var refused = Optional[KindError]()
+        var empty = _table("")
         try:
-            _ = kinds.build(names[i], _table(""), ctx)
+            _ = kinds.build(names[i], empty, ctx)
         except e:
             refused = Optional[KindError](e^)
         assert_true(Bool(refused))
@@ -312,13 +317,13 @@ def test_a_kind_registered_by_a_test_is_built() raises:
     var other = ElasticBuilt[ManualClock](
         provider=standard.provider.copy(),
         floor=two_a10.copy(),
-        exec=List[ExecMode](ExecMode.Container),
+        exec=[ExecMode.Container],
         idle_costs=False,
     )
     var idle = ElasticBuilt[ManualClock](
         provider=standard.provider.copy(),
         floor=Floor(gpus=0, gpu_class=Optional[Model]()),
-        exec=List[ExecMode](ExecMode.Container),
+        exec=[ExecMode.Container],
         idle_costs=True,
     )
     var kinds = Kinds[ManualClock].standard().with_kind("other-cloud", other^)
@@ -339,8 +344,9 @@ def test_a_kind_registered_by_a_test_is_built() raises:
     assert_equal(again.floor.gpus, UInt64(0))
     assert_true(again.idle_costs)
     var refused = Optional[KindError]()
+    var empty = _table("")
     try:
-        _ = replaced.build("third", _table(""), ctx)
+        _ = replaced.build("third", empty, ctx)
     except e:
         refused = Optional[KindError](e^)
     assert_equal(
@@ -429,6 +435,7 @@ def test_ec2_and_gce_build_with_a_zero_floor_and_idle_costs() raises:
     tables.append(ec2.copy())
     tables.append(gce.copy())
     var offers: List[String] = ["m7.large", "q9-standard-2"]
+    var zones: List[String] = ["region-a1", "region-one-a"]
     for i in range(2):
         var plan = _built(kinds[i], tables[i], LaunchMode.Plan)
         assert_equal(plan.floor.gpus, UInt64(0))
@@ -440,7 +447,7 @@ def test_ec2_and_gce_build_with_a_zero_floor_and_idle_costs() raises:
         assert_true(plan.provider.can_launch())
         assert_true(
             _is(
-                plan.provider.acquire(_request("sched-one", "acquire-1", offers[i])),
+                plan.provider.acquire(_request("sched-one", "acquire-1", offers[i], zones[i])),
                 RefusalCode.Denied,
                 Reason.Disabled(),
             )
@@ -448,7 +455,7 @@ def test_ec2_and_gce_build_with_a_zero_floor_and_idle_costs() raises:
         var live = _built(kinds[i], tables[i], LaunchMode.Live)
         assert_true(
             _is(
-                live.provider.acquire(_request("sched-two", "acquire-2", offers[i])),
+                live.provider.acquire(_request("sched-two", "acquire-2", offers[i], zones[i])),
                 RefusalCode.Shape,
                 Reason.Name(),
             )
@@ -529,6 +536,34 @@ def test_secret_files_are_read_through_the_context() raises:
     assert_equal(len(quiet.asked[].paths), 0)
 
 
+def test_a_kind_error_compares_by_field_and_reason_and_is_written_with_both() raises:
+    """(new) Two refusals are equal when the field and the reason are, differ when
+    either does, and are written `<field>: <reason>`."""
+    var refused = KindError(String("api_key_file"), String("required"))
+    assert_equal(String(refused), "api_key_file: required")
+    assert_true(refused == KindError(String("api_key_file"), String("required")))
+    assert_true(refused != KindError(String("api_key_file"), String("other")))
+    assert_true(refused != KindError(String("kind"), String("required")))
+
+
+def test_platform_kinds_are_listed_in_the_order_of_their_names() raises:
+    """(new) A platform kind whose name sorts before another's is listed before
+    it, whatever the order they were registered in."""
+    var kinds = Kinds[ManualClock].standard().with_platform(
+        PlatformKind.hostless("aaa-platform")
+    )
+    assert_true(_same(kinds.platform_names(), _texts("aaa-platform", "default")))
+    assert_false(kinds.platform("aaa-platform").value().has_hosts())
+
+
+def test_a_pool_with_the_largest_max_instances_gives_the_provider_room() raises:
+    """(new) A `max_instances` past what the providers count in is the most they
+    count in, not zero and not a refusal to build."""
+    var built = _built("lambdalabs", _lambda_table(_TYPES), LaunchMode.Live, UInt64.MAX)
+    assert_true(Bool(built.provider.capacity().can_add))
+    assert_true(built.provider.capacity().can_add.value() > UInt32(1))
+
+
 def main() raises:
     test_the_providers_clock_is_the_servers()
     print("test_the_providers_clock_is_the_servers: PASS")
@@ -556,3 +591,9 @@ def main() raises:
     print("test_a_kind_refuses_an_unknown_key_with_its_field: PASS")
     test_secret_files_are_read_through_the_context()
     print("test_secret_files_are_read_through_the_context: PASS")
+    test_a_kind_error_compares_by_field_and_reason_and_is_written_with_both()
+    print("test_a_kind_error_compares_by_field_and_reason_and_is_written_with_both: PASS")
+    test_platform_kinds_are_listed_in_the_order_of_their_names()
+    print("test_platform_kinds_are_listed_in_the_order_of_their_names: PASS")
+    test_a_pool_with_the_largest_max_instances_gives_the_provider_room()
+    print("test_a_pool_with_the_largest_max_instances_gives_the_provider_room: PASS")

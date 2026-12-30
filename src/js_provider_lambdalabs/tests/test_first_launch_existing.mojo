@@ -42,18 +42,18 @@ def _half_marked(var status: HostStatus) raises -> Instance:
     return _row("other001", Optional[String]("renamed-by-hand"), tags^, status^)
 
 
-def _has_line_starting(out: String, prefix: String) -> Bool:
-    for line in out.split("\n"):
+def _has_line_starting(text: String, prefix: String) -> Bool:
+    for line in text.split("\n"):
         if String(line).startswith(prefix):
             return True
     return False
 
 
-def _assert_refused(r: Rig, status: Int, out: String) raises:
-    assert_equal(status, 1, out)
-    assert_true("nothing was launched" in out, out)
-    assert_true(_has_line_starting(out, "STOP: run teardown"), out)
-    assert_equal(r.fake.count(Call.Launch), 0, out)
+def _assert_refused(r: Rig, status: Int, text: String) raises:
+    assert_equal(status, 1, text)
+    assert_true("nothing was launched" in text, text)
+    assert_true(_has_line_starting(text, "STOP: run teardown"), text)
+    assert_equal(r.fake.count(Call.Launch), 0, text)
     assert_false(exists(r.state), "no state file is made")
 
 

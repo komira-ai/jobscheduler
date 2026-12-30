@@ -209,7 +209,8 @@ def test_a_removed_hosts_row_that_moves_is_read_again() raises:
             " jobs are not settled"
         )
     )
-    assert_true(_is(rig.row("h1"), _releasing()))
+    # The mark row goes whether or not the node row could be read.
+    assert_true(_is(rig.row("h1"), _nothing()))
 
 
 def test_a_drain_does_not_lower_a_releasing_row() raises:

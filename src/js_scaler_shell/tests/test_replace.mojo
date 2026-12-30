@@ -27,7 +27,7 @@ from libc.at_calls import at_cwd, fchmodat
 from libc.path_calls import lstat
 from runtime_paths import test_tmpdir
 
-from js_scaler_shell.replace import read_if_present, replace
+from js_scaler_shell.replace import _directory_of, read_if_present, replace
 
 
 def _dir(name: String) raises -> String:
@@ -158,7 +158,7 @@ def test_read_if_present_refuses_a_file_others_can_read() raises:
     var path = dir + "/state"
     _put(path, _bytes("{}"), 0o644)
     var text = _refusal(path)
-    assert_true(text.startswith(path + ": "))
+    assert_true(text.startswith(path + " must be a regular file"))
     assert_true(text.find("0600") >= 0)
 
 
@@ -169,8 +169,16 @@ def test_read_if_present_refuses_a_directory() raises:
     var path = dir + "/state"
     mkdir(path)
     var text = _refusal(path)
-    assert_true(text.startswith(path + ": "))
-    assert_true(len(text) > len(path) + 2)
+    assert_true(text.startswith(path + " must be a regular file"))
+    assert_true(text.byte_length() > path.byte_length() + 2)
+
+
+def test_the_directory_of_a_path_is_what_comes_before_its_last_slash() raises:
+    """(new) The directory a replaced file is synced through is the path before
+    its last `/`; `.` for a bare name and `/` for a file of the root."""
+    assert_equal(_directory_of("/a/b/c"), "/a/b")
+    assert_equal(_directory_of("name"), ".")
+    assert_equal(_directory_of("/name"), "/")
 
 
 def main() raises:
@@ -190,3 +198,5 @@ def main() raises:
     print("test_read_if_present_refuses_a_file_others_can_read: PASS")
     test_read_if_present_refuses_a_directory()
     print("test_read_if_present_refuses_a_directory: PASS")
+    test_the_directory_of_a_path_is_what_comes_before_its_last_slash()
+    print("test_the_directory_of_a_path_is_what_comes_before_its_last_slash: PASS")

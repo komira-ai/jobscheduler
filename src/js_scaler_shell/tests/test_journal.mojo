@@ -14,7 +14,7 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_scaler_shell.journal import Journal
+from js_scaler_shell.journal import Journal, debug_text
 
 
 def test_a_recording_journal_keeps_each_line_with_its_level() raises:
@@ -73,6 +73,23 @@ def test_a_log_journal_keeps_nothing() raises:
     assert_false(journal.contains("a line"))
 
 
+def test_debug_text_escapes_a_text_as_rust_debug_does() raises:
+    """(new) A text is written in double quotes with a quote and a backslash
+    escaped, a line feed, a carriage return, a tab and a NUL as `\\n`, `\\r`, `\\t`
+    and `\\0`, any other ASCII control character as `\\u{<hex>}` without leading
+    zeros, and a character beyond ASCII as it is."""
+    assert_equal(debug_text("plain"), '"plain"')
+    assert_equal(debug_text('a"b\\c'), '"a\\"b\\\\c"')
+    assert_equal(debug_text("a\nb\rc\td"), '"a\\nb\\rc\\td"')
+    assert_equal(debug_text(String(chr(0))), '"\\0"')
+    assert_equal(debug_text("\x01"), '"\\u{1}"')
+    assert_equal(debug_text("\x10"), '"\\u{10}"')
+    assert_equal(debug_text("\x1f"), '"\\u{1f}"')
+    assert_equal(debug_text("\x7f"), '"\\u{7f}"')
+    assert_equal(debug_text("js-é"), '"js-é"')
+    assert_equal(debug_text(""), '""')
+
+
 def main() raises:
     test_a_recording_journal_keeps_each_line_with_its_level()
     print("test_a_recording_journal_keeps_each_line_with_its_level: PASS")
@@ -82,3 +99,5 @@ def main() raises:
     print("test_contains_finds_a_part_of_a_line: PASS")
     test_a_log_journal_keeps_nothing()
     print("test_a_log_journal_keeps_nothing: PASS")
+    test_debug_text_escapes_a_text_as_rust_debug_does()
+    print("test_debug_text_escapes_a_text_as_rust_debug_does: PASS")

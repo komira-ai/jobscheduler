@@ -192,7 +192,7 @@ def test_the_shell_hands_a_jobs_refusal_and_launch_to_the_placement_pass() raise
     for each in handed:
         assert_true(each.job == j1)
     var refusal = Refused(
-        live().provider,
+        live().provider.copy(),
         offer().id,
         Optional[String]("z1"),
         RefusalCode.Capacity,

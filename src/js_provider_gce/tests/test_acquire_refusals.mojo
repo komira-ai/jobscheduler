@@ -95,7 +95,7 @@ def _unknown_after(error: ApiError) raises -> Rig[GoogleIdentityVerifier]:
     """A rig whose first insert fails with `error`, and whose acquire `a1` has
     been tried."""
     var lab = rig(live(1))
-    lab.fake.fail_next(Method.InsertInstance, error^)
+    lab.fake.fail_next(Method.InsertInstance, error.copy())
     assert_equal(lab.provider.acquire(ask("a1")), Acquired.Unknown())
     return lab^
 

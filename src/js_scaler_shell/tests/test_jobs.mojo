@@ -149,7 +149,7 @@ def test_a_job_is_its_own_request_unless_its_id_is_not_one() raises:
     var named = request_id(JobId.parse("Job-1"))
     assert_true(Bool(named))
     var text = named.value().as_str()
-    assert_equal(text.byte_length(), len("job.") + 40)
+    assert_equal(text.byte_length(), "job.".byte_length() + 40)
     assert_true(text.startswith("job."))
     for byte in String(text[byte=4:]).as_bytes():
         var digit = (byte >= 48 and byte <= 57) or (byte >= 97 and byte <= 102)
@@ -322,7 +322,7 @@ def _waiting_job(id: String) raises -> Queued:
     var job = JobId.parse(id)
     var made = _floor()
     made.resources = Resources.new(1000, GIB, 1, Optional[String]("nvidia-a10"))
-    return Queued(job=job.copy(), request=request_id(job).value(), demand=made^)
+    return Queued(job=job.copy(), request=request_id(job).value().copy(), demand=made^)
 
 
 def _reserved(job: String, name: String) raises -> Reservations:

@@ -187,7 +187,7 @@ def test_a_mismatched_hello_is_marked_ending_after_the_save_and_alerted() raises
     for each in r.journal.lines():
         if "does not match the offer" in each and name in each:
             line = each.copy()
-    assert_true(len(line) > 0, "the mismatch is logged")
+    assert_true(line.byte_length() > 0, "the mismatch is logged")
     assert_true("gpu_1x_a100_sxm4" in line, line)
     assert_true("accelerator_model" in line, line)
     var alerts = _cooled_alerts(r.scaler.alerts())

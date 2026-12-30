@@ -113,7 +113,7 @@ def _ask(acquire: String) raises -> AcquireRequest:
     )
 
 
-def _table() -> OptionTable:
+def _table() raises -> OptionTable:
     return OptionTable.parse('[[option]]\ninstance_type = "gpu_1x_h100_sxm5"\n')
 
 

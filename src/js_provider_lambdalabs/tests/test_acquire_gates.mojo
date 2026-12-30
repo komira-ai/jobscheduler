@@ -336,7 +336,11 @@ def test_a_lifetime_on_the_request_changes_nothing_sent_to_lambda() raises:
     assert_equal(len(left), 1)
     assert_equal(len(right), 1)
     assert_equal(String(left[0]), String(right[0]))
-    assert_equal(left[0].user_data().value(), right[0].user_data().value())
+    var left_data = left[0].user_data()
+    var right_data = right[0].user_data()
+    assert_equal(Bool(left_data), Bool(right_data))
+    if left_data:
+        assert_equal(left_data.value(), right_data.value())
 
 
 def test_the_name_is_a_prefix_per_scheduler_and_a_hash_per_acquire() raises:
