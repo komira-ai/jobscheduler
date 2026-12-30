@@ -136,11 +136,12 @@ fn a_farm_shaped_day_of_400_mib_of_classes_keeps_every_curve() {
 fn at_the_budget_the_classes_used_longest_ago_go_and_none_used_in_the_last_day() {
     let mut classes = Classes::default();
     classes.set_budget(budget_of(40 * one(), 90));
-    // 30 classes, three a day over the ten days before the last, put newest day first.
+    // 30 classes, three a day over the ten days before the last (each a millisecond or more
+    // before it), put newest day first.
     for day in 0..10u64 {
         for at in 0..3u64 {
             let n = day * 3 + at;
-            let ended_ms = NOW_MS - (10 - day) * MILLIS_PER_DAY - at;
+            let ended_ms = NOW_MS - (10 - day) * MILLIS_PER_DAY - at - 1;
             classes.put(key(100 - n), ended(ended_ms));
         }
     }
@@ -156,7 +157,7 @@ fn at_the_budget_the_classes_used_longest_ago_go_and_none_used_in_the_last_day()
     assert!(kept.iter().filter(|ended| **ended >= day_ago).count() == 25);
     // The 15 evicted are the 15 oldest of the 30: the first five of the ten days.
     let oldest_kept = kept.iter().copied().min().expect("held");
-    assert_eq!(oldest_kept, NOW_MS - 5 * MILLIS_PER_DAY - 2);
+    assert_eq!(oldest_kept, NOW_MS - 5 * MILLIS_PER_DAY - 3);
     assert_eq!(classes.memory().released, 0);
 }
 
