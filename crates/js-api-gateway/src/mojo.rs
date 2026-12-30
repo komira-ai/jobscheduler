@@ -501,6 +501,114 @@ mod tests {
         );
     }
 
+    /// Asserts that a request that is a message nested in another (here the entry message of
+    /// `JobSpec`'s `labels` map) is refused with its name, as the Mojo names only top-level
+    /// messages as types of js_proto.
+    #[test]
+    fn a_nested_message_is_refused() {
+        let pool = pool();
+        let mut routes = routes(&pool, SERVICE).expect("the options pass");
+        routes[0].input = "jobscheduler.v1.JobSpec.LabelsEntry".to_owned();
+        let refused = render_routes(&pool, SERVICE, &routes).expect_err("a nested message");
+        assert_eq!(
+            refused,
+            "jobscheduler.v1.JobSpec.LabelsEntry is not a top-level message of jobscheduler.v1; the Mojo names it as a type of js_proto"
+        );
+    }
+
+    /// Asserts the imports of messages of two `.proto` files, one each: a module with one name
+    /// is imported on one line, without parentheses.
+    #[test]
+    fn a_module_with_one_message_is_imported_on_one_line() {
+        let pool = pool();
+        let messages: Vec<MessageDescriptor> =
+            ["jobscheduler.v1.ListJobsRequest", "jobscheduler.v1.JobSpec"]
+                .iter()
+                .map(|name| {
+                    pool.get_message_by_name(name)
+                        .expect("the message is in the pool")
+                })
+                .collect();
+        assert_eq!(
+            imports(&messages),
+            "from js_proto.job import JobSpec\nfrom js_proto.service import ListJobsRequest\n"
+        );
+    }
+
+    /// Asserts the schema row of a map field whose value is a message: the shape is a map, and
+    /// the value's kind and full name are given. The job service has no such field, so the
+    /// message is made here.
+    #[test]
+    fn a_map_of_messages_names_its_value_message() {
+        use prost_types::{
+            DescriptorProto, FieldDescriptorProto, FileDescriptorProto, MessageOptions,
+            field_descriptor_proto::{Label, Type},
+        };
+        let field = |name: &str, number: i32, label: Label, kind: Type, type_name: &str| {
+            FieldDescriptorProto {
+                name: Some(name.to_owned()),
+                json_name: Some(name.to_owned()),
+                number: Some(number),
+                label: Some(label as i32),
+                r#type: Some(kind as i32),
+                type_name: (!type_name.is_empty()).then(|| type_name.to_owned()),
+                ..FieldDescriptorProto::default()
+            }
+        };
+        let entry = DescriptorProto {
+            name: Some("InnersEntry".to_owned()),
+            field: vec![
+                field("key", 1, Label::Optional, Type::String, ""),
+                field(
+                    "value",
+                    2,
+                    Label::Optional,
+                    Type::Message,
+                    ".jobscheduler.v1.Inner",
+                ),
+            ],
+            options: Some(MessageOptions {
+                map_entry: Some(true),
+                ..MessageOptions::default()
+            }),
+            ..DescriptorProto::default()
+        };
+        let holder = DescriptorProto {
+            name: Some("Holder".to_owned()),
+            field: vec![field(
+                "inners",
+                1,
+                Label::Repeated,
+                Type::Message,
+                ".jobscheduler.v1.Holder.InnersEntry",
+            )],
+            nested_type: vec![entry],
+            ..DescriptorProto::default()
+        };
+        let inner = DescriptorProto {
+            name: Some("Inner".to_owned()),
+            field: vec![field("name", 1, Label::Optional, Type::String, "")],
+            ..DescriptorProto::default()
+        };
+        let file = FileDescriptorProto {
+            name: Some("jobscheduler/v1/maps.proto".to_owned()),
+            package: Some(PACKAGE.to_owned()),
+            syntax: Some("proto3".to_owned()),
+            message_type: vec![holder, inner],
+            ..FileDescriptorProto::default()
+        };
+        let mut pool = DescriptorPool::new();
+        pool.add_file_descriptor_proto(file)
+            .expect("the made file is a valid descriptor");
+        let holder = pool
+            .get_message_by_name("jobscheduler.v1.Holder")
+            .expect("the made message is in the pool");
+        assert_eq!(
+            message_function(&holder),
+            "def _holder() -> MessageInfo:\n    \"\"\"The fields of `jobscheduler.v1.Holder`.\"\"\"\n    var message = MessageInfo(\"jobscheduler.v1.Holder\")\n    message.add(\"inners\", \"inners\", 1, FieldKind.OTHER, FieldShape.MAP, \"jobscheduler.v1.Inner\", FieldKind.MESSAGE, False)\n    return message^\n"
+        );
+    }
+
     /// Asserts how a method and a message are named in the call glue: the method in snake
     /// case, the message by its own name, each route one arm in the order of the table.
     #[test]
