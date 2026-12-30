@@ -5,7 +5,7 @@
 # this file.
 
 # The placement replay gate (docs/design/placement-replay.md, section 4) replays recorded parts of
-# the farm's runs through the placer, which takes minutes built optimised and far longer
+# the farm's runs through the placer, which takes tens of minutes built optimised and far longer
 # unoptimised. Their tests, each named `the_recorded_farm_...`, run in the Buck2 test
 # `//crates/js-cpu-replay:test`, built with the `test` profile (optimised) on the build farm,
 # which runs again whenever js-sched-placer or js-sizing changes; the runs here, all unoptimised

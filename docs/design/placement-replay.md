@@ -130,8 +130,10 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
   as a debt no change may grow. On the recorded runs with their waiting, the placer on main packs no host past its
   capacity plus its swap in any part. On the day's runs before they carried their waiting, the placer of #1578 packed
   one in the evening for 90 host-seconds, at 20:19-20:24Z (the farm itself stood above capacity on two of these hosts
-  at 20:17-20:23Z). Less than the baseline fails too, until the placer fix that pays the debt writes the new figure
-  (section 8);
+  at 20:17-20:23Z). The placer that charges a host's waiting only beyond its idle cores packs that host past its
+  capacity plus its swap at 20:19-20:24Z for 145 host-seconds on the runs with their waiting; the evening's baseline
+  keeps main's 0, so the gate fails on it until a fix of memory booking pays it. Less than the baseline fails too, until
+  the placer fix that pays the debt writes the new figure (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
@@ -168,8 +170,9 @@ farm's cache.
 recorded day took 15 minutes, with its busiest hours still to come.
 So the gate measures two parts of the recorded day, each opening where the farm had next to no run waiting, so that a
 part starts as the farm stood (section 6), and the two hours of an incident, which opens with the runs the farm had
-waiting then; and it samples the hosts: three of the pool's ten busy hosts, with the runs they
-ran (each host carries the load it really carried, so a sampled host is as full as the farm's were).
+waiting then. The day's parts sample the hosts: three of the pool's ten busy hosts, with the runs they ran (each host
+carries the load it really carried, so a sampled host is as full as the farm's were); the incident's hours take all
+ten.
 
 ## 5. What it catches
 
@@ -223,7 +226,7 @@ above their capacity for 1,440 host-seconds and its runs waited 49,008 run-secon
 
 Each run carries how long its tasks waited for a CPU (section 2). The file was first written without that field; the
 same export converted again gave the same runs line for line, each with its waiting, and the baselines were written
-again from it (the figures of section 5 are of the file without it).
+again from it, the evening's debt kept at main's 0 (section 4; the figures of section 5 are of the file without it).
 
 What the file keeps, to stay small (14 MB compressed; 105,451 runs):
 
