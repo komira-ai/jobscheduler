@@ -122,12 +122,12 @@ def test_a_key_list_that_is_not_a_list_is_malformed() raises:
 
 
 def test_a_leap_day_is_a_day_only_in_a_leap_year() raises:
-    """The 29th of February is a date in 2028 and in 2000 and none in 2027 and
-    in 1900."""
+    """The 29th of February is a date in 2028 and in 2400 and none in 2027 and
+    in 2100."""
     assert_equal(rfc3339_millis("2028-02-29T00:00:00Z").value(), Int64(1835395200000))
-    assert_equal(rfc3339_millis("2000-02-29T12:00:00Z").value(), Int64(951825600000))
+    assert_equal(rfc3339_millis("2400-02-29T12:00:00Z").value(), Int64(13574606400000))
     assert_false(Bool(rfc3339_millis("2027-02-29T00:00:00Z")))
-    assert_false(Bool(rfc3339_millis("1900-02-29T00:00:00Z")))
+    assert_false(Bool(rfc3339_millis("2100-02-29T00:00:00Z")))
     assert_false(Bool(rfc3339_millis("2026-11-31T00:00:00Z")))
 
 
