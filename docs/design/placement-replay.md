@@ -7,8 +7,9 @@ in `ci.yml`'s test and coverage jobs; the three recorded parts do not (section 4
 
 Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` and the `runs` command (an export of the
 job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
-`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` (the recorded runs), and
-`tests/fixtures/placement.evening.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
+`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` and
+`tests/fixtures/placement.incident.runs.gz` (the recorded runs), and `tests/fixtures/placement.evening.baseline`,
+`tests/fixtures/placement.incident.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
 them to).
 
 ## 1. Why

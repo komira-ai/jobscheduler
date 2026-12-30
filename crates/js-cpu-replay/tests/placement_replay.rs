@@ -37,7 +37,10 @@ const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 /// 2026-12-29 20:00Z to 22:30Z, and the runs from 02:00Z that teach the placer.
 const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
 
-/// The figures the replay of the incident gives on main, which the gate holds it to.
+/// The figures the replay of the incident gives at the placer that charges a job whose memory
+/// chain ends at a class that kept no curve but measured its memory the most that class's runs
+/// measured (170 host-seconds above capacity, none above capacity plus swap), which the gate
+/// holds it to. The placer before it gave 920 host-seconds above capacity on this part.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
 /// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
@@ -98,9 +101,9 @@ fn recorded(file: &[u8], (from_ms, to_ms): (u64, u64)) -> Runs {
 fn baseline_comment(part: &str) -> String {
     format!(
         "The placement replay gate's baseline for the {part} (docs/design/placement-replay.md,
-section 4): the figures the replay of that part of its recorded runs gives on main. A change that
-moves them past their tolerance writes the figures its run prints here, and says in its pull
-request why they moved."
+section 4): the figures the replay of that part of its recorded runs gives at the placer of the
+change that wrote them. A change that moves them past their tolerance writes the figures its run
+prints here, and says in its pull request why they moved."
     )
 }
 
