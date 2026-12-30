@@ -2,11 +2,16 @@
 //! through the placer's own engine, what really ran measured in both directions, and held to the
 //! baselines checked in beside the runs.
 //!
-//! The gate is two tests, one for each part of the farm's recorded day it measures
-//! (`fixtures/placement.runs.gz`): `the_recorded_farm_evening_replays_within_its_baseline` holds
-//! the replay of the evening, 2026-12-28 17:00Z to 21:00Z, to `fixtures/placement.evening.baseline`,
-//! and `the_recorded_farm_night_replays_within_its_baseline` that of the night, 23:00Z to 03:00Z,
-//! to `fixtures/placement.night.baseline`. The tests on made-up runs show the replay and its
+//! The gate is three tests, one for each part of the farm's recorded runs it measures. Two are
+//! parts of one recorded day (`fixtures/placement.runs.gz`):
+//! `the_recorded_farm_evening_replays_within_its_baseline` holds the replay of the evening,
+//! 2026-12-28 17:00Z to 21:00Z, to `fixtures/placement.evening.baseline`, and
+//! `the_recorded_farm_night_replays_within_its_baseline` that of the night, 23:00Z to 03:00Z, to
+//! `fixtures/placement.night.baseline`. The third is an incident's
+//! (`fixtures/placement.incident.runs.gz`):
+//! `the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline` holds the replay of
+//! 2026-12-29 21:00Z to 22:30Z, when a build host took coverage compiles charged another class's
+//! curve, to `fixtures/placement.incident.baseline`. The tests on made-up runs show the replay and its
 //! measure see each kind of defect: a placer that books runs far below what they hold packs hosts
 //! past their memory, and one that books runs far above keeps them waiting while hosts have room.
 
@@ -31,6 +36,26 @@ const SERVER_MEMORY: u64 = 304 * GIB / 10;
 /// section 6, says which and how), the runs they ran from 2026-12-28 17:00Z to 2026-12-29 03:00Z,
 /// and the runs of the day before that teach the placer.
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
+
+/// The farm's recorded runs of the coverage compiles' incident: every Linux x86-64 host of the pool
+/// that ran work (the design page, section 6, says why all of them), the runs they ran from
+/// 2026-12-29 20:00Z to 22:30Z, and the runs from 02:00Z that teach the placer.
+const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
+
+/// The figures the replay of the incident gives at the placer that holds every class a job names
+/// within its profiles' budget, charges a job whose memory chain ends at a class that kept no
+/// curve but measured its memory the most that class's runs measured, and reads a young job's
+/// memory by the runs that go on past its age (185 host-seconds above capacity, none above
+/// capacity plus swap), which the gate holds it to. The placer before that reading gave 350,
+/// and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
+/// the placer without that charge gave 920 host-seconds above capacity on this part, and with
+/// it 170.
+const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
+
+/// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
+/// 22:30Z, the coverage compiles a build host took at 21:31Z, whose classes' curves the profiles'
+/// bound had dropped, so that they were charged another class's.
+const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
 /// The figures the replay of the evening gives on main, which the gate holds it to.
 const EVENING_BASELINE: &str = include_str!("fixtures/placement.evening.baseline");
@@ -72,10 +97,11 @@ const FARM: Settings = Settings {
     most_waiting: 4000,
 };
 
-/// The runs of [`RECORDED`], measured from `from_ms` to `to_ms` (since the Unix epoch).
-fn recorded((from_ms, to_ms): (u64, u64)) -> Runs {
+/// The runs of `file` (a recorded runs file, compressed), measured from `from_ms` to `to_ms`
+/// (since the Unix epoch).
+fn recorded(file: &[u8], (from_ms, to_ms): (u64, u64)) -> Runs {
     let mut text = String::new();
-    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(RECORDED), &mut text).unwrap();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(file), &mut text).unwrap();
     let mut runs = js_cpu_replay::runs::parse(&text).unwrap();
     runs.window_ms = (from_ms - runs.origin_ms, to_ms - runs.origin_ms);
     runs
@@ -85,16 +111,19 @@ fn recorded((from_ms, to_ms): (u64, u64)) -> Runs {
 fn baseline_comment(part: &str) -> String {
     format!(
         "The placement replay gate's baseline for the {part} (docs/design/placement-replay.md,
-section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
-moves them past their tolerance writes the figures its run prints here, and says in its pull
-request why they moved."
+section 4): the figures the replay of that part of its recorded runs gives at the placer of the
+change that wrote them. A change that moves them past their tolerance writes the figures its run
+prints here, and says in its pull request why they moved."
     )
 }
 
-/// Replays `part` of [`RECORDED`] and holds it to `baseline`, failing with every failure, the
-/// report and the figures as a baseline writes them.
-fn gate_part(part: &str, window: (u64, u64), baseline: &str) {
-    let report = replay(&recorded(window), FARM);
+/// Replays `part` of `file` and holds it to `baseline`, failing with every failure, the report
+/// and the figures as a baseline writes them. When it passes, it writes the report and the
+/// host-seconds above capacity by run ([`placement::by_job`]) to the process's standard output
+/// itself, past the test harness's capture of `println!`, so that the output of the build of
+/// `//crates/js-cpu-replay:test`, which is the test binary's own, keeps them.
+fn gate_part(part: &str, (file, window): (&[u8], (u64, u64)), baseline: &str) {
+    let report = replay(&recorded(file, window), FARM);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
     assert!(
         failures.is_empty(),
@@ -103,22 +132,28 @@ fn gate_part(part: &str, window: (u64, u64), baseline: &str) {
         failures.join("\n"),
         gate::write(&report, &baseline_comment(part))
     );
-    println!("the {part}:\n{report}");
+    let text = format!("the {part}:\n{report}\n{}", report.by_job);
+    std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes()).unwrap();
 }
 
 #[test]
 fn the_recorded_farm_evening_replays_within_its_baseline() {
-    gate_part("evening", EVENING, EVENING_BASELINE);
+    gate_part("evening", (RECORDED, EVENING), EVENING_BASELINE);
 }
 
 #[test]
 fn the_recorded_farm_night_replays_within_its_baseline() {
-    gate_part("night", NIGHT, NIGHT_BASELINE);
+    gate_part("night", (RECORDED, NIGHT), NIGHT_BASELINE);
+}
+
+#[test]
+fn the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline() {
+    gate_part("incident", (INCIDENT_RECORDED, INCIDENT), INCIDENT_BASELINE);
 }
 
 #[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
-    for baseline in [EVENING_BASELINE, NIGHT_BASELINE] {
+    for baseline in [EVENING_BASELINE, INCIDENT_BASELINE, NIGHT_BASELINE] {
         let baseline = gate::parse(baseline).unwrap();
         for (name, _) in HELD {
             assert!(baseline.contains_key(name), "{name}");
@@ -245,6 +280,86 @@ fn a_placer_that_books_far_below_what_runs_hold_packs_hosts_past_their_memory() 
             .to_string()
             .contains("stretches above capacity:\n  host-"),
         "{report}"
+    );
+}
+
+/// A run of class `class` (its kind 1) that arrives at `arrive_ms` and holds `memory_mib` for
+/// `wall_secs`, using half a core, recorded a second a point; it ran on host 0 booked a core and
+/// its memory.
+fn run_by_second(arrive_ms: u64, class: u32, (wall_secs, memory_mib): (u64, u32)) -> Run {
+    let points = usize::try_from(wall_secs).unwrap();
+    let usec = wall_secs * 1_000_000;
+    Run {
+        cpu_series: CpuSeries::new(1, vec![8; points], usec, false),
+        memory_series: MemorySeries::new(1, vec![memory_mib; points], usec, false),
+        ..run(arrive_ms, class, (wall_secs, memory_mib))
+    }
+}
+
+/// A young job of a mixed class on one small host: a class of nine runs of 20 s at 512 MiB and one
+/// of 40 s at 30 GiB (class 1), whose job in the window holds 30 GiB for 40 s, arrives 40 s after a
+/// job of a class of 60 s runs at 40 GiB (class 3) started on the host's 64 GiB. Booked at the long
+/// run's 30 GiB from its first second, it waits for the older job to end, at least the 20 s the
+/// older job has left, and the host is never above its memory. Catches a young job booked at the
+/// ten runs' mean (3.45 GiB) for its first 20 s, which places it beside the older job at once: 70
+/// GiB on 64 until the older job ends.
+#[test]
+fn a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds() {
+    let mut taught: Vec<Run> = (0..9u64)
+        .map(|at| run_by_second(at * 60_000, 1, (20, 512)))
+        .collect();
+    taught.push(run_by_second(9 * 60_000, 1, (40, 30 * 1024)));
+    taught.extend((10..14u64).map(|at| run_by_second(at * 60_000, 3, (60, 40 * 1024))));
+    let window = vec![
+        run_by_second(WINDOW.0, 3, (60, 40 * 1024)),
+        run_by_second(WINDOW.0 + 40_000, 1, (40, 30 * 1024)),
+    ];
+    let runs = Runs {
+        hosts: vec![small_host()],
+        ..runs_of(taught, window)
+    };
+    let report = replay(&runs, MADE_UP);
+    assert_eq!((report.placed, report.never_placed), (2, 0), "{report}");
+    assert_eq!(report.over_memory_secs(), 0, "{report}");
+    assert_eq!(report.wait_job_secs, 20, "{report}");
+    assert_eq!(report.room_job_secs, 0, "{report}");
+}
+
+/// Asserts the host-seconds above capacity are shared, run by run, by what each run held above the
+/// curve it was booked: of twenty runs of 20 GiB for ten minutes, booked by their class's minute
+/// at 1 GiB, every run shares the first minute as one whose own class had runs, within its booked
+/// curve, and the rest as one older than its booked curve, the two rows hold every host-second
+/// above capacity, and all twenty runs are listed. Catches a share given to a run that held no
+/// more than its curve, a sample's time counted twice, and a share past a run's curve counted
+/// as within it.
+#[test]
+fn the_host_seconds_above_capacity_are_shared_by_what_each_run_held_above_its_curve() {
+    let report = replay(&runs_of(small_runs(), burst_of_large_runs()), MADE_UP);
+    let rows: Vec<Vec<&str>> = report
+        .by_job
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| what"))
+        .map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect())
+        .collect();
+    let named: Vec<(&str, &str)> = rows.iter().map(|row| (row[0], row[1])).collect();
+    assert_eq!(
+        named,
+        vec![
+            ("own class had runs; within its booked curve", "20"),
+            ("own class had runs; older than its booked curve", "20")
+        ],
+        "{}",
+        report.by_job
+    );
+    let host_secs: u64 = rows.iter().map(|row| row[2].parse::<u64>().unwrap()).sum();
+    assert_eq!(host_secs, report.over_memory_secs(), "{}", report.by_job);
+    assert!(
+        report
+            .by_job
+            .contains("the runs with the most of it (20 of 20 on a host above capacity)"),
+        "{}",
+        report.by_job
     );
 }
 

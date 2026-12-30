@@ -24,16 +24,19 @@
 #
 # The drain: `drain` refuses new requests, waits up to the drain timeout for
 # the ones running (`Limits.drain_timeout_ms`), then stops the runtime, which
-# cuts what still runs, and then waits, with no deadline, until every request
-# place is let go: the wait and the cut of the drain in the Rust listener's
-# `accept_all`, which after its cut waits for all the connection permits again
-# so that the cut tasks are dropped (the router clone released, the job store's
-# file free for a restart) before `serve` returns. A task's place is let go when
-# the task is dropped, which is when nothing holds its handle any more: a
-# request task is spawned and its handle dropped (detached), as the accept loop
-# does, or joined from another thread. A timeout too long to count in
-# nanoseconds waits without a limit. The lanes end when the
-# server is dropped: their threads run the calls already queued, then end.
+# cuts what still runs (`Drain.cut`, which the connections read, and the
+# runtime's stop, which cancels the tasks), and then waits, with no deadline,
+# until every request place is let go: the wait and the cut of the drain in
+# the Rust listener's `accept_all`, which after its cut waits for all the
+# connection permits again so that the cut tasks are dropped (the router
+# clone released, the job store's file free for a restart) before `serve`
+# returns. A task's place is let go when the task is dropped, which is when
+# nothing holds its handle any more: a request task is spawned and its handle
+# dropped (detached), as the accept loop does, or joined from another thread.
+# A connection on a thread of its own lets its place go once it reads the
+# cut. A timeout too long to count in nanoseconds waits without a limit. The
+# lanes end when the server is dropped: their threads run the calls already
+# queued, then end.
 # =============================================================================
 
 from clock import Clock
@@ -132,16 +135,22 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
 
     def drain[K: Clock](mut self, clock: K) -> Int:
         """Refuses new requests, waits until the running ones finish or
-        `clock` passes the drain timeout, then stops the runtime and waits,
-        with no deadline, until every request place is let go: the cut
-        requests have been dropped when this returns. Answers how many
-        requests still ran at the deadline: the stop cut them."""
+        `clock` passes the drain timeout, then cuts what still runs (the
+        requests' `is_cut`, and the runtime's stop) and waits, with no
+        deadline, until every request place is let go: the cut requests have
+        been dropped when this returns. Answers how many requests still ran
+        at the deadline: the cut ended them."""
         self.requests.begin()
         var now = clock.now_ns()
         var deadline = UInt64.MAX
         if self._drain_ns <= UInt64.MAX - now:
             deadline = now + self._drain_ns
         var cut = self.requests.finish(clock, deadline)
+        self.requests.cut()
         self.runtime.signal_shutdown_all()
+        # A connection on a thread of its own lets its place go once it reads
+        # the cut, a task once it is dropped: the drain returns only when
+        # every place is back, with no deadline, as the second wait of the
+        # Rust listener's `accept_all`.
         _ = self.requests.finish(clock, UInt64.MAX)
         return cut

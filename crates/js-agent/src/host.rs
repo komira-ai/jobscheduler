@@ -176,9 +176,9 @@ fn disk(
 }
 
 /// The memory cap of the jobs together: the lowest `memory.max` of the cgroup the agent runs in
-/// and of each cgroup above it (the js-agent package gives `jobscheduler.slice`
-/// `MemoryMax=85%`), which the kernel holds the agent and every job it starts to, as
-/// [`MEMORY_CAP_BYTES`] in bytes. None on a Mac, whose agent reads no cgroup, and none when the
+/// and of each cgroup above it, which the kernel holds the agent and every job it starts to, as
+/// [`MEMORY_CAP_BYTES`] in bytes. The js-agent package sets none (a host may set one by hand), so
+/// a packaged host reports none. None on a Mac, whose agent reads no cgroup, and none when the
 /// path has no such limit (`max`, an absent or unreadable file, cgroup v1).
 fn memory_cap(platform: &Platform, files: &dyn FileReader) -> Option<(String, String)> {
     let cap = match platform.is_macos() {

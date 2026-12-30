@@ -215,9 +215,9 @@ fn the_control_archive_holds_control_md5sums_and_the_postinst_only() {
 }
 
 /// Asserts the postinst names the package's own `sysusers.d` file and does nothing a package
-/// promises not to: it starts and enables nothing, its one `systemctl` call is
-/// `systemctl daemon-reload`, and its one `rm` removes the old ordering drop-in's path and
-/// nothing else. What it does to a system is asserted by running it
+/// promises not to: it starts and enables nothing, its `systemctl` calls are
+/// `systemctl daemon-reload` and the runtime clear of the jobs' slice's `MemoryMax=`, and its one
+/// `rm` removes the old ordering drop-in's path and nothing else. What it does to a system is asserted by running it
 /// (`tests/js_agent_postinst.rs`).
 ///
 /// Catches a postinst that names another file than the one the package installs (sysusers would
@@ -255,7 +255,10 @@ fn the_postinst_runs_sysusers_on_the_packages_own_file() {
         calls("systemctl"),
         [
             "if ! command -v systemctl >/dev/null; then",
-            "elif ! systemctl daemon-reload; then"
+            "elif ! systemctl daemon-reload; then",
+            "if ! command -v systemctl >/dev/null; then",
+            "if ! systemctl daemon-reload; then",
+            "if ! systemctl set-property --runtime \"$SLICE\" MemoryMax=infinity; then"
         ]
     );
     assert_eq!(calls("rm"), ["if ! rm -f -- \"$file\"; then"]);

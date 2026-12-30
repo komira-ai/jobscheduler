@@ -1,7 +1,8 @@
 # js_server
 
-The server's start, lanes, drain and job port, in Mojo (`docs/design/mojo-jobscheduler.md`, section 3.2 and steps J26 and J28), the delivery of
-jobs' completion callbacks and the webhook sink of the alerts (step J31). The
+The server's start, lanes, drain and job port, and the shape of a host certificate, in Mojo
+(`docs/design/mojo-jobscheduler.md`, section 3.2 and steps J26, J27 and J28), the delivery of jobs' completion
+callbacks and the webhook sink of the alerts (step J31). The
 Rust server starts one tokio runtime with its defaults (`crates/js-lease-server/src/program.rs`): as many workers as
 CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed lanes, and none of them grows:
 
@@ -16,9 +17,11 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 |---|---|
 | `js_server.server` | `Server`: the start, which makes the lanes; `sizes` and `start_line`, read from the lanes; `drain` |
 | `js_server.lanes` | `LaneSizes`, `start_line`, the lane names and `SERVICE_TASKS` |
-| `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for |
+| `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for and cuts |
 | `js_server.callbacks` | the delivery of completion callbacks: `pass_with`, `Delivery`, `Deliverers`, `store_addresses`, `start_callbacks`, `CallbackSend` and its production form `SenderSend` |
 | `js_server.alerts` | `alert_sink`: the webhook sink the configuration file names for the scaler's alerts |
+| `js_server.host_cert` | `host_of` and `CertFault`: the host a host certificate names, or the rule it breaks |
+| `js_server.testing` | `HostCa` and `HostLeaf`: for tests, a CA and the host certificates of each shape it issues in memory (`shapes`), so none is kept in the repository |
 | `js_server.port` | `JobPort`: the job port, komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it; `connection_limits`, `Counted` |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
@@ -26,12 +29,18 @@ The start line names the size of each lane, as the lanes report it: `js-lease-se
 
 The drain ports the wait and the cut of the Rust listener's (`accept_all` in `crates/js-lease-server/src/listener.rs`): from the moment it
 begins it refuses new requests; it waits for the running ones until they finish or the drain timeout
-(`--drain-timeout`, 10 s) passes on the clock it is given; then it stops the runtime, which cuts the requests still
-running, and waits again, with no deadline, until every request place is let go, as the Rust loop waits for all its
-connection permits so that the cut tasks are dropped before `serve` returns. It answers how many requests it cut. A
-request's place is let go when its task is dropped, which is when nothing holds its handle: the accept loop that comes
-with the listener spawns a request and drops the handle, and a test joins the task from another thread. A timeout too
-long to count in nanoseconds waits without a limit.
+(`--drain-timeout`, 10 s) passes on the clock it is given; then it cuts the requests still running (`Drain.cut`, which
+a connection on a thread of its own reads, and the runtime's stop, which cancels the tasks), and waits again, with no
+deadline, until every request place is let go, as the Rust loop waits for all its connection permits so that the cut
+tasks are dropped before `serve` returns. It answers how many requests it cut. A connection's place is let go once it
+reads the cut; a request task's when the task is dropped, which is when nothing holds its handle: the accept loop that
+comes with the listener spawns a request and drops the handle, and a test joins the task from another thread. A
+timeout too long to count in nanoseconds waits without a limit.
+
+A host certificate (`crates/js-lease-server/src/host_cert.rs`) is an end entity's (not a CA's), with the extended key
+usage `clientAuth` and nothing else, and exactly one DNS name, which is a valid host id: `host_of` answers that host,
+or the first of those rules the certificate breaks, in that order, with the Rust server's text. URI names and the
+subject's CN are not read. Whether the certificate chains to the client CA is the TLS handshake's check.
 
 ## The job port
 
@@ -84,10 +93,12 @@ listens, and its store hosts', as written or resolved) the cluster's own, which 
 threads only when it is given the job tables. The send a server uses is `system_sender(rule)`: js_callback's `Sender`
 with `SEND_LIMIT_NS` (10 s, on the request and its TLS handshake; the lookup is bounded by the system resolver), the system resolver, the bundled roots and the kernel's TCP dial.
 
-Not ported here, of the job port and the callbacks: the TLS acceptor, the peer address of a connection and of each host's heartbeat (the agent
-service's step), the log lines and metrics of the callbacks (a `CallbackCounts` stands in for the meter), the alerts of the store's health and of the
-scaler (the loader still refuses `server.alert_webhook_url`, because nothing sends them yet), the tick loop, the poller and the rest of the Rust stop
-(the hold, the final tick), which come with the steps that serve them; this release adds no configuration key or flag.
+Not ported here, of the job port and the callbacks: the agent routes and listener (`js_agent_service`), the TLS acceptor
+of the job port, the peer address of a connection and of each host's heartbeat, the client listener, the log lines and
+metrics of the callbacks (a `CallbackCounts` stands in for the meter), the alerts of the store's health and of the
+scaler (the loader still refuses `server.alert_webhook_url`, because nothing sends them yet), the tick loop, the poller
+and the rest of the Rust stop (the hold, the final tick), which come with the steps that serve them; this release adds
+no configuration key or flag.
 
 The examples below are built and run as tests with the package.
 
@@ -174,6 +185,21 @@ assert_false(Bool(drain.admit()))
 assert_equal(drain.finish(ManualClock(), UInt64(0)), 1)
 _ = running^  # the request ends: its place is let go
 assert_equal(drain.finish(ManualClock(), UInt64(0)), 0)
+drain.cut()
+assert_true(drain.is_cut())
+```
+
+## The host a host certificate names
+
+<!-- mojo-hidden from std.testing import assert_true -->
+```mojo
+from js_server.host_cert import CertFault, host_of
+
+var nothing = List[UInt8]()
+try:
+    _ = host_of(Span(nothing))
+except fault:
+    assert_true(fault == CertFault.Unreadable)
 ```
 
 ## The limits of the job port

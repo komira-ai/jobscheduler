@@ -7,7 +7,10 @@
 # closing of the listener comes with the listeners' step: a request holds a
 # place while it runs, a drain refuses new requests from the moment it
 # begins, and it waits, up to its deadline, for the places still held to be
-# let go. What is still held at the deadline the stop cuts.
+# let go. What is still held at the deadline the stop cuts: `cut` tells the
+# requests that do not run as tasks of the runtime (a connection on a thread
+# of its own) to end, and the server's drain then waits, without a limit, for
+# every place to be given back, as the second wait of `accept_all` does.
 #
 # An admission and the start of the drain cannot cross. An admission counts
 # itself in before it reads whether the drain began, and the drain marks
@@ -27,11 +30,13 @@ struct _DrainCell(Movable):
 
     var running: AtomicI64  # the requests that hold a place
     var draining: AtomicI32  # 1 once the drain began
+    var cut: AtomicI32  # 1 once the drain cut what still ran
     var idle: Condvar  # given each time a request lets its place go
 
     def __init__(out self):
         self.running = AtomicI64(Int64(0))
         self.draining = AtomicI32(Int32(0))
+        self.cut = AtomicI32(Int32(0))
         self.idle = Condvar()
 
 
@@ -77,6 +82,16 @@ struct Drain(Copyable, Movable):
     def draining(self) -> Bool:
         """True once the drain began."""
         return self._cell[].draining.load() != 0
+
+    def cut(self):
+        """Cuts the requests still running: from now on `is_cut` is True,
+        and a request that reads it ends at once, giving its place back.
+        Cut once, it stays cut."""
+        self._cell[].cut.store(Int32(1))
+
+    def is_cut(self) -> Bool:
+        """True once the drain cut the requests still running."""
+        return self._cell[].cut.load() != 0
 
     def running(self) -> Int:
         """The requests that hold a place. An admission that is being

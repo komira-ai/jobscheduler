@@ -657,3 +657,41 @@ fn a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() {
         );
     }
 }
+
+/// Asserts a class that kept no memory run but measured a memory figure ends the chain after a
+/// class that kept a curve, and leaves that job's flat figure the mean: `lib`'s compiles `one`
+/// (1 GiB for 10 s) and `three` (3 GiB for 10 s) teach its target class, its target kind class and
+/// its kind, and a compile of another target teaches the kind alone a run of 20 s. With the target
+/// kind class's curve gone from the cache (as when the profiles' bound has dropped it, which it
+/// does to no class before its target class's), a new compile of `lib` is read by its target
+/// class's curve, ten points that its kind's longer curve does not follow, and its flat figure is
+/// its target class's mean, 2 GiB, not the target kind class's most, 3 GiB. Catches the most of
+/// the class that ended the chain charged to a job a class before it reads, and a class after the
+/// end read.
+#[test]
+fn a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after_a_class_with_one() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On).with_kind_curves(KindCurves::On);
+    for (test, mib) in [("one", 1_024), ("three", 3_072)] {
+        let spec = spec_of_action(&action_key("lib", test), ("lib.target", "lib.kind"));
+        let run = memory_run_of(&tables, (test, spec), (1, &[mib; 10]));
+        assert!(sizes.observe(&run, bk()), "{test}");
+    }
+    let other = spec_of_action(&action_key("other", "long"), ("other.target", "lib.kind"));
+    let long = memory_run_of(&tables, ("long", other), (1, &[1_024; 20]));
+    assert!(sizes.observe(&long, bk()));
+    let fresh = spec_of_action(&action_key("lib", "fresh"), ("lib.target", "lib.kind"));
+    let keys = JobSizes::mean_keys_of(&queued_spec(&tables, "fresh", fresh));
+    let kin = keys.target_kind.clone().expect("a target kind class");
+    assert_eq!(
+        sizes.class_max_memory_of(&kin, js_sizing::Day(0)),
+        Some(3 * GIB)
+    );
+    let mut cache = CurveCache::default();
+    cache.curves.insert((kin, Resource::Memory), None);
+    let memory = sizes.ahead_of(&keys, Resource::Memory, (0, now()), &mut cache);
+    let memory = memory.expect("bounds are known");
+    assert!(memory.has_run);
+    assert_eq!(memory.curve.map(|curve| curve.values().len()), Some(10));
+    assert_eq!(memory.flat, 2 * GIB);
+}

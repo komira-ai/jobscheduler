@@ -2,8 +2,8 @@
 //! (`<unit>/supervisor`), written when the crun runtime sets the agent's cgroups up, on a tree
 //! of files that stands for a cgroup version 2 mount; and the lines the agent says of it at
 //! start. Its parsing and its refusals are `supervisor_memory_min`'s. Also the jobs' zswap
-//! writeback, which the same set-up turns off in `<unit>/actions`, and the warning of a kernel
-//! that has no such setting.
+//! writeback, which the same set-up turns on in `<unit>/actions`, and a kernel that has no such
+//! setting.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -150,28 +150,32 @@ fn of_zswap(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Asserts that opening the crun runtime turns the jobs' zswap writeback off: the tree's
-/// `unit/actions/memory.zswap.writeback` reads 0 and nothing is said of it, and a restart of
-/// the agent over the same tree writes it again after a 1 was put there. Then, on a tree
-/// where that file cannot be opened (`ENOENT`, as on a kernel before Linux 6.8), the runtime
-/// still opens and says one warning, word for word, naming the file and what is lost. Catches
-/// the setting not reaching the jobs' cgroup or lost at a restart, a start refused on an older
-/// kernel, and an older kernel passed over in silence.
+/// Asserts that opening the crun runtime turns the jobs' zswap writeback on: the tree's
+/// `unit/actions/memory.zswap.writeback` reads 1 after an older agent left 0 there, and nothing
+/// is said of it, and a restart of the agent over the same tree writes 1 again after a 0 was put
+/// there. Then, on a tree where that file cannot be opened (`ENOENT`, as on a kernel before
+/// Linux 6.8, whose zswap writes back as the setting's 1 does), the runtime still opens and says
+/// nothing of it. Catches the setting not reaching the jobs' cgroup, an older agent's 0 kept (the
+/// jobs' pages zswap cannot keep then stay in memory, and a host short of memory ends a job), the
+/// setting lost at a restart, a start refused on an older kernel, and a warning of a limit the
+/// jobs no longer have.
 #[test]
-fn the_runtime_turns_the_jobs_zswap_writeback_off_and_warns_where_the_kernel_has_none() {
+fn the_runtime_turns_the_jobs_zswap_writeback_on_and_says_nothing_where_the_kernel_has_none() {
     let _own = NODE_IN_USE.lock().unwrap_or_else(|e| e.into_inner());
 
     let (mount, own) = tree("zwb-on", None);
-    let lines = open(&mount, &own, &crun_settings());
     let file = mount.join("unit/actions/memory.zswap.writeback");
-    assert_eq!(fs::read_to_string(&file).expect("written"), "0");
+    fs::create_dir_all(file.parent().expect("actions")).expect("actions");
+    fs::write(&file, "0\n").expect("an older agent's 0");
+    let lines = open(&mount, &own, &crun_settings());
+    assert_eq!(fs::read_to_string(&file).expect("written"), "1");
     assert_eq!(of_zswap(&lines), Vec::<String>::new());
 
     // A restart of the agent in the same unit (its cgroups and the jobs' left where they
     // are) writes it again, whatever was written there in between.
-    fs::write(&file, "1\n").expect("set back on");
+    fs::write(&file, "0\n").expect("set back off");
     let lines = open(&mount, &own, &crun_settings());
-    assert_eq!(fs::read_to_string(&file).expect("written again"), "0");
+    assert_eq!(fs::read_to_string(&file).expect("written again"), "1");
     assert_eq!(of_zswap(&lines), Vec::<String>::new());
 
     let (mount, own) = tree("zwb-none", None);
@@ -182,10 +186,6 @@ fn the_runtime_turns_the_jobs_zswap_writeback_off_and_warns_where_the_kernel_has
     let file = actions.join("memory.zswap.writeback");
     std::os::unix::fs::symlink(mount.join("absent/file"), &file).expect("link");
     let lines = open(&mount, &own, &crun_settings());
-    let warning = "warning: /unit/actions has no memory.zswap.writeback (the kernel needs Linux \
-                   6.8 or later, with zswap): the jobs' pages in zswap can be written back to the \
-                   swap disk in reclaim, which charges them past the jobs' memory limit and takes \
-                   memory the rest of the host was left";
-    assert_eq!(of_zswap(&lines), vec![warning.to_owned()]);
+    assert_eq!(of_zswap(&lines), Vec::<String>::new());
     assert!(!mount.join("absent").exists());
 }
