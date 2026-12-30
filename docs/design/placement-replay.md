@@ -98,6 +98,15 @@ the recorded runs:
   (an own class's run past its class's runs, charged its flat figure), and the host-seconds a host's whole charge now
   stood above the memory it books.
 
+**By run** (`tests/placement/by_job.rs`). After each recorded part's gate passes, the test writes, past the test
+harness's capture, a table the gate does not hold: every sample above capacity shares its 5 s among the runs on that
+host by how far each held above the curve it was booked at placement (its term in `SchedPlacer::memory_terms`, read
+by its age), a sample where none held above it counted apart. The rows are what the run's class, target and kind had
+taught by its placement (finished runs that taught a memory series) and whether the sample fell within its booked
+curve or after its end; then the runs with the most of it, with the class, how the run was sized, its placement, the
+peak of its booked curve, what it held and how long. The table is the build action's output of
+`//crates/js-cpu-replay:test`'s `placement_replay` test.
+
 Measured at the placer before komira-ai/jobscheduler#1593 (both parts of section 6; main's row of section 5): in the evening 6 of the 93 held runs with runs placed
 behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
 at most 9 s; none by more than 60 s. A host's later charged sum exceeded the sum it admitted against after 434 of 1,182
@@ -166,10 +175,11 @@ The replay's own tests (`placement_replay.rs`) show each direction on made-up ru
   the gate fails on `room_job_secs` alone.
 - `runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill`: nothing waits and nothing overfills; the gate
   passes.
-- `a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds`: on one host, a class of nine runs
-  of 2 s at 512 MiB and one of 40 s at 30 GiB, whose job arrives 40 s after a job of 40 GiB that runs 42 s started.
-  Booked at the long run's 30 GiB from its first second, it waits one pass for the older job to end, and the host is
-  never above its memory; booked at the ten runs' mean for its first 2 s, it was placed beside the older job.
+- `a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds`: on one host of 64 GiB, a class of
+  nine runs of 20 s at 512 MiB and one of 40 s at 30 GiB, whose job arrives 40 s after an older job of another class,
+  of 60 s at 40 GiB, started. Booked at the long run's 30 GiB from its first second, it waits the 20 s the older job
+  has left (`wait_job_secs` 20), and the host is never above its memory; booked at the ten runs' mean (3.45 GiB) for
+  its first 20 s, it was placed beside the older job at once, and the host stood 15 host-seconds above its memory.
 
 On the recorded parts, with the placer (`crates/js-sched-placer`) of each commit and everything else as on this page's
 commit:

@@ -86,7 +86,10 @@ request why they moved."
 }
 
 /// Replays `part` of [`RECORDED`] and holds it to `baseline`, failing with every failure, the
-/// report and the figures as a baseline writes them.
+/// report and the figures as a baseline writes them. When it passes, it writes the report and
+/// the host-seconds above capacity by run ([`placement::by_job`]) to the process's standard
+/// output itself, past the test harness's capture of `println!`, so that the output of the
+/// build of `//crates/js-cpu-replay:test`, which is the test binary's own, keeps them.
 fn gate_part(part: &str, window: (u64, u64), baseline: &str) {
     let report = replay(&recorded(window), FARM);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
@@ -97,7 +100,8 @@ fn gate_part(part: &str, window: (u64, u64), baseline: &str) {
         failures.join("\n"),
         gate::write(&report, &baseline_comment(part))
     );
-    println!("the {part}:\n{report}");
+    let text = format!("the {part}:\n{report}\n{}", report.by_job);
+    std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes()).unwrap();
 }
 
 #[test]
@@ -281,6 +285,44 @@ fn a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_secon
     assert_eq!(report.over_memory_secs(), 0, "{report}");
     assert_eq!(report.wait_job_secs, 20, "{report}");
     assert_eq!(report.room_job_secs, 0, "{report}");
+}
+
+/// Asserts the host-seconds above capacity are shared, run by run, by what each run held above the
+/// curve it was booked: of twenty runs of 20 GiB for ten minutes, booked by their class's minute
+/// at 1 GiB, every run shares the first minute as one whose own class had runs, within its booked
+/// curve, and the rest as one older than its booked curve, the two rows hold every host-second
+/// above capacity, and all twenty runs are listed. Catches a share given to a run that held no
+/// more than its curve, a sample's time counted twice, and a share past a run's curve counted
+/// as within it.
+#[test]
+fn the_host_seconds_above_capacity_are_shared_by_what_each_run_held_above_its_curve() {
+    let report = replay(&runs_of(small_runs(), burst_of_large_runs()), MADE_UP);
+    let rows: Vec<Vec<&str>> = report
+        .by_job
+        .lines()
+        .take_while(|line| !line.is_empty())
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| what"))
+        .map(|line| line.trim_matches('|').split(" | ").map(str::trim).collect())
+        .collect();
+    let named: Vec<(&str, &str)> = rows.iter().map(|row| (row[0], row[1])).collect();
+    assert_eq!(
+        named,
+        vec![
+            ("own class had runs; within its booked curve", "20"),
+            ("own class had runs; older than its booked curve", "20")
+        ],
+        "{}",
+        report.by_job
+    );
+    let host_secs: u64 = rows.iter().map(|row| row[2].parse::<u64>().unwrap()).sum();
+    assert_eq!(host_secs, report.over_memory_secs(), "{}", report.by_job);
+    assert!(
+        report
+            .by_job
+            .contains("the runs with the most of it (20 of 20 on a host above capacity)"),
+        "{}",
+        report.by_job
+    );
 }
 
 #[test]
