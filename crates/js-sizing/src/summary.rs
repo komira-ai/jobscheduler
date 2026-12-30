@@ -597,9 +597,9 @@ impl Summary {
         })
     }
 
-    /// The most memory of the last 32 memory samples (fewer while fewer were seen; kills and
-    /// held samples as recorded), with no margin, step, least booking or floor; `None` when the
-    /// summary holds no memory sample.
+    /// The highest measured memory peak in the summary: the largest of the last 32 memory samples
+    /// (fewer while fewer were seen; kills and held samples as recorded), with no margin, step,
+    /// least booking or floor; `None` when the summary holds no memory sample.
     pub(crate) fn max_memory(&self) -> Option<u64> {
         self.recent_samples().last().copied()
     }

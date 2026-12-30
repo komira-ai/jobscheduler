@@ -454,12 +454,12 @@ impl Summaries {
         self.first_fresh_memory(key, now, Summary::mean_memory)
     }
 
-    /// The most memory the recent runs of `key` measured on `now`, in bytes: the largest of the
-    /// last 32 memory samples of the first fresh level (L1, then L2) that holds a memory sample
-    /// ([`Summary`]'s ring, kills and held samples as recorded), with no margin, step, least
-    /// booking or floor; `None` when no fresh level holds one. It reads the same level as
-    /// [`Summaries::mean_memory`], and it can reach `bounds.host_memory`: the caller decides what
-    /// that means.
+    /// The highest measured memory peak in the summary of `key` on `now`, in bytes: the largest of
+    /// the last 32 memory samples (each a run's peak; kills and held samples as recorded) of the
+    /// first fresh level (L1, then L2) that holds a memory sample, the same level
+    /// [`Summaries::mean_memory`] reads, with no margin, step, least booking or floor. `None` when
+    /// no fresh level holds a memory sample (no run of `key` measured its memory, or none recently
+    /// enough). It can reach `bounds.host_memory`: the caller decides what that means.
     #[must_use]
     pub fn max_memory(&self, key: &Key, now: Day) -> Option<u64> {
         self.first_fresh_memory(key, now, Summary::max_memory)
