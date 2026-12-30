@@ -45,6 +45,9 @@ js-jobs = { path = "../js-jobs", features = ["test-support"] }
 js-registry = { path = "../js-registry" }
 # The placement replay's engine settings: the backfill, the load settings and the memory share.
 js-sched = { path = "../js-sched" }
+# The placement replay reads what the placer's walks held, backfilled and charged
+# (`SchedPlacer::last_walk`, `SchedPlacer::memory_terms`).
+js-sched-placer = { path = "../js-sched-placer", features = ["test-support"] }
 # The in-memory fake store and its clock, for the placement replay.
 js-state = { path = "../js-state", features = ["test-support"] }
 

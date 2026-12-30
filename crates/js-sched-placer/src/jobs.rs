@@ -481,6 +481,8 @@ impl Engine {
         let placed = js_sched::walk_on(&order, &mut walked, &mut walk);
         let ends = std::mem::take(&mut walk.ends);
         let holders = std::mem::take(&mut walk.holders);
+        #[cfg(any(test, feature = "test-support"))]
+        self.note_walk_end(&walked.held, &holders);
         self.sched.drop_matches();
         self.end_curve_walk();
         let end = WalkEnd::of(began, walked, (&walkers, &ends), holders);

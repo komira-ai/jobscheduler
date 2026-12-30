@@ -4,3 +4,4 @@
 pub(crate) mod gate;
 pub(crate) mod measure;
 pub(crate) mod replay;
+pub(crate) mod watch;
