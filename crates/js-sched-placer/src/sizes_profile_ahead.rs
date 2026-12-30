@@ -354,5 +354,9 @@ pub(crate) fn prediction_slots(curve: &JobCurve) -> Option<Slots> {
 }
 
 #[cfg(test)]
+#[path = "sizes_lower_bound_tests.rs"]
+mod lower_bound_tests;
+
+#[cfg(test)]
 #[path = "sizes_profile_ahead_tests.rs"]
 mod tests;

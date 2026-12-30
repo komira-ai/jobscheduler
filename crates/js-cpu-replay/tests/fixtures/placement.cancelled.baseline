@@ -1,0 +1,13 @@
+# The placement replay gate's baseline for the cancelled coverage compiles
+# (docs/design/placement-replay.md, section 4): the figures the replay of that part of
+# placement.runs.gz gives at the placer of the change that wrote them. A change that moves them
+# past their tolerance writes the figures its run prints here, and says in its pull request why
+# they moved. No host may stand above its capacity plus its swap: on main host-1 did for 90 s.
+over_memory_host_secs 670
+most_over_memory_mib 90302
+over_swap_host_secs 0
+over_cpu_host_secs 300
+room_job_secs 330
+wait_job_secs 2198
+never_placed 0
+makespan_secs 286

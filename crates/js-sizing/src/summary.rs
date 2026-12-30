@@ -214,6 +214,14 @@ impl Summary {
         self.basis
     }
 
+    /// The largest lower bound of the key's recent runs that ended cancelled or lost, in bytes:
+    /// none yet.
+    #[must_use]
+    pub fn memory_lower_bound(&self) -> Option<u64> {
+        let _ = self;
+        None
+    }
+
     /// Memory samples seen.
     pub fn samples(&self) -> u64 {
         self.n_total

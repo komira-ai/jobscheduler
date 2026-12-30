@@ -444,6 +444,14 @@ impl Summaries {
             .max()
     }
 
+    /// The largest lower bound of the memory of `key` on `now`, in bytes: none yet, as no run
+    /// that ended cancelled or lost gives one.
+    #[must_use]
+    pub fn memory_lower_bound(&self, key: &Key, now: Day) -> Option<u64> {
+        let _ = (key, now);
+        None
+    }
+
     /// The flat figure of the mean memory charge of `key` on `now`
     /// (`docs/design/memory-host-charge.md`, section 3.4), in bytes: the plain mean of the last
     /// 32 memory samples of the first fresh level (L1, then L2) that holds a memory sample
