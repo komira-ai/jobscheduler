@@ -225,11 +225,20 @@ The young job's memory reading (`docs/design/curve-sum.md`, section 8) books a y
 small runs and long large ones at the long runs from its first second. In the evening no host passes its swap any more
 (90 host-seconds before), and the most a host stands above capacity falls from 88.2 to 62.7 GiB; time above capacity is
 flat (1,215 host-seconds against 1,210). At night hosts stand above capacity 52 % longer (1,190 against 785) and at
-most 35.9 GiB above, against 24.0. The replay's diagnostic of what the hosts held while above capacity puts that time on
-jobs whose own class had no run (a new target's compiles read by their kind, or by no curve at all): they held 38,109
-GiB-ticks more than they were charged with the change and 25,898 without it, against 279 and 173 for the jobs of mixed
-classes this reading charges. Placing the young jobs later moves when the new target's compiles meet on a host; no curve
-read from recent runs foresees those, and section 9 of `curve-sum.md` names that limit. Over its cores a host stands
+most 35.9 GiB above, against 24.0. The by-run table (section 3) puts that time on runs whose own class and target had
+no run: its row of runs only their kind had taught, past their booked curve, holds 710 host-seconds on main and 1,117
+with the reading, and every other row together 2 fewer. That row is twelve compiles of one new target, sized from the
+fallback by their kind's curve (booked 3.1 to 4.6 GiB at their peaks, to at most 210 s; held 30 to 42 GiB for 35 to
+51 minutes), placed at the same second on the same host with the reading and without it. Inferred, not measured:
+placing the young jobs later moves what is placed beside those compiles, not the compiles themselves. Neither the
+profiles that keep every class a job names (komira-ai/jobscheduler#1597) nor the charge of a class's own largest peak
+when it kept no curve (#1598) pays that time: the night measured with both gives the same 1,190 host-seconds and the
+same row, since those compiles' own classes and target had no finished run, so there was no class to keep and no peak
+to charge. No curve read from recent runs foresees them; whether such jobs are spread across hosts, limited per pass
+before a reading, or charged otherwise is the owner's choice that section 9 of `curve-sum.md` names (a job whose own
+class has no run is read by its kin). The table is printed by `buck2 build //crates/js-cpu-replay:test`, as the
+output of the `placement_replay` test's action (`buck2 build //crates/js-cpu-replay:js-cpu-replay-0.1.0_6546e6b628
+--out <file>`, the action `buck2 uquery 'deps(//crates/js-cpu-replay:test, 1)'` names), under `the night:`. Over its cores a host stands
 1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645). Read the same way for CPU as well, the replay
 keeps hosts above capacity 10 host-seconds in each part and over their cores 880 and 1,550 host-seconds, but runs wait
 with room 8.7 times as long in the evening and 5.1 times at night, and the night's last run ends 3,755 s later (18,796 s
