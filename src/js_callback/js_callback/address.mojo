@@ -1,397 +1,359 @@
 # =============================================================================
-# address.mojo: an IP address of either family, and the reading of a callback
-# host as an address literal.
+# js_callback/address.mojo -- the addresses a callback may go to
+# =============================================================================
 #
-# The port of what the Rust crate gets from std (`IpAddr`, `str::parse`,
-# `Display`, `is_loopback`, `to_canonical`) and of `literal` and `numeric_v4`
-# in crates/js-callback/src/address.rs. komira's `net.dns.IpAddr` holds an IPv4
-# address only, so the callback has an `Address` of its own that covers IPv6.
+# The port of crates/js-callback/src/address.rs (docs/design/job-retry-and-
+# completion-callback.md, section 5.3): with no allow-list, the server must
+# never be turned against itself or its cluster, so every address a try would
+# connect to is judged here first.
 #
-# An IPv4 address is kept in the low 32 bits of `_lo` (first octet highest),
-# `_hi` zero; an IPv6 address is its high 64 bits in `_hi` and its low 64 bits
-# in `_lo`. `Address.parse` reads text as Rust's `str::parse::<IpAddr>` does:
-# one to four hex digits a group, one `::`, an IPv4 tail only where it fills
-# the last two groups, no zone id, no brackets, no leading zero in an IPv4
-# part.
+# - Admitted: global unicast addresses, and the private ranges 10.0.0.0/8,
+#   172.16.0.0/12, 192.168.0.0/16 and fc00::/7.
+# - Denied within them: 168.63.129.16 and fd00:ec2::254, where providers serve
+#   metadata outside the link-local range, and the cluster's own addresses.
+# - Denied by default: everything else (loopback, unspecified, 0.0.0.0/8,
+#   link-local, carrier-grade NAT, multicast, broadcast, the deprecated
+#   site-local fec0::/10, and the rest of the IANA special-purpose ranges).
+# - An IPv6 address that embeds an IPv4 one is judged by that IPv4 address
+#   alone: IPv4-mapped, IPv4-compatible, NAT64 (64:ff9b::/96, and 64:ff9b:1::/48
+#   read at each prefix length a translator may use within it), 6to4 and
+#   Teredo (its server and its client). Where it embeds more than one, each
+#   must be admitted.
+# - A numeric host (2130706433, 0x7f.1, 017700000001) is read as the address it
+#   names (`literal`), as the C library's address parser reads it.
+#
+# Differences from Rust: the cluster's addresses are a list behind a
+# `SpinMutex` (an address is added once; no ordering is needed), shared by
+# every copy of a rule through an `ArcPointer`, as Rust shares an
+# `Arc<RwLock<BTreeSet>>`; the ranges are built where they are used.
+#
+#   AddressRule(cluster)  /  AddressRule.default()
+#   .admit_loopback()  .add_cluster_address(address)  .admits(address)
 # =============================================================================
 
+from std.memory import ArcPointer
 
-struct Address(ImplicitlyCopyable, Copyable, Equatable, Movable, Writable):
-    """An IPv4 or IPv6 address. It writes as Rust's `IpAddr` does: IPv4
-    dotted, IPv6 in lower-case hex with the first longest run of two or more
-    zero groups written `::`, and an IPv4-mapped address with a dotted tail."""
+from sync import SpinMutex
 
-    var _hi: UInt64
-    var _lo: UInt64
-    var _is_v4: Bool
-
-    def __init__(out self, *, _is_v4: Bool, _hi: UInt64, _lo: UInt64):
-        self._is_v4 = _is_v4
-        self._hi = _hi
-        self._lo = _lo
-
-    @staticmethod
-    def v4(a: UInt8, b: UInt8, c: UInt8, d: UInt8) -> Self:
-        """The IPv4 address `a.b.c.d`."""
-        var value = (UInt64(a) << 24) | (UInt64(b) << 16) | (UInt64(c) << 8) | UInt64(d)
-        return Self(_is_v4=True, _hi=0, _lo=value)
-
-    @staticmethod
-    def v6(high: UInt64, low: UInt64) -> Self:
-        """The IPv6 address whose first 64 bits are `high` and last 64 bits
-        are `low`."""
-        return Self(_is_v4=False, _hi=high, _lo=low)
-
-    @staticmethod
-    def from_v4_be(v4_be: UInt32) -> Self:
-        """The IPv4 address komira's `net.dns.IpAddr` holds as `v4_be` (its
-        first octet in the lowest byte)."""
-        var value = (
-            ((UInt64(v4_be) & 0xFF) << 24)
-            | ((UInt64(v4_be) & 0xFF00) << 8)
-            | ((UInt64(v4_be) >> 8) & 0xFF00)
-            | (UInt64(v4_be) >> 24)
-        )
-        return Self(_is_v4=True, _hi=0, _lo=value)
-
-    @staticmethod
-    def parse(text: String) -> Optional[Address]:
-        """The address `text` writes, as Rust's `str::parse::<IpAddr>` reads
-        it, or none when it is not one."""
-        var bytes = text.as_bytes()
-        var pos = 0
-        var four = _read_v4(bytes, pos)
-        if four >= 0:
-            if pos == len(bytes):
-                return Optional[Address](Self._from_v4_value(four))
-            return Optional[Address]()
-        return _parse_v6(bytes)
-
-    @staticmethod
-    def _from_v4_value(value: Int) -> Self:
-        return Self(_is_v4=True, _hi=0, _lo=UInt64(value))
-
-    def is_v4(self) -> Bool:
-        """Whether this is an IPv4 address."""
-        return self._is_v4
-
-    def ipv4_be(self) -> UInt32:
-        """The low 32 bits of the address as komira's `net.dns.IpAddr` holds
-        an IPv4 address (its first octet in the lowest byte): the address
-        itself when it is IPv4."""
-        var value = self._lo
-        return UInt32(
-            ((value & 0xFF) << 24)
-            | ((value & 0xFF00) << 8)
-            | ((value >> 8) & 0xFF00)
-            | ((value >> 24) & 0xFF)
-        )
-
-    def is_loopback(self) -> Bool:
-        """Whether this is in `127.0.0.0/8` or is `::1`. An IPv4-mapped
-        loopback address is not."""
-        if self._is_v4:
-            return (self._lo >> 24) == 127
-        return self._hi == 0 and self._lo == 1
-
-    def to_canonical(self) -> Self:
-        """This address, or the IPv4 address it maps when it is IPv4-mapped
-        (`::ffff:a.b.c.d`). An IPv4-compatible or translated address stays as
-        it is."""
-        if not self._is_v4 and self._hi == 0 and (self._lo >> 32) == 0xFFFF:
-            return Self(_is_v4=True, _hi=0, _lo=self._lo & 0xFFFFFFFF)
-        return self
-
-    def _group(self, index: Int) -> Int:
-        """The 16-bit group `index` (0 to 7) of an IPv6 address."""
-        if index < 4:
-            return Int((self._hi >> UInt64(48 - 16 * index)) & 0xFFFF)
-        return Int((self._lo >> UInt64(48 - 16 * (index - 4))) & 0xFFFF)
-
-    def __eq__(self, other: Self) -> Bool:
-        """Whether both are the same address of the same family."""
-        return (
-            self._is_v4 == other._is_v4
-            and self._hi == other._hi
-            and self._lo == other._lo
-        )
-
-    def __ne__(self, other: Self) -> Bool:
-        """Whether they are different addresses."""
-        return not (self == other)
-
-    def write_to(self, mut writer: Some[Writer]):
-        """Writes the address as Rust's `Display` of `IpAddr` does."""
-        if self._is_v4:
-            _write_dotted(writer, UInt32(self._lo))
-            return
-        if self._hi == 0 and (self._lo >> 32) == 0xFFFF:
-            writer.write("::ffff:")
-            _write_dotted(writer, UInt32(self._lo & 0xFFFFFFFF))
-            return
-        var best_at = -1
-        var best_len = 0
-        var run_at = -1
-        var run_len = 0
-        for i in range(8):
-            if self._group(i) == 0:
-                if run_at < 0:
-                    run_at = i
-                    run_len = 0
-                run_len += 1
-                if run_len > best_len:
-                    best_len = run_len
-                    best_at = run_at
-            else:
-                run_at = -1
-        if best_len < 2:
-            best_at = -1
-        var i = 0
-        var after_group = False
-        while i < 8:
-            if i == best_at:
-                writer.write("::")
-                i += best_len
-                after_group = False
-                continue
-            if after_group:
-                writer.write(":")
-            _write_hex(writer, self._group(i))
-            after_group = True
-            i += 1
+from .ip import IpAddr
 
 
-def _write_dotted(mut writer: Some[Writer], value: UInt32):
-    """Writes the IPv4 address `value` (first octet highest) dotted."""
-    writer.write(
-        Int((value >> 24) & 0xFF),
-        ".",
-        Int((value >> 16) & 0xFF),
-        ".",
-        Int((value >> 8) & 0xFF),
-        ".",
-        Int(value & 0xFF),
-    )
+struct _Range4(Copyable, Movable):
+    """A range of IPv4 addresses: its first address and its prefix length (1 to
+    32)."""
+
+    var first: UInt32
+    var length: Int
+
+    def __init__(out self, first: UInt32, length: Int):
+        self.first = first
+        self.length = length
 
 
-def _write_hex(mut writer: Some[Writer], value: Int):
-    """Writes `value` (0 to 65535) in lower-case hex with no leading zero."""
-    var digits = "0123456789abcdef".as_bytes()
-    var started = False
-    for shift in range(3, -1, -1):
-        var nibble = (value >> (4 * shift)) & 0xF
-        if nibble != 0 or started or shift == 0:
-            started = True
-            writer.write(chr(Int(digits[nibble])))
+struct _Range6(Copyable, Movable):
+    """A range of IPv6 addresses: its first address (two words) and its prefix
+    length (1 to 128)."""
+
+    var hi: UInt64
+    var lo: UInt64
+    var length: Int
+
+    def __init__(out self, hi: UInt64, lo: UInt64, length: Int):
+        self.hi = hi
+        self.lo = lo
+        self.length = length
 
 
-# ------------------------------------------------------------------ parsing
+def _q(a: UInt32, b: UInt32, c: UInt32, d: UInt32) -> UInt32:
+    return (a << 24) | (b << 16) | (c << 8) | d
 
 
-def _digit(c: UInt8, radix: Int) -> Int:
-    """The value of the digit `c` in `radix` (10 or 16, or 8), or -1."""
-    var value = -1
-    if c >= 0x30 and c <= 0x39:
-        value = Int(c) - 0x30
-    elif c >= 0x61 and c <= 0x66:
-        value = Int(c) - 0x61 + 10
-    elif c >= 0x41 and c <= 0x46:
-        value = Int(c) - 0x41 + 10
-    if value >= radix:
-        return -1
-    return value
-
-
-def _read_char(bytes: Span[UInt8, _], mut pos: Int, want: UInt8) -> Bool:
-    """Reads `want` at `pos` and moves past it, or says no and stays."""
-    if pos < len(bytes) and bytes[pos] == want:
-        pos += 1
-        return True
-    return False
-
-
-def _read_number(
-    bytes: Span[UInt8, _],
-    mut pos: Int,
-    radix: Int,
-    max_digits: Int,
-    allow_zero_prefix: Bool,
-    limit: Int,
-) -> Int:
-    """The number of at most `max_digits` digits in `radix` at `pos` that is at
-    most `limit` (and, unless `allow_zero_prefix`, has no leading zero before
-    another digit), moving `pos` past it; -1, `pos` unmoved, otherwise."""
-    var at = pos
-    var value = 0
-    var count = 0
-    var leading_zero = at < len(bytes) and bytes[at] == 0x30
-    while at < len(bytes):
-        var digit = _digit(bytes[at], radix)
-        if digit < 0:
-            break
-        value = value * radix + digit
-        if value > limit:
-            return -1
-        count += 1
-        if count > max_digits:
-            return -1
-        at += 1
-    if count == 0:
-        return -1
-    if not allow_zero_prefix and leading_zero and count > 1:
-        return -1
-    pos = at
-    return value
-
-
-def _read_v4(bytes: Span[UInt8, _], mut pos: Int) -> Int:
-    """The IPv4 dotted quad at `pos` as a number (first octet highest), moving
-    `pos` past it; -1, `pos` unmoved, when there is none."""
-    var at = pos
-    var value = 0
-    for i in range(4):
-        if i > 0 and not _read_char(bytes, at, 0x2E):
-            return -1
-        var octet = _read_number(bytes, at, 10, 3, False, 255)
-        if octet < 0:
-            return -1
-        value = value * 256 + octet
-    pos = at
-    return value
-
-
-def _read_groups(
-    bytes: Span[UInt8, _], mut pos: Int, mut groups: List[Int], limit: Int
-) -> Int:
-    """Reads up to `limit` colon-separated groups into `groups`, a dotted IPv4
-    tail counting as two when at least two places are left. The answer is the
-    number of groups read times two, plus one when the last of them was an
-    IPv4 tail."""
-    var i = 0
-    while i < limit:
-        if i < limit - 1:
-            var probe = pos
-            var separated = True
-            if i > 0:
-                separated = _read_char(bytes, probe, 0x3A)
-            if separated:
-                var four = _read_v4(bytes, probe)
-                if four >= 0:
-                    groups[i] = four >> 16
-                    groups[i + 1] = four & 0xFFFF
-                    pos = probe
-                    return (i + 2) * 2 + 1
-        var at = pos
-        if i > 0 and not _read_char(bytes, at, 0x3A):
-            return i * 2
-        var group = _read_number(bytes, at, 16, 4, True, 0xFFFF)
-        if group < 0:
-            return i * 2
-        groups[i] = group
-        pos = at
-        i += 1
-    return limit * 2
-
-
-def _zeros(count: Int) -> List[Int]:
-    var out = List[Int]()
-    for _ in range(count):
-        out.append(0)
+def _denied_v4() -> List[_Range4]:
+    """The IPv4 addresses denied. Every address outside them is global unicast
+    or private, and is admitted."""
+    var out = List[_Range4]()
+    out.append(_Range4(_q(0, 0, 0, 0), 8))  # "this network"
+    out.append(_Range4(_q(100, 64, 0, 0), 10))  # carrier-grade NAT
+    out.append(_Range4(_q(127, 0, 0, 0), 8))  # loopback
+    out.append(_Range4(_q(168, 63, 129, 16), 32))  # a provider's metadata
+    out.append(_Range4(_q(169, 254, 0, 0), 16))  # link-local
+    out.append(_Range4(_q(192, 0, 0, 0), 24))  # IETF protocol assignments
+    out.append(_Range4(_q(192, 0, 2, 0), 24))  # TEST-NET-1
+    out.append(_Range4(_q(192, 31, 196, 0), 24))  # AS112
+    out.append(_Range4(_q(192, 52, 193, 0), 24))  # AMT
+    out.append(_Range4(_q(192, 88, 99, 0), 24))  # 6to4 relay anycast
+    out.append(_Range4(_q(192, 175, 48, 0), 24))  # AS112 direct delegation
+    out.append(_Range4(_q(198, 18, 0, 0), 15))  # benchmarking
+    out.append(_Range4(_q(198, 51, 100, 0), 24))  # TEST-NET-2
+    out.append(_Range4(_q(203, 0, 113, 0), 24))  # TEST-NET-3
+    out.append(_Range4(_q(224, 0, 0, 0), 4))  # multicast
+    out.append(_Range4(_q(240, 0, 0, 0), 4))  # reserved, broadcast among it
     return out^
 
 
-def _parse_v6(bytes: Span[UInt8, _]) -> Optional[Address]:
-    """The IPv6 address `bytes` is all of, as Rust's `Ipv6Addr::from_str`
-    reads one, or none."""
-    var pos = 0
-    var groups = _zeros(8)
-    var head = _read_groups(bytes, pos, groups, 8)
-    var head_size = head // 2
-    if head_size != 8:
-        if head % 2 == 1:
-            return Optional[Address]()
-        if not _read_char(bytes, pos, 0x3A) or not _read_char(bytes, pos, 0x3A):
-            return Optional[Address]()
-        var tail = _zeros(7)
-        var tail_size = _read_groups(bytes, pos, tail, 8 - (head_size + 1)) // 2
-        for i in range(tail_size):
-            groups[8 - tail_size + i] = tail[i]
-    if pos != len(bytes):
-        return Optional[Address]()
-    var high = UInt64(0)
-    var low = UInt64(0)
-    for i in range(4):
-        high = (high << 16) | UInt64(groups[i])
-        low = (low << 16) | UInt64(groups[4 + i])
-    return Optional[Address](Address.v6(high, low))
+def _admitted_v6() -> List[_Range6]:
+    """The IPv6 addresses that may be admitted: global unicast and unique
+    local."""
+    var out = List[_Range6]()
+    out.append(_Range6(0x2000000000000000, 0, 3))
+    out.append(_Range6(0xFC00000000000000, 0, 7))
+    return out^
 
 
-def _part_number(bytes: Span[UInt8, _], start: Int, end: Int) -> Int:
-    """The value of the part `bytes[start:end]` of a numeric IPv4 host:
-    hexadecimal after `0x`, octal after a leading `0`, else decimal; -1 when it
-    is not one or is far past 32 bits."""
-    var radix = 10
-    var first = start
-    if end - start >= 2 and bytes[start] == 0x30 and (bytes[start + 1] == 0x78 or bytes[start + 1] == 0x58):
+def _denied_v6() -> List[_Range6]:
+    """The IPv6 addresses denied within the admitted ones."""
+    var out = List[_Range6]()
+    # IETF protocol assignments (Teredo among them is judged by its IPv4
+    # addresses first).
+    out.append(_Range6(0x2001000000000000, 0, 23))
+    out.append(_Range6(0x20010DB800000000, 0, 32))  # documentation
+    out.append(_Range6(0x2620004F80000000, 0, 48))  # AS112 direct delegation
+    out.append(_Range6(0x3FFF000000000000, 0, 20))  # documentation
+    # A provider's metadata address, inside fc00::/7.
+    out.append(_Range6(0xFD000EC200000000, 0x254, 128))
+    return out^
+
+
+def _within4(address: UInt32, r: _Range4) -> Bool:
+    """Whether `address` lies in `range`."""
+    return ((address ^ r.first) >> UInt32(32 - r.length)) == 0
+
+
+def _within6(address: IpAddr, r: _Range6) -> Bool:
+    """Whether `address` lies in `range`."""
+    if r.length <= 64:
+        return ((address.hi() ^ r.hi) >> UInt64(64 - r.length)) == 0
+    return address.hi() == r.hi and (
+        (address.lo() ^ r.lo) >> UInt64(128 - r.length)
+    ) == 0
+
+
+def _v4_of(value: UInt64) -> IpAddr:
+    """The low 32 bits of `value` as an IPv4 address."""
+    return IpAddr.from_u32(UInt32(value & 0xFFFFFFFF))
+
+
+def _judged_by(address: IpAddr) -> List[IpAddr]:
+    """The addresses `address` is judged by: each IPv4 address an IPv6 address
+    embeds, or else `address` itself."""
+    var out = List[IpAddr]()
+    if not address.is_v6():
+        out.append(address.copy())
+        return out^
+    var hi = address.hi()
+    var lo = address.lo()
+    # The 96-bit prefixes whose last 32 bits are an IPv4 address: IPv4-mapped,
+    # IPv4-compatible and the NAT64 well-known prefix.
+    if (
+        _within6(address, _Range6(0, 0xFFFF00000000, 96))
+        or _within6(address, _Range6(0, 0, 96))
+        or _within6(address, _Range6(0x0064FF9B00000000, 0, 96))
+    ):
+        out.append(_v4_of(lo))
+    elif _within6(address, _Range6(0x2002000000000000, 0, 16)):
+        # 6to4: the IPv4 address follows the first 16 bits.
+        out.append(_v4_of(hi >> 16))
+    elif _within6(address, _Range6(0x2001000000000000, 0, 32)):
+        # Teredo: the server's IPv4 address follows the first 32 bits, and the
+        # client's, with every bit inverted, is the last 32.
+        out.append(_v4_of(hi))
+        out.append(_v4_of(~lo))
+    elif _within6(address, _Range6(0x0064FF9B00010000, 0, 48)):
+        # NAT64 for local use, within which a translator may use a prefix of
+        # 48, 56, 64 or 96 bits (RFC 6052, section 2.2). Bits 64 to 71 are
+        # empty; without them, a prefix of n bits puts the IPv4 address in
+        # the 32 bits after the first n of the 120 left. `squeezed` is those
+        # 120 bits as two words.
+        var squeezed_hi = hi >> 8
+        var squeezed_lo = (hi << 56) | (lo & 0xFFFFFFFFFFFFFF)
+        out.append(_v4_of((squeezed_lo >> 40) | (squeezed_hi << 24)))
+        out.append(_v4_of(squeezed_lo >> 32))
+        out.append(_v4_of(squeezed_lo >> 24))
+        out.append(_v4_of(lo))
+    else:
+        out.append(address.copy())
+    return out^
+
+
+def _in_admitted_range(address: IpAddr) -> Bool:
+    """Whether `address`, which embeds no other, is global unicast or private,
+    and none of the addresses denied within those."""
+    if not address.is_v6():
+        for r in _denied_v4():
+            if _within4(address.low32(), r):
+                return False
+        return True
+    var admitted = False
+    for r in _admitted_v6():
+        if _within6(address, r):
+            admitted = True
+    if not admitted:
+        return False
+    for r in _denied_v6():
+        if _within6(address, r):
+            return False
+    return True
+
+
+struct _Cluster(Movable):
+    """The cluster's own addresses, which every copy of a rule shares."""
+
+    var lock: SpinMutex
+    var members: List[IpAddr]
+
+    def __init__(out self):
+        self.lock = SpinMutex()
+        self.members = List[IpAddr]()
+
+
+struct AddressRule(Copyable, Movable):
+    """The addresses a callback may be sent to, as section 5.3 of the design
+    draws them, and the cluster's own addresses, which it never may.
+
+    A copy shares the set of cluster addresses, so an address the server
+    learns after it built the sender (`add_cluster_address`) is denied from
+    then on."""
+
+    var _cluster: ArcPointer[_Cluster]
+    var _loopback: Bool
+
+    def __init__(out self, cluster: List[IpAddr]):
+        """The rule of section 5.3, with `cluster` as the cluster's own
+        addresses: this instance's listen addresses, the store host's
+        resolved addresses and the peer address each host's heartbeat arrives
+        from. An IPv4-mapped address among them is kept as the IPv4 address it
+        maps."""
+        self._cluster = ArcPointer[_Cluster](_Cluster())
+        self._loopback = False
+        for one in cluster:
+            self.add_cluster_address(one)
+
+    @staticmethod
+    def default() -> Self:
+        """The rule with no cluster addresses: what the job service's submit
+        context holds until it is given another (`AddressRule::new([])`)."""
+        return Self(List[IpAddr]())
+
+    def admit_loopback(var self) -> Self:
+        """This rule, but admitting the loopback addresses `127.0.0.0/8` and
+        `::1` as written, whatever else it says of them: the rule a test's
+        sender uses to reach a receiver that listens on loopback. The server
+        never uses it."""
+        self._loopback = True
+        return self^
+
+    def add_cluster_address(self, address: IpAddr):
+        """Denies `address` from now on, as one of the cluster's own, in this
+        rule and in every copy of it. An IPv4-mapped address (a peer seen on
+        a dual-stack listener) is kept as the IPv4 address it maps, so either
+        spelling is denied."""
+        var canonical = address.to_canonical()
+        self._cluster[].lock.lock()
+        var known = False
+        for one in self._cluster[].members:
+            if one == canonical:
+                known = True
+        if not known:
+            self._cluster[].members.append(canonical^)
+        self._cluster[].lock.unlock()
+
+    def _in_cluster(self, address: IpAddr) -> Bool:
+        self._cluster[].lock.lock()
+        var found = False
+        for one in self._cluster[].members:
+            if one == address:
+                found = True
+        self._cluster[].lock.unlock()
+        return found
+
+    def admits(self, address: IpAddr) -> Bool:
+        """Whether a callback may be sent to `address`."""
+        if self._loopback and address.is_loopback():
+            return True
+        if self._in_cluster(address):
+            return False
+        for one in _judged_by(address):
+            if self._in_cluster(one) or not _in_admitted_range(one):
+                return False
+        return True
+
+
+def _number(part: List[UInt8]) -> Optional[UInt64]:
+    """The value of one part of a numeric IPv4 host: hexadecimal after `0x`,
+    octal after a leading `0`, else decimal."""
+    var radix = UInt64(10)
+    var start = 0
+    var n = len(part)
+    if n >= 2 and part[0] == 48 and (part[1] == 120 or part[1] == 88):
         radix = 16
-        first = start + 2
-    elif end - start > 1 and bytes[start] == 0x30:
+        start = 2
+    elif n > 1 and part[0] == 48:
         radix = 8
-        first = start + 1
-    if first == end:
-        return -1
-    var value = 0
-    for i in range(first, end):
-        var digit = _digit(bytes[i], radix)
-        if digit < 0:
-            return -1
+        start = 1
+    if start == n:
+        return None
+    var value = UInt64(0)
+    for i in range(start, n):
+        var byte = part[i]
+        var digit = UInt64(0)
+        if byte >= 48 and byte <= 57:
+            digit = UInt64(byte - 48)
+        elif byte >= 97 and byte <= 102:
+            digit = UInt64(byte - 87)
+        elif byte >= 65 and byte <= 70:
+            digit = UInt64(byte - 55)
+        else:
+            return None
+        if digit >= radix:
+            return None
+        if value > (UInt64.MAX - digit) // radix:
+            return None
         value = value * radix + digit
-        if value > 0xFFFFFFFFFFF:
-            return -1
     return value
 
 
-def _numeric_v4(bytes: Span[UInt8, _]) -> Optional[Address]:
-    """The IPv4 address a host names in `inet_aton`'s forms: one to four
-    parts, the last filling the bytes left."""
-    var parts = List[Int]()
-    var start = 0
-    for i in range(len(bytes) + 1):
-        if i == len(bytes) or bytes[i] == 0x2E:
-            var number = _part_number(bytes, start, i)
-            if number < 0:
-                return Optional[Address]()
-            parts.append(number)
-            if len(parts) > 4:
-                return Optional[Address]()
-            start = i + 1
+def _numeric_v4(host: Span[UInt8, _]) -> Optional[IpAddr]:
+    """The IPv4 address `host` names in `inet_aton`'s forms, if it is one."""
+    var parts = List[UInt64]()
+    var current = List[UInt8]()
+    for i in range(len(host) + 1):
+        if i < len(host) and host[i] != 46:
+            current.append(host[i])
+            continue
+        var value = _number(current)
+        if not value:
+            return None
+        parts.append(value.value())
+        current = List[UInt8]()
+    if len(parts) > 4:
+        return None
+    var last = parts[len(parts) - 1]
     var leading = len(parts) - 1
-    var room = 8 * (4 - leading)
-    var high = 0
+    var room = UInt64(8 * (4 - leading))
+    var high = UInt64(0)
     for i in range(leading):
         if parts[i] > 0xFF:
-            return Optional[Address]()
+            return None
         high = (high << 8) | parts[i]
-    var last = parts[leading]
-    if last >= (1 << room):
-        return Optional[Address]()
-    return Optional[Address](Address._from_v4_value((high << room) | last))
+    if (last >> room) != 0:
+        return None
+    return IpAddr.from_u32(UInt32(((high << room) | last) & 0xFFFFFFFF))
 
 
-def parse_host_literal(host: String) -> Optional[Address]:
+def literal(host: String) -> Optional[IpAddr]:
     """The address `host` names when it is a literal rather than a name: an
     IPv6 address, in brackets or not, or an IPv4 address in any form the C
     library's `inet_aton` reads (one to four parts, each decimal, octal after a
-    leading `0`, or hexadecimal after `0x`, the last filling the bytes left).
-    None for a name, which only a lookup turns into addresses."""
+    leading `0`, or hexadecimal after `0x`, the last filling the bytes left)."""
     var bytes = host.as_bytes()
-    var first = 0
-    var end = len(bytes)
-    if end >= 2 and bytes[0] == 0x5B and bytes[end - 1] == 0x5D:
-        first = 1
-        end -= 1
-    var bare = bytes[first:end]
-    var v6 = _parse_v6(bare)
+    var n = len(bytes)
+    var bare = String(host)
+    if n >= 2 and bytes[0] == 91 and bytes[n - 1] == 93:
+        bare = String(unsafe_from_utf8=bytes[1 : n - 1])
+    var v6 = False
+    for byte in bare.as_bytes():
+        if byte == 58:
+            v6 = True
     if v6:
-        return v6
-    return _numeric_v4(bare)
+        return IpAddr.parse(bare)
+    return _numeric_v4(bare.as_bytes())

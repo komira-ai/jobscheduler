@@ -11,6 +11,10 @@
 //! weigh about alike (no assertion rests on their being equal). Host `a`, whose agent reports a
 //! cap on its jobs and a swap with zswap on, has 20 GiB bookable and no reading is ever heard of
 //! it, so its sum is its jobs' terms alone.
+//!
+//! The rule above holds for a job of a class whose curve reads it at every age it runs. A job read
+//! by its own class's curve that outlives every run of its class is 0 past their end in the sum it
+//! was admitted against and its class's flat figure once older; the last test shows that rise.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -170,4 +174,58 @@ fn a_burst_placed_to_the_limit_is_not_counted_above_the_sum_it_was_checked_again
          {LIMIT} byte limit; later (ms on, peak bytes, ms ahead): {later:?}",
         placed.len(),
     );
+}
+
+/// What host `a`'s memory sum charges its jobs now, as the last pass ended, over every job of it:
+/// each term at offset 0, the readings' correction left out (`SchedPlacer::memory_terms`).
+fn charged_now_on_a(placer: &SchedPlacer) -> u64 {
+    let terms = placer.memory_terms(&host("a")).unwrap();
+    terms.iter().map(|(_, curve)| curve.value_at(0)).sum()
+}
+
+/// Asserts what a burst of an action whose runs peak at different offsets is charged once it has
+/// outlived them, against the sum it was admitted against. `mixed` keeps two runs of 60 s: one
+/// holds 8 GiB for its first 30 s and 1 GiB after, the other 1 GiB and then 8 GiB. Its curve is the
+/// mean of the two, 4.5 GiB for 60 s and nothing after; its flat figure is the mean of their peaks,
+/// 8 GiB. The first pass places four (18 GiB of the 20 GiB limit) and refuses a fifth as
+/// `memory-curve`. 30 s on, the four are charged no more than the sum checked. 61 s on, past every
+/// run of their class, each is charged its flat 8 GiB for as long as it runs: 32 GiB, where the
+/// curves they were admitted with give 0 at that age, and above the limit. This is the effect of the
+/// rule of `docs/design/curve-sum.md` for a job read by its own class's curve, which the placement
+/// replay measures on the farm's runs (`docs/design/placement-replay.md`, section 3).
+#[test]
+fn a_burst_whose_runs_peak_apart_is_charged_above_the_sum_it_was_admitted_against_once_past_them() {
+    let tables = Tables::new();
+    tables.set_ms(NOW_MS);
+    let (placer, clock) = placer();
+    let early = [vec![8_192; 30], vec![1_024; 30]].concat();
+    let late = [vec![1_024; 30], vec![8_192; 30]].concat();
+    teach_mixed(&placer, &[early, late]);
+    let queued: Vec<String> = (1..=6).map(|n| format!("apart-{n:02}")).collect();
+    for id in &queued {
+        queued_of(&tables, id, "mixed");
+    }
+    let told = Told::default();
+    let placed = pass(&placer, &tables, &told);
+    assert_eq!(placed.len(), 4, "{placed:?}");
+    assert!(told.refused.borrow().contains(&"memory-curve"));
+    let (checked, _) = peak_of_a(&placer);
+    assert!(checked <= LIMIT, "{checked}");
+    for id in &placed {
+        let starting = (JobState::Placed, JobState::Starting);
+        tables.jobs.transition(id, starting.0, starting.1).unwrap();
+        let running = (JobState::Starting, JobState::Running);
+        tables.jobs.transition(id, running.0, running.1).unwrap();
+    }
+    let mut charged = Vec::new();
+    for after_ms in [30_000, 61_000] {
+        tables.set_ms(NOW_MS + after_ms);
+        clock.set(Timestamp::from_millis(NOW_MS + after_ms));
+        let again = pass(&placer, &tables, &Told::default());
+        assert_eq!(again, Vec::<JobId>::new(), "{after_ms} ms on");
+        charged.push(charged_now_on_a(&placer));
+    }
+    assert!(charged[0] <= checked, "{charged:?} against {checked}");
+    assert_eq!(charged[1], 4 * 8 * GIB);
+    assert!(charged[1] > LIMIT);
 }

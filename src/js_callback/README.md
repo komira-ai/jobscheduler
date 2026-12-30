@@ -1,71 +1,91 @@
 # js_callback
 
-A job's completion callback, in Mojo (`docs/design/mojo-jobscheduler.md`, step J31): the port of the Rust crate
-`js-callback`. One bare POST with an empty body, signed in the Standard Webhooks form with the key the job's submitter
-gave, to the URL it gave, once the job reaches its final state.
+A job's completion callback, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.2 and steps J28 and J31): the port of
+the Rust crate `js-callback` (`crates/js-callback`) with its tests. A callback is one bare POST with an empty body, signed
+in the Standard Webhooks form with the key the job's submitter gave, to the URL it gave, once the job reaches its final
+state. No configuration key or flag is added.
 
-- `check_url`, `CallbackUrl`, `UrlError` and `MAX_URL_LEN`: the form check of a callback URL at submit (https, a host,
-  an optional port, no userinfo, no fragment, at most 2048 bytes). A refusal and the text form of a `CallbackUrl` never
-  repeat the URL's path or query.
-- `sign`, `signature`, `mint_webhook_id` and `WEBHOOK_ID_BYTES`: the `webhook-signature` value (`v1,` and the base64 of
-  HMAC-SHA256 of `id.timestamp.`) and the `webhook-id`.
-- `Address` and `parse_host_literal`: an IPv4 or IPv6 address (komira's `net` holds IPv4 only) and the reading of a
-  host as an address literal as `inet_aton` reads it (`2130706433` and `0x7f.1` are `127.0.0.1`).
-- `AddressRule`: the addresses a callback may be sent to. A copy shares the cluster's own addresses, so one learned
-  later is denied by every copy.
-- `Resolve`, `ResolveError` and `SystemResolver`: how a name becomes addresses. The system resolver is komira's
-  `getaddrinfo`, IPv4 only, and bounded by the system resolver's own time limits, not by the limit it is passed.
-- `Sender`, `TcpSource` and `KernelTcpSource`: one try. It judges every address of the answer before it dials any, dials
-  the first IPv4 address on the URL's port with the URL's host as the TLS name, follows no redirect and never reads the
-  answer's body: 2xx is `Delivered`, 410 `Abandoned`, anything else `Failed`, and a refused address is
-  `Failed(RefusedAddress)` with nothing dialled. An answer with no IPv4 address is `Failed`.
-- `SigningKey`, `CallbackAnswer` and `FailureClass`, re-exported from `js_types`.
+Step J28 is the submit-time part (`src/url.rs` and `src/address.rs`): whether a text is a callback URL, and which
+addresses a callback may be sent to. Step J31 is the send (`src/sign.rs`, `src/resolve.rs`, `src/sender.rs`): the
+signature, how a name becomes addresses, and one try.
 
-komira's client sends `User-Agent: komira-http/1.0` with every request and cannot send none; it carries nothing of the
-job.
+| Module | What it holds |
+|---|---|
+| `js_callback.ip` | `IpAddr`: an IPv4 or IPv6 address, its parse from text (as Rust's `FromStr`), `is_loopback`, `to_canonical`, `display` (Rust's `Display` text; `write_to` writes IPv6 as eight groups) |
+| `js_callback.url` | `check_url`, `CallbackUrl` (`as_str`, `host`, `port`, `literal`), `UrlError` (`code`), `MAX_URL_LEN` |
+| `js_callback.address` | `AddressRule` (`admits`, `admit_loopback`, `add_cluster_address`, `default`) and `literal` |
+| `js_callback.sign` | `sign`, `signature`, `mint_webhook_id`, `WEBHOOK_ID_BYTES` |
+| `js_callback.resolve` | `Resolve`, `ResolveError`, `SystemResolver` |
+| `js_callback.sender` | `Sender`, `TcpSource`, `KernelTcpSource` |
+
+`SigningKey`, `CallbackAnswer` and `FailureClass` are defined in `js_types` and re-exported.
+
+komira's `net.dns.IpAddr` holds IPv4 only, and the rule judges IPv6 ranges, so the package has its own `IpAddr`.
+
+The resolver is komira's `getaddrinfo`, IPv4 only, and bounded by the system resolver's own time limits, not by the limit it
+is passed. The sender judges every address of an answer before it dials any, dials the first IPv4 address on the URL's port
+with the URL's host as the TLS name, follows no redirect and never reads the answer's body: 2xx is `Delivered`, 410
+`Abandoned`, anything else `Failed`, and a refused address is `Failed(RefusedAddress)` with nothing dialled. An answer with
+no IPv4 address is `Failed`. komira's client sends `User-Agent: komira-http/1.0` with every request and cannot send none yet; the value carries nothing of the job, and `test_the_request_is_a_bare_signed_post` (which expects no `User-Agent`) fails until komira's client can send none.
 
 The examples below are built and run as tests with the package.
 
-## A callback URL is checked, and never repeated
+## The form of a URL
+
+A callback URL is at most 2048 bytes of printable ASCII with no space, the scheme `https` in any case, a host, an
+optional port of 1 to 65535 (443 when none), no userinfo and no fragment. The checks run in that order and the first
+fault is named; a refusal never repeats the URL, and a `CallbackUrl` writes its host alone.
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_true -->
 ```mojo
 from js_callback import UrlError, check_url
 
-var url = check_url("https://hooks.example:8443/js-done/ref-7?x=1")
-assert_equal(url.host(), "hooks.example")
-assert_equal(Int(url.port()), 8443)
-assert_equal(String(url), 'CallbackUrl { host: "hooks.example", .. }')
+var url = check_url("HTTPS://Hooks.Example:8443/js-done/ref-7?token=t")
+assert_equal(url.host(), "Hooks.Example")
+assert_equal(url.port(), 8443)
+assert_equal(String(url), 'CallbackUrl { host: "Hooks.Example", .. }')
+assert_equal(check_url("https://hooks.example/x").port(), 443)
 
-var refused = False
+var fault = UrlError.userinfo()
 try:
-    _ = check_url("http://hooks.example/")
+    _ = check_url("https://user:pw@hooks.example/")
 except e:
-    refused = e == UrlError.NotHttps
-    assert_equal(String(e), "a callback URL is https")
-assert_true(refused)
+    fault = e
+assert_equal(fault.code(), "userinfo")
+assert_equal(String(fault), "a callback URL has no userinfo")
 ```
 
-## A numeric host is the address it names, and the rule refuses inward ones
+A host that is a number is an address: `literal` reads it as the C library does, so `2130706433` and `0x7f.1` are
+`127.0.0.1`.
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
 ```mojo
-from js_callback import Address, AddressRule, check_url
+from js_callback import AddressRule, IpAddr, check_url
 
-var url = check_url("https://0x7f.1/x")
-var named = url.literal()
-assert_true(Bool(named))
-assert_equal(String(named.value()), "127.0.0.1")
+var url = check_url("https://0x7f.1:8443/x")
+assert_equal(url.literal().value(), IpAddr.v4(127, 0, 0, 1))
+assert_false(AddressRule.default().admits(url.literal().value()))
+assert_false(Bool(check_url("https://hooks.example/").literal()))
+```
 
-var rule = AddressRule(List[Address]())
-assert_false(rule.admits(named.value()))
-assert_false(rule.admits(Address.v4(169, 254, 169, 254)))
-assert_true(rule.admits(Address.v4(8, 8, 8, 8)))
+## The address rule
 
-# An address the server learns later is denied by every copy of the rule.
+Global unicast and the private ranges are admitted; loopback, link-local, carrier-grade NAT, the documentation and
+special-purpose ranges, the providers' metadata addresses and the cluster's own addresses are denied. An IPv6 address
+that embeds an IPv4 one (IPv4-mapped, NAT64, 6to4, Teredo) is judged by the IPv4 address. A copy of a rule shares the
+cluster's addresses, so one learned later is denied everywhere.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_callback import AddressRule, IpAddr
+
+var rule = AddressRule.default()
 var held = rule.copy()
-rule.add_cluster_address(Address.v4(8, 8, 8, 8))
-assert_false(held.admits(Address.v4(8, 8, 8, 8)))
+assert_true(rule.admits(IpAddr.v4(8, 8, 8, 8)))
+assert_false(rule.admits(IpAddr.v4(169, 254, 169, 254)))
+rule.add_cluster_address(IpAddr.v4(10, 1, 2, 3))
+assert_false(held.admits(IpAddr.v4(10, 1, 2, 3)))
+assert_true(held.admits(IpAddr.v4(10, 1, 2, 4)))
 ```
 
 ## A call is signed in the Standard Webhooks form

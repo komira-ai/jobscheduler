@@ -1,10 +1,10 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
-# A job's completion callback, in Mojo (docs/design/mojo-jobscheduler.md, step J31): the port of the Rust crate
-# `js-callback`. The package holds the URL rule (`check_url`), the address rule against DNS rebinding (`AddressRule`, and
-# the `Address` type that covers IPv4 and IPv6, which komira's `net` does not), Standard Webhooks signing (`sign`,
-# `mint_webhook_id`), the resolver trait (`Resolve`, `SystemResolver`) and one try (`Sender`: no proxy, no redirect, no
-# body read, a time limit) on komira's `http_client`.
+# A job's completion callback, in Mojo (docs/design/mojo-jobscheduler.md, section 2.2 and steps J28 and J31): the port of
+# the Rust crate `js-callback`. The package holds the form of a callback URL (`check_url`), the rule of the addresses a
+# callback may go to (`AddressRule`, over the package's own IPv4 and IPv6 `IpAddr`, which komira's `net` does not cover),
+# Standard Webhooks signing (`sign`, `mint_webhook_id`), the resolver trait (`Resolve`, `SystemResolver`) and one try
+# (`Sender`: no proxy, no redirect, no body read, a time limit) on komira's `http_client`.
 #
 # `buck2 build //src/js_callback:js_callback` runs every test of `test_srcs` and the examples of README.md, and makes the
 # package only once they all pass.
@@ -66,8 +66,10 @@ mojo_library(
         "komira//third_party/s2n-tls:s2n",
     ],
     test_srcs = [
+        "tests/test_address.mojo",
         "tests/test_address_rule.mojo",
         "tests/test_address_text.mojo",
+        "tests/test_ip.mojo",
         "tests/test_resolve.mojo",
         "tests/test_sender_https.mojo",
         "tests/test_sender_refusals.mojo",

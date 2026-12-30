@@ -52,17 +52,29 @@ from http_core.tls import tls_init
 from http_core.transport.io_stream import Connector
 from http_core.transport.kernel_tcp import KernelTcpConnector
 from js_types import CallbackAnswer, FailureClass, SigningKey
-from net.dns import IpAddr
+from net.dns import IpAddr as NetIpAddr
 
-from .address import Address
+from .address import AddressRule
+from .ip import IpAddr
 from .resolve import Resolve
-from .rule import AddressRule
 from .sign import sign
 from .url import CallbackUrl
 
 comptime _Rt = BlockingRuntime[NoopSink]
 # The address family of an IPv4 address in komira's `net.dns.IpAddr`.
 comptime _AF_INET = Int32(2)
+
+
+def _swap32(value: UInt32) -> UInt32:
+    """`value` with its four bytes reversed: komira's `net.dns.IpAddr` holds an
+    IPv4 address with its first octet in the lowest byte, `IpAddr` with the
+    first octet in the highest."""
+    return (
+        ((value & 0xFF) << 24)
+        | ((value & 0xFF00) << 8)
+        | ((value >> 8) & 0xFF00)
+        | (value >> 24)
+    )
 
 
 trait TcpSource(Movable, Deinitable):
@@ -107,7 +119,7 @@ def _post[
     T: Connector
 ](
     var tcp: T,
-    address: Address,
+    address: IpAddr,
     var trust: TlsTrust,
     limit_ns: UInt64,
     url: CallbackUrl,
@@ -136,7 +148,7 @@ def _post[
     var tls = ClientTlsConnector[T](tcp^, trust^)
     tls.set_handshake_deadline_us(Int64(micros))
     var judged = JudgedAddressConnector[ClientTlsConnector[T]](
-        tls^, IpAddr(_AF_INET, address.ipv4_be())
+        tls^, NetIpAddr(_AF_INET, _swap32(address.low32()))
     )
     var client = HttpClient[JudgedAddressConnector[ClientTlsConnector[T]]](
         config, judged^
@@ -190,10 +202,10 @@ struct Sender[R: Resolve, S: TcpSource](Movable, Deinitable):
         headers `webhook-id` (`webhook_id`), `webhook-timestamp` (`timestamp`,
         seconds since the epoch) and `webhook-signature` (`sign` under `key`),
         and says what the answer means."""
-        var found = List[Address]()
+        var found = List[IpAddr]()
         var literal = url.literal()
         if literal:
-            found.append(literal.value())
+            found.append(literal.value().copy())
         else:
             var within = self._limit_ns
             if within < 1:
@@ -205,10 +217,10 @@ struct Sender[R: Resolve, S: TcpSource](Movable, Deinitable):
         for ref one in found:
             if not self._rule.admits(one):
                 return CallbackAnswer.Failed(FailureClass.RefusedAddress)
-        var dial = Optional[Address]()
+        var dial = Optional[IpAddr]()
         for ref one in found:
-            if one.is_v4():
-                dial = Optional[Address](one)
+            if not one.is_v6():
+                dial = Optional[IpAddr](one.copy())
                 break
         if not dial:
             return _failed()

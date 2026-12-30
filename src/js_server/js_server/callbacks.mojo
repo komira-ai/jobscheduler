@@ -39,9 +39,9 @@ from async_rt.runtime.named_thread import NamedThread, ThreadBody
 from clock import Clock, MonotonicClock
 from http_client import TlsTrust
 from js_callback import (
-    Address,
     AddressRule,
     CallbackUrl,
+    IpAddr,
     KernelTcpSource,
     Resolve,
     ResolveError,
@@ -99,7 +99,7 @@ struct SystemLookup(Resolve, Copyable, Movable):
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         """The addresses the system gives `host`, as `SystemResolver` gives
         them."""
         var system = SystemResolver()
@@ -558,22 +558,22 @@ struct Deliverers[
 
 def store_addresses[
     R: Resolve
-](hosts: List[String], mut resolver: R) -> List[Address]:
+](hosts: List[String], mut resolver: R) -> List[IpAddr]:
     """The addresses of the store's hosts `hosts` (as its URL names them),
     each of which is one of the cluster's own: an address as written, a name
     as `resolver` resolves it, passed `SEND_LIMIT_NS`. A name that does not
     resolve adds nothing. The system resolver answers IPv4 only, so a store
     host's IPv6 addresses are not among them; komira dials IPv4 only, so no
     callback reaches an IPv6 address either."""
-    var found = List[Address]()
+    var found = List[IpAddr]()
     for ref host in hosts:
-        var literal = Address.parse(host)
+        var literal = IpAddr.parse(host)
         if literal:
-            found.append(literal.value())
+            found.append(literal.value().copy())
             continue
         try:
             for ref one in resolver.resolve(host, SEND_LIMIT_NS):
-                found.append(one)
+                found.append(one.copy())
         except _:
             pass
     return found^
@@ -587,7 +587,7 @@ def start_callbacks[
     C: Clock & Copyable,
 ](
     rule: AddressRule,
-    listening: List[Address],
+    listening: List[IpAddr],
     store_hosts: Optional[List[String]],
     mut resolver: R,
     var jobs: Optional[ArcPointer[JobStore[S, I]]],

@@ -5,44 +5,44 @@
 # The port of the address text the Rust crate gets from std (`IpAddr`,
 # `str::parse`, `Display`, `is_loopback`, `to_canonical`) and of `literal` in
 # crates/js-callback/src/address.rs. komira's `net.dns.IpAddr` is IPv4 only, so
-# js_callback has an `Address` of its own that covers IPv6.
+# js_callback has an `IpAddr` of its own that covers IPv6.
 #
 # Cases:
-#   * `Address.parse` reads an IPv4 dotted quad and IPv6 text as Rust's
+#   * `IpAddr.parse` reads an IPv4 dotted quad and IPv6 text as Rust's
 #     `str::parse::<IpAddr>` does, and refuses what it refuses (no zone id, no
 #     brackets, no leading zero in an IPv4 part, one `::`, at most 8 groups);
 #   * an address writes as Rust's `Display` (compressed IPv6, the IPv4-mapped
 #     form with a dotted tail);
 #   * `is_loopback` is `127.0.0.0/8` and `::1`, not an IPv4-mapped loopback;
 #     `to_canonical` maps an IPv4-mapped address to its IPv4 address;
-#   * `parse_host_literal`, the test `numeric_host_forms_are_read_as_the_address_they_name`
+#   * `literal`, the test `numeric_host_forms_are_read_as_the_address_they_name`
 #     of address.rs: each numeric host form as `inet_aton` reads it, brackets
 #     around IPv6, and the names that are not literals.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_callback import Address, parse_host_literal
+from js_callback import IpAddr, literal
 
 
-def _ip(text: String) raises -> Address:
-    var found = Address.parse(text)
+def _ip(text: String) raises -> IpAddr:
+    var found = IpAddr.parse(text)
     if not found:
         raise Error("not an address: " + text)
-    return found.value()
+    return found.value().copy()
 
 
 def test_an_ipv4_address_is_made_and_parsed_as_the_same_address() raises:
-    """Asserts that `Address.v4(a, b, c, d)` equals the parse of `a.b.c.d`, is
+    """Asserts that `IpAddr.v4(a, b, c, d)` equals the parse of `a.b.c.d`, is
     IPv4, and writes dotted. Catches an octet order reversed and a parse that
     reads another address."""
-    var made = Address.v4(10, 1, 2, 3)
+    var made = IpAddr.v4(10, 1, 2, 3)
     assert_true(made == _ip("10.1.2.3"))
-    assert_true(made.is_v4())
-    assert_false(_ip("::1").is_v4())
+    assert_false(made.is_v6())
+    assert_true(_ip("::1").is_v6())
     assert_equal(String(made), "10.1.2.3")
-    assert_true(Address.v4(0, 0, 0, 0) == _ip("0.0.0.0"))
-    assert_true(Address.v4(255, 255, 255, 255) == _ip("255.255.255.255"))
+    assert_true(IpAddr.v4(0, 0, 0, 0) == _ip("0.0.0.0"))
+    assert_true(IpAddr.v4(255, 255, 255, 255) == _ip("255.255.255.255"))
     assert_false(made == _ip("10.1.2.4"))
 
 
@@ -71,7 +71,7 @@ def test_each_address_writes_as_rusts_display() raises:
         ("1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5:6:102:304"),
     ]
     for ref row in cases:
-        assert_equal(String(_ip(row[0])), row[1], row[0])
+        assert_equal(_ip(row[0]).display(), row[1], row[0])
 
 
 def test_text_that_is_an_address_parses_and_the_rest_does_not() raises:
@@ -100,7 +100,7 @@ def test_text_that_is_an_address_parses_and_the_rest_does_not() raises:
         "255.255.255.255",
     ]
     for ref text in good:
-        assert_true(Bool(Address.parse(text)), text)
+        assert_true(Bool(IpAddr.parse(text)), text)
     var bad: List[String] = [
         "",
         "1.2.3",
@@ -131,7 +131,7 @@ def test_text_that_is_an_address_parses_and_the_rest_does_not() raises:
         "1:2:3:4:5:6:7:1.2.3.4",
     ]
     for ref text in bad:
-        assert_false(Bool(Address.parse(text)), text)
+        assert_false(Bool(IpAddr.parse(text)), text)
 
 
 def test_loopback_is_the_127_block_and_the_ipv6_loopback() raises:
@@ -157,7 +157,7 @@ def test_an_ipv4_mapped_address_is_canonically_its_ipv4_address() raises:
     IPv4 address, `::1`, an IPv4-compatible address and a NAT64 address as they
     are. Catches a compatible or translated address folded into an IPv4 one."""
     assert_true(_ip("::ffff:10.0.0.7").to_canonical() == _ip("10.0.0.7"))
-    assert_true(_ip("::ffff:a9fe:a9fe").to_canonical() == Address.v4(169, 254, 169, 254))
+    assert_true(_ip("::ffff:a9fe:a9fe").to_canonical() == IpAddr.v4(169, 254, 169, 254))
     assert_true(_ip("10.0.0.7").to_canonical() == _ip("10.0.0.7"))
     assert_true(_ip("::1").to_canonical() == _ip("::1"))
     assert_true(_ip("::10.0.0.7").to_canonical() == _ip("::10.0.0.7"))
@@ -200,7 +200,7 @@ def test_numeric_host_forms_are_read_as_the_address_they_name() raises:
         ("[::ffff:7f00:1]", "::ffff:127.0.0.1"),
     ]
     for ref row in named:
-        var got = parse_host_literal(row[0])
+        var got = literal(row[0])
         assert_true(Bool(got), row[0])
         assert_true(got.value() == _ip(row[1]), row[0])
     var names: List[String] = [
@@ -222,17 +222,17 @@ def test_numeric_host_forms_are_read_as_the_address_they_name() raises:
         "[]",
     ]
     for ref host in names:
-        assert_false(Bool(parse_host_literal(host)), host)
+        assert_false(Bool(literal(host)), host)
 
 
 def test_a_host_that_starts_with_digits_but_is_a_name_is_no_literal() raises:
     """Asserts that `1hooks.example`, `10.example` and `0x7f.example` give no
     address, and that a dotted quad does. Catches a prefix of digits read as a
     number."""
-    assert_false(Bool(parse_host_literal("1hooks.example")))
-    assert_false(Bool(parse_host_literal("10.example")))
-    assert_false(Bool(parse_host_literal("0x7f.example")))
-    assert_true(Bool(parse_host_literal("203.0.113.9")))
+    assert_false(Bool(literal("1hooks.example")))
+    assert_false(Bool(literal("10.example")))
+    assert_false(Bool(literal("0x7f.example")))
+    assert_true(Bool(literal("203.0.113.9")))
 
 
 def main() raises:

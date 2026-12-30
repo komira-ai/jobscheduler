@@ -25,9 +25,9 @@ from std.memory import ArcPointer
 from std.testing import assert_equal, assert_true
 
 from js_callback import (
-    Address,
     AddressRule,
     CallbackUrl,
+    IpAddr,
     Resolve,
     ResolveError,
     check_url,
@@ -47,8 +47,8 @@ from js_server.callbacks import (
 )
 
 
-def _addr(text: String) raises -> Address:
-    var parsed = Address.parse(text)
+def _addr(text: String) raises -> IpAddr:
+    var parsed = IpAddr.parse(text)
     assert_true(Bool(parsed), text)
     return parsed.take()
 
@@ -68,16 +68,16 @@ struct _Fixed(Resolve, Copyable, Movable):
     """A resolver that answers one address for every name, or fails when it
     holds none; a copy shares what it was asked."""
 
-    var answer: List[Address]
+    var answer: List[IpAddr]
     var asked: ArcPointer[_Asked]
 
-    def __init__(out self, var answer: List[Address]):
+    def __init__(out self, var answer: List[IpAddr]):
         self.answer = answer^
         self.asked = ArcPointer[_Asked](_Asked())
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         self.asked[].hosts.append(host.copy())
         self.asked[].withins.append(within_ns)
         if len(self.answer) == 0:
@@ -103,7 +103,7 @@ def _try(
 
 
 def _rule_denying(text: String) raises -> AddressRule:
-    var cluster = List[Address]()
+    var cluster = List[IpAddr]()
     cluster.append(_addr(text))
     return AddressRule(cluster^)
 
@@ -113,7 +113,7 @@ def test_a_name_that_resolves_to_a_denied_address_is_refused_and_not_dialled() r
     cluster's own answers `RefusedAddress` (no connection is made), after one
     lookup of that name within the limit given. Catches a name judged by its
     text only, and a lookup without the limit."""
-    var answer = List[Address]()
+    var answer = List[IpAddr]()
     answer.append(_addr("10.1.2.3"))
     var resolver = _Fixed(answer^)
     var asked = resolver.asked.copy()
@@ -134,7 +134,7 @@ def test_a_name_that_resolves_to_a_denied_address_is_refused_and_not_dialled() r
 def test_an_address_in_the_url_is_judged_without_a_lookup() raises:
     """Asserts a try at an address written in the URL is judged by the rule
     and asks the resolver nothing. Catches an address sent to the resolver."""
-    var resolver = _Fixed(List[Address]())
+    var resolver = _Fixed(List[IpAddr]())
     var asked = resolver.asked.copy()
     var send = SenderSend[_Fixed, KernelDial](
         SEND_LIMIT_NS,
@@ -155,7 +155,7 @@ def test_a_name_that_does_not_resolve_fails_the_try() raises:
     var send = SenderSend[_Fixed, KernelDial](
         SEND_LIMIT_NS,
         _rule_denying("10.1.2.3"),
-        _Fixed(List[Address]()),
+        _Fixed(List[IpAddr]()),
         TlsTrust.bundled(),
         KernelDial(),
     )
@@ -167,8 +167,8 @@ def test_a_copy_of_the_send_shares_the_clusters_addresses() raises:
     """Asserts a copy of a send denies an address added to the rule after the
     copy was made, as the thread's copy must deny what the start learns later.
     Catches a copy with a rule of its own."""
-    var rule = AddressRule(List[Address]())
-    var answer = List[Address]()
+    var rule = AddressRule(List[IpAddr]())
+    var answer = List[IpAddr]()
     answer.append(_addr("10.1.2.9"))
     var send = SenderSend[_Fixed, KernelDial](
         SEND_LIMIT_NS,

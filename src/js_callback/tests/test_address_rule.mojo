@@ -15,14 +15,14 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_callback import Address, AddressRule
+from js_callback import IpAddr, AddressRule
 
 
-def _ip(text: String) raises -> Address:
-    var found = Address.parse(text)
+def _ip(text: String) raises -> IpAddr:
+    var found = IpAddr.parse(text)
     if not found:
         raise Error("not an address: " + text)
-    return found.value()
+    return found.value().copy()
 
 
 def _wrong(rule: AddressRule, texts: List[String], want: Bool) raises -> String:
@@ -47,7 +47,7 @@ def test_the_address_rule_refuses_each_denied_range() raises:
     denied, a private range refused, a prefix length off by one, an embedded
     address judged as the IPv6 one around it, and a cluster address let
     through in another spelling."""
-    var cluster: List[Address] = [
+    var cluster: List[IpAddr] = [
         _ip("10.0.0.5"),
         _ip("::ffff:10.0.0.7"),
         _ip("2001:4860:4860::8844"),
@@ -151,7 +151,7 @@ def test_a_cluster_address_learned_later_is_denied_by_every_copy() raises:
     when it was learned in its IPv4-mapped form. Catches a copy that copies the
     set, which would let a host's newly learned address through, and a mapped
     peer address that leaves its IPv4 form admitted."""
-    var rule = AddressRule(List[Address]())
+    var rule = AddressRule(List[IpAddr]())
     var held = rule.copy()
     assert_true(held.admits(_ip("10.1.2.3")))
     rule.add_cluster_address(_ip("10.1.2.3"))
@@ -170,7 +170,7 @@ def test_the_test_rule_admits_loopback_and_nothing_more() raises:
     a cluster address; and that the production rule denies loopback. Catches a
     test rule that admits everything, and a production rule that admits
     loopback."""
-    var cluster: List[Address] = [_ip("10.0.0.5")]
+    var cluster: List[IpAddr] = [_ip("10.0.0.5")]
     var rule = AddressRule(cluster^).admit_loopback()
     var admitted: List[String] = ["127.0.0.1", "127.9.9.9", "::1"]
     assert_equal(_wrong(rule, admitted, True), "")
@@ -180,7 +180,7 @@ def test_the_test_rule_admits_loopback_and_nothing_more() raises:
         "10.0.0.5",
     ]
     assert_equal(_wrong(rule, denied, False), "")
-    assert_false(AddressRule(List[Address]()).admits(_ip("127.0.0.1")))
+    assert_false(AddressRule(List[IpAddr]()).admits(_ip("127.0.0.1")))
 
 
 def test_a_loopback_rule_keeps_the_clusters_denials_and_the_copies_sharing() raises:
@@ -188,7 +188,7 @@ def test_a_loopback_rule_keeps_the_clusters_denials_and_the_copies_sharing() rai
     with the rule it came from, so an address learned later is denied by both,
     and that loopback is admitted by both. Catches `admit_loopback` returning a
     rule with a set of its own."""
-    var base = AddressRule(List[Address]())
+    var base = AddressRule(List[IpAddr]())
     var test_rule = base.copy().admit_loopback()
     base.add_cluster_address(_ip("10.9.9.9"))
     assert_false(test_rule.admits(_ip("10.9.9.9")))

@@ -1,3 +1,12 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The Rust suite's list of scenarios (`Scenario::ALL`), which the Mojo test package src/js_job_conformance reads in its
+# test `test_scenario_names.mojo` (its `test_data`) to hold its own list of scenarios to Rust's.
+export_file(
+    name = "src/jobs/scenarios.rs",
+    src = "src/jobs/scenarios.rs",
+    mode = "reference",
+    visibility = ["PUBLIC"],
+)

@@ -52,7 +52,7 @@ pub fn run(rig: &mut Rig) -> Result<(), String> {
     let mut bimodal = jobs(Class::Link, Phase::Burst, 0..30);
     bimodal.extend(small(10..20));
     burst(rig, "the bimodal burst", &bimodal)?;
-    let mut young = jobs(Class::Young, Phase::Burst, 0..15);
+    let mut young = jobs(Class::Young, Phase::Burst, 0..18);
     young.extend(small(20..30));
     burst(rig, "the young class's burst", &young)?;
     let judged = rig.board.state().ledger.judged();

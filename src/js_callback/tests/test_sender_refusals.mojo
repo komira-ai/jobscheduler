@@ -44,7 +44,7 @@ from http_core.transport.scripted import ScriptedConnector
 from net.dns import parse_ip_literal
 
 from js_callback import (
-    Address,
+    IpAddr,
     AddressRule,
     CallbackAnswer,
     CallbackUrl,
@@ -63,11 +63,11 @@ comptime _HOST = "hooks.test"
 comptime _LIMIT_NS = UInt64(60_000_000_000)
 
 
-def _ip(text: String) raises -> Address:
-    var found = Address.parse(text)
+def _ip(text: String) raises -> IpAddr:
+    var found = IpAddr.parse(text)
     if not found:
         raise Error("not an address: " + text)
-    return found.value()
+    return found.value().copy()
 
 
 # ----------------------------------------------------------------- the fakes
@@ -77,16 +77,16 @@ struct _Answer(Copyable, Movable):
     """What a lookup answers: the addresses, or a failure, or a timeout."""
 
     var kind: Int
-    var addresses: List[Address]
+    var addresses: List[IpAddr]
 
-    def __init__(out self, kind: Int, var addresses: List[Address]):
+    def __init__(out self, kind: Int, var addresses: List[IpAddr]):
         self.kind = kind
         self.addresses = addresses^
 
 
 def _at(texts: List[String]) raises -> _Answer:
     """An answer of the addresses `texts`."""
-    var found = List[Address]()
+    var found = List[IpAddr]()
     for ref text in texts:
         found.append(_ip(text))
     return _Answer(0, found^)
@@ -94,12 +94,12 @@ def _at(texts: List[String]) raises -> _Answer:
 
 def _unknown() -> _Answer:
     """A failed lookup: `the lookup failed: no such name`."""
-    return _Answer(1, List[Address]())
+    return _Answer(1, List[IpAddr]())
 
 
 def _timed_out() -> _Answer:
     """A lookup that did not answer within its limit."""
-    return _Answer(2, List[Address]())
+    return _Answer(2, List[IpAddr]())
 
 
 struct _Lookups(Movable):
@@ -136,7 +136,7 @@ struct _Names(Resolve, Copyable, Movable):
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         ref state = self._state[]
         state.asked.append(host)
         state.within.append(within_ns)
@@ -233,11 +233,11 @@ def _sender(
 
 
 def _production() -> AddressRule:
-    return AddressRule(List[Address]())
+    return AddressRule(List[IpAddr]())
 
 
 def _loopback_rule() -> AddressRule:
-    return AddressRule(List[Address]()).admit_loopback()
+    return AddressRule(List[IpAddr]()).admit_loopback()
 
 
 def _send(mut sender: Sender[_Names, _CountingSource], url: CallbackUrl) raises -> CallbackAnswer:
@@ -314,7 +314,7 @@ def test_the_cluster_addresses_are_refused_too_and_learned_later() raises:
     learned after the sender was made, is refused as `RefusedAddress` before any
     dial, and that an address next to it is let through to the connector.
     Catches a sender that holds a copy of the cluster set of its own."""
-    var cluster: List[Address] = [_ip("10.0.0.5")]
+    var cluster: List[IpAddr] = [_ip("10.0.0.5")]
     var rule = AddressRule(cluster^)
     var answers = List[_Answer]()
     answers.append(_at(["10.0.0.5"]))

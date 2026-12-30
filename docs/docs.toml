@@ -147,6 +147,7 @@ pages = [
     "docs/design/multi-instance.md",
     "docs/design/placement-by-load.md",
     "docs/design/placement-profiles-live.md",
+    "docs/design/placement-replay.md",
     "docs/design/placement.md",
     "docs/design/pools-providers-network.md",
     "docs/design/providers.md",

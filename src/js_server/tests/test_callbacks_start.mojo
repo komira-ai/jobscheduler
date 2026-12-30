@@ -35,9 +35,9 @@ from std.testing import assert_equal, assert_false, assert_true
 
 from clock import ManualClock
 from js_callback import (
-    Address,
     AddressRule,
     CallbackUrl,
+    IpAddr,
     Resolve,
     ResolveError,
 )
@@ -68,8 +68,8 @@ comptime _Store = Interfere[Fake]
 comptime _Jobs = JobStore[_Store, RandomIds]
 
 
-def _addr(text: String) raises -> Address:
-    var parsed = Address.parse(text)
+def _addr(text: String) raises -> IpAddr:
+    var parsed = IpAddr.parse(text)
     assert_true(Bool(parsed), text)
     return parsed.take()
 
@@ -90,22 +90,22 @@ struct _Named(Resolve, Copyable, Movable):
     resolve (the lookup timed out)."""
 
     var names: List[String]
-    var answers: List[List[Address]]
+    var answers: List[List[IpAddr]]
     var asked: ArcPointer[_Asked]
 
     def __init__(out self):
         self.names = List[String]()
-        self.answers = List[List[Address]]()
+        self.answers = List[List[IpAddr]]()
         self.asked = ArcPointer[_Asked](_Asked())
 
-    def holding(var self, name: String, var answer: List[Address]) -> _Named:
+    def holding(var self, name: String, var answer: List[IpAddr]) -> _Named:
         self.names.append(name.copy())
         self.answers.append(answer^)
         return self^
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         self.asked[].hosts.append(host.copy())
         self.asked[].withins.append(within_ns)
         for i in range(len(self.names)):
@@ -144,7 +144,7 @@ def test_each_store_host_is_resolved_and_one_that_is_not_adds_nothing() raises:
     the hosts after it. Catches an address sent to the resolver, a name's
     later addresses dropped, a wrong limit and a failed lookup that stops the
     rest."""
-    var answer = List[Address]()
+    var answer = List[IpAddr]()
     answer.append(_addr("10.0.0.8"))
     answer.append(_addr("fd00::8"))
     var resolver = _Named().holding("db.example", answer^)
@@ -229,13 +229,13 @@ def test_a_start_denies_the_servers_own_addresses_and_delivers_only_with_job_tab
     none without them, the addresses denied all the same. Catches a start
     that leaves the server's own or its store's address open to a callback,
     and threads started with no tables to deliver from."""
-    var listening = List[Address]()
+    var listening = List[IpAddr]()
     listening.append(_addr("10.1.2.3"))
     listening.append(_addr("::ffff:10.1.2.4"))
     for tables in [True, False]:
         var rig = _Rig()
-        var rule = AddressRule(List[Address]())
-        var answer = List[Address]()
+        var rule = AddressRule(List[IpAddr]())
+        var answer = List[IpAddr]()
         answer.append(_addr("10.0.0.8"))
         var resolver = _Named().holding("db.example", answer^)
         var jobs = Optional[ArcPointer[_Jobs]]()
@@ -270,8 +270,8 @@ def test_a_start_without_store_hosts_denies_only_the_listen_addresses() raises:
     nothing else, and asks the resolver for nothing. Catches a start that
     invents a store address."""
     var rig = _Rig()
-    var rule = AddressRule(List[Address]())
-    var listening = List[Address]()
+    var rule = AddressRule(List[IpAddr]())
+    var listening = List[IpAddr]()
     listening.append(_addr("10.1.2.3"))
     var resolver = _Named()
     var started = start_callbacks(
@@ -297,12 +297,12 @@ def test_the_started_threads_deliver_a_due_callback_exactly_once() raises:
     passes, 8 after the clock moved, and the one that claimed passes again).
     Catches two threads claiming one callback and threads that never wake."""
     var rig = _Rig()
-    var rule = AddressRule(List[Address]())
+    var rule = AddressRule(List[IpAddr]())
     var send = _Delivered()
     var resolver = _Named()
     var started = start_callbacks(
         rule,
-        List[Address](),
+        List[IpAddr](),
         Optional[List[String]](),
         resolver,
         Optional[ArcPointer[_Jobs]](rig.jobs.copy()),

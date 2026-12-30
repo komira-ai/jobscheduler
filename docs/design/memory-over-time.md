@@ -413,8 +413,8 @@ lives"). None of it is on the start path.
 - **The series of each kept run** (`RunCurves`, a store row of kind `r`, [curve-sum.md](curve-sum.md), section 6).
 
 **The bound on new state.**
-- Per class: two 16-run windows and the runs' series, for the classes the profiles' 256 MiB holds (`PROFILE_BYTES`; the
-  series count in it).
+- Per class: two 16-run windows and the runs' series, for the classes the profiles' budget holds (a quarter of the
+  server's memory limit, `ProfileBudget` in `crates/js-sched-placer/src/sizes_profile_bound.rs`; the series count in it).
 - Per curve host and pass: one memory sum, beside the CPU table it is computed with.
 - Per job: no count of host-memory attempts; each raise of a service-sized job's booking doubles it, up to the largest host.
 

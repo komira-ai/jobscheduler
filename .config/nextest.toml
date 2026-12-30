@@ -4,6 +4,15 @@
 # `unit-tests` run the tests under nextest; the other jobs run `cargo test`, which does not read
 # this file.
 
+# The placement replay gate (docs/design/placement-replay.md, section 4) replays two parts of a
+# recorded day of the farm's runs through the placer, which takes minutes built optimised and far
+# longer unoptimised. Its two tests run in the Buck2 test `//crates/js-cpu-replay:test`, built
+# with the `test` profile (optimised) on the build farm, which runs again whenever js-sched-placer
+# or js-sizing changes; the runs here, all unoptimised but release.yml's, leave them out. The
+# replay's tests on made-up runs, in the same binary, run here as every other test does.
+[profile.default]
+default-filter = 'not (binary_id(js-cpu-replay::placement_replay) & test(/^the_recorded_farm_/))'
+
 # js-sim-cell's simulator scenarios are most of the test and coverage runs' time, and the
 # longest of its tests take far longer than any other crate's. Run them before the rest, so
 # that what is left at the end of a run or a shard is short tests and not one long scenario

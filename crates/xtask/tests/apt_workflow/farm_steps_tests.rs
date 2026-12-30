@@ -292,10 +292,31 @@ fn each_farm_step_takes_exactly_its_inputs_and_there_are_exactly_two() {
         ),
         [ci_with(number(CI_STEP))]
     );
+    // The caller's tests that pass only two of the three `-c blackbox.js_lease_server_*` keys (the
+    // server tests would then be refused by buildrules, or run the pinned server), or the agent's
+    // input as the server's.
+    for (from, to) in [
+        (" -c blackbox.js_lease_server_url={4}", ""),
+        (" -c blackbox.js_lease_server_sha256={5}", ""),
+        (" -c blackbox.js_lease_server_size={6}", ""),
+        ("inputs.js_lease_server_url", "inputs.js_agent_url"),
+        ("inputs.js_lease_server_sha256", "inputs.js_agent_sha256"),
+        ("inputs.js_lease_server_size", "inputs.js_agent_size"),
+    ] {
+        assert_eq!(CI_ARGS.matches(from).count(), 1, "{from}");
+        assert_eq!(
+            problems_with(
+                &format!("          args: {CI_ARGS}\n"),
+                &format!("          args: {}\n", CI_ARGS.replace(from, to)),
+            ),
+            [ci_with(number(CI_STEP))],
+            "{from}"
+        );
+    }
     // The caller's tests without the farm's words for a VM, or with another variable's: the VM
     // tests would then never be in the suite (BUCK), or be booked with a worker's properties.
     for (from, to) in [
-        (" -c buildrules_re.vm_properties={4}", ""),
+        (" -c buildrules_re.vm_properties={7}", ""),
         (
             "vars.FARM_VM_PROPERTIES",
             "vars.FARM_LINUX_X86_64_PROPERTIES",

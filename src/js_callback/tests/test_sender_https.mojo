@@ -77,7 +77,7 @@ from http_core.tls import (
 )
 
 from js_callback import (
-    Address,
+    IpAddr,
     AddressRule,
     CallbackAnswer,
     CallbackUrl,
@@ -103,21 +103,21 @@ comptime _NOT_AFTER = Int64(2419372800)
 comptime _SPIN_CAP = 1 << 26
 
 
-def _ip(text: String) raises -> Address:
-    var found = Address.parse(text)
+def _ip(text: String) raises -> IpAddr:
+    var found = IpAddr.parse(text)
     if not found:
         raise Error("not an address: " + text)
-    return found.value()
+    return found.value().copy()
 
 
 # ------------------------------------------------------------------ resolver
 
 
 struct _Lookups(Movable):
-    var answers: List[List[Address]]
+    var answers: List[List[IpAddr]]
     var asked: List[String]
 
-    def __init__(out self, var answers: List[List[Address]]):
+    def __init__(out self, var answers: List[List[IpAddr]]):
         self.answers = answers^
         self.asked = List[String]()
 
@@ -129,7 +129,7 @@ struct _Names(Resolve, Copyable, Movable):
 
     var _state: ArcPointer[_Lookups]
 
-    def __init__(out self, var answers: List[List[Address]]):
+    def __init__(out self, var answers: List[List[IpAddr]]):
         self._state = ArcPointer[_Lookups](_Lookups(answers^))
 
     def __init__(out self, *, copy: Self):
@@ -141,7 +141,7 @@ struct _Names(Resolve, Copyable, Movable):
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         _ = within_ns
         ref state = self._state[]
         state.asked.append(host)
@@ -151,8 +151,8 @@ struct _Names(Resolve, Copyable, Movable):
         return state.answers[at].copy()
 
 
-def _at(texts: List[String]) raises -> List[Address]:
-    var found = List[Address]()
+def _at(texts: List[String]) raises -> List[IpAddr]:
+    var found = List[IpAddr]()
     for ref text in texts:
         found.append(_ip(text))
     return found^
@@ -160,7 +160,7 @@ def _at(texts: List[String]) raises -> List[Address]:
 
 def _loopback() raises -> _Names:
     """A resolver that answers every lookup with `127.0.0.1`."""
-    var answers = List[List[Address]]()
+    var answers = List[List[IpAddr]]()
     answers.append(_at(["127.0.0.1"]))
     return _Names(answers^)
 
@@ -434,7 +434,7 @@ def _sender(
     and `trust` as its only roots."""
     return Sender(
         _LIMIT_NS,
-        AddressRule(List[Address]()).admit_loopback(),
+        AddressRule(List[IpAddr]()).admit_loopback(),
         names.copy(),
         trust.copy(),
         KernelTcpSource(),
@@ -664,7 +664,7 @@ def test_a_name_that_turns_inward_is_refused_on_that_try_and_delivers_on_the_res
     var lane = _lane()
     var receiver = _start(lane, authority, _replies(_status(200)), 2)
     var port = receiver.port
-    var answers = List[List[Address]]()
+    var answers = List[List[IpAddr]]()
     answers.append(_at(["127.0.0.1"]))
     answers.append(_at(["169.254.169.254"]))
     answers.append(_at(["127.0.0.1", "169.254.169.254"]))
@@ -699,7 +699,7 @@ def test_a_try_goes_to_the_address_the_resolver_gave_and_the_rule_admitted() rai
     var lane = _lane()
     var receiver = _start(lane, authority, _replies(_status(200)), 1)
     var port = receiver.port
-    var answers = List[List[Address]]()
+    var answers = List[List[IpAddr]]()
     answers.append(_at(["127.0.0.1"]))
     answers.append(_at(["127.0.0.1", "169.254.169.254"]))
     var names = _Names(answers^)

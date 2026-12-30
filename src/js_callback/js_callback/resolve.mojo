@@ -16,7 +16,19 @@
 
 from net.dns import resolve_host
 
-from .address import Address
+from .ip import IpAddr
+
+
+def _swap32(value: UInt32) -> UInt32:
+    """`value` with its four bytes reversed: komira's `net.dns.IpAddr` holds an
+    IPv4 address with its first octet in the lowest byte, `IpAddr` with the
+    first octet in the highest."""
+    return (
+        ((value & 0xFF) << 24)
+        | ((value & 0xFF00) << 8)
+        | ((value >> 8) & 0xFF00)
+        | (value >> 24)
+    )
 
 
 struct ResolveError(Copyable, Equatable, Movable, Writable):
@@ -62,7 +74,7 @@ trait Resolve(Movable, Deinitable):
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         """The addresses `host` names, looked up within `within_ns`
         nanoseconds. `host` is a name: the sender reads an address literal
         itself. Raises `ResolveError` when the lookup fails or does not answer
@@ -81,14 +93,14 @@ struct SystemResolver(Resolve, Movable, Deinitable):
 
     def resolve(
         mut self, host: String, within_ns: UInt64
-    ) raises ResolveError -> List[Address]:
+    ) raises ResolveError -> List[IpAddr]:
         """The IPv4 addresses `host` names, in the order the system gave them.
         `within_ns` is not read (see the header of this module)."""
         _ = within_ns
-        var found = List[Address]()
+        var found = List[IpAddr]()
         try:
             for target in resolve_host(host, UInt16(0)):
-                found.append(Address.from_v4_be(target.ip.v4_be))
+                found.append(IpAddr.from_u32(_swap32(target.ip.v4_be)))
         except e:
             raise ResolveError.Lookup(String(e))
         return found^
