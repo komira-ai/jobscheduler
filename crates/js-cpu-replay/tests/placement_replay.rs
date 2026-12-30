@@ -14,9 +14,15 @@
 //! (`fixtures/placement.incident.runs.gz`):
 //! `the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline` holds the replay of
 //! 2026-12-29 21:00Z to 22:30Z, when a build host took coverage compiles charged another class's
-//! curve, to `fixtures/placement.incident.baseline`. The tests on made-up runs show the replay and its
-//! measure see each kind of defect: a placer that books runs far below what they hold packs hosts
-//! past their memory, and one that books runs far above keeps them waiting while hosts have room.
+//! curve, to `fixtures/placement.incident.baseline`. The fifth is the engine compiles'
+//! (`fixtures/placement.engine.runs.gz`):
+//! `the_recorded_farm_engine_compiles_replay_within_their_baseline` holds the replay of 2026-12-30
+//! 20:00Z to 21:30Z, when a build host took compiles that held far more than their curves and
+//! went to swap, to `fixtures/placement.engine.baseline`; its hosts hold what a host of the farm
+//! read outside its jobs. The tests on made-up runs show the replay and its measure see each kind
+//! of defect: a placer that books runs far below what they hold packs hosts past their memory, one
+//! that books runs far above keeps them waiting while hosts have room, and a host's memory outside
+//! its jobs counts in its real memory.
 
 mod placement;
 
@@ -62,6 +68,23 @@ const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.run
 /// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
+/// The farm's recorded runs of the engine compiles that went to swap: every Linux x86-64 host of
+/// the pool that ran work, the runs they ran from 2026-12-30 19:00Z to 21:30Z, and the runs from
+/// 03:00Z that teach the placer (the design page, section 6).
+const ENGINE_RECORDED: &[u8] = include_bytes!("fixtures/placement.engine.runs.gz");
+
+/// The figures the replay of the engine compiles gives, which the gate holds it to: no host's
+/// real memory above its capacity.
+const ENGINE_BASELINE: &str = include_str!("fixtures/placement.engine.baseline");
+
+/// The part of the engine compiles' recorded runs the gate measures, in milliseconds since the
+/// Unix epoch: 2026-12-30 20:00Z to 21:30Z. On the farm, eight engine compiles were placed on one
+/// host at 20:35-20:36Z, each charged its class's curve, and each then held far more than it (one
+/// 27 GiB against a 10 GiB curve); at 20:52Z the host had 176 GiB resident and 57 GiB in swap.
+/// Their reports counted only now and faded to their curves over 62 s, so the walk went on
+/// placing onto the memory they held.
+const ENGINE: (u64, u64) = (1_798_660_800_000, 1_798_666_200_000);
+
 /// The part of the incident's recorded runs the gate measures, in milliseconds since the Unix
 /// epoch: 2026-12-29 21:00Z to 22:30Z. On the farm, a build host took coverage compiles at 21:31Z
 /// whose classes' curves the profiles' old bound had dropped, so they were charged another
@@ -95,6 +118,22 @@ const CANCELLED: (u64, u64) = (1_798_489_140_000, 1_798_489_440_000);
 /// opens (2026-12-28 16:00Z), so that its hosts hold at 20:19Z what they hold in the evening's.
 const CANCELLED_FARM: Settings = Settings {
     lead_ms: CANCELLED.0 - EVENING.0 + FARM.lead_ms,
+    ..FARM
+};
+
+/// What each host of the engine compiles' part holds outside its jobs, in bytes: 26 GiB. It is a
+/// stand-in, not the reading of 20:52Z, which no record keeps: the reading of a host of 250.5 GiB
+/// that was in swap, taken on 2026-12-30 at 23:15Z, after the window, as the agent measures it (the
+/// host's non-file memory less what its jobs' group holds of it). That day's hosts of 250.5 GiB
+/// read 18.0 to 20.4 GiB with nothing in swap and 25.3 to 35.1 GiB in swap; those of 346 and
+/// 376.5 GiB 13.1 to 13.8 GiB. The one figure stands for every host of the part.
+const ENGINE_NONJOB: u64 = 26 * GIB;
+
+/// The settings of the replay of [`ENGINE`]: the farm's, each host holding [`ENGINE_NONJOB`]
+/// outside its jobs, which its agent reports with every beat and the measure adds to what its runs
+/// hold.
+const ENGINE_FARM: Settings = Settings {
+    nonjob_bytes: ENGINE_NONJOB,
     ..FARM
 };
 
@@ -191,9 +230,19 @@ fn the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline() {
 }
 
 #[test]
+fn the_recorded_farm_engine_compiles_replay_within_their_baseline() {
+    gate_part(
+        "engine compiles",
+        (ENGINE_RECORDED, ENGINE, ENGINE_FARM),
+        ENGINE_BASELINE,
+    );
+}
+
+#[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
     for baseline in [
         CANCELLED_BASELINE,
+        ENGINE_BASELINE,
         EVENING_BASELINE,
         INCIDENT_BASELINE,
         NIGHT_BASELINE,
@@ -448,6 +497,61 @@ fn runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill() {
     // The last arrives 9 minutes in and runs 5.
     assert_eq!(report.makespan_secs, 9 * 60 + 300);
     assert!(gate::judge(&report, &baseline_of(0, 0)).is_empty());
+}
+
+/// The made-up replay of one run at the window's start that asks for 1 GiB and holds it for a
+/// minute, on hosts that hold `nonjob_bytes` outside their jobs.
+fn one_gib_run_beside(nonjob_bytes: u64) -> Report {
+    let one = Run {
+        asked_milli: 1000,
+        asked_mib: 1024,
+        ..run(WINDOW.0, 3, (60, 1024))
+    };
+    let settings = Settings {
+        nonjob_bytes,
+        ..MADE_UP
+    };
+    replay(&runs_of(Vec::new(), vec![one]), settings)
+}
+
+#[test]
+fn a_host_s_memory_outside_its_jobs_counts_in_its_real_memory_against_its_capacity() {
+    // 65 GiB outside the jobs of a 64 GiB host: each host stands 1 GiB above its capacity with no
+    // run on it, and the run never fits.
+    let over = one_gib_run_beside(65 * GIB);
+    assert_eq!((over.placed, over.never_placed), (0, 1), "{over}");
+    for host in &over.hosts {
+        assert!(host.over_memory_secs > 0, "{over}");
+        assert_eq!(
+            host.over_memory_secs, over.hosts[0].over_memory_secs,
+            "{over}"
+        );
+        assert_eq!(host.most_over_memory_bytes, GIB, "{over}");
+    }
+    assert_eq!(over.most_over_memory_bytes(), GIB);
+    // Exactly the capacity outside the jobs is not above it.
+    let at = one_gib_run_beside(64 * GIB);
+    assert_eq!((at.placed, at.never_placed), (0, 1), "{at}");
+    assert_eq!(at.over_memory_secs(), 0, "{at}");
+    // With nothing outside the jobs, the run is placed at once and no host stands above.
+    let none = one_gib_run_beside(0);
+    assert_eq!((none.placed, none.never_placed), (1, 0), "{none}");
+    assert_eq!(
+        (none.over_memory_secs(), none.wait_job_secs),
+        (0, 0),
+        "{none}"
+    );
+}
+
+#[test]
+fn a_run_the_memory_outside_the_jobs_leaves_no_room_for_waits_with_no_room_counted() {
+    // 63.5 GiB outside the jobs of a 64 GiB host leaves no host room for the run's 1 GiB, so the
+    // placer never places it, and the hindsight finds no host that could have taken it either.
+    let report = one_gib_run_beside(63 * GIB + 512 * MIB);
+    assert_eq!((report.placed, report.never_placed), (0, 1), "{report}");
+    assert_eq!(report.over_memory_secs(), 0, "{report}");
+    assert!(report.wait_job_secs > 0, "{report}");
+    assert_eq!(report.room_job_secs, 0, "{report}");
 }
 
 #[test]
