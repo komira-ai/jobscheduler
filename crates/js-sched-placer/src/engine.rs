@@ -300,6 +300,7 @@ impl Engine {
             hosts: self.hosts.keys().filter_map(charged).collect(),
             fit: self.sizes.fit().clone(),
             checks: self.sizes.curve_checks(),
+            profiles: self.sizes.profile_memory(),
         }
     }
 

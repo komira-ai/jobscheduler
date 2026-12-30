@@ -1,9 +1,11 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
-# The server's store lane, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2 and step J26): the lane of a fixed
-# number of threads, one per session of the store, that every store call of the server runs on, where the Rust
-# server runs them on tokio's blocking pool (crates/js-lease-server/src/util.rs, `blocking()`). A call waits for a
-# free session; the lane never grows.
+# The server's store, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2 and steps J26 and J28): the store lane (the
+# lane of a fixed number of threads, one per session of the store, that every store call of the server runs on, where
+# the Rust server runs them on tokio's blocking pool, crates/js-lease-server/src/util.rs, `blocking()`), the open of the
+# store the server's state is kept in (store.rs: a SQLite file under its writer lock, owner-only, or Postgres), the open
+# of the job store over it (job_store.rs) and the trim of its change feed (job_store/feed_trim.rs). The import of the
+# old kept files (store/import.rs) is not ported: README.md says why.
 #
 # `buck2 build //src/js_store:js_store` runs every test of `test_srcs` and the examples of README.md, and makes the
 # package only once they all pass.
@@ -12,9 +14,14 @@ mojo_library(
     srcs = glob(["js_store/**/*.mojo"]),
     # Nothing publishes this package: it is built into the programs of this repository.
     conda = False,
-    # The full transitive closure of the Mojo libraries this package builds on: js_state and its closure.
+    # The full transitive closure of the Mojo libraries this package builds on: js_config, js_jobs, js_state and their
+    # closures, and runtime_paths (the scratch directories of the tests).
     deps = [
+        "//src/js_config:js_config",
+        "//src/js_jobs:js_jobs",
         "//src/js_state:js_state",
+        "//src/js_types:js_types",
+        "//src/js_wire:js_wire",
         "komira//src/arrow:arrow",
         "komira//src/arrow_ipc:arrow_ipc",
         "komira//src/async_api:async_api",
@@ -22,6 +29,7 @@ mojo_library(
         "komira//src/atomic_alias:atomic_alias",
         "komira//src/awslc:awslc",
         "komira//src/byte_buffer:byte_buffer",
+        "komira//src/cli_flags:cli_flags",
         "komira//src/clock:clock",
         "komira//src/column_kernels:column_kernels",
         "komira//src/compression:compression",
@@ -49,17 +57,35 @@ mojo_library(
         "komira//src/plan_expr:plan_expr",
         "komira//src/plan_ir:plan_ir",
         "komira//src/plan_stats:plan_stats",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
         "komira//src/retry:retry",
+        "komira//src/runtime_paths:runtime_paths",
         "komira//src/scalar_arithmetic:scalar_arithmetic",
         "komira//src/scan_source:scan_source",
         "komira//src/simd_ops:simd_ops",
         "komira//src/spsc_ring:spsc_ring",
         "komira//src/sync:sync",
+        "komira//src/toml:toml",
         "komira//src/trace:trace",
         "komira//src/uuid:uuid",
         "komira//src/zlib:zlib",
     ],
+    # The Postgres test stages the PostgreSQL build its server runs as `postgres` (src/js_state_testdb).
+    test_data = {
+        "tests/test_open_postgres.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+    },
+    # The test server of the Postgres test, with what it builds on beyond `deps`: supervisor (initdb and the server
+    # are its children).
+    test_deps = [
+        "//src/js_state_testdb:js_state_testdb",
+        "komira//src/supervisor:supervisor",
+    ],
     test_srcs = [
+        "tests/test_feed_trim.mojo",
+        "tests/test_job_open.mojo",
+        "tests/test_open_postgres.mojo",
+        "tests/test_server_store.mojo",
         "tests/test_store_lane.mojo",
     ],
     visibility = ["PUBLIC"],

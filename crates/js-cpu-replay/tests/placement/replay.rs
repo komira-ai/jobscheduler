@@ -49,7 +49,7 @@ use js_sched_placer::curves::CurveSettings;
 use js_sched_placer::engine::Settings as EngineSettings;
 use js_sched_placer::engine::jobs::{JobHosts, JobStarts, OpenHost, PassMetrics};
 use js_sched_placer::place::SchedPlacer;
-use js_sched_placer::sizes::{ColdSize, Curves};
+use js_sched_placer::sizes::{ColdSize, Curves, ProfileBudget};
 use js_state::Clock as _;
 use js_state::Store as _;
 use js_state::fake::{Fake, Flaw};
@@ -71,6 +71,11 @@ const KEPT: Duration = Duration::from_secs(120);
 /// Every how many milliseconds the tables are swept and the change feed trimmed.
 const SWEEP_MS: u64 = 60_000;
 
+/// The days the server keeps the history for (`--history-retention-days`, 90 unless given): the
+/// classes whose last run ended within them are kept by the background release of the class
+/// profiles.
+const KEEP_DAYS: u64 = 90;
+
 /// How the replay places the runs: the server's settings, the farm's, and the replay's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -79,6 +84,11 @@ pub(crate) struct Settings {
     /// What a job booked by its classes books while they have no estimate
     /// (`server.cold_cpu_millis`, `server.cold_memory_bytes`).
     pub(crate) cold: ColdSize,
+    /// The memory limit of the server the runs were recorded on, in bytes: the placer's class
+    /// profiles are bounded by the budget the server derives from it
+    /// ([`ProfileBudget::of_memory_limit`], a quarter), as the server bounds them, so a replay
+    /// whose classes do not fit shows the classes let go ([`Report::profiles`]).
+    pub(crate) profile_limit_bytes: u64,
     /// The CPU slack of the load settings, in thousandths (`--cpu-slack`): a host offers its
     /// cores times one plus this.
     pub(crate) cpu_slack_permille: u64,
@@ -314,8 +324,10 @@ impl<'a> Farm<'a> {
             cold: settings.cold,
             curves: Curves::On,
         };
-        let placer =
-            SchedPlacer::new(engine, clock.clone()).with_curve_settings(CurveSettings::default());
+        let budget = ProfileBudget::of_memory_limit(settings.profile_limit_bytes, KEEP_DAYS);
+        let placer = SchedPlacer::new(engine, clock.clone())
+            .with_curve_settings(CurveSettings::default())
+            .with_profile_budget(budget);
         let mut farm = Self {
             runs,
             settings,
@@ -655,5 +667,6 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     }
     let mut report = measure.report(ms, &waiting, (most_waiting, overflowed_ms));
     report.watched = watch.report(ms);
+    report.profiles = farm.placer.telemetry().profiles;
     report
 }

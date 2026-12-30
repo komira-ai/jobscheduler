@@ -5,13 +5,16 @@
 //! The gate is a test for each part of the farm's recorded runs it measures, each held to the
 //! baseline beside its runs:
 //!
+//! - `the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline`: the incident of
+//!   `fixtures/placement.incident.runs.gz`, 2026-12-29 21:00Z to 22:30Z, when a build host took
+//!   coverage compiles charged another class's curve, to `fixtures/placement.incident.baseline`;
 //! - `the_recorded_farm_evening_replays_within_its_baseline`: the evening of
 //!   `fixtures/placement.runs.gz`, 2026-12-28 17:00Z to 21:00Z, to
 //!   `fixtures/placement.evening.baseline`;
 //! - `the_recorded_farm_hours_of_cpu_refused_on_idle_cores_replay_within_their_baseline`: the
-//!   hours of `fixtures/placement.incident.runs.gz`, 2026-12-29 14:00Z to 16:00Z, in which the
-//!   placer refused jobs for CPU on hosts with idle cores, to
-//!   `fixtures/placement.incident.baseline`;
+//!   hours of `fixtures/placement.cpu-incident.runs.gz`, 2026-12-29 14:00Z to 16:00Z, in which
+//!   the placer refused jobs for CPU on hosts with idle cores, to
+//!   `fixtures/placement.cpu-incident.baseline`;
 //! - `the_recorded_farm_night_replays_within_its_baseline`: the night of
 //!   `fixtures/placement.runs.gz`, 23:00Z to 03:00Z, to `fixtures/placement.night.baseline`.
 //!
@@ -31,6 +34,11 @@ use placement::replay::{MIB, Placed, Settings, replay, waited_share};
 
 const GIB: u64 = 1 << 30;
 
+/// The memory the machine the farm's job server ran on had, 30.4 GiB (its `MemTotal`, no container
+/// limit on the server): what the server read as its memory limit, so the class profiles were
+/// bounded by a quarter of it, as the replay bounds them.
+const SERVER_MEMORY: u64 = 304 * GIB / 10;
+
 /// The farm's recorded runs: its Linux x86-64 hosts that ran work, sampled (the design page,
 /// section 6, says which and how), the runs they ran from 2026-12-28 17:00Z to 2026-12-29 03:00Z,
 /// and the runs of the day before that teach the placer.
@@ -40,11 +48,29 @@ const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 /// idle cores: its ten 112-core hosts (the design page, section 6, says how they were taken), the
 /// runs they ran from 2026-12-29 13:00Z to 16:00Z, and the runs of the day before that teach
 /// the placer. Each run carries how long its tasks waited for a CPU.
-const RECORDED_INCIDENT: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
+const CPU_INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.cpu-incident.runs.gz");
 
-/// The figures the replay of the incident's hours gives with the placer that charges a host's
+/// The figures the replay of the CPU incident's hours gives with the placer that charges a host's
 /// waiting only beyond its idle cores, which the gate holds it to.
+const CPU_INCIDENT_BASELINE: &str = include_str!("fixtures/placement.cpu-incident.baseline");
+
+/// The farm's recorded runs of the coverage compiles' incident: every Linux x86-64 host of the pool
+/// that ran work (the design page, section 6, says why all of them), the runs they ran from
+/// 2026-12-29 20:00Z to 22:30Z, and the runs from 02:00Z that teach the placer.
+const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
+
+/// The figures the replay of the incident gives at the placer that holds every class a job names
+/// within its profiles' budget and charges a job whose memory chain ends at a class that kept no
+/// curve but measured its memory the most that class's runs measured (350 host-seconds above
+/// capacity, none above capacity plus swap; the placer without that charge gives 330, since no
+/// class is let go here), which the gate holds it to. Under the earlier 256 MiB bound the placer
+/// without that charge gave 920 host-seconds above capacity on this part, and with it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
+
+/// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
+/// 22:30Z, the coverage compiles a build host took at 21:31Z, whose classes' curves the profiles'
+/// bound had dropped, so that they were charged another class's.
+const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
 /// The figures the replay of the evening gives on main, which the gate holds it to.
 const EVENING_BASELINE: &str = include_str!("fixtures/placement.evening.baseline");
@@ -56,10 +82,10 @@ const NIGHT_BASELINE: &str = include_str!("fixtures/placement.night.baseline");
 /// 21:00Z, the burst of 19:20Z and what followed it. The farm had no run waiting from 17:00Z.
 const EVENING: (u64, u64) = (1_798_477_200_000, 1_798_491_600_000);
 
-/// The incident's hours the gate measures, in milliseconds since the Unix epoch: 2026-12-29 14:00Z
-/// to 16:00Z, in which the placer refused jobs for CPU on hosts about half busy, their tasks having
-/// waited for a CPU while cores stood idle.
-const INCIDENT: (u64, u64) = (1_798_552_800_000, 1_798_560_000_000);
+/// The CPU incident's hours the gate measures, in milliseconds since the Unix epoch: 2026-12-29
+/// 14:00Z to 16:00Z, in which the placer refused jobs for CPU on hosts about half busy, their
+/// tasks having waited for a CPU while cores stood idle.
+const CPU_INCIDENT: (u64, u64) = (1_798_552_800_000, 1_798_560_000_000);
 
 /// The night the gate measures, in milliseconds since the Unix epoch: 2026-12-28 23:00Z to
 /// 2026-12-29 03:00Z, the busiest hours of the recorded day and the burst of 01:50Z. The farm had
@@ -80,6 +106,7 @@ const FARM: Settings = Settings {
         cpu_millis: 4000,
         memory_bytes: 4 * GIB,
     },
+    profile_limit_bytes: SERVER_MEMORY,
     cpu_slack_permille: 100,
     nonjob_bytes: 0,
     tick_ms: 5000,
@@ -90,8 +117,8 @@ const FARM: Settings = Settings {
     most_waiting: 4000,
 };
 
-/// The runs of the compressed file `file`, measured from `from_ms` to `to_ms` (since the Unix
-/// epoch).
+/// The runs of `file` (a recorded runs file, compressed), measured from `from_ms` to `to_ms`
+/// (since the Unix epoch).
 fn recorded(file: &[u8], (from_ms, to_ms): (u64, u64)) -> Runs {
     let mut text = String::new();
     std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(file), &mut text).unwrap();
@@ -100,20 +127,19 @@ fn recorded(file: &[u8], (from_ms, to_ms): (u64, u64)) -> Runs {
     runs
 }
 
-/// What a baseline written from a failing run of `part` of the runs file `file` says above its
-/// figures.
-fn baseline_comment(part: &str, file: &str) -> String {
+/// What a baseline written from a failing run says above its figures.
+fn baseline_comment(part: &str) -> String {
     format!(
         "The placement replay gate's baseline for the {part} (docs/design/placement-replay.md,
-section 4): the figures the replay of that part of {file} gives on main.
-A change that moves them past their tolerance writes the figures its run prints here, and says
-in its pull request why they moved."
+section 4): the figures the replay of that part of its recorded runs gives at the placer of the
+change that wrote them. A change that moves them past their tolerance writes the figures its run
+prints here, and says in its pull request why they moved."
     )
 }
 
-/// Replays `part` of the runs file `file` (its name, and its bytes) and holds it to `baseline`,
-/// failing with every failure, the report and the figures as a baseline writes them.
-fn gate_part(part: &str, (name, file): (&str, &[u8]), window: (u64, u64), baseline: &str) {
+/// Replays `part` of `file` and holds it to `baseline`, failing with every failure, the report
+/// and the figures as a baseline writes them.
+fn gate_part(part: &str, (file, window): (&[u8], (u64, u64)), baseline: &str) {
     let report = replay(&recorded(file, window), FARM);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
     assert!(
@@ -121,37 +147,44 @@ fn gate_part(part: &str, (name, file): (&str, &[u8]), window: (u64, u64), baseli
         "the placement replay gate failed for the {part}:\n{}\n\n{report}\nthe figures, as the \
          baseline writes them:\n{}",
         failures.join("\n"),
-        gate::write(&report, &baseline_comment(part, name))
+        gate::write(&report, &baseline_comment(part))
     );
     println!("the {part}:\n{report}");
 }
 
-/// The name of [`RECORDED`] and its bytes.
-const DAY: (&str, &[u8]) = ("placement.runs.gz", RECORDED);
+#[test]
+fn the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline() {
+    gate_part("incident", (INCIDENT_RECORDED, INCIDENT), INCIDENT_BASELINE);
+}
 
 #[test]
 fn the_recorded_farm_evening_replays_within_its_baseline() {
-    gate_part("evening", DAY, EVENING, EVENING_BASELINE);
+    gate_part("evening", (RECORDED, EVENING), EVENING_BASELINE);
 }
 
-/// The incident's hours: on hosts about half busy whose tasks waited for a CPU, a placer that
+/// The CPU incident's hours: on hosts about half busy whose tasks waited for a CPU, a placer that
 /// charges the waiting in full refuses jobs while cores stand idle, and its runs wait far longer
 /// than the baseline's room-wait, which is that of a placer that charges the waiting only beyond
 /// the idle cores.
 #[test]
 fn the_recorded_farm_hours_of_cpu_refused_on_idle_cores_replay_within_their_baseline() {
-    let incident = ("placement.incident.runs.gz", RECORDED_INCIDENT);
-    gate_part("incident", incident, INCIDENT, INCIDENT_BASELINE);
+    let hours = (CPU_INCIDENT_RECORDED, CPU_INCIDENT);
+    gate_part("CPU incident", hours, CPU_INCIDENT_BASELINE);
 }
 
 #[test]
 fn the_recorded_farm_night_replays_within_its_baseline() {
-    gate_part("night", DAY, NIGHT, NIGHT_BASELINE);
+    gate_part("night", (RECORDED, NIGHT), NIGHT_BASELINE);
 }
 
 #[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
-    for baseline in [EVENING_BASELINE, INCIDENT_BASELINE, NIGHT_BASELINE] {
+    for baseline in [
+        CPU_INCIDENT_BASELINE,
+        EVENING_BASELINE,
+        INCIDENT_BASELINE,
+        NIGHT_BASELINE,
+    ] {
         let baseline = gate::parse(baseline).unwrap();
         for (name, _) in HELD {
             assert!(baseline.contains_key(name), "{name}");
@@ -167,6 +200,7 @@ const MADE_UP: Settings = Settings {
         cpu_millis: 4000,
         memory_bytes: 4 * GIB,
     },
+    profile_limit_bytes: SERVER_MEMORY,
     cpu_slack_permille: 100,
     nonjob_bytes: 0,
     tick_ms: 5000,
@@ -419,6 +453,62 @@ fn a_run_that_arrives_at_the_windows_end_is_left_out_of_the_replay_and_its_figur
             report.wait_job_secs
         ),
         (1, 1, 0, 0),
+        "{report}"
+    );
+}
+
+/// Asserts that the replay bounds the placer's class profiles by the budget the server derives
+/// from its memory limit, and that the report says what they held: the recorded server's 30.4 GiB
+/// gives a budget of 7.6 GiB, a quarter, with nothing let go, and a replay whose limit is a few
+/// bytes gives a budget of one byte, under which the classes the runs taught are let go and the
+/// gate fails it. Catches a replay whose placer bounds nothing, so that no class is ever let go and
+/// no part of a replay can see a class's curve dropped.
+#[test]
+fn the_replay_bounds_the_class_profiles_by_the_budget_of_the_servers_limit() {
+    let runs = runs_of(small_runs(), burst_of_large_runs());
+    let report = replay(&runs, MADE_UP);
+    let profiles = report.profiles.expect("the placer keeps profiles");
+    assert_eq!(profiles.budget_bytes, Some(SERVER_MEMORY / 4), "{report}");
+    assert_eq!(
+        (
+            profiles.released,
+            profiles.evicted,
+            profiles.over_budget_total
+        ),
+        (0, 0, 0),
+        "{report}"
+    );
+    assert!(profiles.held_bytes > 0, "{report}");
+    assert!(
+        gate::judge(
+            &report,
+            &baseline_of(report.over_memory_secs(), report.room_job_secs)
+        )
+        .iter()
+        .all(|failure| !failure.contains("class profiles")),
+    );
+    let tiny = Settings {
+        profile_limit_bytes: 4,
+        ..MADE_UP
+    };
+    let report = replay(&runs, tiny);
+    let profiles = report.profiles.expect("the placer keeps profiles");
+    assert_eq!(profiles.budget_bytes, Some(1), "{report}");
+    assert!(profiles.evicted > 0, "{report}");
+    let failures = gate::judge(
+        &report,
+        &baseline_of(report.over_memory_secs(), report.room_job_secs),
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.starts_with("the placer let go")),
+        "{failures:?}"
+    );
+    assert!(
+        report
+            .to_string()
+            .contains(" MiB held of a budget of 0 MiB, 0 classes released, "),
         "{report}"
     );
 }

@@ -5,7 +5,7 @@ use js_registry::HostMark;
 use js_sched::{LoadCounters, LoadView};
 use js_sched_placer::curves::SumView;
 use js_sched_placer::telemetry::{
-    CheckCounts, CurveChecks, HostLoad, RatioHistogram, RunFit, Telemetry,
+    CheckCounts, CurveChecks, HostLoad, ProfileMemory, RatioHistogram, RunFit, Telemetry,
 };
 use js_types::HostId;
 
@@ -145,6 +145,14 @@ pub(super) fn known() -> Telemetry {
             cpu: checks_of([5, 1, 2, 0, 3, 4], 2),
             memory: checks_of([6, 0, 0, 1, 0, 4], 1),
         },
+        profiles: Some(ProfileMemory {
+            held_bytes: 3_000_000,
+            budget_bytes: Some(4_000_000),
+            released: 3,
+            evicted: 1,
+            over_budget: false,
+            over_budget_total: 2,
+        }),
     }
 }
 
@@ -196,14 +204,23 @@ fn a_telemetry_is_written_as_every_placement_family() {
     assert_eq!(text, include_str!("placement.prom"), "now:\n{text}");
 }
 
-/// Asserts that a scrape with no placer writes each of the 31 placement families as its HELP
+/// Asserts that a scrape with no placer writes each of the placement families (those of the known
+/// scrape, `placement.prom`) as its HELP
 /// and TYPE lines alone, except the count of hosts kept empty, which reads the hosts and is
 /// 0 for none. It catches a family left out or a series written from nothing.
 #[test]
 fn with_no_telemetry_each_placement_family_is_its_header_alone() {
     let text = section(Vec::new(), None);
-    let types = text.lines().filter(|line| line.starts_with("# TYPE "));
-    assert_eq!(types.count(), 31, "{text}");
+    let types = |text: &str| {
+        text.lines()
+            .filter(|line| line.starts_with("# TYPE "))
+            .count()
+    };
+    assert_eq!(
+        types(&text),
+        types(include_str!("placement.prom")),
+        "{text}"
+    );
     let series: Vec<&str> = text.lines().filter(|line| !line.starts_with('#')).collect();
     assert_eq!(series, ["js_hosts_kept_empty 0"]);
 }

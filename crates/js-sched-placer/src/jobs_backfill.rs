@@ -55,8 +55,10 @@
 //! host's memory sum), whichever is later: every kept run of its class had ended by then. A job
 //! whose CPU or memory it named, or whose class has kept no run for its CPU curve, or none of whose
 //! class, target class and kind (under `--placement-kind-curves on`) has kept a run for its memory
-//! curve, has no end the walk can tell, and is placed on such a held host never. Its memory curve
-//! is its own class's when that has kept a run, else the first of its target class's and its kind's with a point at age 0 (`JobSizes::ahead_of`).
+//! curve before a class of them whose runs measured a memory figure and that kept none, has no end
+//! the walk can tell, and is placed on such a held host never. Its memory curve is its own class's
+//! when that has kept a run, else the first of its target class's and its kind's with a point at
+//! age 0, none past a class that kept no run and measured a memory figure (`JobSizes::ahead_of`).
 //!
 //! **Behind a held job, past its class's runs.** On a host whose memory the walk judges by its sum,
 //! a job behind a held job is judged by its memory curve from now, which for a job whose own class

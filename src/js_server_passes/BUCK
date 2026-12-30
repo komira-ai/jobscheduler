@@ -1,0 +1,82 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The passes of the job tables the job-service conformance suite needs, in Mojo (docs/design/mojo-jobscheduler.md,
+# section 2.2 row `sched/ ... job_alloc.rs, job_loss.rs, job_retry.rs` and step J28): the retry decision of an attempt
+# that ended and its commit (`job_retry.rs`), the loss of the jobs of a host the provider reads absent with the brake
+# on mass absence (the first way of `job_loss.rs`), and the one way an allocation is freed (`job_alloc.rs`), as the
+# server's passes and the conformance harness call them. The rest of the passes come with step J29.
+#
+# `buck2 build //src/js_server_passes:js_server_passes` runs every test of `test_srcs` and the examples of README.md,
+# and makes the package only once they all pass.
+mojo_library(
+    name = "js_server_passes",
+    srcs = glob(["js_server_passes/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # js_jobs and the full transitive closure of the Mojo libraries it builds on (js_state, js_types, js_wire).
+    deps = [
+        "//src/js_jobs:js_jobs",
+        "//src/js_state:js_state",
+        "//src/js_types:js_types",
+        "//src/js_wire:js_wire",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/datetime:datetime",
+        "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
+        "komira//src/db_sqlite:db_sqlite",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/retry:retry",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+    ],
+    # The job store suite's rig (a store that fails a commit or a read, on a manual clock) and what it builds on beyond
+    # `deps`: the conformance back ends of js_state and the threads of its racing checks.
+    test_deps = [
+        "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_state_conformance:js_state_conformance",
+        "komira//src/fork_join:fork_join",
+    ],
+    test_srcs = [
+        "tests/test_alloc.mojo",
+        "tests/test_loss.mojo",
+        "tests/test_retry_host_memory.mojo",
+        "tests/test_retry_memory.mojo",
+        "tests/test_retry_next.mojo",
+        "tests/test_retry_settle.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

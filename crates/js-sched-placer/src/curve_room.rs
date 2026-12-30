@@ -398,6 +398,7 @@ impl Engine {
     fn read_live_curve(&mut self, job: &JobRecord) {
         let started = job.started_at.map(|at| millis(at.as_duration()));
         let key = JobSizes::key_of(job);
+        self.sizes.name_in_use(job);
         let held = self.book.live.get_mut(&job.id);
         held.into_iter().for_each(|held| {
             held.cpu_keys = leaves_cpu(job).then(|| JobSizes::mean_keys_of(job));
@@ -420,6 +421,8 @@ impl Engine {
     ) {
         let hosts: Vec<&HostId> = hosts.collect();
         let offered: BTreeSet<HostId> = hosts.iter().map(|host| (*host).clone()).collect();
+        // The classes of the jobs walked are in use: the profiles let none of them go.
+        self.sizes.name_all_in_use(queued);
         self.book.curves.clear();
         self.book.held.clear();
         self.remaining.held.clear();

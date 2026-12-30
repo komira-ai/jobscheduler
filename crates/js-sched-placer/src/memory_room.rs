@@ -22,9 +22,12 @@
 //! what a job is charged at a moment of its age does   not change as it outlives the shorter runs;
 //! the term ends where the class's runs end; a job that has outlived every kept run of its class is
 //! its class's flat figure, below, not its target class's curve); a   job whose class has kept no
-//! run is read by its target class's curve, else its kind's (the class its `size-fallback`
+//! run and none of whose runs measured a memory figure is read by its target class's curve, else
+//! its kind's (the class its `size-fallback`
 //! label names, under   `--placement-kind-curves on`), from its age, the kind's following from
-//! where the target class's ends;
+//! where the target class's ends; a class of that chain that has kept no run but whose runs
+//! measured a memory figure (the profiles' bound dropped it) ends the chain, and a job with no
+//! curve before it is the most that class's last 32 runs measured, with no margin;
 //! a job none of whose classes has a curve with a   point at its age is its flat figure (the mean
 //! of its class's last 32 peaks, else its target   class's, its kind's or its client's, else the
 //! cold memory) for as long as it runs: a job whose   memory demand is not known never drops out of
@@ -690,6 +693,10 @@ mod rest_of_life_tests;
 #[cfg(test)]
 #[path = "memory_room_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "memory_own_dropped_tests.rs"]
+mod own_dropped_tests;
 
 #[cfg(test)]
 #[path = "memory_room_pass_tests.rs"]
