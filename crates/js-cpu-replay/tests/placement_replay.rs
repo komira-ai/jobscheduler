@@ -37,8 +37,8 @@ const GIB: u64 = 1 << 30;
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 
 /// The farm's recorded runs of the hours in which the placer refused jobs for CPU on hosts with
-/// idle cores: three of its ten 112-core hosts (the design page, section 6, says which and how),
-/// the runs they ran from 2026-12-29 13:00Z to 16:00Z, and the runs of the day before that teach
+/// idle cores: its ten 112-core hosts (the design page, section 6, says how they were taken), the
+/// runs they ran from 2026-12-29 13:00Z to 16:00Z, and the runs of the day before that teach
 /// the placer. Each run carries how long its tasks waited for a CPU.
 const RECORDED_INCIDENT: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
 

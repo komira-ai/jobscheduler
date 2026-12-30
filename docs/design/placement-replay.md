@@ -127,10 +127,11 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
 
 - when the hosts' real memory sums stand above their capacity plus their swap (the host thrashes) for longer, over every
   host, than the baseline's `over_swap_host_secs`. A part's baseline holds what the placer on main already does there
-  as a debt no change may grow: none at night, and 90 host-seconds in the evening, where the placer on main (that of
-  #1578) packs one host past its capacity plus its swap at 20:19-20:24Z (the farm itself stood above capacity on two of
-  these hosts at 20:17-20:23Z). Less than the baseline fails too, until the
-  placer fix that pays the debt writes the new figure (section 8);
+  as a debt no change may grow. On the recorded runs with their waiting, the placer on main packs no host past its
+  capacity plus its swap in any part. On the day's runs before they carried their waiting, the placer of #1578 packed
+  one in the evening for 90 host-seconds, at 20:19-20:24Z (the farm itself stood above capacity on two of these hosts
+  at 20:17-20:23Z). Less than the baseline fails too, until the placer fix that pays the debt writes the new figure
+  (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
@@ -146,17 +147,18 @@ lets such a change through without a baseline edit. The floors keep the gate fro
 is small: 60 host-seconds is one host over its capacity for a minute (twelve samples), 3,600 run-seconds one run
 waiting an hour. The over-booking floor was 600 host-seconds until the runs of section 5: there it let the placer of
 #1567 stand 35 % longer above capacity at night (1,060 host-seconds against 785) without failing, as 600 is three
-quarters of the night's baseline. A floor only has to cover a figure near zero, and the day's parts' figures are not; in the incident's hours the hosts
-stand above their memory for 30 host-seconds, and there the floor governs.
+quarters of the night's baseline. A floor only has to cover a figure near zero, and the day's parts' figures are not; in
+the incident's hours the hosts stand above their memory for 5 host-seconds, and there the floor governs.
 
 A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
 prints them, in that file's format, when it fails) and says in its body why they moved.
 
 **Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the recorded
-parts run in parallel in about 15 to 19 minutes (1,121 s for the test binary at the first baseline's commit, 865 s with
-the incident's hours at theirs); the made-up cases take a few seconds. Most of it is the placer's own pass, which costs
-more the more runs wait: at most 849 waited at once in the night part at the first baseline's commit (100 in the
-evening, 692 in the incident's hours at theirs), where the farm had 1,238 waiting at 02:00Z. A placer that
+parts run in parallel in about 40 minutes, the incident's hours on its ten hosts the longest (2,260 s for the test
+binary at the incident's baseline; 1,121 s with the day's parts alone at the first baseline's commit); the made-up cases
+take a few seconds. Most of it is the placer's own pass, which costs more the more runs wait: at most 859 waited at
+once in the night part at the incident's baseline (112 in the evening, 2,206 in the incident's hours), where the farm
+had 1,238 waiting for the day's three hosts at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
 build, it would take hours, so their nextest runs leave the recorded parts out (`.config/nextest.toml`'s default filter)
 and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
@@ -201,6 +203,7 @@ under-booking #1578 fixed; it also packs no host past its swap in the evening, w
 35 % longer and its runs wait with room 10 % longer. Each figure comes from one run of the test binary on the build farm
 with that commit's `crates/js-sched-placer/src` and this page's commit otherwise (the test binary took 1,121 s at main,
 956 s on 5cc556061 and 2,220 s on e15345c1b); the verdicts are the gate's thresholds of section 4 applied to them.
+These runs read the day's file before its runs carried their waiting (section 6), so their hosts waited nothing.
 
 ## 6. The trace: its source, and how to refresh it
 
@@ -218,9 +221,9 @@ As the farm placed them (the recorded placement, measured the same way in 10 s b
 above their capacity for 1,440 host-seconds and its runs waited 49,008 run-seconds; the night's, 2,130 host-seconds and
 9,330,200 run-seconds. No host stood above its capacity plus its swap.
 
-The file was written before the runs' waiting was a field of the format: its hosts wait nothing (section 2), and its
-windows read their busy cores. A conversion of the same export with the field, made once to measure the parts with
-waiting and not committed, gave the same runs line for line, each with its waiting.
+Each run carries how long its tasks waited for a CPU (section 2). The file was first written without that field; the
+same export converted again gave the same runs line for line, each with its waiting, and the baselines were written
+again from it (the figures of section 5 are of the file without it).
 
 What the file keeps, to stay small (14 MB compressed; 105,451 runs):
 
@@ -236,24 +239,22 @@ What the file keeps, to stay small (14 MB compressed; 105,451 runs):
 
 ### The incident's hours: CPU refused on hosts with idle cores
 
-`placement.incident.runs.gz` holds the farm's runs of 2026-12-29 13:00Z to 16:00Z on three of its ten 112-core hosts,
+`placement.incident.runs.gz` holds the farm's runs of 2026-12-29 13:00Z to 16:00Z on its ten 112-core hosts,
 and the runs of the day before that teach the placer, each with how long its tasks waited for a CPU. From 14:00Z to
 about 15:45Z the job server refused jobs for CPU on hosts about half busy (a mean of 56 % of their cores, p90 97 %): the
 curve sum read each host's newest window as its busy cores times one plus the share of the window some task waited for a
 CPU, so a host 60 cores busy whose tasks waited 90 % of the window read 114 cores, above its 112. The gate measures
-**the incident's hours**, 14:00Z to 16:00Z (opening at 13:00Z), where the farm's runs on the three hosts waited
-1,346,623 run-seconds in all (3,581 of the hours' 7,894 runs waited over a minute; the runs file's own wait times).
+**the incident's hours**, 14:00Z to 16:00Z (opening at 13:00Z), where the farm's runs on the ten hosts waited
+4,754,648 run-seconds in all (13,074 of the hours' 27,605 runs waited over a minute; the runs file's own wait times).
 
-- **Hosts 1, 2 and 3** of the conversion (numbered by their names, the ten 112-core hosts being the pool's only hosts
-  that ran work in the export). Of the server's logged refusals for CPU in the minutes a host was under 85 % busy, 390
-  over the ten hosts would have fitted had the waiting counted only beyond the idle cores (read from the server's log of
-  14:00Z to 16:00Z); these three had the most, 45, 43 and 42 (a fourth host also had 42). The hosts refused at about
-  the same rate, so the three stand for the rest.
+- **Hosts 1 to 10** of the conversion, numbered by their names: every host of the pool whose host row records 112
+  cores. The pool's other hosts, of 88 cores, ran nothing in the export and are left out by the conversion. The file is
+  not sampled: the incident was on all ten, which refused for CPU at about the same rate.
 - Of the runs that ended before the opening, only the last 288 of each class, target class and kind, as for the day's
-  file. 9.6 MB compressed; 69,859 runs.
+  file. 33 MB compressed; 245,541 runs.
 - Converted from a read-only export of the store's rows of every allocation freed from 2026-12-28 13:00Z to 2026-12-29
   18:00Z (step 1 below), with `--from-ms 1798462800000 --window-ms 1798552800000 --to-ms 1798560000000 --keep-taught
-  288 --keep-before-ms 1798549200000 --hosts 1,2,3`.
+  288 --keep-before-ms 1798549200000` (no `--hosts`: every host that ran).
 
 Its baseline holds the figures of the placer that charges a host's waiting only beyond its idle cores; the placer before
 it, which charged the waiting in full, fails it (section 8).
@@ -281,8 +282,8 @@ To refresh it:
 
 ## 7. Limits
 
-- Three of ten hosts, two parts of a day and two hours of an incident: a defect that shows only on other hosts' mixes,
-  or at other hours, is not seen.
+- Three of ten hosts for two parts of a day, and the ten for two hours of an incident: a defect that shows only on other
+  hosts' mixes, or at other hours, is not seen.
 - The replay places only runs that ran: a job cancelled or refused before it ran has no series and is left out, and a
   retried job is its last attempt. Whole-host jobs and hosts outside the Linux x86-64 pool are left out.
 - A run whose host recorded no memory series is charged its recorded peak for its whole run; one with no CPU series its
