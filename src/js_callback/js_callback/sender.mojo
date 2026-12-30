@@ -26,9 +26,9 @@
 #     does not resolve, or an address the rule refused, the last with its own
 #     class. The store decides when a failed call is tried again.
 #
-# What differs from Rust: komira's request writer sends `User-Agent:
-# komira-http/1.0` unless the caller gives one, and cannot send none; the value
-# carries nothing of the job. The port writes no log line.
+# The request carries no User-Agent, as the Rust sender's does not: its client
+# config sets `default_user_agent` to `None`. What differs from Rust: the port
+# writes no log line.
 #
 # Because `JudgedAddressConnector` is made with its one address, the sender asks
 # a `TcpSource` for a plain TCP connector at each try that reaches a dial.
@@ -136,14 +136,17 @@ def _post[
     headers.append(String("webhook-id"), webhook_id.copy())
     headers.append(String("webhook-timestamp"), String(timestamp))
     headers.append(String("webhook-signature"), sign(key, webhook_id, timestamp))
+    var config = HttpClientConfig.defaults()
+    config.request_timeout_us = micros
+    # The bare signed POST of the Rust sender: no User-Agent line.
+    config.default_user_agent = None
     var request = build_request_with_body[EmptyBody](
         HttpMethod(code=HTTP_METHOD_POST),
         Url.parse(url.as_str()),
         headers^,
         EmptyBody.new(),
+        config,
     )
-    var config = HttpClientConfig.defaults()
-    config.request_timeout_us = micros
     tls_init()
     var tls = ClientTlsConnector[T](tcp^, trust^)
     tls.set_handshake_deadline_us(Int64(micros))

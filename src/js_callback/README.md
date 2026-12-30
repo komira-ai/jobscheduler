@@ -26,7 +26,8 @@ The resolver is komira's `getaddrinfo`, IPv4 only, and bounded by the system res
 is passed. The sender judges every address of an answer before it dials any, dials the first IPv4 address on the URL's port
 with the URL's host as the TLS name, follows no redirect and never reads the answer's body: 2xx is `Delivered`, 410
 `Abandoned`, anything else `Failed`, and a refused address is `Failed(RefusedAddress)` with nothing dialled. An answer with
-no IPv4 address is `Failed`. komira's client sends `User-Agent: komira-http/1.0` with every request and cannot send none yet; the value carries nothing of the job, and `test_the_request_is_a_bare_signed_post` (which expects no `User-Agent`) fails until komira's client can send none.
+no IPv4 address is `Failed`. The request is the bare signed POST of the Rust sender: an empty body, `Host`, `Content-Length: 0` and the three
+Standard Webhooks headers, and no `User-Agent` (the client's `default_user_agent` is `None`).
 
 The examples below are built and run as tests with the package.
 
