@@ -149,3 +149,23 @@ fn a_cpu_point_is_the_mean_of_the_runs_still_running_there() {
     want.extend(points(20, 2_000));
     assert_eq!(new.values(), want.as_slice());
 }
+
+/// Asserts a CPU point weighs the runs still running there alike when none of them has a weight:
+/// of a fresh 5 s run at three cores and two stale runs of 10 s at one core and 30 s at two, too
+/// old to weigh, a new job is charged 3,000 m for 5 s (the fresh run alone), then the stale runs'
+/// plain mean, 1,500 m, to 10 s, then 2,000 m. Catches a CPU mean divided by no weight.
+#[test]
+fn a_cpu_point_weighs_the_runs_still_running_there_alike_when_none_has_a_weight() {
+    let (fresh, short, long) = (vec![48u32; 5], vec![16u32; 10], vec![32u32; 30]);
+    let late = 33 * HALF_LIFE_MS;
+    let runs = [
+        (whole(&short, 1), 0),
+        (whole(&long, 1), 1),
+        (whole(&fresh, 1), late),
+    ];
+    let new = curve_of(CPU_UNIT, &runs, late).at(0).expect("a curve");
+    let mut want = points(5, 3_000);
+    want.extend(points(5, 1_500));
+    want.extend(points(20, 2_000));
+    assert_eq!(new.values(), want.as_slice());
+}
