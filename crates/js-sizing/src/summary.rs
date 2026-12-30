@@ -143,8 +143,29 @@ pub fn floor_ceiling(host_memory: u64) -> u64 {
     host_memory.saturating_sub(1) / MEMORY_STEP * MEMORY_STEP
 }
 
-/// Everything the estimator keeps for one key (about 850 bytes). Fields are crate
-/// private; [`Summary::encode`] and [`Summary::decode`] are the storage form.
+/// The lower bounds of a summary's last 32 runs that gave a memory sample or a lower bound
+/// ([`Summary::memory_lower_bound`]), held apart from the summary so that a key none of whose
+/// recent runs was cancelled or lost keeps none (a pointer of the summary's, `None`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LowerBounds {
+    /// Run `i` of them (counted from 0 over both, `n_total + runs` in all) is slot `i % 32`,
+    /// which holds its lower bound and 0 for a sample, so a bound leaves the ring once 32 later
+    /// runs gave either. At least one slot is above 0.
+    pub(crate) ring: [u64; RING],
+    /// Runs that gave a lower bound since the ring was last empty.
+    pub(crate) runs: u64,
+}
+
+/// The slot of a lower bounds' ring that the next run giving a sample or a bound takes, after
+/// `samples` samples and `bounds` bounds.
+fn bound_slot(samples: u64, bounds: u64) -> usize {
+    (samples.wrapping_add(bounds) % RING as u64) as usize
+}
+
+/// Everything the estimator keeps for one key (about 1,100 bytes, and 264 more on the heap for a
+/// key with lower bounds, which the stores' byte bounds do not count). Fields are crate private;
+/// [`Summary::encode`] and [`Summary::decode`] are the storage form, and
+/// [`Summary::encode_bounds`] and [`Summary::with_bounds`] that of its lower bounds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Summary {
     pub(crate) basis: Basis,
@@ -158,6 +179,9 @@ pub struct Summary {
     pub(crate) chunk_held: [u64; SLOTS],
     /// The last 32 samples as contributed, for the dispersion test.
     pub(crate) ring: [u64; RING],
+    /// The lower bounds of the last 32 runs that gave a memory sample or a lower bound, `None`
+    /// when none of them gave a bound ([`Summary::memory_lower_bound`]).
+    pub(crate) bounds: Option<Box<LowerBounds>>,
     /// The day each `day_max` slot was last written (slot `day % 8`).
     pub(crate) day_stamp: [u32; DAYS],
     /// Largest sample of that day.
@@ -194,6 +218,7 @@ impl Summary {
             chunk_max: [0; SLOTS],
             chunk_held: [0; SLOTS],
             ring: [0; RING],
+            bounds: None,
             day_stamp: [0; DAYS],
             day_max: [0; DAYS],
             cpu_n: 0,
@@ -212,14 +237,6 @@ impl Summary {
     /// The instrument this summary's samples come from.
     pub fn basis(&self) -> Basis {
         self.basis
-    }
-
-    /// The largest lower bound of the key's recent runs that ended cancelled or lost, in bytes:
-    /// none yet.
-    #[must_use]
-    pub fn memory_lower_bound(&self) -> Option<u64> {
-        let _ = self;
-        None
     }
 
     /// Memory samples seen.
@@ -326,7 +343,24 @@ impl Summary {
                 }
                 _ => Err(Discard::Untrusted),
             },
-            Outcome::Failed | Outcome::Lost | Outcome::Cancelled => Err(Discard::NotASample),
+            // Ended for an outside reason (its client cancelled it, or its host was lost) while it
+            // ran: what it held until then is a lower bound of its need, as a node-pressure kill's
+            // is, but not a sample: it enters no sample, mean, curve or floor of the key.
+            Outcome::Lost | Outcome::Cancelled => {
+                let bound = run
+                    .peak_memory_bytes
+                    .filter(|peak| *peak > 0)
+                    .map(|peak| {
+                        let held = peak.saturating_add(run.swap_peak_bytes);
+                        held.min(host.saturating_sub(1))
+                    })
+                    .filter(|bound| *bound > 0);
+                if let Some(bound) = bound {
+                    self.record_bound(bound);
+                }
+                Err(Discard::NotASample)
+            }
+            Outcome::Failed => Err(Discard::NotASample),
         };
         let used = run.cpu_usage_us > 0;
         let cpu = if run.outcome == Outcome::Success && trusted && used {
@@ -407,6 +441,15 @@ impl Summary {
     }
 
     fn record_memory(&mut self, sample: u64, held: bool, now: Day, minute: u8) {
+        // A sample takes the next slot of the bounds' ring too, with no bound; a ring left with no
+        // bound is let go.
+        if let Some(bounds) = self.bounds.as_mut() {
+            bounds.ring[bound_slot(self.n_total, bounds.runs)] = 0;
+        }
+        self.bounds = self
+            .bounds
+            .take()
+            .filter(|bounds| bounds.ring.iter().any(|bound| *bound > 0));
         let slot = ((self.n_total / CHUNK_RUNS) % SLOTS as u64) as usize;
         if self.n_total.is_multiple_of(CHUNK_RUNS) {
             self.chunk_max[slot] = 0;
@@ -427,6 +470,30 @@ impl Summary {
         }
         self.day_max[day] = self.day_max[day].max(sample);
         self.n_total += 1;
+    }
+
+    /// A lower bound of `bound` bytes, above 0, from a run that ended for an outside reason
+    /// ([`Summary::memory_lower_bound`]).
+    fn record_bound(&mut self, bound: u64) {
+        let bounds = self.bounds.get_or_insert_with(|| {
+            Box::new(LowerBounds {
+                ring: [0; RING],
+                runs: 0,
+            })
+        });
+        bounds.ring[bound_slot(self.n_total, bounds.runs)] = bound;
+        bounds.runs = bounds.runs.saturating_add(1);
+    }
+
+    /// The largest lower bound of the key's last 32 runs that gave a memory sample or a lower
+    /// bound, in bytes: the peak plus the swap peak of a run that ended cancelled or lost after
+    /// its memory was measured, kept below the host as a held sample is, with no margin, step or
+    /// least booking. `None` when none of those runs gave one. It is no sample: it changes no
+    /// estimate, mean, curve or floor of the key, and only the caller raises a figure to it.
+    #[must_use]
+    pub fn memory_lower_bound(&self) -> Option<u64> {
+        let bounds = self.bounds.as_ref()?;
+        Some(bounds.ring.iter().copied().fold(0, u64::max))
     }
 
     fn record_cpu(&mut self, millis: u32, peak: u32) {
@@ -494,8 +561,9 @@ impl Summary {
         }
     }
 
-    /// Forgets the samples but keeps the safety state (floor, its day, raise-only), as
-    /// an idle summary does: the floor then needs 256 new runs and 7 days to decay.
+    /// Forgets the samples and the lower bounds but keeps the safety state (floor, its day,
+    /// raise-only), as an idle summary does: the floor then needs 256 new runs and 7 days to
+    /// decay.
     pub(crate) fn strip_samples(&mut self) {
         let basis = self.basis;
         let kept = Self {

@@ -13,6 +13,7 @@ mod host_sum_fit;
 mod job_curve;
 mod life;
 mod lower_bound;
+mod lower_bound_stored;
 mod median;
 mod memory;
 mod memory_agree;

@@ -232,8 +232,12 @@ on both the time above capacity and the waiting with room, and leave most of the
 The time above capacity that remains is not this case: it is the young mixed-class case, a young job of a class whose
 runs mix sizes, which a separate change to the placer fixes.
 
-A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
-that is fixed where the run is killed, not here.
+A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all: it adds
+nothing to the class's curve, CPU figure or duration. A cancelled or lost run whose memory was measured is a lower bound of its
+class's memory, its peak plus its swap peak below the host, the largest of the class's last 32 runs' ([sizing.md](sizing.md), 7.7,
+"A run cancelled or lost"), and never a mean or a curve: a job whose memory term is lower at its largest than its own class's
+bound is charged the bound, flat, for as long as it runs, and any other job's term is as above. A run killed by an in-job deadline
+that reaches the server as exit 0 is learned as a success, and that is fixed where the run is killed, not here.
 
 The cost is known and is measured by the recorder: the case above (19 compiles that held 82,962 MiB, charged 208,101 MiB at 320 s
 ahead) is again charged as the survivor mean charges it, and the `ended0` definition of `js_host_sum_prediction_*` measures

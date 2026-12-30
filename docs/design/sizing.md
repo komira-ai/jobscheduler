@@ -221,6 +221,20 @@ in the same way, whatever its wall time, and sets no floor: what it held until t
 (`js_sizing::Outcome::NodePressureKill`, [memory-over-time.md](memory-over-time.md) build step 1b). The job service retries such an
 attempt and keeps what it used up to the kill on the attempt (its peak, its swap peak and its memory series, with whether that counts swap); the placer teaches it
 once, when a pass frees the attempt or when a start reads the job's history, and teaches a job's last such end from its result.
+
+**A run cancelled or lost.** A run that its client cancelled, or whose host was lost, while it ran ended for an outside reason too,
+and what it held until then is a measurement of the same kind: it is no sample (it changes no estimate, mean, curve, floor, CPU
+figure, duration or wall time of its class), but a run whose peak was measured (above 0) gives its class a **lower bound**, its
+peak plus its swap peak, kept below the host as a held sample is (`js_sizing::Summaries::memory_lower_bound`). The bound of a class
+is the largest of its last 32 runs that gave a sample or a bound, so it leaves once 32 later runs gave either; a failed run, which
+is neither, takes none of the 32. A curve host charges a job at least its own class's bound, with no margin: a job whose memory
+term (its class's curve, its target class's, its target kind class's or its kind's, else its flat figure, as below) is lower at its
+largest than the bound is charged the bound, flat, for as long as it runs, and any other job as it would be. A class whose one
+ended run was cancelled at 24 GB is so charged 24 GB, not its kind's 7 GB curve. Only the job's own class's bound counts (one
+action's cancel does not raise every new action of its target), and the booking (above) does not change. The bounds are kept
+beside the class's summary in a row of their own (`b`, `crates/js-sched-placer/src/sizes_stored.rs`), so a restart keeps them and
+a build before them reads the summaries this one writes and loses only the bounds. The job service gives no lost job a result, so
+on this farm a bound comes from cancelled runs.
 A run under a second gives a memory sample (its series' peak when a poll sampled it, else the
 group's `memory.peak`, exact whatever the run's length) and no CPU sample: the placer hands the estimator a one-second wall and no CPU time for it. A run's CPU sample is its mean: its CPU time over its wall time, which every run
 reports. The most cores its group used over any five seconds of the run, which the agent measures from the group's `cpu.stat` every
@@ -519,5 +533,6 @@ its jobs by their class's curve at the job's own age, summed exactly, with the h
 ([curve-sum.md](curve-sum.md)). The stored booking above stays what the allocation, the agent's `cpu.weight` and every other host
 use. Only a job with no curve is charged a flat figure there: for CPU, for 62 s, the median of the class's runs' mean CPU as
 sampled (`Summary::curve_cpu_millis`, with no 250 m step and no ceiling but the host's cores); for memory, for as long as the
-job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least. A job that named its memory is charged its booking for its life, and a
+job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least. Whichever a job's memory term is, it is
+at least its own class's lower bound from its cancelled runs (7.7, "A run cancelled or lost"). A job that named its memory is charged its booking for its life, and a
 job that named its CPU, or whose record the placer has not read, is charged its booking for its life.

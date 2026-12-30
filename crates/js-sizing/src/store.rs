@@ -104,6 +104,10 @@ impl Table {
         self.map.get(key).map(|entry| &entry.summary)
     }
 
+    fn get_mut(&mut self, key: &Key) -> Option<&mut Summary> {
+        self.map.get_mut(key).map(|entry| &mut entry.summary)
+    }
+
     fn take(&mut self, key: &Key) -> Option<Summary> {
         let entry = self.map.remove(key)?;
         let bytes = Summaries::entry_bytes(key);
@@ -388,6 +392,20 @@ impl Summaries {
         }
     }
 
+    /// Gives the summary of `key`, held, the lower bounds of a record read back from the durable
+    /// store ([`Summary::encode_bounds`]) in place of its own; nothing else of it changes. A record
+    /// that does not decode is not taken ([`Fallback::Corrupt`]), nor one of a key with no
+    /// summary held ([`Fallback::Missing`]): its summary keeps the bounds it has.
+    pub fn insert_encoded_bounds(&mut self, key: &Key, bytes: &[u8]) -> Result<(), Fallback> {
+        let held = self.lru.get_mut(key);
+        let summary = match held {
+            Some(summary) => summary,
+            None => self.pinned.get_mut(key).ok_or(Fallback::Missing)?,
+        };
+        *summary = summary.with_bounds(bytes).ok_or(Fallback::Corrupt)?;
+        Ok(())
+    }
+
     /// The memory floor to apply to every operation of `key`'s shape that is not yet
     /// granted, on every path, including when [`Summaries::estimate`] answers
     /// [`Fallback::Stale`] or [`Fallback::OverCap`]: the L2 floor, strictly below `bounds.host_memory`; 0 when none. A floor
@@ -444,14 +462,6 @@ impl Summaries {
             .max()
     }
 
-    /// The largest lower bound of the memory of `key` on `now`, in bytes: none yet, as no run
-    /// that ended cancelled or lost gives one.
-    #[must_use]
-    pub fn memory_lower_bound(&self, key: &Key, now: Day) -> Option<u64> {
-        let _ = (key, now);
-        None
-    }
-
     /// The flat figure of the mean memory charge of `key` on `now`
     /// (`docs/design/memory-host-charge.md`, section 3.4), in bytes: the plain mean of the last
     /// 32 memory samples of the first fresh level (L1, then L2) that holds a memory sample
@@ -466,6 +476,22 @@ impl Summaries {
             .flatten()
             .filter(|summary| fresh(summary, now))
             .find_map(Summary::mean_memory)
+    }
+
+    /// The largest lower bound of the memory of `key` on `now`, in bytes
+    /// ([`Summary::memory_lower_bound`]: the peak plus the swap peak of a recent run of it that
+    /// ended cancelled or lost after its memory was measured, below the host, with no margin),
+    /// from the first fresh level (L1, then L2) that holds one; `None` when no fresh level does.
+    /// It is no estimate, mean or curve: the caller charges at least it.
+    #[must_use]
+    pub fn memory_lower_bound(&self, key: &Key, now: Day) -> Option<u64> {
+        let now = now.min(Day(MAX_DAY));
+        let l1 = if key.has_cfg() { self.get(key) } else { None };
+        [l1, self.get(&key.l2())]
+            .into_iter()
+            .flatten()
+            .filter(|summary| fresh(summary, now))
+            .find_map(Summary::memory_lower_bound)
     }
 
     /// The CPU estimate of `key` on `now`, in millicores, from the first fresh level (L1,

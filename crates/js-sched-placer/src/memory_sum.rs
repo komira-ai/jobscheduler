@@ -17,7 +17,10 @@
 //!   or whose record is not read, is its booking for its life. A job with a
 //!   fresh report of its own from its host is corrected by it ([`js_sizing::JobTerm::reported`]):
 //!   its term now is the report, and the correction fades over 62 s, so a report lowers the term
-//!   as it raises it, and nothing is a maximum of the report and the curve;
+//!   as it raises it, and nothing is a maximum of the report and the curve. A job that left its
+//!   memory at 0 is never charged below its own class's lower bound, the most a recent run of the
+//!   class held before it was cancelled or lost: a term whose largest figure is below it is that
+//!   bound, flat, for its life (`JobSizes::at_least_bound`);
 //! - `L`, the host's leases that are not jobs, at the flat memory the scheduler charges them;
 //! - `N`, what the host held outside its jobs at its last reading
 //!   ([`js_types::sched::usage::NodeLoad::nonjob_memory_bytes`]: the storage service, the agent,

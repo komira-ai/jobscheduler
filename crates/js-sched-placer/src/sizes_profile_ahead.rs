@@ -34,6 +34,11 @@
 //! them, then charged its kin's runs once it is older, with no new placement. A job read by the
 //! last of them, or by one none after it outlasts, ends where that curve's runs end; a job neither
 //! has a point for has no curve and is charged its flat figure as above.
+//!
+//! Whichever of these a job's memory term is, it is never below the lower bound of its own class
+//! ([`JobSizes::at_least_bound`]): the most a recent run of the class held before it was cancelled
+//! or lost. A term whose largest figure is below the bound is the bound, flat, for as long as the
+//! job runs; any other term is as above.
 
 use std::collections::BTreeMap;
 
@@ -126,7 +131,8 @@ impl JobSizes {
     /// outlived every run: its flat figure); for a class that has kept none it is the first of the
     /// target class's, the target kind class's and the kind's with a point at `age_ms`, followed
     /// past its end by the next that lasts longer ([`followed_by`]). Whatever a class's checks say,
-    /// a class that has kept a run has its curve.
+    /// a class that has kept a run has its curve. A memory term whose largest figure is below the
+    /// lower bound of the job's own class is that bound, flat ([`JobSizes::at_least_bound`]).
     pub(crate) fn ahead_of(
         &self,
         keys: &MeanKeys,
@@ -197,6 +203,10 @@ impl JobSizes {
                 let flat = self.mean_memory_under(keys, day_of(now), bounds);
                 (curve, !kept.is_empty(), flat)
             }
+        };
+        let (curve, flat) = match resource {
+            Resource::Memory => self.at_least_bound(keys, day_of(now), bounds, (curve, flat)),
+            Resource::Cpu => (curve, flat),
         };
         let source = curve
             .as_ref()
