@@ -186,7 +186,7 @@ fn a_hosts_read_cordon_and_uncordon_are_answered_while_other_work_holds_the_stor
         .unwrap();
     runtime.block_on(async {
         let said = serve_hello(&other, "host-a", Ok(hello_body("host-a")), &|| ());
-        said.await.unwrap();
+        let _welcome = said.await.unwrap();
     });
     let put = Txn::new().put(HELD.to_owned(), "0".to_owned(), Cond::Any);
     busy_store.txn(put).unwrap().unwrap();
