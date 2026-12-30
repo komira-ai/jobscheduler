@@ -233,7 +233,7 @@ on both the time above capacity and the waiting with room, and leave most of the
 The figures were measured at the placer before komira-ai/jobscheduler#1593. The time above capacity that remains is not
 this case: in the evening it was the young mixed-class case, a young job of a class whose runs mix sizes, whose memory is
 read since by the runs that go on (section 8); what remains at night is on jobs whose own class has no run
-([placement-replay.md](placement-replay.md), section 6).
+([placement-replay.md](placement-replay.md), section 5).
 
 A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
 that is fixed where the run is killed, not here.
@@ -243,18 +243,23 @@ ahead) is again charged as the survivor mean charges it, and the `ended0` defini
 the difference. A job older than every kept run is read by its kin's curve at its age where one has a point there; else it
 has no curve and is charged its flat figure, for 62 s for CPU and for as long as it runs for memory.
 
-**A young job's memory: the runs that go on.** The survivor mean charges a young job, at its first points, the mean of every
-run of its class, and the runs that end first pull it down there. In the black-box placer test's young class (nine runs of 2 s
-at 1 GiB and one of 40 s at 46.5 GiB) a new job was booked 5,683.2 MiB for its first 2 s and 46.5 GiB after, so a host whose
-five young jobs would end in a second took a sixth, and six held 279 GiB on a 256 GiB host until the five ended. A job cannot
-be both: if it goes on past 2 s it is the long run from its start, and if it does not it ends before the long run's figure is
-charged. A memory point is therefore read, of the lengths the runs reach past it, by the weighted mean over the runs at least
-that long that asks the most (`ClassCurve::at`): the young job is charged 46.5 GiB from its first second. The figure is a mean
-of what recent runs used, never above the largest run and never below the survivor mean, and it does not depend on the job's
-age, so the rule above holds as it is. When the runs that go on hold less than the ones that end (a 10 s run at 300 MiB and a
-30 s run at 100 MiB) the point is the survivor mean, 200 MiB. CPU keeps the survivor mean: a host over its cores slows its
-jobs and the reading corrects the sum, while a host over its memory swaps, and the overbooking found was of memory (`crates/js-sizing/src/tests/class_curve_young.rs`,
-`crates/js-sched-placer/src/memory_sum_tests.rs`).
+**A young job's memory: the runs that go on.** For memory, the survivor mean is replaced at a curve's early points by the
+reading below. The survivor mean charged a young job, at its first points, the mean of every run of its class, and the runs
+that end first pulled it down there. In the black-box placer test's young class (nine runs of 2 s at 1 GiB and one of 40 s
+at 46.5 GiB) a new job was booked 5,683.2 MiB for its first 2 s and 46.5 GiB after, so a host whose five young jobs would end
+in a second took a sixth: the six were admitted against 238 GiB on a 256 GiB host and counted at 279 GiB once they outlived
+the short runs, against the goal above that a placement is checked against what the same jobs are counted at later. A job
+cannot be both: if it goes on past 2 s it is the long run from its start, and if it does not it ends before the long run's
+figure is charged. A memory point is therefore read, of the lengths the runs reach past it, by the weighted mean over the
+runs at least that long that asks the most (`ClassCurve::at`): the young job is charged 46.5 GiB from its first second. It is
+still no margin, no percentile and no floor: the figure is a recency-weighted mean of what recent runs used, never above the
+largest run and never below the survivor mean, equal to the survivor mean for a class whose runs end together, and it does
+not depend on the job's age, so the rule above holds as it is. When the runs that go on hold less than the ones that end (a
+10 s run at 300 MiB and a 30 s run at 100 MiB) the point is the survivor mean, 200 MiB (`crates/js-sizing/src/tests/class_curve_young.rs`,
+`crates/js-sched-placer/src/memory_sum_tests.rs`). CPU keeps the survivor mean: read the same way on the placement replay
+([placement-replay.md](placement-replay.md), section 5), CPU cut the time hosts stood above their memory to 10 host-seconds and
+over their cores by a third or more, by placing fewer runs at once, but left runs waiting with room 5 to 9 times as long,
+while the memory reading leaves that waiting as it was in the evening.
 
 ## 9. Known limits
 

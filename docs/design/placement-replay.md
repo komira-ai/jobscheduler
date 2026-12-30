@@ -98,7 +98,7 @@ the recorded runs:
   (an own class's run past its class's runs, charged its flat figure), and the host-seconds a host's whole charge now
   stood above the memory it books.
 
-Measured at the placer before komira-ai/jobscheduler#1593 (both parts of section 6, main's row): in the evening 6 of the 93 held runs with runs placed
+Measured at the placer before komira-ai/jobscheduler#1593 (both parts of section 6; main's row of section 5): in the evening 6 of the 93 held runs with runs placed
 behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
 at most 9 s; none by more than 60 s. A host's later charged sum exceeded the sum it admitted against after 434 of 1,182
 admissions in the evening (16,430 host-s, at most 30 GiB) and 731 of 2,824 at night (8,605 host-s, at most 228 GiB);
@@ -178,6 +178,8 @@ commit:
 |---|---|---:|---:|---:|---:|---|
 | a young job's memory read by the runs that go on (komira-ai/jobscheduler#1593) | evening | 1,215 | 0 | 60,450 | 74,547 | passes: the baseline |
 | | night | 1,190 | 0 | 3,820,590 | 4,235,307 | passes: the baseline |
+| the same, with CPU points read by the runs that go on too (not taken) | evening | 10 | 0 | 526,290 | 538,217 | fails: under-booking (+465,840, tolerance 3,600); over-booking better than the baseline |
+| | night | 10 | 0 | 19,649,070 | 19,791,012 | fails: under-booking (+15,828,480, tolerance 191,029); over-booking better than the baseline |
 | main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passed: the baseline before komira-ai/jobscheduler#1593 |
 | | night | 785 | 0 | 3,753,210 | 4,148,977 | passed: the baseline before komira-ai/jobscheduler#1593 |
 | 5cc556061 (#1567) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the same placements as main |
@@ -201,7 +203,10 @@ jobs whose own class had no run (a new target's compiles read by their kind, or 
 GiB-ticks more than they were charged with the change and 25,898 without it, against 279 and 173 for the jobs of mixed
 classes this reading charges. Placing the young jobs later moves when the new target's compiles meet on a host; no curve
 read from recent runs foresees those, and section 9 of `curve-sum.md` names that limit. Over its cores a host stands
-1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645).
+1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645). Read the same way for CPU as well, the replay
+keeps hosts above capacity 10 host-seconds in each part and over their cores 880 and 1,550 host-seconds, but runs wait
+with room 8.7 times as long in the evening and 5.1 times at night, and the night's last run ends 3,755 s later (18,796 s
+against 15,041): CPU keeps the survivor mean.
 
 ## 6. The trace: its source, and how to refresh it
 

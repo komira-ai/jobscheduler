@@ -137,6 +137,27 @@ fn the_runs_that_go_on_weigh_alike_when_none_has_a_weight() {
     assert_eq!(job.values(), points(30, mib(300)).as_slice());
 }
 
+/// Asserts a class whose runs end together keeps the survivor mean at every point: of two runs of
+/// 20 s, one at 100 MiB that ended a half-life before the other at 400 MiB, a new job is charged
+/// their weighted mean, (0.5 x 100 + 400) / 1.5 = 300 MiB, at each of its 20 seconds, and a job
+/// 10 s old the same at each of its last 10, which is what the recorder's comparison reading
+/// (each point the weighted mean over every kept run) gives too. Catches a reading that charges
+/// such a class more than the mean of its runs, such as their largest run (400 MiB) or their
+/// runs weighed alike (250 MiB).
+#[test]
+fn a_class_whose_runs_end_together_is_charged_the_mean_of_its_runs_at_every_point() {
+    let (low, high) = (vec![100u32; 20], vec![400u32; 20]);
+    let at = E + HALF_LIFE_MS;
+    let runs = [(whole(&low, 1), E), (whole(&high, 1), at)];
+    let curve = curve_of(MEMORY_UNIT, &runs, at);
+    let new = curve.at(0).expect("a curve");
+    assert_eq!(new.values(), points(20, mib(300)).as_slice());
+    let older = curve.at(10_000).expect("both runs reach 10 s");
+    assert_eq!(older.values(), points(10, mib(300)).as_slice());
+    let compared = curve.at_ended0(0).expect("a curve");
+    assert_eq!(compared.values(), new.values());
+}
+
 /// Asserts a CPU curve of runs of different lengths is still the mean of the runs still running
 /// at each point: of a 10 s run at one core and a 30 s run at two, a new job is charged 1,500 m
 /// for 10 s, then 2,000 m. Catches the memory reading applied to CPU (2,000 m from the start).
