@@ -660,6 +660,15 @@ impl JobSizes {
         MemoryCurve::of(class.memory_runs(), flat_bytes, now.as_millis())
     }
 
+    /// Drops from the profiles, as their bound drops classes, every class whose last run ended at
+    /// or before `ended_ms`, keeping the others (`bound`); the summaries the flat sizes read keep
+    /// every class. The history keeps profiles.
+    #[cfg(test)]
+    pub(crate) fn drop_profiles_ended_by(&mut self, ended_ms: u64) {
+        let profiles = self.profiles.as_mut().expect("profiles are kept");
+        profiles.classes.bound_to_ended_after(ended_ms);
+    }
+
     /// The memory curve `key`'s class holds, from the class's first kept memory run
     /// ([`MemoryCurve::from_first_run`]), for a job whose flat memory booking is `flat_bytes`, at
     /// `now`: the rows the tests read the memory checks and the sum against. `None`: profiles not

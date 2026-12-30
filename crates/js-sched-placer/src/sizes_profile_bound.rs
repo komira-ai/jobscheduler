@@ -220,6 +220,22 @@ impl Classes {
         self.bound = bound;
     }
 
+    /// Bounds the classes at the bytes of those whose last run ended after `ended_ms`, and puts the
+    /// class whose last run ended latest back, so that [`Classes::put`] drops the classes whose
+    /// last run ended by then, the earliest first, as a farm's profiles drop a class idle for hours
+    /// while busier classes learn. The classes hold at least one class.
+    #[cfg(test)]
+    pub(super) fn bound_to_ended_after(&mut self, ended_ms: u64) {
+        let later = self
+            .map
+            .iter()
+            .filter(|(_, class)| class.last_ended_ms > ended_ms);
+        self.bound = later.map(|(key, class)| class_bytes(key, class)).sum();
+        let (_, latest) = self.by_end.last().cloned().expect("a class");
+        let class = self.take(&latest).expect("the latest class");
+        self.put(latest, class);
+    }
+
     /// Takes the class `key` out, with its bytes; `None` when it has no profiles. A caller that
     /// changes a class takes it, changes it and [`Classes::put`]s it back, so its bytes are
     /// counted again as they now stand.
