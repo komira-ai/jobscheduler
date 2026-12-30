@@ -203,10 +203,12 @@ commit:
 |---|---|---:|---:|---:|---:|---|
 | a young job's memory read by the runs that go on (komira-ai/jobscheduler#1593) | evening | 1,215 | 0 | 60,450 | 74,547 | passes: the baseline |
 | | night | 1,190 | 0 | 3,820,590 | 4,235,307 | passes: the baseline |
+| | incident | 185 | 0 | 2,071,470 | 2,119,748 | passes: the baseline |
 | the same, with CPU points read by the runs that go on too (not taken) | evening | 10 | 0 | 526,290 | 538,217 | fails: under-booking (+465,840, tolerance 3,600); over-booking better than the baseline |
 | | night | 10 | 0 | 19,649,070 | 19,791,012 | fails: under-booking (+15,828,480, tolerance 191,029); over-booking better than the baseline |
 | main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passed: the baseline before komira-ai/jobscheduler#1593 |
 | | night | 785 | 0 | 3,753,210 | 4,148,977 | passed: the baseline before komira-ai/jobscheduler#1593 |
+| main at 1607e46b3 (#1598) | incident | 350 | 0 | 2,172,630 | 2,217,058 | passed: the baseline before komira-ai/jobscheduler#1593 |
 | 5cc556061 (#1567) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the same placements as main |
 | | night | 1,060 | 0 | 4,117,230 | 4,508,937 | fails: over-booking (+275, tolerance 60) and under-booking (+364,020, tolerance 187,660) |
 | e15345c1b (before #1578) | evening | 1,130 | 0 | 84,420 | 102,037 | fails: under-booking (+23,970, tolerance 3,600); over-booking and above swap better than the baseline |
@@ -298,8 +300,11 @@ less (2,958,600 run-seconds for room, from 4,601,640).
 Under the budget (above), the profiles hold every class the part's runs teach (300 MiB of 7,782 MiB, none let go), so
 the coverage compiles keep their own curves and the incident does not happen: the placer stands above capacity for 330
 host-seconds without that charge and 350 with it (it never applies, and the two are within the gate's tolerance), at
-most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above capacity plus swap.
-`placement.incident.baseline` holds the figures of the placer with both. The part holds the placer to the farm's load
+most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above capacity plus swap. The placer that
+also reads a young job's memory by the runs that go on past its age (komira-ai/jobscheduler#1593) stands above
+capacity for 185 host-seconds, at most 10.9 GiB, on hosts 7 and 8 (21:17-21:39Z), none above capacity plus swap, and
+keeps runs waiting with room for less (2,071,470 run-seconds, from 2,172,630).
+`placement.incident.baseline` holds the figures of the placer with all three. The part holds the placer to the farm's load
 of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
 
 To refresh it:
