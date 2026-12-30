@@ -5,14 +5,14 @@
 # they moved.
 #
 # They are the figures of the placer that charges a job at least the lower bound its own class's
-# cancelled runs measured. The gate holds over_swap_host_secs, the time a host stood above its
-# capacity plus its swap: 5 s on host-2, by 0.2 GiB, where the placer before it gave 90 s on
-# host-1, by up to 24.2 GiB. Above capacity alone, which the swap absorbs, is over_memory.
-over_memory_host_secs 710
-most_over_memory_mib 65710
-over_swap_host_secs 5
-over_cpu_host_secs 355
+# cancelled runs measured, and ends the memory chain at a class whose only runs were cancelled:
+# no host stands above its capacity. The placer before the bound packed host-1 past its capacity
+# plus its swap there for 90 s, by up to 24.2 GiB.
+over_memory_host_secs 0
+most_over_memory_mib 0
+over_swap_host_secs 0
+over_cpu_host_secs 315
 room_job_secs 0
-wait_job_secs 7638
+wait_job_secs 108
 never_placed 0
-makespan_secs 301
+makespan_secs 86

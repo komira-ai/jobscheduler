@@ -41,8 +41,9 @@ const SERVER_MEMORY: u64 = 304 * GIB / 10;
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 
 /// The figures the replay of the cancelled coverage compiles gives at the placer that charges a job
-/// at least the lower bound its own class's cancelled runs measured (5 host-seconds above capacity
-/// plus swap, where the placer before it gave 90), which the gate holds it to.
+/// at least the lower bound its own class's cancelled runs measured and ends the memory chain at a
+/// class whose only runs were cancelled (no host above its capacity; the placer of #1578 stood
+/// above its capacity plus its swap for 90 host-seconds), which the gate holds it to.
 const CANCELLED_BASELINE: &str = include_str!("fixtures/placement.cancelled.baseline");
 
 /// The farm's recorded runs of the coverage compiles' incident: every Linux x86-64 host of the pool
@@ -53,9 +54,10 @@ const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.run
 /// The figures the replay of the incident gives at the placer that holds every class a job names
 /// within its profiles' budget, charges a job whose memory chain ends at a class that kept no
 /// curve but measured its memory the most that class's runs measured, and reads a young job's
-/// memory by the runs that go on past its age (185 host-seconds above capacity, none above
-/// capacity plus swap), which the gate holds it to. The placer before that reading gave 350,
-/// and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
+/// memory by the runs that go on past its age, and charges a job at least the lower bound its own
+/// class's cancelled runs measured (110 host-seconds above capacity, none above capacity plus
+/// swap), which the gate holds it to. The placer before that bound gave 185, before that reading
+/// 350, and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
 /// the placer without that charge gave 920 host-seconds above capacity on this part, and with
 /// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");

@@ -133,12 +133,11 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
 
 - when the hosts' real memory sums stand above their capacity plus their swap (the host thrashes) for longer, over every
   host, than the baseline's `over_swap_host_secs`. A part's baseline holds what the placer on main already does there
-  as a debt no change may grow: none at night or in the incident, and 5 host-seconds in the evening and in its
-  cancelled coverage compiles' part (20:19-20:24Z), where the placer on main packs host-2 past its capacity plus its
-  swap by 0.2 GiB. The placer before the lower bound of cancelled runs ([sizing.md](sizing.md), 7.7, "A run cancelled
-  or lost") packed host-1 past it there for 90 s, by up to 24.2 GiB (the farm itself stood above capacity on two of
-  these hosts at 20:17-20:23Z). Less than the baseline fails too, until the placer fix that pays the debt writes the
-  new figure (section 8);
+  as a debt no change may grow: none in any part now. The placer of #1578 packed host-1 past its capacity plus its
+  swap at 20:19-20:24Z for 90 s, by up to 24.2 GiB (the farm itself stood above capacity on two of these hosts at
+  20:17-20:23Z), which the young job's reading (#1593) and the lower bound of cancelled runs ([sizing.md](sizing.md),
+  7.7, "A run cancelled or lost") each paid. Less than the baseline fails too, until the placer fix that pays the debt
+  writes the new figure (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
@@ -247,6 +246,14 @@ keeps hosts above capacity 10 host-seconds in each part and over their cores 880
 with room 8.7 times as long in the evening and 5.1 times at night, and the night's last run ends 3,755 s later (18,796 s
 against 15,041): CPU keeps the survivor mean.
 
+The lower bound of cancelled runs ([sizing.md](sizing.md), 7.7, "A run cancelled or lost"), which ends the memory chain
+at a class whose only runs were cancelled and raises a term below its own class's bound, against main at 639eb3275
+(#1593), from one run of the test binary on the build farm: in the evening no host stands above capacity (1,215
+host-seconds before, at most 64.2 GiB), and runs wait with room 14 % longer (68,910 run-seconds against 60,450); at
+night hosts stand above capacity 310 host-seconds (1,190 before), at most 11.7 GiB (35.9 before), and runs wait with
+room 0.6 % less (3,799,590 against 3,820,590); in the incident 110 host-seconds above capacity (185 before) and
+2,034,750 run-seconds waited with room (2,071,470 before). No part's last run ends later by more than its tolerance.
+
 ## 6. The trace: its source, and how to refresh it
 
 The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
@@ -262,9 +269,8 @@ its own (below).
 - **The cancelled coverage compiles**, 2026-12-28 20:19Z to 20:24Z (opening at 16:00Z, as the evening does, so its hosts
   hold at 20:19Z what they hold in the evening's replay), held to `placement.cancelled.baseline`: the minutes when
   coverage compiles whose classes had ended only cancelled runs, at about 24 GB each, were charged as if they had never
-  run, and the placer before the lower bound packed host-1 past its capacity plus its swap for 90 s (88.2 GiB above its
-  capacity at most). With the bound host-1 stands at most 40.7 GiB above its capacity and no host above its capacity
-  plus its swap but host-2, for 5 s by 0.2 GiB.
+  run, and the placer of #1578 packed host-1 past its capacity plus its swap for 90 s (88.2 GiB above its capacity at
+  most). With the lower bound no host stands above its capacity there.
 
 As the farm placed them (the recorded placement, measured the same way in 10 s buckets), the evening's three hosts stood
 above their capacity for 1,440 host-seconds and its runs waited 49,008 run-seconds; the night's, 2,130 host-seconds and
@@ -322,7 +328,10 @@ most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above c
 also reads a young job's memory by the runs that go on past its age (komira-ai/jobscheduler#1593) stands above
 capacity for 185 host-seconds, at most 10.9 GiB, on hosts 7 and 8 (21:17-21:39Z), none above capacity plus swap, and
 keeps runs waiting with room for less (2,071,470 run-seconds, from 2,172,630).
-`placement.incident.baseline` holds the figures of the placer with all three. The part holds the placer to the farm's load
+The placer that also charges a job at least its own class's lower bound from cancelled runs, and ends the memory
+chain at a class whose only runs were cancelled, stands above capacity for 110 host-seconds, at most 15.2 GiB, all on
+host 1, none above capacity plus swap, and keeps runs waiting with room for less again (2,034,750 run-seconds).
+`placement.incident.baseline` holds the figures of the placer with all four. The part holds the placer to the farm's load
 of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
 
 To refresh it:
