@@ -4,7 +4,7 @@
 # prints here, and says in its pull request why they moved.
 #
 # They are the figures of the placer that charges a host's waiting only beyond its idle cores, on
-# the day's runs with their waiting. The placer before it (main's at 942a10673, which charges the
+# the day's runs with their waiting. The placer before it (main's, which charges the
 # waiting in full) gives on the same runs 455 host-seconds above capacity, at most 10,579 MiB, none
 # above capacity plus swap, and 4,419,060 run-seconds waited with room.
 over_memory_host_secs 600

@@ -247,7 +247,7 @@ On the day's file with its waiting and the CPU incident's runs, at this page's c
 
 | Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
 |---|---|---:|---:|---:|---:|---|
-| main at 942a10673 (charges the waiting in full) | evening | 0 | 0 | 74,400 | 86,852 | fails: under-booking (+12,060, tolerance 3,600) |
+| main before this change (charges the waiting in full) | evening | 0 | 0 | 74,400 | 86,852 | fails: under-booking (+12,060, tolerance 3,600) |
 | | night | 455 | 0 | 4,419,060 | 4,793,667 | fails: under-booking (+463,650, tolerance 197,770); over-booking better than the baseline |
 | | CPU incident | 160 | 0 | 3,045,390 | 3,104,185 | fails: over-booking (+160, tolerance 60) and under-booking (+368,190, tolerance 133,860) |
 | this page's commit (charges the waiting only beyond the idle cores) | evening | 35 | 0 | 62,340 | 75,917 | passes: the baseline |
