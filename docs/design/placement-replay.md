@@ -139,11 +139,12 @@ A pull request that knowingly changes the figures writes the report's figures in
 prints them, in that file's format, when it fails) and says in its body why they moved.
 
 **Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
-run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases take a few
-seconds. Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
+of the day run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases
+take a few seconds. The incident's part (section 6), in parallel with them, takes about 12 minutes on its own. Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
 night part at the baseline's commit (100 in the evening), where the farm had 1,238 waiting at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
-build, it would take hours, so their nextest runs leave the two parts out (`.config/nextest.toml`'s default filter)
+build, it would take hours, so their nextest runs leave the parts out (`.config/nextest.toml`'s default filter, by the
+`the_recorded_farm_` names of their tests)
 and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
 farm's cache.
 
@@ -189,7 +190,8 @@ with that commit's `crates/js-sched-placer/src` and this page's commit otherwise
 ## 6. The trace: its source, and how to refresh it
 
 The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
-16:00Z teaches the placer, and the gate measures two parts of what follows.
+16:00Z teaches the placer, and the gate measures two parts of what follows. A third part, an incident's, has runs of its
+own (below).
 
 - **The evening**, 2026-12-28 17:00Z to 21:00Z (opening at 16:00Z): the burst of 19:20-19:31Z, when about forty new test
   targets with no runs of their own were sized from their kind's curve (5.49 GB at 174 s) and really held 6-22 GB for
@@ -214,6 +216,35 @@ What the file keeps, to stay small (14 MB compressed; 105,451 runs):
   The rest teach nothing the placer still holds, but a class's failed runs count among its 288 though they teach
   nothing, so a class with many recent failures keeps less of its history than the farm's placer had.
 
+**The coverage compiles' incident** has a file of its own (`placement.incident.runs.gz`, 39 MB compressed; 278,020 runs)
+and a part of its own, 2026-12-29 21:00Z to 22:30Z (opening at 20:00Z), held to `placement.incident.baseline`. A build
+host took coverage compiles whose own classes and target classes the profiles' bound (`PROFILE_BYTES`, 256 MiB) had
+dropped while their summaries kept them, so they were charged their target kind class's curve, the target's test
+compiles' (4.3 GB to their 400th second, nothing after), while each held 13 to 20 GB
+([memory-host-charge.md](memory-host-charge.md), section 3.4). The file is cut
+differently from the day's, because the incident needs the bound to drop those classes in the replay as it did on the
+farm:
+
+- **Every host of the pool that ran work** (ten), not a sample. The profiles hold every class the pool's runs teach,
+  whatever host ran them; with three hosts' runs the replay teaches too few classes to fill the bound, and the
+  incident does not happen: on hosts 2, 6 and 10 alone (those the farm packed past their capacity, or capacity plus
+  swap, in the incident) the placer on main stood above no host's capacity.
+- **The runs from 2026-12-29 02:00Z** teach the placer, thinned as the day's are (the last 288 runs of each class,
+  target class and kind before the opening). The coverage compiles last ran at about 14:20Z, and what the pool ran in
+  the hours after them fills the bound. Taught from 10:00Z instead, the replay's profiles keep those classes, and the
+  placer on main and one that charges a measured class its own runs stand above capacity alike (260 and 265
+  host-seconds).
+- **The farm had runs waiting at the opening**, 1,372 at 20:00Z and 1,526 at 21:00Z: it was this busy all evening, so
+  no opening near the incident has next to none. The replay submits them at the opening, as it does any run the farm
+  had not placed by then.
+- **Its cost**: the replay of the part takes about 12 minutes on one core, against a few minutes for each part of the
+  day, and its file is the larger.
+
+As the farm placed them (its runs' recorded memory series summed per host in 10 s buckets), host 10 stood above its capacity plus its swap at 21:29Z, and hosts
+2 and 6 above their capacity for 750 and 3,620 host-seconds from 20:00Z to 02:00Z. In the replay the placer on main
+stands above capacity for 920 host-seconds, at most 30.6 GB, 560 of them on host 10 at 21:22-21:33Z; no host stands
+above its capacity plus its swap, as the replay counts no memory outside the jobs (section 7).
+
 To refresh it:
 
 1. Export the job store's rows read-only (a `READ ONLY` transaction of `SELECT`s, nothing written): the `job/` and
@@ -237,8 +268,8 @@ To refresh it:
 
 ## 7. Limits
 
-- Three of ten hosts, and two parts of a day: a defect that shows only on other hosts' mixes, or at other hours, is not
-  seen.
+- Three of ten hosts, and two parts of a day, besides the incident's ninety minutes on all ten: a defect that shows only
+  on other hosts' mixes, or at other hours, is not seen.
 - The replay places only runs that ran: a job cancelled or refused before it ran has no series and is left out, and a
   retried job is its last attempt. Whole-host jobs and hosts outside the Linux x86-64 pool are left out.
 - A run whose host recorded no memory series is charged its recorded peak for its whole run; one with no CPU series its
