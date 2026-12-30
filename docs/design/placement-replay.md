@@ -44,8 +44,9 @@ cold memory of 4 GiB, a CPU slack of 1.1), over the job tables on the in-memory 
   `js_host_memory_capacity_bytes` reports, so the replay books all of it) and its swap.
 - **The class profiles** are bounded as the server bounds them: by the budget of a quarter of the memory limit of
   the server the runs were recorded on (its `MemTotal`, 30.4 GiB, with no container limit, so 7.6 GiB), kept for the
-  history retention's 90 days, through `SchedPlacer::with_profile_budget`. The baselines were written on main, whose
-  placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`) whatever the replay built it with. The report prints what
+  history retention's 90 days, through `SchedPlacer::with_profile_budget`. The day's baselines were written on main,
+  whose placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`) whatever the replay built it with; the incident's
+  (section 6) under the budget. The report prints what
   the profiles held against the budget and how many classes were let go, and the gate fails a part in which any class
   was let go or the profiles went over their budget (classes a job names are never let go, so over the budget means
   the classes the replay holds in use do not fit): a replay placer that bounds nothing could not show a class's curve
@@ -256,11 +257,18 @@ farm:
 As the farm placed them (its runs' recorded memory series summed per host in 10 s buckets), host 10 stood above its
 capacity plus its swap at 21:29Z, and hosts 2 and 6 above their capacity for 750 and 3,620 host-seconds from 20:00Z to
 02:00Z. In the replay the placer on main stands above capacity for 920 host-seconds, at most 30.6 GB, 560 of them on host 10 at 21:22-21:33Z; no host stands
-above its capacity plus its swap, as the replay counts no memory outside the jobs (section 7). The placer that charges a
-job whose memory chain ends at a class that kept no run but measured its memory the most that class's runs measured
-([memory-host-charge.md](memory-host-charge.md), section 6, step G) stands above capacity for 170 host-seconds, at most
-16.1 GB, all on host 9 at 21:37-21:43Z, and keeps runs waiting for less (2,958,600 run-seconds for room, from
-4,601,640); `placement.incident.baseline` holds its figures.
+above its capacity plus its swap, as the replay counts no memory outside the jobs (section 7). That was under the
+256 MiB bound. The placer that charges a job whose memory chain ends at a class that kept no run but measured its
+memory the most that class's runs measured ([memory-host-charge.md](memory-host-charge.md), section 6, step G) stood
+above capacity there for 170 host-seconds, at most 16.1 GB, all on host 9 at 21:37-21:43Z, and kept runs waiting for
+less (2,958,600 run-seconds for room, from 4,601,640).
+
+Under the budget (above), the profiles hold every class the part's runs teach (300 MiB of 7,782 MiB, none let go), so
+the coverage compiles keep their own curves and the incident does not happen: the placer stands above capacity for 330
+host-seconds without that charge and 350 with it (it never applies, and the two are within the gate's tolerance), at
+most 10.5 GB, on host 1 in the part's first minutes (21:00-21:07Z), none above capacity plus swap.
+`placement.incident.baseline` holds the figures of the placer with both. The part holds the placer to the farm's load
+of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
 
 To refresh it:
 

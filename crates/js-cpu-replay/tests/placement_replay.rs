@@ -42,10 +42,12 @@ const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 /// 2026-12-29 20:00Z to 22:30Z, and the runs from 02:00Z that teach the placer.
 const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
 
-/// The figures the replay of the incident gives at the placer that charges a job whose memory
-/// chain ends at a class that kept no curve but measured its memory the most that class's runs
-/// measured (170 host-seconds above capacity, none above capacity plus swap), which the gate
-/// holds it to. The placer before it gave 920 host-seconds above capacity on this part.
+/// The figures the replay of the incident gives at the placer that holds every class a job names
+/// within its profiles' budget and charges a job whose memory chain ends at a class that kept no
+/// curve but measured its memory the most that class's runs measured (350 host-seconds above
+/// capacity, none above capacity plus swap; the placer without that charge gives 330, since no
+/// class is let go here), which the gate holds it to. Under the earlier 256 MiB bound the placer
+/// without that charge gave 920 host-seconds above capacity on this part, and with it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
 /// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
