@@ -123,9 +123,10 @@ next push that ships code. Nothing runs on a timer.
    started and driven from outside, after `publish`. They are one Buck2 target, `//:blackbox` (a
    `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository
    but those held out while the released server fails them: the update hook's prepare, the
-   install smoke, the released agent, the update hook, and the released server's restart and
-   queue, below; the server's two placement tests are held out, in `BLACKBOX_HELD_TESTS` and the
-   suite `//:blackbox_held` that runs them by name, until komira-ai/jobscheduler#1591 is fixed),
+   install smoke, the released agent, the update hook, and the released server's placement,
+   restart and queue, below; the server's recorded-load test is held out, in
+   `BLACKBOX_HELD_TESTS` and the suite `//:blackbox_held` that runs it by name, until
+   komira-ai/jobscheduler#1591 is fixed),
    named in `release.yml` alone: `blackbox` calls `farm.yml`, whose last step runs `buck2 test` of
    that target on the build farm in place of `buck2 build //:ci`, with `local: 0`
    ([farm.md](farm.md)), on the release's own js-agent package: `blackbox-package` reads its
@@ -934,12 +935,13 @@ program of this repository runs.
 | `recorded` | the farm's recorded evening burst (19:19Z to 19:36Z on its second day, when the farm's own placement held every host above its memory, two for minutes), after the last 64 runs of each of its classes, target classes and kinds ended before it are taught: its runs are submitted at their recorded times, and wherever the server starts them no host holds more than its memory for more than 30 s, or more than its memory and swap together at any second, and the server has started nine in ten of the runs the farm had started by the burst's close |
 | `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
 
-`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
-`restart` is a gate test (the suite `//:blackbox`, step 8a), on the release's own server. `placer`
-and `recorded` are held out of the suite while the released server fails them
-(komira-ai/jobscheduler#1591: on v0.1.760, `placer` finds a young burst job booked below its long
-run, six young jobs on a host of 256 GiB, and `recorded` finds `host-1` above its memory for 152 s):
-`buck2 test //:blackbox_held` runs them by name, and no release waits for them. `restart`
+`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile.
+`placer` and `restart` are gate tests (the suite `//:blackbox`, step 8a), on the release's own
+server. `recorded` is held out of the suite while the server fails it (komira-ai/jobscheduler#1591:
+one pass places a new target's compiles, which its kind's short runs book at a few GiB each,
+together on a host, which then stands above its memory for about 150 s;
+[curve-sum.md](design/curve-sum.md), section 9): `buck2 test //:blackbox_held` runs it by name,
+and no release waits for it. `restart`
 runs for 5 to 8.5 minutes on the farm, most of it the 10,500 filler runs, and `recorded` plays
 its burst for 17 minutes in real time after its teaching, so `blackbox` gives each test of the
 suite 30 minutes in buck2's test runner (`-- --timeout 1800`; [farm.md](farm.md), "Time
