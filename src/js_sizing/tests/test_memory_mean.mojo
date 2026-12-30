@@ -3,7 +3,8 @@
 # design): a job's mean row by run over the kept runs that reached its age, with
 # its own report carried ahead by the share of them still running
 # (`MemoryCurve.mean_charge`), and the flat figure, the plain mean of a key's
-# last 32 memory samples (`Summaries.mean_memory`). Neither has a margin.
+# last 32 memory samples (`Summaries.mean_memory`), and the most they measured
+# (`Summaries.max_memory`). None has a margin.
 #
 # The ported tests of crates/js-sizing/src/tests/memory_mean.rs:
 # two_kept_runs_are_charged_their_weighted_mean_with_no_margin,
@@ -14,8 +15,10 @@
 # runs_too_old_to_weigh_anything_count_alike,
 # a_job_in_its_tail_is_charged_what_the_runs_held_in_its_span,
 # the_flat_figure_is_the_mean_of_the_ring,
-# the_flat_figure_reads_the_last_32_samples and
-# the_flat_figure_reads_the_first_level_that_holds_a_sample.
+# the_flat_figure_reads_the_last_32_samples,
+# the_flat_figure_reads_the_first_level_that_holds_a_sample,
+# the_most_measured_is_the_largest_sample_of_the_ring and
+# the_most_measured_reads_the_last_32_samples_of_the_first_level.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -225,6 +228,32 @@ def test_the_flat_figure_reads_the_first_level_that_holds_a_sample() raises:
     assert_true(_some(s.mean_memory(l2, DAY), 2 * GIB))
 
 
+def test_the_most_measured_is_the_largest_sample_of_the_ring() raises:
+    var k = _linux(1)
+    var s = Summaries()
+    _feed(s, k, GIB, 1)
+    _feed(s, k, 6 * GIB, 1)
+    _feed(s, k, 2 * GIB, 1)
+    assert_true(_some(s.max_memory(k, DAY), 6 * GIB))
+    var small = Summaries()
+    _feed(small, k, 100 * MIB, 1)
+    assert_true(_some(small.max_memory(k, DAY), 100 * MIB))
+    assert_false(Bool(Summaries().max_memory(k, DAY)))
+
+
+def test_the_most_measured_reads_the_last_32_samples_of_the_first_level() raises:
+    var k = _linux(1)
+    var s = Summaries()
+    _feed(s, k, 8 * GIB, 32)
+    _feed(s, k, GIB, 32)
+    assert_true(_some(s.max_memory(k, DAY), GIB))
+    var levels = Summaries()
+    _feed(levels, _linux(1), GIB, 1)
+    _feed(levels, _linux(2), 3 * GIB, 1)
+    assert_true(_some(levels.max_memory(_linux(1), DAY), GIB))
+    assert_true(_some(levels.max_memory(_key(Basis.Cgroup, None), DAY), 3 * GIB))
+
+
 def main() raises:
     test_two_kept_runs_are_charged_their_weighted_mean_with_no_margin()
     test_an_ended_run_counts_nothing_and_a_run_short_of_the_job_s_age_is_left_out()
@@ -236,4 +265,6 @@ def main() raises:
     test_the_flat_figure_is_the_mean_of_the_ring()
     test_the_flat_figure_reads_the_last_32_samples()
     test_the_flat_figure_reads_the_first_level_that_holds_a_sample()
+    test_the_most_measured_is_the_largest_sample_of_the_ring()
+    test_the_most_measured_reads_the_last_32_samples_of_the_first_level()
     print("test_memory_mean: PASS")

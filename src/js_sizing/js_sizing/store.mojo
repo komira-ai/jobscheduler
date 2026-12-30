@@ -649,6 +649,21 @@ struct Summaries(Movable, Sized):
                 return mean
         return None
 
+    def max_memory(self, key: Key, now: Day) -> Optional[UInt64]:
+        """The highest measured memory peak in the summary of `key` on `now`, in
+        bytes: the largest of the last 32 memory samples (each a run's peak;
+        kills and held samples as recorded) of the first fresh level (L1, then
+        L2) that holds a memory sample, the same level `Summaries.mean_memory`
+        reads, with no margin, step, least booking or floor; None when no fresh
+        level holds a memory sample. It can reach `bounds.host_memory`: the
+        caller decides what that means."""
+        var levels = self._fresh_levels(key, _clamped(now))
+        for i in range(len(levels)):
+            var most = levels[i].max_memory()
+            if most:
+                return most
+        return None
+
     def cpu(self, key: Key, now: Day, bounds: Bounds) -> Optional[UInt32]:
         """The CPU estimate of `key` on `now`, in millicores, from the first
         fresh level (L1, then L2) that holds a CPU sample, whatever its number
