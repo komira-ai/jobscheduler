@@ -171,6 +171,13 @@ struct _Caller(Movable):
         self.rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
         self.base = _url(listener)
 
+    def __deinit__(deinit self):
+        # The client first: its connections are registered with the
+        # runtime's reactor, which must outlive them.
+        _ = self.http^
+        _ = self.rt^
+        _ = self.base^
+
     def post(mut self, path: String, body: String) raises -> Tuple[Int, String]:
         var headers = HeaderMap()
         headers.append("Content-Type", "application/json")
@@ -523,7 +530,9 @@ def test_a_cut_ends_a_handshake_and_the_drain_waits_for_it() raises:
     drain.cut()
     assert_equal(drain.finish(ManualClock(), UInt64.MAX), 0)
     listener.stop()
+    # The stream first: it may be registered with the runtime's reactor.
     _ = silent^
+    _ = rt^
 
 
 def test_a_chunked_body_is_answered_411_and_the_connection_closes() raises:

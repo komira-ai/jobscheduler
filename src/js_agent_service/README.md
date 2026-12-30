@@ -25,7 +25,7 @@ A body over 64 KiB is 413 `body-too-large`; one that does not decode is 400 with
 a message about another host than the certificate's is 403 `certificate-host-mismatch`; a refusal of the registry is
 its status (400, 403, 409 or 503) and its code. Another path is 404 and another method 405, with no body.
 
-The listener (`AgentListener.start`) takes its place in the server's drain (`js_server.drain.Drain.admit_own`) for each
+The listener (`AgentListener.start`) takes its place in the server's drain (`js_server.drain.Drain.admit`) for each
 connection, and holds at most `max_connections` at once: a connection past that waits in the kernel's backlog. It
 starts one accept thread and a lane of `max_connections` connection threads, and adds none after. It checks the
 handshake, the head, the body and the answer against their timeouts (`Limits`) on the clock it is given, closes a

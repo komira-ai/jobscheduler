@@ -11,7 +11,7 @@
 #     `max_connections` connections are open: the place is taken before the
 #     accept, so a connection past the limit waits in the kernel's backlog.
 #     Each accepted connection takes its place in the server's drain
-#     (`Drain.admit_own`: a place the drain's last, unbounded wait counts)
+#     (`Drain.admit`: a place the drain's last, unbounded wait counts)
 #     and is handed to the connection lane: a
 #     `FixedLane` of `max_connections` threads (`js-agent-conn`), made at
 #     start, so a connection never waits for a thread and no thread is ever
@@ -472,7 +472,7 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
         closing it, once the drain began. A connection whose TLS cannot be
         set up is closed."""
         var socket = TcpStream(fd)
-        var place = self.shared.requests.admit_own()
+        var place = self.shared.requests.admit()
         if not place:
             return False
         var slot = _Slot(self.shared.open)

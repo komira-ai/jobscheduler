@@ -256,6 +256,16 @@ impl HostCharge {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl HostCharge {
+    /// Each job of the sum with its term's curve, the readings' correction left out, in the
+    /// sum's order ([`super::last_walk`]).
+    pub(super) fn curves(&self) -> Vec<(JobId, JobCurve)> {
+        let curves = self.sum.terms().iter().map(|term| term.curve().clone());
+        self.jobs.iter().cloned().zip(curves).collect()
+    }
+}
+
 #[cfg(test)]
 impl HostCharge {
     /// What the readings add to the total `s_ms` ahead ([`HostSum::correction_at`]).
@@ -620,6 +630,10 @@ impl Engine {
 #[cfg(test)]
 #[path = "memory_aging_tests.rs"]
 mod aging_tests;
+
+#[cfg(test)]
+#[path = "memory_backfill_tests.rs"]
+mod backfill_tests;
 
 #[cfg(test)]
 #[path = "memory_burst_tests.rs"]

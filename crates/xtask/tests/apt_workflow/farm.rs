@@ -18,8 +18,8 @@
 //!   `workflow_call` with exactly the inputs [`CALL_INPUTS`], each optional with its default
 //!   (strings that default to the empty string, and the switch `vm_files`, a boolean that
 //!   defaults to false; release.yml's `blackbox` calls it with the target it tests in place of
-//!   building `//:ci`, and the address, SHA-256 and size of the js-agent package the target's
-//!   tests run on; artifacts.yml's `vm-files` calls it with `vm_files: true`, to build the VM
+//!   building `//:ci`, and the address, SHA-256 and size of the js-agent package and of the
+//!   js-lease-server tarball the target's tests run on; artifacts.yml's `vm-files` calls it with `vm_files: true`, to build the VM
 //!   files of js-agent's amd64 package, and its `js-mojo` with `js_release_version`, the release
 //!   version, to build the Mojo js's archive), and its top-level `permissions` are `{}`;
 //! - its jobs are exactly [`JOB`], on [`RUNNER`], under [`JOB_IF`], with `permissions` exactly
@@ -151,19 +151,23 @@ pub fn mojo_upload_inputs() -> BTreeMap<&'static str, String> {
 }
 
 /// The inputs of `workflow_call`, in the file's order, each with its type and default: the target
-/// the last step tests, the js-agent package its black-box tests run on, whether the last step
+/// the last step tests, the js-agent package and the js-lease-server tarball its black-box tests
+/// run on, whether the last step
 /// builds the VM files in place of `//:ci`, and the release version for which it builds the Mojo
 /// js's archive in place of `//:ci`.
-pub const CALL_INPUTS: [(&str, &str, &str); 6] = [
+pub const CALL_INPUTS: [(&str, &str, &str); 9] = [
     ("target", "string", ""),
     ("js_agent_url", "string", ""),
     ("js_agent_sha256", "string", ""),
     ("js_agent_size", "string", ""),
+    ("js_lease_server_url", "string", ""),
+    ("js_lease_server_sha256", "string", ""),
+    ("js_lease_server_size", "string", ""),
     ("vm_files", "boolean", "false"),
     ("js_release_version", "string", ""),
 ];
 /// What a [`FILE`] whose `on` is anything else is refused with.
-pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the optional inputs target, js_agent_url, js_agent_sha256 and js_agent_size (strings defaulting to the empty string) vm_files (a boolean defaulting to false) and js_release_version (a string defaulting to the empty string), alone";
+pub const ON_PROBLEM: &str = "farm.yml: on must be pull_request with no filter, push to branches [main] and workflow_call with the optional inputs target, js_agent_url, js_agent_sha256, js_agent_size, js_lease_server_url, js_lease_server_sha256 and js_lease_server_size (strings defaulting to the empty string) vm_files (a boolean defaulting to false) and js_release_version (a string defaulting to the empty string), alone";
 /// What a [`FILE`] with any top-level permission is refused with.
 pub const TOP_PERMISSIONS_PROBLEM: &str = "farm.yml: the top-level permissions must be `{}`";
 
