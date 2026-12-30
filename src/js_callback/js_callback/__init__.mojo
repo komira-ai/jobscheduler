@@ -12,7 +12,8 @@ to an address the `AddressRule` admitted) on komira's `http_client`, with the `T
 (`KernelTcpSource`). The key and the answer words are defined in `js_types`, which the store shares, and re-exported here.
 
 The modules: `ip` (`IpAddr`), `url`, `address` (`AddressRule`, `literal`), `sign`, `resolve` and `sender`. The public API
-takes and returns owned values only; no pointers. It reads no clock and no environment.
+takes and returns owned values only; no pointers. It reads no environment, and no clock but the monotonic one
+`SystemResolver` bounds a lookup by.
 """
 
 from js_types import (

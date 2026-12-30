@@ -17,7 +17,8 @@
 #
 # What differs from the Rust crate: there is no `Fill` type (`render_masked` and
 # `render_filled` are its two cases), `BootSecrets.new` takes the slots and the
-# secrets as two lists of equal length, and `CLOUD_INIT_TRACES` is the function
+# secrets as two lists of equal length and refuses lists of unequal length
+# (`RenderError.UnequalLists`), and `CLOUD_INIT_TRACES` is the function
 # `cloud_init_traces`.
 # =============================================================================
 
@@ -74,12 +75,16 @@ struct BootSecrets(Movable, Writable):
         """The secrets the network mode contributed: `slots[i]` is filled by
         `secrets[i]`, the two lists of one length.
 
-        Raises `RenderError.DuplicateSlot` when two secrets fill one slot,
-        naming the first slot, in the order given, that is filled again."""
+        Raises `RenderError.UnequalLists`, naming both lengths, when the two
+        lists differ in length, and `RenderError.DuplicateSlot` when two
+        secrets fill one slot, naming the first slot, in the order given, that
+        is filled again."""
+        if len(slots) != len(secrets):
+            raise RenderError.UnequalLists(len(slots), len(secrets))
         var out = BootSecrets(List[SlotName](), List[Secret]())
         slots.reverse()
         secrets.reverse()
-        while len(slots) > 0 and len(secrets) > 0:
+        while len(slots) > 0:
             var slot = slots.pop()
             var secret = secrets.pop()
             var at = 0

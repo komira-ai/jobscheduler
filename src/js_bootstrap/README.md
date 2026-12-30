@@ -6,10 +6,11 @@ The boot script of a launched machine, in Mojo (`docs/design/mojo-jobscheduler.m
 - `render_masked(plan)` prints every secret as `***`: the text for the status page and for logs. `render_filled(plan,
   secrets)` puts the secrets in, and `payload(plan, secrets, limit)` makes the `BootPayload` a provider delivers, refused
   when it is over `limit` bytes. The two renders differ only at the secret bytes. (Rust's `Fill` is the pair of functions.)
-- `BootSecrets.new(slots, secrets)`: the secrets of one launch, two lists of one length; two secrets for one slot are
-  refused. Its text form shows each slot and `***`.
-- `RenderError`: `MissingSlot`, `UnusedSlot`, `DuplicateSlot`, `BadSecret`, `TooManySteps`, `EmptyRun`, `BadValue` and
-  `PayloadTooLarge`. `String(e)` is the message; none repeats a secret.
+- `BootSecrets.new(slots, secrets)`: the secrets of one launch, two lists of one length; lists of unequal length are
+  refused, naming both lengths, and so are two secrets for one slot. Its text form shows each slot and `***`.
+- `RenderError`: `MissingSlot`, `UnusedSlot`, `DuplicateSlot`, `BadSecret`, `TooManySteps`, `EmptyRun`, `BadValue`,
+  `PayloadTooLarge` and `UnequalLists` (Mojo's alone: Rust builds the secrets from pairs). `String(e)` is the message;
+  none repeats a secret.
 - `word`, `single_quoted`, `unit_quoted` and `hex`: the quoting of every value that reaches the script, so no step adds
   shell syntax.
 - The block on the metadata address (`metadata_rules`, `metadata_unit` and their constants) and the user namespace the
