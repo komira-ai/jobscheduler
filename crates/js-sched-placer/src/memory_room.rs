@@ -22,9 +22,12 @@
 //! what a job is charged at a moment of its age does   not change as it outlives the shorter runs;
 //! the term ends where the class's runs end; a job that has outlived every kept run of its class is
 //! its class's flat figure, below, not its target class's curve); a   job whose class has kept no
-//! run is read by its target class's curve, else its kind's (the class its `size-fallback`
+//! run and none of whose runs measured a memory figure is read by its target class's curve, else
+//! its kind's (the class its `size-fallback`
 //! label names, under   `--placement-kind-curves on`), from its age, the kind's following from
-//! where the target class's ends;
+//! where the target class's ends; a class of that chain that has kept no run but whose runs
+//! measured a memory figure (the profiles' bound dropped it) ends the chain, and a job with no
+//! curve before it is the most that class's last 32 runs measured, with no margin;
 //! a job none of whose classes has a curve with a   point at its age is its flat figure (the mean
 //! of its class's last 32 peaks, else its target   class's, its kind's or its client's, else the
 //! cold memory) for as long as it runs: a job whose   memory demand is not known never drops out of
@@ -82,13 +85,14 @@
 //! within the host's memory, with no cap on the jobs. A Linux host whose last reading did not carry
 //! it (an agent of an earlier release), or with no swap behind its jobs, is judged only when its
 //! agent reports a memory cap on its jobs together at or below the host's memory
-//! ([`js_caps::MEMORY_CAP_BYTES`], the js-agent package's `MemoryMax=` on `jobscheduler.slice`):
-//! the jobs together never take the memory outside the slice, which holds the storage daemons'
-//! cache. So hosts take an agent that reports it in any order: each is judged by what its own agent
-//! reports. A Mac has no such slice; it is judged once its agent reports its compressor, on or off.
-//! A host that reports none of them (a Linux agent of an earlier release without the package's
-//! slice, a Mac agent of a release before the compressor fact), a host the settings do not book for
-//! memory, and every host under `shadow` keep the flat test and the scheduler's flat memory guard.
+//! ([`js_caps::MEMORY_CAP_BYTES`], a `memory.max` on the agent's cgroup path, which the js-agent
+//! package sets none of and a host may set by hand): the jobs together never take the memory
+//! outside that cgroup. So hosts take an agent that reports it in any order: each is judged by what
+//! its own agent reports. A Mac has no such cap; it is judged once its agent reports its
+//! compressor, on or off. A host that reports none of them (a Linux agent of an earlier release on
+//! a host with no `memory.max` on its agent's path, a Mac agent of a release before the compressor
+//! fact), a host the settings do not book for memory, and every host under `shadow` keep the flat
+//! test and the scheduler's flat memory guard.
 //! The cap and the compressor are read from the host's last hello at each walk, what the host held
 //! outside its jobs from its last reading. The stored booking stays the flat one in every mode.
 //!
@@ -690,6 +694,10 @@ mod rest_of_life_tests;
 #[cfg(test)]
 #[path = "memory_room_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "memory_own_dropped_tests.rs"]
+mod own_dropped_tests;
 
 #[cfg(test)]
 #[path = "memory_room_pass_tests.rs"]

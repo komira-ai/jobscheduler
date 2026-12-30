@@ -18,7 +18,7 @@ update hook (`/usr/bin/js-agent update-hook`) for every update.
 | `js-agent-crun.service` | `/usr/lib/systemd/system/js-agent-crun.service` | the agent, run with crun; the one unit hostkeeper starts, stops and enables |
 | `js-agent-crun-gpu.service` | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | the oneshot that writes the GPU drop-in; pulled in by the agent's unit |
 | `js-agent-crun-scratch.service` | `/usr/lib/systemd/system/js-agent-crun-scratch.service` | the oneshot that makes and mounts the scratch filesystem, or takes the one there (below, "The scratch filesystem"); the agent's unit requires it and starts after it |
-| `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMax=85%` on the jobs together, `MemoryMin=512M` for the agent (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
+| `jobscheduler-slice.conf` | `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | the memory settings of `jobscheduler.slice`, the agent's unit's slice: `MemoryMin=512M` for the agent and no memory limit on the jobs (`docs/runbooks/crun-host-setup.md`, "Memory kept for the agent" and "Memory of the jobs together") |
 | `tmpfiles.conf` | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | the directories of the unit; the package's one tmpfiles.d file |
 | `sysusers.conf` | `/usr/lib/sysusers.d/js-agent.conf` | the job user `jsjob` the unit names with `--job-user`, which the postinst makes (and gives its subordinate ranges), and the VM user `jsvm` that every Firecracker VM runs as (no subordinate ranges, no login) |
 | `../js-agent.service` | `/usr/lib/systemd/system/js-agent.service` | the agent run through Docker or Podman, for a host that installs the package by hand; hostkeeper does not start it |
@@ -82,6 +82,14 @@ two items, at the abort steps that put a configured package back):
    without `systemctl` (each is said on standard error). No other file is touched, the drop-in
    directory included, and a second install finds nothing to do. The unit's own `After=` on both
    instances takes the drop-in's place, with no `Wants=` (below, "The order on tierstore").
+5. On `configure` only, on a host booted with systemd (`/run/systemd/system` exists), it runs
+   `systemctl daemon-reload`, so systemd holds the slice drop-in, which sets `jobscheduler.slice`
+   no memory limit, and then `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`,
+   which clears the `MemoryMax=85%` an older package's drop-in gave the running slice (it writes
+   `/run/systemd/system.control/jobscheduler.slice.d/50-MemoryMax.conf`, gone at the next boot,
+   when the drop-in alone applies). A call that fails, or a host without `systemctl`, is said on
+   standard error and fails nothing; a limit left is gone at the next boot. A root not booted with
+   systemd gets no call.
 
 A first install through hostkeeper also makes the same accounts and ranges in the update
 hook's `prepare` (`crates/js-agent/src/update_hook/step/package_setup.rs`), with the same rules:

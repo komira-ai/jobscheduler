@@ -18,7 +18,8 @@ use js_jobs::JobRecord;
 use js_types::sched::usage::NodeLoad;
 use js_types::{Resources, Shape};
 
-use super::tests::{charge, flat_of, memory_refusal, naming, open_of, running, teach, walk};
+use super::tests::{charge, flat_of, memory_refusal, naming, open_of, running, teach, walk, world};
+use crate::curves::CurveSettings;
 use crate::engine::rig::{Tables, at, capped_shape, host};
 use crate::engine::{Engine, Settings};
 use crate::sizes::Curves;
@@ -280,5 +281,68 @@ fn the_nonjob_figure_is_counted_once_beside_the_host_term() {
         assert_eq!(charge.total_at(62_000), 20 * GIB);
         assert_eq!((charge.held_at(0), charge.held_at(62_000)), (4 * GIB, 0));
         assert_eq!(charge.projected()[0], 4 * GIB);
+    }
+}
+
+/// A farm node's `MemTotal` in bytes (`/proc/meminfo` reads 263974932 kB, 251.7 GiB).
+const FARM_MEMTOTAL: u64 = 263_974_932 * 1024;
+
+/// The `memory.max` the js-agent package's `MemoryMax=85%` gave such a node's jobs' slice
+/// (229763780608 bytes, 214.0 GiB), which its agent offered as the host's memory and reported as
+/// its cap. The package sets no such limit any longer.
+const FARM_SLICE_CAP: u64 = 229_763_780_608;
+
+/// What a farm node was measured to hold outside its jobs at a host-wide OOM: tierstore 8.4 GiB,
+/// SeaweedFS 8.1 GiB and kbf 7.5 GiB of resident memory, the other services about 1 GiB and the
+/// kernel's unreclaimable slab 2 GiB.
+const FARM_NONJOB: u64 = 27 * GIB;
+
+/// Asserts how much more job memory a farm node admits once its jobs' slice has no limit, against
+/// the same node with the slice capped at 85% of its memory, at the default
+/// `memory_schedulable_percent` of 100. By curve: capped, the node offers the cap and is charged
+/// no `N`, so its jobs may hold the cap, 229763780608 bytes (21 jobs of `compile`, refused at the
+/// 22nd with the sum at 210 GiB); uncapped and swap-backed, it offers its `MemTotal` and is charged
+/// the 27 GiB it holds outside its jobs, so its jobs may hold 241319301120 bytes (22 jobs, refused
+/// at the 23rd with the sum at 27 GiB and 220 GiB): 11555520512 bytes (10.76 GiB) more, which is
+/// `MemTotal` less the cap less `N`, and less, not more, where `N` is above the 15% the cap left
+/// (66 GB outside the jobs: 19 jobs). By the flat test (curves off): the node offered its
+/// `MemTotal` books 20 jobs of 12.25 GiB flat, 245 GiB, where offered the cap it booked 17, 208.25
+/// GiB. Catches a change of the jobs' room on this change's hosts that the pull request does not
+/// state, and `N` charged on a capped host or left out of an uncapped one.
+#[test]
+fn a_farm_node_without_the_slices_cap_admits_its_memory_less_what_it_holds_outside_its_jobs() {
+    let (mut engine, tables) = engine_over(&[("a", capped_shape(88_000, FARM_SLICE_CAP))]);
+    hear_idle(&mut engine, "a", Some(FARM_NONJOB));
+    assert_eq!(take(&mut engine, &tables, 30, FARM_SLICE_CAP), 21);
+    assert_eq!(charge(&engine, "a").unwrap().nonjob(), 0);
+    let refused = ("job-22".to_owned(), 21 * PEAK, PEAK, FARM_SLICE_CAP);
+    assert_eq!(memory_refusal(&mut engine, "a"), Some(refused));
+
+    let (mut engine, tables) = engine_over(&[("a", uncapped(FARM_MEMTOTAL, true))]);
+    hear_idle(&mut engine, "a", Some(FARM_NONJOB));
+    assert_eq!(take(&mut engine, &tables, 30, FARM_MEMTOTAL), 22);
+    assert_eq!(charge(&engine, "a").unwrap().nonjob(), FARM_NONJOB);
+    let refused = (
+        "job-23".to_owned(),
+        FARM_NONJOB + 22 * PEAK,
+        PEAK,
+        FARM_MEMTOTAL,
+    );
+    assert_eq!(memory_refusal(&mut engine, "a"), Some(refused));
+    assert_eq!(FARM_MEMTOTAL - FARM_NONJOB, 241_319_301_120);
+    assert_eq!(
+        (FARM_MEMTOTAL - FARM_NONJOB) - FARM_SLICE_CAP,
+        11_555_520_512
+    );
+
+    let (mut engine, tables) = engine_over(&[("a", uncapped(FARM_MEMTOTAL, true))]);
+    hear_idle(&mut engine, "a", Some(SEEN));
+    assert_eq!(take(&mut engine, &tables, 30, FARM_MEMTOTAL), 19);
+
+    let flat = flat_of("compile", FARM_MEMTOTAL);
+    assert_eq!(flat, 12 * GIB + GIB / 4);
+    for (memory, booked) in [(FARM_MEMTOTAL, 20), (FARM_SLICE_CAP, 17)] {
+        let (mut engine, tables) = world((Curves::Off, CurveSettings::default()), &["a"], memory);
+        assert_eq!(take(&mut engine, &tables, 30, memory), booked, "{memory}");
     }
 }
