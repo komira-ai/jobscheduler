@@ -146,6 +146,7 @@ filegroup(
         "//src/js_agent_core:js_agent_core",
         "//src/js_agent_engine:js_agent_engine",
         "//src/js_agent_host:js_agent_host",
+        "//src/js_agent_service:js_agent_service",
         "//src/js_alert:js_alert",
         "//src/js_bundle:js_bundle",
         "//src/js_bundle_cli:js-bundle",
