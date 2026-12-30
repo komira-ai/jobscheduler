@@ -533,6 +533,7 @@ its jobs by their class's curve at the job's own age, summed exactly, with the h
 ([curve-sum.md](curve-sum.md)). The stored booking above stays what the allocation, the agent's `cpu.weight` and every other host
 use. Only a job with no curve is charged a flat figure there: for CPU, for 62 s, the median of the class's runs' mean CPU as
 sampled (`Summary::curve_cpu_millis`, with no 250 m step and no ceiling but the host's cores); for memory, for as long as the
-job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least. Whichever a job's memory term is, it is
+job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least, except that a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is
+charged the largest of that class's last 32 peaks ([curve-sum.md](curve-sum.md), section 3). Whichever a job's memory term is, it is
 at least its own class's lower bound from its cancelled runs (7.7, "A run cancelled or lost"). A job that named its memory is charged its booking for its life, and a
 job that named its CPU, or whose record the placer has not read, is charged its booking for its life.

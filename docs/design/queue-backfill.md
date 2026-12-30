@@ -57,7 +57,8 @@ and the resources it does not hold are used meanwhile.
   point above 0 of its CPU curve and of its memory curve, whichever is later; the curves are its class's at age 0, the same a
   placement adds to the host's sums, and so are read as the fit test reads them. Every kept run of its class had ended by then,
   however long the runs lasted. A job that named its CPU or memory, or whose class kept no run for its CPU curve or none for its
-  memory curve, has no end the walk can tell, and never uses such a held host.
+  memory curve (or whose memory chain ends at a class that kept no run but measured a memory figure,
+  [curve-sum.md](curve-sum.md), section 3), has no end the walk can tell, and never uses such a held host.
 - **A resumed walk holds again.** A pass that resumes the last walk (`jobs_resume`) builds its hosts' sums again at its own time,
   so it holds each host the last walk held again for the same job, from the start those sums tell for it there (start 0 on a
   curve host where they tell none), with its terms in them (`Engine::hold_again`): a job behind is judged beside the held job

@@ -673,6 +673,13 @@ impl Summary {
         })
     }
 
+    /// The highest measured memory peak in the summary: the largest of the last 32 memory samples
+    /// (fewer while fewer were seen; kills and held samples as recorded), with no margin, step,
+    /// least booking or floor; `None` when the summary holds no memory sample.
+    pub(crate) fn max_memory(&self) -> Option<u64> {
+        self.recent_samples().last().copied()
+    }
+
     /// The last 32 memory samples (fewer while fewer were seen), smallest first.
     fn recent_samples(&self) -> Vec<u64> {
         let kept = usize::try_from(self.n_total).map_or(RING, |n| n.min(RING));
