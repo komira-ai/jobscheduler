@@ -931,16 +931,26 @@ against them, not built in this one.
     still in use: with the series of each run kept, the classes that ran in one day hold about 800 MiB, so a class that
     ran every few hours lost its curve and was booked from a fallback far below what it used. The classes that
     learned a run in the last day of a 29-hour export of the job store, each with the runs the export holds behind it,
-    were 60,692 classes and 800 MiB (a median class 5.5 KB, the 90th percentile 37 KB, 11,074 classes of 64 runs);
+    were 60,692 classes and 799 MiB (a median class 5.5 KB, the 90th percentile 37 KB, 11,074 classes of 64 runs);
     those of the last three days 110,716 classes and 954 MiB, and those of the 3.6 days two exports cover together
     141,861 classes and 1,028 MiB (COMPUTED offline from the exported job rows by the byte count of `class_bytes`, which
     the computation matches exactly on the two class sizes the tests measure; the runs a class kept from before the
     exports are not in them, so these are lower bounds). The job store keeps seven days of ended jobs, so nothing
     measures seven or thirty days. Now the budget is a quarter of the memory limit of the server's process, read once
     at its start: the lower of the lowest `memory.max` of its cgroup and the cgroups above it and the host's `MemTotal`
-    (`crates/js-lease-server/src/memory_limit.rs`), logged with where it was read. A quarter, so the rest of the server
-    keeps three quarters; a start that finds no learned sizes holds a second copy while it teaches them, and only then
-    do the profiles take half. At each pass, once the profiles hold more than nine tenths of the budget, the classes
+    (`crates/js-lease-server/src/memory_limit.rs`), logged with where it was read. A quarter, because the profiles are the one part of the
+    server that grows with the farm's classes, and the rest is bounded by its own constants and the farm's queue, not by
+    the limit: the flat summaries at most 64 MiB as counted for one client (`js_sizing::MAX_BYTES_PER_INSTANCE`), the
+    job tables of a pass and its walkers some tens of MiB at the queue's peak of about 4,600 jobs in the export, the
+    curve cache at most about 40 MiB, and the process itself; about half a GiB in all, with a teaching's interim
+    summaries (ESTIMATED from the code's bounds, not measured: `process_resident_memory_bytes` on `/metrics` measures
+    the whole). `class_bytes` counts no allocator rounding or spare tree slots, which add about a tenth to a quarter
+    (ESTIMATED). So on a limit of 4 GiB the budget is 1,024 MiB, the last day's 799 MiB is under the release's nine
+    tenths of it, and the profiles at their whole budget with that overhead and the rest of the server take under
+    2 GiB, half the limit; under about 3.1 GiB a quarter no longer holds the last day's classes, and
+    `js_profile_classes_dropped_total{reason="budget"}` shows it. A start that finds no learned sizes teaches them into
+    the teaching's copy while the live profiles it replaces are empty (the passes hold their runs until it is taught),
+    so the profiles are held once. At each pass, once the profiles hold more than nine tenths of the budget, the classes
     whose last run ended before the history retention (`--history-retention-days`) are released, the earliest first,
     until they hold four fifths of it; a class whose last run ended within the retention goes only at the budget itself,
     the earliest first. A server with no limit to read (no procfs) bounds nothing. `/metrics` shows the bytes held, the
