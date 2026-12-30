@@ -692,6 +692,10 @@ mod rest_of_life_tests;
 mod tests;
 
 #[cfg(test)]
+#[path = "memory_own_dropped_tests.rs"]
+mod own_dropped_tests;
+
+#[cfg(test)]
 #[path = "memory_room_pass_tests.rs"]
 mod pass_tests;
 
