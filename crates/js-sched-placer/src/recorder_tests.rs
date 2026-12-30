@@ -227,9 +227,9 @@ fn a_walk_keeps_a_prediction_only_when_the_last_at_the_offset_is_its_spacing_old
 
 /// Asserts a placement on a host drops what it waits for: a job placed by the walk 1 s after the
 /// one that kept the predictions (a named job of 10 GiB, which the room of 20 GiB takes) means a
-/// reading of 6 000 000 000 2 s after the first walk (the moment of the prediction for now) meets
-/// nothing, where the same reading with no placement is recorded, 1 000 000 000 above. Catches a
-/// reading compared with a prediction that did not charge the job placed since.
+/// reading of 6 000 000 000 2 s after the first walk (the moment of the prediction for now) meets nothing,
+/// where the same reading with no placement is recorded, 1 000 000 000 above. Catches a reading compared
+/// with a prediction that did not charge the job placed since.
 #[test]
 fn a_placement_on_the_host_drops_its_waiting_predictions() {
     let tables = Tables::new();
@@ -588,12 +588,11 @@ fn the_figures_of_an_offset_the_recorder_does_not_predict_at_hold_nothing() {
 }
 
 /// Asserts a host whose agent has gone silent does not keep a prediction for every walk: host `a`,
-/// judged by curve (charged by its last reading however old), heard once, is walked every 20 s for
-/// 2000 s with no reading after, and keeps only the predictions a reading could still meet in time
-/// (at most [`FRESH_MS`] past their moment): of memory, 1 for now (the last walk's), 4 for 60 s
-/// ahead (walks from 1940 s), 16 for 300 s ahead (walks from 1700 s) and 15 for 900 s ahead (every
-/// third walk, 56.25 s spaced, from 1140 s). Catches predictions kept for ever by a host nothing is
-/// heard from.
+/// judged by curve (charged by its last reading however old), heard once, is walked every 20 s for 2000 s with no reading after, and keeps only the
+/// predictions a reading could still meet in time (at most [`FRESH_MS`] past their moment): of
+/// memory, 1 for now (the last walk's), 4 for 60 s ahead (walks from 1940 s), 16 for 300 s ahead
+/// (walks from 1700 s) and 15 for 900 s ahead (every third walk, 56.25 s spaced, from 1140 s).
+/// Catches predictions kept for ever by a host nothing is heard from.
 #[test]
 fn a_silent_host_keeps_only_the_predictions_a_reading_could_still_meet() {
     let mut engine = judged_engine(Curves::On);

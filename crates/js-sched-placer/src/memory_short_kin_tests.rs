@@ -163,8 +163,8 @@ fn a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs(
 /// Asserts a compile of a new action is charged the same at an age before it is placed, just
 /// started and once it has passed the target's runs: its kind's 13,202 MiB from the 112th second,
 /// past its target's runs, to the end of its kind's, and nothing after, read by the walk that
-/// places it, by one 60 s later and by one 200 s later. Catches a charge that rises as the job ages
-/// with no new placement or reading: 0 at the walk that places it, 13,202 MiB at the one 200 s on.
+/// places it, by one 60 s later and by one 200 s later. Catches a charge that rises as the job ages with no new
+/// placement or reading: 0 at the walk that places it, 13,202 MiB at the one 200 s on.
 #[test]
 fn a_new_action_is_charged_at_an_age_what_it_is_charged_once_it_is_that_old() {
     let (mut engine, tables) = farm();

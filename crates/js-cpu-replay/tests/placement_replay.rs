@@ -254,22 +254,22 @@ fn run_by_second(arrive_ms: u64, class: u32, (wall_secs, memory_mib): (u64, u32)
     }
 }
 
-/// The young job of the black-box placer test on one small host: a class of nine runs of 2 s at
-/// 512 MiB and one of 40 s at 30 GiB (class 1), whose job in the window holds 30 GiB for 40 s,
-/// arrives 40 s after a job of a class of 42 s runs at 40 GiB (class 3) started on the host's 64
-/// GiB. Placed at once, it holds 30 GiB beside the 40 GiB for the older job's last 2 s. It waits one
-/// pass for the older job to end, and the host is never above its memory. Catches a young job
-/// booked the ten runs' mean (3.45 GiB) for its first 2 s, which places it beside the older job
-/// (70 GiB on 64 for a beat).
+/// A young job of a mixed class on one small host: a class of nine runs of 20 s at 512 MiB and one
+/// of 40 s at 30 GiB (class 1), whose job in the window holds 30 GiB for 40 s, arrives 40 s after a
+/// job of a class of 60 s runs at 40 GiB (class 3) started on the host's 64 GiB. Booked at the long
+/// run's 30 GiB from its first second, it waits for the older job to end, at least the 20 s the
+/// older job has left, and the host is never above its memory. Catches a young job booked at the
+/// ten runs' mean (3.45 GiB) for its first 20 s, which places it beside the older job at once: 70
+/// GiB on 64 until the older job ends.
 #[test]
 fn a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds() {
     let mut taught: Vec<Run> = (0..9u64)
-        .map(|at| run_by_second(at * 60_000, 1, (2, 512)))
+        .map(|at| run_by_second(at * 60_000, 1, (20, 512)))
         .collect();
     taught.push(run_by_second(9 * 60_000, 1, (40, 30 * 1024)));
-    taught.extend((10..14u64).map(|at| run_by_second(at * 60_000, 3, (42, 40 * 1024))));
+    taught.extend((10..14u64).map(|at| run_by_second(at * 60_000, 3, (60, 40 * 1024))));
     let window = vec![
-        run_by_second(WINDOW.0, 3, (42, 40 * 1024)),
+        run_by_second(WINDOW.0, 3, (60, 40 * 1024)),
         run_by_second(WINDOW.0 + 40_000, 1, (40, 30 * 1024)),
     ];
     let runs = Runs {
@@ -279,7 +279,7 @@ fn a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_secon
     let report = replay(&runs, MADE_UP);
     assert_eq!((report.placed, report.never_placed), (2, 0), "{report}");
     assert_eq!(report.over_memory_secs(), 0, "{report}");
-    assert_eq!(report.wait_job_secs, 5, "{report}");
+    assert_eq!(report.wait_job_secs, 20, "{report}");
     assert_eq!(report.room_job_secs, 0, "{report}");
 }
 

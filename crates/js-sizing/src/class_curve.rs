@@ -113,8 +113,8 @@ impl ClassCurve {
     /// The curve of a job `age_ms` old (the module docs): from the point the job is in on, each
     /// point over the kept runs that reached it, the runs that had ended left out: for CPU their
     /// weighted mean, for memory the largest weighted mean over the runs at least as long as one
-    /// of them. It ends where the longest run ends. `None` when no kept run is `age_ms` long: the job has
-    /// outlived every one.
+    /// of them. It ends where the longest run ends. `None` when no kept run is `age_ms` long: the
+    /// job has outlived every one.
     #[must_use]
     pub fn at(&self, age_ms: u64) -> Option<JobCurve> {
         self.mean_at(age_ms, false)
@@ -183,8 +183,7 @@ impl ClassCurve {
                 weight * figure
             })
             .sum();
-        let whole = weights.iter().sum::<u128>() << FRACTION_BITS;
-        u64::try_from((2 * total + whole) / (2 * whole)).unwrap_or(u64::MAX)
+        rounded(total, weights.iter().sum::<u128>())
     }
 
     /// Whether the curve's points are read by [`ClassCurve::longest_mean_of`].

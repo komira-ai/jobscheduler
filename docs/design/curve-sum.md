@@ -180,7 +180,7 @@ memory is the 90th-percentile curve of its profile, which no host is charged by.
   they were placed, is the placer's; one that was within it and whose jobs then held more than their curves is the
   prediction's.
 - The recorder (`js_host_sum_prediction_*`) keeps, as a walk begins, what each host's CPU and memory sums predict now and 60,
-  300 and 900 s ahead, by the sum placement reads (`survivor`: each point the mean of only the runs that reached it,
+  300 and 900 s ahead, by the sum placement reads (`survivor`: each point read over only the runs that reached it,
   `ClassCurve::at`) and by the earlier reading (`ended0`: a run that ended counts 0, conditioned on the job's own age,
   `ClassCurve::at_ended0`), kept only so the recorder can measure the cost of the change, and compares them with the
   host's first reading at or after the moment (within 15 s). A memory prediction leaves `N` out (held = total less `N`): the jobs' readings do not hold it. `/metrics`' booked, max and sum views include `N`. It places and refuses nothing; the numbers it gathers are the evidence for the gates of [memory-over-time.md](memory-over-time.md), section 6.
@@ -207,7 +207,7 @@ hits) with long, large compiles charged a new job the diluted mean. Once the job
 long runs alone, and a host's sum rose about threefold with no new placement: about 31 compiles per host had been admitted, the
 sum of the same jobs a minute later stood about 240 GiB above the reading it was checked against, and swap was full. The owner
 decided that placement reads each class's curve as the recency-weighted mean of the runs still running at each point, for CPU
-and memory, and that a run that ended never counts 0 after its end. The placement rule is kept literal:
+and memory (for memory, read since by the runs that go on: below), and that a run that ended never counts 0 after its end. The placement rule is kept literal:
 
 ```text
 a job fits iff for every s >= 0:  sum_n curve_n(t_n + s) + curve_new(s) <= capacity

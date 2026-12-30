@@ -382,12 +382,12 @@ fn a_young_job_that_outgrew_its_class_is_its_report_now_fading_to_its_curve() {
     assert_eq!(young, curve);
 }
 
-/// Asserts a job in its tail that reports more than its class's curve is its report now, fading
-/// to the curve: a job 200 s old reporting 16 GiB is 16 GiB now and the long runs' 9,592 MiB
-/// plus the excess faded to the 504th second, where they end, and nothing after; the 1 GiB it
-/// reports beside 9,592 MiB lowers it the same way (1 GiB now, 9,592 MiB less the shortfall
-/// faded after). Catches a report that lifts a job only at age 0, a curve held to the flat
-/// booking, and a correction that ends too early or too late.
+/// Asserts a job in its tail that reports more than its class's curve is its report now, fading to
+/// the curve: a job 200 s old reporting 16 GiB is 16 GiB now and the long runs' 9,592 MiB plus the
+/// excess faded to the 504th second, where they end, and nothing after; the 1 GiB it reports beside
+/// 9,592 MiB lowers it the same way (1 GiB now, 9,592 MiB less the shortfall faded after). Catches a
+/// report that lifts a job only at age 0, a curve held to the flat booking, and a correction that
+/// ends too early or too late.
 #[test]
 fn a_job_in_its_tail_is_its_report_now_fading_to_the_curve_of_the_runs_that_reached_its_age() {
     let ms = [0, 20_000, 62_000, 503_999, 504_000];

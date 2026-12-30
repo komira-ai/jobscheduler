@@ -257,9 +257,8 @@ fn runs_still_running_weigh_alike_when_none_has_a_weight() {
 /// period. A run of 7 s in points of 2 s, the last 1 s long, at 2, 4, 6 and 12 sixteenths, read at
 /// a 4 s period (a second run of one 4 s point makes it) has 4 sixteenths (250 m) for its first 4 s
 /// and 12 sixteenths (750 m) for the last 3 s, not the time-weighted means (187.5 m and 500 m);
-/// with the other run at 2000 m the class reads (250 + 2000) / 2 = 1125 m, then 750 m (the other
-/// run has ended). Catches a pair averaged, which halves a burst the run recorded in one of its
-/// points.
+/// with the other run at 2000 m the class reads (250 + 2000) / 2 = 1125 m, then 750 m (the other run
+/// has ended). Catches a pair averaged, which halves a burst the run recorded in one of its points.
 #[test]
 fn cpu_points_combine_to_the_period_by_their_largest_with_a_partial_last_point() {
     let (first, second) = ([2, 4, 6, 12], [32]);

@@ -93,8 +93,8 @@ fn a_memory_run_with_no_tail_spans_holds_its_tail_peak_over_its_tail() {
 
 /// Asserts a CPU run the profile kept is converted with its mean after 128 s (rounded half up to a
 /// sixteenth) held over its tail: 128 s at 1 core, then 32 s at 2 cores and 140 s at 1 core have a
-/// mean of (32 x 32 + 140 x 16) / 172 = 18.98, 19 sixteenths, which is 1187.5 m, 1188 m after 128
-/// s. Catches an old CPU row read as flat, or without its tail.
+/// mean of (32 x 32 + 140 x 16) / 172 = 18.98, 19 sixteenths, which is 1187.5 m, 1188 m after 128 s.
+/// Catches an old CPU row read as flat, or without its tail.
 #[test]
 fn a_cpu_class_with_no_series_holds_its_mean_after_128_s_over_its_tail() {
     let run = parts(&[(128, 16), (32, 32), (140, 16)]);
