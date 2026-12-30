@@ -4,7 +4,10 @@
 # The port of `RenderError` of crates/js-lease-server/src/bootstrap/mod.rs. No
 # variant holds a secret; a slot is named. A struct with one constructor per
 # variant: `slot` is the field of the slot variants and of `BadValue`, `count`
-# that of `TooManySteps`, and `size` and `limit` those of `PayloadTooLarge`.
+# that of `TooManySteps`, `size` and `limit` those of `PayloadTooLarge`, and
+# `count` and `size` the slots' and the secrets' lengths of `UnequalLists`.
+# `UnequalLists` has no Rust counterpart: Rust's secrets are built from pairs,
+# and `BootSecrets.new` takes two lists.
 # =============================================================================
 
 # The most steps a plan may hold, the provider's and the network mode's together.
@@ -21,9 +24,10 @@ struct RenderError(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
     var _tag: UInt8
     # The slot named, or the field whose value holds a control character.
     var slot: String
-    # The number of steps of `TooManySteps`.
+    # The number of steps of `TooManySteps`, or of slots of `UnequalLists`.
     var count: Int
-    # The payload's size of `PayloadTooLarge`.
+    # The payload's size of `PayloadTooLarge`, or the number of secrets of
+    # `UnequalLists`.
     var size: Int
     # The provider's limit of `PayloadTooLarge`.
     var limit: Int
@@ -76,6 +80,12 @@ struct RenderError(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
         """The rendered payload is over what the provider carries."""
         return Self(7, String(""), 0, size, limit)
 
+    @staticmethod
+    def UnequalLists(slots: Int, secrets: Int) -> Self:
+        """`BootSecrets.new` was given `slots` slots and `secrets` secrets, a
+        number that differs."""
+        return Self(8, String(""), slots, secrets, 0)
+
     def __eq__(self, other: Self) -> Bool:
         """Whether both are the same refusal with the same values."""
         return (
@@ -108,10 +118,17 @@ struct RenderError(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
             writer.write("a run step needs a program")
         elif self._tag == 6:
             writer.write("the ", self.slot, " must not hold a control character")
-        else:
+        elif self._tag == 7:
             writer.write(
                 "the boot payload is ",
                 self.size,
                 " bytes and the provider carries at most ",
                 self.limit,
+            )
+        else:
+            writer.write(
+                "the slots and the secrets must be lists of one length, not ",
+                self.count,
+                " and ",
+                self.size,
             )

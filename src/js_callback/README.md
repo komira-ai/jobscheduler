@@ -22,8 +22,11 @@ signature, how a name becomes addresses, and one try.
 
 komira's `net.dns.IpAddr` holds IPv4 only, and the rule judges IPv6 ranges, so the package has its own `IpAddr`.
 
-The resolver is komira's `getaddrinfo`, IPv4 only, and bounded by the system resolver's own time limits, not by the limit it
-is passed. The sender judges every address of an answer before it dials any, dials the first IPv4 address on the URL's port
+The resolver is komira's `getaddrinfo`, IPv4 only. Each lookup runs on a thread of its own, named `js-resolve`, and the
+caller waits for its answer at most the limit it is passed: a lookup that has not answered by then is
+`ResolveError.TimedOut()`, and its late answer is dropped. A lookup that never answers keeps its thread, as in Rust.
+
+The sender judges every address of an answer before it dials any, dials the first IPv4 address on the URL's port
 with the URL's host as the TLS name, follows no redirect and never reads the answer's body: 2xx is `Delivered`, 410
 `Abandoned`, anything else `Failed`, and a refused address is `Failed(RefusedAddress)` with nothing dialled. An answer with
 no IPv4 address is `Failed`. The request is the bare signed POST of the Rust sender: an empty body, `Host`, `Content-Length: 0` and the three

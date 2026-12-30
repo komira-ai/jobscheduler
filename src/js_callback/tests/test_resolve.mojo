@@ -164,17 +164,18 @@ def _hung_until(within_ns: UInt64) raises -> ResolveError:
     var ended = channel[Int](UInt(1))
     var let_go = release.take_sender()
     var gone = ended.take_receiver()
+    var hung = _Hung(release.take_receiver(), ended.take_sender())
     var answer = ResolveError.Lookup("not refused")
     var refused = False
     try:
-        _ = _bounded(_Hung(release.take_receiver(), ended.take_sender()), within_ns)
+        _ = _bounded(hung^, within_ns)
     except e:
-        answer = e
+        answer = e.copy()
         refused = True
     assert_true(refused, "a lookup that never answered gave addresses")
     _ = let_go.try_send(1)
     assert_equal(gone.recv_until(MonotonicClock(), UInt64.MAX).status, TRY_RECV_OK)
-    return answer
+    return answer^
 
 
 def test_a_lookup_that_does_not_answer_ends_at_its_limit() raises:
@@ -217,7 +218,7 @@ def test_a_lookup_runs_on_a_thread_of_its_own_and_its_error_is_passed_on() raise
     try:
         _ = _bounded(_Fails(), UInt64(60_000_000_000))
     except e:
-        answer = e
+        answer = e.copy()
         refused = True
     assert_true(refused, "a failed lookup gave addresses")
     assert_true(
