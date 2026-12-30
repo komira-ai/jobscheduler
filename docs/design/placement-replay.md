@@ -120,19 +120,21 @@ quarters of the night's baseline. A floor only has to cover a figure near zero, 
 A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
 prints them, in that file's format, when it fails) and says in its body why they moved.
 
-**Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
-run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases take a few
-seconds. Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
-night part at the baseline's commit (100 in the evening), where the farm had 1,238 waiting at 02:00Z. A placer that
+**Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the recorded
+parts run in parallel in about 15 to 19 minutes (1,121 s for the test binary at the first baseline's commit, 865 s with
+the incident's hours at theirs); the made-up cases take a few seconds. Most of it is the placer's own pass, which costs
+more the more runs wait: at most 849 waited at once in the night part at the first baseline's commit (100 in the
+evening, 692 in the incident's hours at theirs), where the farm had 1,238 waiting at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
-build, it would take hours, so their nextest runs leave the two parts out (`.config/nextest.toml`'s default filter)
+build, it would take hours, so their nextest runs leave the recorded parts out (`.config/nextest.toml`'s default filter)
 and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
 farm's cache.
 
 **Sampled, and how.** A whole day did not fit that time: replayed whole and optimised, the first 23.5 hours of the
 recorded day took 15 minutes, with its busiest hours still to come.
 So the gate measures two parts of the recorded day, each opening where the farm had next to no run waiting, so that a
-part starts as the farm stood (section 6), and it samples the hosts: three of the pool's ten busy hosts, with the runs they
+part starts as the farm stood (section 6), and the two hours of an incident, which opens with the runs the farm had
+waiting then; and it samples the hosts: three of the pool's ten busy hosts, with the runs they
 ran (each host carries the load it really carried, so a sampled host is as full as the farm's were).
 
 ## 5. What it catches
@@ -247,8 +249,8 @@ To refresh it:
 
 ## 7. Limits
 
-- Three of ten hosts, and two parts of a day: a defect that shows only on other hosts' mixes, or at other hours, is not
-  seen.
+- Three of ten hosts, two parts of a day and two hours of an incident: a defect that shows only on other hosts' mixes,
+  or at other hours, is not seen.
 - The replay places only runs that ran: a job cancelled or refused before it ran has no series and is left out, and a
   retried job is its last attempt. Whole-host jobs and hosts outside the Linux x86-64 pool are left out.
 - A run whose host recorded no memory series is charged its recorded peak for its whole run; one with no CPU series its
