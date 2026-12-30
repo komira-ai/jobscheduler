@@ -131,7 +131,7 @@ impl Rig {
             files.agent_port,
         )?;
         disk::scratch_disk()?;
-        swap::swap()?;
+        swap::swap(swap::SWAP_BYTES)?;
         let job_part = render(
             VM_AGENT_JOB_FLAGS,
             &BTreeMap::from([
