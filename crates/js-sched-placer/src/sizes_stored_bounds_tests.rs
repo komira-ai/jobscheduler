@@ -7,13 +7,19 @@ use std::time::Duration;
 
 use js_jobs::JobRecord;
 use js_jobs::SizesHead;
-use js_sizing::{Bounds, Day, Key, Outcome, Run, Summaries};
+use js_sizing::{
+    Bounds, Day, Key, Outcome, Run, StoredClass, StoredMemoryChecks, StoredRunCurves,
+    StoredTailSpans, Summaries,
+};
 
 use super::super::curve_rig::cancelled_of;
 use super::super::tests::{GIB, booked, exited, needs, of_class, pass, runs};
 use super::super::{Curves, JobSizes, day_of};
 use super::tests::{HEAD, NOW_MS, placer_in, put, row_key, row_names, secs, start, summary_row};
-use super::{BOUNDS, LoadedSizes, SUMMARY, parse_name, row_name};
+use super::{
+    BOUNDS, CLASS, LoadedSizes, MEMORY_CHECKS, RUN_CURVES, SUMMARY, TAIL_SPANS, parse_name,
+    row_name,
+};
 use crate::engine::rig::{Tables, at};
 use crate::place::SchedPlacer;
 
@@ -88,8 +94,9 @@ fn a_class_s_bound_is_written_beside_its_summary_and_loaded_with_it() {
 }
 
 /// What the release before the `b` kind reads of the store's rows: its loader takes each `s` row
-/// by the summary decoder this build keeps unchanged (version 3), and counts a row of any other
-/// kind it does not write unread, to delete it with the next write (the loader's arm for a kind it
+/// by the summary decoder this build keeps unchanged (version 3), each `c`, `m`, `t` and `r` row by
+/// the decoders of its kind, which this build does not change, and counts a row of any other kind
+/// unread, to delete it with the next write (the loader's arm for a kind it
 /// does not know is the one `rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write` in
 /// `sizes_stored_tests` runs). Answers the summaries it holds and the names it counts unread.
 fn previous_release_reads(tables: &Tables) -> (Summaries, Vec<String>) {
@@ -99,6 +106,18 @@ fn previous_release_reads(tables: &Tables) -> (Summaries, Vec<String>) {
             Some((SUMMARY, key)) => summaries
                 .insert_encoded(&key, &bytes)
                 .expect("a summary the release before decodes"),
+            Some((CLASS, _)) => {
+                StoredClass::decode(&bytes).expect("a class");
+            }
+            Some((MEMORY_CHECKS, _)) => {
+                StoredMemoryChecks::decode(&bytes).expect("memory checks");
+            }
+            Some((TAIL_SPANS, _)) => {
+                StoredTailSpans::decode(&bytes).expect("spans");
+            }
+            Some((RUN_CURVES, _)) => {
+                StoredRunCurves::decode(&bytes).expect("series");
+            }
             _ => unread.push(name),
         }
     }
@@ -107,8 +126,8 @@ fn previous_release_reads(tables: &Tables) -> (Summaries, Vec<String>) {
 
 /// Asserts that the release before the `b` kind, which a rollback starts on this build's store,
 /// reads every summary this build writes and loses only the bounds: after three runs of `cov`
-/// that held 2 GiB and one cancelled at 20 GiB, every `s` row decodes by the summary decoder that
-/// release has, the class's mean and most memory read 2 GiB there as this build's samples do,
+/// that held 2 GiB and one cancelled at 20 GiB, every `s`, `c`, `m`, `t` and `r` row decodes by
+/// the decoders that release has, the class's mean and most memory read 2 GiB there as this build's samples do,
 /// with no bound, and the only rows it counts unread (and so deletes with its next write) are the
 /// class's and its client's `b` rows. Catches a bound kept inside the summary record, which the
 /// release before would refuse (the key cold) or read as another figure, and a load that fails
