@@ -13,7 +13,7 @@ use super::super::curve_rig::cancelled_of;
 use super::super::tests::{GIB, booked, exited, needs, of_class, pass, runs};
 use super::super::{Curves, JobSizes, day_of};
 use super::tests::{HEAD, NOW_MS, placer_in, put, row_key, row_names, secs, start, summary_row};
-use super::{BOUNDS, LoadedSizes, SUMMARY, row_name};
+use super::{BOUNDS, LoadedSizes, SUMMARY, parse_name, row_name};
 use crate::engine::rig::{Tables, at};
 use crate::place::SchedPlacer;
 
@@ -85,6 +85,59 @@ fn a_class_s_bound_is_written_beside_its_summary_and_loaded_with_it() {
             .collect::<Vec<_>>()
     };
     assert_eq!(summaries(&second), summaries(&first));
+}
+
+/// What the release before the `b` kind reads of the store's rows: its loader takes each `s` row
+/// by the summary decoder this build keeps unchanged (version 3), and counts a row of any other
+/// kind it does not write unread, to delete it with the next write (the loader's arm for a kind it
+/// does not know is the one `rows_that_do_not_decode_are_left_out_and_deleted_by_the_next_write` in
+/// `sizes_stored_tests` runs). Answers the summaries it holds and the names it counts unread.
+fn previous_release_reads(tables: &Tables) -> (Summaries, Vec<String>) {
+    let (mut summaries, mut unread) = (Summaries::default(), Vec::new());
+    for (name, bytes) in tables.jobs.sizes_rows(None).unwrap().rows {
+        match parse_name(&name) {
+            Some((SUMMARY, key)) => summaries
+                .insert_encoded(&key, &bytes)
+                .expect("a summary the release before decodes"),
+            _ => unread.push(name),
+        }
+    }
+    (summaries, unread)
+}
+
+/// Asserts that the release before the `b` kind, which a rollback starts on this build's store,
+/// reads every summary this build writes and loses only the bounds: after three runs of `cov`
+/// that held 2 GiB and one cancelled at 20 GiB, every `s` row decodes by the summary decoder that
+/// release has, the class's mean and most memory read 2 GiB there as this build's samples do,
+/// with no bound, and the only rows it counts unread (and so deletes with its next write) are the
+/// class's and its client's `b` rows. Catches a bound kept inside the summary record, which the
+/// release before would refuse (the key cold) or read as another figure, and a load that fails
+/// on the new kind.
+#[test]
+fn the_release_before_reads_the_summaries_and_deletes_the_bounds_rows() {
+    let tables = Tables::new();
+    let first = started(&tables);
+    let end = || exited(0, 2 * GIB, Duration::from_secs(30));
+    for job in runs(&tables, "ok", 3, "cov", booked(2000, 4 * GIB), end) {
+        assert!(first.engine().sizes().observe(&job, booked(2000, 4 * GIB)));
+    }
+    let job = cancel(&first, &tables, ("cancel", "cov"), 20 * GIB);
+    let (key, client) = (JobSizes::key_of(&job), JobSizes::client_key_of(&job));
+    pass(&first, &tables);
+    let (summaries, unread) = previous_release_reads(&tables);
+    let mut expected = vec![row_name(BOUNDS, &key), row_name(BOUNDS, &client)];
+    expected.sort();
+    assert_eq!(unread, expected);
+    let mut engine = first.engine();
+    let held = &engine.sizes().summaries;
+    assert_eq!(held.max_memory(&key, today()), Some(20 * GIB));
+    assert_eq!(summaries.mean_memory(&key, today()), Some(2 * GIB));
+    assert_eq!(
+        summaries.mean_memory(&key, today()),
+        held.mean_memory(&key, today())
+    );
+    assert_eq!(summaries.max_memory(&key, today()), Some(2 * GIB));
+    assert_eq!(summaries.memory_lower_bound(&key, today()), None);
 }
 
 /// Asserts a `b` row is deleted once its key has no bound: a cancel at 20 GiB followed by 32
