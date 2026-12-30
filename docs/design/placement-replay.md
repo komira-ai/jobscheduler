@@ -251,8 +251,10 @@ at a class whose only runs were cancelled and raises a term below its own class'
 (#1593), from one run of the test binary on the build farm: in the evening no host stands above capacity (1,215
 host-seconds before, at most 64.2 GiB), and runs wait with room 14 % longer (68,910 run-seconds against 60,450); at
 night hosts stand above capacity 310 host-seconds (1,190 before), at most 11.7 GiB (35.9 before), and runs wait with
-room 0.6 % less (3,799,590 against 3,820,590); in the incident 110 host-seconds above capacity (185 before) and
-2,034,750 run-seconds waited with room (2,071,470 before). No part's last run ends later by more than its tolerance.
+room 1 % less (3,799,590 against 3,837,990); in the incident 110 host-seconds above capacity (185 before) and
+2,034,750 run-seconds waited with room (2,071,470 before); in the cancelled coverage compiles' part no host above
+capacity (675 host-seconds before, at most 62.7 GiB on host-1). No part's last run ends later by more than its
+tolerance.
 
 ## 6. The trace: its source, and how to refresh it
 
