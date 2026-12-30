@@ -1,5 +1,7 @@
 //! A class's curve ([`ClassCurve`]): the kept runs' own series at one period, read for a job of
-//! any age as, at each point, the weighted mean of the runs still running there.
+//! any age as, at each point, the weighted mean of the runs still running there for CPU, and for
+//! memory the largest such mean over the runs at least as long as each length the point is reached
+//! by.
 
 use super::*;
 
@@ -137,23 +139,22 @@ fn the_period_is_the_smallest_power_of_two_that_holds_the_longest_run_and_its_co
     assert!(ClassCurve::of(&profile, &curves, &TailSpans::default(), E).is_none());
 }
 
-/// Asserts each point of a job's curve is the mean of the runs still running there, whatever the
-/// job's age: of a 10 s run of 100 MiB and a 30 s run of 200 MiB, a new job is 150 MiB for 10 s
-/// then 200 MiB (the long run, the only one still running) for 20 s; a job at exactly 10 s and one
-/// 1 ms past it are 200 MiB for the rest, as the new job is at the same moments; a job exactly 30 s
+/// Asserts each point of a job's memory curve is the largest mean over the runs that go on,
+/// whatever the job's age: of a 10 s run of 100 MiB and a 30 s run of 200 MiB, a new job is 200
+/// MiB for the 30 s (for the first 10 s the long run alone, 200 MiB, is above both runs' mean, 150
+/// MiB; for the last 20 s it is the only run still running); a job at exactly 10 s and one 1 ms
+/// past it are 200 MiB for the rest, as the new job is at the same moments; a job exactly 30 s
 /// old has no point left, so its curve is empty; a job past it has outlived every run and has no
 /// curve. Catches a short run counted 0 after its end (100 MiB after 10 s), a job's own age
-/// ignored, and an outlived job given a curve.
+/// ignored, an outlived job given a curve, and a young job's first 10 s charged the mean of both
+/// runs (150 MiB) instead of the long run it would be if it goes on.
 #[test]
-fn a_job_curve_is_at_each_point_the_mean_of_the_runs_still_running_there() {
+fn a_job_curve_is_at_each_point_the_largest_mean_of_the_runs_that_go_on_there() {
     let (short, long) = (vec![100u32; 10], vec![200u32; 30]);
     let runs = [(whole(&short, 1), E), (whole(&long, 1), E)];
     let curve = curve_of(MEMORY_UNIT, &runs, E);
     let at_zero = curve.at(0).expect("a curve");
-    let expected: Vec<u64> = (0..30)
-        .map(|s| if s < 10 { mib(150) } else { mib(200) })
-        .collect();
-    assert_eq!(at_zero.values(), expected.as_slice());
+    assert_eq!(at_zero.values(), vec![mib(200); 30].as_slice());
     assert_eq!(at_zero.period_ms(), 1_000);
     assert_eq!(at_zero.into_first_ms(), 0);
     let at_ten = curve.at(10_000).expect("the short run is 10 s long");
@@ -169,12 +170,13 @@ fn a_job_curve_is_at_each_point_the_mean_of_the_runs_still_running_there() {
 }
 
 /// Asserts a class of nine runs of 20 s at 100 MiB and one of 100 s at 1000 MiB charges a new job
-/// 190 MiB over the first 20 s (the ten runs' mean) and the long run's 1000 MiB from 20 s on (the
-/// only run still running), and a job older than every short run the same 1000 MiB at the same
+/// 1000 MiB from its first second (the long run it would be if it goes on, above the ten runs'
+/// mean of 190 MiB) to 100 s, and a job older than every short run the same 1000 MiB at the same
 /// moments of its age; the reading placement once used ([`ClassCurve::at_ended0`]) charges the
-/// new job a tenth of the long run from 20 s on (the nine ended runs counted 0) and the older job
-/// the long run. Catches a new job's charge diluted by the ended runs, which then rises as the
-/// job outlives them, and an ended-0 reading that no longer measures the old one.
+/// new job the ten runs' 190 MiB for 20 s, then a tenth of the long run from 20 s on (the nine
+/// ended runs counted 0), and the older job the long run. Catches a new job's charge diluted by the
+/// short runs (190 MiB, which rises to 1000 MiB as the job outlives them), and an ended-0 reading
+/// that no longer measures the old one.
 #[test]
 fn a_young_and_an_older_job_of_a_mixed_class_are_charged_the_same_at_each_moment_of_their_age() {
     let (short, long) = (vec![100u32; 20], vec![1_000u32; 100]);
@@ -182,8 +184,8 @@ fn a_young_and_an_older_job_of_a_mixed_class_are_charged_the_same_at_each_moment
     runs.push((whole(&long, 1), E + 9));
     let curve = curve_of(MEMORY_UNIT, &runs, E + 9);
     let young = curve.at(0).expect("a curve");
-    assert_eq!(young.value_at(0), mib(190));
-    assert_eq!(young.value_at(19_999), mib(190));
+    assert_eq!(young.value_at(0), mib(1_000));
+    assert_eq!(young.value_at(19_999), mib(1_000));
     assert_eq!(young.value_at(20_000), mib(1_000));
     assert_eq!(young.value_at(99_999), mib(1_000));
     assert_eq!(young.end_ms(), 100_000);
@@ -255,8 +257,9 @@ fn runs_still_running_weigh_alike_when_none_has_a_weight() {
 /// period. A run of 7 s in points of 2 s, the last 1 s long, at 2, 4, 6 and 12 sixteenths, read at
 /// a 4 s period (a second run of one 4 s point makes it) has 4 sixteenths (250 m) for its first 4 s
 /// and 12 sixteenths (750 m) for the last 3 s, not the time-weighted means (187.5 m and 500 m);
-/// with the other run at 2000 m the class reads (250 + 2000) / 2 = 1125 m, then 750 m (the other run
-/// has ended). Catches a pair averaged, which halves a burst the run recorded in one of its points.
+/// with the other run at 2000 m the class reads (250 + 2000) / 2 = 1125 m, then 750 m (the other
+/// run has ended). Catches a pair averaged, which halves a burst the run recorded in one of its
+/// points.
 #[test]
 fn cpu_points_combine_to_the_period_by_their_largest_with_a_partial_last_point() {
     let (first, second) = ([2, 4, 6, 12], [32]);
@@ -371,8 +374,10 @@ fn jobs_of_a_class_at_different_ages_are_summed_at_their_own_ages_in_cpu_and_in_
 /// Asserts memory points are combined to the period by their maximum: a run of 6 s at 10, 50, 30,
 /// 20, 40 and 5 MiB read at a 4 s period (a second run of one 4 s point makes it) has 50 MiB and
 /// 40 MiB (the last two points; the 5 MiB point is not averaged in): with the second run of 8 MiB
-/// the class reads (50 + 8) / 2 MiB, then 40 MiB (the second run has ended). Catches a mean over a
-/// pair of memory points.
+/// the class reads 50 MiB, then 40 MiB (the first run alone, the longer, is above both runs' mean
+/// of (50 + 8) / 2 = 29 MiB, and the second run has ended by the second point). Catches a mean
+/// over a pair of memory points (30 MiB at the first point) and a first point read as the two
+/// runs' mean.
 #[test]
 fn memory_points_combine_to_the_period_by_their_maximum() {
     let (first, second) = ([10, 50, 30, 20, 40, 5], [8]);
@@ -380,7 +385,7 @@ fn memory_points_combine_to_the_period_by_their_maximum() {
     let curve = curve_of(MEMORY_UNIT, &runs, E);
     assert_eq!(curve.period_secs(), 4);
     let job = curve.at(0).expect("a curve");
-    assert_eq!(job.values(), &[mib(29), mib(40)]);
+    assert_eq!(job.values(), &[mib(50), mib(40)]);
 }
 
 /// Asserts a CPU burst a run recorded in points finer than the class's period is held whole at the

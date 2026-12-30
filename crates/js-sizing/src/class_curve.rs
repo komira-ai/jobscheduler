@@ -11,14 +11,25 @@
 //! are summed with the bursts their runs recorded. A run has a point at the period for each period
 //! it reached, and none after: it reaches point `j` when `j` periods are less than its length.
 //!
-//! Each point of the curve is the mean of the kept runs still running there, each by the decay
-//! weight its profile gives it (the most recent run weighs most): a run counts at point `j` when it
-//! reached it, and a run that ended before a point is left out of it, never counted 0. When none
-//! of the runs at a point has a weight, they weigh alike. A run that reached point `j` was at least
-//! `j` periods long, so a point's figure is the same whatever the age of the job it is read for: a
-//! job of age `t` reads the curve from the point it is in, and what it is charged at a moment of
-//! its age does not change as it outlives the shorter runs. When no kept run is `t` long the job
-//! has outlived all of them and has no curve.
+//! A CPU point is the mean of the kept runs still running there, each by the decay weight its
+//! profile gives it (the most recent run weighs most): a run counts at point `j` when it reached
+//! it, and a run that ended before a point is left out of it, never counted 0. When none of the
+//! runs a mean is over has a weight, they weigh alike.
+//!
+//! A memory point is the largest, over the lengths the kept runs reach past it, of that weighted
+//! mean over the runs at least that long. A job that is young does not know yet which of its
+//! class's runs it is like, and the runs that go on to the later points are the ones it would be
+//! if it goes on: of nine runs of 2 s at 1 GiB and one of 40 s at 46.5 GiB, a new job is charged
+//! 46.5 GiB from its first second (the mean of the ten, 5.5 GiB, is what let six such jobs share a
+//! host until the five older ones ended), and of a 10 s run at 300 MiB and a 30 s run at 100 MiB
+//! it is charged their mean, 200 MiB, for 10 s, the longer run holding less. The figure is a mean
+//! of what runs used, so it is never above the largest run, and never below the mean of the runs
+//! still running there (the lengths it is the largest over include the point's own).
+//!
+//! A run that reached point `j` was at least `j` periods long, so a point's figure is the same
+//! whatever the age of the job it is read for: a job of age `t` reads the curve from the point it
+//! is in, and what it is charged at a moment of its age does not change as it outlives the shorter
+//! runs. When no kept run is `t` long the job has outlived all of them and has no curve.
 //!
 //! [`ClassCurve::at_ended0`] reads the curve as placement once did: a job of age `t` is the mean
 //! over the kept runs at least `t` long, a run that ended counting 0 at each point past its end.
@@ -100,8 +111,9 @@ impl ClassCurve {
     }
 
     /// The curve of a job `age_ms` old (the module docs): from the point the job is in on, each
-    /// point the weighted mean of the kept runs that reached it, the runs that had ended left out.
-    /// It ends where the longest run ends. `None` when no kept run is `age_ms` long: the job has
+    /// point over the kept runs that reached it, the runs that had ended left out: for CPU their
+    /// weighted mean, for memory the largest weighted mean over the runs at least as long as one
+    /// of them. It ends where the longest run ends. `None` when no kept run is `age_ms` long: the job has
     /// outlived every one.
     #[must_use]
     pub fn at(&self, age_ms: u64) -> Option<JobCurve> {
@@ -117,8 +129,9 @@ impl ClassCurve {
         self.mean_at(age_ms, true)
     }
 
-    /// The curve of a job `age_ms` old: each point's mean over the kept runs that reached it, or,
-    /// when `ended0` is set, over the runs at least `age_ms` long, a run that ended counting 0.
+    /// The curve of a job `age_ms` old: each point read over the kept runs that reached it
+    /// ([`ClassCurve::at`]), or, when `ended0` is set, the mean over the runs at least `age_ms`
+    /// long, a run that ended counting 0.
     fn mean_at(&self, age_ms: u64, ended0: bool) -> Option<JobCurve> {
         let counted: Vec<&CurveRun> = self
             .runs
@@ -135,9 +148,17 @@ impl ClassCurve {
             .map(|run| run.points.len())
             .max()
             .unwrap_or(0);
-        let values = (first..last)
-            .map(|point| self.mean_of(&counted, point, !ended0))
-            .collect();
+        let values = if ended0 || !self.reads_longest() {
+            (first..last)
+                .map(|point| self.mean_of(&counted, point, !ended0))
+                .collect()
+        } else {
+            let mut longest_first = counted;
+            longest_first.sort_by_key(|run| std::cmp::Reverse(run.points.len()));
+            (first..last)
+                .map(|point| self.longest_mean_of(&longest_first, point))
+                .collect()
+        };
         Some(JobCurve::new(period_ms, age_ms % period_ms, values))
     }
 
@@ -166,6 +187,39 @@ impl ClassCurve {
         u64::try_from((2 * total + whole) / (2 * whole)).unwrap_or(u64::MAX)
     }
 
+    /// Whether the curve's points are read by [`ClassCurve::longest_mean_of`].
+    fn reads_longest(&self) -> bool {
+        matches!(self.combine, Combine::Max)
+    }
+
+    /// Point `point` of the curve: the largest, over the lengths `longest_first` (the kept runs,
+    /// longest first) reach past the point, of the weighted mean of the point over the runs at
+    /// least that long, each rounded as [`ClassCurve::mean_of`] rounds; 0 when no run reached it.
+    fn longest_mean_of(&self, longest_first: &[&CurveRun], point: usize) -> u64 {
+        let (mut weight, mut total, mut count, mut plain) = (0u128, 0u128, 0u128, 0u128);
+        let mut most = 0;
+        for (at, run) in longest_first.iter().enumerate() {
+            let Some(held) = run.points.get(point) else {
+                break;
+            };
+            let figure = self.figure(*held);
+            weight += u128::from(run.weight);
+            total += u128::from(run.weight) * figure;
+            count += 1;
+            plain += figure;
+            let next = longest_first.get(at + 1);
+            if next.is_none_or(|next| next.points.len() != run.points.len()) {
+                let mean = if weight == 0 {
+                    rounded(plain, count)
+                } else {
+                    rounded(total, weight)
+                };
+                most = most.max(mean);
+            }
+        }
+        most
+    }
+
     /// A point's figure in the output unit (millicores or bytes) to [`FRACTION_BITS`] fraction bits,
     /// a CPU figure that is not a whole number of them rounded up (a whole number of sixteenths of a
     /// core is one).
@@ -175,4 +229,10 @@ impl ClassCurve {
             Combine::Max => (point.num << 20) << FRACTION_BITS,
         }
     }
+}
+
+/// `total` over `weight` (each in [`FRACTION_BITS`] fraction bits), rounded to the nearest, half up.
+fn rounded(total: u128, weight: u128) -> u64 {
+    let whole = weight << FRACTION_BITS;
+    u64::try_from((2 * total + whole) / (2 * whole)).unwrap_or(u64::MAX)
 }

@@ -60,7 +60,11 @@ fn a_young_job_of_nine_short_small_runs_and_one_long_large_run_is_charged_the_lo
     let second = curve.at(1_000).expect("the short runs reach 1 s");
     assert_eq!(second.values(), points(39, mib(47_616)).as_slice());
     let ended0 = curve.at_ended0(0).expect("a curve");
-    assert_eq!(ended0.value_at(0), 5_959_267_123, "(9 x 1024 + 47616) / 10 MiB");
+    assert_eq!(
+        ended0.value_at(0),
+        5_959_267_123,
+        "(9 x 1024 + 47616) / 10 MiB"
+    );
 }
 
 /// Asserts a point is the mean of the runs still running there when the runs that go on hold
@@ -91,7 +95,9 @@ fn a_point_is_the_largest_mean_over_the_runs_at_least_as_long_as_a_later_point()
     let mut want = points(20, mib(250));
     want.extend(points(10, mib(100)));
     assert_eq!(new.values(), want.as_slice());
-    let older = curve_of(MEMORY_UNIT, &runs, E).at(15_000).expect("two runs reach 15 s");
+    let older = curve_of(MEMORY_UNIT, &runs, E)
+        .at(15_000)
+        .expect("two runs reach 15 s");
     assert_eq!(older.values()[..5], points(5, mib(250))[..]);
     assert_eq!(older.values()[5..], points(10, mib(100))[..]);
 }
@@ -122,7 +128,11 @@ fn the_runs_that_go_on_weigh_by_the_age_of_their_end() {
 fn the_runs_that_go_on_weigh_alike_when_none_has_a_weight() {
     let (fresh, low, high) = (vec![100u32; 10], vec![200u32; 30], vec![400u32; 30]);
     let late = 33 * HALF_LIFE_MS;
-    let runs = [(whole(&low, 1), 0), (whole(&high, 1), 1), (whole(&fresh, 1), late)];
+    let runs = [
+        (whole(&low, 1), 0),
+        (whole(&high, 1), 1),
+        (whole(&fresh, 1), late),
+    ];
     let job = curve_of(MEMORY_UNIT, &runs, late).at(0).expect("a curve");
     assert_eq!(job.values(), points(30, mib(300)).as_slice());
 }

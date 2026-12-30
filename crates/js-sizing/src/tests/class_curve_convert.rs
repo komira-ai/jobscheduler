@@ -93,8 +93,8 @@ fn a_memory_run_with_no_tail_spans_holds_its_tail_peak_over_its_tail() {
 
 /// Asserts a CPU run the profile kept is converted with its mean after 128 s (rounded half up to a
 /// sixteenth) held over its tail: 128 s at 1 core, then 32 s at 2 cores and 140 s at 1 core have a
-/// mean of (32 x 32 + 140 x 16) / 172 = 18.98, 19 sixteenths, which is 1187.5 m, 1188 m after 128 s.
-/// Catches an old CPU row read as flat, or without its tail.
+/// mean of (32 x 32 + 140 x 16) / 172 = 18.98, 19 sixteenths, which is 1187.5 m, 1188 m after 128
+/// s. Catches an old CPU row read as flat, or without its tail.
 #[test]
 fn a_cpu_class_with_no_series_holds_its_mean_after_128_s_over_its_tail() {
     let run = parts(&[(128, 16), (32, 32), (140, 16)]);
@@ -180,9 +180,10 @@ fn a_kept_series_is_read_for_its_own_run_and_the_others_are_converted() {
 
 /// Asserts two series kept for runs that ended together are taken in the order they were learned,
 /// each by one run: a class of a 6 s and a 40 s run ended together, with series of 300 MiB for 6 s
-/// and 400 MiB for 40 s, reads 350 MiB at the start (the mean of the two), then the 40 s run's 400
+/// and 400 MiB for 40 s, reads 400 MiB at the start (the largest of the 40 s run alone, 400 MiB,
+/// and the mean of the two, 350 MiB: the runs that go on weigh in first), then the 40 s run's 400
 /// MiB alone (the 6 s run ended) and the curve ends at 40 s. Catches the second run reading the
-/// first's series.
+/// first's series (300 MiB for both runs, or 350 MiB at the start with the series swapped).
 #[test]
 fn two_series_of_runs_that_ended_together_are_read_each_for_one_run_in_learning_order() {
     let (short, long) = (vec![100u32; 6], vec![200u32; 40]);
@@ -201,7 +202,7 @@ fn two_series_of_runs_that_ended_together_are_read_each_for_one_run_in_learning_
         .expect("a curve")
         .at(0)
         .expect("a curve");
-    assert_eq!(job.value_at(0), mib(350));
+    assert_eq!(job.value_at(0), mib(400));
     assert_eq!(job.value_at(6_000), mib(400));
     assert_eq!(job.end_ms(), 40_000);
 }

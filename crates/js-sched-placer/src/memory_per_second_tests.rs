@@ -244,24 +244,38 @@ fn thirty_compiles_leave_room_for_it_at_every_offset() {
     assert!(charged.peak().total <= ROOM);
 }
 
+/// A class's figure `age_s` seconds into its runs, in bytes: the largest, over the lengths the
+/// `runs` reach past that age, of the mean of what the runs at least that long held there (the runs
+/// weigh alike), each mean rounded to the nearest byte, half up.
+fn largest_mean(runs: &[&[u32]], age_s: u64) -> u64 {
+    let point = usize::try_from(age_s / u64::from(EVERY)).unwrap();
+    let mut longest_first = runs.to_vec();
+    longest_first.sort_by_key(|run| std::cmp::Reverse(run.len()));
+    let (mut sum, mut count, mut most) = (0, 0, 0);
+    for mib in longest_first.iter().map_while(|run| run.get(point)) {
+        sum += u64::from(*mib) * MIB;
+        count += 1;
+        most = most.max((2 * sum + count) / (2 * count));
+    }
+    most
+}
+
 /// What the compiles of `ages` (in seconds), each its class's curve at its own age, hold `t`
-/// seconds ahead, in bytes: each of the three runs of `so` reaches every age here, and the runs
-/// weigh alike, so each compile holds the third of what they held at its age then, rounded to the
-/// nearest byte. The readings' correction has faded by then (beyond 62 s).
+/// seconds ahead, in bytes: each holds the largest, over the runs of `so` that reach its age then,
+/// of the mean of the runs at least that long, so a run that has ended no longer counts but the
+/// longer runs it was shorter than do. The readings' correction has faded by then (beyond 62 s).
 fn held_ahead(ages: &[u64], t: u64) -> u64 {
-    let third = |mib: u64| (mib * MIB + 1) / 3;
-    let so = |age: &u64| third(SO.iter().map(|run| held(run, age + t)).sum());
-    ages.iter().map(so).sum()
+    ages.iter().map(|age| largest_mean(&SO, age + t)).sum()
 }
 
 /// Where a compile of `bench` started now first does not fit beside the compiles of `ages` at
-/// [`ROOM`], by the model of the sum: its curve is a point of 16 s each, the mean of the two runs
-/// of `bench` there. The first point whose figure above 0 is over the room beside the largest the
-/// compiles hold over it is the one: the figure the compiles hold there, the point's figure and the
-/// first offset, in milliseconds, at which they hold it.
+/// [`ROOM`], by the model of the sum: its curve is a point of 16 s each, the largest mean of the
+/// runs of `bench` at least as long as one of them there. The first point whose figure above 0 is
+/// over the room beside the largest the compiles hold over it is the one: the figure the compiles
+/// hold there, the point's figure and the first offset, in milliseconds, at which they hold it.
 fn first_point_over(ages: &[u64]) -> (u64, u64, u64) {
     let every = u64::from(EVERY);
-    let figure = |from: u64| (held(&BENCH_A, from) + held(&BENCH_B, from)) * MIB / 2;
+    let figure = |from: u64| largest_mean(&BENCH, from);
     let largest = |from: u64| {
         let totals = (from..from + every).map(|t| (held_ahead(ages, t), t));
         totals.fold((0, from), |best, at| if at.0 > best.0 { at } else { best })
@@ -283,10 +297,11 @@ fn first_point_over(ages: &[u64]) -> (u64, u64, u64) {
 /// last reach their middles. So the compile is refused as `memory-curve`, not at offset 0 where it
 /// would fit, and the refusal names the sum there, the point's figure and the limit: the point of
 /// 192 s to 208 s, whose figure is 5156 MiB (the mean of the two runs of `bench` there), beside the
-/// 225,780,782,422 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
-/// them, each compile a third of its class's three runs at its age. Catches a sum
-/// that lets a job past the offset where the jobs on the host, held point by point, fill it, and
-/// one that refuses at offset 0 for a host that is full only later.
+/// 226,138,871,126 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
+/// them, each compile the largest mean of its class's runs at least as long as one of them at its
+/// age (the mean of the three runs where all reach it, a longer run alone where it holds more).
+/// Catches a sum that lets a job past the offset where the jobs on the host, held point by point,
+/// fill it, and one that refuses at offset 0 for a host that is full only later.
 #[test]
 fn thirty_six_compiles_leave_no_room_for_it_where_their_sum_fills_the_host() {
     let mut a = Host::new(&ages(36, 25));
