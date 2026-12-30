@@ -7,7 +7,7 @@ use js_sizing::{Basis, Instance, Key, PlatformClass, RunSeries, Shape};
 
 use js_types::sched::FarmTime;
 
-use super::super::tests::sizes_with;
+use super::super::tests::{capture, sizes_with};
 use super::super::{ClassProfile, Profiles};
 use super::{Classes, MILLIS_PER_DAY, ProfileBudget, class_bytes};
 use crate::sizes::Curves;
@@ -265,9 +265,11 @@ fn a_budget_set_on_held_classes_evicts_at_once_and_the_default_bounds_nothing() 
 
 /// Asserts what the sizes do with the budget: sizes that keep profiles hold them to it, run the
 /// release at the time given in farm milliseconds and report what they hold; sizes that keep none
-/// ([`Curves::Off`]) report nothing and release nothing. Catches a budget lost between the placer
-/// and its profiles, a release read in another unit of time, and a report of profiles that do not
-/// exist.
+/// ([`Curves::Off`]) report nothing and release nothing. A release that let classes go logs one
+/// line, compared whole, with how many and what the profiles hold against their budget; one that
+/// let none go logs nothing. Catches a budget lost between the placer and its profiles, a release
+/// read in another unit of time, a report of profiles that do not exist, and a release that goes
+/// unlogged or logs other figures than the profiles hold.
 #[test]
 fn the_sizes_hold_their_profiles_to_the_budget_and_report_them() {
     let mut off = sizes_with(Curves::Off);
@@ -283,10 +285,19 @@ fn the_sizes_hold_their_profiles_to_the_budget_and_report_them() {
     sizes.set_profile_budget(budget_of(10 * one(), 1));
     assert_eq!(sizes.profile_memory().map(|m| m.evicted), Some(2));
     // Ten classes of ten: past nine tenths, all idle past a day, released down to eight.
+    let (lines, _guard) = capture();
     sizes.release_profiles(FarmTime::from_millis(NOW_MS));
     let memory = sizes.profile_memory().expect("kept");
     assert_eq!((memory.released, memory.held_bytes), (2, 8 * one() as u64));
-    // Under nine tenths a release lets nothing go.
+    let logged = format!(
+        " INFO class profiles idle past the history retention released released=2 \
+         held_bytes={} budget_bytes={}",
+        8 * one(),
+        10 * one()
+    );
+    assert_eq!(lines.taken(), [logged]);
+    // Under nine tenths a release lets nothing go, and logs nothing.
     sizes.release_profiles(FarmTime::from_millis(NOW_MS));
     assert_eq!(sizes.profile_memory().map(|m| m.released), Some(2));
+    assert_eq!(lines.taken(), Vec::<String>::new());
 }
