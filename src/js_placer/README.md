@@ -1,8 +1,10 @@
 # js_placer
 
 The placer of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3, step J13): the port of the Rust
-crate `js-sched-placer` as main has it with komira-ai/jobscheduler#1580 (a new action is charged its target's actions
-of its kind before its kind), for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so
+crate `js-sched-placer` as main has it with komira-ai/jobscheduler#1593 (a young job's memory is booked at the runs of
+its class that go on), after komira-ai/jobscheduler#1597 (the class profiles held to a budget, never letting go a class
+a job names) and komira-ai/jobscheduler#1598 (a class with measured runs and no kept curve charged its own largest
+peak), for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so
 the engine that drives one (`engine.rs`, `place.rs`, the passes of `jobs*.rs` and `whole*.rs`, the memory and curve
 rooms of `memory_room.rs` and `curve_room.rs`, `refusals.rs`, `recorder.rs`) and the tests that place through it wait
 for the step that ports the scheduler. What is here, one module for each Rust file or part of one:
