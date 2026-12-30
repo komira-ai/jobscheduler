@@ -241,6 +241,48 @@ fn a_placer_that_books_far_below_what_runs_hold_packs_hosts_past_their_memory() 
     );
 }
 
+/// A run of class `class` (its kind 1) that arrives at `arrive_ms` and holds `memory_mib` for
+/// `wall_secs`, using half a core, recorded a second a point; it ran on host 0 booked a core and
+/// its memory.
+fn run_by_second(arrive_ms: u64, class: u32, (wall_secs, memory_mib): (u64, u32)) -> Run {
+    let points = usize::try_from(wall_secs).unwrap();
+    let usec = wall_secs * 1_000_000;
+    Run {
+        cpu_series: CpuSeries::new(1, vec![8; points], usec, false),
+        memory_series: MemorySeries::new(1, vec![memory_mib; points], usec, false),
+        ..run(arrive_ms, class, (wall_secs, memory_mib))
+    }
+}
+
+/// The young job of the black-box placer test on one small host: a class of nine runs of 2 s at
+/// 512 MiB and one of 40 s at 30 GiB (class 1), whose job in the window holds 30 GiB for 40 s,
+/// arrives 40 s after a job of a class of 42 s runs at 40 GiB (class 3) started on the host's 64
+/// GiB. Placed at once, it holds 30 GiB beside the 40 GiB for the older job's last 2 s. It waits one
+/// pass for the older job to end, and the host is never above its memory. Catches a young job
+/// booked the ten runs' mean (3.45 GiB) for its first 2 s, which places it beside the older job
+/// (70 GiB on 64 for a beat).
+#[test]
+fn a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds() {
+    let mut taught: Vec<Run> = (0..9u64)
+        .map(|at| run_by_second(at * 60_000, 1, (2, 512)))
+        .collect();
+    taught.push(run_by_second(9 * 60_000, 1, (40, 30 * 1024)));
+    taught.extend((10..14u64).map(|at| run_by_second(at * 60_000, 3, (42, 40 * 1024))));
+    let window = vec![
+        run_by_second(WINDOW.0, 3, (42, 40 * 1024)),
+        run_by_second(WINDOW.0 + 40_000, 1, (40, 30 * 1024)),
+    ];
+    let runs = Runs {
+        hosts: vec![small_host()],
+        ..runs_of(taught, window)
+    };
+    let report = replay(&runs, MADE_UP);
+    assert_eq!((report.placed, report.never_placed), (2, 0), "{report}");
+    assert_eq!(report.over_memory_secs(), 0, "{report}");
+    assert_eq!(report.wait_job_secs, 5, "{report}");
+    assert_eq!(report.room_job_secs, 0, "{report}");
+}
+
 #[test]
 fn a_placer_that_books_far_above_what_runs_hold_keeps_them_waiting_while_hosts_have_room() {
     // Forty runs that ask for 60 GiB each, booked as asked, and hold 1 GiB.
