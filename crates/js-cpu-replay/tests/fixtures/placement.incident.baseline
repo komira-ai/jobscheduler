@@ -1,0 +1,12 @@
+# The placement replay gate's baseline for the incident (docs/design/placement-replay.md,
+# section 4): the figures the replay of that part of placement.incident.runs.gz gives on main.
+# A change that moves them past their tolerance writes the figures its run prints here, and says
+# in its pull request why they moved.
+over_memory_host_secs 30
+most_over_memory_mib 2807
+over_swap_host_secs 0
+over_cpu_host_secs 2205
+room_job_secs 855030
+wait_job_secs 932076
+never_placed 0
+makespan_secs 8662

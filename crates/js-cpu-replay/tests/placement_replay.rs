@@ -2,13 +2,22 @@
 //! through the placer's own engine, what really ran measured in both directions, and held to the
 //! baselines checked in beside the runs.
 //!
-//! The gate is two tests, one for each part of the farm's recorded day it measures
-//! (`fixtures/placement.runs.gz`): `the_recorded_farm_evening_replays_within_its_baseline` holds
-//! the replay of the evening, 2026-12-28 17:00Z to 21:00Z, to `fixtures/placement.evening.baseline`,
-//! and `the_recorded_farm_night_replays_within_its_baseline` that of the night, 23:00Z to 03:00Z,
-//! to `fixtures/placement.night.baseline`. The tests on made-up runs show the replay and its
-//! measure see each kind of defect: a placer that books runs far below what they hold packs hosts
-//! past their memory, and one that books runs far above keeps them waiting while hosts have room.
+//! The gate is a test for each part of the farm's recorded runs it measures, each held to the
+//! baseline beside its runs:
+//!
+//! - `the_recorded_farm_evening_replays_within_its_baseline`: the evening of
+//!   `fixtures/placement.runs.gz`, 2026-12-28 17:00Z to 21:00Z, to
+//!   `fixtures/placement.evening.baseline`;
+//! - `the_recorded_farm_hours_of_cpu_refused_on_idle_cores_replay_within_their_baseline`: the
+//!   hours of `fixtures/placement.incident.runs.gz`, 2026-12-29 14:00Z to 16:00Z, in which the
+//!   placer refused jobs for CPU on hosts with idle cores, to
+//!   `fixtures/placement.incident.baseline`;
+//! - `the_recorded_farm_night_replays_within_its_baseline`: the night of
+//!   `fixtures/placement.runs.gz`, 23:00Z to 03:00Z, to `fixtures/placement.night.baseline`.
+//!
+//! The tests on made-up runs show the replay and its measure see each kind of defect: a placer
+//! that books runs far below what they hold packs hosts past their memory, and one that books runs
+//! far above keeps them waiting while hosts have room.
 
 mod placement;
 
@@ -27,6 +36,16 @@ const GIB: u64 = 1 << 30;
 /// and the runs of the day before that teach the placer.
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 
+/// The farm's recorded runs of the hours in which the placer refused jobs for CPU on hosts with
+/// idle cores: three of its ten 112-core hosts (the design page, section 6, says which and how),
+/// the runs they ran from 2026-12-29 13:00Z to 16:00Z, and the runs of the day before that teach
+/// the placer. Each run carries how long its tasks waited for a CPU.
+const RECORDED_INCIDENT: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
+
+/// The figures the replay of the incident's hours gives with the placer that charges a host's
+/// waiting only beyond its idle cores, which the gate holds it to.
+const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
+
 /// The figures the replay of the evening gives on main, which the gate holds it to.
 const EVENING_BASELINE: &str = include_str!("fixtures/placement.evening.baseline");
 
@@ -36,6 +55,11 @@ const NIGHT_BASELINE: &str = include_str!("fixtures/placement.night.baseline");
 /// The evening the gate measures, in milliseconds since the Unix epoch: 2026-12-28 17:00Z to
 /// 21:00Z, the burst of 19:20Z and what followed it. The farm had no run waiting from 17:00Z.
 const EVENING: (u64, u64) = (1_798_477_200_000, 1_798_491_600_000);
+
+/// The incident's hours the gate measures, in milliseconds since the Unix epoch: 2026-12-29 14:00Z
+/// to 16:00Z, in which the placer refused jobs for CPU on hosts about half busy, their tasks having
+/// waited for a CPU while cores stood idle.
+const INCIDENT: (u64, u64) = (1_798_552_800_000, 1_798_560_000_000);
 
 /// The night the gate measures, in milliseconds since the Unix epoch: 2026-12-28 23:00Z to
 /// 2026-12-29 03:00Z, the busiest hours of the recorded day and the burst of 01:50Z. The farm had
@@ -66,53 +90,68 @@ const FARM: Settings = Settings {
     most_waiting: 4000,
 };
 
-/// The runs of [`RECORDED`], measured from `from_ms` to `to_ms` (since the Unix epoch).
-fn recorded((from_ms, to_ms): (u64, u64)) -> Runs {
+/// The runs of the compressed file `file`, measured from `from_ms` to `to_ms` (since the Unix
+/// epoch).
+fn recorded(file: &[u8], (from_ms, to_ms): (u64, u64)) -> Runs {
     let mut text = String::new();
-    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(RECORDED), &mut text).unwrap();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(file), &mut text).unwrap();
     let mut runs = js_cpu_replay::runs::parse(&text).unwrap();
     runs.window_ms = (from_ms - runs.origin_ms, to_ms - runs.origin_ms);
     runs
 }
 
-/// What a baseline written from a failing run says above its figures.
-fn baseline_comment(part: &str) -> String {
+/// What a baseline written from a failing run of `part` of the runs file `file` says above its
+/// figures.
+fn baseline_comment(part: &str, file: &str) -> String {
     format!(
         "The placement replay gate's baseline for the {part} (docs/design/placement-replay.md,
-section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
-moves them past their tolerance writes the figures its run prints here, and says in its pull
-request why they moved."
+section 4): the figures the replay of that part of {file} gives on main.
+A change that moves them past their tolerance writes the figures its run prints here, and says
+in its pull request why they moved."
     )
 }
 
-/// Replays `part` of [`RECORDED`] and holds it to `baseline`, failing with every failure, the
-/// report and the figures as a baseline writes them.
-fn gate_part(part: &str, window: (u64, u64), baseline: &str) {
-    let report = replay(&recorded(window), FARM);
+/// Replays `part` of the runs file `file` (its name, and its bytes) and holds it to `baseline`,
+/// failing with every failure, the report and the figures as a baseline writes them.
+fn gate_part(part: &str, (name, file): (&str, &[u8]), window: (u64, u64), baseline: &str) {
+    let report = replay(&recorded(file, window), FARM);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
     assert!(
         failures.is_empty(),
         "the placement replay gate failed for the {part}:\n{}\n\n{report}\nthe figures, as the \
          baseline writes them:\n{}",
         failures.join("\n"),
-        gate::write(&report, &baseline_comment(part))
+        gate::write(&report, &baseline_comment(part, name))
     );
     println!("the {part}:\n{report}");
 }
 
+/// The name of [`RECORDED`] and its bytes.
+const DAY: (&str, &[u8]) = ("placement.runs.gz", RECORDED);
+
 #[test]
 fn the_recorded_farm_evening_replays_within_its_baseline() {
-    gate_part("evening", EVENING, EVENING_BASELINE);
+    gate_part("evening", DAY, EVENING, EVENING_BASELINE);
+}
+
+/// The incident's hours: on hosts about half busy whose tasks waited for a CPU, a placer that
+/// charges the waiting in full refuses jobs while cores stand idle, and its runs wait far longer
+/// than the baseline's room-wait, which is that of a placer that charges the waiting only beyond
+/// the idle cores.
+#[test]
+fn the_recorded_farm_hours_of_cpu_refused_on_idle_cores_replay_within_their_baseline() {
+    let incident = ("placement.incident.runs.gz", RECORDED_INCIDENT);
+    gate_part("incident", incident, INCIDENT, INCIDENT_BASELINE);
 }
 
 #[test]
 fn the_recorded_farm_night_replays_within_its_baseline() {
-    gate_part("night", NIGHT, NIGHT_BASELINE);
+    gate_part("night", DAY, NIGHT, NIGHT_BASELINE);
 }
 
 #[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
-    for baseline in [EVENING_BASELINE, NIGHT_BASELINE] {
+    for baseline in [EVENING_BASELINE, INCIDENT_BASELINE, NIGHT_BASELINE] {
         let baseline = gate::parse(baseline).unwrap();
         for (name, _) in HELD {
             assert!(baseline.contains_key(name), "{name}");

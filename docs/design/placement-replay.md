@@ -1,14 +1,15 @@
 # The placement replay gate: recorded farm runs placed again by the placer, measured both ways
 
-Status: built. Two parts of a recorded day of the farm's runs are checked in with their baselines, and the gate runs in
-the Buck2 test `//crates/js-cpu-replay:test`, which depends on `js-sched-placer` and `js-sizing` and so runs again
-whenever either changes. The replay's tests on made-up runs also run in `ci.yml`'s test and coverage jobs; the two
-recorded parts do not (section 4, run time).
+Status: built. Two parts of a recorded day of the farm's runs, and the hours of an incident (section 6), are checked in
+with their baselines, and the gate runs in the Buck2 test `//crates/js-cpu-replay:test`, which depends on
+`js-sched-placer` and `js-sizing` and so runs again whenever either changes. The replay's tests on made-up runs also run
+in `ci.yml`'s test and coverage jobs; the recorded parts do not (section 4, run time).
 
 Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` and the `runs` command (an export of the
 job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
-`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` (the recorded runs), and
-`tests/fixtures/placement.evening.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
+`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` and
+`tests/fixtures/placement.incident.runs.gz` (the recorded runs), and `tests/fixtures/placement.evening.baseline`,
+`tests/fixtures/placement.incident.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
 them to).
 
 ## 1. Why
@@ -198,6 +199,30 @@ What the file keeps, to stay small (14 MB compressed; 105,451 runs):
   last 256 to 288 runs, and a kind's kill floor counts kills within 256 runs of the kind (`js-sched-placer`'s `sizes`).
   The rest teach nothing the placer still holds, but a class's failed runs count among its 288 though they teach
   nothing, so a class with many recent failures keeps less of its history than the farm's placer had.
+
+### The incident's hours: CPU refused on hosts with idle cores
+
+`placement.incident.runs.gz` holds the farm's runs of 2026-12-29 13:00Z to 16:00Z on three of its ten 112-core hosts,
+and the runs of the day before that teach the placer, each with how long its tasks waited for a CPU. From 14:00Z to
+about 15:45Z the job server refused jobs for CPU on hosts about half busy (a mean of 56 % of their cores, p90 97 %): the
+curve sum read each host's newest window as its busy cores times one plus the share of the window some task waited for a
+CPU, so a host 60 cores busy whose tasks waited 90 % of the window read 114 cores, above its 112. The gate measures
+**the incident's hours**, 14:00Z to 16:00Z (opening at 13:00Z), where the farm's runs on the three hosts waited
+1,346,623 run-seconds in all (3,581 of the hours' 7,894 runs waited over a minute; the runs file's own wait times).
+
+- **Hosts 1, 2 and 3** of the conversion (numbered by their names, the ten 112-core hosts being the pool's only hosts
+  that ran work in the export): of the ten, the three on which the most of the server's refusals for CPU in minutes
+  under 85 % busy would have fitted had the waiting counted only beyond the idle cores (45, 43 and 42 such refusals, of
+  the ten hosts' 390, read from the server's log of 14:00Z to 16:00Z). The hosts refused at about the same rate, so the
+  three stand for the rest.
+- Of the runs that ended before the opening, only the last 288 of each class, target class and kind, as for the day's
+  file. 9.6 MB compressed; 69,859 runs.
+- Converted from a read-only export of the store's rows of every allocation freed from 2026-12-28 13:00Z to 2026-12-29
+  18:00Z (step 1 below), with `--from-ms 1798462800000 --window-ms 1798552800000 --to-ms 1798560000000 --keep-taught
+  288 --keep-before-ms 1798549200000 --hosts 1,2,3`.
+
+Its baseline holds the figures of the placer that charges a host's waiting only beyond its idle cores; the placer before
+it, which charged the waiting in full, fails it (section 8).
 
 To refresh it:
 
