@@ -77,6 +77,14 @@ mojo_library(
         "komira//src/zlib:zlib",
         "komira//third_party/s2n-tls:s2n",
     ],
+    # The README's listener example: komira's `localhost` certificates and the test CA's host certificates.
+    readme_data = {
+        "host_certs": "//src/js_server:tests/fixtures/host_certs",
+        "tls/leaf_cert.pem": "komira//src/http_core:tests/fixtures/tls/leaf_cert.pem",
+        "tls/leaf_key.pem": "komira//src/http_core:tests/fixtures/tls/leaf_key.pem",
+        "tls/other_leaf_cert.pem": "komira//src/http_core:tests/fixtures/tls/other_leaf_cert.pem",
+        "tls/other_leaf_key.pem": "komira//src/http_core:tests/fixtures/tls/other_leaf_key.pem",
+    },
     # The test CA's host certificates (js_server) and the TLS certificates of komira's http_core: the server's
     # `localhost` certificate and the CA its clients trust, and a client certificate of another CA.
     test_data = {

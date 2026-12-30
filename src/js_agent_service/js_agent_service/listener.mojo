@@ -498,9 +498,9 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
 
 
 struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
-    """The agent listener, accepting from its start until the drain begins
-    or `stop`. A listener dropped without `stop` leaves its accept thread
-    running until the drain begins."""
+    """The agent listener, accepting from its start until `stop`, or until
+    the first connection that comes after the drain began. A listener
+    dropped without `stop` leaves its accept thread running until then."""
 
     var _thread: Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]]
     var _stop: ArcPointer[AtomicI32]

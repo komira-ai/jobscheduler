@@ -24,7 +24,9 @@
 #   * a handshake timeout of 0 closes, with one TLS alert and no HTTP, a
 #     connection whose client sends nothing, at the handshake's first wait;
 #   * a connection limit of 1 request answers each with `Connection: close`
-#     and the agent goes on over new connections;
+#     and the agent goes on over new connections; at a limit of 2, the
+#     second request of a kept-alive connection is answered with
+#     `Connection: close` and the connection closes;
 #   * a reload to a certificate of another CA is what the next connection is
 #     served (the agent, trusting the first CA, fails), a reload back serves
 #     again, and a reload of a key that is not the certificate's raises and
@@ -34,8 +36,9 @@
 #     takes no new connection; a client that connects and sends
 #     nothing still runs at the drain's deadline, and the cut ends it, the
 #     drain's wait returning only once it gave its place back;
-#   * a connection limit of 1: an open connection takes the only place, and
-#     the next is served once it closes;
+#   * a connection limit of 1: an open connection takes the only place, a
+#     second dialled while it is open is neither admitted nor answered, and
+#     is served once the first closes;
 #   * a head the parser refuses is answered with its status and a chunked
 #     body 411, over the wire with `Connection: close`;
 #   * a body shorter than its length closes the connection, unanswered, at a
@@ -45,14 +48,17 @@
 # `ManualClock` (a limit of 0 has passed at once, the others never pass).
 # =============================================================================
 
+from std.memory import ArcPointer
 from std.pathlib import Path
 from std.testing import assert_equal, assert_false, assert_true
 
 from async_rt.ops.waker_sink import NoopSink
 from async_rt.reactor.socket_setup import inet_loopback_be
 from async_rt.runtime.blocking_runtime import BlockingRuntime
+from async_rt.runtime.named_thread import NamedThread, ThreadBody
 from async_rt.runtime.tcp_stream import TcpStream
 from async_rt.runtime.wake_primitives import cpu_pause
+from atomic_alias import AtomicI64
 from clock import ManualClock
 from http_client import (
     BytesBody,
@@ -244,6 +250,44 @@ struct _Idle(Movable):
         _ = self.rt^
 
 
+struct _Calling(Movable):
+    """A hello on a thread of its own, behind a pointer the thread shares:
+    `dialling` is 1 once the thread began the call, `status` the answer's
+    status once it came (0 before)."""
+
+    var caller: _Caller
+    var dialling: AtomicI64
+    var status: AtomicI64
+
+    def __init__(out self, var caller: _Caller):
+        self.caller = caller^
+        self.dialling = AtomicI64(Int64(0))
+        self.status = AtomicI64(Int64(0))
+
+
+struct _Dial(ThreadBody):
+    """Says hello as `farm-1` over a new connection, and records the answer's
+    status."""
+
+    var calling: ArcPointer[_Calling]
+
+    def __init__(out self, calling: ArcPointer[_Calling]):
+        self.calling = calling
+
+    def run(mut self) raises:
+        self.calling[].dialling.store(Int64(1))
+        var answered = self.calling[].caller.post(String(HELLO_PATH), hello("farm-1").encode())
+        self.calling[].status.store(Int64(answered[0]))
+
+
+def _until_dialling(calling: ArcPointer[_Calling]):
+    """Yields until the thread of `calling` began its call."""
+    for _ in range(_SPIN_LIMIT):
+        if calling[].dialling.load() == 1:
+            return
+        cpu_pause()
+
+
 def _until_running(drain: Drain, n: Int):
     """Yields until `n` requests hold a place in `drain`: the listener's
     threads take and give back places on their own."""
@@ -396,6 +440,26 @@ def test_one_request_per_connection_closes_each() raises:
     _finish(listener, drain)
 
 
+def test_the_last_request_of_a_kept_alive_connection_closes_it() raises:
+    """With `max_requests` 2, two requests on one kept-alive connection, of
+    which neither asks to close: the first is answered as it is, the second
+    with `Connection: close`, and then the listener closes the connection
+    and gives its place back."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var limits = Limits.default()
+    limits.max_requests = 2
+    var listener = _start_with(fx, drain, limits)
+    var kept = _Idle(listener, "farm_1")
+    var get = "GET " + String(HELLO_PATH) + " HTTP/1.1\r\nHost: localhost\r\n\r\n"
+    kept.write(get)
+    kept.write(get)
+    assert_equal(kept.answer(), answer_text(Reply.empty(405), False) + answer_text(Reply.empty(405), True))
+    _until_running(drain, 0)
+    assert_equal(drain.running(), 0, "the closed connection gave its place back")
+    _finish(listener, drain)
+
+
 def test_a_reload_serves_the_next_connections() raises:
     """After a reload to a certificate of another CA, the agent (trusting the
     first CA) is not answered; after a reload back it is; a reload of a key
@@ -534,9 +598,9 @@ def test_the_first_connection_after_the_drain_began_closes_the_listener() raises
 
 
 def test_a_connection_past_the_limit_waits_for_a_place() raises:
-    """With `max_connections` 1, an open connection takes the only place;
-    once it closes and gives its place back, the next connection is
-    served."""
+    """With `max_connections` 1, an open connection takes the only place; a
+    second, dialled while it is open, is not admitted and not answered; once
+    the first closes and gives its place back, the second is served."""
     var fx = fixture(4)
     var drain = Drain()
     var limits = Limits.default()
@@ -545,12 +609,15 @@ def test_a_connection_past_the_limit_waits_for_a_place() raises:
     var first = _Idle(listener, "farm_1")
     _until_running(drain, 1)
     assert_equal(drain.running(), 1, "the open connection holds the only place")
+    var calling = ArcPointer(_Calling(_Caller(listener, Optional[String]("farm_1"))))
+    var thread = NamedThread[_Dial]("js-test-dial", _Dial(calling))
+    _until_dialling(calling)
+    assert_equal(calling[].dialling.load(), Int64(1), "the second connection is being dialled")
+    assert_equal(drain.running(), 1, "the second connection is not admitted while the first is open")
+    assert_equal(calling[].status.load(), Int64(0), "nor answered")
     _ = first^
-    _until_running(drain, 0)
-    assert_equal(drain.running(), 0, "the closed connection gave its place back")
-    var second = _Caller(listener, Optional[String]("farm_1"))
-    var answered = second.post(String(HELLO_PATH), hello("farm-1").encode())
-    assert_equal(answered[0], 200, answered[1])
+    _ = thread.join()
+    assert_equal(calling[].status.load(), Int64(200), "the second is served once the first closed")
     _finish(listener, drain)
 
 
@@ -614,6 +681,7 @@ def main() raises:
     test_a_host_certificate_of_the_wrong_shape_is_refused()
     test_a_handshake_timeout_of_zero_answers_nothing()
     test_one_request_per_connection_closes_each()
+    test_the_last_request_of_a_kept_alive_connection_closes_it()
     test_a_reload_serves_the_next_connections()
     test_a_drain_closes_an_idle_connection_and_waits_for_it()
     test_a_cut_ends_a_handshake_and_the_drain_waits_for_it()

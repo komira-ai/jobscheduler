@@ -35,6 +35,42 @@ what still runs. A client certificate must chain to the client CA (the handshake
 host certificate (`js_server.host_cert`): one that is not is closed with no answer. `reload` serves a new certificate
 and key to the connections accepted after it.
 
+A listener on a port the kernel picks, serving komira's `localhost` certificate to the clients of the test host CA;
+a reload to another certificate, and the drain and stop that end it:
+
+<!-- mojo-hidden from std.testing import assert_true -->
+```mojo
+from async_rt.reactor.socket_setup import inet_loopback_be
+from clock import ManualClock
+from js_agent_service.listener import AgentListener
+from js_agent_service.routes import AgentRoutes
+from js_config.config import HelloLimit, Limits
+from js_registry import SequentialSessions
+from js_registry.testing import TestPlacer, fixture
+from js_server.drain import Drain
+from std.pathlib import Path
+
+var fx = fixture(4)
+var drain = Drain()
+var listener = AgentListener[TestPlacer, SequentialSessions, ManualClock].start(
+    AgentRoutes[TestPlacer, SequentialSessions, ManualClock](fx.registry, HelloLimit(60, 1000), fx.clock.copy()),
+    drain,
+    Limits.default(),
+    fx.clock.copy(),
+    inet_loopback_be(),
+    UInt16(0),
+    Path("tls/leaf_cert.pem").read_text(),
+    Path("tls/leaf_key.pem").read_text(),
+    "host_certs/host_ca.pem",
+)
+assert_true(listener.port() > 0)
+listener.reload(Path("tls/other_leaf_cert.pem").read_text(), Path("tls/other_leaf_key.pem").read_text())
+drain.begin()
+listener.stop()
+drain.cut()
+_ = drain.finish(ManualClock(), UInt64.MAX)
+```
+
 Not ported here, for the steps that serve them: the job routes and everything that needs the job tables (the
 dispatch poll's messages, per-job results, logs, usage), the own-host routes (`/v1/hosts/{host}`, the cordon), the
 binding file of agent state and the server's start that binds the listener to `--agent-listen`.
