@@ -11,7 +11,8 @@
 #     `max_connections` connections are open: the place is taken before the
 #     accept, so a connection past the limit waits in the kernel's backlog.
 #     Each accepted connection takes its place in the server's drain
-#     (`js_server.drain.Drain`) and is handed to the connection lane: a
+#     (`Drain.admit_own`: a place the drain's last, unbounded wait counts)
+#     and is handed to the connection lane: a
 #     `FixedLane` of `max_connections` threads (`js-agent-conn`), made at
 #     start, so a connection never waits for a thread and no thread is ever
 #     added.
@@ -29,9 +30,11 @@
 #     `BODY_LIMIT` is not read: the route answers 413 and the connection
 #     closes. The `max_requests`-th answer of a connection, and an answer to
 #     a request that asked for it, says `Connection: close` and closes it.
-#   * DRAIN. Once the drain began, the accept thread stops and closes the
-#     listening socket, an idle connection closes, and a request being served
-#     is answered with `Connection: close`. Once the drain cut what still
+#   * DRAIN. Once the drain began, the drain refuses the next connection
+#     accepted its place: that connection closes with no answer and the
+#     accept thread stops and closes the listening socket, refusing the
+#     connections after it. An idle connection closes, and a request being
+#     served is answered with `Connection: close`. Once the drain cut what still
 #     runs, every connection closes at its next wait and gives its place
 #     back.
 #
@@ -213,6 +216,20 @@ struct _Slot(Movable):
         _ = self._open[].fetch_sub(Int64(1))
 
 
+struct _Places(Movable):
+    """A connection's two places, the drain's and the listener's. The
+    connection keeps them behind a pointer and gives them back in `_close`:
+    a place held in a field of the connection itself was measured to be
+    given back once the lane ran the connection, before it closed."""
+
+    var place: Optional[Running]
+    var slot: Optional[_Slot]
+
+    def __init__(out self, var place: Running, var slot: _Slot):
+        self.place = Optional[Running](place^)
+        self.slot = Optional[_Slot](slot^)
+
+
 def head_refusal(head: HeadersParseOutcome) -> Optional[Reply]:
     """The answer of a request head the listener does not serve, after which
     the connection closes: the status komira's parser gives the head it
@@ -236,8 +253,7 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
     var shared: _Shared[Self.P, Self.S, Self.C]
     var socket: Optional[TcpStream]
     var tls: Optional[TlsConnection]
-    var place: Optional[Running]
-    var slot: Optional[_Slot]
+    var places: ArcPointer[_Places]
     var fd: Int32
     var pending: List[UInt8]  # bytes read and not yet used
 
@@ -253,8 +269,7 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
         self.shared = shared.copy()
         self.socket = Optional[TcpStream](socket^)
         self.tls = Optional[TlsConnection](tls^)
-        self.place = Optional[Running](place^)
-        self.slot = Optional[_Slot](slot^)
+        self.places = ArcPointer(_Places(place^, slot^))
         self.fd = fd
         self.pending = List[UInt8]()
 
@@ -276,10 +291,10 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
             _ = tls^
         if self.socket:
             _ = self.socket.take()
-        self.place = None
-        self.slot = None
+        self.places[].place = None
+        self.places[].slot = None
 
-    def _wait(self, outcome: UInt8, deadline: UInt64, idle: Bool = False) raises -> Bool:
+    def _wait(self, outcome: UInt8, deadline: UInt64, idle: Bool = False) -> Bool:
         """Waits out a call that `outcome` says blocked: until the socket has
         bytes to read or a tick passed. False when the call failed, once the
         drain cut the connection, once `deadline` passed, or, for an `idle`
@@ -289,7 +304,13 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
         if outcome == TLS_OUTCOME_ERROR or drained or self.shared.requests.is_cut() or now >= deadline:
             return False
         var left = Int((deadline - now) // _NS_PER_MS) + 1
-        _ = wait_readable(self.fd, Int32(-1), min(_tick(outcome), left))
+        try:
+            _ = wait_readable(self.fd, Int32(-1), min(_tick(outcome), left))
+        except:
+            # A wait a signal broke off (komira does not retry it) ends the
+            # turn early: the caller tries its call again, and the next turn
+            # reads the deadline and the cut again.
+            pass
         return True
 
     def _handshake(mut self) raises -> Bool:
@@ -415,7 +436,7 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
         self.lane = lane^
 
     def _stopping(self) -> Bool:
-        return self.shared.stop[].load() != 0 or self.shared.requests.draining()
+        return self.shared.stop[].load() != 0
 
     def run(mut self) raises:
         var most = Int64(self.shared.limits.max_connections)
@@ -427,15 +448,15 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
                 sleep(Float64(_TICK_MS) / 1000.0)
             elif self._readable(fd):
                 var accepted = self.listener.value().try_accept()
-                if accepted.is_ready():
-                    if not self._hand_over(Int32(accepted.value())):
-                        break
-                elif not accepted.is_would_block():
-                    # An accept that failed (out of files, say) is tried
-                    # again a tick later, not at once.
+                if not accepted.is_ready():
+                    # An accept that failed (out of files, say), or one whose
+                    # client went before it was taken, is tried again a tick
+                    # later, not at once.
                     sleep(Float64(_TICK_MS) / 1000.0)
+                elif not self._hand_over(Int32(accepted.value())):
+                    break
         # Closing the listening socket refuses the connections that come
-        # after the drain began.
+        # after the one the drain refused.
         self.listener = None
 
     def _readable(self, fd: Int32) -> Bool:
@@ -451,7 +472,7 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
         closing it, once the drain began. A connection whose TLS cannot be
         set up is closed."""
         var socket = TcpStream(fd)
-        var place = self.shared.requests.admit()
+        var place = self.shared.requests.admit_own()
         if not place:
             return False
         var slot = _Slot(self.shared.open)
@@ -471,12 +492,9 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
         ref cell = self.tls[]
         cell.mutex.lock()
         try:
-            var conn = cell.tls.connection()
+            return cell.tls.connection()
+        finally:
             cell.mutex.unlock()
-            return conn^
-        except e:
-            cell.mutex.unlock()
-            raise e^
 
 
 struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):

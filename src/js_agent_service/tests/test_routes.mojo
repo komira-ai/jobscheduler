@@ -38,7 +38,7 @@ from js_config.config import HelloLimit
 from js_registry import SequentialSessions
 from js_registry.testing import Fixture, TestPlacer, fixture, hello, host
 from js_types.ids import HostId
-from js_wire import DISPATCH_PATH, DispatchPoll, Heartbeat, Phase, Welcome
+from js_wire import DISPATCH_PATH, DispatchPoll, Heartbeat, Hello, Phase, Welcome
 from js_wire.protocol import ProtocolRange
 
 comptime _Routes = AgentRoutes[TestPlacer, SequentialSessions, ManualClock]
@@ -65,8 +65,17 @@ def _post(routes: _Routes, path: StaticString, body: String) -> Reply:
     return routes.serve(Request("POST", String(path), _bytes(body), False), _farm())
 
 
+def _of_agent(name: String) -> Hello:
+    """The hello of `name` from one agent process: a second one, while the
+    host is live, is that agent's new session, not another agent's
+    (`host-live`)."""
+    var h = hello(name)
+    h.agent_process = Optional[String]("agent-1")
+    return h^
+
+
 def _welcome(routes: _Routes) raises -> Welcome:
-    var reply = _post(routes, HELLO_PATH, hello("farm-1").encode())
+    var reply = _post(routes, HELLO_PATH, _of_agent("farm-1").encode())
     assert_equal(reply.status, 200, reply.body)
     return Welcome.decode(reply.body)
 
@@ -120,9 +129,11 @@ def test_a_host_is_welcomed_and_heard() raises:
 
 def test_oversized_and_malformed_bodies_get_fixed_codes() raises:
     """413 over 64 KiB on each route; 400 with the route's code for a body
-    that does not decode, never echoing it; exactly 64 KiB is read."""
+    that does not decode, never echoing it; exactly 64 KiB is read. The
+    hello limit is set past the hellos the case sends: its 429 comes before
+    the body (`test_the_hello_limit_holds_before_the_body`)."""
     var fx = fixture(4)
-    var routes = _routes(fx)
+    var routes = _Routes(fx.registry, HelloLimit(100, 10_000), fx.clock.copy())
     var codes: List[String] = ["invalid-hello", "invalid-heartbeat", "invalid-dispatch"]
     var paths: List[String] = [String(HELLO_PATH), String(HEARTBEAT_PATH), String(DISPATCH_PATH)]
     for i in range(len(paths)):
@@ -142,7 +153,8 @@ def test_oversized_and_malformed_bodies_get_fixed_codes() raises:
 
 def test_a_hello_is_validated_before_use() raises:
     """A bad host id is 400 `invalid-hello`; an unsupported protocol range is
-    400 `unsupported-protocol` with the range this server speaks."""
+    400 `unsupported-protocol` with the range this server speaks; a session
+    that is no token (a space in it) is 400 `invalid-heartbeat`."""
     var fx = fixture(4)
     var routes = _routes(fx)
     var bad_id = _post(routes, HELLO_PATH, hello("Farm_1").encode())
@@ -153,7 +165,7 @@ def test_a_hello_is_validated_before_use() raises:
     var ranged = _post(routes, HELLO_PATH, h.encode())
     assert_equal(ranged.status, 400)
     assert_equal(ranged.body, '{"error":"unsupported-protocol","supported":{"min":1,"max":1}}')
-    var beat = Heartbeat("farm-1", 1, "not-a-secret", Phase.Serving)
+    var beat = Heartbeat("farm-1", 1, "not a secret", Phase.Serving)
     var bad_beat = _post(routes, HEARTBEAT_PATH, beat.encode())
     assert_equal(bad_beat.status, 400)
     assert_equal(bad_beat.body, '{"error":"invalid-heartbeat"}')

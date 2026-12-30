@@ -22,9 +22,11 @@
 # The drain: `drain` refuses new requests, waits up to the drain timeout for
 # the ones running (`Limits.drain_timeout_ms`), then stops the runtime, which
 # cuts what still runs (`Drain.cut`, which the connections read, and the
-# runtime's stop, which drops the tasks), then waits without a limit until
-# every cut request gave its place back: the wait, the cut and the second wait
-# of the drain in the Rust listener's `accept_all`. A timeout too long to count
+# runtime's stop, which cancels the tasks), then waits without a limit until
+# every cut connection gave its place back: the wait, the cut and the second
+# wait of the drain in the Rust listener's `accept_all`. A cancelled task
+# keeps its place until its last handle goes, so that wait is over the
+# connections alone (`Drain.finish_cut`). A timeout too long to count
 # in nanoseconds waits without a limit. The lanes end when the
 # server is dropped: their threads run the calls already queued, then end.
 # =============================================================================
@@ -117,8 +119,9 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         """Refuses new requests, waits until the running ones finish or
         `clock` passes the drain timeout, then cuts what still runs (the
         requests' `is_cut`, and the runtime's stop) and waits, without a
-        limit, until every cut request gave its place back. Answers how many
-        requests still ran at the deadline: the cut ended them."""
+        limit, until every cut request on a thread of its own
+        (`Drain.admit_own`) gave its place back. Answers how many requests
+        still ran at the deadline: the cut ended them."""
         self.requests.begin()
         var now = clock.now_ns()
         var deadline = UInt64.MAX
@@ -127,9 +130,10 @@ struct Server[T: StealableTask, S: Store, C: StoreCall, W: IoWork](Movable):
         var cut = self.requests.finish(clock, deadline)
         self.requests.cut()
         self.runtime.signal_shutdown_all()
-        # The cut requests give their places back: a task as the stop drops
-        # it, a connection on a thread of its own once it reads the cut. The
-        # drain returns only when every place is back, with no limit, as the
-        # second wait of the Rust listener's `accept_all`.
-        _ = self.requests.finish(clock, UInt64.MAX)
+        # A connection on a thread of its own gives its place back once it
+        # reads the cut. The drain returns only when every such place is
+        # back, with no limit, as the second wait of the Rust listener's
+        # `accept_all`. A cancelled task keeps its place until its last
+        # handle goes, so the wait does not count it.
+        self.requests.finish_cut(clock)
         return cut

@@ -25,12 +25,13 @@ A body over 64 KiB is 413 `body-too-large`; one that does not decode is 400 with
 a message about another host than the certificate's is 403 `certificate-host-mismatch`; a refusal of the registry is
 its status (400, 403, 409 or 503) and its code. Another path is 404 and another method 405, with no body.
 
-The listener (`AgentListener.start`) takes its place in the server's drain (`js_server.drain.Drain`) for each
+The listener (`AgentListener.start`) takes its place in the server's drain (`js_server.drain.Drain.admit_own`) for each
 connection, and holds at most `max_connections` at once: a connection past that waits in the kernel's backlog. It
 starts one accept thread and a lane of `max_connections` connection threads, and adds none after. It checks the
 handshake, the head, the body and the answer against their timeouts (`Limits`) on the clock it is given, closes a
-connection after its `max_requests`-th answer, closes an idle connection once the drain began and every connection
-once the drain cut what still runs. A client certificate must chain to the client CA (the handshake's check) and be a
+connection after its `max_requests`-th answer, closes an idle connection once the drain began, stops accepting at the
+first connection after the drain began (which closes with no answer) and closes every connection once the drain cut
+what still runs. A client certificate must chain to the client CA (the handshake's check) and be a
 host certificate (`js_server.host_cert`): one that is not is closed with no answer. `reload` serves a new certificate
 and key to the connections accepted after it.
 

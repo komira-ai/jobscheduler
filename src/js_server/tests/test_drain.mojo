@@ -14,7 +14,9 @@
 #   * a drain whose time is up returns only once a cut request that runs on
 #     a thread of its own, as a connection does, has read the cut and given
 #     its place back (the second, unbounded wait of `accept_all`, which
-#     `serve_returns_after_the_cut_connections_are_dropped` asserts);
+#     `serve_returns_after_the_cut_connections_are_dropped` asserts), and it
+#     does not wait for the place of a cancelled task, which its handle keeps;
+#   * a place on a thread of its own is counted apart from a task's;
 #   * a drain with nothing running returns at once, having cut nothing;
 #   * a drain timeout too long to count in nanoseconds (`UInt64.MAX` ms, on a
 #     clock that already reads past 0) waits without a limit for the running
@@ -38,6 +40,7 @@ from js_state import Fake, Flaw, Store
 
 from async_rt.runtime.io_lane import IoWork
 from async_rt.runtime.named_thread import NamedThread, ThreadBody
+from async_rt.runtime.wake_primitives import cpu_pause
 from async_rt.work_stealing.task_cell import (
     OUTCOME_CANCELLED,
     OUTCOME_DONE,
@@ -93,7 +96,20 @@ struct _Request(StealableTask):
         pass
 
 
-comptime _SPIN_CAP: Int = 1 << 36
+# How many times a wait yields before it gives up: far more than a handoff
+# between two threads takes, so reaching it means the handoff broke. Each turn
+# yields (`cpu_pause`, a system call), so the compiler cannot drop the loop.
+comptime _SPIN_LIMIT: Int = 100_000_000
+
+
+struct _Held(Movable):
+    """The place of the request on a thread of its own, behind a pointer the
+    thread shares, as the listener keeps a connection's (`_Places`)."""
+
+    var running: Optional[Running]
+
+    def __init__(out self, var running: Running):
+        self.running = Optional[Running](running^)
 
 
 struct _OwnThread(ThreadBody):
@@ -101,22 +117,23 @@ struct _OwnThread(ThreadBody):
     place until it reads the cut, then counts itself finished and lets its
     place go. One that never sees the cut lets its place go and fails."""
 
-    var running: Optional[Running]
+    var held: ArcPointer[_Held]
     var drain: Drain
     var counts: ArcPointer[_Counts]
 
-    def __init__(out self, var running: Running, drain: Drain, counts: ArcPointer[_Counts]):
-        self.running = Optional[Running](running^)
+    def __init__(out self, held: ArcPointer[_Held], drain: Drain, counts: ArcPointer[_Counts]):
+        self.held = held
         self.drain = drain.copy()
         self.counts = counts
 
     def run(mut self) raises:
-        for _ in range(_SPIN_CAP):
+        for _ in range(_SPIN_LIMIT):
             if self.drain.is_cut():
                 _ = self.counts[].finished.fetch_add(Int64(1))
-                self.running = None
+                self.held[].running = None
                 return
-        self.running = None
+            cpu_pause()
+        self.held[].running = None
         raise Error("the request never saw the cut")
 
 
@@ -147,6 +164,13 @@ def _server(drain_timeout_ms: UInt64) raises -> _Started:
 
 def _admit(server: _Started) raises -> Running:
     var admitted = server.requests.admit()
+    if not admitted:
+        raise Error("the request was refused")
+    return admitted.take()
+
+
+def _admit_own(server: _Started) raises -> Running:
+    var admitted = server.requests.admit_own()
     if not admitted:
         raise Error("the request was refused")
     return admitted.take()
@@ -197,7 +221,11 @@ def test_a_drain_returns_only_after_a_cut_request_gave_its_place_back() raises:
     place go."""
     var server = _server(UInt64(0))
     var counts = ArcPointer(_Counts())
-    var thread = NamedThread[_OwnThread]("js-test-cut", _OwnThread(_admit(server), server.requests, counts))
+    var held = ArcPointer(_Held(_admit_own(server)))
+    assert_equal(server.requests.running(), 1, "admitted")
+    assert_equal(server.requests.own(), 1, "admitted on a thread of its own")
+    var thread = NamedThread[_OwnThread]("js-test-cut", _OwnThread(held, server.requests, counts))
+    assert_equal(server.requests.running(), 1, "the thread holds the place")
     assert_false(server.requests.is_cut())
     var cut = server.drain(ManualClock())
     assert_equal(cut, 1)
@@ -261,6 +289,30 @@ def test_each_admitted_request_is_counted_until_it_ends() raises:
     assert_true(drain.is_cut())
 
 
+def test_a_place_of_its_own_thread_is_counted_apart() raises:
+    """A place from `admit_own` counts in `running` and in `own`, one from
+    `admit` in `running` alone; once the drain began `admit_own` is refused
+    and counts nothing; `finish_cut` returns once the own place is let go,
+    while a task's place still runs."""
+    var drain = Drain()
+    var task = drain.admit()
+    var conn = drain.admit_own()
+    assert_true(Bool(task))
+    assert_true(Bool(conn))
+    assert_equal(drain.running(), 2)
+    assert_equal(drain.own(), 1)
+    drain.begin()
+    assert_false(Bool(drain.admit_own()))
+    assert_equal(drain.running(), 2)
+    assert_equal(drain.own(), 1)
+    _ = conn^
+    assert_equal(drain.own(), 0)
+    drain.finish_cut(ManualClock())
+    assert_equal(drain.running(), 1)
+    _ = task^
+    assert_equal(drain.running(), 0)
+
+
 def main() raises:
     test_a_drain_finishes_the_running_requests_and_refuses_new_ones()
     test_a_drain_whose_time_is_up_counts_the_request_still_running_which_is_cut()
@@ -268,4 +320,5 @@ def main() raises:
     test_a_drain_with_nothing_running_returns_at_once()
     test_a_drain_timeout_too_long_to_count_waits_for_the_running_request()
     test_each_admitted_request_is_counted_until_it_ends()
+    test_a_place_of_its_own_thread_is_counted_apart()
     print("test_drain: PASS")

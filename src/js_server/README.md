@@ -16,7 +16,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 |---|---|
 | `js_server.server` | `Server`: the start, which makes the lanes; `sizes` and `start_line`, read from the lanes; `drain` |
 | `js_server.lanes` | `LaneSizes`, `start_line`, the lane names and `SERVICE_TASKS` |
-| `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for and cuts |
+| `js_server.drain` | `Drain` and `Running`: the running requests (a task's place from `admit`, a connection's from `admit_own`), which a drain waits for and cuts |
 | `js_server.host_cert` | `host_of` and `CertFault`: the host a host certificate names, or the rule it breaks |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
@@ -25,9 +25,10 @@ The start line names the size of each lane, as the lanes report it: `js-lease-se
 The drain ports the wait and the cut of the Rust listener's (`accept_all` in `crates/js-lease-server/src/listener.rs`): from the moment it
 begins it refuses new requests; it waits for the running ones until they finish or the drain timeout
 (`--drain-timeout`, 10 s) passes on the clock it is given; then it cuts the requests still running (`Drain.cut`, which
-a connection on a thread of its own reads, and the runtime's stop, which drops the tasks), waits without a limit until
-every cut request gave its place back (the second wait of `accept_all`), and answers how many it cut. A timeout too
-long to count in nanoseconds waits without a limit.
+a connection on a thread of its own reads, and the runtime's stop, which cancels the tasks), waits without a limit until
+every cut connection, whose place `Drain.admit_own` gave, gave its place back (the second wait of `accept_all`,
+`Drain.finish_cut`), and answers how many it cut. A cancelled task keeps its place until its last handle goes, so that
+wait does not count it. A timeout too long to count in nanoseconds waits without a limit.
 
 A host certificate (`crates/js-lease-server/src/host_cert.rs`) is an end entity's (not a CA's), with the extended key
 usage `clientAuth` and nothing else, and exactly one DNS name, which is a valid host id: `host_of` answers that host,

@@ -21,22 +21,25 @@
 #     refused: the connection closes with no HTTP answer, so the agent's
 #     request fails, and the host is never admitted; a client certificate of
 #     another CA fails the handshake the same way;
-#   * a handshake timeout of 0 closes a connection at its first wait, so no
-#     request is answered;
+#   * a handshake timeout of 0 closes, with one TLS alert and no HTTP, a
+#     connection whose client sends nothing, at the handshake's first wait;
 #   * a connection limit of 1 request answers each with `Connection: close`
 #     and the agent goes on over new connections;
 #   * a reload to a certificate of another CA is what the next connection is
 #     served (the agent, trusting the first CA, fails), a reload back serves
 #     again, and a reload of a key that is not the certificate's raises and
 #     changes nothing;
-#   * the drain: a connection open and idle closes once the drain began, and
-#     the listener takes no new connection; a client that connects and sends
+#   * the drain: a connection open and idle closes once the drain began; the
+#     first connection after it gets no place and no answer and the listener
+#     takes no new connection; a client that connects and sends
 #     nothing still runs at the drain's deadline, and the cut ends it, the
 #     drain's wait returning only once it gave its place back;
 #   * a connection limit of 1: an open connection takes the only place, and
 #     the next is served once it closes;
 #   * a head the parser refuses is answered with its status and a chunked
-#     body 411.
+#     body 411, over the wire with `Connection: close`;
+#   * a body shorter than its length closes the connection, unanswered, at a
+#     read timeout of 0; every timeout at its largest still serves.
 #
 # No case reads the time or asserts on one: the limits are on a
 # `ManualClock` (a limit of 0 has passed at once, the others never pass).
@@ -49,6 +52,7 @@ from async_rt.ops.waker_sink import NoopSink
 from async_rt.reactor.socket_setup import inet_loopback_be
 from async_rt.runtime.blocking_runtime import BlockingRuntime
 from async_rt.runtime.tcp_stream import TcpStream
+from async_rt.runtime.wake_primitives import cpu_pause
 from clock import ManualClock
 from http_client import (
     BytesBody,
@@ -87,7 +91,10 @@ comptime _Tls = ClientTlsConnector[KernelTcpConnector]
 comptime _Rt = BlockingRuntime[NoopSink]
 comptime CERTS: StaticString = "tests/fixtures/host_certs/"
 comptime TLS: StaticString = "src/http_core/tests/fixtures/tls/"
-comptime _SPIN_CAP: Int = 1 << 36
+# How many times a wait yields before it gives up: far more than a handoff
+# between two threads takes, so reaching it means the handoff broke. Each turn
+# yields (`cpu_pause`, a system call), so the compiler cannot drop the loop.
+comptime _SPIN_LIMIT: Int = 100_000_000
 
 
 def _text(path: String) raises -> String:
@@ -175,6 +182,75 @@ struct _Caller(Movable):
         var response = self.http.send_buffered[_Rt](request^, reactor)
         var text = String(unsafe_from_utf8=Span(response.body.bytes_ref()))
         return (Int(response.status), text^)
+
+
+struct _Idle(Movable):
+    """A connection that completed its TLS handshake, presenting a host
+    certificate, and sends nothing: the listener holds it idle, waiting for
+    a head. komira's HTTPS client closes its connection after each answer,
+    so a kept-alive connection is made this way. Dropping it closes it."""
+
+    var rt: _Rt
+    var stream: Optional[_Tls.Stream]
+
+    def __init__(out self, listener: _Listener, cert: String) raises:
+        var trust = TlsTrust.from_pem_file(String(TLS) + "root_ca.pem")
+        var identity = Optional[ClientIdentity](
+            ClientIdentity(String(CERTS) + cert + "_cert.pem", String(CERTS) + cert + "_key.pem")
+        )
+        var tls = _Tls(KernelTcpConnector.new(), trust^, identity)
+        tls.set_dial_host(String("localhost"))
+        self.rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+        ref reactor = self.rt.reactor()
+        self.stream = Optional[_Tls.Stream](tls.connect[_Rt](reactor, inet_loopback_be(), listener.port()))
+
+    def write(mut self, text: String) raises:
+        """Sends `text` whole, as it is."""
+        ref reactor = self.rt.reactor()
+        var data = text.as_bytes()
+        var sent = 0
+        for _ in range(_SPIN_LIMIT):
+            if sent == len(data):
+                return
+            var put = self.stream.value().try_write[_Rt](reactor, data[sent:])
+            if put.is_ready():
+                sent += Int(put.n_bytes())
+            elif put.is_pending():
+                cpu_pause()
+            else:
+                raise Error("the listener closed before it took the bytes")
+        raise Error("the listener never took the bytes")
+
+    def answer(mut self) raises -> String:
+        """What the listener sends until it closes the connection."""
+        ref reactor = self.rt.reactor()
+        var got = List[UInt8]()
+        var chunk = List[UInt8](length=4096, fill=0)
+        for _ in range(_SPIN_LIMIT):
+            var read = self.stream.value().try_read[_Rt](reactor, Span(chunk))
+            if read.is_ready():
+                for i in range(Int(read.n_bytes())):
+                    got.append(chunk[i])
+            elif read.is_pending():
+                cpu_pause()
+            else:
+                return String(unsafe_from_utf8=Span(got))
+        raise Error("the listener never closed the connection")
+
+    def __deinit__(deinit self):
+        # The stream first: it is registered with the runtime's reactor,
+        # which must outlive it.
+        _ = self.stream^
+        _ = self.rt^
+
+
+def _until_running(drain: Drain, n: Int):
+    """Yields until `n` requests hold a place in `drain`: the listener's
+    threads take and give back places on their own."""
+    for _ in range(_SPIN_LIMIT):
+        if drain.running() == n:
+            return
+        cpu_pause()
 
 
 def _interval_ms(fx: Fixture) -> UInt64:
@@ -272,15 +348,37 @@ def test_a_host_certificate_of_the_wrong_shape_is_refused() raises:
 
 
 def test_a_handshake_timeout_of_zero_answers_nothing() raises:
-    """A handshake timeout of 0 has passed at the handshake's first wait: the
-    connection closes and the request fails."""
+    """A handshake timeout of 0 has passed at the handshake's first wait: a
+    client that connects and sends nothing, so that the handshake must
+    wait, is sent one TLS alert record and nothing else, no HTTP, and
+    closed; its place is given back."""
     var fx = fixture(4)
     var drain = Drain()
     var limits = Limits.default()
     limits.handshake_timeout_ms = 0
     var listener = _start_with(fx, drain, limits)
-    assert_true(_refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"))
+    var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    var silent = TcpStream.connect_loopback[NoopSink](reactor, listener.port())
+    var got = List[UInt8]()
+    var chunk = List[UInt8](length=64, fill=0)
+    for _ in range(_SPIN_LIMIT):
+        var n = Int(silent.read[NoopSink](reactor, Span(chunk)))
+        if n == 0:
+            break
+        for i in range(n):
+            got.append(chunk[i])
+    # A record: its type (21, an alert), version (2 bytes), length (2) and
+    # the alert's 2 bytes.
+    assert_equal(len(got), 7, "one record")
+    assert_equal(Int(got[0]), 21, "an alert")
+    assert_equal(Int(got[3]) * 256 + Int(got[4]), 2, "of an alert's length")
+    _until_running(drain, 0)
+    assert_equal(drain.running(), 0, "the closed connection gave its place back")
     _finish(listener, drain)
+    # The stream first: it is registered with the runtime's reactor.
+    _ = silent^
+    _ = rt^
 
 
 def test_one_request_per_connection_closes_each() raises:
@@ -322,16 +420,15 @@ def test_a_reload_serves_the_next_connections() raises:
 
 
 def test_a_drain_closes_an_idle_connection_and_waits_for_it() raises:
-    """A connection stays open after its answer, holding its place; once the
-    drain began it closes, the drain returns with nothing cut, and the
-    listener takes no new connection."""
+    """A connection that finished its handshake and sent nothing holds its
+    place; once the drain began it closes, the drain returns with nothing
+    cut, and the stopped listener takes no new connection."""
     var fx = fixture(4)
     var drain = Drain()
     var listener = _start(fx, drain)
-    var raw = _Caller(listener, Optional[String]("farm_1"))
-    var got = raw.post(String(HELLO_PATH), hello("farm-1").encode())
-    assert_equal(got[0], 200)
-    assert_equal(drain.running(), 1, "the kept-alive connection holds its place")
+    var idle = _Idle(listener, "farm_1")
+    _until_running(drain, 1)
+    assert_equal(drain.running(), 1, "the idle connection holds its place")
     drain.begin()
     assert_equal(drain.finish(ManualClock(), UInt64.MAX), 0)
     listener.stop()
@@ -339,7 +436,7 @@ def test_a_drain_closes_an_idle_connection_and_waits_for_it() raises:
         _refused(listener, String(CERTS) + "farm_1_cert.pem", String(CERTS) + "farm_1_key.pem"),
         "the listening socket is closed once the accept thread ended",
     )
-    _ = raw^
+    _ = idle^
 
 
 def test_a_cut_ends_a_handshake_and_the_drain_waits_for_it() raises:
@@ -352,9 +449,10 @@ def test_a_cut_ends_a_handshake_and_the_drain_waits_for_it() raises:
     var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
     ref reactor = rt.reactor()
     var silent = TcpStream.connect_loopback[NoopSink](reactor, listener.port())
-    for _ in range(_SPIN_CAP):
+    for _ in range(_SPIN_LIMIT):
         if drain.running() == 1:
             break
+        cpu_pause()
     assert_equal(drain.running(), 1, "the silent connection was accepted")
     drain.begin()
     assert_equal(drain.finish(ManualClock(), UInt64(0)), 1, "at the deadline it still runs")
@@ -364,20 +462,95 @@ def test_a_cut_ends_a_handshake_and_the_drain_waits_for_it() raises:
     _ = silent^
 
 
+def test_a_chunked_body_is_answered_411_and_the_connection_closes() raises:
+    """A head the parser takes but the listener does not serve, one with a
+    chunked body, is answered 411 with `Connection: close` and nothing
+    else; the connection then closes and gives its place back."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    var idle = _Idle(listener, "farm_1")
+    idle.write(
+        "POST " + String(HELLO_PATH) + " HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n"
+    )
+    assert_equal(idle.answer(), answer_text(Reply.empty(411), True))
+    _until_running(drain, 0)
+    assert_equal(drain.running(), 0, "the closed connection gave its place back")
+    assert_false(Bool(fx.registry.own_host(host("farm-1"))))
+    _finish(listener, drain)
+
+
+def test_a_body_not_read_within_the_read_timeout_closes_the_connection_unanswered() raises:
+    """With `read_timeout_ms` 0, a body shorter than its `Content-Length`
+    ends the connection at the first wait for the rest: no answer, no
+    hello served, and the place given back."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var limits = Limits.default()
+    limits.read_timeout_ms = 0
+    var listener = _start_with(fx, drain, limits)
+    var idle = _Idle(listener, "farm_1")
+    idle.write("POST " + String(HELLO_PATH) + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10\r\n\r\n{}")
+    assert_equal(idle.answer(), "")
+    _until_running(drain, 0)
+    assert_equal(drain.running(), 0, "the closed connection gave its place back")
+    assert_false(Bool(fx.registry.own_host(host("farm-1"))))
+    _finish(listener, drain)
+
+
+def test_limits_too_long_for_the_clock_end_at_its_last_instant() raises:
+    """Every timeout at its largest: a deadline the clock cannot reach is
+    its last instant, not a sum that wraps round to the past, so the
+    hello is served."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var limits = Limits.default()
+    limits.handshake_timeout_ms = UInt64.MAX
+    limits.header_timeout_ms = UInt64.MAX
+    limits.read_timeout_ms = UInt64.MAX
+    limits.write_timeout_ms = UInt64.MAX
+    var listener = _start_with(fx, drain, limits)
+    var caller = _Caller(listener, Optional[String]("farm_1"))
+    var answered = caller.post(String(HELLO_PATH), hello("farm-1").encode())
+    assert_equal(answered[0], 200, answered[1])
+    _finish(listener, drain)
+
+
+def test_the_first_connection_after_the_drain_began_closes_the_listener() raises:
+    """Once the drain began, the next connection gets no place and no
+    answer, the listening socket closes, and the connection after it is
+    refused as well."""
+    var fx = fixture(4)
+    var drain = Drain()
+    var listener = _start(fx, drain)
+    drain.begin()
+    var cert = String(CERTS) + "farm_1_cert.pem"
+    var key = String(CERTS) + "farm_1_key.pem"
+    assert_true(_refused(listener, cert, key), "the connection the drain refused gets no answer")
+    assert_true(_refused(listener, cert, key), "the listening socket closed")
+    assert_equal(drain.running(), 0)
+    assert_false(Bool(fx.registry.own_host(host("farm-1"))))
+    listener.stop()
+
+
 def test_a_connection_past_the_limit_waits_for_a_place() raises:
     """With `max_connections` 1, an open connection takes the only place;
-    once it closes, the next connection is served."""
+    once it closes and gives its place back, the next connection is
+    served."""
     var fx = fixture(4)
     var drain = Drain()
     var limits = Limits.default()
     limits.max_connections = 1
     var listener = _start_with(fx, drain, limits)
-    var first = _Caller(listener, Optional[String]("farm_1"))
-    assert_equal(first.post(String(HELLO_PATH), hello("farm-1").encode())[0], 200)
-    assert_equal(drain.running(), 1)
+    var first = _Idle(listener, "farm_1")
+    _until_running(drain, 1)
+    assert_equal(drain.running(), 1, "the open connection holds the only place")
     _ = first^
+    _until_running(drain, 0)
+    assert_equal(drain.running(), 0, "the closed connection gave its place back")
     var second = _Caller(listener, Optional[String]("farm_1"))
-    assert_equal(second.post(String(HELLO_PATH), hello("farm-1").encode())[0], 200)
+    var answered = second.post(String(HELLO_PATH), hello("farm-1").encode())
+    assert_equal(answered[0], 200, answered[1])
     _finish(listener, drain)
 
 
@@ -445,6 +618,10 @@ def main() raises:
     test_a_drain_closes_an_idle_connection_and_waits_for_it()
     test_a_cut_ends_a_handshake_and_the_drain_waits_for_it()
     test_a_connection_past_the_limit_waits_for_a_place()
+    test_a_chunked_body_is_answered_411_and_the_connection_closes()
+    test_a_body_not_read_within_the_read_timeout_closes_the_connection_unanswered()
+    test_limits_too_long_for_the_clock_end_at_its_last_instant()
+    test_the_first_connection_after_the_drain_began_closes_the_listener()
     test_a_head_the_listener_does_not_serve()
     test_the_answer_text()
     print("test_listener: PASS")
