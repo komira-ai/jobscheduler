@@ -151,8 +151,8 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
   20:17-20:23Z), which the young job's reading (#1593) and the lower bound of cancelled runs ([sizing.md](sizing.md),
   7.7, "A run cancelled or lost") each paid. On the day's runs with their waiting, the placer that charges a host's
   waiting only beyond its idle cores packed that host past its capacity plus its swap there for 145 host-seconds before
-  those fixes, and with them packs none. Less than the baseline fails too, until the placer fix that pays the debt writes the new figure
-  (section 8);
+  those fixes, and with them packs none. Less than the baseline fails too, until the placer fix that pays the debt
+  writes the new figure (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
@@ -168,21 +168,20 @@ lets such a change through without a baseline edit. The floors keep the gate fro
 is small: 60 host-seconds is one host over its capacity for a minute (twelve samples), 3,600 run-seconds one run
 waiting an hour. The over-booking floor was 600 host-seconds until the runs of section 5: there it let the placer of
 #1567 stand 35 % longer above capacity at night (1,060 host-seconds against 785) without failing, as 600 is three
-quarters of the night's baseline. A floor only has to cover a figure near zero, and the day's parts' figures are not; in
-the CPU incident's hours the hosts stand above their memory for 5 host-seconds, and there the floor governs.
+quarters of the night's baseline. A floor only has to cover a figure near zero, as the night's is not; in the evening
+(35 host-seconds), the CPU incident's hours and the cancelled coverage compiles (none) the floor governs.
 
 A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
 prints them, in that file's format, when it fails) and says in its body why they moved.
 
 **Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
 of the day run in parallel in about 19 minutes (1,121 s for the test binary at the first baseline's commit); the made-up
-cases take a few seconds. The CPU incident's hours on its ten hosts take the longest (2,260 s for the test binary at the
-CPU incident's baseline, all parts then in parallel), and the coverage compiles' incident about 12 minutes on its own, on
-one core of a build host; the PR check of the commit that added the coverage compiles' incident waited on the test alone
-for 48 minutes (the build's log, from its first wait line on the test to its last). Most of it is the placer's own
-pass, which costs more the more runs wait: at most 859 waited at once in the night part at the CPU incident's baseline
-(112 in the evening, 2,206 in the CPU incident's hours), where the farm had 1,238 waiting for the day's three hosts at
-02:00Z. A placer that
+cases take a few seconds. With all five parts in parallel the test binary took 3,143 s at this page's commit, the CPU
+incident's hours on its ten hosts the longest; the coverage compiles' incident takes about 12 minutes on its own, on one
+core of a build host, and the PR check of the commit that added it waited on the test alone for 48 minutes (the build's
+log, from its first wait line on the test to its last). Most of it is the placer's own pass, which costs more the more
+runs wait: at most 859 waited at once in the night part at this page's commit (112 in the evening, 2,155 in the CPU
+incident's hours), where the farm had 1,238 waiting for the day's three hosts at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
 build, it would take hours, so their nextest runs leave the recorded parts out (`.config/nextest.toml`'s default filter,
 by the `the_recorded_farm_` names of their tests)
@@ -222,9 +221,9 @@ commit:
 
 | Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
 |---|---|---:|---:|---:|---:|---|
-| a young job's memory read by the runs that go on (komira-ai/jobscheduler#1593) | evening | 1,215 | 0 | 60,450 | 74,547 | passes: the baseline |
-| | night | 1,190 | 0 | 3,820,590 | 4,235,307 | passes: the baseline |
-| | incident | 185 | 0 | 2,071,470 | 2,119,748 | passes: the baseline |
+| a young job's memory read by the runs that go on (komira-ai/jobscheduler#1593) | evening | 1,215 | 0 | 60,450 | 74,547 | passed: the baseline before the day's file carried its waiting |
+| | night | 1,190 | 0 | 3,820,590 | 4,235,307 | passed: the baseline before the day's file carried its waiting |
+| | incident | 185 | 0 | 2,071,470 | 2,119,748 | passed: the baseline before the day's file carried its waiting |
 | the same, with CPU points read by the runs that go on too (not taken) | evening | 10 | 0 | 526,290 | 538,217 | fails: under-booking (+465,840, tolerance 3,600); over-booking better than the baseline |
 | | night | 10 | 0 | 19,649,070 | 19,791,012 | fails: under-booking (+15,828,480, tolerance 191,029); over-booking better than the baseline |
 | main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passed: the baseline before komira-ai/jobscheduler#1593 |
@@ -242,6 +241,25 @@ under-booking #1578 fixed; it also packs no host past its swap in the evening, w
 with that commit's `crates/js-sched-placer/src` and this page's commit otherwise (the test binary took 1,121 s at main,
 956 s on 5cc556061 and 2,220 s on e15345c1b); the verdicts are the gate's thresholds of section 4 applied to them.
 These runs read the day's file before its runs carried their waiting (section 6), so their hosts waited nothing.
+
+On the day's file with its waiting and the CPU incident's runs, at this page's commit, with that placer's
+`crates/js-sched-placer`, `crates/js-sched` and `crates/js-lease-server` and this page's commit otherwise:
+
+| Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
+|---|---|---:|---:|---:|---:|---|
+| main at 942a10673 (charges the waiting in full) | evening | 0 | 0 | 74,400 | 86,852 | fails: under-booking (+12,060, tolerance 3,600) |
+| | night | 455 | 0 | 4,419,060 | 4,793,667 | fails: under-booking (+463,650, tolerance 197,770); over-booking better than the baseline |
+| | CPU incident | 160 | 0 | 3,045,390 | 3,104,185 | fails: over-booking (+160, tolerance 60) and under-booking (+368,190, tolerance 133,860) |
+| this page's commit (charges the waiting only beyond the idle cores) | evening | 35 | 0 | 62,340 | 75,917 | passes: the baseline |
+| | night | 600 | 0 | 3,955,410 | 4,397,307 | passes: the baseline |
+| | CPU incident | 0 | 0 | 2,677,200 | 2,745,950 | passes: the baseline |
+
+Charging the waiting only beyond the idle cores keeps runs waiting with room 16 % less in the evening, 10 % less at
+night and 12 % less in the CPU incident's hours, and no host passes its capacity plus its swap in any part. At night
+its hosts stand above capacity 145 host-seconds longer than main's (600 against 455): 574 of its 600 are on twelve
+runs whose own class and target had no run, read by their kind's curve (the by-run table of section 3), the new
+target that section 9 of [curve-sum.md](curve-sum.md) leaves to the owner. The coverage compiles' incident and the
+cancelled coverage compiles give the same memory and room figures under both placers.
 
 The young job's memory reading (`docs/design/curve-sum.md`, section 8) books a young job of a class whose runs mix short
 small runs and long large ones at the long runs from its first second. In the evening no host passes its swap any more

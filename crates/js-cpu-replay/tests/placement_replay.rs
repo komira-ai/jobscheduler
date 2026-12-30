@@ -7,7 +7,8 @@
 //!
 //! - `the_recorded_farm_cancelled_coverage_compiles_replay_within_their_baseline`: 2026-12-28
 //!   20:19Z to 20:24Z of `fixtures/placement.runs.gz`, when coverage compiles whose classes had
-//!   each ended only cancelled runs were placed together, to `fixtures/placement.cancelled.baseline`;
+//!   each ended only cancelled runs were placed together, to
+//!   `fixtures/placement.cancelled.baseline`;
 //! - `the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline`: the incident of
 //!   `fixtures/placement.incident.runs.gz`, 2026-12-29 21:00Z to 22:30Z, when a build host took
 //!   coverage compiles charged another class's curve, to `fixtures/placement.incident.baseline`;
@@ -87,10 +88,12 @@ const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseli
 /// hours, a guard that no change does worse there.
 const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
-/// The figures the replay of the evening gives on main, which the gate holds it to.
+/// The figures the replay of the evening gives with the placer that charges a host's waiting only
+/// beyond its idle cores, which the gate holds it to.
 const EVENING_BASELINE: &str = include_str!("fixtures/placement.evening.baseline");
 
-/// The figures the replay of the night gives on main, which the gate holds it to.
+/// The figures the replay of the night gives with the placer that charges a host's waiting only
+/// beyond its idle cores, which the gate holds it to.
 const NIGHT_BASELINE: &str = include_str!("fixtures/placement.night.baseline");
 
 /// The evening the gate measures, in milliseconds since the Unix epoch: 2026-12-28 17:00Z to

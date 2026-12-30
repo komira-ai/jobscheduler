@@ -1,12 +1,17 @@
-# The placement replay gate's baseline for the incident (docs/design/placement-replay.md,
-# section 4): the figures the replay of that part of placement.incident.runs.gz gives on main.
-# A change that moves them past their tolerance writes the figures its run prints here, and says
-# in its pull request why they moved.
-over_memory_host_secs 5
-most_over_memory_mib 1991
+# The placement replay gate's baseline for the CPU incident (docs/design/placement-replay.md,
+# section 4): the figures the replay of that part of its recorded runs gives at the placer of the
+# change that wrote them. A change that moves them past their tolerance writes the figures its run
+# prints here, and says in its pull request why they moved.
+#
+# They are the figures of the placer that charges a host's waiting only beyond its idle cores. The
+# placer before it (main's at 942a10673, which charges the waiting in full) gives on the same runs
+# 160 host-seconds above capacity, at most 7,467 MiB, none above capacity plus swap, and 3,045,390
+# run-seconds waited with room.
+over_memory_host_secs 0
+most_over_memory_mib 0
 over_swap_host_secs 0
-over_cpu_host_secs 7260
-room_job_secs 2678130
-wait_job_secs 2750105
+over_cpu_host_secs 7670
+room_job_secs 2677200
+wait_job_secs 2745950
 never_placed 0
-makespan_secs 8659
+makespan_secs 8669
