@@ -10,8 +10,8 @@
 # bound by the limit the exchange was built with, and the test asserts that
 # it fails and that the exchange carries that limit (`limit_ms`).
 #
-# `js_network.testing` is the support these tests stand on: `serve(server,
-# leg)` runs a leg on a second thread while this thread steps the server;
+# `js_network.testing` is the support these tests stand on: `server.serve(leg)`
+# runs a leg on a second thread while this thread steps the server;
 # `ExchangeLeg(exchange, method, path, bearer, content_type, body)` makes one
 # `send` and keeps `status`, `body` and `failure` (the text of the error, or
 # none).
@@ -23,7 +23,7 @@ from std.testing import assert_equal, assert_false, assert_true
 from http_core.codec.types import HttpMethod
 
 from js_network import ANSWER_LIMIT, ApiFailure, Exchange, classify
-from js_network.testing import ExchangeLeg, serve
+from js_network.testing import ExchangeLeg
 from js_provider_lambdalabs import CannedServer, Reply
 
 
@@ -72,7 +72,7 @@ def test_an_answer_cut_short_is_a_transport_failure() raises:
     bytes.extend(Span(head.as_bytes()))
     server.on("GET /x", Reply.raw(bytes^))
     var leg = _leg(server, 30000, HttpMethod.get(), "/x")
-    serve(server, leg)
+    server.serve(leg)
     assert_true(Bool(leg.failure))
 
 
@@ -83,7 +83,7 @@ def test_an_answer_of_exactly_the_limit_is_read_and_one_byte_more_is_refused() r
     var exact = CannedServer.plain()
     exact.on("GET /x", Reply.json(200, _json_padded(ANSWER_LIMIT)))
     var read = _leg(exact, 60000, HttpMethod.get(), "/x")
-    serve(exact, read)
+    exact.serve(read)
     assert_false(Bool(read.failure))
     assert_equal(read.status, 200)
     assert_equal(read.body.byte_length(), ANSWER_LIMIT)
@@ -91,7 +91,7 @@ def test_an_answer_of_exactly_the_limit_is_read_and_one_byte_more_is_refused() r
     var over = CannedServer.plain()
     over.on("GET /x", Reply.json(200, _json_padded(ANSWER_LIMIT + 1)))
     var refused = _leg(over, 60000, HttpMethod.get(), "/x")
-    serve(over, refused)
+    over.serve(refused)
     assert_true(Bool(refused.failure))
 
 
@@ -102,7 +102,7 @@ def test_a_server_that_never_answers_fails_as_a_transport_failure() raises:
     server.on("GET /x", Reply.hang())
     var leg = _leg(server, 300, HttpMethod.get(), "/x")
     assert_equal(leg.exchange.limit_ms(), 300)
-    serve(server, leg)
+    server.serve(leg)
     assert_true(Bool(leg.failure))
 
 
@@ -113,7 +113,7 @@ def test_a_redirect_is_an_answer_not_followed() raises:
     server.on("GET /x", Reply.json(302, "").with_header("location", server.url("http") + "/other"))
     server.on("GET /other", Reply.json(200, "{}"))
     var leg = _leg(server, 30000, HttpMethod.get(), "/x")
-    serve(server, leg)
+    server.serve(leg)
     assert_false(Bool(leg.failure))
     assert_equal(leg.status, 302)
     assert_true(classify(leg.status).value() == ApiFailure.unexpected(302))
@@ -137,7 +137,7 @@ def _through_proxy_env(mut target: CannedServer, names: List[String], proxy: Str
         _ = setenv(name, proxy, True)
     target.on("GET /x", Reply.json(200, "{}"))
     var leg = _leg(target, 30000, HttpMethod.get(), "/x")
-    serve(target, leg)
+    target.serve(leg)
     if leg.failure:
         raise Error("the request failed: " + leg.failure.value())
     return leg.status
@@ -189,7 +189,7 @@ def test_methods_and_headers_on_the_wire() raises:
     server.on("DELETE /d", Reply.json(204, ""))
 
     var get = _leg(server, 30000, HttpMethod.get(), "/g", Optional[String]("Bearer tok-1"))
-    serve(server, get)
+    server.serve(get)
     var post = _leg(
         server,
         30000,
@@ -199,9 +199,9 @@ def test_methods_and_headers_on_the_wire() raises:
         Optional[String]("application/x-www-form-urlencoded"),
         Optional[String]("a=b&c=d"),
     )
-    serve(server, post)
+    server.serve(post)
     var delete = _leg(server, 30000, HttpMethod.delete(), "/d", Optional[String]("Bearer tok-2"))
-    serve(server, delete)
+    server.serve(delete)
     assert_equal(get.status, 200)
     assert_equal(post.status, 200)
     assert_equal(delete.status, 204)
@@ -229,11 +229,11 @@ def test_the_body_of_an_answer_is_read_as_text() raises:
     server.on("GET /full", Reply.json(200, '{"k":"v"}'))
     server.on("GET /empty", Reply.json(204, ""))
     var full = _leg(server, 30000, HttpMethod.get(), "/full")
-    serve(server, full)
+    server.serve(full)
     assert_equal(full.status, 200)
     assert_equal(full.body, '{"k":"v"}')
     var empty = _leg(server, 30000, HttpMethod.get(), "/empty")
-    serve(server, empty)
+    server.serve(empty)
     assert_equal(empty.status, 204)
     assert_equal(empty.body, "")
 

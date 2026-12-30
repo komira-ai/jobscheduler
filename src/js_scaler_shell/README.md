@@ -7,7 +7,7 @@ decided, the answers read back at the next tick. It builds on `js_scaler` (the s
 `js_network` (the network modes), `js_registry`, `js_jobs`, `js_state` and the three provider packages.
 
 - **Files and pure pieces**: `Journal` (the log lines of the shell, kept for a test to read), `replace` (a file replaced
-  whole, mode 0600), `unremoved` (the hosts the registry refused to remove, byte for byte the Rust file), `RecordsFile`
+  whole, mode 0600), `unremoved` (the hosts the registry refused to remove, byte for byte the Rust file; the text of the two refusals for a missing or non-list `hosts` is the port's own, where Rust returns serde's), `RecordsFile`
   and `ScalerKeeper` (the two files, or two keys of the state store, that keep the records and the unremoved hosts),
   `alerts` (the alert texts), `offer_of` and `host_facts` (a host as the scaler's facts), the queued jobs as demand and
   reservations (`jobs`), `InFlight`, `Gate`.

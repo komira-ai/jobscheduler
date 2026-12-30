@@ -1,11 +1,11 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
-# The part of the Lambda Cloud provider that the watcher uses, in Mojo (docs/design/mojo-jobscheduler.md, step J33): the
-# port of the items of the Rust crate `js-provider-lambdalabs` that `js-watch` builds on. They are the API key file, the
-# error and model types, the JSON the API sends (`wire`), the ownership marks, the real client (`HttpApi`: the three
-# reads and the terminate), the read-only `Reader`, the `Aborter` with the release and the sweep it stands on, and the
-# in-memory `FakeLambda`; the loopback server `CannedServer` is what the tests of the client talk to. The rest of the
-# crate (launch, firewall rulesets, ssh keys, the catalog, the provider) is step J30.
+# The Lambda Cloud provider in Mojo (docs/design/mojo-jobscheduler.md, steps J33 and J30): the port of the Rust crate
+# `js-provider-lambdalabs`. It holds what the watcher uses (J33: the API key file, the error and model types, the JSON
+# the API sends (`wire`), the ownership marks, the real client `HttpApi`, the read-only `Reader`, the `Aborter` with the
+# release and the sweep, and the in-memory `FakeLambda`) and the rest (J30: launch, the firewall rulesets, ssh keys, the
+# catalog, the provider and its kind, the options, and the first-launch runner). The loopback server `CannedServer` is
+# what the tests of the client talk to.
 #
 # `buck2 build //src/js_provider_lambdalabs:js_provider_lambdalabs` runs every test of `test_srcs` and the examples of
 # README.md, and makes the package only once they all pass.

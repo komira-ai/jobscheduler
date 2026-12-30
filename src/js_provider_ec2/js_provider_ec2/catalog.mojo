@@ -6,8 +6,8 @@
 # `BTreeMap` and `BTreeSet` of the answers are dictionaries by type name whose
 # lists are kept sorted; the catalog is generic over the port instead of
 # holding a trait object. The log lines of the Rust catalog (a GPU with no
-# name, a GPU spelling passed through, types with no architecture) are not
-# written: `Machine.unknown_gpu` carries the spelling.
+# name, a GPU spelling passed through, types with no architecture) are written
+# as warnings of this package.
 # =============================================================================
 
 from js_elastic import Offer, ProviderError, Quota, QuotaLimit
@@ -18,7 +18,8 @@ from .error import ApiError, CallError, SettingsError
 from .model import BlockOffering, InstanceType, InstanceTypeInfo, Region, Zone
 from .price import on_demand, spot, upfront
 from .quota import QuotaFamily, quota_family
-from .translate import BlockSale, Machine, QuotaOf, Sale, SpotCents, machine, offers_for
+from .logs import warn
+from .translate import BlockSale, Dropped, Machine, QuotaOf, Sale, SpotCents, machine, offers_for
 
 
 struct Ec2CatalogSettings(Copyable, Movable, Equatable):
@@ -230,14 +231,6 @@ struct _Quotas(Movable):
         return out^
 
 
-def _machine_of(info: InstanceTypeInfo) -> Optional[Machine]:
-    """The machine of `info`, or None for a type that has no offer."""
-    try:
-        return Optional[Machine](machine(info))
-    except:
-        return Optional[Machine]()
-
-
 struct _Answers(Movable):
     """The answers the catalog cannot do without."""
 
@@ -377,11 +370,24 @@ struct Ec2Catalog[A: Ec2Api](Movable):
                 _add_type(selected, info.copy())
         var quotas = _Quotas()
         var offers = List[Offer]()
+        var unrunnable = 0
         for info in selected:
-            var found = _machine_of(info)
-            if not found:
+            var made: Machine
+            try:
+                made = machine(info)
+            except dropped:
+                if dropped == Dropped.Arch:
+                    unrunnable += 1
+                else:
+                    warn("a GPU with no name: no offer: " + info.name.as_str())
                 continue
-            var made = found.take()
+            if made.unknown_gpu:
+                warn(
+                    "a GPU name the translation does not know passes through as its spelling: "
+                    + info.name.as_str()
+                    + ": "
+                    + made.unknown_gpu.value()
+                )
             var key = info.name.as_str()
             var zones = answers.zones.get(key).or_else(List[Zone]())
             var on_demand_cents = answers.on_demand.get(key)
@@ -396,4 +402,6 @@ struct Ec2Catalog[A: Ec2Api](Movable):
             )
             for offer in offers_for(made, info.name, sale, self._settings.purchase()):
                 offers.append(offer.copy())
+        if unrunnable > 0:
+            warn(String(unrunnable) + " instance types with no architecture the scheduler runs have no offer")
         return CatalogAnswer(offers=offers^, notes=quotas.notes.copy())

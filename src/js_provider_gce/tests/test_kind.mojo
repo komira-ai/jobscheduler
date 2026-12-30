@@ -284,6 +284,12 @@ def _cases() -> List[_Case]:
     )
     out.append(_Case("images = { x86_64 = 7 }", "images.x86_64", _STRING))
     out.append(
+        _Case("images = { ppc64 = 5 }", "images.ppc64", "unknown architecture; known: arm64, aarch64, x86_64")
+    )
+    out.append(
+        _Case('images = { ppc64 = "bad" }', "images.ppc64", "unknown architecture; known: arm64, aarch64, x86_64")
+    )
+    out.append(
         _Case(
             'images = { arm64 = "' + ARM_IMAGE + '", aarch64 = "' + ARM_IMAGE + '" }',
             "images.aarch64",
@@ -371,6 +377,26 @@ def test_config_is_validated_at_parse() raises:
     ]
     for edit in good:
         _ = _built(_table(edit), False, account)
+
+
+def test_a_pool_cap_below_one_is_refused() raises:
+    """A context whose `max_machines` is 0 or negative is refused under the
+    field `max_machines`, not turned into a cap of one machine. It catches a
+    pool that launches a machine when it was allowed none."""
+    for cap in [0, -3]:
+        var ctx = Context[ManualClock](
+            scheduler=SchedulerId.new(SCHEDULER),
+            max_machines=cap,
+            live=False,
+            clock=ManualClock(),
+            log=GceLog.silent(),
+        )
+        var found = _over(_table(""), ctx)
+        if not found:
+            raise Error("a cap below one should be refused")
+        var refused = found.take()
+        assert_equal(refused.field, "max_machines")
+        assert_equal(refused.reason, "must be at least 1")
 
 
 def test_each_architecture_gets_its_image_and_aarch64_is_arm64() raises:

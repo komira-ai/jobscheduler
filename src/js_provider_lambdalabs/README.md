@@ -54,7 +54,7 @@ objects; `catalog()` makes its call when it is called and returns a finished cat
 returned as data (`Offered.faults`, `Parsed.warnings`, `Built.warnings`) so that a test can assert it; the config builders
 return changed copies; `max_machines` of 0 is refused; the `SecretFiles` of the kind is this package's own trait (a raised
 `Error` carries the reason); the first-launch flags are read by a hand-written parser (`first_launch_args`) and a launch has
-no binary around `run`; the state file is synced with `fdatasync` and a sync of its directory.
+no binary around `run`; the state file is synced with `fdatasync` and a sync of its directory; the state file's I/O errors use the words of `io::ErrorKind` for a missing file, a refused one, an existing one and a path through a non-directory, and "other error" for any other cause (Rust names more kinds, such as a read-only file system), and a state file that is a directory is read with the standard library's own error text.
 
 The examples below are built and run as tests with the package.
 

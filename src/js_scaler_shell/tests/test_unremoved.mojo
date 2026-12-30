@@ -219,9 +219,13 @@ def test_encode_sorts_and_drops_duplicates() raises:
     assert_true(_decode_refusal("not json").byte_length() > 0)
     assert_equal(_decode_refusal('{"version":1,"hosts":[]}'), "")
     assert_equal(_decode_refusal('{"version":"1","hosts":[]}'), "version None, this reader reads 1")
-    assert_true(_decode_refusal('{"version":1,"hosts":"js-a"}').byte_length() > 0)
-    assert_true(_decode_refusal('{"version":1,"hosts":["js-a",1]}').byte_length() > 0)
-    assert_true(_decode_refusal('{"version":1}').byte_length() > 0)
+    assert_equal(
+        _decode_refusal('{"version":1,"hosts":"js-a"}'), "invalid type: `hosts` is not a list of text"
+    )
+    assert_equal(
+        _decode_refusal('{"version":1,"hosts":["js-a",1]}'), "invalid type: `hosts` is not a list of text"
+    )
+    assert_equal(_decode_refusal('{"version":1}'), "missing field `hosts`")
 
 
 def main() raises:

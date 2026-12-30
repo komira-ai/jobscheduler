@@ -293,10 +293,11 @@ struct _Types(Movable):
         self.warnings = warnings^
 
 
-def _types(table: TomlValue) raises Refused -> _Types:
+def _types(table: TomlValue, mut logged: List[String]) raises Refused -> _Types:
     """The rows of `types`, the fewest GPUs of any of them and their model,
     both from the catalog table. A row that carries `gpu` or `gpus` gives one
-    warning, once every row is accepted."""
+    warning, logged as soon as every row is accepted, before the config, the key
+    file or the address can refuse the table."""
     if not table.has("types"):
         raise _refused("types", "required")
     var items = _member(table, "types")
@@ -325,6 +326,9 @@ def _types(table: TomlValue) raises Refused -> _Types:
                 + "): gpu and gpus are ignored; the GPU facts of an instance type come from"
                 " js-provider-lambdalabs, so remove them from the row"
             )
+    for line in warnings:
+        warn(line)
+        logged.append(line)
     return _Types(options^, gpus, rows[0].model.copy(), warnings^)
 
 
@@ -347,6 +351,8 @@ def _regions(table: TomlValue) raises Refused -> Optional[List[String]]:
 def _config[F: SecretFiles, C: Clock & Copyable](table: TomlValue, ctx: Context[F, C]) raises Refused -> ElasticConfig:
     """The provider's configuration: its scheduler and ssh key, regions, and
     the second lock of the pool's `launch`."""
+    if ctx.max_machines < 1:
+        raise _refused("max_instances", "max_machines must be above 0")
     var key = _string(table, "ssh_key")
     var settings = ElasticConfig(ctx.scheduler.copy(), None, ctx.max_machines)
     try:
@@ -394,27 +400,38 @@ def _client(base: String, key: ApiKey) raises Refused -> HttpApi:
 def build[
     F: SecretFiles, C: Clock & Copyable
 ](table: TomlValue, ctx: Context[F, C]) raises Refused -> Built[HttpApi, C]:
+    """`build_logging` for a caller that does not want the log lines back."""
+    var logged = List[String]()
+    return build_logging(table, ctx, logged)
+
+
+def build_logging[
+    F: SecretFiles, C: Clock & Copyable
+](table: TomlValue, ctx: Context[F, C], mut logged: List[String]) raises Refused -> Built[HttpApi, C]:
     """The provider `table` describes, with the facts the service needs of it
     offline.
 
     Raises `Refused` naming the field when the table has a field it does not
     know, lacks `api_key_file` or `types`, has a field of the wrong type or a
     value that breaks a rule of the header, names a key file the reader refuses
-    or one that holds no key, or gives an `api_url` the client cannot use."""
+    or one that holds no key, or gives an `api_url` the client cannot use.
+
+    Each warning is logged as soon as the `types` rows are accepted, so a
+    table that is refused later (by the config, the key file or the address)
+    has logged them; `logged` receives a copy of every line logged, in order,
+    even when the call then raises."""
     var unknown = _unknown_key(table, _top_keys())
     if unknown:
         raise _refused(unknown.value(), "unknown field; known: " + String(_KNOWN))
     var file = _string(table, "api_key_file")
     if not file:
         raise _refused("api_key_file", "required")
-    var found = _types(table)
+    var found = _types(table, logged)
     var settings = _config(table, ctx)
     var path = file.value()
     var key = _key(path, _read(ctx, path))
     var url = _string(table, "api_url")
     var api = _client(url.value() if url else String(DEFAULT_API_URL), key)
-    for line in found.warnings:
-        warn(line)
     var provider = LambdaProvider[HttpApi, C].new(
         api^, ctx.clock.copy(), OptionTable.from_rows(found.rows.copy()), settings^
     )

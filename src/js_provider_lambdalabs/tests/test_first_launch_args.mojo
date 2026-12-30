@@ -142,6 +142,17 @@ def test_every_limit_is_in_the_plan() raises:
     assert_false("ssh check" in run.out, run.out)
 
 
+def test_a_limit_too_long_for_milliseconds_is_the_longest_one_not_a_short_one() raises:
+    """A boot deadline and a wall-clock cap of 18446744073709551615 seconds
+    are the longest limit there is: the plan shows u64::MAX / 1000 seconds
+    for each, not the seconds of a wrapped number of milliseconds."""
+    var r = Rig()
+    var run = r.exec(
+        r.args(["--boot-deadline-secs", "18446744073709551615", "--wall-cap-secs", "18446744073709551615"])
+    )
+    _contains_all(run.out, ["boot deadline: 18446744073709551 s", "wall-clock cap: 18446744073709551 s"])
+
+
 def test_a_price_that_changed_since_the_dry_run_changes_the_hash() raises:
     """The hash is of the plan as read now: a new price gives another hash."""
     var r = Rig()
@@ -348,6 +359,7 @@ def main() raises:
     test_the_cheaper_arm_type_and_the_type_without_capacity_are_passed_over()
     test_flags_name_the_type_and_the_region_and_appear_in_the_plan_and_its_hash()
     test_every_limit_is_in_the_plan()
+    test_a_limit_too_long_for_milliseconds_is_the_longest_one_not_a_short_one()
     test_a_price_that_changed_since_the_dry_run_changes_the_hash()
     test_a_dry_run_with_a_state_file_in_place_is_still_a_dry_run()
     test_the_plan_is_refused_when_no_type_fits_or_the_api_gives_no_price_or_no_types()

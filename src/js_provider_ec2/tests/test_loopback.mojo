@@ -1,7 +1,8 @@
 # =============================================================================
 # test_loopback.mojo: the real client over a real socket: a server on the
-# loopback address (port 0), a connection nobody listens on, and a server that
-# never answers. Everything else about the client is proven over the scripted
+# loopback address (port 0) and a server that hangs up. The mapping of a timeout
+# and of a refused connection is proven over the scripted transport
+# (test_http_wire.mojo), which needs no wait and no released port. Everything else about the client is proven over the scripted
 # transport (test_http_*); this file proves that the transport the client is
 # built with carries a request out, brings an answer in and tells its failures.
 #
@@ -25,8 +26,7 @@
 #     tests/http/script.rs for a real socket, kept in the package as the Lambda
 #     provider keeps its own):
 #     Reply.text(status: Int, body: String) (an answer with that status and
-#       text body), Reply.close() (the connection closed with no answer),
-#       Reply.hang() (the connection held open, nothing said).
+#       text body), Reply.close() (the connection closed with no answer).
 #     Seen: the request the server parsed: `method`, `target`, header(name:
 #       String) -> Optional[String] (name lower-case), body_text() -> String.
 #     Asked(Movable): `error: Optional[ApiError]` and `types:
@@ -83,6 +83,7 @@ def test_the_real_client_talks_to_a_port_zero_server() raises:
     server.reply(Reply.text(200, xml("DescribeInstanceTypesResponse", "<instanceTypeSet>" + _TYPE + "</instanceTypeSet>")))
     var api = _connect(server.url(), _PATIENT_NS)
     assert_equal(api.limit_ns(), _PATIENT_NS)
+    assert_equal(_connect(server.url(), _SHORT_NS).limit_ns(), _SHORT_NS)
     assert_equal(String(api), "HttpEc2(region: region-a)")
     var asked = server.ask_instance_types(api, Region.new("region-a"))
     assert_false(Bool(asked.error))
@@ -99,41 +100,6 @@ def test_the_real_client_talks_to_a_port_zero_server() raises:
     assert_true(seen[0].body_text().find("Action=DescribeInstanceTypes") >= 0)
 
 
-def test_a_connection_nobody_listens_on_is_a_transport_failure() raises:
-    """A call to an address nothing listens on is a transport failure that holds
-    the client's own words, never an empty list and never a timeout. It catches a
-    refused connection told as nothing found."""
-    var closed = CannedServer.plain()
-    var url = closed.url()
-    _ = closed^
-    var api = _connect(url, _PATIENT_NS)
-    var failed = Optional[ApiError]()
-    var region = Region.new("region-a")
-    try:
-        _ = api.instance_types(region)
-    except e:
-        failed = e^
-    assert_true(Bool(failed))
-    assert_true(failed.value().is_transport())
-    assert_false(String(failed.value()).find("127.0.0.1") >= 0)
-
-
-def test_a_server_that_never_answers_is_a_timeout() raises:
-    """A server that holds the connection and says nothing fails the call as a
-    timeout, and the client carries the limit it was built with; the test asserts
-    the kind of the error and the limit, never how long the failure took. It
-    catches a client that waits for ever and a timeout told as a refusal."""
-    var server = CannedServer.plain()
-    server.reply(Reply.hang())
-    var api = _connect(server.url(), _SHORT_NS)
-    assert_equal(api.limit_ns(), _SHORT_NS)
-    var asked = server.ask_instance_types(api, Region.new("region-a"))
-    assert_true(Bool(asked.error))
-    assert_true(asked.error.value() == ApiError.Timeout())
-    assert_equal(len(asked.types), 0)
-    assert_equal(len(server.seen()), 1)
-
-
 def test_a_server_that_hangs_up_is_a_transport_failure() raises:
     """A connection closed with no answer is a transport failure, not an empty
     list. It catches a hang-up read as an answer with nothing in it."""
@@ -148,7 +114,5 @@ def test_a_server_that_hangs_up_is_a_transport_failure() raises:
 
 def main() raises:
     test_the_real_client_talks_to_a_port_zero_server()
-    test_a_connection_nobody_listens_on_is_a_transport_failure()
-    test_a_server_that_never_answers_is_a_timeout()
     test_a_server_that_hangs_up_is_a_transport_failure()
     print("test_loopback: PASS")

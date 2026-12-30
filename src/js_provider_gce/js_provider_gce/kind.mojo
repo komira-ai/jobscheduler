@@ -277,11 +277,10 @@ def _images(table: TomlValue) raises Refused -> Images:
     var x86_64 = Optional[ImagePath]()
     for key in _keys(rows):
         var field = "images." + key
-        var path = _image(field, _member(rows, key))
         if key == "arm64" or key == "aarch64":
-            arm64 = Optional[ImagePath](path^)
+            arm64 = Optional[ImagePath](_image(field, _member(rows, key)))
         elif key == "x86_64":
-            x86_64 = Optional[ImagePath](path^)
+            x86_64 = Optional[ImagePath](_image(field, _member(rows, key)))
         else:
             raise Refused(field, "unknown architecture; known: arm64, aarch64, x86_64")
     try:
@@ -350,6 +349,8 @@ def _settings_refusal(error: SettingsError) -> Refused:
 def _parse[K: Clock & Copyable](table: TomlValue, ctx: Context[K]) raises Refused -> _Parsed:
     """Checks the table and the context, and makes the settings of the
     catalog and the configuration of the provider from them."""
+    if ctx.max_machines < 1:
+        raise Refused("max_machines", "must be at least 1")
     var known = _known_fields()
     for key in _keys(table):
         var is_known = False

@@ -5,7 +5,8 @@
 # call and the real thing is tested through a server.
 #
 # The port of crates/js-lease-server/src/scaler/effects.rs. Every method blocks and
-# none holds a lock another part of the server waits on across a provider call. A
+# none holds a lock of the registry or of the shell's memory across a provider call (a
+# tick holds `one_tick` throughout, and only another tick waits for it). A
 # copy of an `Effects` is the same effects (its state is shared), as a copy of a
 # `CapacityProvider` is the same provider.
 # =============================================================================

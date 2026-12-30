@@ -223,20 +223,35 @@ struct Base(Copyable, Movable):
         self.base = base^
 
 
+def _scheme_len(url: String) -> Int:
+    """The length of the leading `https://` (8) or `http://` (7), the scheme
+    in any letter case, as `hyper::Uri` reads it; 0 when `url` starts with
+    neither."""
+    var lower = String()
+    var bytes = url.as_bytes()
+    for i in range(min(len(bytes), 8)):
+        var b = bytes[i]
+        if b >= 0x41 and b <= 0x5A:
+            b += 0x20
+        lower += chr(Int(b))
+    if lower.startswith("https://"):
+        return 8
+    if lower.startswith("http://"):
+        return 7
+    return 0
+
+
 def parse_base(url: String) raises NetworkError -> Base:
     """The base `url`: `https://host[:port]`, or `http://` with a loopback
     host, with nothing after the authority and no `user:password@` before it.
+    The scheme may be in any letter case; the base keeps it in lower case.
     Raises `NetworkError.misconfigured` for any other text; the message does
     not repeat `url`, which may carry a password."""
-    var https = False
-    var authority = String()
-    if url.startswith("https://"):
-        https = True
-        authority = String(url[byte = 8 : url.byte_length()])
-    elif url.startswith("http://"):
-        authority = String(url[byte = 7 : url.byte_length()])
-    else:
+    var n = _scheme_len(url)
+    if n == 0:
         raise NetworkError.misconfigured(String(_BAD_URL))
+    var https = n == 8
+    var authority = String(url[byte = n : url.byte_length()])
     if not _clean(authority):
         raise NetworkError.misconfigured(String(_BAD_URL))
     var host = _host_of(authority)
@@ -244,25 +259,28 @@ def parse_base(url: String) raises NetworkError -> Base:
         raise NetworkError.misconfigured(String(_BAD_URL))
     if not https and not is_loopback(host.value()):
         raise NetworkError.misconfigured(String(_BAD_URL))
-    return Base(https, url)
+    var scheme = String("https://") if https else String("http://")
+    return Base(https, scheme + authority)
 
 
 def has_http_host(url: String) -> Bool:
-    """Whether `url` is an `http` or `https` URL with a host."""
-    var rest = String()
-    if url.startswith("https://"):
-        rest = String(url[byte = 8 : url.byte_length()])
-    elif url.startswith("http://"):
-        rest = String(url[byte = 7 : url.byte_length()])
-    else:
+    """Whether `url` is an `http` or `https` URL (the scheme in any letter
+    case) with a host, and a port that is a port when it has one; what follows
+    the authority is not looked at."""
+    var n = _scheme_len(url)
+    if n == 0:
         return False
     for b in url.as_bytes():
         if b <= 0x20 or b == 0x7F:
             return False
+    var rest = String(url[byte = n : url.byte_length()])
     var end = rest.byte_length()
     for i in range(end):
         var b = rest.as_bytes()[i]
         if b == 0x2F or b == 0x3F or b == 0x23:
             end = i
             break
-    return end > 0
+    var authority = String(rest[byte=0:end])
+    var at = authority.rfind("@")
+    var hostport = String(authority[byte = at + 1 : authority.byte_length()])
+    return Bool(_host_of(hostport))

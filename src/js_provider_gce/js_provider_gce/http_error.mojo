@@ -17,8 +17,6 @@
 # out is `Timeout`, any other failure below HTTP is `Transport`.
 # =============================================================================
 
-from js_provider_lambdalabs.error import cut
-
 from .error import ApiError, ErrorReason
 
 # The reason of a throttle that carries no reason of its own (HTTP 429).
@@ -95,6 +93,20 @@ def _refusal(status: Int, reason: Optional[String]) -> ApiError:
     if reason:
         return ApiError.answered(reason.value())
     return ApiError.Unreadable(String("an error answer with no reason (HTTP ", status, ")"))
+
+
+def cut(text: String, max: Int) -> String:
+    """`text` cut to its first `max` characters (code points)."""
+    var bytes = text.as_bytes()
+    var seen = 0
+    var end = len(bytes)
+    for i in range(len(bytes)):
+        if (bytes[i] & 0xC0) != 0x80:
+            if seen == max:
+                end = i
+                break
+            seen += 1
+    return String(unsafe_from_utf8=bytes[0:end])
 
 
 def classify(text: String) -> ApiError:

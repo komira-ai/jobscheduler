@@ -18,8 +18,8 @@
 # does not show yet.
 #
 # What differs from the Rust crate: the maps and sets are lists kept sorted by
-# key (a linear scan finds a key; each holds at most `max_machines` entries and
-# the suspects).
+# key (a linear scan finds a key). As in Rust, `_gone` gains an entry for
+# every instance ever found gone and is never trimmed, so it grows with a run.
 # =============================================================================
 
 from js_elastic import (

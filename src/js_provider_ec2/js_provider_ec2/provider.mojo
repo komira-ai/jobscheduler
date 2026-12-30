@@ -8,7 +8,9 @@
 # clock and its identity verifier (`Ec2Provider[A, K, V]`) where Rust holds trait
 # objects, and is a handle over one shared state (`ArcPointer`), so a copy is the
 # same provider. Each of the three locks (the launch lock, the records, the
-# dry-run flag) is a komira `SpinMutex` next to what it guards; no path raises
+# dry-run flag) is a komira `SpinMutex` next to what it guards (the launch
+# lock is held across the cloud's calls, so a waiter spins for their length: komira
+# has no parking mutex); no path raises
 # while holding one, and none is held across a call of a different lock's
 # protected state except the records after the launch lock. The guard's times are
 # the nanoseconds of the clock, and a wait the provider answers is in

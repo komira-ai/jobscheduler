@@ -4,10 +4,11 @@
 # The port of crates/js-lease-server/src/scaler/mod.rs (the part that is not the
 # handle: `scaler.mojo`). Once per tick the core reads the job tables, the registry
 # and the provider, calls the pure step, and runs the actions it returns in order.
-# Everything it does to the world goes through `Effects`. No lock is held across an
-# effects call, and neither is the lock of the shell's own memory: a tick works on a
-# copy of it and swaps the copy in when it is done, so a reader never waits for a
-# provider's call.
+# Everything it does to the world goes through `Effects`. No lock of the registry
+# or of the shell's own memory is held across an effects call: a tick works on a
+# copy of the memory and swaps the copy in when it is done, so a reader never waits
+# for a provider's call. `one_tick` is held for the whole tick, so that two ticks
+# never run together; only a tick waits for it.
 #
 # What waits for a machine and which hosts are in use are read from the job tables
 # (`jobs.mojo`): each queued job without an allocation is a waiting request, and a

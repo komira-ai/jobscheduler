@@ -367,7 +367,28 @@ def test_each_fault_of_the_table_names_its_field() raises:
     _expect(bad_region, "region", "not a region code (lower-case letters, digits and '-', 1 to 32)")
 
 
+def test_a_context_with_no_room_for_a_machine_is_refused() raises:
+    """A context whose `max_machines` is zero or negative is refused naming
+    `max_machines`, and one machine is accepted. It catches a pool that builds
+    and then refuses every launch as at its cap."""
+    var caps: List[Int] = [0, -3]
+    for cap in caps:
+        var ctx = Context[ManualClock](
+            scheduler=SchedulerId.new("sched-one"), max_machines=cap, live=True, clock=ManualClock()
+        )
+        var found = _attempt(_table(""), ctx)
+        if not found:
+            raise Error("a cap of " + String(cap) + " should be refused")
+        assert_equal(found.value().field, "max_machines")
+        assert_equal(found.value().reason, "must be at least one")
+    var one = Context[ManualClock](
+        scheduler=SchedulerId.new("sched-one"), max_machines=1, live=True, clock=ManualClock()
+    )
+    assert_true(not _attempt(_table(""), one))
+
+
 def main() raises:
+    test_a_context_with_no_room_for_a_machine_is_refused()
     test_images_config_is_validated_at_parse()
     test_each_architecture_gets_its_image_and_aarch64_is_arm64()
     test_launch_decides_the_second_lock_and_the_default_is_on_demand()

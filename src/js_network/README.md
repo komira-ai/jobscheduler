@@ -24,8 +24,8 @@ sees a mode.
   file); `forget` deletes the host's device, trying again up to `FORGET_ATTEMPTS` times while the failure may pass.
 - **`AnyMode[C]`**: the Mojo form of `Arc<dyn NetworkMode>`: it holds a default mode or a Tailscale mode and forwards the four
   calls.
-- **`js_network.testing`**: support for tests (not used in production): `serve`, which runs a client on a second thread
-  while this thread steps a `CannedServer`, and the fixtures of the Tailscale tests.
+- **`js_network.testing`**: support for tests (built into the library, called by nothing in production): `ExchangeLeg` and `ModeLeg`, the clients
+  that `CannedServer.serve` runs on a second thread while this thread steps the server, and the fixtures of the Tailscale tests.
 
 What differs from the Rust crate: times are nanoseconds on komira's `Clock` (`valid_for_ns`, `TOKEN_REFRESH_MARGIN_NS`) and
 the timeout is milliseconds; the mode is generic over the clock, and `AnyMode` stands for the trait object; the token answer
@@ -33,7 +33,7 @@ is read by komira's `oauth` package, so it must say `"token_type":"Bearer"` and 
 at most 65,536 bytes; a value of the wrong kind or a missing member of the client file is reported at the first line that
 starts with the member's name (komira's TOML values carry no position); a body that is not UTF-8 is read with the bad bytes
 replaced; the limit of a request bounds the wait for the answer's head and the body is read to its end after that;
-`api_url` and `tailnet` errors are the same sentences.
+`api_url` and `tailnet` errors are the same sentences; the scheme of a URL is read in any letter case and kept in lower case.
 
 The examples below are built and run as tests with the package.
 

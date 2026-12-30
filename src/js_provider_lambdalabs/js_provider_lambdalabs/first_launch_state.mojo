@@ -180,13 +180,20 @@ struct State(Copyable, Movable):
         `StateError.Format` when it is not a state file of this runner."""
         var text = String()
         try:
+            # Opened first through `openat`, so that the failure names its kind in
+            # the words of `io::ErrorKind` as the writers do.
+            _ = openat(at_cwd(), path, OpenFlags.READ_ONLY, 0)
+        except why:
+            raise StateError.Io(path, _why(why))
+        try:
             with open(path, "r") as file:
                 text = file.read()
         except why:
             raise StateError.Io(path, String(why))
         var lines = List[String]()
         for line in text.split("\n"):
-            lines.append(String(line))
+            # `lines()` of Rust drops the `\r` of a `\r\n`.
+            lines.append(String(line.removesuffix("\r")))
         if len(lines) > 0 and lines[len(lines) - 1] == "":
             _ = lines.pop()
         if len(lines) == 0 or lines[0] != "first-launch-state=1":

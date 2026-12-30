@@ -264,7 +264,10 @@ def _settings_refusal(error: SettingsError) -> Refused:
 
 def _parse[K: Clock & Copyable](table: TomlValue, ctx: Context[K]) raises Refused -> _Parsed:
     """Checks the table and the context, and makes the settings of the catalog
-    and the configuration of the provider from them."""
+    and the configuration of the provider from them. A context that allows no
+    machine (`max_machines` below one) is refused naming `max_machines`."""
+    if ctx.max_machines < 1:
+        raise Refused("max_machines", "must be at least one")
     var known: List[String] = ["region", "purchase", "images", "allowed_instance_types", "capacity_block_hours"]
     for key in _keys(table):
         var is_known = False
@@ -305,7 +308,7 @@ def build_over[
     """The provider `table` describes, over `api`. Raises `Refused` naming the
     field when the table has a field it does not know, lacks `region` or
     `images`, has a field of the wrong type or a value that breaks a rule of the
-    module documentation."""
+    module documentation, or whose context has `max_machines` below one."""
     var parsed = _parse(table, ctx)
     return Built[A, K](
         Ec2Provider[A, K, AwsIdentityVerifier](

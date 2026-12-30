@@ -180,14 +180,26 @@ def test_a_base_url_with_a_bad_authority_is_refused() raises:
     assert_equal(parse_base(String("http://127.0.0.1:65535")).base, "http://127.0.0.1:65535")
 
 
+def test_a_scheme_in_capitals_is_read_as_hyper_reads_it() raises:
+    """`HTTPS://` and `Http://` are the schemes `https` and `http`, and the
+    base keeps the scheme in lower case."""
+    var s = parse_base(String("HTTPS://Example.org:8443"))
+    assert_true(s.https)
+    assert_equal(s.base, "https://Example.org:8443")
+    var l = parse_base(String("Http://127.0.0.1:9"))
+    assert_false(l.https)
+    assert_equal(l.base, "http://127.0.0.1:9")
+    assert_equal(_refusal(String("HTTP://example.org")).text, BAD_URL)
+
+
 def test_which_urls_are_http_with_a_host() raises:
     """An `http` or `https` URL with a host, whatever follows the host, is
     one; another scheme, an empty host, and a space or control character are
     not."""
-    var ok: List[String] = ["http://example.org", "https://example.org:7301", "http://example.org/path", "https://h?x=1"]
+    var ok: List[String] = ["http://example.org", "https://example.org:7301", "http://example.org/path", "https://h?x=1", "HTTP://example.org", "Https://u@h:80/x", "http://[::1]:80"]
     for url in ok:
         assert_true(has_http_host(url), url)
-    var bad: List[String] = ["ftp://example.org", "http://", "https:///x", "http://a b", "http://a\tb", "example.org", ""]
+    var bad: List[String] = ["ftp://example.org", "http://", "https:///x", "http://a b", "http://a\tb", "example.org", "", "http://h:abc", "http://[::1", "http://:80", "http://h:99999", "http://u@"]
     for url in bad:
         assert_false(has_http_host(url), url)
 
@@ -200,5 +212,6 @@ def main() raises:
     test_a_refused_base_url_is_not_echoed()
     test_malformed_addresses_are_not_loopback()
     test_a_base_url_with_a_bad_authority_is_refused()
+    test_a_scheme_in_capitals_is_read_as_hyper_reads_it()
     test_which_urls_are_http_with_a_host()
     print("test_address: PASS")

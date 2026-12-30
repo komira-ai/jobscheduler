@@ -351,6 +351,26 @@ def _read(rates: String) raises -> Money:
     return got.prices[0].unit_price.copy()
 
 
+def test_a_sku_with_no_region_list_or_a_description_that_is_not_text_is_left_out() raises:
+    """A SKU that has no `serviceRegions` at all, and one whose description is
+    a number, are left out and are no error; a SKU after them is kept."""
+    var no_regions = String(
+        '{"skuId":"AAAA-0000-0001","description":"', _CORE, '","category":{"usageType":"OnDemand"},"pricingInfo":[]}'
+    )
+    var numeric = String(
+        '{"skuId":"AAAA-0000-0002","description":5,"category":{"usageType":"OnDemand"},',
+        '"serviceRegions":["region-one"],"pricingInfo":[]}',
+    )
+    var skus = List[String]()
+    skus.append(no_regions)
+    skus.append(numeric)
+    skus.append(_here(_RAM, 3))
+    var got = _prices_of(_page(skus))
+    assert_false(Bool(got.error))
+    assert_equal(len(got.prices), 1)
+    assert_true(got.prices[0] == SkuPrice(item=_memory("n1"), usage=UsageType.OnDemand, unit_price=_usd("0", 3)))
+
+
 def test_a_unit_price_is_read_in_every_shape_the_catalog_writes_it() raises:
     """The shapes a unit price is written in: units as a string, units as a
     number, units absent (zero), nanos absent (zero), a tier with no
@@ -539,6 +559,7 @@ def main() raises:
     test_a_sku_walk_that_repeats_fails_or_ends_early_is_not_a_price_list()
     test_every_row_of_the_sku_table_reads_its_sku_on_demand_and_spot()
     test_a_sku_the_catalog_does_not_read_is_left_out()
+    test_a_sku_with_no_region_list_or_a_description_that_is_not_text_is_left_out()
     test_a_unit_price_is_read_in_every_shape_the_catalog_writes_it()
     test_a_sku_with_an_unreadable_price_is_unreadable()
     test_the_catalog_over_the_client_returns_priced_offers()

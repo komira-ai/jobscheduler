@@ -4,8 +4,8 @@
 #
 # `CannedServer` listens on an ephemeral port of the loopback address and
 # answers each request with the replies it was given: in order, the last one
-# repeating. A reply is a text answer with a status, a connection closed with no
-# answer, or a connection held open that says nothing. It records every request
+# repeating. A reply is a text answer with a status, or a connection closed with no
+# answer. It records every request
 # it parsed (`seen`).
 #
 # komira's `HttpServer` cannot send a cut or a missing answer, so this server is
@@ -44,7 +44,7 @@ comptime _IDLE_LIMIT: Int = 120_000
 struct Reply(Copyable, Movable):
     """What the server sends for a request."""
 
-    # What kind of reply: `TEXT`, `CLOSE` or `HANG`.
+    # What kind of reply: `TEXT` or `CLOSE`.
     var kind: Int
     # The status line's code (`TEXT`).
     var status: Int
@@ -55,8 +55,6 @@ struct Reply(Copyable, Movable):
     comptime TEXT: Int = 0
     # The connection closed with no answer.
     comptime CLOSE: Int = 1
-    # The connection held open, with no answer.
-    comptime HANG: Int = 2
 
     def __init__(out self, kind: Int, status: Int, var body: String):
         self.kind = kind
@@ -72,11 +70,6 @@ struct Reply(Copyable, Movable):
     def close() -> Reply:
         """The connection closed with no answer."""
         return Reply(Reply.CLOSE, 0, String())
-
-    @staticmethod
-    def hang() -> Reply:
-        """The connection held open, with no answer."""
-        return Reply(Reply.HANG, 0, String())
 
 
 struct Seen(Copyable, Movable):

@@ -34,11 +34,15 @@ prices and quotas, and is the `ec2` kind of the service's provider table.
 What differs from the Rust crate: the transport is komira's `http_client` instead of `ureq`, and the signing is komira's
 `aws_core`; the XML answers are read through komira's `xml` tree; a client built with `connect(.., base_url, ..)` sends
 every request to that plain address (for a test) and `limit_ns` bounds the wait for the head of an answer; one lock covers
-a client's transport, clock and cached role credential, so its calls run one after the other; the catalog makes its call
-when it is called and returns a finished catalog; the Rust tracing lines are komira `log` lines, which nothing can capture, so
-a warning that a test must see is also returned as data (`CatalogNote`, `Machine.unknown_gpu`); ordered maps are lists
-kept sorted; times are nanoseconds on komira's `Clock` and a wall clock is seconds on `AwsClock`; `max_machines` is not
-checked above zero by the kind.
+a client's transport, clock and cached role credential, so its calls run one after the other, and the provider's launch
+lock is held across the cloud's calls (each bound by 30 s); both are komira `SpinMutex`es, because komira has no parking
+mutex, so a thread that waits on one while a call is in flight spins a core for as long as that call lasts, which is
+accepted for now (a parking lock replaces them when komira has one); the catalog makes its call
+when it is called and returns a finished catalog; the Rust tracing lines are komira `log` lines (the catalog writes its three warnings: a GPU with no name, a GPU
+spelling passed through, a count of types with no runnable architecture), which nothing can capture, so a warning that a
+test must see is also returned as data (`CatalogNote`, `Machine.unknown_gpu`); ordered maps are lists
+kept sorted; times are nanoseconds on komira's `Clock` and a wall clock is seconds on `AwsClock`; the kind refuses a context
+whose `max_machines` is below one, naming `max_machines` (Rust holds it as a non-zero number).
 
 Not ported: the live tests of the Rust crate (they need a real cloud account) and the Rust `clock.rs` (komira has the
 clock). Nothing of the crate is left to a later step.

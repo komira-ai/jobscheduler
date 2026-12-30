@@ -5,8 +5,9 @@
 # The port of `Launching`, `Answered`, `settle` and `still_held` of
 # `provider.rs` of the Rust crate js-provider-lambdalabs. Times are the
 # nanoseconds of a `clock.Clock`. The lists are keyed and kept sorted by
-# acquire id (as the Rust maps are ordered) and hold at most `max_machines`
-# entries plus the launches that got no answer within one hold.
+# acquire id (as the Rust maps are ordered). As in Rust, `attempts` gains an entry
+# for every distinct acquire id and is never trimmed, so it grows with the acquires
+# of a run, and each operation on it is a linear scan or insert.
 # =============================================================================
 
 import log

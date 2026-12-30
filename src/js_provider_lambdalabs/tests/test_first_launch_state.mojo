@@ -255,6 +255,24 @@ def test_a_state_file_with_a_wrong_line_is_a_format_error() raises:
     assert_false("is not a state file" in String(missing), String(missing))
 
 
+def test_a_missing_state_file_says_why_in_the_words_of_the_failed_call() raises:
+    """A state file that does not exist is an I/O error written
+    `<path>: entity not found`, as the writers word a failed call."""
+    var path = _scratch("missing") + "/absent"
+    assert_equal(String(_format_error(path)), path + ": entity not found")
+
+
+def test_a_state_file_with_windows_line_ends_reads_as_one_with_unix_ones() raises:
+    """The `\\r` before each `\\n` is not part of a value: the file reads back
+    the same state."""
+    var path = _scratch("crlf") + "/state"
+    write_file(path, String(_GOOD).replace("\n", "\r\n"), 0o600)
+    var read = State.read(path)
+    assert_equal(read.key_name, "k")
+    assert_equal(read.region, "r")
+    assert_equal(len(read.instances), 1)
+
+
 def test_the_directory_sync_of_a_real_directory_succeeds_and_of_a_missing_one_fails() raises:
     """`sync_dir` makes the entries of an existing directory durable and
     raises for a directory that does not exist; `RealSync` is that function."""
@@ -277,5 +295,7 @@ def main() raises:
     test_a_stale_staging_file_is_replaced_by_an_owner_only_one()
     test_the_state_file_reads_back_what_was_written()
     test_a_state_file_with_a_wrong_line_is_a_format_error()
+    test_a_missing_state_file_says_why_in_the_words_of_the_failed_call()
+    test_a_state_file_with_windows_line_ends_reads_as_one_with_unix_ones()
     test_the_directory_sync_of_a_real_directory_succeeds_and_of_a_missing_one_fails()
     print("test_first_launch_state: PASS")

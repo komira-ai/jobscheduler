@@ -22,7 +22,8 @@
 # Rust: one lock covers the transport, the clock and the cached role credential
 # of a client and is held for the length of a call, so the calls of a client
 # run one after the other (they did in Rust, where the provider is the only
-# caller).
+# caller). The lock is a `SpinMutex` (komira has no parking mutex), so a
+# second thread that waits on a call in flight spins for its length.
 # =============================================================================
 
 from std.memory import ArcPointer
@@ -46,8 +47,8 @@ from .error import ApiError
 from .model import Region
 from .reading import find_text, parse_document, text_at, utf8_of
 
-# The version of the EC2 Query API every form request names, as the cloud
-# spells it (a protocol constant of the cloud).
+# The version of the EC2 Query API every form request names, as the cloud spells
+# it (a protocol constant, the same one js-provider-ec2's EC2_API_VERSION names).
 comptime EC2_API_VERSION: String = "2016-11-15"
 
 # The content type of an EC2 request.

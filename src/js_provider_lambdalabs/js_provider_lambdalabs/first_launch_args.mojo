@@ -112,6 +112,14 @@ def _number(name: String, value: String) raises Usage -> UInt64:
     return n.value()
 
 
+def _millis(seconds: UInt64) -> UInt64:
+    """`seconds` in milliseconds, at most `UInt64.MAX`: a limit that long is
+    never reached, and never wraps to a short one."""
+    if seconds > UInt64.MAX // 1000:
+        return UInt64.MAX
+    return seconds * 1000
+
+
 struct _Found(Movable):
     """The flags as they are read, before the rules that join them."""
 
@@ -196,8 +204,8 @@ struct _Found(Movable):
             instance_type=self.instance_type.copy(),
             region=self.region.copy(),
             state_file=self.state_file.copy(),
-            boot_deadline_ms=self.boot.or_else(_DEFAULT_BOOT_SECS) * 1000,
-            wall_cap_ms=self.wall.or_else(_DEFAULT_WALL_SECS) * 1000,
+            boot_deadline_ms=_millis(self.boot.or_else(_DEFAULT_BOOT_SECS)),
+            wall_cap_ms=_millis(self.wall.or_else(_DEFAULT_WALL_SECS)),
             spend_cap_cents=self.spend.or_else(_DEFAULT_SPEND_CENTS),
             mode=mode^,
         )

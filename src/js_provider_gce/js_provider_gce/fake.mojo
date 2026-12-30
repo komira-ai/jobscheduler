@@ -261,11 +261,8 @@ struct _State(Movable):
         return Optional[Int]()
 
     def remember(mut self, name: String, done: Operation):
-        """Keeps `done` as what a read of the operation `name` shows."""
-        for i in range(len(self.operations)):
-            if self.operations[i].key == name:
-                self.operations[i].operation = done.copy()
-                return
+        """Keeps `done` as what a read of the operation `name` shows. Every
+        operation has a number of its own, so `name` is never kept twice."""
         self.operations.append(_Seen(name, done.copy()))
 
     def insert(mut self, request: InsertRequest) raises ApiError -> Operation:
@@ -302,13 +299,8 @@ struct _State(Movable):
         done.status = OperationStatus.Done
         if failing:
             done.error_codes.append(failing.take())
-        var replaced = False
-        for i in range(len(self.request_ids)):
-            if self.request_ids[i].key == request.request_id.as_str():
-                self.request_ids[i].operation = answer.copy()
-                replaced = True
-        if not replaced:
-            self.request_ids.append(_Seen(request.request_id.as_str(), answer.copy()))
+        # A request id already kept returned above, so this one is new.
+        self.request_ids.append(_Seen(request.request_id.as_str(), answer.copy()))
         self.remember(answer.reference.name, done)
         return answer^
 

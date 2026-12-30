@@ -128,7 +128,7 @@ def test_a_leap_day_is_a_day_only_in_a_leap_year() raises:
     assert_equal(rfc3339_millis("2000-02-29T12:00:00Z").value(), Int64(951825600000))
     assert_false(Bool(rfc3339_millis("2027-02-29T00:00:00Z")))
     assert_false(Bool(rfc3339_millis("1900-02-29T00:00:00Z")))
-    assert_false(Bool(rfc3339_millis("2026-04-31T00:00:00Z")))
+    assert_false(Bool(rfc3339_millis("2026-11-31T00:00:00Z")))
 
 
 def test_a_date_time_carries_its_offset_and_a_fraction_kept_to_the_millisecond() raises:

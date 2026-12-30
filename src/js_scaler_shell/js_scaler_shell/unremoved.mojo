@@ -78,7 +78,9 @@ def decode(text: String) raises DecodeError -> List[String]:
     Raises:
         `DecodeError` for text that is not JSON, a version other than 1 (spelled
         `version Some(2), this reader reads 1`, or `None` for none), and a `hosts`
-        member that is missing or is not a list of text.
+        member that is missing or is not a list of text. The text of these two
+        refusals is this port's own (`missing field `hosts``, `invalid type: `hosts`
+        is not a list of text`); Rust returns serde's text, which names the value found.
     """
     var value = JsonValue()
     try:

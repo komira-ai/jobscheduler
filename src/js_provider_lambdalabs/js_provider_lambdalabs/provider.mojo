@@ -8,7 +8,9 @@
 # clock (`LambdaProvider[A, C]`) where Rust holds trait objects, and is a handle
 # over one shared state (`ArcPointer`), so a copy is the same provider. Each of
 # the three locks (the launch lock, the records, the key) is a komira
-# `SpinMutex` next to what it guards; no path raises while holding one. The
+# `SpinMutex` next to what it guards (a waiter yields, then sleeps in short steps, so
+# a lock held across a request does not burn a core per waiter); no path raises
+# while holding one. The
 # guard's times are the nanoseconds of the clock, and a wait the provider
 # answers is in milliseconds rounded up. `catalog` makes its call when it is
 # called and answers an already complete future. A warning that Rust logs from
@@ -229,10 +231,10 @@ struct LambdaProvider[A: LambdaApi, C: Clock](CapacityProvider, Copyable, Movabl
     def new(var api: Self.A, var clock: Self.C, var options: OptionTable, var config: ElasticConfig) -> Self:
         """A provider that calls `api`, reads time from `clock`, may use the
         instance types of `options` and obeys `config`."""
-        return Self(_state=ArcPointer[_Shared[Self.A, Self.C]](_Shared[Self.A, Self.C](api^, clock^, options^, config^)))
+        return Self(api^, clock^, options^, config^)
 
-    def __init__(out self, *, _state: ArcPointer[_Shared[Self.A, Self.C]]):
-        self._state = _state
+    def __init__(out self, var api: Self.A, var clock: Self.C, var options: OptionTable, var config: ElasticConfig):
+        self._state = ArcPointer[_Shared[Self.A, Self.C]](_Shared[Self.A, Self.C](api^, clock^, options^, config^))
 
     def launch_options(self, demand: Demand) raises ApiError -> List[Offer]:
         """Where `demand` can launch, best first: empty when no offer fits or

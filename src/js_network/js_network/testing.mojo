@@ -1,27 +1,21 @@
 # =============================================================================
-# testing.mojo: support for the tests of the package, not used in production.
+# testing.mojo: support for the tests of the package. It is built into the
+# library (it uses the canned server of `js_provider_lambdalabs`) but nothing in
+# production calls it.
 #
-# `serve(server, leg)` runs a leg (a client that makes its calls) on a second
-# thread while the calling thread steps a `CannedServer`, and returns when the
-# leg is done. The server gives up after 120 s with no connection to step, which
-# bounds a leg that never finishes. `ExchangeLeg` makes one request of an
-# `Exchange` and keeps its status, its body and the text of the failure;
-# `ModeLeg` makes one call of a `NetworkMode` and keeps what it gave. The
-# fixtures of the Tailscale tests are here too: a canned server with the four
-# routes of the API, the host, the launch, the client, and the mode over a
-# server and a clock.
+# `ExchangeLeg` makes one request of an `Exchange` and keeps its status, its body
+# and the text of the failure; `ModeLeg` makes one call of a `NetworkMode` and
+# keeps what it gave. Both are `ServerLeg`s, which `CannedServer.serve` runs on a
+# second thread while the calling thread steps the server. The fixtures of the
+# Tailscale tests are here too: a canned server with the four routes of the API,
+# the host, the launch, the client, and the mode over a server and a clock.
 # =============================================================================
 
-from std.memory import Pointer
-
-from atomic_alias import AtomicI64
-from clock import ManualClock, MonotonicClock
-from fork_join import ForkJoinBody, fork_join
+from clock import ManualClock
 from http_core.codec.types import HttpMethod
-from sync import Condvar
 
 from js_elastic import AcquireId, Artifact, HostName, SchedulerId, Secret
-from js_provider_lambdalabs import CannedServer, Reply
+from js_provider_lambdalabs import CannedServer, Reply, ServerLeg
 
 from .error import NetworkError
 from .http import Exchange
@@ -30,21 +24,7 @@ from .oauth import OAuthClient
 from .tailscale import TailscaleMode, TailscaleSettings
 from .tailscale_api import API_TIMEOUT_MS, TailscaleApi
 
-# One idle pause of the stepping thread.
-comptime _SLICE_NS: UInt64 = 1_000_000
-# Idle pauses after which the server gives up: 120 s.
-comptime _IDLE_LIMIT: Int = 120_000
-
-
-trait Leg:
-    """A client that makes its calls on the thread `serve` gives it."""
-
-    def run(mut self) raises:
-        """Makes the calls."""
-        ...
-
-
-struct ExchangeLeg(Leg, Movable):
+struct ExchangeLeg(ServerLeg):
     """One request of an `Exchange`. After `run`, `failure` holds the text of
     the error when the request failed, and `status` and `body` hold the
     answer when it did not."""
@@ -87,62 +67,6 @@ struct ExchangeLeg(Leg, Movable):
             self.body = answer.body.copy()
         except e:
             self.failure = Optional[String](String(e))
-
-
-struct _Stop(Movable):
-    var stop: AtomicI64
-
-    def __init__(out self):
-        self.stop = AtomicI64(Int64(0))
-
-
-struct _Duet[L: Leg, so: MutOrigin, lo: MutOrigin, fo: MutOrigin](ForkJoinBody):
-    # SAFETY: the pointers are built in `serve` from its `mut` arguments and a
-    # local, and the `fork_join` that runs both threads returns inside that
-    # frame; thread 0 alone uses the server, thread 1 alone the leg, and the
-    # flag is read and written only through its atomic.
-    var server: Pointer[CannedServer, Self.so]
-    var leg: Pointer[Self.L, Self.lo]
-    var flag: Pointer[_Stop, Self.fo]
-
-    def __init__(
-        out self,
-        server: Pointer[CannedServer, Self.so],
-        leg: Pointer[Self.L, Self.lo],
-        flag: Pointer[_Stop, Self.fo],
-    ):
-        self.server = server
-        self.leg = leg
-        self.flag = flag
-
-    def run(self, tid: Int) raises:
-        if tid == 0:
-            var idle = 0
-            var nap = Condvar()
-            while self.flag[].stop.load() == Int64(0):
-                if self.server[].step():
-                    idle = 0
-                    continue
-                idle += 1
-                if idle > _IDLE_LIMIT:
-                    raise Error("CannedServer: the client did not finish within 120 s")
-                _ = nap.wait_until(MonotonicClock(), MonotonicClock().now_ns() + _SLICE_NS)
-            return
-        try:
-            self.leg[].run()
-        finally:
-            _ = self.flag[].stop.fetch_add(Int64(1))
-
-
-def serve[L: Leg](mut server: CannedServer, mut leg: L) raises:
-    """Runs `leg` on a second thread while this thread steps `server`, and
-    returns once the leg is done."""
-    var flag = _Stop()
-    # SAFETY: `server`, `leg` and `flag` live in this frame past the
-    # `fork_join` below, which joins both threads before it returns.
-    var duet = _Duet(Pointer(to=server), Pointer(to=leg), Pointer(to=flag))
-    fork_join(duet, 2)
-    _ = duet^
 
 
 # The access token the default token route hands out.
@@ -276,7 +200,7 @@ comptime _CHECK: Int = 1
 comptime _FORGET: Int = 2
 
 
-struct ModeLeg[M: NetworkMode](Leg, Movable):
+struct ModeLeg[M: NetworkMode](ServerLeg):
     """One call of a mode: `prepare`, `check` or `forget`."""
 
     var mode: Self.M
@@ -310,7 +234,7 @@ struct ModeLeg[M: NetworkMode](Leg, Movable):
 
 def _call[M: NetworkMode](mut server: CannedServer, mode: M, op: Int, var launch: LaunchCtx) raises -> Outcome:
     var leg = ModeLeg[M](mode.copy(), op, launch^)
-    serve(server, leg)
+    server.serve(leg)
     return leg^.into_outcome()
 
 

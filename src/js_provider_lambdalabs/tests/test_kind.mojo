@@ -3,7 +3,7 @@
 # turned into a provider.
 #
 # The port of crates/js-provider-lambdalabs/tests/offline/kind.rs, all nine
-# tests by name. The key file is read through an injected `SecretFiles` and the
+# tests by name, and one test of the order of the row warnings. The key file is read through an injected `SecretFiles` and the
 # client is built and never used, so no test touches a network.
 #
 # The API assumed of `js_provider_lambdalabs.kind`:
@@ -29,7 +29,7 @@ from js_elastic import Acquired, Reason, Refusal, RefusalCode, SchedulerId
 from js_types import NVIDIA_A10, NVIDIA_A100, NVIDIA_H100
 
 from js_provider_lambdalabs import HttpApi
-from js_provider_lambdalabs.kind import Built, Context, DEFAULT_API_URL, Refused, SecretFiles, build
+from js_provider_lambdalabs.kind import Built, Context, DEFAULT_API_URL, Refused, SecretFiles, build, build_logging
 from js_provider_lambdalabs.rig import ask_as
 
 comptime _KEY_FILE = "/run/credentials/js/lambda-key"
@@ -320,6 +320,69 @@ def test_the_default_address_is_a_base_url() raises:
     assert_equal(_built(_with_key(_TYPES), False).gpus, UInt64(1))
 
 
+def test_a_pool_that_allows_no_machine_is_refused_naming_max_instances() raises:
+    """A pool whose most machines is 0 is refused naming `max_instances`, the
+    pool's field, whether the table has an `ssh_key` or none."""
+    for text in [_TYPES, _TYPES + '\nssh_key = "my-key"']:
+        var files = _files(_bytes(_SECRET + "\n"))
+        var ctx = Context[_Files, ManualClock](
+            scheduler=SchedulerId.new("sched-one"), max_machines=0, live=False, clock=ManualClock(), files=files^
+        )
+        var refused = Refused("", "")
+        var built = True
+        var table = _with_key(text)
+        try:
+            _ = build(table, ctx)
+        except why:
+            built = False
+            refused = why^
+        assert_false(built)
+        assert_equal(refused.field, "max_instances")
+        assert_equal(refused.reason, "max_machines must be above 0")
+
+
+def _refused_logging(table: TomlValue, ctx: Context[_Files, ManualClock], mut logged: List[String]) raises -> Refused:
+    """The refusal of `build_logging`; fails when the table was accepted."""
+    try:
+        _ = build_logging(table, ctx, logged)
+    except refused:
+        return refused^
+    raise Error("the table should be refused")
+
+
+def test_the_gpu_row_warnings_are_logged_before_the_config_key_or_address_can_refuse() raises:
+    """A table whose rows are accepted logs each warning, in row order, before
+    the config (`max_instances`), the key file or the `api_url` refuses it, so
+    the refused table has logged them; a table whose rows are refused has
+    logged none."""
+    var rows = 'types = [{ name = "gpu_1x_a100", gpu = 1 }, { name = "gpu_8x_a100", gpus = 2 }]\n'
+    var good = _context(_files(_bytes(_SECRET)), False)
+    var bad_key = _Files()
+    bad_key.add(_KEY_FILE, _bytes(_SECRET), "mode 0644, must be 0600 or 0400")
+    var none = Context[_Files, ManualClock](
+        scheduler=SchedulerId.new("sched-one"),
+        max_machines=0,
+        live=False,
+        clock=ManualClock(),
+        files=_files(_bytes(_SECRET)),
+    )
+    var logged = List[String]()
+    assert_equal(_refused_logging(_with_key(rows), none, logged).field, "max_instances")
+    assert_equal(len(logged), 2)
+    assert_true(logged[0].startswith("types[1] (gpu_1x_a100): "), logged[0])
+    assert_true(logged[1].startswith("types[2] (gpu_8x_a100): "), logged[1])
+    logged = List[String]()
+    assert_equal(_refused_logging(_with_key(rows), _context(bad_key, False), logged).field, "api_key_file")
+    assert_equal(len(logged), 2)
+    logged = List[String]()
+    assert_equal(_refused_logging(_with_key(rows + 'api_url = "ftp://x"'), good, logged).field, "api_url")
+    assert_equal(len(logged), 2)
+    logged = List[String]()
+    var bad_row = _with_key('types = [{ name = "gpu_1x_a100", gpu = 1 }, { name = "nope" }]')
+    assert_equal(_refused_logging(bad_row, good, logged).field, "types[2].name")
+    assert_equal(len(logged), 0)
+
+
 def main() raises:
     test_a_pool_floor_comes_from_the_catalog_table()
     test_a_pool_mixing_two_models_is_refused()
@@ -330,4 +393,6 @@ def main() raises:
     test_each_rule_of_the_types_names_its_row_and_field()
     test_the_key_file_is_read_through_the_reader_and_never_quoted()
     test_the_default_address_is_a_base_url()
+    test_the_gpu_row_warnings_are_logged_before_the_config_key_or_address_can_refuse()
+    test_a_pool_that_allows_no_machine_is_refused_naming_max_instances()
     print("test_kind: PASS")
