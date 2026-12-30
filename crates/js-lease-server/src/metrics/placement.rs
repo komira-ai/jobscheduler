@@ -89,6 +89,7 @@ pub(super) fn write(out: &mut String, seen: &Snapshot) {
     reports(out, &seen.hosts);
     fit(out, telemetry);
     checks(out, telemetry);
+    profiles(out, telemetry);
 }
 
 /// `value` written as `name`'s one series, when there is one, under its family lines.
@@ -325,4 +326,28 @@ fn checks(out: &mut String, telemetry: Option<&Telemetry>) {
     let help = "Of the checked runs, those that overran the peak their class's profile predicted: the profile held enough runs to score a prediction and the run's peak was more than a quarter above it. Counted besides the run's status.";
     let overruns = both.map(|(resource, counts)| (pair("resource", resource), counts.overran));
     series(out, ("js_curve_overruns_total", "counter", help), overruns);
+}
+
+/// What the class profiles hold against their budget, and the classes that went each way; only
+/// the family lines when the placer keeps no profiles (`--placement-curves off`).
+fn profiles(out: &mut String, telemetry: Option<&Telemetry>) {
+    let memory = telemetry.and_then(|telemetry| telemetry.profiles);
+    let help = "The bytes the class profiles the placer learned hold in the server's memory.";
+    let held = memory.map(|memory| memory.held_bytes);
+    scalar(out, "js_profile_held_bytes", "gauge", help, held);
+    let help = "The most bytes the class profiles may hold: a quarter of the server's memory limit, read at its start (the lower of the lowest memory.max of its cgroups and the host's MemTotal). No sample when no limit could be read and the profiles are not bounded.";
+    let budget = memory.and_then(|memory| memory.budget_bytes);
+    scalar(out, "js_profile_budget_bytes", "gauge", help, budget);
+    let help = "Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first).";
+    let dropped = memory.into_iter().flat_map(|memory| {
+        [
+            (pair("reason", "idle"), memory.released),
+            (pair("reason", "budget"), memory.evicted),
+        ]
+    });
+    series(
+        out,
+        ("js_profile_classes_dropped_total", "counter", help),
+        dropped,
+    );
 }

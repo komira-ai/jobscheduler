@@ -194,7 +194,7 @@ use teach::Held;
 
 pub use js_types::{SIZE_CLASS_LABEL, SIZE_FALLBACK_LABEL};
 pub use kind::KindCurves;
-pub use profile::Curves;
+pub use profile::{Curves, ProfileBudget};
 pub use stored::LoadedSizes;
 pub use teach::{BRIDGE_PAGES, Teaching};
 
@@ -203,6 +203,8 @@ pub(crate) use profile::ahead::{
     Ahead, CurveCache, FLAT_TERM_MS, PREDICTION_SLOT_MS, Resource, prediction_slots,
 };
 
+#[path = "sizes_budget.rs"]
+mod budget;
 #[cfg(test)]
 #[path = "sizes_curve_rig.rs"]
 pub(crate) mod curve_rig;

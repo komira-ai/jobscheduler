@@ -1,5 +1,7 @@
 //! The bound on the bytes the profiles hold: what a class counts, which classes go once the
 //! profiles pass it, and that a flood of classes of one run inside it evicts nothing.
+//! `sizes_profile_budget_tests.rs` holds the tests of the budget a server sets and of the
+//! background release.
 
 use std::collections::BTreeSet;
 
@@ -9,7 +11,7 @@ use js_types::MemorySeries;
 
 use super::super::tests::{bk, class, cpu_series, memory_series, run_with, sizes_with};
 use super::super::{ClassProfile, Profiles};
-use super::{Classes, PROFILE_BYTES, class_bytes};
+use super::{Classes, ProfileBudget, class_bytes};
 use crate::engine::rig::Tables;
 use crate::sizes::{Curves, JobSizes};
 
@@ -145,7 +147,8 @@ fn the_bound_holds_after_every_run_and_counts_every_class() {
 }
 
 /// Asserts that a mature class keeps its profiles while a flood of classes of one run each comes
-/// after it, as long as they all fit the bound: a class taught 70 runs of 128 s (CPU and
+/// after it, as long as they all fit the bound (the 256 MiB budget of a server of a 1 GiB memory
+/// limit): a class taught 70 runs of 128 s (CPU and
 /// memory), then 17,000 other classes taught one run of 10 s (more than the 16,384 classes the
 /// profiles were once held to), through the path a run's check takes ([`Profiles::learn`]), and
 /// the mature class still keeps its 64 runs, with every class kept and the bytes under the
@@ -154,6 +157,7 @@ fn the_bound_holds_after_every_run_and_counts_every_class() {
 #[test]
 fn a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() {
     let mut profiles = Profiles::default();
+    profiles.set_budget(ProfileBudget::of_memory_limit(1 << 30, 90));
     let teach = |profiles: &mut Profiles, n: u64, ended_ms: u64, points: &[u32]| {
         let series = RunSeries {
             granularity_secs: 1,
@@ -173,7 +177,8 @@ fn a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() {
     }
     let classes = &profiles.classes;
     assert_eq!(classes.len(), 17_001);
-    assert!(classes.bytes() <= PROFILE_BYTES);
+    assert!(classes.bytes() <= 256 << 20);
+    assert_eq!(classes.bound, 256 << 20);
     assert_counted(classes, "after the flood");
     let mature = classes.get(&key(0)).expect("the mature class is kept");
     assert_eq!(
@@ -182,18 +187,21 @@ fn a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() {
     );
 }
 
-/// The documented bound and what a class holds against it: 256 MiB; a class whose CPU and memory
+/// A budget of 256 MiB (a quarter of a server's 1 GiB memory limit) and what a class holds against
+/// it: a class whose CPU and memory
 /// profiles each keep 64 runs of 128 s or more holds under 117 KB (116,114 bytes), the 128-point
 /// series of its 64 runs of each resource (65,536 bytes of points and 6,144 of runs) included, where
 /// its profiles alone held under 45 KB; one whose 64 runs last past 1888 s, so that its memory spans
-/// hold all 56 spans of each run, holds under 132 KB (131,730 bytes), so the bound holds at least
+/// hold all 56 spans of each run, holds under 132 KB (131,730 bytes), so the budget holds at least
 /// 2,000 such classes; a class of one run of 42 s holds under 2.3 KB. The class sizes and the count are
 /// what the series raise them to: before a class kept its runs' series they were 45 KB, 61 KB, 4,400
-/// classes and 1.5 KB. Catches a bound or a class size that no longer matches the numbers the bound
-/// was sized from, memory spans left out of what a class holds, and series left out of it.
+/// classes and 1.5 KB. Catches a class size that no longer matches the numbers the docs give for
+/// it, memory spans left out of what a class holds, and series left out of it.
 #[test]
-fn the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds() {
-    assert_eq!(PROFILE_BYTES, 256 << 20);
+fn a_budget_of_256_mib_holds_2000_classes_at_the_most_a_class_holds() {
+    let budget = ProfileBudget::of_memory_limit(1 << 30, 90).bytes();
+    assert_eq!(budget, Some(256 << 20));
+    let budget = 256usize << 20;
     let tables = Tables::new();
     let mut sizes = sizes_with(Curves::Shadow);
     let both = |id: &str, class: &str, secs: usize| {
@@ -230,7 +238,7 @@ fn the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds() {
     // Its spans' 64 runs of 56 spans of 4 bytes are 14,336 bytes more than the 128 s class's, less
     // the 768 its memory series hold fewer (125 points of 4 bytes a run, not 128).
     assert!(bytes(&longest[0]) > bytes(&jobs[0]) + 13_000);
-    assert!(PROFILE_BYTES / bytes(&longest[0]) >= 2_000);
+    assert!(budget / bytes(&longest[0]) >= 2_000);
     assert!(bytes(&one) < 2_300, "{}", bytes(&one));
 }
 

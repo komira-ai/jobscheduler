@@ -70,8 +70,10 @@
 //!   pressure and OOM events, its swap in use, its agent's version, start time and memory
 //!   (none of the three for a lost host) and the hosts kept empty, the ratios of the runs freed while serving
 //!   against what they booked (`js_run_*`, histograms with the buckets of
-//!   [`js_sched_placer::telemetry::FIT_BOUNDS_PERMILLE`]) and the checks of those runs
-//!   (`js_curve_checks_total` by `resource` and `status`).
+//!   [`js_sched_placer::telemetry::FIT_BOUNDS_PERMILLE`]), the checks of those runs
+//!   (`js_curve_checks_total` by `resource` and `status`), and what the class profiles hold
+//!   against their budget, a share of the server's memory limit (`js_profile_held_bytes`,
+//!   `js_profile_budget_bytes`, and `js_profile_classes_dropped_total` by `reason`).
 //!   A scrape holds no lock of the
 //!   server's while it renders: the registry's is taken and dropped as `GET /v1/hosts`
 //!   takes it, and the job tables are read on the pool for blocking
