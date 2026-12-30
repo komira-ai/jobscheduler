@@ -15,7 +15,7 @@
 # in which keys are read.
 # =============================================================================
 
-from std.testing import assert_equal, assert_true
+from std.testing import assert_equal, assert_false, assert_true
 from toml import TomlValue, parse_toml
 
 from js_config.numbers import OsValue
@@ -362,9 +362,48 @@ def test_the_alert_keys_need_the_alert_address() raises:
     assert_equal(_refusal("alert_webhook_url = 5"), "server.alert_webhook_url: must be a string")
 
 
-def test_an_alert_address_is_kept_for_the_file_loader_to_refuse() raises:
+def test_an_alert_address_alone_is_kept_with_no_token_file_and_an_hour() raises:
+    """Asserts `read_alerts`: a URL alone gives AlertKeys with no token file
+    and the repeat of one hour (3600000 ms); no URL gives none.
+    Catches a repeat default other than an hour and a token file invented."""
     var s = _read('alert_webhook_url = "https://hooks.example/x"')
-    assert_equal(s.alert_webhook_url.value(), "https://hooks.example/x")
+    var alerts = s.alerts.value().copy()
+    assert_equal(alerts.webhook_url, "https://hooks.example/x")
+    assert_false(Bool(alerts.token_file))
+    assert_equal(alerts.repeat_after, UInt64(3600000))
+    assert_false(Bool(_read("").alerts))
+
+
+def test_the_token_file_and_the_repeat_are_kept_as_written() raises:
+    """Asserts the token file's path is kept as written (no check) and the
+    repeat is read in milliseconds, with the URL as given.
+    Catches a token file dropped (the old none) and a repeat left at the
+    default."""
+    var s = _read(
+        'alert_webhook_url = "https://h/x"\n'
+        'alert_webhook_token_file = "secrets/alert-token"\n'
+        'alert_repeat_after = "90s"'
+    )
+    var alerts = s.alerts.value().copy()
+    assert_equal(alerts.webhook_url, "https://h/x")
+    assert_equal(alerts.token_file.value(), "secrets/alert-token")
+    assert_equal(alerts.repeat_after, UInt64(90000))
+    var only_file = _read(
+        'alert_webhook_url = "https://h/x"\nalert_webhook_token_file = "t"'
+    ).alerts.value().copy()
+    assert_equal(only_file.token_file.value(), "t")
+    assert_equal(only_file.repeat_after, UInt64(3600000))
+    var only_repeat = _read(
+        'alert_webhook_url = "https://h/x"\nalert_repeat_after = "10m"'
+    ).alerts.value().copy()
+    assert_false(Bool(only_repeat.token_file))
+    assert_equal(only_repeat.repeat_after, UInt64(600000))
+
+
+def test_a_bad_alert_repeat_is_refused_even_with_a_url() raises:
+    """Asserts a repeat that is not a duration is refused with Rust's text
+    when the URL is given.
+    Catches a repeat read only when it is used."""
     assert_equal(
         _refusal(
             'alert_webhook_url = "https://h/x"\nalert_repeat_after = "soon"'
@@ -509,7 +548,9 @@ def main() raises:
     test_a_month_total_below_the_day_total_is_refused()
     test_a_spend_total_is_refused_when_not_a_decimal_above_zero()
     test_the_alert_keys_need_the_alert_address()
-    test_an_alert_address_is_kept_for_the_file_loader_to_refuse()
+    test_an_alert_address_alone_is_kept_with_no_token_file_and_an_hour()
+    test_the_token_file_and_the_repeat_are_kept_as_written()
+    test_a_bad_alert_repeat_is_refused_even_with_a_url()
     test_the_job_retention_keys_are_read_in_milliseconds()
     test_the_job_retention_keys_are_refused_with_what_they_must_be()
     test_the_sqlite_gate_needs_a_store()

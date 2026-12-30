@@ -62,13 +62,14 @@
 # `supervisor`, `xml` and `tar`, which src/js_mac_pool, src/js_mac_provision, src/js_supervise and
 # src/js_treestore depend on, and it is the first with async_rt's named fixed lanes, its named thread with join
 # and the timed receive of its bounded multi-producer queue (step K29 of docs/design/mojo-jobscheduler.md),
-# which src/js_agent_core's worker runs on. Only the pin above is read
+# which src/js_agent_core's worker runs on. It has `http_client`'s `HttpClientConfig.default_user_agent`, whose `None`
+# sends a request with no User-Agent line, which src/js_callback's sender uses. Only the pin above is read
 # (buildrules is one cell, and the root's pin wins). A bump is one change: this
 # line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
 # at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  commit_hash = f90b015fedd73e2bf1284ade15a7986d6ce8da4c
+  commit_hash = 5ff9fa8dc596f773d090c045613c4478edcce768
 
 # The farm's linux x86_64 worker property set, for buildrules, which reads it from this (the root)
 # cell. In CI, komira's farm-connect action (.github/workflows/farm.yml) writes it under

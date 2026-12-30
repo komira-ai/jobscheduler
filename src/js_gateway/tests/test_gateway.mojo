@@ -74,11 +74,11 @@ def _call(
     var check = Bearer(clients())
     var ctx = RequestContext.new()
     req.headers[String("authorization")] = "Bearer " + token
-    var refused = check.before(req, ctx)
-    if refused:
-        return refused.take()
     var rt = _Rt.new(NoopSink(_placeholder=UInt8(0)))
     ref reactor = rt.reactor()
+    var refused = check.before[_Rt](req, ctx, reactor)
+    if refused:
+        return refused.take()
     return gateway.dispatch_with_ctx[_Rt](reactor, req, ctx)
 
 

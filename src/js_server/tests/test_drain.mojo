@@ -46,6 +46,7 @@ from async_rt.runtime.io_lane import IoWork
 from async_rt.runtime.named_thread import NamedThread, ThreadBody
 from async_rt.runtime.wake_primitives import cpu_pause
 from async_rt.work_stealing.runtime import WorkStealingJoinHandle
+from async_rt.work_stealing.step_io import StepIo
 from async_rt.work_stealing.task_cell import (
     OUTCOME_CANCELLED,
     OUTCOME_DONE,
@@ -90,7 +91,7 @@ struct _Request(StealableTask):
         self.counts = counts
         self.holds = holds
 
-    def step(mut self) -> TaskStep[Int]:
+    def step(mut self, mut io: StepIo) -> TaskStep[Int]:
         if self.holds or not self.drain.draining():
             return TaskStep[Int].yielded()
         _ = self.counts[].finished.fetch_add(Int64(1))
