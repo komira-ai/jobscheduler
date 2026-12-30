@@ -128,6 +128,42 @@ export_file(
     visibility = ["//src/js_provider_lambdalabs:"],
 )
 
+# The fixture `firewall_ruleset.json`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/firewall_ruleset.json",
+    src = "tests/fixtures/firewall_ruleset.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
+# The fixture `firewall_rulesets.json`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/firewall_rulesets.json",
+    src = "tests/fixtures/firewall_rulesets.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
+# The fixture `host_prep_default.txt`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/host_prep_default.txt",
+    src = "tests/fixtures/host_prep_default.txt",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
+# The fixture `host_prep_small_disk.txt`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/host_prep_small_disk.txt",
+    src = "tests/fixtures/host_prep_small_disk.txt",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
 # The fixture `instance.json`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
 # exported by reference, so it stays at its path.
 export_file(
@@ -187,6 +223,33 @@ export_file(
 export_file(
     name = "tests/fixtures/instances_page_token.json",
     src = "tests/fixtures/instances_page_token.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
+# The fixture `launch.json`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/launch.json",
+    src = "tests/fixtures/launch.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
+# The fixture `ssh_key_generated.json`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/ssh_key_generated.json",
+    src = "tests/fixtures/ssh_key_generated.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_lambdalabs:"],
+)
+
+# The fixture `ssh_keys.json`, which the Mojo package src/js_provider_lambdalabs reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/ssh_keys.json",
+    src = "tests/fixtures/ssh_keys.json",
     mode = "reference",
     visibility = ["//src/js_provider_lambdalabs:"],
 )

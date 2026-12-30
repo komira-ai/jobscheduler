@@ -2,15 +2,14 @@
 # model.mojo: the typed answers.
 #
 # The port of the part of `model.rs` of the Rust crate js-provider-lambdalabs
-# that the watcher uses. Not here (step J30): the launch request, the firewall
-# ruleset and the ssh key.
+# that the watcher uses, and its launch request, firewall ruleset and ssh key.
 #
 # What differs from the Rust crate: `Instance.first_healthy` is milliseconds
 # since the Unix epoch (UTC), not a date-time; the text of a value is Rust's
 # `Debug` of it where the type has no `Display`.
 # =============================================================================
 
-from js_elastic import HostRef, HostStatus
+from js_elastic import HostRef, HostStatus, Secret
 from js_types._debug import debug_quoted
 
 
@@ -368,3 +367,135 @@ struct Instance(Copyable, Movable, Equatable, Writable):
                 writer.write(", ")
             writer.write(self.tags[i])
         writer.write("] }")
+
+
+struct LaunchRequest(Movable, Writable):
+    """What one launch asks for. The ssh key is one name: Lambda takes exactly
+    one. The user data can hold the network's secrets, so the request has no
+    copy and no equality, and its text form prints `***` for the data."""
+
+    # The region's code.
+    var region: String
+    # The instance type's name.
+    var instance_type: String
+    # The name of the ssh key the account holds, to put on the instance.
+    var ssh_key: String
+    # The name to give the instance (1 to 64 characters).
+    var name: String
+    # The tags to put on the instance.
+    var tags: List[Tag]
+    # What the instance boots with (cloud-init user data), delivered as it is;
+    # none sends no user data.
+    var user_data: Optional[Secret]
+    # The ids of the firewall rulesets to attach. A ruleset can only be attached
+    # at launch, and must be in the instance's region.
+    var firewall_ruleset_ids: List[String]
+
+    def __init__(
+        out self,
+        *,
+        var region: String,
+        var instance_type: String,
+        var ssh_key: String,
+        var name: String,
+        var tags: List[Tag],
+        var user_data: Optional[Secret],
+        var firewall_ruleset_ids: List[String],
+    ):
+        self.region = region^
+        self.instance_type = instance_type^
+        self.ssh_key = ssh_key^
+        self.name = name^
+        self.tags = tags^
+        self.user_data = user_data^
+        self.firewall_ruleset_ids = firewall_ruleset_ids^
+
+    def write_to(self, mut writer: Some[Writer]):
+        """Writes the request as Rust's `Debug` does, with `***` for the user
+        data."""
+        writer.write(
+            "LaunchRequest { region: ",
+            debug_quoted(self.region),
+            ", instance_type: ",
+            debug_quoted(self.instance_type),
+            ", ssh_key: ",
+            debug_quoted(self.ssh_key),
+            ", name: ",
+            debug_quoted(self.name),
+            ", tags: [",
+        )
+        for i in range(len(self.tags)):
+            if i > 0:
+                writer.write(", ")
+            writer.write(self.tags[i])
+        writer.write("], user_data: ")
+        if self.user_data:
+            writer.write("Some(***)")
+        else:
+            writer.write("None")
+        writer.write(", firewall_ruleset_ids: [")
+        for i in range(len(self.firewall_ruleset_ids)):
+            if i > 0:
+                writer.write(", ")
+            writer.write(debug_quoted(self.firewall_ruleset_ids[i]))
+        writer.write("] }")
+
+
+@fieldwise_init
+struct FirewallRuleset(Copyable, Movable, Equatable, Writable):
+    """A firewall ruleset of the account."""
+
+    # The id, which a launch names it by.
+    var id: String
+    # The name.
+    var name: String
+    # The region's code; a ruleset belongs to one region.
+    var region: String
+    # How many rules it holds. A ruleset with none lets nothing in.
+    var rules: Int
+
+    def __eq__(self, other: Self) -> Bool:
+        return (
+            self.id == other.id
+            and self.name == other.name
+            and self.region == other.region
+            and self.rules == other.rules
+        )
+
+    def __ne__(self, other: Self) -> Bool:
+        return not self == other
+
+    def write_to(self, mut writer: Some[Writer]):
+        """Writes the ruleset as Rust's `Debug` does."""
+        writer.write(
+            "FirewallRuleset { id: ",
+            debug_quoted(self.id),
+            ", name: ",
+            debug_quoted(self.name),
+            ", region: ",
+            debug_quoted(self.region),
+            ", rules: ",
+            self.rules,
+            " }",
+        )
+
+
+@fieldwise_init
+struct SshKey(Copyable, Movable, Equatable, Writable):
+    """An ssh key of the account. The private half, if the API made the key, is
+    never read."""
+
+    # The id.
+    var id: String
+    # The name, which a launch names it by.
+    var name: String
+
+    def __eq__(self, other: Self) -> Bool:
+        return self.id == other.id and self.name == other.name
+
+    def __ne__(self, other: Self) -> Bool:
+        return not self == other
+
+    def write_to(self, mut writer: Some[Writer]):
+        """Writes the key as Rust's `Debug` does."""
+        writer.write("SshKey { id: ", debug_quoted(self.id), ", name: ", debug_quoted(self.name), " }")
