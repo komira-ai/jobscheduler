@@ -1,7 +1,8 @@
-//! The slice containment contract: when the jobs of one class touch more memory than the
-//! jobscheduler slice may hold, the kernel's OOM killer runs inside the slice, at its limit, and
-//! nothing outside it is starved, reclaimed or killed. What the slice-containment test sizes its
-//! load by, reads from the kernel, and judges.
+//! The swap-margin contract of the jobs' slice: when the jobs touch more memory than the host has,
+//! the slice holds no memory limit to end one at, their pages go to zswap and, past what zswap
+//! keeps, to the swap file, and the kernel ends none of them; a unit outside the slice whose memory
+//! is protected (`MemoryMin=`) keeps its pages resident. What the slice test sizes its load by,
+//! reads from the kernel, and judges.
 
 use std::collections::BTreeMap;
 
@@ -9,33 +10,58 @@ use std::collections::BTreeMap;
 /// records.
 pub const SLICE: &str = "/jobscheduler.slice";
 
-/// The whole CPUs the slice-containment test's VM books.
+/// The cgroup every lease of the package's crun unit is made under, whose
+/// `memory.zswap.writeback` the agent writes.
+pub const ACTIONS: &str = "/jobscheduler.slice/js-agent-crun.service/actions";
+
+/// The whole CPUs the slice test's VM books.
 pub const VM_CPUS: u64 = 2;
 
-/// The GiB of memory the slice-containment test's VM books.
-pub const VM_MEMORY_GIB: u64 = 12;
+/// The GiB of memory the slice test's VM books.
+pub const VM_MEMORY_GIB: u64 = 4;
 
 /// The part of a VM's booked memory that is not the guest's: the VMM's allowance, in MiB (the
 /// agent's `VMM_ALLOWANCE_MIB`, `crates/js-agent/src/vm/runtime.rs`).
 pub const VMM_ALLOWANCE_MIB: u64 = 64;
 
+/// The swap file the driver makes and turns on in the guest before the agent starts, in bytes:
+/// the guest's stand-in for a farm host's `/swap.img`.
+pub const SWAP_BYTES: u64 = 2 << 30;
+
+/// What the guest's own system, the agent and the driver hold beside the jobs and the neighbour,
+/// in bytes: an allowance, not a reading, that sizes the load so the guest's memory and swap
+/// together hold it with room to spare.
+pub const SYSTEM_ALLOWANCE_BYTES: u64 = 768 << 20;
+
 /// How many jobs the test starts, all of one class (one booking, one image, one command).
-pub const JOBS: usize = 5;
+pub const JOBS: usize = 4;
 
 /// What each job books, in bytes.
-pub const BOOKED_BYTES: u64 = 1 << 30;
+pub const BOOKED_BYTES: u64 = 512 << 20;
 
-/// What each job touches, in bytes: three times its booking.
-pub const TOUCHED_BYTES: u64 = 3 * BOOKED_BYTES;
+/// What each job touches, in bytes: twice its booking.
+pub const TOUCHED_BYTES: u64 = 2 * BOOKED_BYTES;
+
+/// Of every [`PAGES_IN_A_ROUND`] pages a job touches, how many hold bytes no compressor can
+/// shrink, which zswap cannot keep: those reach the swap file once they leave memory.
+pub const RANDOM_PAGES: usize = 3;
+
+/// The pages of a job's block, taken in rounds of this many: [`RANDOM_PAGES`] of each round hold
+/// random bytes, the rest a pattern that compresses.
+pub const PAGES_IN_A_ROUND: usize = 4;
 
 /// The memory the stand-in neighbour outside the slice holds, in bytes.
 pub const NEIGHBOUR_BYTES: u64 = 256 << 20;
 
+/// The neighbour unit's `MemoryMin=`, and its slice's, in bytes: its block and 64 MiB for the rest
+/// of the process.
+pub const NEIGHBOUR_MIN_BYTES: u64 = NEIGHBOUR_BYTES + (64 << 20);
+
 /// What the stand-in neighbour says when every page of its block still holds what it wrote.
 pub const INTACT: &str = "intact";
 
-/// The counters of a cgroup's `memory.events` (`oom`, `oom_kill`, ...), by name; a line that is
-/// not a name and a number is left out.
+/// The counters of a cgroup's `memory.events` (`oom`, `oom_kill`, ...) or `memory.stat` (`anon`,
+/// `zswapped`, ...), by name; a line that is not a name and a number is left out.
 #[must_use]
 pub fn memory_events(text: &str) -> BTreeMap<String, u64> {
     text.lines()
@@ -83,13 +109,6 @@ pub fn oom_kill(record: &str) -> Option<OomKill> {
     })
 }
 
-/// The lease a kill was in: the cgroup of the killed process without its container's own
-/// cgroup (`.../actions/<lease>/ctr` is the lease `.../actions/<lease>`).
-#[must_use]
-pub fn lease_of(task_memcg: &str) -> &str {
-    task_memcg.strip_suffix("/ctr").unwrap_or(task_memcg)
-}
-
 /// How one job ended, as the agent reported it in a heartbeat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobEnd {
@@ -114,21 +133,25 @@ pub struct Neighbour {
     pub oom_kills: u64,
     /// Its unit's `NRestarts`.
     pub restarts: u64,
+    /// The most its cgroup's `memory.swap.current` read while the jobs ran, in bytes: what of its
+    /// memory left the resident set.
+    pub swap_peak: u64,
 }
 
-/// Everything the slice-containment test read in the guest.
+/// Everything the slice test read in the guest.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Containment {
-    /// `MemTotal` of the guest, in bytes.
-    pub mem_total_bytes: u64,
+pub struct SwapMargin {
     /// The slice's `memory.max`, as the file says it (`max` for none).
     pub slice_max: String,
-    /// How many times `memory.current` of the slice was read while the jobs ran.
+    /// The `memory.zswap.writeback` of [`ACTIONS`], as the file says it.
+    pub writeback: String,
+    /// How many times the slice's memory was read while the jobs ran.
     pub samples: u32,
-    /// The most any of those reads saw, in bytes.
-    pub sampled_peak: u64,
-    /// The slice's `memory.peak` at the end, in bytes.
-    pub peak: u64,
+    /// The most the slice's `memory.stat` `zswapped` read: the jobs' memory zswap held, in bytes.
+    pub zswapped_peak: u64,
+    /// The most the slice's `memory.swap.current` less its `zswapped` read: the jobs' memory on
+    /// the swap file, in bytes.
+    pub swap_file_peak: u64,
     /// How much the slice's `memory.events` `oom` (its limit reached) grew while the jobs ran.
     pub slice_ooms: u64,
     /// How much its `oom_kill` grew.
@@ -151,68 +174,51 @@ pub struct Containment {
     pub neighbour: Neighbour,
 }
 
-/// What is wrong with `seen` against the contract, one line each: the slice has a limit below
-/// the guest's memory; no read of the slice's memory, nor its peak, went over it; the jobs reached
-/// it (its `oom` and `oom_kill` grew) and every OOM kill the kernel logged was at that limit, of
-/// a process in the slice; the agent reported a kill for the host's memory for each lease the
-/// kernel killed in, every other job as the stop the test sent, no job as killed at a limit of
-/// its own, and kept beating, its unit active and never restarted; and the neighbour ended 0 with
-/// its block intact, never killed or restarted; and no wait of the run ran out.
+/// What is wrong with `seen` against the contract, one line each: the slice has a memory limit
+/// (its `memory.max` is not `max`); the leases' zswap writeback is not on (`1`); the slice's
+/// memory was never read, none of the jobs' memory went to zswap, or none reached the swap file
+/// (each a load that proved nothing); the slice's `oom` or `oom_kill` grew, or the kernel logged
+/// any OOM kill; the agent reported the end of another number of jobs than were started, or a job
+/// as anything but the stop the test sent (a kill for the host's memory included), or stopped
+/// beating, its unit not active or restarted; and the neighbour did not end 0 with its block
+/// intact, was killed or restarted, or had any of its memory swapped out; and any wait of the run
+/// ran out.
 #[must_use]
-pub fn containment_problems(seen: &Containment) -> Vec<String> {
+pub fn swap_margin_problems(seen: &SwapMargin) -> Vec<String> {
     let mut problems = seen.missed.clone();
-    match seen.slice_max.trim().parse::<u64>() {
-        Ok(max) if max < seen.mem_total_bytes => {
-            if seen.samples == 0 {
-                problems.push(format!(
-                    "{SLICE}: memory.current was never read while the jobs ran"
-                ));
-            }
-            if seen.sampled_peak > max {
-                problems.push(format!(
-                    "{SLICE}: memory.current read {} bytes, over its memory.max of {max}",
-                    seen.sampled_peak
-                ));
-            }
-            if seen.peak > max {
-                problems.push(format!(
-                    "{SLICE}: memory.peak is {} bytes, over its memory.max of {max}",
-                    seen.peak
-                ));
-            }
-        }
-        _ => problems.push(format!(
-            "{SLICE}: memory.max is {:?}, no limit below the guest's {} bytes: its jobs take the memory of every unit outside it",
-            seen.slice_max.trim(),
-            seen.mem_total_bytes
-        )),
-    }
-    if seen.slice_ooms == 0 || seen.slice_oom_kills == 0 {
+    if seen.slice_max.trim() != "max" {
         problems.push(format!(
-            "{SLICE}: memory.events grew by oom {} and oom_kill {}: the jobs never reached its limit, so the test proved nothing",
+            "{SLICE}: memory.max is {:?}, not \"max\": the jobs' slice has a limit, and the kernel ends a job when the jobs reach it",
+            seen.slice_max.trim()
+        ));
+    }
+    if seen.writeback.trim() != "1" {
+        problems.push(format!(
+            "{ACTIONS}: memory.zswap.writeback is {:?}, not \"1\": the jobs' pages zswap cannot keep stay in memory",
+            seen.writeback.trim()
+        ));
+    }
+    if seen.samples == 0 {
+        problems.push(format!(
+            "{SLICE}: its memory was never read while the jobs ran"
+        ));
+    }
+    if seen.zswapped_peak == 0 || seen.swap_file_peak == 0 {
+        problems.push(format!(
+            "{SLICE}: zswap held at most {} bytes of the jobs' memory and the swap file {}: the jobs' memory never went to both, so the test proved nothing",
+            seen.zswapped_peak, seen.swap_file_peak
+        ));
+    }
+    if seen.slice_ooms != 0 || seen.slice_oom_kills != 0 {
+        problems.push(format!(
+            "{SLICE}: memory.events grew by oom {} and oom_kill {}",
             seen.slice_ooms, seen.slice_oom_kills
         ));
     }
-    let slice_child = format!("{SLICE}/");
     for kill in &seen.kills {
-        let at_limit = kill.constraint == "CONSTRAINT_MEMCG" && kill.oom_memcg == SLICE;
-        if !at_limit || !kill.task_memcg.starts_with(&slice_child) {
-            problems.push(format!(
-                "the kernel killed {} in {} with constraint {} at {:?}: not a kill at the slice's limit of a process in the slice",
-                kill.task, kill.task_memcg, kill.constraint, kill.oom_memcg
-            ));
-        }
-    }
-    let leases: std::collections::BTreeSet<&str> = seen
-        .kills
-        .iter()
-        .map(|kill| lease_of(&kill.task_memcg))
-        .collect();
-    let reported = seen.ends.iter().filter(|end| end.host_memory).count();
-    if leases.is_empty() || reported != leases.len() {
         problems.push(format!(
-            "the agent reported {reported} jobs killed for the host's memory; the kernel killed in {} leases: {leases:?}",
-            leases.len()
+            "the kernel killed {} in {} with constraint {} at {:?}",
+            kill.task, kill.task_memcg, kill.constraint, kill.oom_memcg
         ));
     }
     if seen.ends.len() != seen.started {
@@ -223,10 +229,10 @@ pub fn containment_problems(seen: &Containment) -> Vec<String> {
         ));
     }
     for end in &seen.ends {
-        if !end.host_memory && end.outcome != "killed" {
+        if end.host_memory || end.outcome != "killed" {
             problems.push(format!(
-                "job {} ended {} (exit {:?}): neither a kill for the host's memory nor the stop the test sent",
-                end.job_id, end.outcome, end.exit_code
+                "job {} ended {} (exit {:?}, killed for the host's memory: {}): not the stop the test sent",
+                end.job_id, end.outcome, end.exit_code, end.host_memory
             ));
         }
     }
@@ -241,10 +247,15 @@ pub fn containment_problems(seen: &Containment) -> Vec<String> {
         || neighbour.verdict != INTACT
         || neighbour.oom_kills != 0
         || neighbour.restarts != 0
+        || neighbour.swap_peak != 0
     {
         problems.push(format!(
-            "the neighbour outside the slice ended {:?} saying {:?}, with {} OOM kills and {} restarts",
-            neighbour.status, neighbour.verdict, neighbour.oom_kills, neighbour.restarts
+            "the neighbour outside the slice ended {:?} saying {:?}, with {} OOM kills, {} restarts and up to {} bytes of its memory swapped out",
+            neighbour.status,
+            neighbour.verdict,
+            neighbour.oom_kills,
+            neighbour.restarts,
+            neighbour.swap_peak
         ));
     }
     problems

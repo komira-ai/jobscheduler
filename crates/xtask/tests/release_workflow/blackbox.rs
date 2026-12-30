@@ -867,27 +867,23 @@ fn the_vm_tests_are_booked_only_where_the_farm_books_vms() {
 }
 
 /// Asserts that a black-box test the released server fails is held out of the suite in its own
-/// list, run by name through its own suite: the repository's two held-out tests pass; and that
-/// each change below is refused: a held-out test named in the suite's list too (so the release
-/// gate would wait on it), a held-out test dropped from its list (then it belongs in the suite),
-/// the held-out list out of order or naming what is no `blackbox_test`, the list gone, and its
-/// suite gone.
+/// list, run by name through its own suite: the repository's held-out test passes; and that each
+/// change below is refused: a held-out test named in the suite's list too (so the release gate
+/// would wait on it), a held-out test dropped from its list (then it belongs in the suite), the
+/// held-out list out of order, naming a test twice or naming what is no `blackbox_test`, the list
+/// gone, and its suite gone.
 #[test]
 fn a_held_out_test_runs_by_name_and_no_release_waits_for_it() {
     let buck = root_buck();
     let bucks = package_bucks();
     assert_eq!(
         suite_list(&buck, HELD_LIST),
-        Some(vec![
-            "//crates/js-server-blackbox:placer".to_owned(),
-            "//crates/js-server-blackbox:recorded".to_owned(),
-        ])
+        Some(vec!["//crates/js-server-blackbox:recorded".to_owned()])
     );
     let changed = |from: &str, to: &str| {
         assert!(buck.contains(from), "{from:?}");
         buck.replacen(from, to, 1)
     };
-    let placer = "    \"//crates/js-server-blackbox:placer\",\n";
     let recorded = "    \"//crates/js-server-blackbox:recorded\",\n";
     let restart = "    \"//crates/js-server-blackbox:restart\",\n";
     assert_eq!(
@@ -897,16 +893,27 @@ fn a_held_out_test_runs_by_name_and_no_release_waits_for_it() {
         )]
     );
     assert_eq!(
-        suite_problems(&changed(placer, ""), &bucks),
+        suite_problems(&changed(recorded, ""), &bucks),
         [format!(
-            "{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:placer"
+            "{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:recorded"
         )]
     );
-    let swapped = changed(placer, "").replacen(recorded, &format!("{recorded}{placer}"), 1);
+    let placer = "    \"//crates/js-server-blackbox:placer\",\n";
     assert_eq!(
-        suite_problems(&swapped, &bucks),
+        suite_problems(&changed(recorded, &format!("{recorded}{placer}")), &bucks),
+        [
+            format!(
+                "{HELD_LIST} is not sorted without a repeat: [\"//crates/js-server-blackbox:recorded\", \"//crates/js-server-blackbox:placer\"]"
+            ),
+            format!(
+                "{SUITE_LIST} names //crates/js-server-blackbox:placer, which {HELD_LIST} holds out of the suite"
+            ),
+        ]
+    );
+    assert_eq!(
+        suite_problems(&changed(recorded, &format!("{recorded}{recorded}")), &bucks),
         [format!(
-            "{HELD_LIST} is not sorted without a repeat: [\"//crates/js-server-blackbox:recorded\", \"//crates/js-server-blackbox:placer\"]"
+            "{HELD_LIST} is not sorted without a repeat: [\"//crates/js-server-blackbox:recorded\", \"//crates/js-server-blackbox:recorded\"]"
         )]
     );
     assert_eq!(
@@ -928,7 +935,6 @@ fn a_held_out_test_runs_by_name_and_no_release_waits_for_it() {
         ),
         [
             format!("BUCK has no list {HELD_LIST} of one quoted label to a line"),
-            format!("{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:placer"),
             format!("{SUITE_LIST} misses the blackbox_test //crates/js-server-blackbox:recorded"),
         ]
     );

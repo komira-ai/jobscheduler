@@ -1,16 +1,12 @@
 # The placement replay gate's baseline for the evening (docs/design/placement-replay.md,
-# section 4): the figures the replay of that part of placement.runs.gz gives at the placer of the
-# change that wrote them. A change that moves them past their tolerance writes the figures its run
-# prints here, and says in its pull request why they moved.
-#
-# They are the figures of the placer that charges a job at least the lower bound its own class's
-# cancelled runs measured. Host-2 stands above its capacity plus its swap for 5 s between 20:20Z
-# and 20:24Z, by 0.2 GiB: the debt no change may grow. The placer before it gave 90 s on host-1.
-over_memory_host_secs 1235
-most_over_memory_mib 65710
-over_swap_host_secs 5
-over_cpu_host_secs 1305
-room_job_secs 60180
-wait_job_secs 80132
+# section 4): the figures the replay of that part of placement.runs.gz gives on main. A change that
+# moves them past their tolerance writes the figures its run prints here, and says in its pull
+# request why they moved.
+over_memory_host_secs 1215
+most_over_memory_mib 64219
+over_swap_host_secs 0
+over_cpu_host_secs 1345
+room_job_secs 60450
+wait_job_secs 74547
 never_placed 0
 makespan_secs 14574

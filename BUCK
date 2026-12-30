@@ -64,6 +64,9 @@ BLACKBOX_TESTS = [
     # The released js-lease-server's queue: order by class, backfill under load, and its store's
     # cost a heartbeat.
     "//crates/js-queue-blackbox:released_blackbox",
+    # The released js-lease-server's placement: bookings follow the taught curves at every
+    # placement of three bursts.
+    "//crates/js-server-blackbox:placer",
     # The released js-lease-server's restart: the classes booked by curve, and a class's booking,
     # are the same at the first readiness after a SIGTERM and a start over the same store.
     "//crates/js-server-blackbox:restart",
@@ -81,8 +84,9 @@ BLACKBOX_VM_TESTS = [
     # The host's contract: the host memory the agent reports leaves out what the kernel can take
     # back (its reclaimable slab and page cache).
     "//crates/js-blackbox:memory_reading",
-    # The host's contract: jobs of one class over their booking stay inside the package's slice,
-    # and a unit outside it is neither reclaimed nor killed.
+    # The host's contract: jobs that together hold more than the host's memory go to zswap and the
+    # swap file, none is killed, and a unit outside the package's slice is neither reclaimed nor
+    # killed.
     "//crates/js-blackbox:slice_containment",
     # The released agent in jobs mode, from its packaged unit: jobs given through the job service
     # end as they ran with crun (their exit, output, failure and cancel), and a job's provider
@@ -94,10 +98,6 @@ BLACKBOX_VM_TESTS = [
 # in sorted order, each with the issue that brings it back into BLACKBOX_TESTS: `buck2 test
 # //:blackbox_held` runs them by name, and no release waits for them.
 BLACKBOX_HELD_TESTS = [
-    # The released js-lease-server's placement: bookings follow the taught curves at every
-    # placement of three bursts. Held out: komira-ai/jobscheduler#1591 (a young burst job booked
-    # below its long run).
-    "//crates/js-server-blackbox:placer",
     # The released js-lease-server's placement on the farm's recorded evening burst: no host holds
     # more than its memory past half a minute, and the server starts nine in ten of the runs the
     # farm had started by the close. Held out: komira-ai/jobscheduler#1591 (the burst packs a host
@@ -145,6 +145,7 @@ filegroup(
         "//src/js_agent_core:js_agent_core",
         "//src/js_agent_engine:js_agent_engine",
         "//src/js_agent_host:js_agent_host",
+        "//src/js_agent_service:js_agent_service",
         "//src/js_alert:js_alert",
         "//src/js_bundle:js_bundle",
         "//src/js_bundle_cli:js-bundle",

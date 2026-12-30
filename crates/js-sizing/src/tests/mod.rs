@@ -4,6 +4,7 @@
 mod calibration;
 mod class_curve;
 mod class_curve_convert;
+mod class_curve_young;
 mod cpu;
 mod curve;
 mod fixtures;

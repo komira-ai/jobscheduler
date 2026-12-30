@@ -2,7 +2,8 @@
 //! at an age, its term of one resource at each moment ahead of it ([`JobSizes::ahead_of`]).
 //!
 //! The term is the class's curve read from the job's age ([`js_sizing::ClassCurve::at`]): at each
-//! moment, the mean of the kept runs still running then, weighted by how recently each ended, so
+//! moment, over the kept runs still running then, weighted by how recently each ended, their mean
+//! for CPU and, for memory, the largest mean over the runs at least as long as one of them, so
 //! what a job is charged at a moment of its age does not change as it ages. CPU in millicores,
 //! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling.
 //!
