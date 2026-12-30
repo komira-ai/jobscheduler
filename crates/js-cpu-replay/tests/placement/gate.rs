@@ -116,6 +116,20 @@ pub(crate) fn judge(report: &Report, baseline: &BTreeMap<String, u64>) -> Vec<St
             ));
         }
     }
+    let dropped = report
+        .profiles
+        .filter(|profiles| profiles.released + profiles.evicted + profiles.over_budget_total > 0);
+    if let Some(profiles) = dropped {
+        failures.push(format!(
+            "the placer let go {} class profiles ({} released, {} evicted) and held more than its \
+             budget {} times: the classes the replay places do not fit the bound the server applies, \
+             and a class let go books flat",
+            profiles.released + profiles.evicted,
+            profiles.released,
+            profiles.evicted,
+            profiles.over_budget_total
+        ));
+    }
     if let Some(ms) = report.overflowed_ms {
         failures.push(format!(
             "{} runs waited at once at {} UTC, past the replay's bound, and it stopped there: \
