@@ -10,11 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, Needs};
+use js_sizing::JobCurve;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources};
 
 use super::super::curve_room::LiveJob;
-use super::{FRESH_MS, slot, spacing_ms};
+use super::{FRESH_MS, Waiting, slot, spacing_ms};
 use crate::curves::{
     CurveSettings, Errors, HostErrors, MemoryCurveHosts, RECORD_OFFSETS_MS, RecordDefinition,
     RecordResource, SumView,
@@ -225,27 +226,82 @@ fn a_walk_keeps_a_prediction_only_when_the_last_at_the_offset_is_its_spacing_old
     assert_eq!((both.0.pairs, both.0.signed), (2, 12_800_000_000));
 }
 
-/// Asserts a placement on a host drops what it waits for: a job placed by the walk 1 s after the
-/// one that kept the predictions (a named job of 10 GiB, which the room of 20 GiB takes) means a
-/// reading of 6 000 000 000 2 s after the first walk (the moment of the prediction for now) meets nothing,
-/// where the same reading with no placement is recorded, 1 000 000 000 above. Catches a reading compared
-/// with a prediction that did not charge the job placed since.
+/// Asserts a job the walk places on a host joins the memory predictions the host keeps by what the
+/// walk charges it, so each is still met by its reading: a named job of 10 GiB (10 737 418 240
+/// bytes, charged that for its life), which the room of 20 GiB takes 1 s after the walk that kept
+/// the predictions, raises each by 10 GiB, and readings 2 s, 61 s, 300 s and 900 s after that walk
+/// are recorded against [`PREDICTED`] plus 10 GiB at the offsets now, 60 s, 300 s and 900 s, by
+/// both definitions. With no placement the same first reading is recorded against [`READ`] alone.
+/// Catches a placement that drops the host's memory predictions (no reading 60, 300 or 900 s
+/// ahead of a busy host is ever recorded), and a reading compared with a prediction that did not
+/// charge the job placed since.
 #[test]
-fn a_placement_on_the_host_drops_its_waiting_predictions() {
+fn a_placement_by_the_walk_raises_the_host_s_memory_predictions_by_the_job_s_charge() {
+    const NAMED: u64 = 10 * GIB;
     let tables = Tables::new();
-    let needs = Needs::Shape(Resources::new(1_000, 10 * GIB, 0, None).unwrap());
+    let needs = Needs::Shape(Resources::new(1_000, NAMED, 0, None).unwrap());
     let waiting = tables.submit_with("named-job", needs, 600);
     let mut engine = walked();
     let placed = walk(&mut engine, std::slice::from_ref(&waiting), NOW_MS + 1_000);
     assert_eq!(placed, BTreeMap::from([(waiting.id.clone(), host("a"))]));
-    hear(&mut engine, 6_000_000_000, NOW_MS + 2_000);
-    assert_eq!(recorded(&engine), HostErrors::default());
+    let reads = [6_000_000_000, 16_000_000_000, 11_000_000_000, 9_000_000_000];
+    let after_ms = [2_000, 61_000, 300_000, 900_000];
+    for (offset, (read, after)) in reads.into_iter().zip(after_ms).enumerate() {
+        hear(&mut engine, read, NOW_MS + after);
+        let seen = pairs_of(&recorded(&engine), offset);
+        assert_eq!(seen, met(&[read], PREDICTED[offset] + NAMED), "{offset}");
+    }
+    let first = met(&[6_000_000_000], READ + NAMED);
+    assert_eq!(first.0.signed, -4_737_418_240);
     let mut control = walked();
     walk(&mut control, &[], NOW_MS + 1_000);
     hear(&mut control, 6_000_000_000, NOW_MS + 2_000);
     let one = met(&[6_000_000_000], READ);
     assert_eq!(pairs_of(&recorded(&control), 0), one);
     assert_eq!(one.0.signed, 1_000_000_000);
+}
+
+/// Asserts what a placement does to the predictions a host keeps: of a host that kept, at 0, a CPU
+/// and a memory prediction at each offset, a job placed at 30 s whose memory is charged 10 bytes
+/// for its first 200 s, 40 for the next 100 s and nothing after raises the memory predictions by
+/// 10 (the moment now, past at the placement, read at age 0), 10 (60 s, age 30 s), 40 (300 s, age
+/// 270 s) and 0 (900 s, past the curve's end), by both definitions alike, and drops every CPU
+/// prediction, so that the next walk keeps a CPU prediction at every offset again. Catches the
+/// curve read at the offset rather than at the moment less the placement's time, a moment already
+/// past read at a wrapped age, CPU predictions kept although they do not charge the job placed
+/// since, and a definition left unraised.
+#[test]
+fn a_placement_raises_each_memory_prediction_by_the_curve_at_its_moment_and_drops_the_cpu() {
+    let mut waiting = Waiting::default();
+    let all = [true; RECORD_OFFSETS_MS.len()];
+    waiting.keep(RecordResource::Cpu, (0, all), ([1; 4], [2; 4]));
+    waiting.keep(
+        RecordResource::Memory,
+        (0, all),
+        ([10, 20, 30, 40], [11, 21, 31, 41]),
+    );
+    waiting.placed(30_000, &JobCurve::new(100_000, 0, vec![10, 10, 40]));
+    let memory: Vec<(u64, u64, u64)> = (0..RECORD_OFFSETS_MS.len())
+        .flat_map(|offset| waiting.queues[slot(RecordResource::Memory, offset)].iter())
+        .map(|predicted| (predicted.for_ms, predicted.ended0, predicted.survivor))
+        .collect();
+    assert_eq!(
+        memory,
+        [
+            (0, 20, 21),
+            (60_000, 30, 31),
+            (300_000, 70, 71),
+            (900_000, 40, 41)
+        ]
+    );
+    for offset in 0..RECORD_OFFSETS_MS.len() {
+        assert!(waiting.queues[slot(RecordResource::Cpu, offset)].is_empty());
+    }
+    assert_eq!(waiting.due(RecordResource::Cpu, 30_000), all);
+    assert_eq!(
+        waiting.due(RecordResource::Memory, 30_000),
+        [true, true, true, false]
+    );
 }
 
 /// A job `keeper` on `a` that books nothing of memory, has no class, and started 60 s before

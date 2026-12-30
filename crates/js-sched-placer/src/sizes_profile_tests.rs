@@ -268,7 +268,8 @@ fn shadow_learns_each_class_and_logs_one_line_per_run_freed() {
              cpu_mean_millicores=1000 cpu_peak_millicores=1000 cpu_overruns=0 \
              cpu_usable_series=1 memory=\"learned\" \
              memory_runs=1 memory_shaped=false memory_mean_mib=1024 memory_peak_mib=1024 \
-             cpu_recorded_mean_millicores=1000 cpu_squeeze_permille=1000"
+             cpu_recorded_mean_millicores=1000 cpu_squeeze_permille=1000 \
+             memory_peak_offset_ms=0"
         ),
         format!(
             "{PREFIX} job=a1 class=a cpu=\"learned\" cpu_runs=2 cpu_shaped=false \
@@ -276,14 +277,15 @@ fn shadow_learns_each_class_and_logs_one_line_per_run_freed() {
              cpu_overruns=0 cpu_usable_series=2 \
              memory=\"learned\" memory_runs=2 memory_shaped=false memory_mean_mib=1024 \
              memory_level_mib=1024 memory_peak_mib=1024 cpu_recorded_mean_millicores=1000 \
-             cpu_squeeze_permille=1000"
+             cpu_squeeze_permille=1000 memory_peak_offset_ms=0"
         ),
         format!(
             "{PREFIX} job=b0 class=b cpu=\"learned\" cpu_runs=1 cpu_shaped=false \
              cpu_mean_millicores=2000 cpu_peak_millicores=2000 cpu_overruns=0 \
              cpu_usable_series=1 memory=\"learned\" \
              memory_runs=1 memory_shaped=false memory_mean_mib=2048 memory_peak_mib=2048 \
-             cpu_recorded_mean_millicores=2000 cpu_squeeze_permille=1000"
+             cpu_recorded_mean_millicores=2000 cpu_squeeze_permille=1000 \
+             memory_peak_offset_ms=0"
         ),
     ];
     assert_eq!(lines.checked(), expected);
@@ -442,7 +444,8 @@ fn a_run_that_did_not_succeed_is_not_learned() {
     assert_eq!(
         lines.checked(),
         [format!(
-            "{PREFIX} job=f0 class=f cpu=\"not-a-success\" memory=\"not-a-success\""
+            "{PREFIX} job=f0 class=f cpu=\"not-a-success\" memory=\"not-a-success\" \
+             memory_peak_offset_ms=0"
         )]
     );
     assert_eq!(sizes.profiles.as_ref().unwrap().classes.len(), 0);
@@ -739,5 +742,56 @@ fn the_engine_builds_its_history_with_the_curves_setting() {
         };
         let mut engine = Engine::build(settings, at(0));
         assert_eq!(engine.sizes().profiles.is_some(), kept, "{curves:?}");
+    }
+}
+
+/// Asserts that the check line ends with where the run's memory peak came: a run whose memory
+/// series, a point a second, holds 512, 2048, 1024, 2048 and 256 MiB is learned and logs, last,
+/// `memory_peak_offset_ms=1000`, the first of its two points of 2048 MiB; a run with no
+/// memory series, and one whose series has no point, log no offset. Catches the offset of the
+/// last point of the peak, an offset in points rather than milliseconds, and an offset logged for
+/// a run that measured no memory.
+#[test]
+fn the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak() {
+    let (lines, _guard) = capture();
+    let tables = Tables::new();
+    let mut sizes = sizes_with(Curves::Shadow);
+    let peaked = (
+        Some(cpu_series(&[16; 5], false)),
+        Some(memory_series(&[512, 2048, 1024, 2048, 256], false)),
+    );
+    let runs = [
+        run_with(&tables, ("o0", "o"), 0, peaked, |_| {}),
+        run_with(
+            &tables,
+            ("o1", "o"),
+            0,
+            (Some(cpu_series(&[16; 5], false)), None),
+            |_| {},
+        ),
+        run_with(
+            &tables,
+            ("o2", "o"),
+            0,
+            (
+                Some(cpu_series(&[16; 5], false)),
+                Some(memory_series(&[], false)),
+            ),
+            |_| {},
+        ),
+    ];
+    for job in &runs {
+        sizes.freed_run(job.clone(), bk());
+    }
+    let logged = lines.checked();
+    assert_eq!(logged.len(), 3);
+    assert!(logged[0].contains(" memory=\"learned\" "), "{}", logged[0]);
+    assert!(
+        logged[0].ends_with(" cpu_squeeze_permille=1000 memory_peak_offset_ms=1000"),
+        "{}",
+        logged[0]
+    );
+    for line in &logged[1..] {
+        assert!(!line.contains("memory_peak_offset_ms"), "{line}");
     }
 }
