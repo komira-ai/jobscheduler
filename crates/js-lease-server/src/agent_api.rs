@@ -132,6 +132,7 @@ use self::host_cert::{CertifiedHost, HOST_CERTIFICATE_REQUIRED};
 use crate::admit::{reports_dispatch_poll, reports_held_beat};
 use crate::agents::Agents;
 use crate::api::{BODY_LIMIT, Peer};
+use crate::host_lane::on_host_lane;
 use crate::job_loss;
 use crate::job_store::ServerJobs;
 use crate::job_whole;
@@ -225,8 +226,19 @@ pub(crate) async fn serve_hello(
 /// The hello of the host a certificate names (`certified`), from the credential the
 /// certificate gives (`who`): the hello must name the certificate's host, is admitted into the
 /// pool it names, and may move a host that is not live onto the certificate's credential
-/// ([`host_cert`]).
+/// ([`host_cert`]). Its store work runs on the host lane, as everything under the gate of the
+/// host writes ([`crate::host_lane`]).
 async fn serve_hello_in(
+    agents: &Arc<Agents>,
+    given: (Credential, &CertifiedHost),
+    body: Result<Bytes, BytesRejection>,
+    between: &(dyn Fn() + Sync),
+) -> Result<Json<Welcome>, Refused> {
+    on_host_lane(serve_hello_on_lane(agents, given, body, between)).await
+}
+
+/// [`serve_hello_in`], on the host lane.
+async fn serve_hello_on_lane(
     agents: &Arc<Agents>,
     given: (Credential, &CertifiedHost),
     body: Result<Bytes, BytesRejection>,

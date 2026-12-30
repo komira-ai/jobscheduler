@@ -223,3 +223,85 @@ fn the_route_layer_counts_a_route_by_its_template_and_not_the_unmatched() {
     assert!(!text.contains("/nowhere"), "{text}");
     assert!(!text.contains("/v1/things/a"), "{text}");
 }
+
+/// Asserts that a request dropped before its answer (its client went away) is timed under its
+/// route as abandoned, for how long it had run, and is not counted as served. It catches a
+/// meter that never hears of such a request: a host's own call that the agent's limit cut
+/// short would then leave no trace on the metrics page.
+#[test]
+fn a_request_dropped_before_its_answer_is_timed_as_abandoned_under_its_route() {
+    let (recorder, meter) = meter();
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let mut serving = Box::pin(served(&meter, "/v1/test", std::future::pending::<()>()));
+    assert!(serving.as_mut().poll(&mut cx).is_pending());
+    drop(serving);
+    let text = rendered(&recorder);
+    assert_eq!(
+        route_lines(&text, "/v1/test"),
+        [
+            "js_request_abandoned_seconds_sum{route=\"/v1/test\"} 0.01",
+            "js_request_abandoned_seconds_count{route=\"/v1/test\"} 1",
+        ]
+    );
+}
+
+/// Asserts that a request dropped before its answer under the meter that counts nothing is
+/// dropped without a fault: the sink's default takes the event and counts nothing. It catches a
+/// default that would fail a server that runs with metrics off when a client goes away.
+#[test]
+fn a_request_dropped_under_the_meter_that_counts_nothing_is_let_go() {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let mut serving = Box::pin(served(
+        Meter::off(),
+        "/v1/test",
+        std::future::pending::<()>(),
+    ));
+    assert!(serving.as_mut().poll(&mut cx).is_pending());
+    drop(serving);
+    let gave = runtime().block_on(served(Meter::off(), "/v1/test", async { 7 }));
+    assert_eq!(gave, 7);
+}
+
+/// Asserts that the route layer counts a host's own read under its template and its cordon and
+/// uncordon under the template with their verb, and a verb it does not know under the template.
+/// It catches a layer that counts the three calls of the update hook as one route, so that a
+/// slow cordon could not be told from a quick read, and one that takes a verb from the client.
+#[test]
+fn a_hosts_own_cordon_and_uncordon_are_counted_apart_from_its_read() {
+    let (recorder, meter) = meter();
+    let app = Router::new()
+        .route(
+            "/v1/hosts/{target}",
+            get(|| async { "read" }).post(|| async { "done" }),
+        )
+        .route_layer(from_fn_with_state(meter, route));
+    let calls = [
+        ("GET", "/v1/hosts/a"),
+        ("POST", "/v1/hosts/a:cordon"),
+        ("POST", "/v1/hosts/a:uncordon"),
+        ("POST", "/v1/hosts/a:other"),
+    ];
+    runtime().block_on(async {
+        for (method, path) in calls {
+            let request = Request::builder().method(method).uri(path);
+            let request = request.body(Body::empty()).unwrap();
+            let answer = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        }
+    });
+    let text = rendered(&recorder);
+    let served = |route: &str| route_lines(&text, route)[0].to_owned();
+    assert_eq!(
+        [
+            served("/v1/hosts/{target}"),
+            served("/v1/hosts/{target}:cordon"),
+            served("/v1/hosts/{target}:uncordon"),
+        ],
+        [
+            "js_requests_total{route=\"/v1/hosts/{target}\"} 2",
+            "js_requests_total{route=\"/v1/hosts/{target}:cordon\"} 1",
+            "js_requests_total{route=\"/v1/hosts/{target}:uncordon\"} 1",
+        ]
+    );
+    assert!(!text.contains(":other"), "{text}");
+}

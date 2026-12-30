@@ -824,6 +824,7 @@ mod host_cert;
 #[cfg(test)]
 mod host_cert_mint;
 mod host_keys;
+mod host_lane;
 mod host_starts;
 mod hosts;
 #[cfg(feature = "in-process")]
