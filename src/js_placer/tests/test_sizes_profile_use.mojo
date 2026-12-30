@@ -5,7 +5,7 @@
 # when the bound is passed.
 #
 # Ported from crates/js-sched-placer/src/sizes_profile_use_tests.rs
-# All three tests of that file are here.
+# All three tests of that file are here, and one more (below).
 #
 # Differences from the Rust code:
 #   - `Profiles::learn` with its closure is the pair `learn_take` and `learn_put`
@@ -18,14 +18,18 @@
 #     job it walks as in use (`Engine::walk_jobs` calls `name_all_in_use`), is that
 #     call on the queued jobs.
 #   - The queued jobs' keys are `key_of` of each job.
+#   - `test_the_pass_keeps_the_classes_of_queued_and_live_jobs_and_lets_go_the_others` is not
+#     in the Rust file: it drives `retain_in_use` (`JobSizes::retain_in_use`, which the Rust
+#     reaches only through the pass of `jobs.rs`) with a queued job, a live allocation and a job
+#     that is neither.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_jobs import JobRecord
+from js_jobs import AllocationRecord, Booked, JobRecord
 from js_placer.sizes import JobSizes
 from js_placer.sizes_base import key_of
-from js_placer.sizes_budget_on import name_all_in_use
+from js_placer.sizes_budget_on import name_all_in_use, retain_in_use
 from js_placer.sizes_class import ClassProfile, Curves
 from js_placer.sizes_profile import Profiles
 from js_placer.sizes_profile_bound import class_bytes
@@ -33,6 +37,7 @@ from js_placer.testing import Tables
 from js_placer.testing_curves import burst_at, queued_of, teach
 from js_placer.testing_stored import sizes_in
 from js_sizing import Basis, Cfg, Instance, Key, PlatformClass, RunSeries, Shape
+from js_types import HostId, JobId
 
 # Milliseconds in a day.
 comptime DAY_MS: UInt64 = 86_400_000
@@ -179,8 +184,46 @@ def test_when_every_class_has_a_job_queued_none_is_let_go_below_the_smallest_bou
         assert_true(class_.value().cpu.runs() > 0, named[i])
 
 
+# Asserts that the pass's hold on the classes in use (`retain_in_use`) keeps the classes of the
+# jobs still queued and of the jobs a live allocation holds, names a queued job it had not seen,
+# and lets go every other job, whose class then goes at the bound: the classes `queued`, `live`
+# and `gone` are taught and a job of each is walked, the `live` job is placed, a job of the class
+# `fresh` is queued unwalked, the bound is set below any one class, and the pass holds `queued`
+# and `fresh` queued and the `live` allocation. Catches a pass that lets go a job a live
+# allocation holds (its class would go), one that keeps a job neither queued nor live (its class
+# would stay over the bound), and one that does not name the queued jobs it holds.
+def test_the_pass_keeps_the_classes_of_queued_and_live_jobs_and_lets_go_the_others() raises:
+    var tables = Tables()
+    var sizes = sizes_in(Curves.On)
+    var walked = List[JobRecord]()
+    var names = _names("queued", "live", "gone")
+    for i in range(len(names)):
+        teach(sizes, tables, names[i], 24, burst_at(20, 352, 140))
+        walked.append(queued_of(tables, "waiting-" + names[i], names[i]))
+    name_all_in_use(sizes, walked)
+    var placed = tables.jobs.place(
+        JobId.parse("waiting-live"), HostId.new("a"), Booked.shape(1_000, UInt64(1) << 30, 0, 0, 0)
+    )
+    var live = List[AllocationRecord]()
+    live.append(placed[1].copy())
+    var queued = List[JobRecord]()
+    queued.append(walked[0].copy())
+    queued.append(queued_of(tables, "waiting-fresh", "fresh"))
+    _bound_below_every_class(sizes)
+    retain_in_use(sizes, queued, live)
+    ref profiles = sizes.profiles.value()
+    assert_true(profiles.is_named(JobId.parse("waiting-queued")), "queued")
+    assert_true(profiles.is_named(JobId.parse("waiting-live")), "live")
+    assert_true(profiles.is_named(JobId.parse("waiting-fresh")), "a queued job is named")
+    assert_false(profiles.is_named(JobId.parse("waiting-gone")), "neither queued nor live")
+    assert_true(Bool(profiles.classes.get(key_of(walked[0]))), "the class of a queued job is kept")
+    assert_true(Bool(profiles.classes.get(key_of(walked[1]))), "the class of a live job is kept")
+    assert_false(Bool(profiles.classes.get(key_of(walked[2]))), "the class of a job that left goes")
+
+
 def main() raises:
     test_every_class_of_a_farm_day_keeps_its_runs_though_together_they_hold_400_mib()
     test_the_class_a_queued_job_names_keeps_its_profiles_when_the_bound_is_passed()
     test_when_every_class_has_a_job_queued_none_is_let_go_below_the_smallest_bound()
+    test_the_pass_keeps_the_classes_of_queued_and_live_jobs_and_lets_go_the_others()
     print("test_sizes_profile_use: PASS")

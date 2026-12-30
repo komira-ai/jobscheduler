@@ -76,6 +76,50 @@ assert_equal(size(learned, next)[0], UInt64(3000))
 assert_equal(size(learned, next)[1], 11 * 256 * MIB)
 ```
 
+## The class profiles keep every class a job names, whatever their budget
+
+Sizes that keep profiles bound them by nothing until they are given a budget, a quarter of a memory limit. A budget of
+one byte evicts every class no job names (`idle`) at once, and keeps the class two queued jobs name (`kept`), over the
+budget, once. When the pass holds no queued and no live job, the jobs are let go and `kept` goes too. The background
+release lets nothing go while the profiles hold nothing.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_jobs import AllocationRecord, JobRecord
+from js_placer import (
+    Curves, ProfileBudget, name_all_in_use, name_in_use, profile_memory, release_profiles, retain_in_use,
+    set_profile_budget,
+)
+from js_placer.testing import Tables, at
+from js_placer.testing_curves import burst_at, queued_of, teach
+from js_placer.testing_stored import sizes_in
+
+var tables = Tables()
+var sizes = sizes_in(Curves.On)
+assert_false(Bool(profile_memory(sizes).value().budget_bytes))
+teach(sizes, tables, "kept", 24, burst_at(20, 352, 140))
+teach(sizes, tables, "idle", 24, burst_at(20, 352, 140))
+name_in_use(sizes, queued_of(tables, "first", "kept"))
+var more = List[JobRecord]()
+more.append(queued_of(tables, "second", "kept"))
+name_all_in_use(sizes, more)
+
+set_profile_budget(sizes, ProfileBudget.of_memory_limit(4, 90))
+var memory = profile_memory(sizes).value().copy()
+assert_equal(memory.budget_bytes.value(), UInt64(1))
+assert_equal(memory.evicted, UInt64(1))
+assert_true(memory.over_budget)
+assert_equal(memory.over_budget_total, UInt64(1))
+
+retain_in_use(sizes, List[JobRecord](), List[AllocationRecord]())
+memory = profile_memory(sizes).value().copy()
+assert_equal(memory.evicted, UInt64(2))
+assert_equal(memory.held_bytes, UInt64(0))
+assert_false(memory.over_budget)
+release_profiles(sizes, at(0))
+assert_equal(profile_memory(sizes).value().released, UInt64(0))
+```
+
 ## A host and a worker, and a lease's text
 
 The scheduler names a host by a worker id of the same text, and a lease prints as its term and sequence.
