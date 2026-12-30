@@ -26,10 +26,13 @@ use js_sizing::Key;
 use super::ClassProfile;
 use crate::telemetry::ProfileMemory;
 
-/// The share of the server's memory limit the class profiles may hold: one part in four, so the
-/// rest of the server (the flat summaries, the job tables, the runtime) keeps three quarters of it.
-/// A start that finds no learned sizes in the store teaches them from the ended jobs and holds a
-/// second copy of the profiles while it does (`Teaching`), and only then do they take up to half.
+/// The share of the server's memory limit the class profiles may hold: one part in four. The
+/// profiles are the one part of the server that grows with the farm's classes; the rest (the flat
+/// summaries, bounded by `js_sizing::MAX_BYTES`, the job tables of a pass, the runtime) is bounded
+/// by its own constants and the queue, and keeps three quarters, with room for the allocator's
+/// rounding that [`class_bytes`] does not count. A start that finds no learned sizes in the store
+/// teaches them into the teaching's copy (`Teaching`) while the live profiles it replaces are
+/// empty (the passes hold their runs until it is taught), so the profiles are held once.
 /// What the farm's classes hold and the bytes of one class are in
 /// `docs/design/placement-profiles-live.md` (question 10): a class that keeps 64 runs of 128
 /// seconds in each resource holds about 116 KB, and the most a class holds is about 132 KB.
