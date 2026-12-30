@@ -230,8 +230,10 @@ on both the time above capacity and the waiting with room, and leave most of the
 | X: the curve, then the flat figure past its end | 387 of 1,172; 550 of 2,799 | 1,155; 910 | 57,630; 4,601,430 |
 | Y: the larger of the curve and the flat figure, then the flat figure | 361 of 1,157; 577 of 2,770 | 1,030; 1,395 | 59,580; 4,918,260 |
 
-The time above capacity that remains is not this case: it is the young mixed-class case, a young job of a class whose
-runs mix sizes, which a separate change to the placer fixes.
+The figures were measured at the placer before komira-ai/jobscheduler#1593. The time above capacity that remains is not
+this case: in the evening it was the young mixed-class case, a young job of a class whose runs mix sizes, whose memory is
+read since by the runs that go on (section 8); what remains at night is on jobs whose own class has no run
+([placement-replay.md](placement-replay.md), section 6).
 
 A run that ended for an outside reason (cancelled, lost, host memory, wall limit) is not learned by the profile at all; a run killed by an in-job deadline that reaches the server as exit 0 is learned as a success, and
 that is fixed where the run is killed, not here.

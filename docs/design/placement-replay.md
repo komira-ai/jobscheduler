@@ -98,7 +98,7 @@ the recorded runs:
   (an own class's run past its class's runs, charged its flat figure), and the host-seconds a host's whole charge now
   stood above the memory it books.
 
-Measured at the baselines' placer (both parts of section 6): in the evening 6 of the 93 held runs with runs placed
+Measured at the placer before komira-ai/jobscheduler#1593 (both parts of section 6, main's row): in the evening 6 of the 93 held runs with runs placed
 behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
 at most 9 s; none by more than 60 s. A host's later charged sum exceeded the sum it admitted against after 434 of 1,182
 admissions in the evening (16,430 host-s, at most 30 GiB) and 731 of 2,824 at night (8,605 host-s, at most 228 GiB);
