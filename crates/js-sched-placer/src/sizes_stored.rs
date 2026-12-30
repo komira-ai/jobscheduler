@@ -17,7 +17,8 @@
 //!   that server's last write as that pass would have. No ended job is read: the rows are at
 //!   most one a key and one a class the history keeps, whatever the store's history, and the
 //!   history is bounded by the bytes it holds (`js_sizing::MAX_BYTES`,
-//!   `js_sizing::MAX_PINNED_BYTES`, `PROFILE_BYTES` in `sizes_profile_bound`).
+//!   `js_sizing::MAX_PINNED_BYTES`, and the profiles' budget in `sizes_profile_bound`, which the
+//!   rows a start loads are held to once read).
 //! - **A store with no head** (no server of this build wrote one) or one whose head this build
 //!   cannot read loads nothing: the start teaches the sizes from the ended jobs as before, and
 //!   writes what it sizes from, so the next start loads it.
@@ -410,8 +411,12 @@ impl JobSizes {
     fn hold(&mut self, rows: Rows, live: BTreeMap<JobId, Booked>, writer: Option<Writer>) {
         self.summaries = rows.summaries;
         let keeps_profiles = self.profiles.is_some();
-        if keeps_profiles {
-            self.profiles = Some(rows.profiles);
+        // The loaded profiles are held to the budget of those they replace, and count what goes
+        // on their counters.
+        if let Some(replaced) = self.profiles.as_ref() {
+            let mut profiles = rows.profiles;
+            profiles.carry_from(replaced);
+            self.profiles = Some(profiles);
         }
         self.live = live.clone();
         self.stored = Stored {
@@ -613,3 +618,7 @@ mod tests;
 #[cfg(test)]
 #[path = "sizes_stored_curves_tests.rs"]
 mod curves_tests;
+
+#[cfg(test)]
+#[path = "sizes_stored_budget_tests.rs"]
+mod budget_tests;

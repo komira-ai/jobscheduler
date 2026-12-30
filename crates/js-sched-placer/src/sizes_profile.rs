@@ -48,9 +48,11 @@
 //! can be read beside what the run recorded. It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
-//! no memory curve for the class. The profiles of all classes hold at most
-//! [`bound::PROFILE_BYTES`], each class's bytes counted as it learns; past it the classes whose
-//! last run ended earliest go ([`bound`]). A restart loads them from the sizes the last server
+//! no memory curve for the class. The profiles of all classes hold at most their budget
+//! ([`ProfileBudget`], a share of the server's memory limit), each class's bytes counted as it
+//! learns; past nine tenths of it the classes idle past the history retention are released in the
+//! background, and at the budget the classes whose last run ended earliest are evicted
+//! ([`bound`]). A restart loads them from the sizes the last server
 //! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
 //! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
 //! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
@@ -84,6 +86,7 @@ use ahead::prediction_slots;
 pub(super) mod ahead;
 #[path = "sizes_profile_bound.rs"]
 mod bound;
+pub use bound::ProfileBudget;
 #[path = "sizes_profile_curves.rs"]
 mod curves;
 #[path = "sizes_profile_demand.rs"]
@@ -281,7 +284,7 @@ impl ClassProfile {
     }
 }
 
-/// The profiles of every class, holding at most [`bound::PROFILE_BYTES`] bytes in all.
+/// The profiles of every class, holding at most their budget's bytes in all ([`ProfileBudget`]).
 #[derive(Debug, Clone, Default)]
 pub(super) struct Profiles {
     classes: bound::Classes,
@@ -351,6 +354,26 @@ impl Profiles {
     /// Every class that has profiles, in key order.
     pub(super) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.classes.keys()
+    }
+
+    /// Takes the place of `replaced`: held to its budget, counting on its counters.
+    pub(super) fn carry_from(&mut self, replaced: &Profiles) {
+        self.classes.carry_from(&replaced.classes);
+    }
+
+    /// Bounds the profiles by `budget`, evicting at once while they hold more than it.
+    pub(super) fn set_budget(&mut self, budget: ProfileBudget) {
+        self.classes.set_budget(budget);
+    }
+
+    /// The background release of the profiles at `now_ms` ([`bound`]); how many classes went.
+    pub(super) fn release(&mut self, now_ms: u64) -> usize {
+        self.classes.release(now_ms)
+    }
+
+    /// What the profiles hold against their budget.
+    pub(super) fn memory(&self) -> crate::telemetry::ProfileMemory {
+        self.classes.memory()
     }
 
     /// Gives the class `key` the memory checks a server kept for it as `checks`, counting its bytes

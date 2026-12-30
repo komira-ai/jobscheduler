@@ -597,6 +597,12 @@ js_curve_checks_total{resource="memory",status="not-a-success"} 4
 # TYPE js_curve_overruns_total counter
 js_curve_overruns_total{resource="cpu"} 2
 js_curve_overruns_total{resource="memory"} 1
+# HELP js_profile_held_bytes The bytes the class profiles the placer learned hold in the server's memory.
+# TYPE js_profile_held_bytes gauge
+# HELP js_profile_budget_bytes The most bytes the class profiles may hold: a quarter of the server's memory limit, read at its start (the lower of the lowest memory.max of its cgroups and the host's MemTotal). No sample when no limit could be read and the profiles are not bounded.
+# TYPE js_profile_budget_bytes gauge
+# HELP js_profile_classes_dropped_total Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first).
+# TYPE js_profile_classes_dropped_total counter
 # HELP process_cpu_seconds_total The CPU time the server process spent, user and system, in seconds, from its /proc/self/stat.
 # TYPE process_cpu_seconds_total counter
 process_cpu_seconds_total 3.75

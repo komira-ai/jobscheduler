@@ -8,7 +8,7 @@ use std::sync::Arc;
 use clap::ValueEnum;
 use js_registry::PoolConfig;
 use js_sched::MemoryPercent;
-use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize, Curves};
+use js_sched_placer::sizes::{ColdCpuOn, ColdMemoryOn, ColdSize, Curves, ProfileBudget};
 
 use super::backfill::BackfillSetting;
 use super::{Config, CpuSlack, CurveSetting, PackLimit, Tunings};
@@ -143,7 +143,8 @@ impl Config {
 /// the pack limit), the share
 /// `memory` of each host's memory, the `cold` size of a job class with no estimate (and
 /// `cold_on`, the cold memory and the cold CPU of the jobs of each operating system the server
-/// names), the `curves` mode (`--placement-curves`) and its hosts, and
+/// names), the `curves` mode (`--placement-curves`) and its hosts, the budget `profiles` of the
+/// class profiles (a share of the server's memory limit, `crate::memory_limit`), and
 /// `backfill`: whether work may backfill a host a whole-node request has set aside, up to
 /// which wall time and with which margin ([`BackfillSetting::engine`]). `clock` is the
 /// registry's.
@@ -151,7 +152,7 @@ pub(crate) fn placer(
     backfill: BackfillSetting,
     load: LoadSetting,
     (memory, cold, curves): (MemoryPercent, ColdSize, CurveSetting),
-    cold_on: ColdOn,
+    (cold_on, profiles): (ColdOn, ProfileBudget),
     clock: &SharedClock,
 ) -> Arc<SchedPlacer> {
     let settings = settings_of(backfill, load, (memory, cold, curves.mode));
@@ -160,7 +161,8 @@ pub(crate) fn placer(
         placer
             .with_cold_memory_on(cold_on.memory)
             .with_cold_cpu_on(cold_on.cpu)
-            .with_curve_settings(curves.settings),
+            .with_curve_settings(curves.settings)
+            .with_profile_budget(profiles),
     )
 }
 
@@ -339,8 +341,10 @@ mod tests {
 
     /// Asserts that the placer the server builds reports a curve view (as `/metrics` reads
     /// it) exactly when its mode is `shadow` or `on`, with the hosts given, and none under
-    /// `off`, whatever hosts are given. Catches a mode that
-    /// does not reach the placer and curve settings that turn the mode on by themselves.
+    /// `off`, whatever hosts are given; and that its class profiles report the budget given
+    /// under `shadow` and `on`, and none under `off`, which keeps no profiles. Catches a mode that
+    /// does not reach the placer, curve settings that turn the mode on by themselves, and a
+    /// budget that does not reach the profiles.
     #[test]
     fn the_placer_reports_a_curve_view_only_at_shadow_and_on() {
         let clock = SharedClock::new(js_types::ManualClock::new(
@@ -368,10 +372,15 @@ mod tests {
                 BackfillSetting::default(),
                 load,
                 (memory, cold, curves),
-                ColdOn::default(),
+                (
+                    ColdOn::default(),
+                    ProfileBudget::of_memory_limit(16 << 30, 90),
+                ),
                 &clock,
             );
             assert_eq!(made.curve_view().is_some(), viewed, "{mode:?}");
+            let budget = made.telemetry().profiles.map(|held| held.budget_bytes);
+            assert_eq!(budget, viewed.then_some(Some(4 << 30)), "{mode:?}");
         }
     }
 
