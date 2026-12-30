@@ -8,7 +8,7 @@
 //! succeeding with a whole memory series that held 13,103 to 20,479 MiB for 576 to 1,016 s. Its
 //! test compiles of the same files (the same program, under `tests/`) ran far more often; the 64
 //! last to end before the placements are modelled on the figure every placement of the night read,
-//! [`TESTS_PEAK_MIB`] at 400 s, and end with it ([`TESTS_POINTS`]). Hours after the coverage
+//! [`TESTS_PEAK_MIB`] at 400 s, and end with it ([`tests_points`]). Hours after the coverage
 //! compiles' last run, the bound has dropped their own classes and their target class (the
 //! target's coverage compiles) and keeps the target kind class (every compile of the target),
 //! whose last 64 runs are the test compiles.
