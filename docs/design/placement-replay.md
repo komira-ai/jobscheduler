@@ -135,14 +135,20 @@ The replay's own tests (`placement_replay.rs`) show each direction on made-up ru
   the gate fails on `room_job_secs` alone.
 - `runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill`: nothing waits and nothing overfills; the gate
   passes.
+- `a_young_job_of_a_mixed_class_waits_for_a_job_that_ends_within_its_first_seconds`: on one host, a class of nine runs
+  of 2 s at 512 MiB and one of 40 s at 30 GiB, whose job arrives 40 s after a job of 40 GiB that runs 42 s started.
+  Booked at the long run's 30 GiB from its first second, it waits one pass for the older job to end, and the host is
+  never above its memory; booked at the ten runs' mean for its first 2 s, it was placed beside the older job.
 
 On the recorded parts, with the placer (`crates/js-sched-placer`) of each commit and everything else as on this page's
 commit:
 
 | Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
 |---|---|---:|---:|---:|---:|---|
-| main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the baseline |
-| | night | 785 | 0 | 3,753,210 | 4,148,977 | passes: the baseline |
+| a young job's memory read by the runs that go on (komira-ai/jobscheduler#1593) | evening | 1,215 | 0 | 60,450 | 74,547 | passes: the baseline |
+| | night | 1,190 | 0 | 3,820,590 | 4,235,307 | passes: the baseline |
+| main at 166fec1aa (as at 0655e4736, #1578) | evening | 1,210 | 90 | 60,450 | 74,737 | passed: the baseline before komira-ai/jobscheduler#1593 |
+| | night | 785 | 0 | 3,753,210 | 4,148,977 | passed: the baseline before komira-ai/jobscheduler#1593 |
 | 5cc556061 (#1567) | evening | 1,210 | 90 | 60,450 | 74,737 | passes: the same placements as main |
 | | night | 1,060 | 0 | 4,117,230 | 4,508,937 | fails: over-booking (+275, tolerance 60) and under-booking (+364,020, tolerance 187,660) |
 | e15345c1b (before #1578) | evening | 1,130 | 0 | 84,420 | 102,037 | fails: under-booking (+23,970, tolerance 3,600); over-booking and above swap better than the baseline |
@@ -154,6 +160,17 @@ under-booking #1578 fixed; it also packs no host past its swap in the evening, w
 35 % longer and its runs wait with room 10 % longer. Each figure comes from one run of the test binary on the build farm
 with that commit's `crates/js-sched-placer/src` and this page's commit otherwise (the test binary took 1,121 s at main,
 956 s on 5cc556061 and 2,220 s on e15345c1b); the verdicts are the gate's thresholds of section 4 applied to them.
+
+The young job's memory reading (`docs/design/curve-sum.md`, section 8) books a young job of a class whose runs mix short
+small runs and long large ones at the long runs from its first second. In the evening no host passes its swap any more
+(90 host-seconds before), and the most a host stands above capacity falls from 88.2 to 62.7 GiB; time above capacity is
+flat (1,215 host-seconds against 1,210). At night hosts stand above capacity 52 % longer (1,190 against 785) and at
+most 35.9 GiB above, against 24.0. The replay's diagnostic of what the hosts held while above capacity puts that time on
+jobs whose own class had no run (a new target's compiles read by their kind, or by no curve at all): they held 38,109
+GiB-ticks more than they were charged with the change and 25,898 without it, against 279 and 173 for the jobs of mixed
+classes this reading charges. Placing the young jobs later moves when the new target's compiles meet on a host; no curve
+read from recent runs foresees those, and section 9 of `curve-sum.md` names that limit. Over its cores a host stands
+1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645).
 
 ## 6. The trace: its source, and how to refresh it
 

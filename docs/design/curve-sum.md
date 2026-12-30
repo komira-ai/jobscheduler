@@ -249,6 +249,12 @@ jobs and the reading corrects the sum, while a host over its memory swaps, and t
   unread-work bound that once held a host back for this was removed with the slot rows, and the test records the overbooking
   (`a_burst_of_a_class_learned_without_a_reading_overbooks_a_host_until_a_reading_shows_it`). The owner decides whether a pass
   with no reading should limit what it places.
+- **A job whose own class has no run is read by its kin.** A burst of a new target's compiles, none of whose classes has
+  kept a run, is charged its kind's curve, and the kind's recent runs are its shortest: on the farm's recorded evening
+  fifteen such compiles arrived within a second, each charged a few GiB for the 102 s its kind's runs lasted, and one pass
+  placed them on one host, where each held about 23 GiB for ten minutes (the black-box test `recorded`, held out of
+  `//:blackbox`). No curve read from recent runs foresees it, and the first reading comes after the pass. The owner
+  decides whether such jobs are spread across hosts, limited per pass before a reading, or charged otherwise.
 - **A CPU point is a mean over its span.** The agent combines a long run's CPU points in pairs by their mean, so a run of
   twenty minutes reports means over 16 s, and a burst of a few seconds is held at that span's mean, not its height; the class
   curve keeps each such point whole (section 2) but cannot recover the burst inside it. And a point of the class's curve is the
