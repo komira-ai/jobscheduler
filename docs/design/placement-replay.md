@@ -47,9 +47,9 @@ cold memory of 4 GiB, a CPU slack of 1.1), over the job tables on the in-memory 
   `js_host_memory_capacity_bytes` reports, so the replay books all of it) and its swap.
 - **The class profiles** are bounded as the server bounds them: by the budget of a quarter of the memory limit of
   the server the runs were recorded on (its `MemTotal`, 30.4 GiB, with no container limit, so 7.6 GiB), kept for the
-  history retention's 90 days, through `SchedPlacer::with_profile_budget`. The day's baselines were written on main,
-  whose placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`) whatever the replay built it with; the coverage
-  compiles' incident's (section 6) under the budget. The report prints what
+  history retention's 90 days, through `SchedPlacer::with_profile_budget`. Every part's baseline is written under the
+  budget; the day's were first written on main, whose placer bounded them at a fixed 256 MiB (`PROFILE_BYTES`)
+  whatever the replay built it with. The report prints what
   the profiles held against the budget and how many classes were let go, and the gate fails a part in which any class
   was let go or the profiles went over their budget (classes a job names are never let go, so over the budget means
   the classes the replay holds in use do not fit): a replay placer that bounds nothing could not show a class's curve
@@ -151,7 +151,7 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
   20:17-20:23Z), which the young job's reading (#1593) and the lower bound of cancelled runs ([sizing.md](sizing.md),
   7.7, "A run cancelled or lost") each paid. On the day's runs with their waiting, the placer that charges a host's
   waiting only beyond its idle cores packed that host past its capacity plus its swap there for 145 host-seconds before
-  those fixes. Less than the baseline fails too, until the placer fix that pays the debt writes the new figure
+  those fixes, and with them packs none. Less than the baseline fails too, until the placer fix that pays the debt writes the new figure
   (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
@@ -300,8 +300,8 @@ above their capacity for 1,440 host-seconds and its runs waited 49,008 run-secon
 9,330,200 run-seconds. No host stood above its capacity plus its swap.
 
 Each run carries how long its tasks waited for a CPU (section 2). The file was first written without that field; the
-same export converted again gave the same runs line for line, each with its waiting, and the baselines were written
-again from it, the evening's debt kept at main's 0 (section 4; the figures of section 5 are of the file without it).
+same export converted again gave the same runs line for line, each with its waiting, and the evening's and the night's
+baselines are written from it (section 4; the figures of section 5 are of the file without it).
 
 What the file keeps, to stay small (14 MB compressed; 105,451 runs):
 
