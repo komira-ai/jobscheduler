@@ -35,8 +35,9 @@ what still runs. A client certificate must chain to the client CA (the handshake
 host certificate (`js_server.host_cert`): one that is not is closed with no answer. `reload` serves a new certificate
 and key to the connections accepted after it.
 
-A listener on a port the kernel picks, serving komira's `localhost` certificate to the clients of the test host CA;
-a reload to another certificate, and the drain and stop that end it:
+A listener on a port the kernel picks, serving komira's `localhost` certificate to the clients of a test host CA
+(`js_server.testing.HostCa`, issued in memory and written to a temporary file); a reload to another certificate, and
+the drain and stop that end it:
 
 <!-- mojo-hidden from std.testing import assert_true -->
 ```mojo
@@ -48,8 +49,12 @@ from js_config.config import HelloLimit, Limits
 from js_registry import SequentialSessions
 from js_registry.testing import TestPlacer, fixture
 from js_server.drain import Drain
+from js_server.testing import HostCa
 from std.pathlib import Path
+from std.tempfile import mkdtemp
 
+var client_ca = mkdtemp() + "/host_ca.pem"
+Path(client_ca).write_text(HostCa.new().ca.cert_pem())
 var fx = fixture(4)
 var drain = Drain()
 var listener = AgentListener[TestPlacer, SequentialSessions, ManualClock].start(
@@ -61,7 +66,7 @@ var listener = AgentListener[TestPlacer, SequentialSessions, ManualClock].start(
     UInt16(0),
     Path("tls/leaf_cert.pem").read_text(),
     Path("tls/leaf_key.pem").read_text(),
-    "host_certs/host_ca.pem",
+    client_ca,
 )
 assert_true(listener.port() > 0)
 listener.reload(Path("tls/other_leaf_cert.pem").read_text(), Path("tls/other_leaf_key.pem").read_text())

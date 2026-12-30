@@ -1,10 +1,10 @@
 # =============================================================================
 # test_host_cert.mojo: the shape of a host certificate (js_server.host_cert).
 #
-# The port of crates/js-lease-server/src/host_cert_tests.rs onto the
-# certificates of tests/fixtures/host_certs, which one test CA signs (every
-# one of them verifies as a client certificate against `host_ca.pem`, so only
-# its shape tells them apart). The cases:
+# The port of crates/js-lease-server/src/host_cert_tests.rs onto host
+# certificates a test CA issues in memory as the test runs
+# (`js_server.testing.HostCa`, one leaf of each shape, so only its shape tells
+# them apart). The cases:
 #   * the host certificate of `farm-1` (one DNS name, `clientAuth` only, not a
 #     CA's, and a URI SAN that is not read) names `farm-1`;
 #   * a CA's certificate, one whose usage holds `serverAuth` too, one with no
@@ -14,25 +14,28 @@
 #   * bytes that are no certificate are unreadable;
 #   * when a certificate breaks several rules, the first in the Rust order is
 #     the fault: a CA's certificate with `clientAuth` only and one DNS name is
-#     `Authority`, and one with no usage and one DNS name is `KeyUsage`.
+#     `Authority`, and one with no usage and one DNS name is `KeyUsage`;
+#   * the test CA's leaves and its own certificate come out as PEM that
+#     decodes to the same certificate, with a key that is the certificate's,
+#     and a name that is no shape is refused.
 # =============================================================================
 
-from std.pathlib import Path
-from std.testing import assert_equal, assert_true
+from std.testing import assert_equal, assert_false, assert_true
 
+from crypto.cert import P256PrivateKey
+from encoding.pem import PEM_LABEL_CERTIFICATE, pem_decode
 from js_server.host_cert import CertFault, host_of
-
-
-comptime _DIR: StaticString = "tests/fixtures/host_certs/"
+from js_server.testing import HostCa, shapes
 
 
 def _der(name: String) raises -> List[UInt8]:
-    """The DER of the fixture certificate `name`."""
-    return Path(String(_DIR) + name + "_cert.der").read_bytes()
+    """The DER of a new leaf of the shape `name`, from a new test CA."""
+    var ca = HostCa.new()
+    return ca.issue(name).der.copy()
 
 
 def _fault(name: String) raises -> CertFault:
-    """The fault of the fixture `name`; raises when it is admitted."""
+    """The fault of a leaf of the shape `name`; raises when it is admitted."""
     var der = _der(name)
     try:
         _ = host_of(Span(der))
@@ -93,9 +96,31 @@ def test_each_fault_has_the_rust_text() raises:
     assert_true(CertFault.HostId != CertFault.HostCount)
 
 
+def test_the_test_ca_issues_each_shape_as_pem_with_its_key() raises:
+    """Each leaf the test CA issues, and the CA's own certificate, comes out
+    as PEM that decodes to the same DER, with a key whose PEM reads back as
+    the certificate's own key; a name that is no shape is refused."""
+    var ca = HostCa.new()
+    for shape in shapes():
+        var leaf = ca.issue(shape)
+        assert_true(pem_decode(leaf.cert_pem(), PEM_LABEL_CERTIFICATE) == leaf.der, shape)
+        assert_true(P256PrivateKey.from_pem(leaf.key_pem()).matches_certificate(Span(leaf.der)), shape)
+        assert_false(ca.ca.key.matches_certificate(Span(leaf.der)), shape)
+    assert_true(pem_decode(ca.ca.cert_pem(), PEM_LABEL_CERTIFICATE) == ca.ca.der)
+    assert_true(ca.ca.key.matches_certificate(Span(ca.ca.der)))
+    var refused = False
+    try:
+        _ = ca.issue("no_such_shape")
+    except e:
+        assert_equal(String(e), "no host certificate shape is named no_such_shape")
+        refused = True
+    assert_true(refused, "a name that is no shape is refused")
+
+
 def main() raises:
     test_a_host_certificate_names_its_host()
     test_each_wrong_shape_is_refused_with_its_fault()
     test_bytes_that_are_no_certificate_are_unreadable()
     test_each_fault_has_the_rust_text()
+    test_the_test_ca_issues_each_shape_as_pem_with_its_key()
     print("test_host_cert: PASS")

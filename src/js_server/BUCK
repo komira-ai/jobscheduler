@@ -85,12 +85,6 @@ mojo_library(
         "komira//src/zlib:zlib",
         "komira//third_party/s2n-tls:s2n",
     ],
-    # The host certificates test_host_cert reads: one test CA and the certificates it signed, of each shape.
-    test_data = {
-        "tests/test_host_cert.mojo": {
-            "tests/fixtures/host_certs": ":tests/fixtures/host_certs",
-        },
-    },
     test_srcs = [
         "tests/test_drain.mojo",
         "tests/test_host_cert.mojo",
@@ -98,15 +92,5 @@ mojo_library(
         "tests/test_port_wire.mojo",
         "tests/test_start.mojo",
     ],
-    visibility = ["PUBLIC"],
-)
-
-# The test CA's certificate, and the host certificates it signed (PEM, DER and their throwaway keys), which the
-# tests of this package and of src/js_agent_service stage (test_data); exported by reference, so they stay at their
-# path. tests/fixtures/host_certs/README.md says how they were made.
-export_file(
-    name = "tests/fixtures/host_certs",
-    src = "tests/fixtures/host_certs",
-    mode = "reference",
     visibility = ["PUBLIC"],
 )

@@ -10,6 +10,8 @@
 #   * ACCEPT. One thread (`js-agent-acc`) accepts while fewer than
 #     `max_connections` connections are open: the place is taken before the
 #     accept, so a connection past the limit waits in the kernel's backlog.
+#     While every place is taken the thread waits for one to be given back
+#     (each closing connection, and `stop`, gives a signal), not polling.
 #     Each accepted connection takes its place in the server's drain
 #     (`Drain.admit`: a place the drain's last, unbounded wait counts)
 #     and is handed to the connection lane: a
@@ -76,7 +78,7 @@ from js_registry import Placer, SessionSource
 from js_server.drain import Drain, Running
 from js_server.host_cert import host_of
 from js_types.ids import HostId
-from sync import SpinMutex
+from sync import Condvar, SpinMutex
 
 from .refused import Reply
 from .routes import AgentRoutes, BODY_LIMIT, Request
@@ -184,7 +186,7 @@ struct _Shared[P: Placer, S: SessionSource, C: Clock & Copyable](Copyable, Movab
     var limits: Limits
     var clock: Self.C
     var requests: Drain
-    var open: ArcPointer[AtomicI64]  # the connections open
+    var open: ArcPointer[_Open]  # the connections open
     var stop: ArcPointer[AtomicI32]  # 1 once `stop` was asked
 
     def __init__(
@@ -198,22 +200,36 @@ struct _Shared[P: Placer, S: SessionSource, C: Clock & Copyable](Copyable, Movab
         self.limits = limits.copy()
         self.clock = clock.copy()
         self.requests = requests.copy()
-        self.open = ArcPointer(AtomicI64(Int64(0)))
+        self.open = ArcPointer(_Open())
         self.stop = ArcPointer(AtomicI32(Int32(0)))
+
+
+struct _Open(Movable):
+    """The connections open, and the signal given each time one closes (and
+    by `stop`), which the accept thread waits for while every place is
+    taken."""
+
+    var count: AtomicI64
+    var freed: Condvar
+
+    def __init__(out self):
+        self.count = AtomicI64(Int64(0))
+        self.freed = Condvar()
 
 
 struct _Slot(Movable):
     """One of the listener's `max_connections` places, given back when the
     connection holding it is dropped, served or not."""
 
-    var _open: ArcPointer[AtomicI64]
+    var _open: ArcPointer[_Open]
 
-    def __init__(out self, open: ArcPointer[AtomicI64]):
+    def __init__(out self, open: ArcPointer[_Open]):
         self._open = open
-        _ = self._open[].fetch_add(Int64(1))
+        _ = self._open[].count.fetch_add(Int64(1))
 
     def __deinit__(deinit self):
-        _ = self._open[].fetch_sub(Int64(1))
+        _ = self._open[].count.fetch_sub(Int64(1))
+        self._open[].freed.notify()
 
 
 struct _Places(Movable):
@@ -256,6 +272,7 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
     var places: ArcPointer[_Places]
     var fd: Int32
     var pending: List[UInt8]  # bytes read and not yet used
+    var shaken: Bool  # the handshake finished
 
     def __init__(
         out self,
@@ -272,6 +289,7 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
         self.places = ArcPointer(_Places(place^, slot^))
         self.fd = fd
         self.pending = List[UInt8]()
+        self.shaken = False
 
     def run(mut self) raises:
         try:
@@ -284,10 +302,15 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
 
     def _close(mut self):
         """Closes the connection (TLS first, then the socket) and gives its
-        places back: the drain's, then the listener's."""
+        places back: the drain's, then the listener's. Only a connection
+        whose handshake finished is sent TLS's close: one that did not is
+        dropped with nothing sent, as the Rust server drops it (and s2n's
+        shutdown of a handshake under way was measured to corrupt the
+        heap)."""
         if self.tls:
             var tls = self.tls.take()
-            _ = tls.shutdown()
+            if self.shaken:
+                _ = tls.shutdown()
             _ = tls^
         if self.socket:
             _ = self.socket.take()
@@ -318,6 +341,7 @@ struct _Connection[P: Placer, S: SessionSource, C: Clock & Copyable](IoWork):
         while True:
             var outcome = self.tls.value().handshake()
             if outcome == TLS_OUTCOME_DONE:
+                self.shaken = True
                 return True
             if not self._wait(outcome, deadline):
                 return False
@@ -442,10 +466,11 @@ struct _Accept[P: Placer, S: SessionSource, C: Clock & Copyable](ThreadBody):
         var most = Int64(self.shared.limits.max_connections)
         var fd = self.listener.value().fd()
         while not self._stopping():
-            if self.shared.open[].load() >= most:
+            if self.shared.open[].count.load() >= most:
                 # Every place is taken: the next connection waits in the
-                # backlog until one closes.
-                sleep(Float64(_TICK_MS) / 1000.0)
+                # backlog until one closes, whose signal (or `stop`'s) ends
+                # this wait. A signal given before the wait is kept for it.
+                _ = self.shared.open[].freed.wait_until(self.shared.clock, UInt64.MAX)
             elif self._readable(fd):
                 var accepted = self.listener.value().try_accept()
                 if not accepted.is_ready():
@@ -504,6 +529,7 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
 
     var _thread: Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]]
     var _stop: ArcPointer[AtomicI32]
+    var _open: ArcPointer[_Open]
     var _tls: ArcPointer[_Tls]
     var _port: UInt16
 
@@ -512,11 +538,13 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
         *,
         var _thread: NamedThread[_Accept[Self.P, Self.S, Self.C]],
         _stop: ArcPointer[AtomicI32],
+        _open: ArcPointer[_Open],
         _tls: ArcPointer[_Tls],
         _port: UInt16,
     ):
         self._thread = Optional[NamedThread[_Accept[Self.P, Self.S, Self.C]]](_thread^)
         self._stop = _stop
+        self._open = _open
         self._tls = _tls
         self._port = _port
 
@@ -548,10 +576,11 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
         )
         var shared = _Shared[Self.P, Self.S, Self.C](routes, limits, clock, requests)
         var stop = shared.stop
+        var open = shared.open
         var thread = NamedThread[_Accept[Self.P, Self.S, Self.C]](
             String(ACCEPT_THREAD), _Accept[Self.P, Self.S, Self.C](shared, listener^, tls, lane^)
         )
-        return Self(_thread=thread^, _stop=stop, _tls=tls, _port=bound)
+        return Self(_thread=thread^, _stop=stop, _open=open, _tls=tls, _port=bound)
 
     def port(self) -> UInt16:
         """The port the listener is bound to."""
@@ -575,6 +604,8 @@ struct AgentListener[P: Placer, S: SessionSource, C: Clock & Copyable](Movable):
         accept thread to end. The connections open run on until they close
         or the drain cuts them."""
         self._stop[].store(Int32(1))
+        # The accept thread may wait for a place to be given back.
+        self._open[].freed.notify()
         if self._thread:
             var thread = self._thread.take()
             _ = thread.join()

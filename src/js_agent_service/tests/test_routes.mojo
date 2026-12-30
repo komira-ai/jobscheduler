@@ -8,6 +8,9 @@
 #   * no certificate: every route, an unknown path and a wrong method are 401
 #     `{"error":"host-certificate-required"}`, byte for byte;
 #   * with one: an unknown path is 404 and a GET of a route 405, no body;
+#   * as the Rust agent port answers the status routes: a GET of `/v1/pools`
+#     or `/status` is 404 with no body to a certified host and 401 to a
+#     client with no certificate;
 #   * a hello is welcomed (epoch 1, a 64-digit session, not cacheable) and a
 #     heartbeat of the session gets the registry's empty reply;
 #   * a body over 64 KiB is 413 `body-too-large` (exactly 64 KiB is read);
@@ -107,6 +110,24 @@ def test_an_unknown_path_is_404_and_a_wrong_method_405() raises:
         var wrong = routes.serve(Request("GET", String(path), List[UInt8](), False), _farm())
         assert_equal(wrong.status, 405)
         assert_equal(wrong.body, "")
+
+
+def test_the_status_routes_are_not_on_the_agent_port() raises:
+    """The port of the Rust case
+    `the_status_routes_are_on_the_listen_port_only_and_need_no_token`, on the
+    agent port: a GET of `/v1/pools` or `/status` with a host certificate
+    finds no such route (404, no body), and without one is refused before
+    routing (401 `host-certificate-required`)."""
+    var fx = fixture(4)
+    var routes = _routes(fx)
+    for path in ["/v1/pools", "/status"]:
+        var found = routes.serve(Request("GET", String(path), List[UInt8](), False), _farm())
+        assert_equal(found.status, 404, String(path))
+        assert_equal(found.body, "", String(path))
+        assert_equal(found.headers, "", String(path))
+        var refused = routes.serve(Request("GET", String(path), List[UInt8](), False), Optional[HostId]())
+        assert_equal(refused.status, 401, String(path))
+        assert_equal(refused.body, String(_REQUIRED), String(path))
 
 
 def test_a_host_is_welcomed_and_heard() raises:
@@ -259,6 +280,7 @@ def test_the_hello_limit_holds_before_the_body() raises:
 def main() raises:
     test_no_certificate_is_401_on_every_path()
     test_an_unknown_path_is_404_and_a_wrong_method_405()
+    test_the_status_routes_are_not_on_the_agent_port()
     test_a_host_is_welcomed_and_heard()
     test_oversized_and_malformed_bodies_get_fixed_codes()
     test_a_hello_is_validated_before_use()

@@ -18,6 +18,7 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 | `js_server.lanes` | `LaneSizes`, `start_line`, the lane names and `SERVICE_TASKS` |
 | `js_server.drain` | `Drain` and `Running`: the running requests, which a drain waits for and cuts |
 | `js_server.host_cert` | `host_of` and `CertFault`: the host a host certificate names, or the rule it breaks |
+| `js_server.testing` | `HostCa` and `HostLeaf`: for tests, a CA and the host certificates of each shape it issues in memory (`shapes`), so none is kept in the repository |
 | `js_server.port` | `JobPort`: the job port, komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it; `connection_limits`, `Counted` |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
