@@ -79,6 +79,9 @@ mod jobs_retry;
 pub(crate) mod jobs_seen;
 #[path = "jobs_walker.rs"]
 mod jobs_walker;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "last_walk.rs"]
+pub mod last_walk;
 #[path = "memory_no_swap.rs"]
 mod memory_no_swap;
 #[path = "memory_room.rs"]
@@ -208,6 +211,9 @@ pub struct Engine {
     /// count them ([`jobs`]).
     #[cfg(any(test, feature = "test-support"))]
     job_rounds: u64,
+    /// What the last walk held and backfilled, for a test that reads it ([`last_walk`]).
+    #[cfg(any(test, feature = "test-support"))]
+    walk_notes: last_walk::Notes,
     /// How many hosts the walks searched for a waiting job's earliest start, for the tests that
     /// count them ([`Engine::reservation`]).
     #[cfg(test)]
@@ -247,6 +253,8 @@ impl Engine {
             records: recorder::RecordBook::default(),
             #[cfg(any(test, feature = "test-support"))]
             job_rounds: 0,
+            #[cfg(any(test, feature = "test-support"))]
+            walk_notes: last_walk::Notes::default(),
             #[cfg(test)]
             start_searches: 0,
         }
