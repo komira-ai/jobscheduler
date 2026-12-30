@@ -318,7 +318,7 @@ const MIN: u64 = 256 << 20;
 /// delegated cgroup, `actions/` without `memory` (no lease cgroup could set
 /// `memory.max`), the supervisor memory floor not reaching `supervisor/memory.min`
 /// (builds could then reclaim the daemon's memory), and the actions memory limit
-/// not reaching `actions/memory.max`, and the leases' zswap writeback left on. The
+/// not reaching `actions/memory.max`, and the leases' zswap writeback not turned on. The
 /// unit's own `memory.min` is the kernel's 0, so it caps the leaf's protection and is
 /// named.
 #[test]
@@ -331,7 +331,7 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             root: UNIT.into(),
             actions: ACTIONS_CG.into(),
             memory_min_capped: Some((UNIT.into(), 0)),
-            zswap_writeback: ZswapWriteback::Off,
+            zswap_writeback: ZswapWriteback::On,
         }
     );
     assert_eq!(
@@ -346,7 +346,7 @@ fn a_fresh_unit_gets_its_leaf_its_controllers_and_its_actions_cgroup() {
             format!("mkdir {ACTIONS_CG}"),
             format!("{ACTIONS_CG}/cgroup.subtree_control <- +cpu +memory +pids"),
             format!("{ACTIONS_CG}/memory.max <- 3221225472"),
-            format!("{ACTIONS_CG}/memory.zswap.writeback <- 0"),
+            format!("{ACTIONS_CG}/memory.zswap.writeback <- 1"),
         ]
     );
     assert_eq!(fake.procs(UNIT), Vec::<u32>::new());
@@ -498,28 +498,31 @@ fn a_second_start_from_the_leaf_finds_its_work_done() {
     assert_eq!(fake.read(ACTIONS_CG, "memory.max").expect("shown"), "max\n");
 }
 
-/// Catches the leases' pages in zswap left free to be written back to the swap disk, where
-/// reclaim charges them past the slice's `memory.max`: `actions/` reads 0 after the start
-/// and the agent's own leaf keeps the kernel's 1; a second start sets a 1 that someone wrote
-/// back to 0; a kernel without the file (before Linux 6.8) still starts, says
-/// [`ZswapWriteback::NotOffered`] and writes nothing for it; and a write the daemon may not
-/// make stops the start, naming the file, as `memory.max`'s does.
+/// Catches the leases' pages that zswap cannot keep held in memory instead of written to the
+/// swap disk, where a node short of memory would otherwise end a job: `actions/` reads 1 after
+/// the start, and the agent's own leaf keeps the kernel's 1; a start over the 0 an older agent
+/// wrote there (the kernel keeps a cgroup's file while the cgroup lives, and an agent restart
+/// keeps `actions/`) writes 1 again, so not writing 0 would not be enough; a kernel without
+/// the file (before Linux 6.8) still starts, says [`ZswapWriteback::NotOffered`] and writes
+/// nothing for it; and a write the daemon may not make stops the start, naming the file, as
+/// `memory.max`'s does.
 #[test]
-fn the_leases_pages_in_zswap_are_never_written_to_the_swap_disk() {
+fn the_leases_pages_in_zswap_may_be_written_to_the_swap_disk() {
     let fake = Fake::host(UNIT, "cpu memory pids", &[41]);
     let got = delegate_in(&fake, SELF, 0, None).expect("delegated");
-    assert_eq!(got.zswap_writeback, ZswapWriteback::Off);
-    assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "0");
+    assert_eq!(got.zswap_writeback, ZswapWriteback::On);
+    assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "1");
     assert_eq!(
         fake.read(SUPERVISOR_CG, ZSWAP_WRITEBACK).expect("shown"),
         "1\n"
     );
 
-    fake.set(ACTIONS_CG, ZSWAP_WRITEBACK, "1\n");
+    // An older agent's 0, left in the live `actions/` across the restart.
+    fake.set(ACTIONS_CG, ZSWAP_WRITEBACK, "0\n");
     let again = format!("0::{SUPERVISOR_CG}\n");
     let got = delegate_in(&fake, &again, 0, None).expect("second");
-    assert_eq!(got.zswap_writeback, ZswapWriteback::Off);
-    assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "0");
+    assert_eq!(got.zswap_writeback, ZswapWriteback::On);
+    assert_eq!(fake.read(ACTIONS_CG, ZSWAP_WRITEBACK).expect("shown"), "1");
 
     let mut old = Fake::host(UNIT, "cpu memory pids", &[41]);
     old.no_zswap_writeback = true;
