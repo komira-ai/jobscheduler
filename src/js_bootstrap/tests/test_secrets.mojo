@@ -4,7 +4,9 @@
 #
 # Added beside the Rust tests (which hold one slot): the secrets of two slots
 # given in reverse order print in slot order, and both fill their files; of
-# two slots each filled twice, the one filled again first is named.
+# two slots each filled twice, the one filled again first is named; lists of
+# slots and secrets of unequal length are refused, naming both lengths (the
+# Rust set is built from pairs, so it has no such case).
 # =============================================================================
 
 from std.testing import assert_equal, assert_true
@@ -91,7 +93,47 @@ def test_the_first_slot_filled_again_is_the_one_named() raises:
     assert_equal(String(twice), "the slot a is filled twice")
 
 
+def _unequal(slots_n: Int, secrets_n: Int) raises -> String:
+    """The refusal of `slots_n` slots (`s0`, `s1`, ...) and `secrets_n`
+    secrets, as text."""
+    var slots = List[SlotName]()
+    var secrets = List[Secret]()
+    for i in range(slots_n):
+        slots.append(SlotName(value="s" + String(i)))
+    for _ in range(secrets_n):
+        secrets.append(Secret("s"))
+    var text = String("")
+    var refused = False
+    try:
+        _ = BootSecrets.new(slots^, secrets^)
+    except e:
+        text = String(e)
+        refused = True
+    assert_true(
+        refused,
+        String(slots_n) + " slots and " + String(secrets_n) + " secrets were accepted",
+    )
+    return text
+
+
+def test_lists_of_unequal_length_are_refused_naming_both_lengths() raises:
+    """Asserts that two slots with one secret, one slot with two secrets, and
+    no slot with one secret are each refused with a message naming the slots'
+    length and then the secrets'. Catches a set that drops the extra entries
+    of the longer list, and one that names the lengths the wrong way round."""
+    assert_equal(
+        _unequal(2, 1), "the slots and the secrets must be lists of one length, not 2 and 1"
+    )
+    assert_equal(
+        _unequal(1, 2), "the slots and the secrets must be lists of one length, not 1 and 2"
+    )
+    assert_equal(
+        _unequal(0, 1), "the slots and the secrets must be lists of one length, not 0 and 1"
+    )
+
+
 def main() raises:
     test_secrets_print_in_slot_order_whatever_the_order_given()
     test_each_secret_fills_its_own_slot()
     test_the_first_slot_filled_again_is_the_one_named()
+    test_lists_of_unequal_length_are_refused_naming_both_lengths()
