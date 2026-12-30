@@ -2,11 +2,11 @@
 # section 4): the figures the replay of that part of its recorded runs gives on main. A change that
 # moves them past their tolerance writes the figures its run prints here, and says in its pull
 # request why they moved.
-over_memory_host_secs 920
-most_over_memory_mib 30566
+over_memory_host_secs 170
+most_over_memory_mib 16537
 over_swap_host_secs 0
-over_cpu_host_secs 8875
-room_job_secs 4601640
-wait_job_secs 4644083
+over_cpu_host_secs 8600
+room_job_secs 2958600
+wait_job_secs 3004118
 never_placed 0
 makespan_secs 6778

@@ -244,10 +244,14 @@ farm:
 - **Its cost**: the replay of the part takes about 12 minutes on one core, against a few minutes for each part of the
   day, and its file is the larger.
 
-As the farm placed them (its runs' recorded memory series summed per host in 10 s buckets), host 10 stood above its capacity plus its swap at 21:29Z, and hosts
-2 and 6 above their capacity for 750 and 3,620 host-seconds from 20:00Z to 02:00Z. In the replay the placer on main
-stands above capacity for 920 host-seconds, at most 30.6 GB, 560 of them on host 10 at 21:22-21:33Z; no host stands
-above its capacity plus its swap, as the replay counts no memory outside the jobs (section 7).
+As the farm placed them (its runs' recorded memory series summed per host in 10 s buckets), host 10 stood above its
+capacity plus its swap at 21:29Z, and hosts 2 and 6 above their capacity for 750 and 3,620 host-seconds from 20:00Z to
+02:00Z. In the replay the placer on main stands above capacity for 920 host-seconds, at most 30.6 GB, 560 of them on host 10 at 21:22-21:33Z; no host stands
+above its capacity plus its swap, as the replay counts no memory outside the jobs (section 7). The placer that charges a
+job whose memory chain ends at a class that kept no run but measured its memory the most that class's runs measured
+([memory-host-charge.md](memory-host-charge.md), section 6, step G) stands above capacity for 170 host-seconds, at most
+16.1 GB, all on host 9 at 21:37-21:43Z, and keeps runs waiting for less (2,958,600 run-seconds for room, from
+4,601,640); `placement.incident.baseline` holds its figures.
 
 To refresh it:
 
