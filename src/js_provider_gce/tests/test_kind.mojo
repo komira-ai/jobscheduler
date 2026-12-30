@@ -615,4 +615,5 @@ def main() raises:
     test_the_provider_states_what_it_is_and_what_it_carries()
     test_build_checks_the_table_then_makes_the_cloud_client()
     test_a_credential_that_cannot_be_read_refuses_the_table_under_its_variable()
+    test_a_pool_cap_below_one_is_refused()
     print("test_kind: PASS")

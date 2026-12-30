@@ -133,3 +133,57 @@ assert_equal(names[2], "lambdalabs")
 assert_true(kinds.has("gce"))
 assert_true(kinds.platform("default").value().has_hosts())
 ```
+
+## A tick that launches a machine for a queued job
+
+A `Scaler` is made over its effects, a clock, a source of session names, the scheduler's id, the exec mode, the
+settings and the records it starts from. With one queued job and no host, one tick asks the provider for one machine; the
+next ticks, with the launch still on its way, ask for nothing more, and the records hold the machine as booting:
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from std.memory import ArcPointer
+
+from clock import ManualClock
+from js_elastic import SchedulerId
+from js_registry import SequentialSessions
+from js_scaler import Phase, Records
+from js_scaler_shell.journal import Journal
+from js_scaler_shell.memory import Reader
+from js_scaler_shell.scaler import Scaler
+from js_scaler_shell.testing import START, FakeEffects, World, job, live, secs
+from js_types import ExecMode
+
+var world = ArcPointer[World](World())
+var clock = ManualClock(START * 1_000_000)
+var scaler = Scaler[FakeEffects, SequentialSessions, ManualClock](
+    FakeEffects(world),
+    clock.copy(),
+    SequentialSessions(),
+    SchedulerId.new("sched"),
+    ExecMode.Container,
+    live(),
+    Records(),
+    Journal.recording(),
+)
+world[].reader = Optional[Reader](scaler.reader())
+world[].queued = [job("j1")]
+scaler.tick()
+var launches = 0
+for ref entry in world[].log:
+    if entry.startswith("acquire:"):
+        launches += 1
+assert_equal(launches, 1)
+
+for _ in range(3):
+    clock.advance_ns(secs(5))
+    scaler.tick()
+var again = 0
+for ref entry in world[].log:
+    if entry.startswith("acquire:"):
+        again += 1
+assert_equal(again, 1)
+var state = scaler.state()
+assert_equal(len(state.records.instances), 1)
+assert_true(state.records.instances[0].phase == Phase.Booting)
+```

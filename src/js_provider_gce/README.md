@@ -33,8 +33,9 @@ trait objects, and is a handle over one shared state, so a copy is the same prov
 on its first poll and a second poll raises `the catalog was already taken`; the log is a `GceLog` (a capturing one in
 tests) where Rust wrote `tracing` events; the identity token is read by komira's `jose.JwsVerifier`.
 
-Not ported, and left to the rest of step J30: the scaler shell that calls `kind.build` and wraps the provider in its table
-of kinds.
+The scaler shell's table of kinds (`js_scaler_shell.kinds`, `Kinds.standard()`) calls this package's `kind.build` for a
+`gce` kind and wraps the provider it builds in `AnyProvider`. Not ported: the live suite of the Rust crate (`tests/live`)
+and the tests of its helpers (`tests/live_cloud.rs`), which exist to drive a real project.
 
 The examples below are built and run as tests with the package.
 
