@@ -60,9 +60,12 @@ const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.run
 /// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
-/// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
-/// 22:30Z, the coverage compiles a build host took at 21:31Z, whose classes' curves the profiles'
-/// bound had dropped, so that they were charged another class's.
+/// The part of the incident's recorded runs the gate measures, in milliseconds since the Unix
+/// epoch: 2026-12-29 21:00Z to 22:30Z. On the farm, a build host took coverage compiles at 21:31Z
+/// whose classes' curves the profiles' old bound had dropped, so they were charged another
+/// class's. The replay bounds the profiles by the server's budget, which lets no class go here, so
+/// the incident does not happen in it: the part holds the placer to the farm's load of those
+/// hours, a guard that no change does worse there.
 const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
 /// The figures the replay of the evening gives on main, which the gate holds it to.

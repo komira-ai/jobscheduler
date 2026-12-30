@@ -227,11 +227,15 @@ and what it held until then is a measurement of the same kind: it is no sample (
 figure, duration or wall time of its class), but a run whose peak was measured (above 0) gives its class a **lower bound**, its
 peak plus its swap peak, kept below the host as a held sample is (`js_sizing::Summaries::memory_lower_bound`). The bound of a class
 is the largest of its last 32 runs that gave a sample or a bound, so it leaves once 32 later runs gave either; a failed run, which
-is neither, takes none of the 32. A curve host charges a job at least its own class's bound, with no margin: a job whose memory
-term (its class's curve, its target class's, its target kind class's or its kind's, else its flat figure, as below) is lower at its
-largest than the bound is charged the bound, flat, for as long as it runs, and any other job as it would be. A class whose one
-ended run was cancelled at 24 GB is so charged 24 GB, not its kind's 7 GB curve. Only the job's own class's bound counts (one
-action's cancel does not raise every new action of its target), and the booking (above) does not change. The bounds are kept
+is neither, takes none of the 32. The bound joins the figures a class's samples give the memory charge of a curve host
+([curve-sum.md](curve-sum.md), section 3), with no margin. The most a class's runs measured (`Summaries::max_memory`) is the
+larger of its largest sample and its bound, and a class with no sample but a bound has measured its memory: a class of a job's
+memory chain that kept no curve but measured its memory so ends the chain, as a class the profiles dropped does, and a job with no
+curve before it is charged that most, flat, for as long as it runs. A class whose ended runs were all cancelled, one at 24 GB, is
+so charged 24 GB, not its target's or kind's curve. A job whose term is read by its own class's curve, or by its kin's before any
+class that ends the chain, is charged at least its own class's bound: a term lower at its largest than the bound is the bound,
+flat, for as long as the job runs, and any other term is as it would be; that raise reads the job's own class's bound alone (one
+action's cancel does not raise every new action of its target). The booking (above) does not change. The bounds are kept
 beside the class's summary in a row of their own (`b`, `crates/js-sched-placer/src/sizes_stored.rs`), so a restart keeps them and
 a build before them reads the summaries this one writes and loses only the bounds. The job service gives no lost job a result, so
 on this farm a bound comes from cancelled runs.
@@ -536,5 +540,6 @@ use. Only a job with no curve is charged a flat figure there: for CPU, for 62 s,
 sampled (`Summary::curve_cpu_millis`, with no 250 m step and no ceiling but the host's cores); for memory, for as long as the
 job runs, the plain mean of the class's last 32 peaks, with no margin and no 1 GiB least, except that a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is
 charged the largest of that class's last 32 peaks ([curve-sum.md](curve-sum.md), section 3). Whichever a job's memory term is, it is
-at least its own class's lower bound from its cancelled runs (7.7, "A run cancelled or lost"). A job that named its memory is charged its booking for its life, and a
+at least its own class's lower bound from its cancelled runs, and a class whose runs measured their memory only by such bounds
+ends the chain at its bound (7.7, "A run cancelled or lost"). A job that named its memory is charged its booking for its life, and a
 job that named its CPU, or whose record the placer has not read, is charged its booking for its life.

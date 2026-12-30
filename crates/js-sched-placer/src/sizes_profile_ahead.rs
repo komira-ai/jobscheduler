@@ -38,12 +38,14 @@
 //! has a point for has no curve and is charged its flat figure as above.
 //!
 //! A class whose profile keeps no memory run but whose runs measured a memory figure (its fresh
-//! summary's mean, [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
+//! summary's mean, else the lower bound of its cancelled or lost runs,
+//! [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
 //! drops a class whose last run is hours old once the farm's classes fill it, or none of its runs
 //! recorded a whole series) ends the chain where it stands: no class after it is read, and a job
 //! with no curve before it is charged, as its flat figure for as long as it runs, the most that
-//! class's last 32 runs measured (`js_sizing::Summaries::max_memory`, held at the most memory a
-//! host has), with no margin. A coverage compile whose own runs held 16 GB is so charged what they
+//! class's last 32 runs measured (`js_sizing::Summaries::max_memory`, its largest sample or its
+//! bound, held at the most memory a host has), with no margin. A class whose ended runs were all
+//! cancelled is so charged its bound. A coverage compile whose own runs held 16 GB is so charged what they
 //! held, not its target's test compiles' curve, which its target kind class keeps; a new action
 //! whose target class is so dropped is charged the most its target's coverage compiles held.
 //!

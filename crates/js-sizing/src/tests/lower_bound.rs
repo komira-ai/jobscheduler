@@ -137,6 +137,25 @@ fn a_bound_beside_samples_changes_none_of_their_figures() {
     }
 }
 
+/// Asserts the highest measured memory of a key is the larger of its samples' largest and its
+/// lower bound: a key whose only run was cancelled at 24 GiB reads 24 GiB; beside successes of
+/// 2 GiB it reads 24 GiB, and 2 GiB beside a cancel at 1 GiB. Catches a class whose runs were all
+/// cancelled read as one that never measured its memory, and a bound that lowers the most its
+/// samples held.
+#[test]
+fn the_highest_measured_memory_is_the_larger_of_the_samples_and_the_bound() {
+    let mut s = Summaries::default();
+    feed(&mut s, &bare(), &cancelled(24 * GIB), 1);
+    assert_eq!(s.max_memory(&bare(), DAY), Some(24 * GIB));
+    for (bound, most) in [(24 * GIB, 24 * GIB), (GIB, 2 * GIB)] {
+        let mut s = Summaries::default();
+        feed(&mut s, &bare(), &success(2 * GIB), 2);
+        feed(&mut s, &bare(), &cancelled(bound), 1);
+        assert_eq!(s.max_memory(&bare(), DAY), Some(most), "{bound}");
+    }
+    assert_eq!(Summaries::default().max_memory(&bare(), DAY), None);
+}
+
 /// Asserts a cancelled run teaches no CPU and no life, whatever it ran: a key whose only runs
 /// were cancelled after 90 s at two cores on a quiet host has no CPU sample (it is counted at the
 /// cold CPU) and a life of one minute, as a key that never ran. Catches a cancelled run's CPU or

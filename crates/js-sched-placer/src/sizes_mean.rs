@@ -67,7 +67,9 @@ impl JobSizes {
 
     /// The flat figure the class `key`, one of the classes `keys` name, gives on `day` under
     /// `bounds`, as [`JobSizes::mean_memory_under`] reads it: the plain mean of its last 32 memory
-    /// samples ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has for the
+    /// samples ([`js_sizing::Summaries::mean_memory`]), else, for a class none of whose recent runs
+    /// gave a sample, the lower bound its cancelled or lost runs measured
+    /// ([`js_sizing::Summaries::memory_lower_bound`]); held at the most memory a host has for the
     /// job's own class and only below that memory for any other. `None` when its fresh summary
     /// holds no such figure: no run of the class measured a memory the job may be charged.
     pub(super) fn measured_memory(
@@ -77,7 +79,10 @@ impl JobSizes {
         day: Day,
         bounds: &Bounds,
     ) -> Option<u64> {
-        let mean = self.sizing().mean_memory(key, day);
+        let sizing = self.sizing();
+        let mean = sizing
+            .mean_memory(key, day)
+            .or_else(|| sizing.memory_lower_bound(key, day));
         if *key == keys.own {
             mean.map(|memory| memory.min(bounds.host_memory))
         } else {

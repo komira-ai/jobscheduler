@@ -113,6 +113,33 @@ fn a_class_whose_only_run_was_cancelled_is_charged_its_peak_not_its_kin_s_curve(
     assert_eq!(read(&sizes, &job, (Resource::Cpu, 0)), cpu);
 }
 
+/// Asserts a class whose only runs were cancelled ends the memory chain as a class the profiles
+/// dropped does: a coverage compile whose own class ended one run, cancelled at 20 GiB, is charged
+/// that bound flat for its life, and not its target's other compiles' curve of 30,720 MiB for
+/// 300 s, which it was charged before the cancel. Catches a class whose runs measured its memory
+/// read by another class's curve because none of its runs gave a sample.
+#[test]
+fn a_class_whose_only_runs_were_cancelled_ends_the_chain_at_its_bound() {
+    let tables = Tables::new();
+    let mut sizes = sizes_in(Curves::On);
+    teach_held(&mut sizes, &tables, ("sibling", 4), (30_720, 300));
+    let job = compile(&tables, "q", "multifile");
+    let before = read(&sizes, &job, (Resource::Memory, 0));
+    assert_eq!(before.source, TermSource::Target);
+    teach_cancel(
+        &mut sizes,
+        &tables,
+        ("cancel", "multifile"),
+        (20 * GIB, None),
+    );
+    for age_ms in [0, 200_000, 3 * 3_600_000] {
+        let after = read(&sizes, &job, (Resource::Memory, age_ms));
+        assert_eq!(after.curve, None, "{age_ms} ms");
+        assert_eq!(after.flat, 20 * GIB, "{age_ms} ms");
+        assert_eq!(after.source, TermSource::Flat, "{age_ms} ms");
+    }
+}
+
 /// Asserts a class whose own curve reaches its bound keeps its curve and flat figure exactly: two
 /// runs of 10,240 MiB for 100 s and a cancel at 8 GiB read as the two runs alone, at age 0 and at
 /// 50 s. Catches the bound charged flat whatever the class's own runs held (a term of 8 GiB for
