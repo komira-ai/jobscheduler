@@ -7,6 +7,12 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# `js-job-surface-mojo`, which writes the Mojo tables of the package `js_job_surface`: the Buck2
+# target `mojo_tables` (tables.bzl) runs it, and src/js_job_surface is compiled from its output.
+[[bin]]
+name = "js-job-surface-mojo"
+path = "src/bin/mojo.rs"
+
 # The generator of the job commands of `js` and the methods of `js_client::jobs::JobClient`,
 # run by the build scripts of js-client and js-cli: it reads the job service's descriptor set
 # with prost into prost-types' descriptor messages.

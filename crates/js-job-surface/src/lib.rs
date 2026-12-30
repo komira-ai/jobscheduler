@@ -13,9 +13,9 @@
 //!   The interpreter in `js-cli` builds the commands from the table and names no call.
 //! - [`MOJO_CALLS_FILE`] and [`MOJO_COMMANDS_FILE`]: the same calls and the same command table
 //!   as Mojo values of the package `js_job_surface` (design D12: the generator stays Rust and
-//!   writes Mojo). Unlike the Rust files these are committed, in [`MOJO_DIR`], where the Mojo
-//!   build reads them; this crate's test `mojo_tables_are_fresh` holds them to what [`generate`]
-//!   renders now.
+//!   writes Mojo). Like the Rust files these are build outputs: the command
+//!   `js-job-surface-mojo` ([`tables`]) writes them, as the Buck2 target `mojo_tables` of this
+//!   package, and the Mojo package `src/js_job_surface` is compiled from what it writes.
 //!
 //! [`write`] writes the four, and the page as [`PAGE_FILE`], into a build's output directory.
 //! The build scripts of js-client and js-cli call it with their `OUT_DIR` and the
@@ -37,6 +37,7 @@ mod cli;
 mod client;
 mod mojo;
 mod surface;
+pub mod tables;
 mod words;
 
 #[cfg(test)]
@@ -53,17 +54,13 @@ pub const CLI_FILE: &str = "cli.rs";
 /// The page, in the output directory.
 pub const PAGE_FILE: &str = "job-surface.md";
 
-/// The calls of the job service as a Mojo table (`calls()`), in the output directory and,
-/// committed, in [`MOJO_DIR`].
+/// The calls of the job service as a Mojo table (`calls()`), in the output directory: a
+/// module of the Mojo package `js_job_surface`.
 pub const MOJO_CALLS_FILE: &str = "calls.mojo";
 
-/// The command table of `js` as a Mojo table (`commands()`), in the output directory and,
-/// committed, in [`MOJO_DIR`].
+/// The command table of `js` as a Mojo table (`commands()`), in the output directory: a
+/// module of the Mojo package `js_job_surface`.
 pub const MOJO_COMMANDS_FILE: &str = "commands.mojo";
-
-/// The directory, from the repository root, of the committed [`MOJO_CALLS_FILE`] and
-/// [`MOJO_COMMANDS_FILE`]: the sources of the Mojo package `js_job_surface`.
-pub const MOJO_DIR: &str = "src/js_job_surface/js_job_surface";
 
 /// The page that says how the job commands and the client are generated, how a call is
 /// added, and the rules by which a call becomes a command.

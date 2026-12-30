@@ -8,10 +8,9 @@ load(":defs.bzl", "js_proto_library")
 #   from js_proto.service import GetJobRequest
 #   from js_proto.provider import Source
 #
-# The generated files are committed in generated/js_proto/; `:js_proto_fresh` holds them to the generator byte for
-# byte and fails with the command that regenerates them:
-#   buck2 run komira//tools/build/gen:regen -- jobscheduler//src/js_proto:js_proto
-# The messages conform to komira's `proto_codec` (`encode_proto`, `decode_proto`, and the proto3 JSON forms).
+# The generated files are build outputs, not files of this directory: `:js_proto_gen` runs the plugin in the build and
+# the package is compiled from what it writes (`:js_proto[gen]`), so a change to a `.proto` file reaches it in the same
+# build. The messages conform to komira's `proto_codec` (`encode_proto`, `decode_proto`, and the proto3 JSON forms).
 #
 # `buck2 build //src/js_proto:js_proto` runs every test of `test_srcs` and the examples of README.md, and makes the
 # package only once they all pass.
