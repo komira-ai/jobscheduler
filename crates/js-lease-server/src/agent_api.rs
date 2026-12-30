@@ -704,6 +704,10 @@ mod log_tests;
 mod memory_retry_tests;
 
 #[cfg(test)]
+#[path = "agent_api_own_host_busy_tests.rs"]
+mod own_host_busy_tests;
+
+#[cfg(test)]
 #[path = "agent_api_log_life_tests.rs"]
 mod log_life_tests;
 
