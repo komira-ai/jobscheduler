@@ -451,13 +451,35 @@ impl Summaries {
     /// level holds one. It can reach `bounds.host_memory`: the caller decides what that means.
     #[must_use]
     pub fn mean_memory(&self, key: &Key, now: Day) -> Option<u64> {
+        self.first_fresh_memory(key, now, Summary::mean_memory)
+    }
+
+    /// The most memory the recent runs of `key` measured on `now`, in bytes: the largest of the
+    /// last 32 memory samples of the first fresh level (L1, then L2) that holds a memory sample
+    /// ([`Summary`]'s ring, kills and held samples as recorded), with no margin, step, least
+    /// booking or floor; `None` when no fresh level holds one. It reads the same level as
+    /// [`Summaries::mean_memory`], and it can reach `bounds.host_memory`: the caller decides what
+    /// that means.
+    #[must_use]
+    pub fn max_memory(&self, key: &Key, now: Day) -> Option<u64> {
+        self.first_fresh_memory(key, now, Summary::max_memory)
+    }
+
+    /// `read` of the first fresh level of `key` on `now` (L1, then L2) for which it gives a
+    /// figure; `None` when none does.
+    fn first_fresh_memory(
+        &self,
+        key: &Key,
+        now: Day,
+        read: fn(&Summary) -> Option<u64>,
+    ) -> Option<u64> {
         let now = now.min(Day(MAX_DAY));
         let l1 = if key.has_cfg() { self.get(key) } else { None };
         [l1, self.get(&key.l2())]
             .into_iter()
             .flatten()
             .filter(|summary| fresh(summary, now))
-            .find_map(Summary::mean_memory)
+            .find_map(read)
     }
 
     /// The CPU estimate of `key` on `now`, in millicores, from the first fresh level (L1,

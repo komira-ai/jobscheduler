@@ -1,7 +1,8 @@
 //! The mean charge (`docs/design/memory-host-charge.md`, sections 1 and 3.4): a job's mean row by
 //! run over the kept runs that reached its age, with its own report carried ahead by the share of
-//! them still running ([`MemoryCurve::mean_charge`]), and the flat figure, the plain mean of a
-//! key's last 32 memory samples ([`Summaries::mean_memory`]). Neither has a margin.
+//! them still running ([`MemoryCurve::mean_charge`]), the flat figure, the plain mean of a key's
+//! last 32 memory samples ([`Summaries::mean_memory`]), and the most they measured
+//! ([`Summaries::max_memory`]). None has a margin.
 
 use super::*;
 
@@ -191,4 +192,37 @@ fn the_flat_figure_reads_the_first_level_that_holds_a_sample() {
     assert_eq!(s.mean_memory(&linux(2), DAY), Some(3 * GIB));
     let l2 = key(Basis::Cgroup, None);
     assert_eq!(s.mean_memory(&l2, DAY), Some(2 * GIB));
+}
+
+/// Asserts the most a key's runs measured is the largest of its last 32 memory samples, with no
+/// margin, step or least booking: peaks of 1, 2 and 6 GiB give 6 GiB; 100 MiB alone gives 100 MiB
+/// (the least booking is 1 GiB); with no sample there is none. Catches the mean (3 GiB), the 95th
+/// percentile's booking with its margin (`peak_memory`), and a step or least booking.
+#[test]
+fn the_most_measured_is_the_largest_sample_of_the_ring() {
+    let k = linux(1);
+    let s = fed(&[(k.clone(), GIB), (k.clone(), 6 * GIB), (k.clone(), 2 * GIB)]);
+    assert_eq!(s.max_memory(&k, DAY), Some(6 * GIB));
+    let small = fed(&[(k.clone(), 100 * MIB)]);
+    assert_eq!(small.max_memory(&k, DAY), Some(100 * MIB));
+    assert_eq!(Summaries::default().max_memory(&k, DAY), None);
+}
+
+/// Asserts the most measured reads the last 32 samples and the first level that holds one: 32
+/// samples of 8 GiB, then 32 of 1 GiB, give 1 GiB; configuration 1 peaking at 1 GiB and 2 at 3 GiB
+/// give `linux(1)` 1 GiB and the key with no configuration 3 GiB. Catches the largest sample ever
+/// seen (8 GiB) and the larger of the levels (3 GiB for `linux(1)`).
+#[test]
+fn the_most_measured_reads_the_last_32_samples_of_the_first_level() {
+    let k = linux(1);
+    let mut s = Summaries::default();
+    feed(&mut s, &k, &success(8 * GIB), 32);
+    feed(&mut s, &k, &success(GIB), 32);
+    assert_eq!(s.max_memory(&k, DAY), Some(GIB));
+    let levels = fed(&[(linux(1), GIB), (linux(2), 3 * GIB)]);
+    assert_eq!(levels.max_memory(&linux(1), DAY), Some(GIB));
+    assert_eq!(
+        levels.max_memory(&key(Basis::Cgroup, None), DAY),
+        Some(3 * GIB)
+    );
 }

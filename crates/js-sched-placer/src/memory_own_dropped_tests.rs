@@ -189,24 +189,25 @@ fn terms(engine: &Engine, job: &str, ages_ms: &[u64]) -> Vec<u64> {
         .collect()
 }
 
-/// The mean of the last memory samples of `key`'s class: the flat figure its own runs measured.
-fn mean_of(engine: &mut Engine, key: &js_sizing::Key) -> u64 {
-    engine.sizes().class_mean_memory_of(key, Day(0)).unwrap()
+/// The largest of the last memory samples of `key`'s class: the most its own runs measured.
+fn most_of(engine: &mut Engine, key: &js_sizing::Key) -> u64 {
+    engine.sizes().class_max_memory_of(key, Day(0)).unwrap()
 }
 
 /// The moments of a compile's life the tests read its charge at: its start, the 400th second
 /// (where the test compiles' curve is largest), the 600th (past their end) and three hours on.
 const AGES_MS: [u64; 4] = [0, 400_000, 600_000, 3 * 3_600_000];
 
-/// Asserts a coverage compile whose own runs were measured is charged what they measured, whatever
-/// its file: `multifile`, `joins` and `iceberg`, whose own classes the profiles dropped, are each
-/// charged their own class's mean (17,088, 15,984 and 18,719 MiB, each within the least and the
-/// most its runs held) at its start, at 400 s, at 600 s and three hours on, three different
-/// figures; their placement lines say `sized_from` `class`. A compile of a file whose own class has
-/// never run (`q6`) is charged as a new action: its target's coverage compiles' mean, which the
-/// profiles dropped as well. Catches the three charged one figure, the target kind class's curve of
-/// test compiles (3,764 MiB to 400 s, 4,472,176,640 bytes at 400 s and nothing past 408 s), as the
-/// farm's placements logged.
+/// Asserts a coverage compile whose own runs were measured is charged the most they measured,
+/// whatever its file: `multifile`, `joins` and `iceberg`, whose own classes the profiles dropped,
+/// are each charged the most its own runs held (17,088, 16,638 and 18,719 MiB), with no margin, at
+/// its start, at 400 s, at 600 s and three hours on, three different figures; their placement lines
+/// say `sized_from` `class`. A compile of a file whose own class has never run (`q6`) is charged as
+/// a new action: the most its target's coverage compiles held, whose class the profiles dropped as
+/// well. Catches the three charged one figure, the target kind class's curve of test compiles
+/// (3,764 MiB to 400 s, 4,472,176,640 bytes at 400 s and nothing past 408 s), as the farm's
+/// placements logged; and the mean of a compile's runs (15,984 MiB for `joins`, below what its
+/// heaviest run held) or a margin on the most.
 #[test]
 fn a_coverage_compile_whose_own_runs_were_measured_is_charged_them_after_its_profile_is_dropped() {
     let (mut engine, tables) = farm();
@@ -221,27 +222,27 @@ fn a_coverage_compile_whose_own_runs_were_measured_is_charged_them_after_its_pro
     for (test, job) in tests.iter().zip(&queue) {
         let from = engine.sizes().sized_from(job, Day(0));
         assert_eq!(from, Some(SizedFrom::Class), "{test}");
-        let own = mean_of(&mut engine, &JobSizes::key_of(job));
+        let own = most_of(&mut engine, &JobSizes::key_of(job));
         let runs = FILES.iter().find(|(file, _)| file == test).unwrap().1;
-        let least = runs.iter().map(|(mib, _)| u64::from(*mib)).min().unwrap();
         let most = runs.iter().map(|(mib, _)| u64::from(*mib)).max().unwrap();
-        assert!((least * MIB..=most * MIB).contains(&own), "{test}: {own}");
+        assert_eq!(own, most * MIB, "{test}");
         assert_eq!(terms(&engine, test, &AGES_MS), [own; 4], "{test}");
         figures.insert(own);
     }
     assert_eq!(figures.len(), 3);
     let new = &queue[3];
     let target = JobSizes::target_key_of(new).unwrap();
-    let kin = mean_of(&mut engine, &target);
+    let kin = most_of(&mut engine, &target);
     assert_eq!(terms(&engine, "q6", &AGES_MS), [kin; 4]);
 }
 
-/// Asserts the burst a build host took is charged what each compile's own runs measured: offered
-/// the fourteen coverage compiles of [`FILES`] alone, a host that books 228,653,490,176 bytes takes
-/// fewer than all of them, each placed one charged its own class's mean for as long as it runs
-/// (still at 600 s), and its sum at its largest within what it books. Catches the burst placed
-/// whole, each compile charged the test compiles' curve (at most 4,472,176,640 bytes, nothing past
-/// 408 s), as the farm placed 14 within five minutes and each held 10.6 to 17 GB.
+/// Asserts the burst a build host took is charged the most each compile's own runs measured:
+/// offered the fourteen coverage compiles of [`FILES`] alone, a host that books 228,653,490,176
+/// bytes takes fewer than all of them, each placed one charged the most its own class's runs held
+/// for as long as it runs (still at 600 s), and its sum at its largest within what it books.
+/// Catches the burst placed whole, each compile charged the test compiles' curve (at most
+/// 4,472,176,640 bytes, nothing past 408 s), as the farm placed 14 within five minutes and each
+/// held 10.6 to 17 GB.
 #[test]
 fn the_burst_of_coverage_compiles_is_charged_their_own_runs() {
     let (mut engine, tables) = farm();
@@ -255,7 +256,7 @@ fn the_burst_of_coverage_compiles_is_charged_their_own_runs() {
     assert!(decided.len() < FILES.len(), "{:?}", placed_on(&decided));
     for (job, _, _) in &decided {
         let record = queue.iter().find(|queued| queued.id == *job).unwrap();
-        let own = mean_of(&mut engine, &JobSizes::key_of(record));
+        let own = most_of(&mut engine, &JobSizes::key_of(record));
         let at = [0, 600_000];
         assert_eq!(terms(&engine, job.as_str(), &at), [own; 2], "{job}");
     }

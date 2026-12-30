@@ -40,10 +40,11 @@
 //! summary's mean, [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
 //! drops a class whose last run is hours old once the farm's classes fill it, or none of its runs
 //! recorded a whole series) ends the chain where it stands: no class after it is read, and a job
-//! with no curve before it is charged its flat figure, that class's mean. A coverage compile whose
-//! own runs held 16 GB is so charged what they held, not its target's test compiles' curve, which
-//! its target kind class keeps; a new action whose target class is so dropped is charged its
-//! target's mean.
+//! with no curve before it is charged, as its flat figure for as long as it runs, the most that
+//! class's last 32 runs measured (`js_sizing::Summaries::max_memory`, held at the most memory a
+//! host has), with no margin. A coverage compile whose own runs held 16 GB is so charged what they
+//! held, not its target's test compiles' curve, which its target kind class keeps; a new action
+//! whose target class is so dropped is charged the most its target's coverage compiles held.
 
 use std::collections::BTreeMap;
 
@@ -183,7 +184,7 @@ impl JobSizes {
                 // A class whose runs measured a memory figure but whose profile keeps no run of
                 // it (the profiles' bound dropped the class, or no run recorded a whole series)
                 // ends the chain: no class after it is read, and a job with no curve before it
-                // is charged that figure.
+                // is charged the most that class's recent runs measured, with no margin.
                 let day = day_of(now);
                 let ends = chain.iter().position(|key| {
                     cache.get(key, resource).is_none()
@@ -217,7 +218,10 @@ impl JobSizes {
                         (whole, by)
                     })
                 };
-                let flat = self.mean_memory_under(keys, day_of(now), bounds);
+                let mean = self.mean_memory_under(keys, day, bounds);
+                let ended_by = ends.filter(|_| kept.is_empty());
+                let most = ended_by.and_then(|at| self.sizing().max_memory(chain[at], day));
+                let flat = most.map_or(mean, |most| most.min(bounds.host_memory));
                 (curve, !kept.is_empty(), flat)
             }
         };

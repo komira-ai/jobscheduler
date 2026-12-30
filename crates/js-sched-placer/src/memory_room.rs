@@ -27,7 +27,7 @@
 //! label names, under   `--placement-kind-curves on`), from its age, the kind's following from
 //! where the target class's ends; a class of that chain that has kept no run but whose runs
 //! measured a memory figure (the profiles' bound dropped it) ends the chain, and a job with no
-//! curve before it is its flat figure;
+//! curve before it is the most that class's last 32 runs measured, with no margin;
 //! a job none of whose classes has a curve with a   point at its age is its flat figure (the mean
 //! of its class's last 32 peaks, else its target   class's, its kind's or its client's, else the
 //! cold memory) for as long as it runs: a job whose   memory demand is not known never drops out of
