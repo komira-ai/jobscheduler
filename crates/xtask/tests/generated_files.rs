@@ -11,6 +11,9 @@
 //! - [`present`] names each of [`JOB_SURFACE_OUTPUTS`], the files the job-surface generator
 //!   (crate js-job-surface) once wrote into the tree, that is there again; the build now writes
 //!   them into its output directory.
+//! - [`in_generated_dir`] names each file below a directory [`GENERATED_DIR`] of `src/`, where
+//!   komira's Mojo rules read a library's committed generated sources from; the build now
+//!   generates every Mojo library of `src/` from its generator.
 //!
 //! Each test runs its check on a small tree made here that has the fault, which it must name,
 //! and then on the repository, which must have none.
@@ -190,12 +193,19 @@ const EXCLUDED: &[(&str, &str)] = &[
 ];
 
 /// The files the job-surface generator wrote into the tree before the build wrote them into
-/// its output directory, from the repository root.
+/// its output directory, from the repository root: the Rust command table and client methods,
+/// the page, and the two Mojo tables of the package `js_job_surface`.
 const JOB_SURFACE_OUTPUTS: &[&str] = &[
     "crates/js-cli/src/jobs/generated.rs",
     "crates/js-client/src/jobs/generated.rs",
     "docs/job-surface.md",
+    "src/js_job_surface/js_job_surface/calls.mojo",
+    "src/js_job_surface/js_job_surface/commands.mojo",
 ];
+
+/// The name of the directory of a Mojo package in which komira's Mojo rules read a generated
+/// library's committed sources (`generated/<library>/`, komira's tools/build/gen/defs.bzl).
+const GENERATED_DIR: &str = "generated";
 
 /// The files under `root` that carry a marker and are not excluded, from `root` with `/`
 /// between the parts, in name order.
@@ -241,6 +251,36 @@ fn present(root: &Path) -> Vec<&'static str> {
         .copied()
         .filter(|file| root.join(file).exists())
         .collect()
+}
+
+/// The files below a directory named [`GENERATED_DIR`] anywhere under `root/src`, from `root`
+/// with `/` between the parts, in name order; none when `root` has no `src`.
+fn in_generated_dir(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let src = root.join("src");
+    if src.is_dir() {
+        collect(&src, "src/", false, &mut found);
+    }
+    found.sort();
+    found
+}
+
+/// Adds to `found` each file below `dir`, which is `prefix` from the root, that is below a
+/// directory named [`GENERATED_DIR`]: every file when `inside` (`dir` is in one).
+fn collect(dir: &Path, prefix: &str, inside: bool, found: &mut Vec<String>) {
+    let entries = std::fs::read_dir(dir).expect("a directory of the tree");
+    for entry in entries {
+        let entry = entry.expect("an entry of the directory");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = format!("{prefix}{name}");
+        let kind = entry.file_type().expect("the entry's type");
+        if kind.is_dir() {
+            let below = inside || name == GENERATED_DIR;
+            collect(&entry.path(), &format!("{path}/"), below, found);
+        } else if inside {
+            found.push(path);
+        }
+    }
 }
 
 /// A scratch directory under the target directory, removed when the test ends.
@@ -308,17 +348,61 @@ fn no_generated_file_checked_in() {
 }
 
 /// Asserts that none of the files the job-surface generator once wrote into the tree (the
-/// command table of js-cli, the client methods of js-client, the page) is in the repository.
-/// On a tree made here that holds two of them, the check names those two. It fails when one
-/// is checked in again.
+/// command table of js-cli, the client methods of js-client, the page, the Mojo tables of
+/// `js_job_surface`) is in the repository. On a tree made here that holds three of them, one a
+/// Mojo table, and the hand-written module beside the tables, the check names those three. It
+/// fails when one is checked in again.
 #[test]
 fn job_surface_outputs_not_in_tree() {
     let dir = scratch("outputs");
     put(dir.path(), "docs/job-surface.md", "# The page\n");
     put(dir.path(), "crates/js-cli/src/jobs/generated.rs", "\n");
+    put(
+        dir.path(),
+        "src/js_job_surface/js_job_surface/commands.mojo",
+        "\n",
+    );
+    put(
+        dir.path(),
+        "src/js_job_surface/js_job_surface/table.mojo",
+        "\n",
+    );
     assert_eq!(
         present(dir.path()),
-        ["crates/js-cli/src/jobs/generated.rs", "docs/job-surface.md"]
+        [
+            "crates/js-cli/src/jobs/generated.rs",
+            "docs/job-surface.md",
+            "src/js_job_surface/js_job_surface/commands.mojo"
+        ]
     );
     assert_eq!(present(Path::new(ROOT)), Vec::<&str>::new());
+}
+
+/// Asserts that no Mojo package of `src/` holds a directory `generated/`, the form in which
+/// komira's Mojo rules build a generated library from committed sources (js_proto's
+/// `generated/js_proto/` was one). On a tree made here, the check names every file below such a
+/// directory, at a package's top and deeper, `_parts/` included, and none of a package's
+/// hand-written sources, of a file merely named `generated.mojo`, or of a `generated/`
+/// directory outside `src/`; on a tree with no `src/` it names nothing. It fails when a
+/// generated library's sources are committed again.
+#[test]
+fn no_generated_mojo_directory_in_src() {
+    let dir = scratch("generated-dir");
+    let fixture = dir.path();
+    assert_eq!(in_generated_dir(fixture), Vec::<String>::new());
+    put(fixture, "src/p/generated/p/__init__.mojo", "\n");
+    put(fixture, "src/p/generated/p/_parts/m_p01.mojo", "\n");
+    put(fixture, "src/q/r/generated/x.mojo", "\n");
+    put(fixture, "src/p/p/__init__.mojo", "\n");
+    put(fixture, "src/p/p/generated.mojo", "\n");
+    put(fixture, "crates/x/generated/out.rs", "\n");
+    assert_eq!(
+        in_generated_dir(fixture),
+        [
+            "src/p/generated/p/__init__.mojo",
+            "src/p/generated/p/_parts/m_p01.mojo",
+            "src/q/r/generated/x.mojo"
+        ]
+    );
+    assert_eq!(in_generated_dir(Path::new(ROOT)), Vec::<String>::new());
 }
