@@ -338,7 +338,7 @@ fn profiles(out: &mut String, telemetry: Option<&Telemetry>) {
     let help = "The most bytes the class profiles may hold: a quarter of the server's memory limit, read at its start (the lower of the lowest memory.max of its cgroups and the host's MemTotal). No sample when no limit could be read and the profiles are not bounded.";
     let budget = memory.and_then(|memory| memory.budget_bytes);
     scalar(out, "js_profile_budget_bytes", "gauge", help, budget);
-    let help = "Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first).";
+    let help = "Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first). A class in use, one that a job queued, placed or running names (its own class, its target class, its target kind class or its kind), is never let go.";
     let dropped = memory.into_iter().flat_map(|memory| {
         [
             (pair("reason", "idle"), memory.released),
@@ -349,5 +349,18 @@ fn profiles(out: &mut String, telemetry: Option<&Telemetry>) {
         out,
         ("js_profile_classes_dropped_total", "counter", help),
         dropped,
+    );
+    let bounded = memory.filter(|memory| memory.budget_bytes.is_some());
+    let help = "1 while the class profiles hold more than their budget, 0 otherwise: every class left is in use (a job queued, placed or running names it as its own class, its target class, its target kind class or its kind) and a class in use is never let go. No sample when the profiles are not bounded.";
+    let over = bounded.map(|memory| u64::from(memory.over_budget));
+    scalar(out, "js_profile_over_budget", "gauge", help, over);
+    let help = "How many times the class profiles went over their budget with every class left in use (see js_profile_over_budget); each crossing is logged once. No sample when the profiles are not bounded.";
+    let crossings = bounded.map(|memory| memory.over_budget_total);
+    scalar(
+        out,
+        "js_profile_over_budget_total",
+        "counter",
+        help,
+        crossings,
     );
 }

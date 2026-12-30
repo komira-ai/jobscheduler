@@ -159,8 +159,13 @@ pub struct ProfileMemory {
     /// How many classes the background release let go: idle past the history retention, once the
     /// profiles held more than nine tenths of the budget.
     pub released: u64,
-    /// How many classes were evicted at the budget, whenever their last run ended.
+    /// How many classes not in use were evicted at the budget, whenever their last run ended.
     pub evicted: u64,
+    /// Whether the profiles hold more than their budget: every class left is in use (a job
+    /// queued, placed or running names it), and none is let go.
+    pub over_budget: bool,
+    /// How many times the profiles went over their budget.
+    pub over_budget_total: u64,
 }
 
 /// One host's load as the scheduler charges it.

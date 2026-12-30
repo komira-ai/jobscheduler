@@ -149,6 +149,8 @@ pub(super) fn known() -> Telemetry {
             budget_bytes: Some(4_000_000),
             released: 3,
             evicted: 1,
+            over_budget: false,
+            over_budget_total: 2,
         }),
     }
 }

@@ -2,8 +2,15 @@
 //! each class's bytes are counted as it learns ([`class_bytes`]). The server sets the budget at
 //! its start from the memory limit of its own process (`js-lease-server`'s `memory_limit`); a
 //! placer given none (one built with the defaults, as the tests and the placement replay build
-//! it) bounds nothing. A class goes in one of two ways, the one whose last run ended earliest
-//! first, found through an index of the classes by the end of their last run in `O(log n)`:
+//! it) bounds nothing.
+//!
+//! A class is **in use** while a job queued, placed or running names it: its own class, its
+//! target class, its target kind class or its kind ([`Classes::name`]; the pass tells the classes
+//! the jobs it holds name, and a job that ends or leaves the queue no longer names them). A class
+//! in use is never let go, at the budget or over it. The classes not in use go in one of two
+//! ways, the one whose last run ended earliest first, found through an index of those classes by
+//! the end of their last run in `O(log n)` (a class in use is out of the index while it is in
+//! use, so no class in use is looked past):
 //!
 //! - **Released**, in the background ([`Classes::release`], at each pass over the queued jobs):
 //!   once the classes hold more than nine tenths of the budget, until they hold four fifths of
@@ -11,17 +18,23 @@
 //!   history retention, `--history-retention-days`). The release stops at the first such class:
 //!   every class after it in the index ended later.
 //! - **Evicted** at the budget ([`Classes::put`]): once a class puts the classes over the whole
-//!   budget, until they are under it again, whenever their last run ended, so the budget is never
-//!   passed. This one too, when its own last run ended before every other's.
+//!   budget, until they are under it again, whenever their last run ended. This one too, when
+//!   its own last run ended before every other's and no job names it.
 //!
-//! [`Classes::memory`] says what they hold, their budget and how many classes went each way, for
-//! `/metrics`.
+//! When the classes in use alone hold more than the budget, they are kept: the classes hold more
+//! than the budget, [`ProfileMemory::over_budget`] says so, each crossing of the budget is counted
+//! and logged once, and nothing is let go until a job ends and its classes are no longer in use.
+//!
+//! [`Classes::memory`] says what they hold, their budget, how many classes went each way and
+//! whether they are over it, for `/metrics`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use js_jobs::JobId;
 use js_sizing::Key;
+use tracing::warn;
 
 use super::ClassProfile;
 use crate::telemetry::ProfileMemory;
@@ -107,15 +120,23 @@ struct Dropped {
     released: AtomicU64,
     /// The classes the budget evicted ([`Classes::put`]).
     evicted: AtomicU64,
+    /// Whether the classes held more than the budget at the last count ([`Classes::counted`]).
+    over: AtomicBool,
+    /// How many times the classes went over the budget, each time none of them could be let go.
+    crossings: AtomicU64,
 }
 
 /// The classes' profiles, the index of their last runs, and the bytes they hold.
 #[derive(Debug)]
 pub(super) struct Classes {
     map: BTreeMap<Key, ClassProfile>,
-    /// Each class by the end of its last run, so the earliest comes first (of two that ended at
-    /// once, the smaller key).
+    /// Each class not in use by the end of its last run, so the earliest comes first (of two that
+    /// ended at once, the smaller key). A class in use is not in it.
     by_end: BTreeSet<(u64, Key)>,
+    /// The classes each job queued, placed or running names ([`Classes::name`]).
+    named: BTreeMap<JobId, Vec<Key>>,
+    /// How many of those jobs name each class: the classes in use.
+    in_use: BTreeMap<Key, usize>,
     /// The sum of [`class_bytes`] over the classes held.
     bytes: usize,
     /// The most bytes held once a class is put: the budget's ([`ProfileBudget::bound`]).
@@ -135,6 +156,8 @@ impl Clone for Classes {
         Self {
             map,
             by_end: self.by_end.clone(),
+            named: self.named.clone(),
+            in_use: self.in_use.clone(),
             bytes,
             bound: self.bound,
             budget: self.budget,
@@ -156,6 +179,8 @@ impl Classes {
         Self {
             map: BTreeMap::new(),
             by_end: BTreeSet::new(),
+            named: BTreeMap::new(),
+            in_use: BTreeMap::new(),
             bytes: 0,
             bound,
             budget: ProfileBudget::default(),
@@ -206,12 +231,69 @@ impl Classes {
     }
 
     /// Holds `class` as the profiles of `key`, which has none (it was taken or is new), then
-    /// evicts the classes whose last run ended earliest while the classes hold more than the
-    /// bound: `class` too, when its own last run ended before every other's.
+    /// evicts the classes not in use whose last run ended earliest while the classes hold more
+    /// than the bound: `class` too, when no job names it and its own last run ended before every
+    /// other's.
     pub(super) fn put(&mut self, key: Key, class: ClassProfile) {
         self.bytes += class_bytes(&key, &class);
-        self.by_end.insert((class.last_ended_ms, key.clone()));
+        if !self.in_use.contains_key(&key) {
+            self.by_end.insert((class.last_ended_ms, key.clone()));
+        }
         self.map.insert(key, class);
+        self.evict_over_bound();
+    }
+
+    /// Whether `job` is named: its classes are in use ([`Classes::name`]).
+    pub(super) fn is_named(&self, job: &JobId) -> bool {
+        self.named.contains_key(job)
+    }
+
+    /// Names `keys` as the classes the job `job`, queued, placed or running, reads its curves
+    /// from: they are in use until [`Classes::retain_named`] lets the job go. A job already named
+    /// names nothing more.
+    pub(super) fn name(&mut self, job: JobId, mut keys: Vec<Key>) {
+        if self.named.contains_key(&job) {
+            return;
+        }
+        keys.sort();
+        keys.dedup();
+        for key in &keys {
+            let jobs = self.in_use.entry(key.clone()).or_default();
+            *jobs += 1;
+            let first = *jobs == 1;
+            let ended = self.map.get(key).map(|class| class.last_ended_ms);
+            if let Some(ended) = ended.filter(|_| first) {
+                self.by_end.remove(&(ended, key.clone()));
+            }
+        }
+        self.named.insert(job, keys);
+    }
+
+    /// Lets go the jobs `keep` does not say are still queued, placed or running: the classes
+    /// only they named are no longer in use, and go by the order of their last run when the
+    /// classes hold more than the bound.
+    pub(super) fn retain_named(&mut self, keep: impl Fn(&JobId) -> bool) {
+        let gone: Vec<JobId> = self
+            .named
+            .keys()
+            .filter(|job| !keep(job))
+            .cloned()
+            .collect();
+        if gone.is_empty() {
+            return;
+        }
+        for job in gone {
+            for key in self.named.remove(&job).unwrap_or_default() {
+                let jobs = self.in_use.entry(key.clone()).or_insert(1);
+                *jobs -= 1;
+                if *jobs == 0 {
+                    self.in_use.remove(&key);
+                    if let Some(class) = self.map.get(&key) {
+                        self.by_end.insert((class.last_ended_ms, key));
+                    }
+                }
+            }
+        }
         self.evict_over_bound();
     }
 
@@ -223,10 +305,19 @@ impl Classes {
         self.evict_over_bound();
     }
 
-    /// Takes the place of `replaced`: bounds these classes by its budget, evicting at once while
-    /// they hold more than it, and counts on its counters from now on.
+    /// Takes the place of `replaced`: names the classes its jobs name, bounds these classes by its
+    /// budget, evicting at once while they hold more than it, and counts on its counters from now
+    /// on.
     pub(super) fn carry_from(&mut self, replaced: &Classes) {
         self.dropped = Arc::clone(&replaced.dropped);
+        self.named.clone_from(&replaced.named);
+        self.in_use.clone_from(&replaced.in_use);
+        self.by_end = self
+            .map
+            .iter()
+            .filter(|(key, _)| !self.in_use.contains_key(*key))
+            .map(|(key, class)| (class.last_ended_ms, key.clone()))
+            .collect();
         self.set_budget(replaced.budget);
     }
 
@@ -253,6 +344,7 @@ impl Classes {
         self.dropped
             .released
             .fetch_add(released as u64, Ordering::Relaxed);
+        self.counted();
         released
     }
 
@@ -263,11 +355,14 @@ impl Classes {
             budget_bytes: self.budget.bytes,
             released: self.dropped.released.load(Ordering::Relaxed),
             evicted: self.dropped.evicted.load(Ordering::Relaxed),
+            over_budget: self.bytes > self.bound,
+            over_budget_total: self.dropped.crossings.load(Ordering::Relaxed),
         }
     }
 
-    /// Evicts the classes whose last run ended earliest while the classes hold more than the
-    /// bound, counting each.
+    /// Evicts the classes not in use whose last run ended earliest while the classes hold more
+    /// than the bound, counting each; when none is left to evict and they still hold more, they
+    /// are over the budget ([`Classes::counted`]).
     fn evict_over_bound(&mut self) {
         while let Some((_, oldest)) = self
             .by_end
@@ -277,6 +372,25 @@ impl Classes {
         {
             self.take(&oldest);
             self.dropped.evicted.fetch_add(1, Ordering::Relaxed);
+        }
+        self.counted();
+    }
+
+    /// Counts a crossing of the budget, and logs it once, when the classes hold more than the
+    /// bound where the last count found them under it; the classes in use are all that is left
+    /// to let go, and they are kept.
+    fn counted(&self) {
+        let over = self.bytes > self.bound;
+        let was = self.dropped.over.swap(over, Ordering::Relaxed);
+        if over && !was {
+            self.dropped.crossings.fetch_add(1, Ordering::Relaxed);
+            warn!(
+                held_bytes = self.bytes,
+                budget_bytes = self.budget.bytes.unwrap_or_default(),
+                classes_in_use = self.map.len() - self.by_end.len(),
+                "the class profiles hold more than their budget, every class left is one a job \
+                 names, so none is let go"
+            );
         }
     }
 }
@@ -288,3 +402,7 @@ mod tests;
 #[cfg(test)]
 #[path = "sizes_profile_budget_tests.rs"]
 mod budget_tests;
+
+#[cfg(test)]
+#[path = "sizes_profile_named_tests.rs"]
+mod named_tests;

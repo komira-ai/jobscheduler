@@ -291,8 +291,9 @@ learned less with every full host, the opposite of what the reading corrects.
 - **Who is its flat number for 62 s:**
   - a class whose profile has kept no CPU run;
   - a class evicted past the profiles' budget (a quarter of the server's memory limit, read at its start; the classes
-    whose last run ended earliest go first, and none whose last run ended within the history retention before the budget
-    is reached: question 10);
+    no job names go first, the one whose last run ended earliest first, and none whose last run ended within the
+    history retention before the budget is reached; a class a queued, placed or running job names is never evicted:
+    question 10);
   - a class whose runs carry no usable series: an agent without `--cpu-series`, or runs whose series disagree with
     their CPU time. In the measured window, 17% of check lines carried no series (`cpu-over-time.md` section 10);
   - a job that has outlived every kept run of its class;
@@ -953,9 +954,21 @@ against them, not built in this one.
     so the profiles are held once. At each pass, once the profiles hold more than nine tenths of the budget, the classes
     whose last run ended before the history retention (`--history-retention-days`) are released, the earliest first,
     until they hold four fifths of it; a class whose last run ended within the retention goes only at the budget itself,
-    the earliest first. A server with no limit to read (no procfs) bounds nothing. `/metrics` shows the bytes held, the
-    budget and the classes dropped by reason (`js_profile_held_bytes`, `js_profile_budget_bytes`,
-    `js_profile_classes_dropped_total`).
+    the earliest first. **A class in use is never let go.** A class is in use while a job queued, placed or running
+    names it: the job's own class, its target class, its target kind class and its kind, the classes its curves are read
+    from. The pass names the classes of every queued job before it teaches the jobs freed, the walk names those it
+    walks, the engine names a live job once it reads its record, and a job that has ended or left the queue names
+    nothing. The release and the eviction take the classes no job names, the earliest last run first; a class in use is
+    kept out of the index they go by while it is in use. When the classes in use alone hold more than the budget, they
+    are all kept, `js_profile_held_bytes` shows more than `js_profile_budget_bytes`, `js_profile_over_budget` is 1,
+    `js_profile_over_budget_total` counts the crossing, `js_profile_classes_dropped_total` stays where it is, and one
+    warning is logged for each crossing (`the class profiles hold more than their budget, every class left is one a job
+    names, so none is let go`). A server with no limit to read (no procfs) bounds nothing. `/metrics` shows the bytes
+    held, the budget, the classes dropped by reason and whether the profiles are over the budget
+    (`js_profile_held_bytes`, `js_profile_budget_bytes`, `js_profile_classes_dropped_total`, `js_profile_over_budget`,
+    `js_profile_over_budget_total`). The placement replay bounds its placer by the same budget, derived from the
+    recorded server's memory limit (30.4 GiB, so 7.6 GiB; `placement-replay.md`), and its gate fails a part in which any
+    class was let go.
 
 ## 9. Considered and not chosen
 - **Keep today's peak booking and use the curve only to hold jobs back** (this document's first version, and

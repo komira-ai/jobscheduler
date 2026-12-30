@@ -603,10 +603,16 @@ js_profile_held_bytes 3000000
 # HELP js_profile_budget_bytes The most bytes the class profiles may hold: a quarter of the server's memory limit, read at its start (the lower of the lowest memory.max of its cgroups and the host's MemTotal). No sample when no limit could be read and the profiles are not bounded.
 # TYPE js_profile_budget_bytes gauge
 js_profile_budget_bytes 4000000
-# HELP js_profile_classes_dropped_total Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first).
+# HELP js_profile_classes_dropped_total Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first). A class in use, one that a job queued, placed or running names (its own class, its target class, its target kind class or its kind), is never let go.
 # TYPE js_profile_classes_dropped_total counter
 js_profile_classes_dropped_total{reason="idle"} 3
 js_profile_classes_dropped_total{reason="budget"} 1
+# HELP js_profile_over_budget 1 while the class profiles hold more than their budget, 0 otherwise: every class left is in use (a job queued, placed or running names it as its own class, its target class, its target kind class or its kind) and a class in use is never let go. No sample when the profiles are not bounded.
+# TYPE js_profile_over_budget gauge
+js_profile_over_budget 0
+# HELP js_profile_over_budget_total How many times the class profiles went over their budget with every class left in use (see js_profile_over_budget); each crossing is logged once. No sample when the profiles are not bounded.
+# TYPE js_profile_over_budget_total counter
+js_profile_over_budget_total 2
 # HELP process_cpu_seconds_total The CPU time the server process spent, user and system, in seconds, from its /proc/self/stat.
 # TYPE process_cpu_seconds_total counter
 process_cpu_seconds_total 3.75

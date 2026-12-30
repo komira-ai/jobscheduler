@@ -230,6 +230,8 @@ fn a_budget_set_on_held_classes_evicts_at_once_and_the_default_bounds_nothing() 
             budget_bytes: None,
             released: 0,
             evicted: 0,
+            over_budget: false,
+            over_budget_total: 0,
         }
     );
     assert_eq!(classes.release(NOW_MS), 0, "no budget, no release");

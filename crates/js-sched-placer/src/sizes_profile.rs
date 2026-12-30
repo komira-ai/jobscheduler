@@ -51,8 +51,8 @@
 //! no memory curve for the class. The profiles of all classes hold at most their budget
 //! ([`ProfileBudget`], a share of the server's memory limit), each class's bytes counted as it
 //! learns; past nine tenths of it the classes idle past the history retention are released in the
-//! background, and at the budget the classes whose last run ended earliest are evicted
-//! ([`bound`]). A restart loads them from the sizes the last server
+//! background, and at the budget the classes whose last run ended earliest are evicted, but never
+//! a class a job queued, placed or running names ([`bound`]). A restart loads them from the sizes the last server
 //! kept in the store (`sizes_stored`); one that finds none kept rebuilds them from the job records
 //! the store keeps; the runs freed while it reads them are held, and once the ended jobs are taught
 //! one line says the checks start ([`JobSizes::log_checks_start`]), before the held runs' checks.
@@ -64,7 +64,7 @@
 //! from them: the host sum of the placer reads it for each job on a curve host.
 //! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
-use js_jobs::{JobRecord, JobResult};
+use js_jobs::{JobId, JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checks, HeldOut, HeldOutWindow, JobCurve, Key,
     MEMORY_SLOTS, MEMORY_UNIT, MemoryChecks, MemoryCurve, Outcome, Profile, Run, RunCurves,
@@ -369,6 +369,22 @@ impl Profiles {
     /// The background release of the profiles at `now_ms` ([`bound`]); how many classes went.
     pub(super) fn release(&mut self, now_ms: u64) -> usize {
         self.classes.release(now_ms)
+    }
+
+    /// Whether `job` names its classes already ([`bound::Classes::name`]).
+    pub(super) fn is_named(&self, job: &JobId) -> bool {
+        self.classes.is_named(job)
+    }
+
+    /// Names the classes `keys` as in use by `job` ([`bound::Classes::name`]).
+    pub(super) fn name(&mut self, job: JobId, keys: Vec<Key>) {
+        self.classes.name(job, keys);
+    }
+
+    /// Lets go the jobs `keep` does not say are queued, placed or running
+    /// ([`bound::Classes::retain_named`]).
+    pub(super) fn retain_named(&mut self, keep: impl Fn(&JobId) -> bool) {
+        self.classes.retain_named(keep);
     }
 
     /// What the profiles hold against their budget.
