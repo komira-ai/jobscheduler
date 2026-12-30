@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use js_cpu_replay::runs::{Run, Runs};
 
 use super::replay::{MIB, Placed, Settings};
+use super::watch::Watched;
 
 /// The most samples the hindsight judges a waiting run by on one host: a long run is sampled
 /// coarser, never coarser than its series.
@@ -119,6 +120,9 @@ pub(crate) struct Report {
     /// When the replay stopped because more runs waited than its bound (`Settings::most_waiting`),
     /// in milliseconds since the origin; `None` when it ran to its end.
     pub(crate) overflowed_ms: Option<u64>,
+    /// What the replay read of the placer's walks: the backfill and the aging of the sums hosts
+    /// admitted against, which the gate does not hold ([`super::watch`]).
+    pub(crate) watched: Watched,
 }
 
 impl Report {
@@ -218,6 +222,7 @@ impl std::fmt::Display for Report {
                 host.most_over_cpu_millis as f64 / 1000.0
             )?;
         }
+        write!(f, "{}", self.watched)?;
         writeln!(f, "stretches above capacity:")?;
         for episode in &self.episodes {
             writeln!(
@@ -454,6 +459,7 @@ impl<'a> Measure<'a> {
             makespan_secs: self.last_end_ms.saturating_sub(self.runs.window_ms.0) / 1000,
             most_waiting: most_waiting as u64,
             overflowed_ms,
+            watched: Watched::default(),
         }
     }
 }
