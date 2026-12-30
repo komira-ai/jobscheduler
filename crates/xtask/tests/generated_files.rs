@@ -56,6 +56,10 @@ const EXCLUDED: &[(&str, &str)] = &[
         "the fuzz workspace's lock file: the pinned versions its builds read",
     ),
     (
+        "crates/js-api-gateway/src/mojo.rs",
+        "the gateway's Mojo generator: the header of the Mojo files it writes holds a marker",
+    ),
+    (
         "crates/js-job-surface/src/client.rs",
         "the job-surface generator: the header it writes holds a marker",
     ),
@@ -90,6 +94,14 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "crates/xtask/tests/goldens/job_surface/commands.mojo.txt",
         "a test's expected text: the generator's rendering of the test definition, which the golden test compares",
+    ),
+    (
+        "src/js_gateway/js_gateway/calls.mojo",
+        "the Mojo glue that calls the job service for each gateway route, committed because the Mojo build cannot run the Rust generator; js-api-gateway's test `mojo_routes_are_current` holds it to what the generator renders",
+    ),
+    (
+        "src/js_gateway/js_gateway/routes.mojo",
+        "the Mojo route table and request schema of the JSON gateway, committed because the Mojo build cannot run the Rust generator; js-api-gateway's test `mojo_routes_are_current` holds it to what the generator renders",
     ),
     (
         "src/js_job_surface/js_job_surface/calls.mojo",

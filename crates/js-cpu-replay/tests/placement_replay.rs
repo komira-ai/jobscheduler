@@ -22,6 +22,11 @@ use placement::replay::{MIB, Settings, replay};
 
 const GIB: u64 = 1 << 30;
 
+/// The memory the machine the farm's job server ran on had, 30.4 GiB (its `MemTotal`, no container
+/// limit on the server): what the server read as its memory limit, so the class profiles were
+/// bounded by a quarter of it, as the replay bounds them.
+const SERVER_MEMORY: u64 = 304 * GIB / 10;
+
 /// The farm's recorded runs: its Linux x86-64 hosts that ran work, sampled (the design page,
 /// section 6, says which and how), the runs they ran from 2026-12-28 17:00Z to 2026-12-29 03:00Z,
 /// and the runs of the day before that teach the placer.
@@ -56,6 +61,7 @@ const FARM: Settings = Settings {
         cpu_millis: 4000,
         memory_bytes: 4 * GIB,
     },
+    profile_limit_bytes: SERVER_MEMORY,
     cpu_slack_permille: 100,
     nonjob_bytes: 0,
     tick_ms: 5000,
@@ -132,6 +138,7 @@ const MADE_UP: Settings = Settings {
         cpu_millis: 4000,
         memory_bytes: 4 * GIB,
     },
+    profile_limit_bytes: SERVER_MEMORY,
     cpu_slack_permille: 100,
     nonjob_bytes: 0,
     tick_ms: 5000,
@@ -383,6 +390,62 @@ fn a_run_that_arrives_at_the_windows_end_is_left_out_of_the_replay_and_its_figur
             report.wait_job_secs
         ),
         (1, 1, 0, 0),
+        "{report}"
+    );
+}
+
+/// Asserts that the replay bounds the placer's class profiles by the budget the server derives
+/// from its memory limit, and that the report says what they held: the recorded server's 30.4 GiB
+/// gives a budget of 7.6 GiB, a quarter, with nothing let go, and a replay whose limit is a few
+/// bytes gives a budget of one byte, under which the classes the runs taught are let go and the
+/// gate fails it. Catches a replay whose placer bounds nothing, so that no class is ever let go and
+/// no part of a replay can see a class's curve dropped.
+#[test]
+fn the_replay_bounds_the_class_profiles_by_the_budget_of_the_servers_limit() {
+    let runs = runs_of(small_runs(), burst_of_large_runs());
+    let report = replay(&runs, MADE_UP);
+    let profiles = report.profiles.expect("the placer keeps profiles");
+    assert_eq!(profiles.budget_bytes, Some(SERVER_MEMORY / 4), "{report}");
+    assert_eq!(
+        (
+            profiles.released,
+            profiles.evicted,
+            profiles.over_budget_total
+        ),
+        (0, 0, 0),
+        "{report}"
+    );
+    assert!(profiles.held_bytes > 0, "{report}");
+    assert!(
+        gate::judge(
+            &report,
+            &baseline_of(report.over_memory_secs(), report.room_job_secs)
+        )
+        .iter()
+        .all(|failure| !failure.contains("class profiles")),
+    );
+    let tiny = Settings {
+        profile_limit_bytes: 4,
+        ..MADE_UP
+    };
+    let report = replay(&runs, tiny);
+    let profiles = report.profiles.expect("the placer keeps profiles");
+    assert_eq!(profiles.budget_bytes, Some(1), "{report}");
+    assert!(profiles.evicted > 0, "{report}");
+    let failures = gate::judge(
+        &report,
+        &baseline_of(report.over_memory_secs(), report.room_job_secs),
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.starts_with("the placer let go")),
+        "{failures:?}"
+    );
+    assert!(
+        report
+            .to_string()
+            .contains(" MiB held of a budget of 0 MiB, 0 classes released, "),
         "{report}"
     );
 }

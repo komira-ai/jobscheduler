@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_cpu_replay::runs::{Run, Runs};
+use js_sched_placer::telemetry::ProfileMemory;
 
 use super::by_job::{Booking, ByJob};
 use super::replay::{MIB, Placed, Settings};
@@ -127,6 +128,10 @@ pub(crate) struct Report {
     /// The host-seconds above capacity by the runs that held more than their booked curves
     /// ([`super::by_job`]), which the gate does not hold.
     pub(crate) by_job: String,
+    /// What the placer's class profiles held at the end of the replay against the budget the
+    /// server derives from its memory limit, and the classes let go: the gate holds none let go
+    /// ([`super::gate::judge`]).
+    pub(crate) profiles: Option<ProfileMemory>,
 }
 
 impl Report {
@@ -205,6 +210,19 @@ impl std::fmt::Display for Report {
         )?;
         for (name, value) in self.figures() {
             writeln!(f, "{name} {value}")?;
+        }
+        if let Some(profiles) = &self.profiles {
+            let mib = |bytes: u64| bytes / MIB;
+            writeln!(
+                f,
+                "class profiles: {} MiB held of a budget of {} MiB, {} classes released, {} evicted, \
+                 over the budget {} times",
+                mib(profiles.held_bytes),
+                profiles.budget_bytes.map_or(0, mib),
+                profiles.released,
+                profiles.evicted,
+                profiles.over_budget_total
+            )?;
         }
         writeln!(
             f,
@@ -475,6 +493,7 @@ impl<'a> Measure<'a> {
             overflowed_ms,
             watched: Watched::default(),
             by_job: self.by_job.text(),
+            profiles: None,
         }
     }
 }

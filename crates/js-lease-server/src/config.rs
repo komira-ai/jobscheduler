@@ -744,6 +744,7 @@ impl Config {
             job_sources: JobSources::default(),
             providers,
             dispatch: server.dispatch,
+            memory_root: PathBuf::from(crate::memory_limit::SYSTEM_ROOT),
         });
         let elastic = plan;
         let alerts = alert_sink(server.alerts.as_ref(), files)?;
