@@ -86,11 +86,12 @@ target's 64 last compiles of the same test files had held 9,460 to 11,840 MiB fo
 
 For memory, a class of the chain (its own, its target class, its target kind class, its kind) that has kept no run but whose
 runs measured a memory figure (its fresh summary holds a mean, `JobSizes::measured_memory`) ends the chain: no class after it
-is read, and a job none of whose classes before it has a curve has no curve, so it is charged that class's flat figure for as
-long as it runs. Such a class is one the profiles' bound dropped (they hold at most 256 MiB, `PROFILE_BYTES`, and drop the
+is read, and a job none of whose classes before it has a curve has no curve, so it is charged, for as long as it runs, the most
+that class's last 32 runs measured (`Summaries::max_memory`, the largest of its summary's memory samples), with no margin. Such a class is one the profiles' bound dropped (they hold at most 256 MiB, `PROFILE_BYTES`, and drop the
 classes whose last run ended earliest, while the summaries keep them), or one none of whose runs recorded a whole memory
-series. A job whose own class measured is therefore never charged as a new action: it is charged what its own runs held, and
-a new action whose target class measured is charged its target class's mean, not its target kind class's curve
+series. A job whose own class measured is therefore never charged as a new action: it is charged the most its own runs held,
+and a new action whose target class measured is charged the most its target class's runs held, not its target kind class's
+curve
 ([memory-host-charge.md](memory-host-charge.md), section 3.4, "When the profiles' bound drops a class";
 `crates/js-sched-placer/src/memory_own_dropped_tests.rs`).
 

@@ -94,6 +94,15 @@ impl JobSizes {
         self.sizing().mean_memory(key, day)
     }
 
+    /// The largest of the last 32 memory samples of `key`'s class on `day`, in bytes
+    /// ([`js_sizing::Summaries::max_memory`]), from the level the mean reads; `None` when neither
+    /// level holds a memory sample. The tests read the figure a job whose memory chain ends at the
+    /// class is charged ([`JobSizes::ahead_of`]).
+    #[cfg(test)]
+    pub(crate) fn class_max_memory_of(&self, key: &Key, day: Day) -> Option<u64> {
+        self.sizing().max_memory(key, day)
+    }
+
     /// The cold memory a job that names `os` (empty: none) books under `bounds`: the one set for
     /// `os` ([`super::ColdMemoryOn`]) held at the most memory a host has, else the server's (held
     /// there already).

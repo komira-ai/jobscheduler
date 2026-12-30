@@ -811,13 +811,16 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
 - **What changed** (`crates/js-sched-placer/src/memory_own_dropped_tests.rs`). A class of the chain
   that has kept no memory run but whose runs measured a memory figure (its fresh summary's mean,
   `JobSizes::measured_memory`) ends the chain: no class after it is read, and a job with no curve
-  before it is charged that class's mean for as long as it runs. A coverage compile whose own runs
-  were measured is so charged what they held, whatever its file; a new action whose target class
-  was dropped is charged its target class's mean, the target's coverage compiles', not the target
-  kind class's test compiles. A class with a peak and no whole series (the bullet "When a target
+  before it is charged, for as long as it runs, the most that class's last 32 runs measured (the
+  largest of its summary's memory samples, `Summaries::max_memory`, held at the most memory a host
+  has), not their mean: these compiles' runs differ by several GiB, and a mean books a compile
+  below what its heaviest runs held at the moment it holds most. A coverage compile whose own runs
+  were measured is so charged the most they held, whatever its file; a new action whose target
+  class was dropped is charged the most its target's coverage compiles held, not the target kind
+  class's test compiles. A class with a peak and no whole series (the bullet "When a target
   class holds only coverage compiles" above) is charged its own peaks too. No margin, floor,
   multiplier or setting is added, and the bound is not changed.
-- **The cost.** Such a job is charged its class's mean flat for its whole life: more than a curve
+- **The cost.** Such a job is charged the most its class's runs measured, flat, for its whole life: more than a curve
   would charge it before its peak and after it, and the backfill cannot tell when it ends, so it is
   not placed on a host held for another job. Until its class keeps a run again (its next run that
   records a whole series), its host is booked for it at that figure.

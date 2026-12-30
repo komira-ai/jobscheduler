@@ -785,9 +785,10 @@ The minimum, in the repository's simulator and unit tests:
 - **Judged host:** the room and the store test no memory on it (capacity `u64::MAX`); `booked_memory_refusal`
   still reports the flat figures; two servers deciding on one host are kept apart by `Placement::seen`.
 - **A class with one run or none:** a class with one kept run is charged that run; a class with none is its target class's or
-  its kind's curve when one has a run, else the mean of its last 32 peaks for as long as the job runs, and a key never seen the
-  cold memory
-  (`a_class_with_no_kept_run_is_the_mean_of_its_peaks_for_its_life`, `a_key_never_seen_takes_cold_memory_bytes_for_its_life`).
+  its kind's curve when one has a run, unless its own peaks were measured: then, as when its target class has none and its
+  peaks were measured, the largest of its last 32 peaks for as long as the job runs, with no margin ([curve-sum.md](curve-sum.md),
+  section 3); a key never seen the cold memory
+  (`a_class_with_no_kept_run_is_the_most_of_its_peaks_for_its_life`, `a_key_never_seen_takes_cold_memory_bytes_for_its_life`).
 - **Outlived every run:** a job that outlives every kept run is its kin's curve at its age, else its flat figure for as long as
   it runs, corrected by its report. It is a miss in check 3 only if its memory then rose.
 - **The shadow's counts:** under `shadow` the `js_memory_remaining_max_*` counts are those of the sum (its too-low and check
