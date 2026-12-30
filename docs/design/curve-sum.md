@@ -92,7 +92,7 @@ classes whose last run ended earliest, while the summaries keep them), or one no
 series. A job whose own class measured is therefore never charged as a new action: it is charged the most its own runs held,
 and a new action whose target class measured is charged the most its target class's runs held, not its target kind class's
 curve
-([memory-host-charge.md](memory-host-charge.md), section 3.4, "When the profiles' bound drops a class";
+([memory-host-charge.md](memory-host-charge.md), section 6, step G, "When the profiles' bound drops a class";
 `crates/js-sched-placer/src/memory_own_dropped_tests.rs`).
 
 ## 4. The host sum

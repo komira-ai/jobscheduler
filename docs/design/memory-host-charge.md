@@ -280,7 +280,7 @@ large runs hold, because under a mean each large run counts only at its weight.
 - **The figure.** It is the plain mean of the class's ring of its last 32 peaks (`RING`,
   `crates/js-sizing/src/summary.rs:66`). This is the owner's "keep the `n` most recent", with
   `n` = 32. One exception: a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is charged the largest of that class's ring, not its mean
-  (the bullets "When the profiles' bound drops a class" and "What changed" in this section).
+  (the bullets "When the profiles' bound drops a class" and "What changed" of section 6, step G).
 - **A job's target class.** A job whose client sends a history key (`JobSpec.history_key`) and a
   `size-class` label has a target class: the class the label names, under the same client and
   platform, when that is not its own class (`target_key_of`,
