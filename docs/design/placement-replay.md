@@ -142,18 +142,24 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
   most that waited at once;
-- when the over-booking host-seconds (`over_memory_host_secs`) or the under-booking run-seconds (`room_job_secs`) move
-  from the baseline by more than their tolerance: 5 % of the baseline or a floor of 60 host-seconds and 3,600
-  run-seconds, whichever is larger. Worse fails. Better by more than the tolerance fails too, as the coverage ratchet
-  does: the change that improves them writes its figures into the baseline, so the next change is held to them.
+- when the hosts' real memory sums stand above their capacity (the memory the host offers, its `MemTotal` when no cap
+  is set; swap is not room) for longer, over every host, than the baseline's `over_memory_host_secs`, with no tolerance:
+  a single host-second above the baseline fails, naming each host above its capacity, for how long and by how much.
+  Less than the baseline fails too, until the change writes the new figure. A part whose baseline is 0 fails any
+  host-second above capacity at all. The swap is the host's emergency fallback, never planned on, so a placer that
+  stands above capacity is wrong there however briefly;
+- when the under-booking run-seconds (`room_job_secs`) move from the baseline by more than their tolerance: 5 % of the
+  baseline or a floor of 3,600 run-seconds, whichever is larger. Worse fails. Better by more than the tolerance fails
+  too, as the coverage ratchet does: the change that improves them writes its figures into the baseline, so the next
+  change is held to them.
 
 Why these tolerances: the replay is deterministic, so a figure moves only when the placer places differently. A change
-that only reorders ties (two hosts with equal room) moves runs between hosts and shifts the figures by a little; 5 %
-lets such a change through without a baseline edit. The floors keep the gate from failing on a few samples when a figure
-is small: 60 host-seconds is one host over its capacity for a minute (twelve samples), 3,600 run-seconds one run
-waiting an hour. The over-booking floor was 600 host-seconds until the runs of section 5: there it let the placer of
-#1567 stand 35 % longer above capacity at night (1,060 host-seconds against 785) without failing, as 600 is three
-quarters of the night's baseline. A floor only has to cover a figure near zero, and the recorded parts' figures are not.
+that only reorders ties (two hosts with equal room) moves runs between hosts and shifts the waiting by a little; 5 %
+lets such a change through without a baseline edit, and the floor of 3,600 run-seconds, one run waiting an hour, keeps
+the gate from failing on a few samples when the figure is small. The time above capacity has no tolerance: it held one
+of 5 % or 60 host-seconds (600 until the runs of section 5, which let the placer of #1567 stand 35 % longer above
+capacity at night without failing), and a host-second above capacity is a host whose jobs went to swap, which the
+placer does not plan on.
 
 A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
 prints them, in that file's format, when it fails) and says in its body why they moved.

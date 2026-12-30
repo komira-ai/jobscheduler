@@ -1,17 +1,20 @@
 //! The gate: a replay's report held to the baseline checked in beside the runs
 //! (`docs/design/placement-replay.md`, section 4).
 //!
+//! - No host's real memory may stand above its capacity (the memory it offers, its `MemTotal` on a
+//!   host with no cap; swap is not room) for longer than the baseline's `over_memory_host_secs`,
+//!   over every host, with no tolerance: the baseline holds what the placer on main already does
+//!   there, as a debt no change may grow; less than it fails too, until the change that pays it
+//!   writes the new figure.
 //! - No host's real memory may stand above its capacity plus its swap for longer than the
-//!   baseline's `over_swap_host_secs`, over every host: a host there thrashes. The baseline holds
-//!   what the placer on main already does (none when it is absent), as a debt no change may grow;
-//!   less than it fails too, until the change that pays it writes the new figure.
+//!   baseline's `over_swap_host_secs`, over every host: a host there thrashes. It is held as the
+//!   time above capacity is, and is none when the baseline does not name it.
 //! - The replay may not have stopped for its queue: more runs waiting at once than its bound is a
 //!   placer that keeps runs waiting far past any baseline.
-//! - The over-booking host-seconds and the under-booking run-seconds may move from the baseline by
-//!   at most their tolerance, either way. Worse fails: the change packs hosts past what they hold,
-//!   or keeps runs waiting while a host had room. Better by more than the tolerance fails too, as
-//!   the coverage ratchet does: the pull request that improves them writes the new figures into the
-//!   baseline, so the next change is held to them.
+//! - The under-booking run-seconds may move from the baseline by at most their tolerance, either
+//!   way. Worse fails: the change keeps runs waiting while a host had room. Better by more than the
+//!   tolerance fails too, as the coverage ratchet does: the pull request that improves them writes
+//!   the new figures into the baseline, so the next change is held to them.
 //!
 //! The baseline is a text file: `#` lines are comments, and every other line is a figure's name
 //! and its value, separated by a space, one per figure of [`Report::figures`]; a figure named on
@@ -21,24 +24,19 @@ use std::collections::BTreeMap;
 
 use super::measure::Report;
 
-/// The figures the gate holds to their baseline, with their tolerance: a share of the baseline,
-/// in thousandths, and a floor in the figure's unit.
-pub(crate) const HELD: [(&str, Tolerance); 2] = [
-    (
-        "over_memory_host_secs",
-        Tolerance {
-            permille: 50,
-            floor: 60,
-        },
-    ),
-    (
-        "room_job_secs",
-        Tolerance {
-            permille: 50,
-            floor: 3600,
-        },
-    ),
-];
+/// The figure of the time hosts' real memory stood above their capacity, which the gate holds to
+/// its baseline exactly and every baseline names.
+pub(crate) const OVER_MEMORY: &str = "over_memory_host_secs";
+
+/// The figures the gate holds to their baseline within a tolerance: a share of the baseline, in
+/// thousandths, and a floor in the figure's unit.
+pub(crate) const HELD: [(&str, Tolerance); 1] = [(
+    "room_job_secs",
+    Tolerance {
+        permille: 50,
+        floor: 3600,
+    },
+)];
 
 /// How far a held figure may move from its baseline: the larger of a share of the baseline and a
 /// floor.
@@ -137,6 +135,27 @@ pub(crate) fn judge(report: &Report, baseline: &BTreeMap<String, u64>) -> Vec<St
             report.most_waiting,
             super::measure::utc(report.origin_ms, ms)
         ));
+    }
+    let above = report.over_memory_secs();
+    match baseline.get(OVER_MEMORY).copied() {
+        None => failures.push(format!("{OVER_MEMORY}: the baseline has no figure")),
+        Some(owed) if above < owed => failures.push(format!(
+            "{OVER_MEMORY}: {above}, less than the baseline's {owed}: write the new figures into \
+             the baseline"
+        )),
+        Some(owed) => {
+            let over = report.hosts.iter().enumerate();
+            for (index, host) in over.filter(|(_, host)| above > owed && host.over_memory_secs > 0)
+            {
+                failures.push(format!(
+                    "host-{}: its runs' real memory stood above its capacity for {} s, at most {} \
+                     MiB above ({OVER_MEMORY} {above} against the baseline's {owed})",
+                    index + 1,
+                    host.over_memory_secs,
+                    host.most_over_memory_bytes >> 20
+                ));
+            }
+        }
     }
     let figures: BTreeMap<&str, u64> = report.figures().into_iter().collect();
     for (name, tolerance) in HELD {

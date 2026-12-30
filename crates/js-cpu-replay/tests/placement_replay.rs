@@ -24,7 +24,7 @@ use js_cpu_replay::runs::{Host, Run, RunEnd, Runs};
 use js_sched_placer::sizes::ColdSize;
 use js_types::{CpuSeries, MemorySeries};
 
-use placement::gate::{self, HELD, Tolerance};
+use placement::gate::{self, HELD, OVER_MEMORY, Tolerance};
 use placement::measure::{Report, at_age, utc};
 use placement::replay::{MIB, Settings, replay};
 
@@ -199,7 +199,7 @@ fn each_baseline_names_every_figure_the_gate_holds() {
         NIGHT_BASELINE,
     ] {
         let baseline = gate::parse(baseline).unwrap();
-        for (name, _) in HELD {
+        for name in HELD.map(|(name, _)| name).into_iter().chain([OVER_MEMORY]) {
             assert!(baseline.contains_key(name), "{name}");
         }
     }
@@ -316,7 +316,7 @@ fn a_placer_that_books_far_below_what_runs_hold_packs_hosts_past_their_memory() 
     assert!(
         failures
             .iter()
-            .any(|failure| failure.starts_with("over_memory_host_secs")),
+            .any(|failure| failure.contains("real memory stood above its capacity for")),
         "{failures:?}"
     );
     assert!(
@@ -565,11 +565,13 @@ fn baseline_of(over: u64, room: u64) -> std::collections::BTreeMap<String, u64> 
         .collect()
 }
 
-/// A report whose held figures are `over` and `room`, on one host that never passed its swap.
+/// A report whose held figures are `over` and `room`, on one host that never passed its swap and
+/// stood at most 3 MiB above its capacity.
 fn report_of(over: u64, room: u64) -> Report {
     Report {
         hosts: vec![placement::measure::HostReport {
             over_memory_secs: over,
+            most_over_memory_bytes: 3 * MIB,
             ..Default::default()
         }],
         room_job_secs: room,
@@ -600,41 +602,55 @@ fn a_baseline_that_names_a_figure_twice_is_refused_naming_the_figure() {
 fn the_gate_passes_a_report_within_its_tolerance_either_way() {
     assert!(gate::judge(&report_of(10_000, 100_000), &baseline_of(10_000, 100_000)).is_empty());
     // 5% of the baseline either way.
-    assert!(gate::judge(&report_of(10_500, 95_000), &baseline_of(10_000, 100_000)).is_empty());
-    // The floor where 5% is smaller: 60 host-seconds and 3600 run-seconds.
-    assert!(gate::judge(&report_of(60, 3600), &baseline_of(0, 0)).is_empty());
+    assert!(gate::judge(&report_of(10_000, 95_000), &baseline_of(10_000, 100_000)).is_empty());
+    assert!(gate::judge(&report_of(10_000, 105_000), &baseline_of(10_000, 100_000)).is_empty());
+    // The floor where 5% is smaller: 3600 run-seconds.
+    assert!(gate::judge(&report_of(0, 3600), &baseline_of(0, 0)).is_empty());
 }
 
 #[test]
 fn the_gate_fails_a_report_worse_than_its_baseline_in_either_direction() {
-    let failures = gate::judge(&report_of(105_001, 100_000), &baseline_of(100_000, 100_000));
-    assert_eq!(
-        failures,
-        ["over_memory_host_secs: 105001, worse than the baseline's 100000 by more than 5000"]
-    );
     let failures = gate::judge(&report_of(100_000, 105_001), &baseline_of(100_000, 100_000));
     assert_eq!(
         failures,
         ["room_job_secs: 105001, worse than the baseline's 100000 by more than 5000"]
     );
-    // Near zero the floor holds: 61 host-seconds is more than the floor of 60.
-    let failures = gate::judge(&report_of(61, 0), &baseline_of(0, 0));
-    assert_eq!(
-        failures,
-        ["over_memory_host_secs: 61, worse than the baseline's 0 by more than 60"]
-    );
 }
 
+/// Asserts that the time hosts' real memory stood above their capacity is held to its baseline
+/// with no tolerance: a host-second more than the baseline fails, naming the host, how long and
+/// how far above, a host-second less fails until the baseline is written, and the baseline's own
+/// figure passes. A baseline of 0 fails any host above its capacity at all, however briefly.
+/// Catches a tolerance or a floor left on the time above capacity, and a part whose placer stands
+/// above its capacity for a few seconds passing.
 #[test]
-fn the_gate_fails_a_report_better_than_its_baseline_until_the_baseline_is_written() {
-    let failures = gate::judge(&report_of(94_999, 100_000), &baseline_of(100_000, 100_000));
+fn the_gate_holds_the_time_above_capacity_to_its_baseline_exactly() {
+    let failures = gate::judge(&report_of(100_001, 0), &baseline_of(100_000, 0));
     assert_eq!(
         failures,
         [
-            "over_memory_host_secs: 94999, better than the baseline's 100000 by more than 5000: \
-             write the new figures into the baseline"
+            "host-1: its runs' real memory stood above its capacity for 100001 s, at most 3 MiB \
+             above (over_memory_host_secs 100001 against the baseline's 100000)"
         ]
     );
+    let failures = gate::judge(&report_of(5, 0), &baseline_of(0, 0));
+    assert_eq!(
+        failures,
+        [
+            "host-1: its runs' real memory stood above its capacity for 5 s, at most 3 MiB above \
+             (over_memory_host_secs 5 against the baseline's 0)"
+        ]
+    );
+    let failures = gate::judge(&report_of(99_999, 0), &baseline_of(100_000, 0));
+    assert_eq!(
+        failures,
+        [
+            "over_memory_host_secs: 99999, less than the baseline's 100000: write the new figures \
+             into the baseline"
+        ]
+    );
+    assert!(gate::judge(&report_of(100_000, 0), &baseline_of(100_000, 0)).is_empty());
+    assert!(gate::judge(&report_of(0, 0), &baseline_of(0, 0)).is_empty());
 }
 
 #[test]
@@ -728,9 +744,6 @@ fn a_baseline_reads_back_what_was_written_and_names_a_missing_figure() {
     );
     assert_eq!(
         HELD.map(|(name, Tolerance { permille, floor })| (name, permille, floor)),
-        [
-            ("over_memory_host_secs", 50, 60),
-            ("room_job_secs", 50, 3600)
-        ]
+        [("room_job_secs", 50, 3600)]
     );
 }
