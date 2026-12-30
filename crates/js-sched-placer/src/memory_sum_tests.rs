@@ -29,10 +29,10 @@ use crate::sizes::curve_rig::{booking, memory_run_at, peak_run, queued_of, run_b
 use crate::sizes::{Curves, JobSizes, MeanKeys};
 
 /// The farm time of the walks, in milliseconds: two half-lives.
-const NOW_MS: u64 = 2 * HALF_LIFE_MS;
+pub(super) const NOW_MS: u64 = 2 * HALF_LIFE_MS;
 
 const MIB: u64 = 1 << 20;
-const GIB: u64 = 1 << 30;
+pub(super) const GIB: u64 = 1 << 30;
 
 /// The memory of the scheduler's hosts: enough for every booking of the tests.
 const BIG: u64 = 256 * GIB;
@@ -42,7 +42,7 @@ const ROOM: u64 = 20 * GIB;
 
 /// An engine in mode `curves` over hosts `a` and `b` of [`BIG`] each, whose agents report it as
 /// their jobs' cap, with host `a` named for memory.
-fn world(curves: Curves) -> (Engine, Tables) {
+pub(super) fn world(curves: Curves) -> (Engine, Tables) {
     let settings = Settings {
         curves,
         ..Settings::default()
@@ -62,7 +62,7 @@ fn world(curves: Curves) -> (Engine, Tables) {
 /// `every` seconds a point, ending at `end_ms` on the clock of the history (the run is made in a
 /// store of its own, so that its end is exactly `end_ms` whatever the runs before it did). The
 /// shared store `tables` is moved on to `end_ms`.
-fn teach(
+pub(super) fn teach(
     engine: &mut Engine,
     tables: &Tables,
     (id, class): (&str, &str),
@@ -81,7 +81,7 @@ fn teach(
 /// one before and the last a second before [`NOW_MS`]: the runs end within one step of the
 /// weight's decay (a 64th of the half-life, 337.5 s), so they all weigh the same and a figure
 /// that is a mean of the runs is the plain mean.
-fn teach_all(engine: &mut Engine, tables: &Tables, class: &str, series: &[Vec<u32>]) {
+pub(super) fn teach_all(engine: &mut Engine, tables: &Tables, class: &str, series: &[Vec<u32>]) {
     let count = u64::try_from(series.len()).unwrap();
     for (n, points) in series.iter().enumerate() {
         let id = format!("{class}-{n}");
@@ -91,13 +91,13 @@ fn teach_all(engine: &mut Engine, tables: &Tables, class: &str, series: &[Vec<u3
 }
 
 /// `secs` one-second points of `mib`.
-fn held(secs: usize, mib: u32) -> Vec<u32> {
+pub(super) fn held(secs: usize, mib: u32) -> Vec<u32> {
     vec![mib; secs]
 }
 
 /// The job `name` booking `flat` of memory, live on `on` as the pass holds it: of the class of
 /// `class` (`None`: it named its memory) and `age_ms` old at [`NOW_MS`]. What it books.
-fn live(
+pub(super) fn live(
     engine: &mut Engine,
     (on, name): (&str, &str),
     (class, flat): (Option<&JobRecord>, u64),
@@ -130,7 +130,7 @@ fn live(
 }
 
 /// Host `on` is heard at `at_ms` with a reading that shows `used` bytes in use.
-fn hear(engine: &mut Engine, on: &str, used: u64, at_ms: u64) {
+pub(super) fn hear(engine: &mut Engine, on: &str, used: u64, at_ms: u64) {
     let reading = NodeLoad {
         seq: at_ms,
         mono_usec: at_ms * 1_000,
@@ -141,7 +141,7 @@ fn hear(engine: &mut Engine, on: &str, used: u64, at_ms: u64) {
 }
 
 /// Host `on`'s agent reports, 1 s before [`NOW_MS`], that each of `jobs` holds its bytes.
-fn report(engine: &mut Engine, on: &str, jobs: &[(&str, u64)]) {
+pub(super) fn report(engine: &mut Engine, on: &str, jobs: &[(&str, u64)]) {
     let held: BTreeMap<String, u64> = jobs
         .iter()
         .map(|(job, bytes)| ((*job).to_owned(), *bytes))
@@ -172,13 +172,13 @@ fn walk(engine: &mut Engine, queued: &[JobRecord]) {
 }
 
 /// Walks no job over `a` and `b` at [`NOW_MS`], to build their sums: the sum of host `on`.
-fn sum_of(engine: &mut Engine, on: &str) -> HostCharge {
+pub(super) fn sum_of(engine: &mut Engine, on: &str) -> HostCharge {
     walk(engine, &[]);
     engine.remaining.charges.get(&host(on)).cloned().unwrap()
 }
 
 /// What `job`'s term in `charge` is at each of `offsets_ms` ahead.
-fn term_of(charge: &HostCharge, job: &str, offsets_ms: &[u64]) -> Vec<u64> {
+pub(super) fn term_of(charge: &HostCharge, job: &str, offsets_ms: &[u64]) -> Vec<u64> {
     let job = JobId::parse(job).unwrap();
     let at = |ms: &u64| charge.job_at(&job, *ms).unwrap();
     offsets_ms.iter().map(at).collect()
@@ -197,7 +197,7 @@ fn named(tables: &Tables, id: &str, memory: u64) -> JobRecord {
 
 /// A walk of `queued` over host `a` alone, held to `limit`, at [`NOW_MS`]: each placement as
 /// `job@host`.
-fn place(engine: &mut Engine, queued: &[JobRecord], limit: u64) -> Vec<String> {
+pub(super) fn place(engine: &mut Engine, queued: &[JobRecord], limit: u64) -> Vec<String> {
     let offer = OpenHost {
         capacity: Some(Capacity {
             cpu_millis: 88_000,

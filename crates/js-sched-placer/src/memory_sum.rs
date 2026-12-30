@@ -182,3 +182,7 @@ impl Engine {
 #[cfg(test)]
 #[path = "memory_sum_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "memory_own_reading_tests.rs"]
+mod own_reading_tests;
