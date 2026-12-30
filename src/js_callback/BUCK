@@ -1,0 +1,26 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The submit-time part of the completion callback of a job, in Mojo (docs/design/mojo-jobscheduler.md, section 2.2
+# and step J28): the form of a callback URL and the rule of the addresses a callback may go to
+# (crates/js-callback/src/url.rs and address.rs). The sender, the signing and the resolver come with step J31.
+#
+# `buck2 build //src/js_callback:js_callback` runs every test of `test_srcs` and the examples of README.md, and makes
+# the package only once they all pass.
+mojo_library(
+    name = "js_callback",
+    srcs = glob(["js_callback/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on: komira's sync and its closure.
+    deps = [
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/clock:clock",
+        "komira//src/sync:sync",
+    ],
+    test_srcs = [
+        "tests/test_address.mojo",
+        "tests/test_ip.mojo",
+        "tests/test_url.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
