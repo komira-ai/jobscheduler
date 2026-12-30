@@ -131,7 +131,7 @@ fn classes_a_job_names_are_kept_over_the_budget_and_each_crossing_is_counted_and
         3 * one(),
         2 * one()
     );
-    assert_eq!(lines.taken(), [over.clone()]);
+    assert_eq!(lines.taken(), std::slice::from_ref(&over));
     let memory = classes.memory();
     assert_eq!(held(&classes), [1, 2, 3]);
     assert_eq!((memory.over_budget, memory.over_budget_total), (true, 1));
