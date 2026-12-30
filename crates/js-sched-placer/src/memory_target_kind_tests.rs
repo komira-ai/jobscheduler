@@ -310,12 +310,12 @@ fn the_burst_host_8_took_is_charged_its_targets_compiles() {
 
 /// Asserts a coverage compile whose own class holds a peak but no memory run (a run with no memory
 /// series, whose peak is its group's `memory.peak`: 1 GiB here) is booked flat from its own class
-/// and charged the most that class's runs measured, its own run's 1 GiB, at its start, at 200 s, at its target's
-/// shortest compile's 538th second and 200 s past their longest: what its own run measured, not its
-/// target's compiles' rows (9,460 to 11,840 MiB). Catches a class whose own run measured its memory
-/// read by its kin's curve because it keeps no memory run: on a build farm, coverage compiles whose
-/// own classes the profiles' bound had dropped were read by their target's test compiles, one low
-/// figure for every file (`memory_own_dropped_tests.rs`).
+/// and charged the most that class's runs measured, its own run's 1 GiB, at its start, at 200 s, at
+/// its target's shortest compile's 538th second and 200 s past their longest: what its own run
+/// measured, not its target's compiles' rows (9,460 to 11,840 MiB). Catches a class whose own run
+/// measured its memory read by its kin's curve because it keeps no memory run: on a build farm,
+/// coverage compiles whose own classes the profiles' bound had dropped were read by their target's
+/// test compiles, one low figure for every file (`memory_own_dropped_tests.rs`).
 #[test]
 fn a_coverage_compile_with_a_peak_and_no_curve_of_its_own_is_charged_its_own_peak_for_its_life() {
     let (mut engine, tables) = farm();
