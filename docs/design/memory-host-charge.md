@@ -696,7 +696,8 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
     their 64 GiB swap, one at memory pressure `full` 95%, and placements on them stopped.
 - **What changed.** A job whose client sends a history key and a `size-class` label has a target
   class (section 3.4). Every run is taught to it: its peak to its ring, its memory series to its kept
-  runs. A job whose own class has kept no memory run is charged its target class's rows as if they
+  runs. A job whose own class has kept no memory run (and measured no memory figure: the bullet
+  "When the profiles' bound drops a class" below) is charged its target class's rows as if they
   were its class's: tested by its mean row when queued (by its remaining row since step H), charged
   its remaining row on a host, its own report carried ahead by their share. Its flat figure takes its target class's mean before its
   kind's. No margin, cap, floor or setting is added, and no new figure: the target's runs are what
@@ -777,7 +778,7 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   has a target kind class: the class of those first two words (`target_kind_key_of`,
   `crates/js-sched-placer/src/sizes_target.rs`), every action of its target that its kind's program
   ran, whatever directory it writes under. Every run is taught to it. A job whose own class and
-  target class have kept no run is charged its rows before its kind's, and past their end by the
+  target class have kept no run (and measured none, as below) is charged its rows before its kind's, and past their end by the
   next that lasts longer; its flat figure takes its mean after its target class's and before its
   fallback class's. It is the nearest history that measures the same work after the target class:
   a coverage compile of a test compiles the same sources with the same program as the test's own

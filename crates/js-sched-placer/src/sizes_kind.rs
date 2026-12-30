@@ -20,7 +20,8 @@
 //!
 //! Under [`KindCurves::On`] the kind's memory curve is read the same way, after the class's, its
 //! target class's and its target kind class's: a job none of whose classes has a memory curve with
-//! a point at its age, whose kind has one, is charged the kind's memory curve at its age
+//! a point at its age (and none of which before the kind kept no run but measured a memory figure,
+//! which ends the chain), whose kind has one, is charged the kind's memory curve at its age
 //! ([`JobSizes::ahead_of`]), and one read by its target class's or target kind class's curve is
 //! charged the kind's from where that ends (a job whose own
 //! class has kept a run is read by that class alone, and by no kind's curve); under

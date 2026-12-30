@@ -17,11 +17,11 @@ pub(crate) struct MeanKeys {
     /// Its class's key ([`JobSizes::key_of`]).
     pub(crate) own: Key,
     /// Its target class's key ([`JobSizes::target_key_of`]): the class whose rows charge it while
-    /// its own class has kept no memory run and measured no memory figure.
+    /// its own class has kept no memory run and measured no memory figure (for memory).
     pub(crate) target: Option<Key>,
     /// Its target kind class's key ([`JobSizes::target_kind_key_of`]): the class whose rows charge
     /// it while neither its own class nor its target class has kept a memory run or measured a
-    /// memory figure.
+    /// memory figure (for memory).
     pub(crate) target_kind: Option<Key>,
     /// Its fallback class's key ([`JobSizes::fallback_key_of`]).
     pub(crate) fallback: Option<Key>,

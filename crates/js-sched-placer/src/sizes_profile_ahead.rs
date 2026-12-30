@@ -26,7 +26,8 @@
 //! is as old as the longest) has no curve: its memory is its flat figure (its class's last 32
 //! samples' mean, [`JobSizes::mean_memory_under`], the cold memory of the server when no history
 //! has one), which the host's memory sum charges for as long as the job runs (`crate::engine`'s
-//! `memory_sum`). A job whose own class has kept no run (a new action) is read by the first, of its
+//! `memory_sum`). A job whose own class has kept no run and measured no memory figure (a new
+//! action) is read by the first, of its
 //! target class's, its target kind class's and (under [`KindCurves::On`]) its kind's, that has a
 //! point at the job's age, and past that curve's end by the next of them that lasts longer
 //! ([`followed_by`]), the curve it is read by once it is that old: a class's runs to finish first
@@ -36,12 +37,13 @@
 //! has a point for has no curve and is charged its flat figure as above.
 //!
 //! A class whose profile keeps no memory run but whose runs measured a memory figure (its fresh
-//! summary's mean, [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it drops
-//! a class whose last run is hours old once the farm's classes fill it, or none of its runs recorded
-//! a whole series) ends the chain where it stands: no class after it is read, and a job with no curve
-//! before it is charged its flat figure, that class's mean. A coverage compile whose own runs held 16
-//! GB is so charged what they held, not its target's test compiles' curve, which its target kind
-//! class keeps; a new action whose target class is so dropped is charged its target's mean.
+//! summary's mean, [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
+//! drops a class whose last run is hours old once the farm's classes fill it, or none of its runs
+//! recorded a whole series) ends the chain where it stands: no class after it is read, and a job
+//! with no curve before it is charged its flat figure, that class's mean. A coverage compile whose
+//! own runs held 16 GB is so charged what they held, not its target's test compiles' curve, which
+//! its target kind class keeps; a new action whose target class is so dropped is charged its
+//! target's mean.
 
 use std::collections::BTreeMap;
 
@@ -184,8 +186,8 @@ impl JobSizes {
                 // is charged that figure.
                 let day = day_of(now);
                 let ends = chain.iter().position(|key| {
-                    let measured = self.measured_memory(keys, key, day, bounds);
-                    cache.get(key, resource).is_none() && measured.is_some()
+                    cache.get(key, resource).is_none()
+                        && self.measured_memory(keys, key, day, bounds).is_some()
                 });
                 let read = &chain[..ends.unwrap_or(chain.len())];
                 let kept = read
