@@ -167,3 +167,13 @@ def test_a_hosts_prefix_is_the_log_prefix_and_its_segment() raises:
         refused = True
         assert_true(e == NameError.prefix(LayoutError.PrefixTooLong), String(e))
     assert_true(refused, "a host prefix of 513 bytes before its slash was taken")
+
+
+def main() raises:
+    test_a_bucket_is_three_to_sixty_three_bytes_of_its_alphabet()
+    test_a_log_prefix_is_held_to_the_layout_and_ends_in_a_slash()
+    test_a_layout_refusal_reads_as_its_words()
+    test_a_role_is_an_arn_of_printable_ascii()
+    test_a_host_is_known_by_the_digest_of_its_agent_id()
+    test_a_hosts_prefix_is_the_log_prefix_and_its_segment()
+    print("test_name: PASS")

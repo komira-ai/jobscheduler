@@ -311,3 +311,14 @@ def test_the_readback_counts_both_drop_rules() raises:
     )
     assert_true(readback in script, script)
     assert_true("\nset -eu\n" in script)
+
+
+def main() raises:
+    test_the_constants_of_the_block()
+    test_the_rules_file_and_the_unit_are_these_texts()
+    test_the_rules_drop_the_address_from_containers_and_from_every_user_but_root()
+    test_the_block_is_loaded_before_the_agent_exists()
+    test_the_block_persists_and_is_ordered_before_the_agent()
+    test_the_agent_unit_requires_the_block_and_gives_containers_no_network()
+    test_nothing_from_the_plan_reaches_the_block()
+    test_the_readback_counts_both_drop_rules()

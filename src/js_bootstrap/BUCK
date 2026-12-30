@@ -35,6 +35,7 @@ mojo_library(
         "tests/test_metadata_block.mojo",
         "tests/test_render.mojo",
         "tests/test_render_limits.mojo",
+        "tests/test_secrets.mojo",
         "tests/test_shell.mojo",
         "tests/test_userns.mojo",
     ],

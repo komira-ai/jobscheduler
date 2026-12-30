@@ -104,14 +104,14 @@ struct _Named(Resolve, Copyable, Movable):
         return self^
 
     def resolve(
-        self, host: String, within_ns: UInt64
+        mut self, host: String, within_ns: UInt64
     ) raises ResolveError -> List[Address]:
         self.asked[].hosts.append(host.copy())
         self.asked[].withins.append(within_ns)
         for i in range(len(self.names)):
             if self.names[i] == host:
                 return self.answers[i].copy()
-        raise ResolveError.timed_out()
+        raise ResolveError.TimedOut()
 
 
 struct _Delivered(CallbackSend, Copyable, Movable):
@@ -299,11 +299,12 @@ def test_the_started_threads_deliver_a_due_callback_exactly_once() raises:
     var rig = _Rig()
     var rule = AddressRule(List[Address]())
     var send = _Delivered()
+    var resolver = _Named()
     var started = start_callbacks(
         rule,
         List[Address](),
         Optional[List[String]](),
-        _Named(),
+        resolver,
         Optional[ArcPointer[_Jobs]](rig.jobs.copy()),
         send.copy(),
         String("server-a"),

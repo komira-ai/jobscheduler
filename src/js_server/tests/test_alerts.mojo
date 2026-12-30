@@ -83,7 +83,7 @@ struct _Files(SecretFiles, Copyable, Movable):
         return files^
 
     def read_private(self, path: String) raises BadValue -> List[UInt8]:
-        if len(self.refused_path) > 0 and path == self.refused_path:
+        if self.refused_path.byte_length() > 0 and path == self.refused_path:
             raise BadValue(self.refused_reason.copy())
         if path == self.path:
             return self.bytes.copy()

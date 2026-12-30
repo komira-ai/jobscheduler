@@ -132,3 +132,13 @@ def test_a_digest_of_zero_bytes_is_64_zero_digits() raises:
     two digits. Catches a digest that prints a small byte as one digit."""
     assert_equal(hex(_digest(0)), "0" * 64)
     assert_equal(hex(_digest(0x0F)), "0f" * 32)
+
+
+def main() raises:
+    test_a_word_is_quoted_unless_it_is_plain()
+    test_a_word_of_each_plain_class_stays_bare()
+    test_a_word_with_other_characters_is_quoted()
+    test_a_quote_at_the_ends_of_a_word_is_escaped()
+    test_a_unit_value_escapes_what_systemd_expands()
+    test_a_digest_is_lowercase_hex()
+    test_a_digest_of_zero_bytes_is_64_zero_digits()

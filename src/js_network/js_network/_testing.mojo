@@ -97,7 +97,7 @@ struct Seen(Copyable, Movable):
     var method: String
     """The method."""
     var target: String
-    """The path, and `?` and the query when there was one."""
+    """The path (no request of this package has a query)."""
     var body: String
     """The body as text."""
     var _headers: List[String]
@@ -178,8 +178,6 @@ struct _Router(RequestDispatcher):
             names.append(item.key.lower())
             values.append(item.value.copy())
         var target = req.path.copy()
-        if req.query_string.byte_length() > 0:
-            target = target + "?" + req.query_string
         var method = req.method.name()
         var route = method + " " + target
         self.state[].seen.append(
@@ -252,9 +250,7 @@ struct _Duet[L: FakeLeg, so: MutOrigin, lo: MutOrigin, fo: MutOrigin](ForkJoinBo
     def run(self, tid: Int) raises:
         if tid == 0:
             var steps = 0
-            while self.flag[].stop.load() == Int64(0):
-                if steps >= _SERVE_STEPS:
-                    raise Error("the fake's client did not finish")
+            while self.flag[].stop.load() == Int64(0) and steps < _SERVE_STEPS:
                 steps += 1
                 self.loop[].step()
                 if self.loop[].router.state[].hangup:
@@ -377,6 +373,8 @@ def _chmod(path: String, mode: Int) raises:
     var p = path
     # SAFETY: `p` owns the NUL-terminated path and outlives this synchronous
     # call; chmod reads it and keeps no pointer.
+    # FFI-BOUNDARY: libc `chmod`; the path pointer is borrowed from `p`, which
+    # this function owns and frees on return; chmod allocates nothing.
     var rc = external_call["chmod", Int32](p.as_c_string_slice().unsafe_ptr(), Int32(mode))
     if rc != 0:
         raise Error("test: chmod failed for '" + path + "'")

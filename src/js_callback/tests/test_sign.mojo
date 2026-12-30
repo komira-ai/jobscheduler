@@ -60,9 +60,9 @@ def _text_bytes(text: String) -> List[UInt8]:
     return out^
 
 
-def _draw(first: UInt8, step: UInt8) -> InlineArray[UInt8, 16]:
+def _draw(first: UInt8, step: UInt8) -> Array[UInt8, 16]:
     """Sixteen bytes: `first`, then each one `step` more than the one before."""
-    var out = InlineArray[UInt8, 16](fill=UInt8(0))
+    var out = Array[UInt8, 16](fill=UInt8(0))
     var at = first
     for i in range(16):
         out[i] = at

@@ -185,3 +185,12 @@ def test_a_transport_with_no_answer_left_fails_its_exchange() raises:
         assert_true(e == TransportError.Exchange, String(e))
     assert_true(failed)
     assert_equal(len(transport.sent()), 1)
+
+
+def main() raises:
+    test_a_fake_minter_can_be_scripted()
+    test_a_scripted_error_is_taken_before_the_request_is_looked_at()
+    test_a_copy_of_the_fake_shares_what_it_keeps()
+    test_the_scripted_transport_answers_in_order_and_records_what_it_is_sent()
+    test_a_transport_with_no_answer_left_fails_its_exchange()
+    print("test_fak: PASS")

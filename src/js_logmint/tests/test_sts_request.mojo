@@ -98,7 +98,7 @@ def _header_names(request: StsRequest) -> List[String]:
     return out^
 
 
-def _decode(text: String) -> String:
+def _decode(text: String) raises -> String:
     """`text` with each `%XX` replaced by its byte."""
     var bytes = text.as_bytes()
     var out = List[UInt8]()
@@ -114,12 +114,13 @@ def _decode(text: String) -> String:
     return String(unsafe_from_utf8=Span(out))
 
 
-def _form(request: StsRequest) -> List[List[String]]:
+def _form(request: StsRequest) raises -> List[List[String]]:
     """The form fields of the request's body, decoded, in their order, as [name, value] pairs."""
     var fields = List[List[String]]()
     for pair in request.body.split("&"):
         var cut = pair.find("=")
-        fields.append([_decode(String(pair[0:cut])), _decode(String(pair[cut + 1 :]))])
+        var whole = String(pair)
+        fields.append([_decode(String(whole[byte=0:cut])), _decode(String(whole[byte = cut + 1 : whole.byte_length()]))])
     return fields^
 
 
@@ -312,15 +313,17 @@ def test_a_refused_call_is_refused() raises:
     transport.push_text(400, "<ErrorResponse><Error><Code>ValidationError</Code></Error></ErrorResponse>")
     var minter = _minter(transport, ManualClock(start_ns=_START * _SEC))
     var first = False
+    var first_ask = _request("a/b", "host-1")
     try:
-        _ = minter.mint(_request("a/b", "host-1"))
+        _ = minter.mint(first_ask)
     except e:
         first = True
         assert_true(e == MintError.refused(Refusal.status(403, "AccessDenied")), String(e))
     assert_true(first)
     var second = False
+    var second_ask = _request("a/b", "host-1", ttl=14 * 60)
     try:
-        _ = minter.mint(_request("a/b", "host-1", ttl=14 * 60))
+        _ = minter.mint(second_ask)
     except e:
         second = True
         assert_true(e == MintError.refused(Refusal.status(400, "ValidationError")), String(e))
@@ -336,8 +339,9 @@ def test_the_largest_lifetime_is_sent_as_it_is() raises:
     transport.push_text(400, "<ErrorResponse><Error><Code>ValidationError</Code></Error></ErrorResponse>")
     var minter = _minter(transport, ManualClock(start_ns=_START * _SEC))
     var refused = False
+    var largest = _request("a/b", "host-1", ttl=UInt64.MAX)
     try:
-        _ = minter.mint(_request("a/b", "host-1", ttl=UInt64.MAX))
+        _ = minter.mint(largest)
     except e:
         refused = True
         assert_true(e == MintError.refused(Refusal.status(400, "ValidationError")), String(e))
@@ -384,3 +388,17 @@ def test_the_minter_prints_no_secret() raises:
     assert_true("ASIATEMP" in temp_shown, temp_shown)
     assert_false("temp-secret" in temp_shown, temp_shown)
     assert_false("temp-session-token" in temp_shown, temp_shown)
+
+
+def main() raises:
+    test_the_sts_request_is_signed_and_well_formed()
+    test_the_signature_is_fixed_by_the_host_the_prefix_and_the_endpoint()
+    test_an_agent_id_longer_than_sts_takes_is_named_by_its_digest()
+    test_the_signing_time_is_the_clocks()
+    test_the_scope_names_the_region_and_a_session_token_is_signed()
+    test_a_mint_sends_one_request_and_never_retries()
+    test_a_refused_call_is_refused()
+    test_the_largest_lifetime_is_sent_as_it_is()
+    test_a_log_prefix_with_no_room_for_the_host_is_refused_before_any_call()
+    test_the_minter_prints_no_secret()
+    print("test_sts_reques: PASS")

@@ -90,6 +90,7 @@ mojo_library(
         "tests/test_alerts.mojo",
         "tests/test_callbacks.mojo",
         "tests/test_callbacks_deliverers.mojo",
+        "tests/test_callbacks_send.mojo",
         "tests/test_callbacks_start.mojo",
         "tests/test_drain.mojo",
         "tests/test_start.mojo",

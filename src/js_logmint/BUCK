@@ -4,7 +4,8 @@ load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 # `js-logmint`. The package holds the names a mint is made of (`Bucket`, `LogPrefix`, `RoleArn`, `host_segment`,
 # `host_prefix`), the session policy (`policy`), the `Minter` trait and its two kinds: `StsMinter`, one signed STS
 # `AssumeRole` call over the `StsTransport` trait, signed with komira's `aws_core` SigV4 and reading the answer with a
-# strict scanner and komira's `datetime`; and `PresignedPrefixMinter`, which makes no call and derives a `PrefixGrant`
+# strict scanner and komira's `datetime` (`HttpStsTransport` is its production transport, on komira's `http_client`); and
+# `PresignedPrefixMinter`, which makes no call and derives a `PrefixGrant`
 # of the host's prefix. `fake` holds the `FakeMinter` and the `ScriptedTransport` the tests of code that mints use. What
 # Rust takes from `js-logstore` (the log prefix rule, `Credential`, the endpoint rules, `Unavailable`, the mint side of
 # the prefix grant) is in this package; the store side stays for `js-logstore`'s port.
@@ -16,8 +17,11 @@ mojo_library(
     srcs = glob(["js_logmint/**/*.mojo"]),
     # Nothing publishes this package: it is built into the programs of this repository.
     conda = False,
-    # The full transitive closure of the Mojo libraries this package builds on.
+    # The full transitive closure of the Mojo libraries this package builds on: js_alert (its loopback URL rule, and its
+    # `Receiver`, which the tests of the HTTP transport use) and its closure.
     deps = [
+        "//src/js_alert:js_alert",
+        "//src/js_types:js_types",
         "komira//src/arrow:arrow",
         "komira//src/arrow_ipc:arrow_ipc",
         "komira//src/async_api:async_api",
@@ -73,6 +77,8 @@ mojo_library(
         "tests/test_credential.mojo",
         "tests/test_endpoint.mojo",
         "tests/test_fake.mojo",
+        "tests/test_http_transport.mojo",
+        "tests/test_mint_edges.mojo",
         "tests/test_names.mojo",
         "tests/test_policy.mojo",
         "tests/test_presigned.mojo",

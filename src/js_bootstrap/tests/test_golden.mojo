@@ -314,3 +314,14 @@ def test_the_agent_and_its_gpu_hook_are_installed_at_their_paths() raises:
         in script,
         script,
     )
+
+
+def main() raises:
+    test_the_boot_script_of_a_fixture_plan()
+    test_the_script_differs_between_hosts_only_at_the_host_name()
+    test_the_agent_unit_restarts_always_and_has_no_restart_prevent_status()
+    test_the_agent_unit_names_its_roots_and_requires_the_scratch_mount()
+    test_the_agent_unit_names_the_engine_opt_in_once_beside_the_container_bin()
+    test_the_exec_start_is_this_command_line()
+    test_the_agent_unit_carries_the_packaged_units_shared_settings()
+    test_the_agent_and_its_gpu_hook_are_installed_at_their_paths()

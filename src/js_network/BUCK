@@ -15,9 +15,10 @@ mojo_library(
     srcs = glob(["js_network/**/*.mojo"]),
     # Nothing publishes this package: it is built into the programs of this repository.
     conda = False,
-    # The full transitive closure of the Mojo libraries this package builds on: js_bootstrap (the golden test renders
-    # a plan with it), js_config (the private-file read), js_elastic and their closures.
+    # The full transitive closure of the Mojo libraries this package builds on: js_alert (the loopback rule of an address),
+    # js_bootstrap (the golden test renders a plan with it), js_config (the private-file read), js_elastic and their closures.
     deps = [
+        "//src/js_alert:js_alert",
         "//src/js_bootstrap:js_bootstrap",
         "//src/js_config:js_config",
         "//src/js_elastic:js_elastic",
@@ -79,6 +80,7 @@ mojo_library(
     test_srcs = [
         "tests/test_api_urls.mojo",
         "tests/test_default_mode.mojo",
+        "tests/test_edges.mojo",
         "tests/test_errors.mojo",
         "tests/test_oauth.mojo",
         "tests/test_tailscale_errors.mojo",

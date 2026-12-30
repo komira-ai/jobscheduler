@@ -73,7 +73,7 @@ def test_the_resources_only_wildcard_is_its_last_byte() raises:
     for prefix in ["a/b", "", "js", "A.z_0-9/y.Z-1_"]:
         var text = _text("logs", prefix)
         var resource_at = text.find('"Resource":"') + 12
-        var resource = String(text[resource_at : text.find('"}]', resource_at)])
+        var resource = String(text[byte=resource_at : text.find('"}]', resource_at)])
         assert_true(resource.endswith("*"))
         var stars = 0
         for byte in resource.as_bytes():
@@ -121,3 +121,13 @@ def test_every_control_character_is_escaped_as_serde_json_writes_it() raises:
     )
     assert_equal(policy_document(chr(27)), _expected("\\u001b"))
     assert_equal(policy_document(""), _expected(""))
+
+
+def main() raises:
+    test_the_policy_version_is_the_aws_identifier()
+    test_the_session_policy_text_is_exactly_what_serde_json_writes()
+    test_the_resources_only_wildcard_is_its_last_byte()
+    test_the_longest_policy_is_under_what_sts_takes()
+    test_the_resource_cannot_break_out_of_its_string()
+    test_every_control_character_is_escaped_as_serde_json_writes_it()
+    print("test_polic: PASS")

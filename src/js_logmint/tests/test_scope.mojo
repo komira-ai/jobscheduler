@@ -55,12 +55,12 @@ def _pattern_of_policy(text: String) raises -> String:
     var start = text.find(mark) + mark.byte_length()
     var end = text.find('*"', start)
     assert_true(end > start - 1, text)
-    return String(text[start:end])
+    return String(text[byte=start:end])
 
 
-def _form_policy(body: String) -> String:
+def _form_policy(body: String) raises -> String:
     """The decoded `Policy` field of an STS request body (its last field)."""
-    var encoded = String(body[body.find("&Policy=") + 8 :])
+    var encoded = String(body[byte = body.find("&Policy=") + 8 : body.byte_length()])
     var bytes = encoded.as_bytes()
     var out = List[UInt8]()
     var i = 0
@@ -176,3 +176,9 @@ def test_a_credential_covers_its_hosts_jobs_and_nothing_else() raises:
         assert_true(not String("js-34fe8ed82c4692469ebf8cc1900df438/job-1/stdout.log").startswith(pattern))
         assert_true(not String("job-1/stdout.log").startswith(pattern))
         assert_true(not root.startswith(pattern))
+
+
+def main() raises:
+    test_the_three_minters_scope_a_host_to_the_same_prefix()
+    test_a_credential_covers_its_hosts_jobs_and_nothing_else()
+    print("test_scop: PASS")

@@ -398,3 +398,14 @@ def test_a_url_or_path_that_starts_with_a_dash_is_not_an_option() raises:
     )
     assert_true(_has(lines, "chmod 0600 -- -k"), text)
     assert_true(_has(lines, "  rm -f -- -k"), text)
+
+
+def main() raises:
+    test_masked_and_real_differ_only_at_the_secret_bytes()
+    test_only_the_real_render_holds_secrets_and_it_becomes_the_payload()
+    test_a_missing_unused_or_duplicate_slot_is_refused()
+    test_the_script_is_hardened()
+    test_nothing_in_a_step_or_a_secret_adds_shell_syntax()
+    test_the_unit_carries_the_plan_values_and_no_identity_file()
+    test_render_errors_and_secrets_never_print_a_secret()
+    test_a_url_or_path_that_starts_with_a_dash_is_not_an_option()

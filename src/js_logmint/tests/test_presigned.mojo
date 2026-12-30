@@ -234,3 +234,15 @@ def test_the_signing_keys_token_and_expiry_are_not_read() raises:
     var keyed = Credential("FAKEKEY1", "fake-signing-secret", Optional[String]("some-token"), UInt64(5))
     var minter = PresignedPrefixMinter[ManualClock](ManualClock(start_ns=_START * _SEC), keyed^)
     assert_true(minter.mint(_request("a/b", "host-a")) == plain)
+
+
+def main() raises:
+    test_a_grant_writes_its_token_and_derives_its_credential()
+    test_a_grant_refuses_each_malformed_field()
+    test_a_grant_covers_the_prefix_the_sts_minter_names_until_now_plus_the_lifetime()
+    test_a_grant_for_no_log_prefix_covers_the_hosts_segment_at_the_bucket_root()
+    test_two_hosts_get_disjoint_prefixes()
+    test_a_mint_no_grant_can_be_built_for_is_refused()
+    test_the_minter_names_its_key_id_and_never_its_secret()
+    test_the_signing_keys_token_and_expiry_are_not_read()
+    print("test_presigne: PASS")

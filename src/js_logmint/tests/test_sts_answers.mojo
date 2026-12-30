@@ -96,8 +96,9 @@ def _clock() -> ManualClock:
 def _outcome(transport: ScriptedTransport, ttl: UInt64 = 3600) raises -> Optional[MintError]:
     """What one mint over `transport` gives, for `ttl`: the error, or none."""
     var minter = _minter(transport, _clock())
+    var asked = _ask(ttl)
     try:
-        _ = minter.mint(_ask(ttl))
+        _ = minter.mint(asked)
     except e:
         return Optional[MintError](e.copy())
     return Optional[MintError]()
@@ -231,7 +232,7 @@ def test_a_successful_answer_is_read_strictly() raises:
     var good = _credentials(fields)
     var bad: List[String] = [
         fields,
-        good + good,
+        good.copy() + good,
         _credentials(_fields("tomorrow")),
         _credentials(_fields("")),
         _credentials(_fields("2027-01-15 09:00:00Z")),
@@ -246,7 +247,7 @@ def test_a_successful_answer_is_read_strictly() raises:
         var close = "</" + name + ">"
         var start = fields.find(open)
         var end = fields.find(close) + close.byte_length()
-        var element = String(fields[start:end])
+        var element = String(fields[byte=start:end])
         bad.append(_credentials(fields.replace(element, "")))
         bad.append(_credentials(fields + element))
         bad.append(_credentials(fields.replace(close, "<" + close)))
@@ -311,9 +312,23 @@ def test_an_expiry_the_clock_has_passed_is_refused() raises:
         clock.advance_ns(later * _SEC)
         var minter = _minter(transport, clock)
         var refused = False
+        var asked = _ask(3600)
         try:
-            _ = minter.mint(_ask(3600))
+            _ = minter.mint(asked)
         except e:
             refused = True
             assert_true(e == too_short, String(e))
         assert_true(refused, "an expired credential was handed out at +" + String(later) + " s")
+
+
+def main() raises:
+    test_errors_are_classified_by_code_not_by_message()
+    test_every_server_error_status_is_unavailable_and_the_rest_of_the_4xx_are_refused()
+    test_an_error_code_is_kept_only_when_it_is_one_to_sixty_four_ascii_letters_and_digits()
+    test_a_transport_failure_is_unavailable_with_its_kind()
+    test_a_successful_answer_is_read_exactly()
+    test_a_successful_answer_is_read_strictly()
+    test_a_credential_needs_a_minute_left()
+    test_a_credential_shorter_than_asked_or_already_expiring_is_refused()
+    test_an_expiry_the_clock_has_passed_is_refused()
+    print("test_sts_answer: PASS")

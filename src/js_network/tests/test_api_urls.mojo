@@ -39,6 +39,13 @@ def _api(base: String, tailnet: String) raises NetworkError -> TailscaleApi[Manu
     return TailscaleApi[ManualClock](base, tailnet, OAuthClient("id", Secret("secret")), clock(), 1_000_000_000)
 
 
+def _mode(tag: String) raises NetworkError -> TailscaleMode[ManualClock]:
+    """A mode of `tag` over an API that is never called. (A constructor whose
+    error reaches a function that raises untyped `Error` crashes the compiler,
+    so the loop below goes through this typed function.)"""
+    return TailscaleMode[ManualClock](unused_api(), settings(tag))
+
+
 def _said(base: String, tailnet: String) raises -> String:
     """The text of the refusal of `_api(base, tailnet)`; fails when it is
     accepted or the refusal is not `Misconfigured`."""
@@ -126,7 +133,7 @@ def test_a_tag_is_tag_colon_and_a_name() raises:
     good.append("tag:js-agent")
     good.append("tag:a1")
     for ok in good:
-        _ = TailscaleMode[ManualClock](unused_api(), settings(ok))
+        _ = _mode(ok)
     var bad = List[String]()
     bad.append("js-agent")
     bad.append("tag:")

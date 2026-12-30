@@ -340,11 +340,11 @@ struct _Running(Movable):
     """A receiver being served: the port it listens on, and its job."""
 
     var port: Int
-    var ticket: IoTicket[_Receiver]
+    var ticket: Optional[IoTicket[_Receiver]]
 
     def __init__(out self, port: Int, var ticket: IoTicket[_Receiver]):
         self.port = port
-        self.ticket = ticket^
+        self.ticket = Optional[IoTicket[_Receiver]](ticket^)
 
 
 struct _Seen(Movable):
@@ -384,7 +384,8 @@ def _start(
 
 def _finish(var running: _Running) raises -> _Seen:
     """Waits for the receiver's job and gives what it saw."""
-    var server = running.ticket^.wait()
+    var ticket = running.ticket.take()
+    var server = ticket^.wait()
     return _Seen(server.heads.copy(), server.abandoned)
 
 

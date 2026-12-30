@@ -271,3 +271,13 @@ def test_the_daemon_is_restarted_under_the_remap_before_the_agent() raises:
         places.append(_at(script, order[i]))
     for i in range(len(places) - 1):
         assert_true(places[i] < places[i + 1], order[i] + " is not before " + order[i + 1])
+
+
+def main() raises:
+    test_the_constants_of_the_user_namespace()
+    test_the_agent_unit_passes_the_subuid_user()
+    test_the_entry_is_one_range_of_65536_in_both_files()
+    test_both_id_files_get_the_entry_and_nothing_else()
+    test_the_section_is_pinned_exactly()
+    test_the_merge_is_the_constant_python_script_with_the_user_in_it()
+    test_the_daemon_is_restarted_under_the_remap_before_the_agent()

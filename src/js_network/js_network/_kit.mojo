@@ -150,7 +150,8 @@ struct ModeLeg(FakeLeg):
             if self.op == OP_PREPARE:
                 var contribution = self.mode.prepare(ctx(self.host, self.valid_for_ns))
                 self.steps = contribution.steps.copy()
-                for ref pair in contribution.secrets:
+                for i in range(len(contribution.secrets)):
+                    ref pair = contribution.secrets[i]
                     self.slots.append(pair.slot.value.copy())
                     self.secrets.append(pair.secret.expose())
                 self.contribution_text = String(contribution)

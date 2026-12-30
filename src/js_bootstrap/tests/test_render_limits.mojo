@@ -276,3 +276,12 @@ def test_a_host_prep_secret_file_is_filled_and_cleaned_up_too() raises:
         "printf '%s' 'k' > '/etc/prep key'\nchmod 0600 -- '/etc/prep key'\n"
         in text
     )
+
+
+def main() raises:
+    test_a_plan_may_hold_the_step_limit_and_not_one_more()
+    test_a_secret_is_one_byte_to_the_size_limit_with_no_nul()
+    test_a_payload_may_be_the_providers_limit_and_not_one_byte_more()
+    test_a_run_without_a_program_and_a_value_with_a_line_break_are_refused()
+    test_a_control_character_of_either_range_is_refused_and_its_neighbours_are_not()
+    test_a_host_prep_secret_file_is_filled_and_cleaned_up_too()

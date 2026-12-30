@@ -111,3 +111,11 @@ def test_an_endpoint_refusal_reads_as_its_words() raises:
     )
     assert_equal(String(EndpointError.PlainHttpNotLoopback), "plain http is accepted for a loopback address only")
     assert_equal(String(EndpointError.Region), "the region must be 1 to 64 bytes of [a-z0-9-]")
+
+
+def main() raises:
+    test_the_sts_endpoint_url_is_the_base_and_a_slash_and_carries_its_region()
+    test_an_endpoint_is_refused_by_the_rule_it_breaks()
+    test_https_and_plain_http_to_a_loopback_literal_are_accepted()
+    test_an_endpoint_refusal_reads_as_its_words()
+    print("test_endpoin: PASS")

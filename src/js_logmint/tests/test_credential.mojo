@@ -138,3 +138,13 @@ def test_a_request_compares_on_every_field() raises:
     assert_true(base != _request("a/b", "host-2"))
     assert_true(base != MintRequest(Bucket.new("other"), LogPrefix.new("a/b"), "host-1", UInt64(3600)))
     assert_true(base != MintRequest(Bucket.new("logs"), LogPrefix.new("a/b"), "host-1", UInt64(3601)))
+
+
+def main() raises:
+    test_a_credential_writes_its_key_id_and_never_its_secret_or_token()
+    test_two_credentials_are_equal_only_when_every_field_is()
+    test_a_transport_failure_reads_as_its_kind_only()
+    test_each_mint_error_reads_as_its_words()
+    test_the_hosts_prefix_of_a_request_is_the_log_prefix_and_the_hosts_segment()
+    test_a_request_compares_on_every_field()
+    print("test_credentia: PASS")
