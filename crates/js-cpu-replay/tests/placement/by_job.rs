@@ -63,7 +63,7 @@ struct Share {
 
 /// Why a share was what it was, in the order the table lists them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+enum Taught {
     /// The run's own class had runs that ended before its placement.
     OwnClass,
     /// It had none, and its target had.
@@ -76,7 +76,7 @@ enum Kind {
     WithinBookings,
 }
 
-impl Kind {
+impl Taught {
     /// The table's words for it.
     fn words(self) -> &'static str {
         match self {
@@ -92,12 +92,12 @@ impl Kind {
 /// A row of the table: what the run's history had taught when it was placed, and whether the
 /// share fell past the end of the curve it was booked, where the sum it was admitted against
 /// counts it 0.
-type Row = (Kind, bool);
+type Row = (Taught, bool);
 
 /// The table's words for `row`.
 fn words((kind, past): Row) -> String {
     match (kind, past) {
-        (Kind::WithinBookings, _) => kind.words().to_owned(),
+        (Taught::WithinBookings, _) => kind.words().to_owned(),
         (_, true) => format!("{}; older than its booked curve", kind.words()),
         (_, false) => format!("{}; within its booked curve", kind.words()),
     }
@@ -173,10 +173,10 @@ impl<'a> ByJob<'a> {
                 let curve = placement.booking.curve.as_ref()?;
                 let held = at_age(&self.runs.runs[*run], *age).0;
                 let kind = match placement.taught {
-                    (own, _, _) if own > 0 => Kind::OwnClass,
-                    (_, target, _) if target > 0 => Kind::TargetOnly,
-                    (_, _, kind) if kind > 0 => Kind::KindOnly,
-                    _ => Kind::NoRun,
+                    (own, _, _) if own > 0 => Taught::OwnClass,
+                    (_, target, _) if target > 0 => Taught::TargetOnly,
+                    (_, _, kind) if kind > 0 => Taught::KindOnly,
+                    _ => Taught::NoRun,
                 };
                 let row = (kind, *age >= curve.end_ms());
                 Some((*run, held.saturating_sub(curve.value_at(*age)), row))
@@ -187,7 +187,7 @@ impl<'a> ByJob<'a> {
         }
         let total: u128 = above.iter().map(|(_, bytes, _)| u128::from(*bytes)).sum();
         if total == 0 {
-            let row = (Kind::WithinBookings, false);
+            let row = (Taught::WithinBookings, false);
             self.by_kind.entry(row).or_default().0 += u128::from(self.tick_ms);
             return;
         }
