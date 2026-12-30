@@ -644,6 +644,10 @@ mod backfill_tests;
 mod burst_tests;
 
 #[cfg(test)]
+#[path = "memory_cancelled_tests.rs"]
+mod cancelled_tests;
+
+#[cfg(test)]
 #[path = "memory_cap_tests.rs"]
 mod cap_tests;
 

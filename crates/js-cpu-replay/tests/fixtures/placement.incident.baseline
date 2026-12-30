@@ -3,20 +3,23 @@
 # change that wrote them. A change that moves them past their tolerance writes the figures its run
 # prints here, and says in its pull request why they moved.
 #
-# They are the figures of the placer that holds every class a job names in its profiles (a
-# quarter of the server's memory limit), charges a job whose memory chain ends at a class that
-# kept no curve but measured its memory the most that class's runs measured, and reads a young
-# job's memory by the runs that go on past its age. The placer before that reading gave 350
+# They are the figures of the placer that also charges a job at least the lower bound its own
+# class's cancelled runs measured, and ends the memory chain at a class whose only runs were
+# cancelled (110 host-seconds above capacity, at most 15,566 MiB; 185 before it). Before that it
+# held every class a job names in its profiles (a quarter of the server's memory limit), charged a
+# job whose memory chain ends at a class that kept no curve but measured its memory the most that
+# class's runs measured, and read a young job's memory by the runs that go on past its age. The
+# placer before that reading gave 350
 # host-seconds above capacity, at most 10,780 MiB, and 2,172,630 run-seconds waited with room.
 # No class is let go here, so the charge never applies, and the placer without it gave the same
 # within tolerance (330 host-seconds above capacity). Under the earlier 256 MiB bound, which
 # dropped the coverage compiles' classes, the placer without it gave 920 host-seconds above
 # capacity and the one with it 170.
-over_memory_host_secs 185
-most_over_memory_mib 11168
+over_memory_host_secs 110
+most_over_memory_mib 15566
 over_swap_host_secs 0
-over_cpu_host_secs 8055
-room_job_secs 2071470
-wait_job_secs 2119748
+over_cpu_host_secs 7845
+room_job_secs 2034750
+wait_job_secs 2081083
 never_placed 0
 makespan_secs 6778

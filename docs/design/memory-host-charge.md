@@ -301,6 +301,16 @@ large runs hold, because under a mean each large run counts only at its weight.
   `crates/js-sched-placer/src/sizes.rs`), which a host that is not judged books, does not read the
   target class: it takes its own class's peaks, else its fallback class's median, else its client
   class's, else the cold memory.
+- **A class whose runs were cancelled or lost** after their memory was measured has a lower bound,
+  the most one of its last 32 runs held before it ended so, peak plus swap peak, with no margin
+  (`memory_lower_bound`, `crates/js-sizing/src/summary.rs`). Such a run adds nothing to the ring or
+  the kept runs. A class with no sample but a bound has measured its memory (`measured_memory`,
+  `crates/js-sched-placer/src/sizes_mean.rs`), so a class that kept no curve and has one ends the
+  chain, and a job with no curve before it is charged the most the class measured, the larger of
+  its largest sample and its bound (`Summaries::max_memory`). A job of the class is charged at
+  least the bound: a term whose largest figure (its curve's largest point, else its flat figure)
+  is below it is the bound, flat, for the job's life (`at_least_bound`;
+  [sizing.md](sizing.md), 7.7, "A run cancelled or lost").
 - **A key never seen,** with no fallback or client class, is charged the server's
   `cold_memory_bytes`.
   - This is the only figure in the charge that is not measured use. It is a guess for a class with

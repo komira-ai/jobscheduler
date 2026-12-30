@@ -38,14 +38,21 @@
 //! has a point for has no curve and is charged its flat figure as above.
 //!
 //! A class whose profile keeps no memory run but whose runs measured a memory figure (its fresh
-//! summary's mean, [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
+//! summary's mean, else the lower bound of its cancelled or lost runs,
+//! [`JobSizes::measured_memory`]: the profiles' bound dropped the class, as it
 //! drops a class whose last run is hours old once the farm's classes fill it, or none of its runs
 //! recorded a whole series) ends the chain where it stands: no class after it is read, and a job
 //! with no curve before it is charged, as its flat figure for as long as it runs, the most that
-//! class's last 32 runs measured (`js_sizing::Summaries::max_memory`, held at the most memory a
-//! host has), with no margin. A coverage compile whose own runs held 16 GB is so charged what they
+//! class's last 32 runs measured (`js_sizing::Summaries::max_memory`, its largest sample or its
+//! bound, held at the most memory a host has), with no margin. A class whose ended runs were all
+//! cancelled is so charged its bound. A coverage compile whose own runs held 16 GB is so charged what they
 //! held, not its target's test compiles' curve, which its target kind class keeps; a new action
 //! whose target class is so dropped is charged the most its target's coverage compiles held.
+//!
+//! Whichever of these a job's memory term is, it is never below the lower bound of its own class
+//! ([`JobSizes::at_least_bound`]): the most a recent run of the class held before it was cancelled
+//! or lost. A term whose largest figure is below the bound is the bound, flat, for as long as the
+//! job runs; any other term is as above.
 
 use std::collections::BTreeMap;
 
@@ -141,7 +148,8 @@ impl JobSizes {
     /// with no curve but a memory figure its runs measured ([`JobSizes::measured_memory`]) ends the
     /// chain: no curve after it is read, and a job none of whose classes before it has one has no
     /// curve (its flat figure). Whatever a class's checks say, a class that has kept a run has its
-    /// curve.
+    /// curve. A memory term whose largest figure is below the lower bound of the job's own class is
+    /// that bound, flat ([`JobSizes::at_least_bound`]).
     pub(crate) fn ahead_of(
         &self,
         keys: &MeanKeys,
@@ -225,6 +233,10 @@ impl JobSizes {
                 let flat = most.map_or(mean, |most| most.min(bounds.host_memory));
                 (curve, !kept.is_empty(), flat)
             }
+        };
+        let (curve, flat) = match resource {
+            Resource::Memory => self.at_least_bound(keys, day_of(now), bounds, (curve, flat)),
+            Resource::Cpu => (curve, flat),
         };
         let source = curve
             .as_ref()
@@ -380,6 +392,10 @@ pub(crate) fn prediction_slots(curve: &JobCurve) -> Option<Slots> {
     let sum = HostSum::new(vec![JobTerm::new(curve.clone())], 0, 0);
     Slots::new(sum.peaks(PREDICTION_SLOT_MS, PREDICTION_SLOTS))
 }
+
+#[cfg(test)]
+#[path = "sizes_lower_bound_tests.rs"]
+mod lower_bound_tests;
 
 #[cfg(test)]
 #[path = "sizes_profile_ahead_tests.rs"]

@@ -2,12 +2,15 @@
 //! through the placer's own engine, what really ran measured in both directions, and held to the
 //! baselines checked in beside the runs.
 //!
-//! The gate is three tests, one for each part of the farm's recorded runs it measures. Two are
-//! parts of one recorded day (`fixtures/placement.runs.gz`):
+//! The gate is a test for each part of the farm's recorded runs it measures. Three are parts of
+//! one recorded day (`fixtures/placement.runs.gz`):
 //! `the_recorded_farm_evening_replays_within_its_baseline` holds the replay of the evening,
-//! 2026-12-28 17:00Z to 21:00Z, to `fixtures/placement.evening.baseline`, and
+//! 2026-12-28 17:00Z to 21:00Z, to `fixtures/placement.evening.baseline`,
 //! `the_recorded_farm_night_replays_within_its_baseline` that of the night, 23:00Z to 03:00Z, to
-//! `fixtures/placement.night.baseline`. The third is an incident's
+//! `fixtures/placement.night.baseline`, and
+//! `the_recorded_farm_cancelled_coverage_compiles_replay_within_their_baseline` that of 20:19Z to
+//! 20:24Z, when coverage compiles whose classes had each ended only cancelled runs were placed
+//! together, to `fixtures/placement.cancelled.baseline`. The fourth is an incident's
 //! (`fixtures/placement.incident.runs.gz`):
 //! `the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline` holds the replay of
 //! 2026-12-29 21:00Z to 22:30Z, when a build host took coverage compiles charged another class's
@@ -37,6 +40,12 @@ const SERVER_MEMORY: u64 = 304 * GIB / 10;
 /// and the runs of the day before that teach the placer.
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 
+/// The figures the replay of the cancelled coverage compiles gives at the placer that charges a job
+/// at least the lower bound its own class's cancelled runs measured and ends the memory chain at a
+/// class whose only runs were cancelled (no host above its capacity; the placer of #1578 stood
+/// above its capacity plus its swap for 90 host-seconds), which the gate holds it to.
+const CANCELLED_BASELINE: &str = include_str!("fixtures/placement.cancelled.baseline");
+
 /// The farm's recorded runs of the coverage compiles' incident: every Linux x86-64 host of the pool
 /// that ran work (the design page, section 6, says why all of them), the runs they ran from
 /// 2026-12-29 20:00Z to 22:30Z, and the runs from 02:00Z that teach the placer.
@@ -45,16 +54,20 @@ const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.run
 /// The figures the replay of the incident gives at the placer that holds every class a job names
 /// within its profiles' budget, charges a job whose memory chain ends at a class that kept no
 /// curve but measured its memory the most that class's runs measured, and reads a young job's
-/// memory by the runs that go on past its age (185 host-seconds above capacity, none above
-/// capacity plus swap), which the gate holds it to. The placer before that reading gave 350,
-/// and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
+/// memory by the runs that go on past its age, and charges a job at least the lower bound its own
+/// class's cancelled runs measured (110 host-seconds above capacity, none above capacity plus
+/// swap), which the gate holds it to. The placer before that bound gave 185, before that reading
+/// 350, and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
 /// the placer without that charge gave 920 host-seconds above capacity on this part, and with
 /// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
-/// The incident the gate measures, in milliseconds since the Unix epoch: 2026-12-29 21:00Z to
-/// 22:30Z, the coverage compiles a build host took at 21:31Z, whose classes' curves the profiles'
-/// bound had dropped, so that they were charged another class's.
+/// The part of the incident's recorded runs the gate measures, in milliseconds since the Unix
+/// epoch: 2026-12-29 21:00Z to 22:30Z. On the farm, a build host took coverage compiles at 21:31Z
+/// whose classes' curves the profiles' old bound had dropped, so they were charged another
+/// class's. The replay bounds the profiles by the server's budget, which lets no class go here, so
+/// the incident does not happen in it: the part holds the placer to the farm's load of those
+/// hours, a guard that no change does worse there.
 const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
 /// The figures the replay of the evening gives on main, which the gate holds it to.
@@ -71,6 +84,19 @@ const EVENING: (u64, u64) = (1_798_477_200_000, 1_798_491_600_000);
 /// 2026-12-29 03:00Z, the busiest hours of the recorded day and the burst of 01:50Z. The farm had
 /// no run waiting from 22:00Z.
 const NIGHT: (u64, u64) = (1_798_498_800_000, 1_798_513_200_000);
+
+/// The incident of the evening the gate measures as a part of its own, in milliseconds since the
+/// Unix epoch: 2026-12-28 20:19Z to 20:24Z, when host-1 took coverage compiles whose own classes had
+/// ended one run each, cancelled at a peak of about 23 GiB, and stood above its memory plus its
+/// swap from 20:22Z.
+const CANCELLED: (u64, u64) = (1_798_489_140_000, 1_798_489_440_000);
+
+/// The settings of the replay of [`CANCELLED`]: the farm's, opening where the evening's replay
+/// opens (2026-12-28 16:00Z), so that its hosts hold at 20:19Z what they hold in the evening's.
+const CANCELLED_FARM: Settings = Settings {
+    lead_ms: CANCELLED.0 - EVENING.0 + FARM.lead_ms,
+    ..FARM
+};
 
 /// The settings of the replays of [`RECORDED`]: the farm's flags (the pool books the memory its
 /// hosts report, which the host rows record already cut to the pool's share; a cold job books 4
@@ -117,13 +143,13 @@ prints here, and says in its pull request why they moved."
     )
 }
 
-/// Replays `part` of `file` and holds it to `baseline`, failing with every failure, the report
-/// and the figures as a baseline writes them. When it passes, it writes the report and the
-/// host-seconds above capacity by run ([`placement::by_job`]) to the process's standard output
-/// itself, past the test harness's capture of `println!`, so that the output of the build of
-/// `//crates/js-cpu-replay:test`, which is the test binary's own, keeps them.
-fn gate_part(part: &str, (file, window): (&[u8], (u64, u64)), baseline: &str) {
-    let report = replay(&recorded(file, window), FARM);
+/// Replays `part` of `file` under `settings` and holds it to `baseline`, failing with every
+/// failure, the report and the figures as a baseline writes them. When it passes, it writes the
+/// report and the host-seconds above capacity by run ([`placement::by_job`]) to the process's
+/// standard output itself, past the test harness's capture of `println!`, so that the output of
+/// the build of `//crates/js-cpu-replay:test`, which is the test binary's own, keeps them.
+fn gate_part(part: &str, (file, window, settings): (&[u8], (u64, u64), Settings), baseline: &str) {
+    let report = replay(&recorded(file, window), settings);
     let failures = gate::judge(&report, &gate::parse(baseline).unwrap());
     assert!(
         failures.is_empty(),
@@ -138,22 +164,40 @@ fn gate_part(part: &str, (file, window): (&[u8], (u64, u64)), baseline: &str) {
 
 #[test]
 fn the_recorded_farm_evening_replays_within_its_baseline() {
-    gate_part("evening", (RECORDED, EVENING), EVENING_BASELINE);
+    gate_part("evening", (RECORDED, EVENING, FARM), EVENING_BASELINE);
 }
 
 #[test]
 fn the_recorded_farm_night_replays_within_its_baseline() {
-    gate_part("night", (RECORDED, NIGHT), NIGHT_BASELINE);
+    gate_part("night", (RECORDED, NIGHT, FARM), NIGHT_BASELINE);
+}
+
+#[test]
+fn the_recorded_farm_cancelled_coverage_compiles_replay_within_their_baseline() {
+    gate_part(
+        "cancelled coverage compiles",
+        (RECORDED, CANCELLED, CANCELLED_FARM),
+        CANCELLED_BASELINE,
+    );
 }
 
 #[test]
 fn the_recorded_farm_coverage_compiles_incident_replays_within_its_baseline() {
-    gate_part("incident", (INCIDENT_RECORDED, INCIDENT), INCIDENT_BASELINE);
+    gate_part(
+        "incident",
+        (INCIDENT_RECORDED, INCIDENT, FARM),
+        INCIDENT_BASELINE,
+    );
 }
 
 #[test]
 fn each_baseline_names_every_figure_the_gate_holds() {
-    for baseline in [EVENING_BASELINE, INCIDENT_BASELINE, NIGHT_BASELINE] {
+    for baseline in [
+        CANCELLED_BASELINE,
+        EVENING_BASELINE,
+        INCIDENT_BASELINE,
+        NIGHT_BASELINE,
+    ] {
         let baseline = gate::parse(baseline).unwrap();
         for (name, _) in HELD {
             assert!(baseline.contains_key(name), "{name}");
