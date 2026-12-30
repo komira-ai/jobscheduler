@@ -9,7 +9,7 @@
 # gate. Every call a group makes of the job tables goes
 # through a `Tables`: it takes a place of the gate (`STORE_CALLS` at most at
 # once, each waiting `STORE_CALL_WAIT_NS` at most), runs the store call on the
-# calling thread (decision D-g of step J28), and answers a store that fails as
+# calling thread, and answers a store that fails as
 # the group's calls answer it:
 #
 #   | the store                | a write                     | a read                      |

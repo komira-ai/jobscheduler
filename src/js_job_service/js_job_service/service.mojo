@@ -27,15 +27,15 @@
 # Differences from the Rust code:
 #
 #   - The calls are plain methods, not `async`: the store is shared by threads
-#     and a call runs on the thread that makes it (decision D-g).
+#     and a call runs on the thread that makes it.
 #   - The meter (`cost::served`) is not ported: J32 ports the metrics. The log
 #     line is written to the `CallLog` the service holds.
 #   - The groups' contexts are the service's fields: `submit` (none: SubmitJob
 #     is UNIMPLEMENTED), `read` (`ReadCtx`); cancel needs none; the fleet has
-#     none, its calls are UNIMPLEMENTED after the operator's gate (D-b); the
-#     logs have none, so a stream is FAILED_PRECONDITION `no-log-sink` (D-c).
+#     none, its calls are UNIMPLEMENTED after the operator's gate; the
+#     logs have none, so a stream is FAILED_PRECONDITION `no-log-sink`.
 #   - `dispatch` takes a call by its path and its message's bytes, as the gRPC
-#     binding gives them (decision D-a).
+#     binding gives them.
 # =============================================================================
 
 from std.memory import ArcPointer
@@ -162,8 +162,8 @@ struct JobService[S: Store, I: IdSource, A: Admission, K: Clock](Movable):
         sources (the registry's hosts, the scaler's pools, the usage rows)
         come with J27, J29 and J30, so the operator gate runs and the call then
         answers UNIMPLEMENTED `unimplemented`, as the Rust service does while
-        its fleet context is unset (`fleet::Ctx::default`, decision D-b of step
-        J28). The call's line is written."""
+        its fleet context is unset (`fleet::Ctx::default`). The
+        call's line is written."""
         var failed = CallStatus.unimplemented()
         try:
             operator(caller)
@@ -361,7 +361,7 @@ struct JobService[S: Store, I: IdSource, A: Admission, K: Clock](Movable):
             return encode_response(
                 self.get_logs(caller, decode_request[GetLogsRequest](body))
             )
-        # The fleet calls answer UNIMPLEMENTED after their gate (D-b), so no
+        # The fleet calls answer UNIMPLEMENTED after their gate, so no
         # response is ever encoded for them.
         if rpc == "ListHosts":
             _ = self.list_hosts(caller, decode_request[ListHostsRequest](body))

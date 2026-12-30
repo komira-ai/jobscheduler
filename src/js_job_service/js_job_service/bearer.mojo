@@ -19,9 +19,9 @@
 #     message and any other request 401. A request that reaches this
 #     middleware is an HTTP/1.1 request (komira's h2 requests do not go
 #     through the middleware chain, and its gRPC seam passes no request
-#     headers: decision D-a), so the answer is 401 for every request.
+#     headers), so the answer is 401 for every request.
 #   - The clients are the set the middleware was given: the reload of the
-#     clients (`LiveClients`, the tick) is not ported (decision D-i).
+#     clients (`LiveClients`, the tick) is not ported.
 # =============================================================================
 
 from http_core.codec.types import HttpRequest, HttpResponse

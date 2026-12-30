@@ -17,7 +17,7 @@
 #     error to INTERNAL, whose message is the error's text).
 #
 # The gRPC binding itself (a komira `GrpcDispatch` conformer) is not written in
-# this step (decision D-a): komira's h2 seam passes no request headers, so no
+# this step: komira's h2 seam passes no request headers, so no
 # bearer token reaches a handler. The service exposes `dispatch(caller, path,
 # body)` so the binding is a thin adapter later.
 #

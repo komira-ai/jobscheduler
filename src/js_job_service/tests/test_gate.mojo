@@ -11,7 +11,7 @@
 # taken waits for one, and runs as soon as one is given back). The Rust cases
 # of a call dropped while it waits, and of the calls running off the runtime's
 # worker, are about the runtime's pool for blocking calls, which this service
-# does not have (decision D-g of step J28).
+# does not have.
 #
 # Differences from the Rust tests: a call waits on the service's clock, so the
 # clocks here (`_Steps`) read what the case needs at each reading (the time

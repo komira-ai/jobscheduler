@@ -1,6 +1,6 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
-# The server's start, lanes, drain and job port, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2 and step J26): the
+# The server's start, lanes, drain and job port, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2, steps J26 and J28): the
 # workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the store lane of
 # js_store, a Listen lane and a Pass lane of one thread each, the start line that names their sizes, and the drain
 # that waits for the requests running when it begins, and the job port: komira's HTTP/1.1 server with the bearer

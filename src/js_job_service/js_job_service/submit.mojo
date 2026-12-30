@@ -39,13 +39,13 @@
 # Differences from the Rust code:
 #
 #   - Step 5 (the poke of the placement poller and the placer's note of the
-#     inserted job) is not ported: there is no agent side yet (decision D-f).
+#     inserted job) is not ported: there is no agent side yet.
 #     The client's class comes from the `js_config.clients.Clients` the context
 #     holds, mapped by name to a `js_jobs.JobClass`.
 #   - The ceiling is nanoseconds (`ceiling_ns`), as the validation takes it.
 #   - There is no phase timing: the meter comes with J32.
 #   - `Admission` has no production implementation in this step: the registry's
-#     comes with J27 and J29 (decision D-d).
+#     comes with J27 and J29.
 # =============================================================================
 
 from clock import Clock

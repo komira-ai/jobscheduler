@@ -4,7 +4,7 @@
 #
 # The port of the cases of crates/js-lease-server/src/job_api/access_tests.rs
 # (which role may make which of the 14 calls), fleet_tests.rs (the fleet calls
-# answer the operator gate, then `unimplemented`, decision D-b of step J28),
+# answer the operator gate, then `unimplemented`),
 # and the log line of mod.rs. A call by path (`dispatch`) is the decode of its
 # request, the call and the encode of its response, with tonic's answers for a
 # body that does not decode or is too long.

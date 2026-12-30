@@ -36,10 +36,10 @@
 # Differences from the Rust code:
 #
 #   - There is no host silence (`host_silent_since_ms` is never set): the read
-#     context has no registry to read it from (decision D-e), and
+#     context has no registry to read it from, and
 #     read/silence.rs is not ported.
 #   - GetLogs with a stream is answered FAILED_PRECONDITION `no-log-sink`, the
-#     Rust answer when no log store is configured (decision D-c); the checks
+#     Rust answer when no log store is configured; the checks
 #     before it (the job's lookup, its retention end) are made first, as Rust
 #     does. Without a stream the tails of the job's result are answered.
 #   - A reader's redaction rebuilds the environment of the shown job with empty

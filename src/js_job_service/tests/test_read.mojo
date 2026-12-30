@@ -8,7 +8,7 @@
 # NOT_FOUND `unknown-job`; a job past its retention end is `expired`; an
 # unfinished job's result is `not-finished`; a reader sees a job with its
 # environment values and callback URL left empty; GetLogs answers the tails and,
-# for a stream, FAILED_PRECONDITION `no-log-sink` (decision D-c of step J28).
+# for a stream, FAILED_PRECONDITION `no-log-sink`.
 #
 # Differences from the Rust tests: the jobs are made through the service's own
 # SubmitJob, and ended by CancelJob, where Rust writes rows; a read of a job

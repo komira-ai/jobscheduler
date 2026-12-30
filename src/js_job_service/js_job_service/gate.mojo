@@ -14,7 +14,7 @@
 #   - The gate is a count of the places taken and a `sync.Condvar` the places
 #     given back signal, waited on with `wait_until` on the service's clock
 #     (as js_server's drain waits), not a tokio semaphore and timer.
-#   - The call runs on the calling thread (decision D-g of step J28: the job
+#   - The call runs on the calling thread (the job
 #     store is shared by threads and its calls wait for a session of the store
 #     lane themselves), so the place is held for as long as the caller keeps
 #     the `Place` it was given, and given back when that is dropped.

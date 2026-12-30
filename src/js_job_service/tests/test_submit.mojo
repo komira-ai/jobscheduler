@@ -21,7 +21,7 @@
 # Differences from the Rust tests: the job service is called on its typed
 # methods, as the gRPC and the JSON transports reach them (the gateway is the
 # package js_gateway); a store that fails is `js_jobs_suite.interfere`'s; the
-# admission source is `testing.Fixed`, not the registry's hosts (decision D-d),
+# admission source is `testing.Fixed`, not the registry's hosts,
 # so a host that reports `host-jobs` is the source's answer; and the checks of
 # the job itself (validate.mojo) have their own tests.
 # =============================================================================
