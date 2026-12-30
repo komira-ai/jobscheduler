@@ -7,7 +7,8 @@
 # The port of `crates/js-sched-placer/src/sizes_profile.rs`: `Profiles` and its
 # methods (lines 280-600) and `also_of`. `Curves` and `ClassProfile` are
 # `sizes_class.mojo`; the bound on the bytes the classes hold is
-# `sizes_profile_bound.mojo`; the functions of `impl JobSizes` (`profile_run`,
+# `sizes_profile_bound.mojo` (the budget, the classes in use and the release);
+# the functions of `impl JobSizes` (`profile_run`,
 # `profile_kill`, `memory_curve_of` and the rest) and `class_changed`, which
 # takes a `Stored`, are `sizes_profile_on.mojo`.
 #
@@ -34,6 +35,7 @@
 # =============================================================================
 
 from js_jobs import JobRecord, JobResult
+from js_types import JobId
 from js_sizing import (
     CPU_PRESSURE_MAX_PERMILLE,
     Key,
@@ -54,20 +56,20 @@ from js_placer.sizes_base import (
 )
 from js_placer.sizes_class import ClassProfile, Measured
 from js_placer.sizes_kill import Kill
-from js_placer.sizes_profile_bound import Classes
+from js_placer.sizes_profile_bound import Classes, ProfileBudget
 from js_placer.sizes_profile_demand import Squeeze
 from js_placer.sizes_profile_part import Part, Shown, part, series_of, usable
 from js_placer.sizes_profile_read import Read
 from js_placer.sizes_target import target_key_of, target_kind_key_of
-from js_placer.telemetry import CurveChecks
+from js_placer.telemetry import CurveChecks, ProfileMemory
 
 # The target of every line this module logs.
 comptime TARGET: String = "js_placer::sizes_profile"
 
 
 struct Profiles(Copyable, Movable):
-    """The profiles of every class, holding at most `PROFILE_BYTES` bytes in
-    all."""
+    """The profiles of every class, holding at most their budget's bytes in all
+    (`ProfileBudget`)."""
 
     var classes: Classes
     """Each class's profiles, by key."""
@@ -96,6 +98,38 @@ struct Profiles(Copyable, Movable):
     def keys(self) -> List[Key]:
         """Every class that has profiles, in key order."""
         return self.classes.keys()
+
+    def carry_from(mut self, replaced: Profiles):
+        """Takes the place of `replaced`: held to its budget, saying what it
+        says to its log, counting on its counters."""
+        self.classes.carry_from(replaced.classes)
+
+    def set_budget(mut self, budget: ProfileBudget):
+        """Bounds the profiles by `budget`, evicting at once while they hold
+        more than it."""
+        self.classes.set_budget(budget)
+
+    def release(mut self, now_ms: UInt64) -> Int:
+        """The background release of the profiles at `now_ms`
+        (`sizes_profile_bound`); how many classes went."""
+        return self.classes.release(now_ms)
+
+    def is_named(self, job: JobId) -> Bool:
+        """Whether `job` names its classes already (`Classes.name`)."""
+        return self.classes.is_named(job)
+
+    def name(mut self, job: JobId, var keys: List[Key]):
+        """Names the classes `keys` as in use by `job` (`Classes.name`)."""
+        self.classes.name(job, keys^)
+
+    def retain_named(mut self, keep: List[JobId]):
+        """Lets go the jobs `keep` does not say are queued, placed or running
+        (`Classes.retain_named`)."""
+        self.classes.retain_named(keep)
+
+    def memory(self) -> ProfileMemory:
+        """What the profiles hold against their budget."""
+        return self.classes.memory()
 
     def take_memory(mut self, key: Key, checks: StoredMemoryChecks) -> Bool:
         """Gives the class `key` the memory checks a server kept for it as

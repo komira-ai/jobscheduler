@@ -15,8 +15,11 @@ for the step that ports the scheduler. What is here, one module for each Rust fi
   `log_sized`; `sizes_observe_on`: `freed`, `placed`, `observe`, `learn_freed`; and one for each Rust file whose
   `impl JobSizes` they port);
 - the profiles of the classes: `sizes_class` (`Curves`, `ClassProfile`), `sizes_profile` (`Profiles`),
-  `sizes_profile_read`, `sizes_profile_part`, `sizes_profile_bound`, `sizes_profile_demand`, `sizes_profile_curves`
-  and `sizes_profile_ahead` (the CPU and memory a class is read ahead, `Ahead`, `CurveCache`);
+  `sizes_profile_read`, `sizes_profile_part`, `sizes_profile_bound` (the budget a server sets on the bytes they hold,
+  `ProfileBudget`, and the classes a job names, which are never let go), `sizes_budget_on` (the budget, the release and
+  the naming of the classes in use over a `JobSizes`: `set_profile_budget`, `release_profiles`, `name_in_use`,
+  `retain_in_use`, `profile_memory`), `sizes_profile_demand`, `sizes_profile_curves` and `sizes_profile_ahead` (the CPU
+  and memory a class is read ahead, `Ahead`, `CurveCache`);
 - the sizes kept in the store and the teaching of a start: `sizes_stored` (`LoadedSizes`, the row names) with
   `load_sizes` and `write_sizes`, and `sizes_teach` (`Teaching`) with `begin_teaching`, `teach` and `learn_ended`;
 - the curve settings, views and records (`curves`), the figures of the fit and the checks (`telemetry`), a curve
