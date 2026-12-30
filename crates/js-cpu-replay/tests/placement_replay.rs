@@ -40,8 +40,9 @@ const SERVER_MEMORY: u64 = 304 * GIB / 10;
 /// and the runs of the day before that teach the placer.
 const RECORDED: &[u8] = include_bytes!("fixtures/placement.runs.gz");
 
-/// The figures the replay of the cancelled coverage compiles' incident gives, which the gate
-/// holds it to: no host above its capacity plus its swap.
+/// The figures the replay of the cancelled coverage compiles gives at the placer that charges a job
+/// at least the lower bound its own class's cancelled runs measured (5 host-seconds above capacity
+/// plus swap, where the placer before it gave 90), which the gate holds it to.
 const CANCELLED_BASELINE: &str = include_str!("fixtures/placement.cancelled.baseline");
 
 /// The farm's recorded runs of the coverage compiles' incident: every Linux x86-64 host of the pool
@@ -50,9 +51,10 @@ const CANCELLED_BASELINE: &str = include_str!("fixtures/placement.cancelled.base
 const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
 
 /// The figures the replay of the incident gives at the placer that holds every class a job names
-/// within its profiles' budget and charges a job whose memory chain ends at a class that kept no
-/// curve but measured its memory the most that class's runs measured (350 host-seconds above
-/// capacity, none above capacity plus swap; the placer without that charge gives 330, since no
+/// within its profiles' budget, charges a job whose memory chain ends at a class that kept no
+/// curve but measured its memory the most that class's runs measured, and charges a job at least
+/// the lower bound its own class's cancelled runs measured (225 host-seconds above capacity, none
+/// above capacity plus swap; 350 without that bound, and 330 without either charge, since no
 /// class is let go here), which the gate holds it to. Under the earlier 256 MiB bound the placer
 /// without that charge gave 920 host-seconds above capacity on this part, and with it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");

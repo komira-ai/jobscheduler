@@ -1,16 +1,16 @@
 # The placement replay gate: recorded farm runs placed again by the placer, measured both ways
 
-Status: built. Two parts of a recorded day of the farm's runs, and a third part of an incident's recorded runs, are
+Status: built. Three parts of a recorded day of the farm's runs, and a fourth part of an incident's recorded runs, are
 checked in with their baselines, and the gate runs in the Buck2 test `//crates/js-cpu-replay:test`, which depends on
 `js-sched-placer` and `js-sizing` and so runs again whenever either changes. The replay's tests on made-up runs also run
-in `ci.yml`'s test and coverage jobs; the three recorded parts do not (section 4, run time).
+in `ci.yml`'s test and coverage jobs; the recorded parts do not (section 4, run time).
 
 Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` and the `runs` command (an export of the
 job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
 `tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz` and
-`tests/fixtures/placement.incident.runs.gz` (the recorded runs), and `tests/fixtures/placement.evening.baseline`,
-`tests/fixtures/placement.incident.baseline` and `tests/fixtures/placement.night.baseline` (the figures the gate holds
-them to).
+`tests/fixtures/placement.incident.runs.gz` (the recorded runs), and `tests/fixtures/placement.cancelled.baseline`,
+`tests/fixtures/placement.evening.baseline`, `tests/fixtures/placement.incident.baseline` and
+`tests/fixtures/placement.night.baseline` (the figures the gate holds them to).
 
 ## 1. Why
 
@@ -124,10 +124,12 @@ and the charge kept ([curve-sum.md](curve-sum.md)).
 
 - when the hosts' real memory sums stand above their capacity plus their swap (the host thrashes) for longer, over every
   host, than the baseline's `over_swap_host_secs`. A part's baseline holds what the placer on main already does there
-  as a debt no change may grow: none at night, and 90 host-seconds in the evening, where the placer on main (that of
-  #1578) packs one host past its capacity plus its swap at 20:19-20:24Z (the farm itself stood above capacity on two of
-  these hosts at 20:17-20:23Z). Less than the baseline fails too, until the
-  placer fix that pays the debt writes the new figure (section 8);
+  as a debt no change may grow: none at night or in the incident, and 5 host-seconds in the evening and in its
+  cancelled coverage compiles' part (20:19-20:24Z), where the placer on main packs host-2 past its capacity plus its
+  swap by 0.2 GiB. The placer before the lower bound of cancelled runs ([sizing.md](sizing.md), 7.7, "A run cancelled
+  or lost") packed host-1 past it there for 90 s, by up to 24.2 GiB (the farm itself stood above capacity on two of
+  these hosts at 20:17-20:23Z). Less than the baseline fails too, until the placer fix that pays the debt writes the
+  new figure (section 8);
 - when more than 4,000 runs wait at once: the replay stops there, as each pass walks the whole queue and a placer that
   keeps runs waiting would make the replay run for hours, slower the worse it places. The bound is over three times the
   most the farm had waiting for these hosts at the start of any hour of the recorded day (1,238); the report gives the
@@ -201,11 +203,18 @@ under-booking #1578 fixed; it also packs no host past its swap in the evening, w
 with that commit's `crates/js-sched-placer/src` and this page's commit otherwise (the test binary took 1,121 s at main,
 956 s on 5cc556061 and 2,220 s on e15345c1b); the verdicts are the gate's thresholds of section 4 applied to them.
 
+The lower bound of cancelled runs ([sizing.md](sizing.md), 7.7, "A run cancelled or lost"), against main at 1607e46b3
+(#1598), from one run of the test binary on the build farm each: the evening 1,210 to 1,235 host-seconds over capacity,
+90 to 5 above capacity plus swap, 60,450 to 60,180 run-seconds waited with room, 74,737 to 80,132 waited in all; the
+night 785 to 810, 0 to 0, 3,775,770 to 3,799,860 and 4,173,812 to 4,195,072; the incident 350 to 225, 0 to 0,
+2,172,630 to 1,896,570 and 2,217,058 to 1,942,353. The evening's and the incident's baselines hold the figures after
+it; the night's moved within the gate's tolerance and keeps its own.
+
 ## 6. The trace: its source, and how to refresh it
 
 The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
-16:00Z teaches the placer, and the gate measures two parts of what follows. A third part, an incident's, has runs of its
-own (below).
+16:00Z teaches the placer, and the gate measures three parts of what follows. A fourth part, an incident's, has runs of
+its own (below).
 
 - **The evening**, 2026-12-28 17:00Z to 21:00Z (opening at 16:00Z): the burst of 19:20-19:31Z, when about forty new test
   targets with no runs of their own were sized from their kind's curve (5.49 GB at 174 s) and really held 6-22 GB for
@@ -213,6 +222,12 @@ own (below).
 - **The night**, 2026-12-28 23:00Z to 2026-12-29 03:00Z (opening at 22:00Z): the busiest hours of the day (about 5,000
   runs an hour on the three hosts kept), with the burst of 01:50-02:20Z, coverage compiles of the same
   targets booked 3-4 GB that held 15-21 GB. The farm had no run waiting from 21:00Z to 00:00Z.
+- **The cancelled coverage compiles**, 2026-12-28 20:19Z to 20:24Z (opening at 16:00Z, as the evening does, so its hosts
+  hold at 20:19Z what they hold in the evening's replay), held to `placement.cancelled.baseline`: the minutes when
+  coverage compiles whose classes had ended only cancelled runs, at about 24 GB each, were charged as if they had never
+  run, and the placer before the lower bound packed host-1 past its capacity plus its swap for 90 s (88.2 GiB above its
+  capacity at most). With the bound host-1 stands at most 40.7 GiB above its capacity and no host above its capacity
+  plus its swap but host-2, for 5 s by 0.2 GiB.
 
 As the farm placed them (the recorded placement, measured the same way in 10 s buckets), the evening's three hosts stood
 above their capacity for 1,440 host-seconds and its runs waited 49,008 run-seconds; the night's, 2,130 host-seconds and

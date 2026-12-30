@@ -2,12 +2,17 @@
 # (docs/design/placement-replay.md, section 4): the figures the replay of that part of
 # placement.runs.gz gives at the placer of the change that wrote them. A change that moves them
 # past their tolerance writes the figures its run prints here, and says in its pull request why
-# they moved. No host may stand above its capacity plus its swap: on main host-1 did for 90 s.
-over_memory_host_secs 670
-most_over_memory_mib 90302
-over_swap_host_secs 0
-over_cpu_host_secs 300
-room_job_secs 330
-wait_job_secs 2198
+# they moved.
+#
+# They are the figures of the placer that charges a job at least the lower bound its own class's
+# cancelled runs measured. The gate holds over_swap_host_secs, the time a host stood above its
+# capacity plus its swap: 5 s on host-2, by 0.2 GiB, where the placer before it gave 90 s on
+# host-1, by up to 24.2 GiB. Above capacity alone, which the swap absorbs, is over_memory.
+over_memory_host_secs 710
+most_over_memory_mib 65710
+over_swap_host_secs 5
+over_cpu_host_secs 355
+room_job_secs 0
+wait_job_secs 7638
 never_placed 0
-makespan_secs 286
+makespan_secs 301
