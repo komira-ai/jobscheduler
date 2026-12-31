@@ -81,7 +81,9 @@ with no CPU limit). **MEASURED**, counted from the export or the farm's metrics,
    its jobs are expected to use at their current ages.
 6. A job fits a host if, at every point of its curve above 0, that sum plus the job's own point stays at or under the host's
    cores (as first designed, cores x slack, slack default 1.1; a curve host has no slack now). With all-flat profiles this
-   is today's rule.
+   is today's rule. Testing every offset instead, the offsets after the job's end too, kept runs waiting 1.4 to 4.4
+   times as long on the placement replay gate, so the points above 0 stay the test: the figures are in
+   [memory-host-charge.md](memory-host-charge.md), section 2, "Which offsets a fit tests".
 7. A job that does not fit stays queued and is retried on the existing triggers (heartbeat change, submit, 5-second
    tick). As running jobs age past their bursts, hosts open up. The queue keeps its order with backfill
    ([queue-backfill.md](queue-backfill.md)): the first job that waits holds the host where it fits first.

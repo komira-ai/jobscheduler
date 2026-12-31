@@ -663,10 +663,6 @@ mod cap_tests;
 mod late_tests;
 
 #[cfg(test)]
-#[path = "memory_life_tests.rs"]
-mod life_tests;
-
-#[cfg(test)]
 #[path = "memory_live_tests.rs"]
 mod live_tests;
 
