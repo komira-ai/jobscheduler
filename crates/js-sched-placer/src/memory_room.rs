@@ -723,6 +723,10 @@ mod short_kin_tests;
 mod slots_tests;
 
 #[cfg(test)]
+#[path = "memory_stand_in_tests.rs"]
+mod stand_in_tests;
+
+#[cfg(test)]
 #[path = "memory_swap_tests.rs"]
 mod swap_tests;
 
