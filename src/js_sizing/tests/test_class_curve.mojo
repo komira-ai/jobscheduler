@@ -12,11 +12,13 @@
 # the_runs_of_a_class_weigh_by_the_age_of_their_end,
 # runs_too_old_to_weigh_weigh_alike_only_when_every_run_is,
 # runs_still_running_weigh_alike_when_none_has_a_weight,
-# cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point,
-# cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived,
-# a_mean_of_exactly_half_a_millicore_over_points_that_are_not_whole_rounds_up,
+# cpu_points_combine_to_the_period_by_their_largest_with_a_partial_last_point,
+# cpu_of_a_run_folded_several_times_is_the_largest_of_its_points_in_each_period,
+# a_mean_of_exactly_half_a_millicore_over_points_folded_to_the_period_rounds_up,
 # jobs_of_a_class_at_different_ages_are_summed_at_their_own_ages_in_cpu_and_in_memory,
 # memory_points_combine_to_the_period_by_their_maximum,
+# a_cpu_burst_recorded_finer_than_the_period_is_held_whole_at_the_period,
+# jobs_started_together_are_refused_once_their_summed_burst_passes_the_limit,
 # a_figure_is_rounded_to_the_nearest_once_and_has_no_floor_or_margin and
 # a_job_inside_a_point_holds_it_to_where_the_point_ends.
 #
@@ -30,6 +32,7 @@ from js_sizing import (
     Binding,
     CPU_UNIT,
     ClassCurve,
+    GIB,
     HALF_LIFE_MS,
     HostSum,
     JobCurve,
@@ -321,7 +324,7 @@ def test_runs_still_running_weigh_alike_when_none_has_a_weight() raises:
     assert_equal(ended0.value().value_at(10000), 0)
 
 
-def test_cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point() raises:
+def test_cpu_points_combine_to_the_period_by_their_largest_with_a_partial_last_point() raises:
     var runs = _runs(
         _Ended(_lasting(_v(2, 4, 6, 12), 2, 7000000), E),
         _Ended(_lasting(_v(32), 4, 4000000), E),
@@ -329,11 +332,11 @@ def test_cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_
     var curve = _curve_of(CPU_UNIT, runs, E)
     assert_equal(curve.period_secs(), 4)
     var job = _job(curve, 0)
-    assert_true(_same(job.values(), _u(1094, 500)))
+    assert_true(_same(job.values(), _u(1125, 750)))
     assert_equal(job.period_ms(), 4000)
 
 
-def test_cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived() raises:
+def test_cpu_of_a_run_folded_several_times_is_the_largest_of_its_points_in_each_period() raises:
     var points = List[UInt32]()
     for n in range(75):
         points.append(UInt32(n % 5 + 1))
@@ -344,38 +347,43 @@ def test_cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it
     )
     var job = _job(_curve_of(CPU_UNIT, runs, E), 0)
     var values = job.values()
-    # 4 s point k is the mean of 2 s points 2k and 2k + 1 (both whole), in
-    # sixteenths: the sum of the two is s, and the point is (s / 2 * 1000 / 16
-    # + 1000) / 2 millicores, rounded half up.
+    # 4 s point k is the larger of 2 s points 2k and 2k + 1 (both whole), in
+    # sixteenths: the point is (largest * 1000 / 16 + 1000) / 2 millicores,
+    # rounded half up.
     for k in range(37):
-        var s = UInt64((2 * k) % 5 + 1 + (2 * k + 1) % 5 + 1)
-        var want = (s * 1000 + 32032) // 64
-        assert_equal(values[k], want)
+        var a = UInt64((2 * k) % 5 + 1)
+        var b = UInt64((2 * k + 1) % 5 + 1)
+        var largest = a if a > b else b
+        var want = (largest * 1000 + 16016) // 32
+        assert_equal(values[k], want, "point " + String(k))
     assert_equal(values[37], 656)
     assert_equal(values[38], 1000)
     assert_equal(values[99], 1000)
     assert_equal(len(values), 100)
 
 
-def test_a_mean_of_exactly_half_a_millicore_over_points_that_are_not_whole_rounds_up() raises:
-    var one = _rep(0, 76)
-    var other = _rep(0, 76)
-    one[74] = 1
-    one[75] = 2
-    other[75] = 2
-    var long = _rep(0, 100)
-    long[37] = 1
-    var runs = _runs(
-        _Ended(_lasting(one, 2, 151000000), E),
-        _Ended(_lasting(other, 2, 151000000), E),
-        _Ended(_lasting(long, 4, 400000000), E),
-    )
-    var curve = _curve_of(CPU_UNIT, runs, E)
-    assert_equal(curve.period_secs(), 4)
-    var job = _job(curve, 0)
-    var values = job.values()
-    assert_equal(len(values), 38)
-    assert_equal(values[37], 63)
+def test_a_mean_of_exactly_half_a_millicore_over_points_folded_to_the_period_rounds_up() raises:
+    var long_at = _u(1, 5)
+    var wants = _u(104, 188)
+    for trial in range(2):
+        var one = _rep(0, 76)
+        var other = _rep(0, 76)
+        one[74] = 1
+        one[75] = 2
+        other[75] = 2
+        var long = _rep(0, 100)
+        long[37] = UInt32(long_at[trial])
+        var runs = _runs(
+            _Ended(_lasting(one, 2, 151000000), E),
+            _Ended(_lasting(other, 2, 151000000), E),
+            _Ended(_lasting(long, 4, 400000000), E),
+        )
+        var curve = _curve_of(CPU_UNIT, runs, E)
+        assert_equal(curve.period_secs(), 4)
+        var job = _job(curve, 0)
+        var values = job.values()
+        assert_equal(len(values), 38)
+        assert_equal(values[37], wants[trial], String(long_at[trial]))
 
 
 def test_jobs_of_a_class_at_different_ages_are_summed_at_their_own_ages_in_cpu_and_in_memory() raises:
@@ -409,6 +417,58 @@ def test_memory_points_combine_to_the_period_by_their_maximum() raises:
     var curve = _curve_of(MEMORY_UNIT, runs, E)
     assert_equal(curve.period_secs(), 4)
     assert_true(_same(_job(curve, 0).values(), _u(_mib(29), _mib(40))))
+
+
+def test_a_cpu_burst_recorded_finer_than_the_period_is_held_whole_at_the_period() raises:
+    var fine = _rep(4, 100)
+    fine[11] = 640
+    fine[12] = 640
+    var coarse = _rep(4, 75)
+    coarse[5] = 640
+    coarse[6] = 640
+    var runs = _runs(_Ended(_whole(fine, 2), E), _Ended(_whole(coarse, 4), E))
+    var curve = _curve_of(CPU_UNIT, runs, E)
+    assert_equal(curve.period_secs(), 4)
+    var job = _job(curve, 0)
+    var values = job.values()
+    assert_equal(values[3], 250)
+    assert_equal(values[4], 250)
+    assert_equal(values[5], 40000)
+    assert_equal(values[6], 40000)
+    assert_equal(values[7], 250)
+    assert_equal(values[8], 250)
+    assert_equal(len(values), 75)
+
+
+def test_jobs_started_together_are_refused_once_their_summed_burst_passes_the_limit() raises:
+    for kind in range(2):
+        var unit = CPU_UNIT
+        var idle = UInt32(4)
+        var burst = UInt32(640)
+        var one = UInt64(40000)
+        var limit = UInt64(88000)
+        if kind == 1:
+            unit = MEMORY_UNIT
+            idle = 1 << 10
+            burst = 100 << 10
+            one = _mib(100 << 10)
+            limit = 256 * GIB
+        var fine = _rep(idle, 100)
+        fine[11] = burst
+        fine[12] = burst
+        var coarse = _rep(idle, 75)
+        coarse[5] = burst
+        coarse[6] = burst
+        var runs = _runs(_Ended(_whole(fine, 2), E), _Ended(_whole(coarse, 4), E))
+        var job = _job(_curve_of(unit, runs, E), 0)
+        var sum = HostSum(List[JobTerm](), 0, 0)
+        for _ in range(2):
+            assert_false(Bool(_refusal(sum, job, 0, limit)), String(kind))
+            sum.add(JobTerm(job.copy()))
+        var refused = _refusal(sum, job, 0, limit)
+        assert_true(Bool(refused), String(kind))
+        var want = Binding(5, 20000, 20000, 2 * one, one, 0, limit)
+        assert_true(refused.value() == want, String(kind))
 
 
 def test_a_figure_is_rounded_to_the_nearest_once_and_has_no_floor_or_margin() raises:
@@ -453,11 +513,13 @@ def main() raises:
     test_the_runs_of_a_class_weigh_by_the_age_of_their_end()
     test_runs_too_old_to_weigh_weigh_alike_only_when_every_run_is()
     test_runs_still_running_weigh_alike_when_none_has_a_weight()
-    test_cpu_points_combine_to_the_period_as_the_agent_does_with_a_partial_last_point()
-    test_cpu_of_a_run_that_ends_in_a_partial_period_is_the_mean_over_the_part_it_lived()
-    test_a_mean_of_exactly_half_a_millicore_over_points_that_are_not_whole_rounds_up()
+    test_cpu_points_combine_to_the_period_by_their_largest_with_a_partial_last_point()
+    test_cpu_of_a_run_folded_several_times_is_the_largest_of_its_points_in_each_period()
+    test_a_mean_of_exactly_half_a_millicore_over_points_folded_to_the_period_rounds_up()
     test_jobs_of_a_class_at_different_ages_are_summed_at_their_own_ages_in_cpu_and_in_memory()
     test_memory_points_combine_to_the_period_by_their_maximum()
+    test_a_cpu_burst_recorded_finer_than_the_period_is_held_whole_at_the_period()
+    test_jobs_started_together_are_refused_once_their_summed_burst_passes_the_limit()
     test_a_figure_is_rounded_to_the_nearest_once_and_has_no_floor_or_margin()
     test_a_job_inside_a_point_holds_it_to_where_the_point_ends()
     test_a_class_curve_is_equal_only_to_a_curve_of_the_same_runs()

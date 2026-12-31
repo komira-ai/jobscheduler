@@ -36,6 +36,7 @@ mojo_library(
         "tests/test_cli.mojo",
         "tests/test_clients.mojo",
         "tests/test_config_file.mojo",
+        "tests/test_config_usage.mojo",
         "tests/test_config_values.mojo",
         "tests/test_docs.mojo",
         "tests/test_duration.mojo",

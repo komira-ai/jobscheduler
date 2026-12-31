@@ -6,12 +6,12 @@
 # The port of the tests of crates/js-lease-server/src/job_alloc_tests.rs that
 # do not read the usage history: `a_confirmation_frees_with_the_reason_of_the_
 # jobs_end`, `a_host_memory_end_frees_its_allocation_for_memory`, `an_attempt_
-# run_again_for_memory_frees_for_memory` (its allocation's reason; the usage
-# history's `ended_reason` is not ported), `an_input_failure_frees_as_exited_
-# and_an_unavailable_input_as_refused` and `a_confirmation_frees_only_a_job_
-# that_ended_or_was_cancelled`; and tests of `lose_on_absent`, whose Rust tests
-# are in job_loss_tests.rs. The usage history rows, and `answer_retired`, are
-# not ported (see js_server_passes.alloc).
+# run_again_for_memory_frees_for_memory` (its allocation's reason),
+# `an_input_failure_frees_as_exited_and_an_unavailable_input_as_refused` and
+# `a_confirmation_frees_only_a_job_that_ended_or_was_cancelled`; and tests of
+# `lose_on_absent`, whose Rust tests are in job_loss_tests.rs. The usage history
+# rows are in test_alloc_history.mojo, test_alloc_history_more.mojo and
+# test_alloc_end.mojo; `answer_retired` is in test_alloc_retired.mojo.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -39,7 +39,9 @@ from js_jobs_suite.hooks import Hook
 from js_state import Flaw
 from js_state_conformance import FakeBackend
 from js_types import Resources, RetryPolicy
+from js_usage import EndedReason
 
+from js_server_passes.alloc_history import ended_reason
 from js_server_passes.alloc import (
     Freed,
     free_allocation,
@@ -305,6 +307,10 @@ def test_an_attempt_run_again_for_memory_frees_for_memory() raises:
     )
     assert_equal(queued.state, JobState.Queued)
     _same(reason_of(queued), EndReason.Memory, "run again")
+    assert_true(
+        ended_reason(Optional[EndReason](reason_of(queued)))
+        == EndedReason.Released
+    )
 
 
 def test_an_input_failure_frees_as_exited_and_an_unavailable_input_as_refused() raises:

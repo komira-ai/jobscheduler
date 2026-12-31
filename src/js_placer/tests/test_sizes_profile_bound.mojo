@@ -1,7 +1,9 @@
 # =============================================================================
 # test_sizes_profile_bound.mojo: the bound on the bytes the profiles hold: what
 # a class counts, which classes go once the profiles pass it, and that a flood
-# of classes of one run inside it evicts nothing.
+# of classes of one run inside it evicts nothing. `test_sizes_profile_budget.mojo`
+# holds the tests of the budget a server sets and of the background release, and
+# `test_sizes_profile_named.mojo` those of the classes a job names.
 #
 # Ported from crates/js-sched-placer/src/sizes_profile_bound_tests.rs
 # All four tests of that file are here.
@@ -23,7 +25,7 @@ from js_placer.sizes_base import key_of
 from js_placer.sizes_class import ClassProfile, Curves
 from js_placer.sizes_observe_on import observe
 from js_placer.sizes_profile import Profiles
-from js_placer.sizes_profile_bound import Classes, PROFILE_BYTES, class_bytes
+from js_placer.sizes_profile_bound import Classes, ProfileBudget, class_bytes
 from js_placer.testing import Tables
 from js_placer.testing_profile import bk, class_of, cpu_series, memory_series, run_with, sizes_with
 from js_jobs import JobRecord
@@ -240,7 +242,8 @@ def _teach(mut profiles: Profiles, n: UInt64, ended_ms: UInt64, points: List[UIn
 
 
 # Asserts that a mature class keeps its profiles while a flood of classes of one run each comes
-# after it, as long as they all fit the bound: a class taught 70 runs of 128 s (CPU and
+# after it, as long as they all fit the bound (the 256 MiB budget of a server of a 1 GiB
+# memory limit): a class taught 70 runs of 128 s (CPU and
 # memory), then 17,000 other classes taught one run of 10 s (more than the 16,384 classes the
 # profiles were once held to), through the path a run's check takes (`Profiles.learn`), and
 # the mature class still keeps its 64 runs, with every class kept and the bytes under the
@@ -248,12 +251,14 @@ def _teach(mut profiles: Profiles, n: UInt64, ended_ms: UInt64, points: List[UIn
 # is the earliest.
 def test_a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound() raises:
     var profiles = Profiles()
+    profiles.set_budget(ProfileBudget.of_memory_limit(1 << 30, 90))
     for n in range(70):
         _teach(profiles, 0, UInt64(n), _u32s(16, 128))
     for n in range(17_000):
         _teach(profiles, UInt64(n + 1), UInt64(1_000 + n), _u32s(16, 10))
     assert_equal(profiles.classes.len(), 17_001)
-    assert_true(profiles.classes.byte_count() <= PROFILE_BYTES)
+    assert_true(profiles.classes.byte_count() <= 256 << 20)
+    assert_equal(profiles.classes.bound, 256 << 20)
     _assert_counted(profiles.classes, "after the flood")
     var mature = profiles.classes.get(_key(0))
     assert_true(Bool(mature), "the mature class is kept")
@@ -290,17 +295,20 @@ def _bytes(sizes: JobSizes, job: JobRecord) raises -> Int:
     return class_bytes(key_of(job), class_of(sizes, job))
 
 
-# The documented bound and what a class holds against it: 256 MiB; a class whose CPU and memory
-# profiles each keep 64 runs of 128 s or more holds under 117 KB (116,114 bytes), the 128-point
+# A budget of 256 MiB (a quarter of a server's 1 GiB memory limit) and what a class holds
+# against it: a class whose CPU and memory profiles each keep 64 runs of 128 s or more holds under 117 KB (116,114 bytes), the 128-point
 # series of its 64 runs of each resource (65,536 bytes of points and 6,144 of runs) included, where
 # its profiles alone held under 45 KB; one whose 64 runs last past 1888 s, so that its memory spans
-# hold all 56 spans of each run, holds under 132 KB (131,730 bytes), so the bound holds at least
+# hold all 56 spans of each run, holds under 132 KB (131,730 bytes), so the budget holds at least
 # 2,000 such classes; a class of one run of 42 s holds under 2.3 KB. The class sizes and the count are
 # what the series raise them to: before a class kept its runs' series they were 45 KB, 61 KB, 4,400
-# classes and 1.5 KB. Catches a bound or a class size that no longer matches the numbers the bound
-# was sized from, memory spans left out of what a class holds, and series left out of it.
-def test_the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds() raises:
-    assert_equal(PROFILE_BYTES, 256 << 20)
+# classes and 1.5 KB. Catches a class size that no longer matches the numbers the docs give for
+# it, memory spans left out of what a class holds, and series left out of it.
+def test_a_budget_of_256_mib_holds_2000_classes_at_the_most_a_class_holds() raises:
+    var budget = ProfileBudget.of_memory_limit(1 << 30, 90).bytes
+    assert_true(Bool(budget))
+    assert_equal(budget.value(), UInt64(256 << 20))
+    var budget_bytes = 256 << 20
     var tables = Tables()
     var sizes = sizes_with(Curves.Shadow)
     var jobs = List[JobRecord]()
@@ -328,7 +336,7 @@ def test_the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds()
     # Its spans' 64 runs of 56 spans of 4 bytes are 14,336 bytes more than the 128 s class's, less
     # the 768 its memory series hold fewer (125 points of 4 bytes a run, not 128).
     assert_true(longest_bytes > full_bytes + 13_000)
-    assert_true(PROFILE_BYTES // longest_bytes >= 2_000)
+    assert_true(budget_bytes // longest_bytes >= 2_000)
     var one_bytes = _bytes(sizes, one)
     assert_true(one_bytes < 2_300, String(one_bytes))
 
@@ -337,5 +345,5 @@ def main() raises:
     test_the_classes_whose_last_run_ended_earliest_go_once_past_the_bound()
     test_the_bound_holds_after_every_run_and_counts_every_class()
     test_a_mature_class_outlives_a_flood_of_one_run_classes_that_fits_the_bound()
-    test_the_bound_is_256_mib_and_holds_2000_classes_at_the_most_a_class_holds()
+    test_a_budget_of_256_mib_holds_2000_classes_at_the_most_a_class_holds()
     print("test_sizes_profile_bound: PASS")

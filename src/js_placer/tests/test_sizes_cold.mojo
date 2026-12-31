@@ -7,12 +7,10 @@
 #
 # Ported from crates/js-sched-placer/src/sizes_cold_tests.rs.
 #
-# Not ported, by name, because they need the room's refusals through an engine's
-# pass (how many of 40 queued jobs a host takes), which has no Mojo counterpart
-# until the Scheduler is ported:
-#   - a_pass_books_the_cold_size_the_engine_is_built_with
-#   - a_pass_on_a_mac_books_the_mac_s_cold_memory
-#   - a_pass_on_a_mac_with_its_cold_cpu_and_memory_places_more_than_five
+# The three tests that run one pass of a `SchedPlacer` over 40 queued jobs
+# (a_pass_books_the_cold_size_the_engine_is_built_with, a_pass_on_a_mac_books_the_mac_s_cold_memory
+# and a_pass_on_a_mac_with_its_cold_cpu_and_memory_places_more_than_five) are in
+# test_sizes_cold_pass.mojo.
 # `a_pass_records_which_history_sized_each_placed_job` is written over `sizes_pass`:
 # the Rust test read `sized_from` of the allocation each placed job was given; this
 # one asserts the history that sizes each job (`sized_from`) and the line `log_sized`

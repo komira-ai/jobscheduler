@@ -1,10 +1,6 @@
 # Ported from crates/js-sched-placer/src/jobs_retry_tests.rs (the ten tests of `placeable`).
 #
-# Not ported, because each places jobs through a pass of the placer (the file's `Farm`, `Sink` and
-# `SchedPlacer`) and the Mojo `js_sched` has no `Scheduler`:
-# a_retried_job_is_placed_only_after_its_backoff_and_its_allocation_clear,
-# a_retried_job_whose_backoff_has_ended_waits_for_its_live_allocation and
-# a_host_of_an_earlier_attempt_is_chosen_only_when_it_reports_start_fence.
+# The three tests that place a job through a pass of the placer use `Farm`, which holds a `SchedPlacer` over the hosts `a` and `b`.
 # A Rust `matches!(placeable(..), Cow::Borrowed(_))` is `not placeable(..).changed`.
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -21,16 +17,28 @@ from js_jobs import (
     JobId,
     JobRecord,
     JobSpec,
+    JobState,
     Needs,
     NewJob,
 )
 from js_jobs._ordered import OrderedMap as JobsMap
+from clock import ManualClock
 from js_placer import OpenHost, placeable
+from js_placer.pass_sinks import JobHosts
+from js_placer.placer import SchedPlacer
+from js_placer.placer_passes import place_jobs_with
+from js_placer.testing_jobs import Recorder
+from js_placer.engine import Settings
+from js_placer.engine_hosts import host_up
+from js_placer.testing_engine import candidate
+from js_whole import WholeNodeConfig
 from js_placer.testing import Tables, at, host, spec_of, store
-from js_sched.ordered import OrderedMap
+from js_sched.ordered import OrderedMap, set_of
 from js_state import StoreTime
 from js_types import HostId, Resources, RetryPolicy
 from js_types.sched import FarmTime
+from js_types.sched.usage import NodeLoad
+from js_types import QueueCode
 
 # The wait, in milliseconds, a retry in these tests gives the next attempt.
 comptime BACKOFF_MS: UInt64 = 10_000
@@ -387,6 +395,104 @@ def test_a_pass_offers_a_fresh_merge_queue_job_by_its_rank_among_aged_work() rai
         _names("release-31", "check-60", "merge", "check-59", "release-29", "plain"),
     )
 
+# A placer that knows of the hosts `a` and `b`, over job tables, with both clocks the test's.
+struct Farm(Movable):
+    var placer: SchedPlacer[ManualClock]
+    var clock: ManualClock
+    var tables: Tables
+
+    def __init__(out self) raises:
+        self.clock = ManualClock()
+        self.placer = SchedPlacer[ManualClock](Settings(), self.clock.copy())
+        self.tables = Tables()
+        var guard = self.placer.engine()
+        for name in ["a", "b"]:
+            host_up(guard.cell[].engine, host(name), candidate(name, List[UInt64]()).shape, at(0))
+        guard.release()
+
+    # A pass at `now_ms` on both clocks, over the hosts `open` (each of `fenced` reporting `start-fence`): the jobs it placed.
+    def pass_(mut self, now_ms: UInt64, open: List[String], fenced: List[String]) raises -> List[JobId]:
+        var seen = self.clock.now_ns() // 1_000_000
+        if now_ms > seen:
+            self.clock.advance_ns((now_ms - seen) * 1_000_000)
+        self.tables.set_ms(now_ms)
+        var offered = _open_fenced(open, fenced)
+        for name in open:
+            self.placer.heard(host(name), Optional[NodeLoad]())
+        var hello = List[HostId]()
+        for name in open:
+            hello.append(host(name))
+        var on = JobHosts(offered^, set_of(hello), List[HostId](), Optional[WholeNodeConfig]())
+        var sink = Recorder()
+        return place_jobs_with(self.placer, self.tables.jobs, on, sink.copy(), sink.copy())
+
+    # The record of the job `name`.
+    def job(self, name: String) raises -> JobRecord:
+        return self.tables.jobs.get_job(JobId.parse(name)).value().copy()
+
+
+def _ids(*names: String) raises -> List[JobId]:
+    var out = List[JobId]()
+    for name in names:
+        out.append(JobId.parse(name))
+    return out^
+
+
+def _same_ids(a: List[JobId], b: List[JobId]) -> Bool:
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            return False
+    return True
+
+
+def test_a_retried_job_is_placed_only_after_its_backoff_and_its_allocation_clear() raises:
+    var farm = Farm()
+    _ = _queue(farm.tables, "r")
+    _ = _retry_on(farm.tables, "r", "a", BACKOFF_MS)
+    var waiting = farm.job("r")
+    assert_true(waiting.queue.code() == QueueCode.WaitingForRetry)
+
+    assert_equal(len(farm.pass_(5_000, _names("a", "b"), List[String]())), 0)
+    assert_true(farm.job("r").queue == waiting.queue)
+
+    _free(farm.tables, "r")
+    assert_equal(len(farm.pass_(BACKOFF_MS - 1, _names("a", "b"), List[String]())), 0)
+    assert_true(farm.job("r").queue == waiting.queue)
+
+    assert_true(_same_ids(farm.pass_(BACKOFF_MS, _names("a", "b"), List[String]()), _ids("r")))
+    var placed = farm.job("r")
+    assert_true(placed.state == JobState.Placed)
+    assert_true(placed.host.value() == host("b"))
+    assert_equal(Int(placed.attempt.number()), 2)
+
+
+def test_a_retried_job_whose_backoff_has_ended_waits_for_its_live_allocation() raises:
+    var farm = Farm()
+    _ = _queue(farm.tables, "r")
+    _ = _retry_on(farm.tables, "r", "a", BACKOFF_MS)
+    var waiting = farm.job("r")
+    assert_equal(len(farm.pass_(20_000, _names("a", "b"), List[String]())), 0)
+    assert_true(farm.job("r").queue == waiting.queue)
+    _free(farm.tables, "r")
+    assert_true(_same_ids(farm.pass_(20_000, _names("a", "b"), List[String]()), _ids("r")))
+
+
+def test_a_host_of_an_earlier_attempt_is_chosen_only_when_it_reports_start_fence() raises:
+    var farm = Farm()
+    _ = _queue(farm.tables, "r")
+    _ = _retry_on(farm.tables, "r", "a", BACKOFF_MS)
+    _free(farm.tables, "r")
+    var before = farm.job("r").prepare_bars.copy()
+
+    assert_equal(len(farm.pass_(BACKOFF_MS, _names("a"), _names("a"))), 0)
+    var late = BAR_END_MS + 100_000
+    assert_equal(len(farm.pass_(late, _names("a"), List[String]())), 0)
+    assert_true(_same_bars(farm.job("r").prepare_bars, before))
+    assert_true(_same_ids(farm.pass_(late, _names("a"), _names("a")), _ids("r")))
+    assert_true(farm.job("r").host.value() == host("a"))
+
 
 def main() raises:
     test_a_job_never_retried_passes_unchanged()
@@ -399,4 +505,7 @@ def main() raises:
     test_bars_are_made_per_host_and_the_bars_of_other_hosts_are_kept()
     test_a_queue_past_the_age_cap_is_ordered_at_the_pass()
     test_a_pass_offers_a_fresh_merge_queue_job_by_its_rank_among_aged_work()
+    test_a_retried_job_is_placed_only_after_its_backoff_and_its_allocation_clear()
+    test_a_retried_job_whose_backoff_has_ended_waits_for_its_live_allocation()
+    test_a_host_of_an_earlier_attempt_is_chosen_only_when_it_reports_start_fence()
     print("test_jobs_retry: PASS")

@@ -1,8 +1,8 @@
 # Ported from crates/js-sched-placer/src/sizes_farm_tests.rs (five of its seven tests are here).
-# Not ported, because each builds a SchedPlacer and reads a pass of it choosing hosts by the
-# room (the scheduler, which the Mojo js_sched does not have):
+# The two that run a pass of a `SchedPlacer` over a farm host,
 # a_farm_host_is_booked_full_by_the_mix_and_holds_every_kind and
-# a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room_takes_all_twelve.
+# a_compile_that_peaks_at_20_cores_books_its_mean_and_a_host_with_measured_room_takes_all_twelve,
+# are in test_sizes_farm_pass.mojo.
 #
 # Replays of runs shaped like a build farm's history through the sizer: what the history books
 # once a job's CPU booking is a share and not a ceiling (`docs/design/sizing.md`, 7.9).

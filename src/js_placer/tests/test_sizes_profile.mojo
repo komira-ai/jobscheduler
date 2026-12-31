@@ -14,8 +14,7 @@
 # a_class_remembers_the_end_of_its_latest_run,
 # a_shaped_class_keeps_its_profile_while_an_hours_classes_run_once_after_it and
 # the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow.
-# Not ported: the_engine_builds_its_history_with_the_curves_setting (it builds
-# an `Engine`, which has no Mojo port).
+# the_engine_builds_its_history_with_the_curves_setting is in test_sizes_profile_walk.mojo.
 #
 # Differences from the Rust code:
 #   - The tracing subscriber is the `PlaceLog` of the history (`sizes.log`),

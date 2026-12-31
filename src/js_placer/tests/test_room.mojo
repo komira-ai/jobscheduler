@@ -1,10 +1,6 @@
 # Ported from crates/js-sched-placer/src/room_tests.rs.
 #
-# Not ported, because each needs a pass of the placer (`Engine`, `SchedPlacer`) to choose a host
-# and the Mojo `js_sched` has no `Scheduler`: a_host_whose_bookings_sum_to_its_cores_takes_no_job_by_its_low_load,
-# a_job_goes_to_the_host_that_reports_load_admission_when_the_other_is_full_by_bookings,
-# a_host_whose_bookings_fill_its_memory_gets_no_job_that_books_memory and
-# jobs_that_name_no_disk_book_the_quota_default_and_stop_at_the_disk.
+# The tests that run a pass of the placer are in test_room_pass.mojo.
 # The Rust `Rig` is reduced to what the five tests use of it: job tables (`Tables`) with the clock
 # at 5 s, and `hold`.
 
