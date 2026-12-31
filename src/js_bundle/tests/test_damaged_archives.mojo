@@ -48,7 +48,8 @@ def damage(mut rng: Rng, bytes: List[UInt8]) -> List[UInt8]:
             var at = rng.below(len(out))
             out[at] = UInt8(rng.step() & 0xFF)
     elif mode == 1:
-        out = List[UInt8](Span(out)[0 : rng.below(len(out))])
+        var cut = List[UInt8](Span(out)[0 : rng.below(len(out))])
+        out = cut^
     elif mode == 2:
         var at = rng.below(len(out) // 512) * 512
         var end = min(at + 512, len(out))
