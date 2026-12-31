@@ -87,12 +87,12 @@ def test_no_endpoint_leaves_only_loopback() raises:
 def test_one_uid_renders_a_plain_user() raises:
     """One uid is written as `user 701`, never as a range."""
     var text = render(UidRange.new(701, 1), _eps(["192.0.2.10:443"]), AnchorName.new("a"))
-    assert_true(text.find("# js-mac-provision: egress of pool uids 701-701 (anchor a).") >= 0)
+    assert_true(text.find("# js-mac-provision: egress of pool uids 701-701 (anchor a).").or_else(-1) >= 0)
     var rules = _rules(text)
     assert_equal(len(rules), 5)
     for i in range(len(rules)):
         assert_true(rules[i].endswith(" user 701") or rules[i].endswith(" user 701 keep state"), rules[i])
-    assert_equal(text.find("701:701"), -1)
+    assert_equal(text.find("701:701").or_else(-1), -1)
 
 
 def test_the_order_and_repeats_of_the_endpoints_do_not_change_the_text() raises:
@@ -108,12 +108,12 @@ def test_the_order_and_repeats_of_the_endpoints_do_not_change_the_text() raises:
     var ports = List[String]()
     var rules = _rules(a)
     for i in range(len(rules)):
-        if rules[i].find(" port ") >= 0:
+        if rules[i].find(" port ").or_else(-1) >= 0:
             ports.append(rules[i])
     assert_equal(len(ports), 3)
-    assert_true(ports[0].find("192.0.2.10 port 443") >= 0)
-    assert_true(ports[1].find("192.0.2.10 port 8443") >= 0)
-    assert_true(ports[2].find("198.51.100.7 port 443") >= 0)
+    assert_true(ports[0].find("192.0.2.10 port 443").or_else(-1) >= 0)
+    assert_true(ports[1].find("192.0.2.10 port 8443").or_else(-1) >= 0)
+    assert_true(ports[2].find("198.51.100.7 port 443").or_else(-1) >= 0)
 
 
 def test_the_metadata_range_is_refused_before_any_pass_and_the_default_comes_last() raises:
@@ -125,14 +125,14 @@ def test_the_metadata_range_is_refused_before_any_pass_and_the_default_comes_las
     for i in range(len(rules)):
         if first_pass < 0 and rules[i].startswith("pass"):
             first_pass = i
-        if link_local < 0 and rules[i].find(LINK_LOCAL) >= 0:
+        if link_local < 0 and rules[i].find(LINK_LOCAL).or_else(-1) >= 0:
             link_local = i
     assert_true(link_local >= 0)
     assert_true(link_local < first_pass)
     assert_true(rules[link_local].startswith("block return out quick"))
     var last = rules[len(rules) - 1]
     assert_true(last.startswith("block return out quick proto"))
-    assert_true(last.find("from any to any") >= 0)
+    assert_true(last.find("from any to any").or_else(-1) >= 0)
 
 
 def test_every_rule_is_quick_and_bound_to_the_uid_range() raises:
@@ -141,8 +141,8 @@ def test_every_rule_is_quick_and_bound_to_the_uid_range() raises:
     var rules = _rules(text)
     assert_equal(len(rules), 5)
     for i in range(len(rules)):
-        assert_true(rules[i].find(" out quick ") >= 0, rules[i])
-        assert_true(rules[i].find(" user { 600, 601, 602 }") >= 0, rules[i])
+        assert_true(rules[i].find(" out quick ").or_else(-1) >= 0, rules[i])
+        assert_true(rules[i].find(" user { 600, 601, 602 }").or_else(-1) >= 0, rules[i])
 
 
 def test_no_rule_uses_the_colon_range_that_macos_pf_rejects() raises:
@@ -152,9 +152,9 @@ def test_no_rule_uses_the_colon_range_that_macos_pf_rejects() raises:
         var text = render(UidRange.new(4100, counts[c]), _eps(["192.0.2.10:443"]), _anchor())
         var rules = _rules(text)
         for i in range(len(rules)):
-            var at = rules[i].find(" user ")
+            var at = rules[i].find(" user ").or_else(-1)
             assert_true(at >= 0, rules[i])
-            assert_equal(String(rules[i][byte=at:]).find(":"), -1)
+            assert_equal(String(rules[i][byte=at:]).find(":").or_else(-1), -1)
 
 
 def test_the_text_ends_with_one_newline() raises:

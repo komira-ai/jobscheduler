@@ -112,20 +112,20 @@ def _golden() raises -> String:
 def _count(text: String, needle: String) -> Int:
     """How many times `needle` occurs in `text`, not overlapping."""
     var n = 0
-    var at = text.find(needle)
+    var at = text.find(needle).or_else(-1)
     while at >= 0:
         n += 1
-        at = text.find(needle, at + needle.byte_length())
+        at = text.find(needle, at + needle.byte_length()).or_else(-1)
     return n
 
 
 def _unit_of(script: String) raises -> String:
     """The agent's unit section of a masked script: from `[Unit]` to the `UNIT` line."""
-    var open_at = script.find("cat > /etc/systemd/system/js-agent.service <<'UNIT'")
+    var open_at = script.find("cat > /etc/systemd/system/js-agent.service <<'UNIT'").or_else(-1)
     if open_at < 0:
         raise Error("no agent unit in the script")
-    var start = script.find("[Unit]", open_at)
-    var end = script.find("\nUNIT\n", start)
+    var start = script.find("[Unit]", open_at).or_else(-1)
+    var end = script.find("\nUNIT\n", start).or_else(-1)
     if start < 0 or end < 0:
         raise Error("the agent unit is not closed")
     return String(script[byte=start:end])
@@ -209,9 +209,9 @@ def test_the_agent_unit_names_its_roots_and_requires_the_scratch_mount() raises:
     assert_true(("--scratch-root " + String(SCRATCH_ROOT)) in exec, exec)
     var made = script.find(
         "install -d -m 0700 -- " + String(STATE_ROOT) + " " + String(SCRATCH_ROOT)
-    )
+    ).or_else(-1)
     assert_true(made >= 0, script)
-    assert_true(made < script.find("cat > /etc/systemd/system/js-agent.service"))
+    assert_true(made < script.find("cat > /etc/systemd/system/js-agent.service").or_else(-1))
 
 
 def test_the_agent_unit_names_the_engine_opt_in_once_beside_the_container_bin() raises:

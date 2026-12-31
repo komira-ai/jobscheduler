@@ -146,7 +146,7 @@ def _is_imds(url: String) -> Bool:
 
 
 def _has(text: String, part: String) -> Bool:
-    return text.find(part) >= 0
+    return text.find(part).or_else(-1) >= 0
 
 
 def test_the_standard_variables_give_a_key_when_the_id_and_secret_are_set() raises:
@@ -422,7 +422,7 @@ def test_credentials_never_appear_in_the_text_of_an_error_the_client_or_the_keys
     var signatures = List[String]()
     for request in c.script.sent():
         var authorization = header_of(request, "authorization").value()
-        var at = authorization.find("Signature=")
+        var at = authorization.find("Signature=").or_else(-1)
         assert_true(at >= 0)
         signatures.append(String(authorization[byte = at + 10 :]))
     assert_equal(len(signatures), 5)

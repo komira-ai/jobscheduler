@@ -236,7 +236,7 @@ def _field(path: String, lines: List[String], index: Int, key: String) raises St
     if index >= len(lines):
         raise StateError.Format(path)
     var line = lines[index]
-    var at = line.find("=")
+    var at = line.find("=").or_else(-1)
     if at < 0 or String(line[byte=0:at]) != key:
         raise StateError.Format(path)
     return String(line[byte = at + 1 :])

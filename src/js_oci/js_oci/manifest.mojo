@@ -455,7 +455,7 @@ def parse_manifest(bytes: List[UInt8], pinned: Digest, kind: Kind) raises OciErr
     if total > limits.total_bytes:
         raise too_large_error("the artifact's blobs", limits.total_bytes)
     for layer in layers:
-        var foreign = layer.has_urls or layer.media_type.find("foreign") >= 0
+        var foreign = layer.has_urls or layer.media_type.find("foreign").or_else(-1) >= 0
         if foreign or not _contains(kind._layer_types, layer.media_type):
             raise unsupported_error(
                 "the layer " + shown(layer.digest) + " has media type " + shown(layer.media_type)

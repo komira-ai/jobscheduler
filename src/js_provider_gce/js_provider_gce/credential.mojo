@@ -22,6 +22,8 @@
 
 from std.memory import ArcPointer
 
+from async_rt.reactor.reactor import Reactor
+from async_rt.runtime.runtime_trait import Runtime
 from atomic_alias import AtomicI64
 from clock import MonotonicClock as _SystemMonotonic, now_unix_ms
 from gcp_core import (
@@ -333,7 +335,9 @@ struct GceFetcher(AccessTokenFetcher, Movable):
         self._credentials = credentials^
         self._time = time^
 
-    def fetch(mut self, now_ms: Int64) raises -> AccessToken:
+    def fetch[RT: Runtime](mut self, now_ms: Int64, mut reactor: Reactor[RT.Sink]) raises -> AccessToken:
+        """One token, its call driven on `reactor`, the reactor of the
+        caller's runtime `RT`."""
         var request: TokenHttpRequest
         var scopes = List[String]()
         scopes.append(String(_SCOPE_COMPUTE))
@@ -353,7 +357,7 @@ struct GceFetcher(AccessTokenFetcher, Movable):
             request = metadata_token_request(self._credentials._metadata, List[String]())
         var answer: TokenHttpResponse
         try:
-            answer = self._transport.send(request)
+            answer = self._transport.send[RT](request, reactor)
         except e:
             var text = String(e)
             if text.startswith("HttpError[TIMEOUT]") or text.startswith("HttpError[CONNECT_TIMEOUT]"):

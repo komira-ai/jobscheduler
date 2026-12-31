@@ -131,7 +131,7 @@ def _both_missing(args: List[String], var error: CliError) -> CliError:
         if args[i].startswith("--bin-dir") or args[i] == "--uninstall":
             return error^
     var seam = String("\n  --config <CONFIG>")
-    var at = error.text.find(seam)
+    var at = error.text.find(seam).or_else(-1)
     if at < 0:
         return error^
     var end = at + seam.byte_length()

@@ -48,12 +48,12 @@ def test_the_config_names_no_compressed_digest() raises:
     var made = packed(work, "out", "a")
     var digest = json_string(manifest_path(made.layout), "/config/digest")
     var text = fs_read_text(blob_path(made.layout, digest))
-    assert_false(text.find(layer_digest(made.layout, 0)) >= 0, text)
-    assert_false(text.find(made.digest) >= 0, text)
-    var at = text.find("sha256:")
+    assert_false(text.find(layer_digest(made.layout, 0)).or_else(-1) >= 0, text)
+    assert_false(text.find(made.digest).or_else(-1) >= 0, text)
+    var at = text.find("sha256:").or_else(-1)
     assert_true(at >= 0, text)
     assert_equal(String(text[byte=at : at + 71]), json_string(blob_path(made.layout, digest), "/layers/0/diff_id"))
-    assert_equal(text.find("sha256:", at + 1), -1, "the one digest in the config is the layer's diff id")
+    assert_equal(text.find("sha256:", at + 1).or_else(-1), -1, "the one digest in the config is the layer's diff id")
     work.remove()
 
 

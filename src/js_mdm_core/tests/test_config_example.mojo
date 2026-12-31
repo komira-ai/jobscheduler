@@ -132,7 +132,7 @@ def test_a_default_skip_list_is_the_eighteen_panes() raises:
     assert_equal(len(list), 18)
     for i in range(len(list)):
         assert_true(list[i].byte_length() > 0)
-        assert_true(list[i].find(" ") < 0)
+        assert_true(list[i].find(" ").or_else(-1) < 0)
 
 
 def main() raises:

@@ -37,7 +37,7 @@ impl PostgresStore {
     #[doc(hidden)]
     pub fn begin(&self, txn: Txn) -> Result<Pending<'_>, StoreError> {
         let batch = [txn];
-        let (tx, results) = self.retrying(|| self.run_batch(&batch))?;
+        let (tx, results) = self.retrying(|head_first| self.run_batch(&batch, head_first))?;
         Ok(Pending {
             store: self,
             tx,

@@ -35,10 +35,10 @@ def test_xml_characters_in_an_argument_are_escaped() raises:
     """`&`, `<` and `>` in the program and an argument are written as entities, and no raw `<p>` is left."""
     var args: List[String] = ["x>y"]
     var text = render_plist("/a&b/<p>", args, 60)
-    assert_true(text.find("<string>/a&amp;b/&lt;p&gt;</string>") >= 0)
-    assert_true(text.find("<string>x&gt;y</string>") >= 0)
-    assert_equal(text.find("<p>"), -1)
-    assert_true(text.find("<integer>60</integer>") >= 0)
+    assert_true(text.find("<string>/a&amp;b/&lt;p&gt;</string>").or_else(-1) >= 0)
+    assert_true(text.find("<string>x&gt;y</string>").or_else(-1) >= 0)
+    assert_equal(text.find("<p>").or_else(-1), -1)
+    assert_true(text.find("<integer>60</integer>").or_else(-1) >= 0)
 
 
 def test_escape_replaces_the_ampersand_first_and_only_once() raises:

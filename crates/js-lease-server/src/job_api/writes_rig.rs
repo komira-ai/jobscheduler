@@ -36,7 +36,7 @@ use tonic_prost::prost::Message;
 use tower::ServiceExt;
 
 use super::read_tests::{from_json, json_of};
-use super::submit::{self, Admission};
+use super::submit::{self, Admission, Refused};
 use super::tests::{SERVICE, TOKEN, connect, token};
 use super::{JobApi, gateway, grpc};
 use crate::admit::{Admit, JobAdmission};
@@ -67,16 +67,29 @@ impl Via {
 /// refusal.
 pub(super) type Said = Result<v1::Job, (StatusCode, Value)>;
 
-/// An admission source that answers `true` (something could serve every job) or `false`
-/// (nothing could), and counts how often it was asked.
+/// An admission source that answers every job the same: something could serve it, or the
+/// one refusal it was given; and counts how often it was asked.
 pub(super) struct Fixed {
-    answer: bool,
+    answer: Result<(), Refused>,
     asked: AtomicUsize,
 }
 
 impl Fixed {
-    /// A source that always answers `answer`.
+    /// A source that always answers `true` (something could serve every job) or `false`
+    /// (nothing could: [`Refused::NoCapableHost`]).
     pub(super) fn new(answer: bool) -> Arc<Fixed> {
+        match answer {
+            true => Self::answering(Ok(())),
+            false => Self::answering(Err(Refused::NoCapableHost)),
+        }
+    }
+
+    /// A source that always refuses for the reason `why`.
+    pub(super) fn refusing(why: Refused) -> Arc<Fixed> {
+        Self::answering(Err(why))
+    }
+
+    fn answering(answer: Result<(), Refused>) -> Arc<Fixed> {
         Arc::new(Fixed {
             answer,
             asked: AtomicUsize::new(0),
@@ -91,9 +104,9 @@ impl Fixed {
 
 #[tonic::async_trait]
 impl Admission for Fixed {
-    async fn can_ever_serve(&self, _: &Requirements, _: Isolation) -> bool {
+    async fn can_ever_serve(&self, _: &Requirements, _: Isolation) -> Result<(), Refused> {
         self.asked.fetch_add(1, Ordering::SeqCst);
-        self.answer
+        self.answer.clone()
     }
 }
 

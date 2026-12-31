@@ -194,7 +194,7 @@ def test_an_xml_error_answer_is_its_code_whatever_the_status() raises:
         assert_true(Bool(found), codes[i])
         var error = found.value().copy()
         assert_true(error == ApiError.answered(codes[i]), codes[i])
-        assert_false(String(error).find("private text") >= 0)
+        assert_false(String(error).find("private text").or_else(-1) >= 0)
     var throttled = _types_error(_answers(Answer.status(503, _error_body("RequestLimitExceeded"))))
     assert_true(throttled.value().is_throttled())
     var denied = _types_error(_answers(Answer.status(403, _error_body("AuthFailure"))))

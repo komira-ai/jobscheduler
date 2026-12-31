@@ -52,7 +52,8 @@ def _u32s(value: UInt32, count: Int) -> List[UInt32]:
 def _padded(n: Int, width: Int) -> String:
     var text = String(n)
     while text.byte_length() < width:
-        text = "0" + text
+        var joined = "0" + text
+        text = joined^
     return text^
 
 

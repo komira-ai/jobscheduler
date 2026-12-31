@@ -174,7 +174,7 @@ def test_text_that_is_not_one_json_object_is_refused() raises:
     for i in range(len(cases)):
         var fault = _fault(cases[i])
         assert_equal(fault.code, String(VERSION_UNREADABLE), cases[i])
-        assert_true(fault.message.find(String(UNREADABLE) + "JsonError: ") == 0, fault.message)
+        assert_true(fault.message.find(String(UNREADABLE) + "JsonError: ").or_else(-1) == 0, fault.message)
 
 
 def test_a_value_that_is_not_an_object_is_refused() raises:
@@ -208,7 +208,7 @@ def test_nesting_is_read_up_to_serdes_recursion_limit() raises:
     assert_equal(_fault(_nested(126)).code, "accepted")
     var deep = _fault(_nested(127))
     assert_equal(deep.code, String(VERSION_UNREADABLE))
-    assert_true(deep.message.find(String(UNREADABLE) + "JsonError: ") == 0, deep.message)
+    assert_true(deep.message.find(String(UNREADABLE) + "JsonError: ").or_else(-1) == 0, deep.message)
 
 
 def test_a_malformed_string_in_a_field_it_does_not_know_is_refused() raises:
@@ -216,7 +216,7 @@ def test_a_malformed_string_in_a_field_it_does_not_know_is_refused() raises:
     # reader checks every string (the module header lists it).
     var fault = _fault(String(SHAPE).replace("}", ',"future":"\\ud800"}'))
     assert_equal(fault.code, String(VERSION_UNREADABLE))
-    assert_true(fault.message.find(String(UNREADABLE) + "JsonError: ") == 0, fault.message)
+    assert_true(fault.message.find(String(UNREADABLE) + "JsonError: ").or_else(-1) == 0, fault.message)
 
 
 def test_a_report_is_read_up_to_four_kib() raises:

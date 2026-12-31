@@ -47,7 +47,7 @@ from js_types import Accelerator, Model
 from . import catalog
 from .api import LambdaApi
 from .config import ElasticConfig
-from .guard import warn
+from .`guard` import warn
 from .http_api import HttpApi
 from .key import ApiKey
 from .options import OptionRow, OptionTable, instance_type_name

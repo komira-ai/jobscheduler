@@ -159,7 +159,7 @@ def test_a_ttl_key_is_an_unknown_key() raises:
             said.startswith("server." + keys[i] + ": unknown field; " + known),
             said,
         )
-        var list = String(said[byte = said.find(known) :])
+        var list = String(said[byte = said.find(known).or_else(-1) :])
         assert_false("ttl" in list, said)
 
 

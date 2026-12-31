@@ -159,7 +159,8 @@ def _char_debug(text: String) -> String:
         var v = code
         while v > 0:
             var d = Int(v & 0xF)
-            digits = String(Codepoint(UInt8(0x30 + d) if d < 10 else UInt8(0x57 + d))) + digits
+            var joined = String(Codepoint(UInt8(0x30 + d) if d < 10 else UInt8(0x57 + d))) + digits
+            digits = joined^
             v >>= 4
         out += "\\u{" + digits + "}"
     else:

@@ -65,7 +65,8 @@ def _duration_text(ms: UInt64) -> String:
         return String(whole) + "s"
     var digits = String(frac)
     while digits.byte_length() < 3:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     while digits.endswith("0"):
         var shorter = String(digits[byte=0 : digits.byte_length() - 1])
         digits = shorter^

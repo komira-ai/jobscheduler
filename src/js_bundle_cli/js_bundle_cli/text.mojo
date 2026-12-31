@@ -36,10 +36,12 @@ def _unicode_escape(codepoint: Int) -> String:
     var digits = String()
     var rest = codepoint
     while rest > 0:
-        digits = _hex_digit(rest & 0xF) + digits
+        var joined = _hex_digit(rest & 0xF) + digits
+        digits = joined^
         rest = rest >> 4
     while digits.byte_length() < 4:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return "\\u{" + digits + "}"
 
 

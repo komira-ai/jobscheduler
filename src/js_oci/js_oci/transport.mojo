@@ -1,7 +1,8 @@
 # =============================================================================
 # transport.mojo: the transport a publish sends its requests over: komira's
 # `http_client`, one request per call, to the host of the request, over http
-# for a plain-http entry and over https for every other.
+# for a plain-http entry and over https for every other, on the reactor its
+# caller passes in.
 #
 # komira's `HttpOciTransport` is https on port 443 only; this one takes the
 # `host[:port]` of each request (the `registry` of an `OciRequest`) and a flag
@@ -14,8 +15,8 @@
 # Rust client words it by `transport_failure`.
 # =============================================================================
 
-from async_rt.ops.waker_sink import NoopSink
-from async_rt.runtime.blocking_runtime import BlockingRuntime
+from async_rt.reactor.reactor import Reactor
+from async_rt.runtime.runtime_trait import Runtime
 from http_client.body import BytesBody, EmptyBody
 from http_client.client import HttpClient, build_request_with_body
 from http_client.header_map import HeaderMap
@@ -66,7 +67,7 @@ struct RegistryTransport[C: Connector](OciTransport, Movable, Deinitable):
         if self._plain:
             default = HTTP_PORT
         var port = default
-        var colon = registry.find(":")
+        var colon = registry.find(":").or_else(-1)
         if colon >= 0:
             host = String(registry[byte=0:colon])
             var parsed = parse_port(String(registry[byte = colon + 1 : registry.byte_length()]))
@@ -77,7 +78,7 @@ struct RegistryTransport[C: Connector](OciTransport, Movable, Deinitable):
             return Url.http(host^, port, path^)
         return Url.https(host^, port, path^)
 
-    def send(mut self, var request: OciRequest) raises -> OciResponse:
+    def send[RT: Runtime](mut self, var request: OciRequest, mut reactor: Reactor[RT.Sink]) raises -> OciResponse:
         var headers = HeaderMap()
         for i in range(len(request.header_names)):
             headers.append(
@@ -89,24 +90,18 @@ struct RegistryTransport[C: Connector](OciTransport, Movable, Deinitable):
 
         var connector = self._mk_connector(request.registry.copy())
         var client = HttpClient[Self.C].with_defaults(connector^)
-        var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
-        ref reactor = rt.reactor()
 
         if len(request.body) == 0:
             var req = build_request_with_body[EmptyBody](
                 method, url^, headers^, EmptyBody.new()
             )
-            var cr = client.send_buffered[BlockingRuntime[NoopSink], EmptyBody](
-                req^, reactor
-            )
+            var cr = client.send_buffered[RT, EmptyBody](req^, reactor)
             return _lower_response(Int(cr.status), cr.headers, cr.body.take_bytes())
 
         var req2 = build_request_with_body[BytesBody](
             method, url^, headers^, BytesBody.from_bytes(request.take_body())
         )
-        var cr2 = client.send_buffered[BlockingRuntime[NoopSink], BytesBody](
-            req2^, reactor
-        )
+        var cr2 = client.send_buffered[RT, BytesBody](req2^, reactor)
         return _lower_response(Int(cr2.status), cr2.headers, cr2.body.take_bytes())
 
 

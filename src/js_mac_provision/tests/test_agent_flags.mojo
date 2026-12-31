@@ -212,7 +212,7 @@ def test_on_needs_the_pools_uids_as_whole_numbers_the_provisioner_accepts() rais
         _said("--native-pf-uid-start", FlagFault.not_a_number("6x")),
     )
     var below = _policy_error_of_range(400, 1)
-    assert_true(String(below).find("below 500") >= 0, String(below))
+    assert_true(String(below).find("below 500").or_else(-1) >= 0, String(below))
     assert_equal(
         _refused("--native-network=on\n--native-pf-uid-start=400\n--native-pf-uid-count=1\n"),
         _said("--native-pf-uid-start", FlagFault.of_policy(below^)),
@@ -226,7 +226,7 @@ def test_an_anchor_an_endpoint_or_a_path_the_agent_refuses_is_refused() raises:
         _said("--native-pf-anchor", FlagFault.of_policy(_policy_error_of_anchor("a/*"))),
     )
     var metadata = _policy_error_of_endpoint("169.254.169.254:80")
-    assert_true(String(metadata).find("link-local") >= 0, String(metadata))
+    assert_true(String(metadata).find("link-local").or_else(-1) >= 0, String(metadata))
     assert_equal(
         _refused(String(ON) + "--native-pf-endpoint=169.254.169.254:80\n"),
         _said("--native-pf-endpoint", FlagFault.of_policy(metadata^)),

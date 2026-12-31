@@ -406,7 +406,7 @@ def test_a_host_recorded_before_the_upgrade_is_not_released_at_boot_timeout() ra
     var made = _welcome_lost()
     assert_false(made.rig.record(0).seen_live)
     var old = _without_seen_live(encode_records(made.rig.state.records))
-    assert_false(old.find("seen_live") >= 0)
+    assert_false(old.find("seen_live").or_else(-1) >= 0)
     made.rig.state.records = decode_records(old)
     assert_true(made.rig.record(0).seen_live)
     var laters: List[UInt64] = [15 * MINUTE - 1, 15 * MINUTE, 3 * HOUR]

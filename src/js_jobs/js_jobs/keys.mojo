@@ -227,7 +227,7 @@ def attempt_job(key: String) -> Optional[JobId]:
     if not rest:
         return Optional[JobId]()
     var text = rest.value()
-    var slash = text.find("/")
+    var slash = text.find("/").or_else(-1)
     if slash < 0:
         return Optional[JobId]()
     try:
@@ -412,7 +412,7 @@ def indexed_row(entry: String) -> Optional[String]:
     elif on_host_rest:
         table = String(ALLOCATION)
         var text = on_host_rest.value()
-        var slash = text.find("/")
+        var slash = text.find("/").or_else(-1)
         if slash >= 0:
             id = Optional[String](String(text[byte = slash + 1 :]))
     elif freed_rest:

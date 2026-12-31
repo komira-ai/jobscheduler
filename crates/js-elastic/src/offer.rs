@@ -298,6 +298,7 @@ mod tests {
             host_ports: Vec::new(),
             layered_rootfs: false,
             vm_mounts: false,
+            vm_image: None,
             mount_providers: Vec::new(),
         }
     }
@@ -320,6 +321,7 @@ mod tests {
             host_ports: Vec::new(),
             layered_rootfs: false,
             vm_mounts: false,
+            vm_image: None,
             mount_providers: Vec::new(),
         };
         assert_eq!(offer().fit(&nothing), Ok(()));

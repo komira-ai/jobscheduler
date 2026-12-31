@@ -227,10 +227,10 @@ struct _Client(Movable):
         """How many answers have arrived."""
         var text = self.text()
         var n = 0
-        var at = text.find("HTTP/1.1 ")
+        var at = text.find("HTTP/1.1 ").or_else(-1)
         while at >= 0:
             n += 1
-            at = text.find("HTTP/1.1 ", at + 1)
+            at = text.find("HTTP/1.1 ", at + 1).or_else(-1)
         return n
 
 
@@ -258,7 +258,7 @@ def _still(mut link: _Link, mut client: _Client) raises:
 
 
 def _body(text: String) -> String:
-    var at = text.find("\r\n\r\n")
+    var at = text.find("\r\n\r\n").or_else(-1)
     if at < 0:
         return String()
     return String(text[byte = at + 4 :])
@@ -335,7 +335,7 @@ def test_a_request_with_no_token_is_401_with_an_empty_body_and_reaches_nothing()
     _serve(link, client, 1)
     var text = client.text()
     assert_true(text.startswith("HTTP/1.1 401 Unauthorized\r\n"), text)
-    assert_true(text.find("content-length: 0") > 0, text)
+    assert_true(text.find("content-length: 0").or_else(-1) > 0, text)
     assert_equal(_body(text), "")
     assert_equal(Int(link.seen[].calls.load()), 0)
 
@@ -460,9 +460,9 @@ def test_the_answer_to_the_last_request_a_connection_may_have_closes_it() raises
     assert_true(client.eof)
     assert_equal(client.answers(), 2)
     var text = client.text()
-    var second = text.find("HTTP/1.1 ", 1)
-    assert_equal(String(text[byte=0:second]).find("connection: close"), -1)
-    assert_true(String(text[byte=second:]).find("connection: close") > 0, text)
+    var second = text.find("HTTP/1.1 ", 1).or_else(-1)
+    assert_equal(String(text[byte=0:second]).find("connection: close").or_else(-1), -1)
+    assert_true(String(text[byte=second:]).find("connection: close").or_else(-1) > 0, text)
     assert_equal(Int(link.seen[].calls.load()), 2)
 
 

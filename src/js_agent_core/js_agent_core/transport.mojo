@@ -108,7 +108,7 @@ trait Transport(Movable, Deinitable):
 def _identity_error(text: String, cert: String) -> JobError:
     """The flag a refusal of the host's certificate or key names: komira's
     text names the file, never its bytes."""
-    if text.find(cert + " ") >= 0:
+    if text.find(cert + " ").or_else(-1) >= 0:
         return JobError.flag_error(String("--host-cert"), text)
     return JobError.flag_error(String("--host-key"), text)
 

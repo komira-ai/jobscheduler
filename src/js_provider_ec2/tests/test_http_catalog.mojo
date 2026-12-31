@@ -160,8 +160,8 @@ def test_a_catalog_call_goes_to_the_region_it_is_given() raises:
     assert_equal(len(c.api.instance_types(Region.new("region-b"))), 0)
     var request = c.script.sent()[0].copy()
     assert_equal(url_of(request), "https://ec2.region-b.amazonaws.com/")
-    assert_true(header_of(request, "authorization").value().find("/region-b/ec2/aws4_request") >= 0)
-    assert_false(header_of(request, "authorization").value().find("region-a") >= 0)
+    assert_true(header_of(request, "authorization").value().find("/region-b/ec2/aws4_request").or_else(-1) >= 0)
+    assert_false(header_of(request, "authorization").value().find("region-a").or_else(-1) >= 0)
 
 
 def test_a_list_in_two_pages_is_read_whole() raises:
@@ -244,7 +244,7 @@ def test_an_instance_type_with_a_missing_or_bad_field_is_unreadable() raises:
         "instanceStorageInfo/totalSizeInGB is not a number",
     ]
     for i in range(len(what)):
-        assert_true(_GPU_TYPE.find(from_text[i]) >= 0, from_text[i])
+        assert_true(_GPU_TYPE.find(from_text[i]).or_else(-1) >= 0, from_text[i])
         var broken = _GPU_TYPE.replace(from_text[i], to_text[i])
         var found = _types_error(_answers(Answer.ok(_types_page(broken))))
         assert_true(Bool(found), what[i])

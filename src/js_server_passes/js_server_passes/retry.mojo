@@ -177,7 +177,7 @@ def attempt_end(end: JobEnd) -> AttemptEnd:
 
 def _code_of(detail: String) -> String:
     """The part of `detail` before its first `:`."""
-    var at = detail.find(":")
+    var at = detail.find(":").or_else(-1)
     if at < 0:
         return detail.copy()
     return String(detail[byte=:at])
@@ -186,11 +186,11 @@ def _code_of(detail: String) -> String:
 def _provider_wait(detail: String) -> Bool:
     """Whether a refusal's `detail` is `input-unavailable`, `: ` and
     `provider-wait`, alone or followed by `:` and the provider's reason."""
-    var at = detail.find(":")
+    var at = detail.find(":").or_else(-1)
     if at < 0 or String(detail[byte=:at]) != "input-unavailable":
         return False
     var rest = String(detail[byte = at + 1 :])
-    var next = rest.find(":")
+    var next = rest.find(":").or_else(-1)
     var word = rest.copy()
     if next >= 0:
         word = String(rest[byte=:next])

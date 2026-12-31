@@ -46,7 +46,7 @@ def _expect_refused(work: Scratch, tree: String, reason: String) raises:
     var out = work.join("out")
     var ran = run(pack_args(out, _one_tree(tree)))
     assert_equal(ran.status, 1, ran.err)
-    assert_true(ran.err.find(reason) >= 0, reason + ": " + ran.err)
+    assert_true(ran.err.find(reason).or_else(-1) >= 0, reason + ": " + ran.err)
     assert_equal(ran.out, "")
     assert_false(fs_exists(out), "a refused pack left a layout")
 
@@ -181,7 +181,7 @@ def test_names_that_differ_only_in_case_are_refused_where_a_volume_can_hold_both
     var folded = fs_count(tree) == 1
     var ran = run(pack_args(work.join("out"), _one_tree(tree)))
     assert_equal(ran.status, 0 if folded else 1, ran.err)
-    assert_true(ran.err.find("" if folded else "differs only in case") >= 0, ran.err)
+    assert_true(ran.err.find("" if folded else "differs only in case").or_else(-1) >= 0, ran.err)
     work.remove()
 
 
@@ -195,7 +195,7 @@ def test_a_symlinked_tree_directory_is_refused() raises:
     var out = work.join("out")
     var ran = run(pack_args(out, _one_tree(link)))
     assert_equal(ran.status, 1, ran.err)
-    assert_true(ran.err.find("is a symlink") >= 0, ran.err)
+    assert_true(ran.err.find("is a symlink").or_else(-1) >= 0, ran.err)
     assert_false(fs_exists(out))
     work.remove()
 
@@ -244,7 +244,7 @@ def test_a_directory_that_does_not_exist_is_refused() raises:
     var out = work.join("out")
     var ran = run(pack_args(out, _one_tree(work.join("missing"))))
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find("missing") >= 0, ran.err)
+    assert_true(ran.err.find("missing").or_else(-1) >= 0, ran.err)
     assert_false(fs_exists(out))
     work.remove()
 
@@ -259,7 +259,7 @@ def test_an_existing_out_directory_is_not_written_to() raises:
     fs_write(out + "/keep", "mine")
     var ran = run(pack_args(out, _one_tree(tree)))
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find(out) >= 0, ran.err)
+    assert_true(ran.err.find(out).or_else(-1) >= 0, ran.err)
     assert_equal(fs_read_text(out + "/keep"), "mine")
     assert_equal(fs_count(out), 1)
     work.remove()
@@ -275,7 +275,7 @@ def test_a_symlinked_tree_directory_is_refused_with_a_trailing_slash_too() raise
     var out = work.join("out")
     var ran = run(pack_args(out, _one_tree(link + "/")))
     assert_equal(ran.status, 1, ran.err)
-    assert_true(ran.err.find("is a symlink") >= 0, ran.err)
+    assert_true(ran.err.find("is a symlink").or_else(-1) >= 0, ran.err)
     assert_false(fs_exists(out))
     work.remove()
 
@@ -294,7 +294,7 @@ def test_a_symlinked_tree_directory_is_refused_with_a_trailing_dot_too() raises:
         var out = work.join("out")
         var ran = run(pack_args(out, _one_tree(link + suffix)))
         assert_equal(ran.status, 1, suffix + ": " + ran.err)
-        assert_true(ran.err.find("is a symlink") >= 0, ran.err)
+        assert_true(ran.err.find("is a symlink").or_else(-1) >= 0, ran.err)
         assert_false(fs_exists(out))
     work.remove()
 

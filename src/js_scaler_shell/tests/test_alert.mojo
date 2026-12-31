@@ -273,7 +273,7 @@ def test_a_cooled_down_offer_alert_names_the_hello_and_the_failed_dimensions() r
     var bare = alerts(State.new(without_zone^), _input(), at(0), settings("gpu"), _none())
     assert_equal(bare.key_at(0), "offer:lambda:gpu_1x_a100:-")
     assert_true(
-        bare.value_at(0).find('in zone "-" is cooled down until') >= 0
+        bare.value_at(0).find('in zone "-" is cooled down until').or_else(-1) >= 0
     )
 
 

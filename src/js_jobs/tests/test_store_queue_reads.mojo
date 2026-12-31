@@ -69,7 +69,8 @@ def _pages(reads: List[Read], prefix: String) -> Int:
 def _pad4(n: Int) -> String:
     var digits = String(n)
     while digits.byte_length() < 4:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return digits^
 
 

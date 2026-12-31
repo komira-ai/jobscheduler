@@ -391,13 +391,13 @@ struct WorkerHandle(Movable):
     def _send_waiting(mut self, kind: UInt8, ticket: UInt64) -> Bool:
         """Queues an order without a reply, waiting for room after each batch;
         false when the worker ended or the hang guard passed."""
-        var guard = MonotonicClock()
-        var deadline = guard.now_ns() + HANG_GUARD_NS
+        var `guard` = MonotonicClock()
+        var deadline = `guard`.now_ns() + HANG_GUARD_NS
         while True:
             var handoff = self._send(Order(kind, None, ticket, String()))
             if handoff == Handoff.Taken:
                 return True
-            if handoff == Handoff.Gone or not self._wait(guard, deadline):
+            if handoff == Handoff.Gone or not self._wait(`guard`, deadline):
                 return False
 
     def _wait[C: Clock](self, clock: C, deadline: UInt64) -> Bool:
@@ -567,8 +567,8 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
         var ticket = self._tickets
         if not self._handle._send_waiting(_SETTLE, ticket):
             return False
-        var guard = MonotonicClock()
-        var deadline = guard.now_ns() + HANG_GUARD_NS
+        var `guard` = MonotonicClock()
+        var deadline = `guard`.now_ns() + HANG_GUARD_NS
         while True:
             ref cell = self._handle._shared[]
             cell.mutex.lock()
@@ -577,7 +577,7 @@ struct Worker[R: Runtime, H: CheckHook, C: Clock & Copyable](Movable):
             cell.mutex.unlock()
             if done:
                 return True
-            if ended or not self._handle._wait(guard, deadline):
+            if ended or not self._handle._wait(`guard`, deadline):
                 return False
 
     def shutdown(mut self) raises:

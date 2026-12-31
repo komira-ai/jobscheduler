@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use js_elastic::{Offer, PriceUnit, ProviderCaps};
 use js_types::{
     AcceleratorNeed, Capabilities, ExecMode, HostId, IsaLevel, JobNetwork, Model, Requirements,
-    Resources, accelerator_of,
+    Resources, VmImage, accelerator_of,
 };
 
 use super::*;
@@ -26,6 +26,7 @@ fn wanted() -> Requirements {
         host_ports: Vec::new(),
         layered_rootfs: false,
         vm_mounts: false,
+        vm_image: None,
         mount_providers: Vec::new(),
     }
 }
@@ -631,4 +632,151 @@ fn a_host_is_capable_only_at_the_least_os_version() {
     }
     let asks_none = wanted();
     assert_eq!(can_ever_serve(&asks_none, &[with_version(None)], &[]), HOST);
+}
+
+/// The digest every guest image of these tests but [`OTHER_DIGEST`] has.
+const DIGEST: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+
+/// A digest no other image of these tests has.
+const OTHER_DIGEST: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+/// The guest image `name` with the digest `hex`.
+fn image(name: &str, hex: &str) -> VmImage {
+    VmImage::of(name, hex).unwrap()
+}
+
+/// A VM job of two cores and 4 GiB on Linux x86_64 whose guest image is `guest`.
+fn vm_job(guest: VmImage) -> Requirements {
+    let resources = Resources::new(2000, 4 * GIB, 0, None).unwrap();
+    Requirements {
+        accelerator: None,
+        resources,
+        vm_image: Some(guest),
+        ..wanted()
+    }
+}
+
+/// Asserts that a VM job whose guest image no host reports is refused: not by a host that runs
+/// no VM, nor by one that reports a VM slot and an image of another digest, nor by one that
+/// reports the image under a value that is not a reference (a list of two, a name with no
+/// digest). The same pools admit the job that runs in no VM. Catches admission that queues a VM
+/// job no host could ever boot, which waits in the queue until its queue wait ends it.
+#[test]
+fn a_vm_job_whose_image_no_host_reports_is_refused() {
+    let job = vm_job(image("hello-vm", DIGEST));
+    let other = image("hello-vm", OTHER_DIGEST).to_string();
+    let listed = format!("{other},{}", image("hello-vm", DIGEST));
+    let plain = host("h1");
+    let elsewhere = advertising("h2", &[("vm.slots", "4"), ("vm.image", &other)]);
+    let as_list = advertising("h3", &[("vm.slots", "4"), ("vm.image", &listed)]);
+    let undigested = advertising("h4", &[("vm.slots", "4"), ("vm.image", "hello-vm")]);
+    let pool = [plain, elsewhere, as_list, undigested];
+    for one in &pool {
+        let alone = std::slice::from_ref(one);
+        assert_eq!(
+            can_ever_serve(&job, alone, &[]),
+            Admission::Refuse,
+            "{one:?}"
+        );
+    }
+    assert_eq!(can_ever_serve(&job, &pool, &[]), Admission::Refuse);
+    let unvirtualised = Requirements {
+        vm_image: None,
+        ..job
+    };
+    assert_eq!(can_ever_serve(&unvirtualised, &pool, &[]), HOST);
+}
+
+/// Asserts that a VM job is capable on a host that reports at least one VM slot and an image of
+/// the job's digest, whatever name either gives it: one slot is enough, and so are many. A pool
+/// whose only such host is draining refuses the job, as it would a job that runs in no VM.
+/// Catches admission that compares images by their whole reference, and one that counts a
+/// departing host.
+#[test]
+fn a_vm_job_is_capable_on_a_host_that_reports_a_vm_slot_and_its_digest() {
+    let job = vm_job(image("hello-vm", DIGEST));
+    let renamed = image("base", DIGEST).to_string();
+    for slots in ["1", "8"] {
+        let holding = advertising("h1", &[("vm.slots", slots), ("vm.image", &renamed)]);
+        assert_eq!(can_ever_serve(&job, &[host("h2"), holding], &[]), HOST);
+    }
+    let leaving = HostView {
+        draining: true,
+        ..advertising("h1", &[("vm.slots", "1"), ("vm.image", &renamed)])
+    };
+    assert_eq!(
+        can_ever_serve(&job, &[host("h2"), leaving], &[]),
+        Admission::Refuse
+    );
+}
+
+/// Asserts that a host that reports the job's image but no VM slot does not count: no
+/// `vm.slots`, `vm.slots` of 0, or a `vm.slots` that is not a count, as placement reads a host
+/// with none of them as one that runs no VM. Catches admission that takes the image alone as
+/// enough, which would queue a VM job for a host that is never sent a VM start.
+#[test]
+fn a_host_with_the_image_but_no_vm_slot_does_not_count() {
+    let guest = image("hello-vm", DIGEST);
+    let job = vm_job(guest.clone());
+    let held = guest.to_string();
+    let unslotted = [
+        advertising("h1", &[("vm.image", &held)]),
+        advertising("h2", &[("vm.slots", "0"), ("vm.image", &held)]),
+        advertising("h3", &[("vm.slots", "many"), ("vm.image", &held)]),
+    ];
+    for one in &unslotted {
+        let alone = std::slice::from_ref(one);
+        assert_eq!(
+            can_ever_serve(&job, alone, &[]),
+            Admission::Refuse,
+            "{one:?}"
+        );
+    }
+    assert_eq!(can_ever_serve(&job, &unslotted, &[]), Admission::Refuse);
+}
+
+/// Asserts that a launching provider is not asked for the guest image: a VM job no host holds
+/// the image for is admitted through a provider that may offer a machine for it, as a machine
+/// it launches reports its own image once it says hello, and refused when the pool's only
+/// provider launches nothing. Catches admission that refuses a VM job a pool could still launch
+/// a machine for.
+#[test]
+fn a_launching_provider_may_offer_a_vm_job_no_host_holds_the_image_for() {
+    let job = vm_job(image("hello-vm", DIGEST));
+    let unread = [cloud(CatalogView::Unread)];
+    assert_eq!(can_ever_serve(&job, &[host("h1")], &unread), OFFER);
+    assert_eq!(
+        can_ever_serve(&job, &[host("h1")], &[statics()]),
+        Admission::Refuse
+    );
+}
+
+/// Asserts the image a refusal names: the job's guest image while no host that stays reports a
+/// VM slot and its digest (none at all, one without a slot, one of another image, one that
+/// reports it but is draining), and none once a host does, nor for a job that runs in no VM.
+/// Catches a refusal that names an image a host of the pool holds, or names one for a job that
+/// is not a VM job.
+#[test]
+fn the_unheld_image_is_named_only_while_no_host_that_stays_offers_it() {
+    let guest = image("hello-vm", DIGEST);
+    let job = vm_job(guest.clone());
+    let held = guest.to_string();
+    let other = image("hello-vm", OTHER_DIGEST).to_string();
+    let holding = advertising("h1", &[("vm.slots", "2"), ("vm.image", &held)]);
+    let leaving = HostView {
+        draining: true,
+        ..holding.clone()
+    };
+    let lacking = [
+        host("h2"),
+        advertising("h3", &[("vm.image", &held)]),
+        advertising("h4", &[("vm.slots", "2"), ("vm.image", &other)]),
+        leaving,
+    ];
+    assert_eq!(unheld_vm_image(&job, &[]), Some(&guest));
+    assert_eq!(unheld_vm_image(&job, &lacking), Some(&guest));
+    let mut pool = lacking.to_vec();
+    pool.push(holding);
+    assert_eq!(unheld_vm_image(&job, &pool), None);
+    assert_eq!(unheld_vm_image(&wanted(), &lacking), None);
 }

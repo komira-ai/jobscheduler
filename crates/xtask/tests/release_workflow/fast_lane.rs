@@ -5,6 +5,8 @@
 //! Each rule is a function over the workflow's text that returns its problems, so a test can feed
 //! it text with a defect and see it refused.
 
+use std::path::Path;
+
 use super::{holders, job, jobs, workflow};
 
 /// The condition of a job that runs for a push to main alone.
@@ -293,6 +295,15 @@ fn publish_waits_for_the_build_the_unit_tests_and_the_turn() {
     );
 }
 
+/// The `shards` of `.config/release-shards.toml`, the plan `unit-tests` deals its tests by.
+fn release_plan_shards() -> u32 {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/release-shards.toml");
+    let text = std::fs::read_to_string(path).expect("read the release shard plan");
+    xtask::coverage_shard::Plan::parse(Path::new(".config/release-shards.toml"), &text)
+        .expect("the release shard plan parses")
+        .shards
+}
+
 /// What is wrong with the `unit-tests` job.
 fn unit_tests_problems(text: &str) -> Vec<String> {
     let all = jobs(text);
@@ -305,8 +316,15 @@ fn unit_tests_problems(text: &str) -> Vec<String> {
     if ifs(lines) != [format!("    if: ${{{{ {PUSH} }}}}").as_str()] {
         problems.push("unit-tests condition".to_owned());
     }
-    if !lines.iter().any(|l| l == "        shard: [1, 2, 3, 4]") {
-        problems.push("unit-tests shards".to_owned());
+    let shards = release_plan_shards();
+    let counted: Vec<String> = (1..=shards).map(|k| k.to_string()).collect();
+    if !lines
+        .iter()
+        .any(|l| *l == format!("        shard: [{}]", counted.join(", ")))
+    {
+        problems.push(format!(
+            "unit-tests shards are not 1 to the {shards} of .config/release-shards.toml"
+        ));
     }
     if !lines.iter().any(|l| l == "    runs-on: ubuntu-24.04") {
         problems.push("unit-tests runner".to_owned());
@@ -314,7 +332,7 @@ fn unit_tests_problems(text: &str) -> Vec<String> {
     if !lines.iter().any(|l| l == "        image: postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545") {
         problems.push("unit-tests postgres is not pinned by digest".to_owned());
     }
-    let run = "        run: cargo nextest run --workspace --locked --no-fail-fast --features js-sim-cell/slow-families --partition \"slice:${{ matrix.shard }}/${{ strategy.job-total }}\"";
+    let run = "        run: cargo xtask coverage-shard --plan .config/release-shards.toml --shard ${{ matrix.shard }} --of ${{ strategy.job-total }} -- cargo nextest run --workspace --locked --no-fail-fast --features js-sim-cell/slow-families";
     if !lines.iter().any(|l| l == run) {
         problems.push("unit-tests run line".to_owned());
     }
@@ -357,19 +375,31 @@ fn unit_tests_problems(text: &str) -> Vec<String> {
     problems
 }
 
-/// Asserts the shape of `unit-tests`: push to main only, `contents: read` alone, four nextest
-/// shards, a digest-pinned Postgres, no Cargo cache restored or saved, and only the pinned
-/// nextest tarball saved.
+/// Asserts the shape of `unit-tests`: push to main only, `contents: read` alone, as many nextest
+/// shards as `.config/release-shards.toml` plans (eight), each running its part of that plan
+/// through `cargo xtask coverage-shard`, a digest-pinned Postgres, no Cargo cache restored or
+/// saved, and only the pinned nextest tarball saved. A matrix of another length, another plan, a
+/// run without `--no-fail-fast` and one of the ignored tests are each refused.
 #[test]
-fn unit_tests_run_four_nextest_shards_on_main_and_save_only_the_nextest_tarball() {
+fn unit_tests_run_the_release_plans_nextest_shards_on_main_and_save_only_the_nextest_tarball() {
+    assert_eq!(release_plan_shards(), 8);
     let text = workflow();
     let name = "unit-tests";
     for (from, to) in [
         ("      contents: read", "      contents: write"),
         ("github.ref == 'refs/heads/main' }}", "true }}"),
-        ("shard: [1, 2, 3, 4]", "shard: [1, 2]"),
+        ("shard: [1, 2, 3, 4, 5, 6, 7, 8]", "shard: [1, 2, 3, 4]"),
+        (
+            "shard: [1, 2, 3, 4, 5, 6, 7, 8]",
+            "shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]",
+        ),
+        (
+            "--plan .config/release-shards.toml",
+            "--plan .config/coverage-shards.toml",
+        ),
+        ("--of ${{ strategy.job-total }}", "--of 4"),
         ("--no-fail-fast", "--locked"),
-        ("--partition", "--ignored --partition"),
+        ("-- cargo nextest run", "-- cargo nextest run --ignored"),
         ("postgres@sha256:", "postgres:"),
         ("--sha256 \"$NEXTEST_SHA256\"", "--cache x"),
         ("uses: actions/cache/restore@", "uses: actions/cache@"),
@@ -451,8 +481,8 @@ fn queue_run_problems(text: &str) -> Vec<String> {
         problems.push(format!("unit-tests needs {:?}", needs(tests)));
     }
     for (at, line) in tests.iter().enumerate() {
-        let test_step =
-            line.contains("run: cargo fetch --locked") || line.contains("run: cargo nextest run ");
+        let test_step = line.contains("run: cargo fetch --locked")
+            || line.contains("run: cargo xtask coverage-shard ");
         let step_start = (0..=at)
             .rev()
             .find(|i| tests[*i].starts_with("      - "))
@@ -511,16 +541,16 @@ fn unit_tests_skip_their_tests_only_on_the_queue_runs_word() {
     for (from, to) in [
         ("    needs: [queue-run]\n", ""),
         (
-            "        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n        run: cargo nextest",
-            "        run: cargo nextest",
+            "        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n        run: cargo xtask coverage-shard",
+            "        run: cargo xtask coverage-shard",
         ),
         (
             "      - run: cargo fetch --locked\n        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n",
             "      - run: cargo fetch --locked\n",
         ),
         (
-            "        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n        run: cargo nextest",
-            "        if: ${{ needs.queue-run.outputs.reused == 'false' }}\n        run: cargo nextest",
+            "        if: ${{ needs.queue-run.outputs.reused != 'true' }}\n        run: cargo xtask coverage-shard",
+            "        if: ${{ needs.queue-run.outputs.reused == 'false' }}\n        run: cargo xtask coverage-shard",
         ),
         (
             "outputs.reused == 'true' }}",

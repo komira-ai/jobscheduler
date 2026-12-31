@@ -73,7 +73,7 @@ def url_shown(url: String) -> String:
     var bytes = url.as_bytes()
     var scheme = String()
     var start = 0
-    var at = url.find("://")
+    var at = url.find("://").or_else(-1)
     if at >= 0:
         var ok = True
         for i in range(at):

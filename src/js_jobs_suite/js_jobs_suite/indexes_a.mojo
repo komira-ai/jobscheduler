@@ -159,7 +159,8 @@ def _summed(on: List[AllocationRecord]) -> Optional[HostBooking]:
     for i in range(len(on)):
         if total is None:
             break
-        total = total.value().plus(on[i].booked)
+        var summed = total.value().plus(on[i].booked)
+        total = summed^
     return total^
 
 

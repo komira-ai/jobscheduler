@@ -194,6 +194,47 @@ hello stated.
 - A job's own report raises its charge at every offset up to its predicted end, not only now: the farm's reading of
   2026-12-30 (section 5, "The engine compiles that went to swap") is why.
 
+### Which offsets a fit tests (MEASURED: the placement replay gate, komira-ai/jobscheduler#1577)
+The rule a job is admitted by is that the host's jobs, each at its own age, and the new job are within capacity at every
+offset of the new job's predicted life. The fit tests the points of the new job's curve above 0, for memory and for CPU
+alike (section 1). Wider tests were replayed through the gate ([placement-replay.md](placement-replay.md), section 4).
+None is built, for these figures.
+
+Every offset from now on, after the new job's end too, on the placer before komira-ai/jobscheduler#1604 (memory
+over-capacity host-seconds and the run-seconds waiting while a host had room, placer then and with the test):
+
+| Test | Part | Over capacity, host-s | Waiting with room, run-s |
+|---|---|---|---|
+| CPU and memory | evening | 0 → 0 | 68,910 → 197,250 |
+| CPU and memory | night | 310 → 110 | 3,799,590 → 5,262,720 |
+| CPU and memory | incident | 110 → 340 | 2,034,750 → 8,918,820 |
+| memory only | evening | 0 → 0 | 68,910 → 68,910 |
+| memory only | night | 310 → 590 | 3,799,590 → 3,738,300 |
+| memory only | incident | 110 → 15 | 2,034,750 → 2,240,610 |
+
+At an offset after the new job's end the test does not depend on the new job: a host predicted over its capacity
+anywhere ahead takes no job, even one that ends before the overrun and adds nothing to it. Those offsets are not of the
+new job's life, so the rule does not test them.
+
+Every offset of the new job's life, its points of 0 included, for memory only, on the placer with
+komira-ai/jobscheduler#1604 (the gate's baselines, then with the test):
+
+| Part | Over capacity, host-s | Waiting with room, run-s |
+|---|---|---|
+| cancelled | 0 → 0 | 0 → 0 |
+| evening | 0 → 0 | 68,910 → 70,560 |
+| engine compiles | 0 → 0 | 651,300 → 651,300 |
+| incident | 0 → 0 | 2,464,680 → 2,457,390 |
+| night | 0 → 250 | 4,001,640 → 4,001,220 |
+
+The 250 host-seconds are one host, at most 15.9 GiB above its capacity, in four stretches from 02:20:40Z to 02:25:45Z
+of 2026-12-29, the longest from 02:22:05Z to 02:25:45Z (the replay's report lists them). Why a
+test that refuses more puts a host over is INFERRED: refusing a job at one of its points of 0 moves which jobs start
+when, and a later placement met a peak on that host. So the memory fit keeps testing the points above 0. The CPU fit
+keeps them too, as an exception to the rule: CPU and memory tested together at every offset kept runs waiting 1.4 to 4.4
+times as long, and memory alone did not (the first table), so that cost comes from the CPU side (INFERRED from the two
+runs; CPU alone was not replayed, nor the CPU's points of 0 within the job's life alone).
+
 ### What the margins cost (MEASURED: the job service's refusal lines, 2026-12-11, 19:29Z to 22:29Z)
 These are the 73,035 `memory-curve` refusal lines on the five Linux nodes. The limit in every line
 is 219,119 MiB.

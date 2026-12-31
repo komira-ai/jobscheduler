@@ -86,7 +86,7 @@ def test_an_ssh_key_name_is_one_to_sixty_four_printable_characters() raises:
     var long = _made(_repeat("k", 65), 1)
     assert_true(Bool(long))
     assert_equal(long.value().kind, ConfigError.SSH_KEY)
-    assert_true(String(ConfigError.SshKey()).find("ssh key") >= 0)
+    assert_true(String(ConfigError.SshKey()).find("ssh key").or_else(-1) >= 0)
 
 
 def test_the_scratch_size_is_bounded() raises:
@@ -141,7 +141,7 @@ def test_a_configuration_error_names_its_rule() raises:
     assert_equal(String(ConfigError.ScratchSize(3)), "the scratch size must be 10 to 4096 GiB, not 3")
     assert_equal(String(ConfigError.Region()), "a region is 1 to 64 lower case letters, digits or '-'")
     assert_equal(String(ConfigError.SshKey()), "the ssh key name must be 1 to 64 printable ASCII characters")
-    assert_true(String(ConfigError.MaxMachines()).find("max_machines") >= 0)
+    assert_true(String(ConfigError.MaxMachines()).find("max_machines").or_else(-1) >= 0)
 
 
 def test_a_new_configuration_is_disabled_in_dry_run_with_the_safe_defaults() raises:

@@ -112,8 +112,8 @@ def test_the_refusal_names_the_file_and_leaves_the_key_out() raises:
         refused = e^
     assert_true(Bool(refused))
     var shown = String(refused.value())
-    assert_true(shown.find("key_named/key") >= 0, shown)
-    assert_true(shown.find("TOPSECRET") < 0, shown)
+    assert_true(shown.find("key_named/key").or_else(-1) >= 0, shown)
+    assert_true(shown.find("TOPSECRET").or_else(-1) < 0, shown)
     assert_equal(
         shown,
         path
@@ -138,7 +138,7 @@ def test_a_file_that_is_not_a_single_token_is_refused_without_quoting_it() raise
         assert_equal(err.kind, KeyFileError.NOT_PLAIN, names[i])
         var shown = String(err)
         assert_true(shown.endswith(": must hold one key of printable ASCII with no space or line break inside it"), shown)
-        assert_true(shown.find("def") < 0, shown)
+        assert_true(shown.find("def").or_else(-1) < 0, shown)
 
 
 def test_an_empty_or_oversized_file_is_refused() raises:
@@ -200,7 +200,7 @@ def _make_fifo(path: String) raises -> String:
     # synchronous call; mkfifo reads it and keeps no pointer.
     # FFI-BOUNDARY: the C string stays owned by `c_path` here; mkfifo borrows
     # it for the call and nothing is returned to free.
-    var rc = external_call["mkfifo", Int32](c_path.as_c_string_slice().unsafe_ptr(), UInt32(0o600))
+    var rc = external_call["mkfifo", Int32](c_path.as_c_string_span().ptr(), UInt32(0o600))
     if rc != 0:
         raise Error("test: mkfifo failed for '" + path + "'")
     return path
@@ -220,7 +220,7 @@ def test_the_key_prints_as_redacted() raises:
     var key = ApiKey.from_file(path)
     assert_equal(String(key), "ApiKey(<redacted>)")
     assert_equal(String(key.copy()), "ApiKey(<redacted>)")
-    assert_false(String(key).find("SECRET") >= 0)
+    assert_false(String(key).find("SECRET").or_else(-1) >= 0)
 
 
 def test_a_file_of_another_owner_is_refused_without_being_read() raises:

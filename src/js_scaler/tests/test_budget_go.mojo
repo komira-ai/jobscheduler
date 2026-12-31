@@ -162,10 +162,10 @@ def test_the_go_and_its_end_hold_across_a_restart() raises:
 # (ported)
 def test_the_go_is_in_the_records_file_only_when_there_is_one() raises:
     var records = Records()
-    assert_false(encode_records(records).find("\"go\"") >= 0)
+    assert_false(encode_records(records).find("\"go\"").or_else(-1) >= 0)
     records.go.insert(String("gpu"), Go(at(5), 7))
     var text = encode_records(records)
-    assert_true(text.find("\"go\"") >= 0)
+    assert_true(text.find("\"go\"").or_else(-1) >= 0)
     assert_true(decode_records(text) == records)
 
 

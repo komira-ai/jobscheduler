@@ -114,7 +114,7 @@ struct XcodeFlag(Copyable, Equatable, Movable):
     def parse(text: String) raises FlagError -> Self:
         """Parses `BUILD=PATH`; `PATH` is the `Xcode.app` directory and may hold `=`. The first rule the text breaks
         is the error."""
-        var at = text.find("=")
+        var at = text.find("=").or_else(-1)
         if at < 0:
             raise FlagError.no_equals()
         var build = String(text[byte=:at])
@@ -438,7 +438,7 @@ def _resolve(app: AbsPath, owner: UInt32) raises _Why -> _Resolved:
             raise _Why(dir + " is not owned by uid " + String(owner) + " or root, or others can write it")
         if dir == "/":
             break
-        var at = dir.rfind("/")
+        var at = dir.rfind("/").or_else(-1)
         if at <= 0:
             dir = String("/")
         else:

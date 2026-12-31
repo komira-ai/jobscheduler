@@ -103,9 +103,9 @@ def test_the_enrollment_profile_is_kbfs_profile() raises:
         "5F652B4C-C5C9-4D69-B44E-493CB00C698E",
     ]
     for i in range(len(ours_uuids)):
-        assert_true(ours.find(ours_uuids[i]) >= 0, ours_uuids[i])
-        assert_true(theirs.find(kbf_uuids[i]) >= 0, kbf_uuids[i])
-        assert_false(theirs.find(ours_uuids[i]) >= 0, ours_uuids[i])
+        assert_true(ours.find(ours_uuids[i]).or_else(-1) >= 0, ours_uuids[i])
+        assert_true(theirs.find(kbf_uuids[i]).or_else(-1) >= 0, kbf_uuids[i])
+        assert_false(theirs.find(ours_uuids[i]).or_else(-1) >= 0, ours_uuids[i])
         ours = ours.replace(ours_uuids[i], kbf_uuids[i])
     var a = read_plist_xml(ours.as_bytes())
     var b = read_plist_xml(theirs.as_bytes())

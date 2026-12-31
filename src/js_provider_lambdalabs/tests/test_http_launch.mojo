@@ -198,9 +198,9 @@ def test_a_launch_posts_the_user_data_and_the_ruleset_ids_it_was_given() raises:
     var leg = _launch(server, _connect(server, "hl_data"), asked^)
     assert_false(Bool(leg.error))
     var body = server.seen()[0].body_text()
-    assert_true(body.find('"user_data":"#!/bin/sh\\necho booted\\n"') > 0, body)
+    assert_true(body.find('"user_data":"#!/bin/sh\\necho booted\\n"').or_else(-1) > 0, body)
     assert_true(body.endswith('"firewall_rulesets":[{"id":"rs-1"},{"id":"rs-2"}]}'), body)
-    assert_true(body.find('"ssh_key_names":["fixture-key"]') > 0, body)
+    assert_true(body.find('"ssh_key_names":["fixture-key"]').or_else(-1) > 0, body)
 
 
 def test_a_terminate_posts_one_id_and_reads_the_ids_the_answer_lists() raises:
@@ -327,7 +327,7 @@ def test_keys_are_listed_and_a_key_is_made_by_name_alone() raises:
     var made = _do(server, api, _MAKE_KEY_OP, "", "js-sched-one")
     assert_false(Bool(made.error))
     assert_true(made.key.value() == SshKey("k3", "js-sched-one"))
-    assert_equal(String(made.key.value()).find("PRIVATE"), -1)
+    assert_equal(String(made.key.value()).find("PRIVATE").or_else(-1), -1)
     var seen = server.seen()
     assert_equal(seen[1].method, "POST")
     assert_equal(seen[1].target, "/api/v1/ssh-keys")

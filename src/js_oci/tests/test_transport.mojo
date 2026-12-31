@@ -21,6 +21,8 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
+from async_rt.ops.waker_sink import NoopSink
+from async_rt.runtime.blocking_runtime import BlockingRuntime
 from http_core.codec.types import HTTP_METHOD_GET, HTTP_METHOD_PUT
 from http_core.transport.scripted import ScriptedConnector, ScriptedStream
 from oci.oci_transport import OciRequest, OciResponse, OciTransport
@@ -100,9 +102,16 @@ def _get(host: String, path: String) -> OciRequest:
     return OciRequest(HTTP_METHOD_GET, host.copy(), path.copy())
 
 
+def _send(mut transport: RegistryTransport[ScriptedConnector], var request: OciRequest) raises -> OciResponse:
+    """`request` sent through `transport` on a blocking runtime of its own, as a publish sends it."""
+    var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
+    ref reactor = rt.reactor()
+    return transport.send[BlockingRuntime[NoopSink]](request^, reactor)
+
+
 def test_a_registry_is_reached_over_https() raises:
     var transport = RegistryTransport[ScriptedConnector](_tls_ok, False)
-    var response = transport.send(_get(_HOST, "/v2/" + _REPO + "/manifests/1"))
+    var response = _send(transport, _get(_HOST, "/v2/" + _REPO + "/manifests/1"))
     assert_equal(response.status, 200)
     assert_equal(String(unsafe_from_utf8=Span(response.body)), "the manifest")
     assert_equal(response.header("docker-content-digest"), _DIGEST)
@@ -111,7 +120,7 @@ def test_a_registry_is_reached_over_https() raises:
 
 def test_a_plain_http_entry_is_reached_over_http() raises:
     var transport = RegistryTransport[ScriptedConnector](_plain_ok, True)
-    var response = transport.send(_get("127.0.0.1:5000", "/v2/" + _REPO + "/manifests/1"))
+    var response = _send(transport, _get("127.0.0.1:5000", "/v2/" + _REPO + "/manifests/1"))
     assert_equal(response.status, 200)
     assert_equal(String(unsafe_from_utf8=Span(response.body)), "plain")
 
@@ -120,7 +129,7 @@ def test_https_is_not_spoken_over_a_connection_that_is_not_tls() raises:
     var transport = RegistryTransport[ScriptedConnector](_plain_ok, False)
     var raised = False
     try:
-        _ = transport.send(_get(_HOST, "/v2/" + _REPO + "/manifests/1"))
+        _ = _send(transport, _get(_HOST, "/v2/" + _REPO + "/manifests/1"))
     except:
         raised = True
     assert_true(raised, "a connection that is not TLS is not used for an https registry")
@@ -128,9 +137,9 @@ def test_https_is_not_spoken_over_a_connection_that_is_not_tls() raises:
 
 def test_the_connector_is_made_for_the_host_of_each_request() raises:
     var transport = RegistryTransport[ScriptedConnector](_tls_for_one_host, False)
-    assert_equal(transport.send(_get(_HOST, "/v2/")).status, 200)
-    assert_equal(transport.send(_get("other.test:5000", "/token?scope=x")).status, 404)
-    assert_equal(transport.send(_get(_HOST, "/v2/")).status, 200)
+    assert_equal(_send(transport, _get(_HOST, "/v2/")).status, 200)
+    assert_equal(_send(transport, _get("other.test:5000", "/token?scope=x")).status, 404)
+    assert_equal(_send(transport, _get(_HOST, "/v2/")).status, 200)
 
 
 def test_a_put_with_a_body_gets_the_headers_a_publish_reads() raises:
@@ -138,7 +147,7 @@ def test_a_put_with_a_body_gets_the_headers_a_publish_reads() raises:
     var request = OciRequest(HTTP_METHOD_PUT, String(_HOST), "/v2/" + _REPO + "/manifests/1")
     request.with_header("content-type", "application/vnd.oci.image.manifest.v1+json")
     request.with_body(_bytes('{"schemaVersion":2}'))
-    var response = transport.send(request^)
+    var response = _send(transport, request^)
     assert_equal(response.status, 201)
     assert_equal(response.header("location"), "/v2/team/bundle/blobs/uploads/sess-1")
     assert_equal(response.header("docker-content-digest"), _DIGEST)
@@ -146,7 +155,7 @@ def test_a_put_with_a_body_gets_the_headers_a_publish_reads() raises:
 
 def test_a_401_carries_its_challenge() raises:
     var transport = RegistryTransport[ScriptedConnector](_tls_challenge, False)
-    var response = transport.send(_get(_HOST, "/v2/" + _REPO + "/manifests/1"))
+    var response = _send(transport, _get(_HOST, "/v2/" + _REPO + "/manifests/1"))
     assert_equal(response.status, 401)
     assert_equal(
         response.header("www-authenticate"),
@@ -194,12 +203,12 @@ def test_a_transport_failure_is_worded_as_the_rust_client_words_it() raises:
     var hostile = transport_failure("https://u:SECRET@h/x", "bad" + chr(0x1B) + "[0m" + chr(0x0A) + "line")
     assert_equal(String(hostile), "https://h/x: bad\\u{1b}[0m\\nline")
     # The address guard's refusal is the Rust text, without the guard's name.
-    var guard = transport_failure(
+    var `guard` = transport_failure(
         "https://registry.test:5000/v2/team/bundle/manifests/1",
         "AddressGuard: registry.test resolves to 127.0.0.1, a loopback address",
     )
-    assert_equal(guard.kind, OciErrorKind.ADDRESS)
-    assert_equal(String(guard), "registry.test resolves to 127.0.0.1, a loopback address")
+    assert_equal(`guard`.kind, OciErrorKind.ADDRESS)
+    assert_equal(String(`guard`), "registry.test resolves to 127.0.0.1, a loopback address")
 
 
 def main() raises:

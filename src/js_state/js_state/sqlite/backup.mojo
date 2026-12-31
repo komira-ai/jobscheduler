@@ -149,7 +149,7 @@ def _read_header(file: String) raises SqliteError -> List[UInt8]:
     try:
         var handle = FileHandle(file, "r")
         var header = handle.read_bytes(_HEADER_LEN)
-        handle.close()
+        handle^.close()
         return header^
     except e:
         raise SqliteError.io(String(e))

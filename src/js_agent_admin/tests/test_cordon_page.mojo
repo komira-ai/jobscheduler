@@ -63,7 +63,7 @@ def _slice(text: String, a: Int, b: Int) -> String:
 
 def _number_after(text: String, anchor: String) raises -> UInt64:
     """The whole number that follows the first `anchor` of `text`."""
-    var at = text.find(anchor)
+    var at = text.find(anchor).or_else(-1)
     assert_true(at >= 0, "the page has no `" + anchor + "`")
     var bytes = text.as_bytes()
     var i = at + anchor.byte_length()
@@ -120,9 +120,9 @@ def _long_flags(text: String) -> List[String]:
 
 
 def _section(page: String, start: String, end: String) raises -> String:
-    var a = page.find(start)
+    var a = page.find(start).or_else(-1)
     assert_true(a >= 0, "the page has no `" + start + "`")
-    var b = page.find(end, a)
+    var b = page.find(end, a).or_else(-1)
     assert_true(b > a, "the page has no `" + end + "` after `" + start + "`")
     return _slice(page, a, b)
 
@@ -137,7 +137,7 @@ def _shape(line: String, printed: Bool) -> String:
         var word = String(words[i])
         if i > 0:
             out += " "
-        var eq = word.find("=")
+        var eq = word.find("=").or_else(-1)
         var key = String()
         if eq > 0:
             key = _slice(word, 0, eq)
@@ -402,10 +402,10 @@ def test_the_flags_the_page_says_may_not_be_given_beside_the_flags_file_are_refu
 
     Catches: a flag that stopped conflicting with `--flags-file`, and one the page lists that the verb accepts."""
     var flat = _flat(_page())
-    var anchor = flat.find(" may not be given with `--flags-file` at all")
+    var anchor = flat.find(" may not be given with `--flags-file` at all").or_else(-1)
     assert_true(anchor > 0, "the page has no list of flags that may not be given with `--flags-file`")
     var lead = String("may not be given again, and ")
-    var from_at = flat.find(lead)
+    var from_at = flat.find(lead).or_else(-1)
     assert_true(from_at >= 0 and from_at < anchor)
     var listed = _code_spans(_slice(flat, from_at + lead.byte_length(), anchor))
     assert_equal(len(listed), 6)
@@ -458,7 +458,7 @@ def _example_lines(page: String) -> List[String]:
             while text.endswith("\\") and i + 1 < len(lines):
                 i += 1
                 text = _strip(_slice(text, 0, text.byte_length() - 1)) + " " + _strip(String(lines[i]))
-            var cut = text.find(" > ")
+            var cut = text.find(" > ").or_else(-1)
             if cut > 0:
                 text = _slice(text, 0, cut)
             out.append(text^)

@@ -482,7 +482,7 @@ def make_fifo(path: String) raises:
     # FFI-BOUNDARY: `mkfifo(3)` reads the NUL-terminated path during the call and keeps no pointer; the fifo file
     # it makes belongs to the scratch directory, which removes it.
     # SAFETY: `p` owns its NUL-terminated buffer and outlives the synchronous call.
-    var rc = external_call["mkfifo", Int32](p.as_c_string_slice().unsafe_ptr(), UInt32(0o600))
+    var rc = external_call["mkfifo", Int32](p.as_c_string_span().ptr(), UInt32(0o600))
     if rc != 0:
         raise Error("mkfifo failed for " + path)
 
@@ -684,7 +684,7 @@ def edited(old: String, new: String) raises -> BundleConfig:
 def replace_first(text: String, old: String, new: String) raises -> String:
     """`text` with the first `old` replaced by `new`. Raises `Error` when `old`
     is not in `text` (the edit would be a no-op)."""
-    var at = text.find(old)
+    var at = text.find(old).or_else(-1)
     if at < 0:
         raise Error("the edit finds nothing to replace: " + old)
     return String(text[byte=0:at]) + new + String(text[byte = at + old.byte_length() :])
@@ -764,12 +764,12 @@ def hex_id(c: String) -> String:
 def replace_between(text: String, start: String, end: String, new: String) raises -> String:
     """`text` with what lies between the first `start` and the next `end` (both
     kept) replaced by `new`."""
-    var a = text.find(start)
+    var a = text.find(start).or_else(-1)
     if a < 0:
         raise Error("no " + start)
     var from_ = a + start.byte_length()
     var rest = String(text[byte=from_:])
-    var z = rest.find(end)
+    var z = rest.find(end).or_else(-1)
     if z < 0:
         raise Error("no " + end)
     return String(text[byte=0:from_]) + new + String(rest[byte=z:])

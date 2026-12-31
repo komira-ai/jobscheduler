@@ -54,7 +54,7 @@ def _verify(layout: String, work: Scratch) -> _Verified:
 def _refused(verified: _Verified, reason: String) raises:
     """Exit 1, `reason` on stderr, nothing on stdout, no scratch directory left."""
     assert_equal(verified.ran.status, 1, verified.ran.err)
-    assert_true(verified.ran.err.find(reason) >= 0, reason + ": " + verified.ran.err)
+    assert_true(verified.ran.err.find(reason).or_else(-1) >= 0, reason + ": " + verified.ran.err)
     assert_equal(verified.ran.out, "")
     assert_false(fs_exists(verified.scratch), "a refused verify left its scratch directory")
 
@@ -104,7 +104,7 @@ def test_a_digest_the_layout_does_not_list_is_refused() raises:
     args.extend(words("--digest", "sha256:" + zeros))
     var verified = run(args)
     assert_equal(verified.status, 1)
-    assert_true(verified.err.find("not listed in index.json") >= 0, verified.err)
+    assert_true(verified.err.find("not listed in index.json").or_else(-1) >= 0, verified.err)
     work.remove()
 
 
@@ -116,7 +116,7 @@ def test_a_malformed_digest_is_refused() raises:
     args.extend(words("--digest", "nonsense"))
     var verified = run(args)
     assert_equal(verified.status, 1)
-    assert_true(verified.err.find("nonsense") >= 0, verified.err)
+    assert_true(verified.err.find("nonsense").or_else(-1) >= 0, verified.err)
     work.remove()
 
 
@@ -174,7 +174,7 @@ def test_an_index_that_is_a_symlink_is_not_followed() raises:
     _refused(_verify(made.layout, work), "index.json")
     var shown = run(words("inspect", made.layout))
     assert_equal(shown.status, 1)
-    assert_true(shown.err.find("index.json") >= 0, shown.err)
+    assert_true(shown.err.find("index.json").or_else(-1) >= 0, shown.err)
     work.remove()
 
 
@@ -209,7 +209,7 @@ def test_an_existing_scratch_directory_is_refused_and_kept() raises:
     fs_write(scratch + "/keep", "mine")
     var verified = run(verify_args(made.layout, scratch))
     assert_equal(verified.status, 1)
-    assert_true(verified.err.find(scratch) >= 0, verified.err)
+    assert_true(verified.err.find(scratch).or_else(-1) >= 0, verified.err)
     assert_equal(fs_read_text(scratch + "/keep"), "mine")
     work.remove()
 

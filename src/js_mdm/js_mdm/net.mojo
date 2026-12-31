@@ -52,10 +52,10 @@ def resolve_url(base: String, location: String) -> String:
     """The URL a `Location` of `location` names, answered by `base`: an absolute URL stays; `/path` replaces the path
     (the query is kept); any other text replaces the last segment of the base's path (a base with no path takes `/`), and
     the base's query is dropped."""
-    var colon = location.find("://")
+    var colon = location.find("://").or_else(-1)
     if colon > 0 and _is_scheme(String(location[byte=0:colon])):
         return location
-    var start = base.find("://")
+    var start = base.find("://").or_else(-1)
     var after = 0
     if start >= 0:
         after = start + 3

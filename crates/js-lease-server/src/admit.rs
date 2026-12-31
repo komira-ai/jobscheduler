@@ -23,11 +23,13 @@ use js_jobs::{Isolation, ScaleMark};
 use js_registry::{HostMark, HostState as RegistryState, HostView as RegistryView, Registry};
 use js_sched::admission_ever::{
     Admission, CatalogView, HostState, HostView, PoolLimits, ProviderView, can_ever_serve,
+    unheld_vm_image,
 };
 use js_types::{HostId, Os, Requirements, Shape, VmImage};
 use tracing::warn;
 
 use crate::catalogs::{Cached, Catalogs};
+use crate::job_api::submit::Refused;
 use crate::job_store::ServerJobs;
 use crate::node_rows::{self, Seen};
 use crate::util::blocking;
@@ -80,7 +82,10 @@ impl Admit {
 /// Admission of a submitted job (design section 5.6, step 2, `SubmitJob` step 3): the hosts
 /// that register (a job runs on no other host), and the pool's launching machine providers.
 /// A job with host isolation is offered only the registered hosts whose hello reported
-/// `host-jobs`, and no provider: a machine not launched yet has reported nothing.
+/// `host-jobs`, and no provider: a machine not launched yet has reported nothing. A job that
+/// runs in a VM is offered only the hosts that report a VM slot and its guest image, and is
+/// refused naming the image ([`Refused::NoHostHoldsImage`]) when no host that is not leaving
+/// reports it ([`unheld_vm_image`]).
 ///
 /// The hosts are the registry's (its lock is taken and let go at once) and every host whose
 /// `node/` row the job store holds, a host in both counted once as the registry sees it. The
@@ -110,7 +115,11 @@ impl JobAdmission {
 
 #[tonic::async_trait]
 impl crate::job_api::submit::Admission for JobAdmission {
-    async fn can_ever_serve(&self, wanted: &Requirements, isolation: Isolation) -> bool {
+    async fn can_ever_serve(
+        &self,
+        wanted: &Requirements,
+        isolation: Isolation,
+    ) -> Result<(), Refused> {
         let on_the_machine = isolation == Isolation::Host;
         let (registry, jobs) = (self.registry.clone(), Arc::clone(&self.jobs));
         let rows = blocking(move || node_rows::read(&registry, &jobs)).await;
@@ -118,7 +127,7 @@ impl crate::job_api::submit::Admission for JobAdmission {
             Ok(rows) => rows,
             Err(error) => {
                 warn!(%error, "the hosts' rows could not be read: the job is admitted unjudged");
-                return true;
+                return Ok(());
             }
         };
         let held = self.registry.hosts();
@@ -138,7 +147,13 @@ impl crate::job_api::submit::Admission for JobAdmission {
             true => Vec::new(),
             false => self.admit.providers(),
         };
-        can_ever_serve(wanted, &hosts, &providers) != Admission::Refuse
+        match can_ever_serve(wanted, &hosts, &providers) {
+            Admission::Accept(_) => Ok(()),
+            Admission::Refuse => Err(match unheld_vm_image(wanted, &hosts) {
+                Some(image) => Refused::NoHostHoldsImage(image.clone()),
+                None => Refused::NoCapableHost,
+            }),
+        }
     }
 }
 

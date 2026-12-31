@@ -84,7 +84,7 @@ try:
     _ = ApiKey.from_file(path)
 except e:
     refused = String(e)
-assert_true(refused.find("SECRET") < 0)
+assert_true(refused.find("SECRET").or_else(-1) < 0)
 assert_equal(
     refused,
     path

@@ -360,7 +360,8 @@ def list_live_jobs_reads_no_ended_row[B: Backend](backend: B) raises:
     for n in range(120):
         var digits = String(n)
         while digits.byte_length() < 3:
-            digits = String("0") + digits
+            var joined = String("0") + digits
+            digits = joined^
         var id = rig.queue("e-" + digits)
         _ = end_ok(rig, name, "ends", id, cancelled())
     _ = rig.queue("l-1")

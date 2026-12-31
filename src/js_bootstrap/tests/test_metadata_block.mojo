@@ -79,10 +79,10 @@ def _script() raises -> String:
 def _count(text: String, needle: String) -> Int:
     """How many times `needle` occurs in `text`, not overlapping."""
     var n = 0
-    var at = text.find(needle)
+    var at = text.find(needle).or_else(-1)
     while at >= 0:
         n += 1
-        at = text.find(needle, at + needle.byte_length())
+        at = text.find(needle, at + needle.byte_length()).or_else(-1)
     return n
 
 
@@ -112,11 +112,11 @@ def _has(lines: List[String], line: String) -> Bool:
 def _heredoc(script: String, opens: String, close: String) raises -> String:
     """The text between a line that opens a heredoc and the line that closes it,
     with the newline that ends its last line."""
-    var open_at = script.find(opens)
+    var open_at = script.find(opens).or_else(-1)
     if open_at < 0:
         raise Error("no heredoc opens with " + opens)
     var start = open_at + opens.byte_length()
-    var end = script.find("\n" + close + "\n", start)
+    var end = script.find("\n" + close + "\n", start).or_else(-1)
     if end < 0:
         raise Error("the heredoc " + opens + " is not closed")
     return String(script[byte=start : end + 1])
@@ -124,7 +124,7 @@ def _heredoc(script: String, opens: String, close: String) raises -> String:
 
 def _at(script: String, needle: String) raises -> Int:
     """Where `needle` is in `script`; raises when it is not."""
-    var at = script.find(needle)
+    var at = script.find(needle).or_else(-1)
     if at < 0:
         raise Error("not in the script: " + needle)
     return at

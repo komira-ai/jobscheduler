@@ -294,7 +294,8 @@ def a_backlog_of_freed_allocations_clears_over_several_ticks[
     for n in range(backlog):
         var digits = String(n)
         while digits.byte_length() < 4:
-            digits = "0" + digits
+            var joined = "0" + digits
+            digits = joined^
         var job = job_id("bl-" + digits)
         var record = template.copy()
         record.job = job.copy()

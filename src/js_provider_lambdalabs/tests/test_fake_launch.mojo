@@ -245,10 +245,10 @@ def test_a_launch_may_attach_only_rulesets_the_region_holds_and_the_log_hides_th
     var shown = String(launches[0]) + String(request)
     for call in fake.calls():
         shown += String(call)
-    assert_equal(shown.find("TOKEN-CANARY"), -1, shown)
-    assert_true(shown.find("user_data_bytes: Some(12)") >= 0, shown)
+    assert_equal(shown.find("TOKEN-CANARY").or_else(-1), -1, shown)
+    assert_true(shown.find("user_data_bytes: Some(12)").or_else(-1) >= 0, shown)
     _ = fake.launch(_request("plain", "region-a"))
-    assert_true(String(fake.launches()[1]).find("user_data_bytes: None") >= 0)
+    assert_true(String(fake.launches()[1]).find("user_data_bytes: None").or_else(-1) >= 0)
 
 
 def test_the_new_calls_are_recorded_and_can_be_scripted_to_fail() raises:

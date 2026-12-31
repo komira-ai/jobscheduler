@@ -80,9 +80,9 @@ def test_annotations_are_in_the_manifest_sorted_and_inspect_prints_them() raises
         '"https://example.invalid/repo"',
     )
     var raw = fs_read_text(manifest)
-    var alpha = raw.find("org.example.alpha")
-    var zeta = raw.find("org.example.zeta")
-    var source = raw.find("org.opencontainers.image.source")
+    var alpha = raw.find("org.example.alpha").or_else(-1)
+    var zeta = raw.find("org.example.zeta").or_else(-1)
+    var source = raw.find("org.opencontainers.image.source").or_else(-1)
     assert_true(alpha >= 0 and alpha < zeta and zeta < source, raw)
     var shown = run(words("inspect", packed.out))
     assert_equal(shown.status, 0, shown.err)
@@ -91,7 +91,7 @@ def test_annotations_are_in_the_manifest_sorted_and_inspect_prints_them() raises
         "annotation org.example.zeta last\n"
         "annotation org.opencontainers.image.source https://example.invalid/repo\n"
     )
-    assert_true(shown.out.find(want) >= 0, shown.out)
+    assert_true(shown.out.find(want).or_else(-1) >= 0, shown.out)
     var verified = run(verify_args(packed.out, work.join("scratch")))
     assert_equal(verified.status, 0, verified.err)
     work.remove()
@@ -174,7 +174,7 @@ def test_a_duplicate_or_malformed_annotation_is_refused_before_anything_is_writt
         var work = Scratch()
         var packed = _pack_into(work, "out", one.annotations)
         assert_equal(packed.ran.status, 1, packed.ran.err)
-        assert_true(packed.ran.err.find(one.reason) >= 0, one.reason + ": " + packed.ran.err)
+        assert_true(packed.ran.err.find(one.reason).or_else(-1) >= 0, one.reason + ": " + packed.ran.err)
         assert_false(fs_exists(packed.out), one.reason)
         work.remove()
 

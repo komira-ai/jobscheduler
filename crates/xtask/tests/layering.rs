@@ -642,11 +642,11 @@ fn an_external_dependency_must_come_from_the_workspace_table() {
 #[test]
 fn a_root_git_dependency_must_be_pinned_to_a_full_commit() {
     let refused = "crates/js-mojo-protoc/Cargo.toml depends on komira-proto-codegen, which is neither a crate listed in layers.toml nor a registry or commit-pinned git dependency of the root [workspace.dependencies]";
-    let pinned = "rev = \"f8ec3efe1b50f5ca5b21af72da7fe99e7394a46a\"";
+    let pinned = "rev = \"7d109b80d9ea96b5ca3bb1c41e2e57e9313abac3\"";
     let pins: [&str; 3] = [
         "branch = \"main\"",
-        "rev = \"f8ec3efe\"",
-        &pinned.replace('f', "z"),
+        "rev = \"7d109b80\"",
+        "rev = \"zd109b80d9ea96b5ca3bb1c41e2e57e9313abac3\"",
     ];
     for (i, pin) in pins.iter().enumerate() {
         let copy = Copy::new(&format!("git-pin-{i}"));

@@ -263,7 +263,7 @@ def test_the_push_token_is_asked_for_with_the_entrys_credentials() raises:
     assert_equal(requests[1], REGISTRY + " GET /token?" + _PUSH_QUERY + " [" + _BASIC + "]")
     var writes = 0
     for line in requests:
-        if line.find(" POST ") >= 0 or line.find(" PUT ") >= 0:
+        if line.find(" POST ").or_else(-1) >= 0 or line.find(" PUT ").or_else(-1) >= 0:
             writes += 1
             assert_true(line.endswith("[Bearer tok]"), line)
     assert_equal(writes, 7)
@@ -323,7 +323,7 @@ def _elsewhere(location: String, shown: String) raises:
         location,
     )
     for line in _since(repo.transport.requests(), before):
-        assert_false(line.find(" PUT ") >= 0, location + ": " + line)
+        assert_false(line.find(" PUT ").or_else(-1) >= 0, location + ": " + line)
 
 
 def test_an_upload_location_off_the_registry_is_refused_before_any_bytes_go_there() raises:
@@ -359,7 +359,7 @@ def test_a_refused_write_or_lookup_fails_the_publish_with_the_registrys_status()
     assert_equal(failed.kind, OciErrorKind.STATUS)
     assert_equal(String(failed), "https://" + REGISTRY + "/v2/" + REPO + "/manifests/1: the registry answered 500")
     for line in lookups_repo.transport.requests():
-        assert_false(line.find(" POST ") >= 0, "nothing is uploaded after a failed lookup: " + line)
+        assert_false(line.find(" POST ").or_else(-1) >= 0, "nothing is uploaded after a failed lookup: " + line)
 
 
 def test_a_manifest_stored_as_another_digest_is_refused() raises:

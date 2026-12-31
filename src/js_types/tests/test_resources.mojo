@@ -91,7 +91,7 @@ def test_dimension_names_round_trip_and_unknown_is_refused() raises:
         assert_equal(String(dim), dim.name())
     var err = _dim_error("vms")
     assert_true(err == TypeError.UnknownDimension(String("vms")))
-    assert_true(String(err).find('"vms"') >= 0)
+    assert_true(String(err).find('"vms"').or_else(-1) >= 0)
 
 
 def test_gpu_class_must_match_gpu_count() raises:

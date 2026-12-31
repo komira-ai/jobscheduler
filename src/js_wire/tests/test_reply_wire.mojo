@@ -163,7 +163,7 @@ def test_a_reply_without_unknown_jobs_names_none_and_writes_none() raises:
     an empty list is left out of the body."""
     var old = HeartbeatReply.decode('{"commands":[]}')
     assert_equal(len(old.unknown_jobs), 0)
-    assert_equal(HeartbeatReply().encode().find("unknown_jobs"), -1)
+    assert_equal(HeartbeatReply().encode().find("unknown_jobs").or_else(-1), -1)
 
 
 def test_stop_reasons_ride_in_the_reply() raises:
@@ -243,7 +243,7 @@ def test_a_command_that_does_not_decode_reads_as_unknown() raises:
     items.append("5")
     items.append("null")
     for member in _all('"kind":"pod"', '"isolation":"privileged"', '"principal":"admin"', '"egress_class":"open"'):
-        assert_equal(base.find(String(member[byte = 0 : member.find(":")])), -1)
+        assert_equal(base.find(String(member[byte = 0 : member.find(":").or_else(-1)])).or_else(-1), -1)
         items.append(cut + "," + member + "}")
     var text = String('{"commands":[')
     for i in range(len(items)):
@@ -301,7 +301,7 @@ def test_a_log_grant_round_trips_in_a_reply() raises:
     var tokenless = _grant()
     tokenless.session_token = None
     var plain = HeartbeatReply(log_grant=Optional[LogGrant](tokenless^))
-    assert_equal(plain.encode().find("session_token"), -1)
+    assert_equal(plain.encode().find("session_token").or_else(-1), -1)
     assert_equal(HeartbeatReply.decode(plain.encode()).encode(), plain.encode())
 
 
