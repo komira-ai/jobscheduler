@@ -22,8 +22,12 @@ a `RELEASE-RED` issue (step 11) and is fixed forward.
    runs with `cargo nextest run --workspace`; not its `--ignored` live steps and not doctests), and
    with them the four longest test binaries of `js-sim-cell` (`faults`, `smoke`, `replay` and
    `whole_host_prepare`, built with `--features js-sim-cell/slow-families`) that `test` leaves out,
-   under cargo-nextest, in four shards on four runners, with a Postgres service as in `ci`, each
-   building from nothing: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
+   under cargo-nextest, in eight shards on eight runners, with a Postgres service as in `ci`, each
+   building from nothing. The shards are dealt by time, not by count: `cargo xtask coverage-shard`
+   with the plan `.config/release-shards.toml` gives each shard some of the tests the plan names
+   (the longest, by what each held of a runner in earlier release runs), longest first to the
+   shard with the least so far, and an equal share of all the others, so that no shard gets more
+   than its part of the long simulator scenarios. Each shard's build is a full one: it restores no Cargo cache (`ci`'s `test` job keeps none either, and builds the `dev`
    profile in five shards, where this run builds the `test` profile, whose opt-level overrides
    for the simulator and the server crates `ci` does not pay for).
    It starts once `queue-run` (`cargo xtask queue-run`, a checkout and a build of xtask) has answered whether the

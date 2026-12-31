@@ -79,8 +79,9 @@
 //!   left out by name and counted, and a merge llvm-profdata refuses names each profile it
 //!   refuses alone.
 //! - `coverage-shard --plan <file> --shard <k> --of <n> -- <program> <args>...`
-//!   ([`coverage_shard`]): one coverage shard of `ci.yml`: the program run once for the named
-//!   long tests the plan (`.config/coverage-shards.toml`) gives shard `k`, and once for each
+//!   ([`coverage_shard`]): one coverage shard of `ci.yml` (the plan `.config/coverage-shards.toml`)
+//!   or one unit-test shard of `release.yml` (`.config/release-shards.toml`): the program run
+//!   once for the named long tests the plan gives shard `k`, and once for each
 //!   light slice it gives it, with the filterset and partition of the run appended to its
 //!   arguments; every run is started even when an earlier one failed.
 //! - `postgres-for-tests --bin-dir <dir> --data-dir <dir> --socket-dir <dir> --github-env <file>`

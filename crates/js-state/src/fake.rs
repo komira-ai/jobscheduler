@@ -2,7 +2,9 @@
 //! scheduler's simulations run against.
 //!
 //! A [`Fake`] keeps a live copy of its data and a durable copy. Every sync (it costs
-//! [`FAKE_SYNC_COST`] of the injected clock) copies live to durable; [`Fake::restart`] is a
+//! [`FAKE_SYNC_COST`] of the injected clock) makes durable equal to live, copying only the
+//! rows and feed rows written or removed since the last sync, so a sync's cost follows what
+//! was committed and not how much the store holds; [`Fake::restart`] is a
 //! crash: it drops the live copy and reopens from the durable one. Group commit is
 //! visible in the clock: a batch costs one sync however many transactions it holds.
 //!
@@ -130,9 +132,23 @@ impl Row {
     }
 }
 
+/// What the live copy changed since the last sync: the keys of the rows and the revisions
+/// of the feed rows written or removed. A sync copies these alone to the durable copy; a
+/// trim of the feed is copied by trimming the durable feed to the live floor.
+#[derive(Clone, Default)]
+struct Unsynced {
+    rows: BTreeSet<String>,
+    feed: BTreeSet<u64>,
+}
+
 #[derive(Clone, Default)]
 struct Data {
     rows: BTreeMap<String, Row>,
+    /// Every row of `rows` that has an expiry, by its expiry and key, so a reap reads only
+    /// the rows that are due.
+    expiring: BTreeSet<(StoreTime, String)>,
+    /// Written by the live copy only; empty in the durable one.
+    unsynced: Unsynced,
     counters: BTreeMap<String, u64>,
     feed: BTreeMap<u64, Change>,
     /// The highest revision handed out.
@@ -149,6 +165,33 @@ impl Data {
         let base = self.head + 1;
         self.head += n;
         base
+    }
+
+    /// Sets the row of `key` to `row`, or removes it when `row` is none, keeping
+    /// `expiring` in step; the row it replaced.
+    fn set_row(&mut self, key: &str, row: Option<Row>) -> Option<Row> {
+        if let Some(at) = self.rows.get(key).and_then(|old| old.expires_at) {
+            self.expiring.remove(&(at, key.to_owned()));
+        }
+        if let Some(at) = row.as_ref().and_then(|row| row.expires_at) {
+            self.expiring.insert((at, key.to_owned()));
+        }
+        match row {
+            Some(row) => self.rows.insert(key.to_owned(), row),
+            None => self.rows.remove(key),
+        }
+    }
+
+    /// [`Data::set_row`] for a write of the live copy, which the next sync copies.
+    fn write_row(&mut self, key: &str, row: Option<Row>) -> Option<Row> {
+        self.unsynced.rows.insert(key.to_owned());
+        self.set_row(key, row)
+    }
+
+    /// Removes the feed row of `revision`, which the next sync copies.
+    fn unfeed(&mut self, revision: u64) {
+        self.unsynced.feed.insert(revision);
+        self.feed.remove(&revision);
     }
 
     fn live_row(&self, key: &str, now: StoreTime) -> Option<&Row> {
@@ -212,22 +255,44 @@ impl Data {
             event,
         };
         self.feed.insert(revision, change);
+        self.unsynced.feed.insert(revision);
     }
 
-    /// Removes the keys the clock has expired, one `Expire` row each; returns how many.
+    /// Removes the keys the clock has expired, one `Expire` row each in key order; returns
+    /// how many.
     fn reap(&mut self, now: StoreTime) -> usize {
-        let due: Vec<String> = self
-            .rows
+        // A row is expired at the reading that equals its expiry (see `Row::alive`).
+        let due: BTreeSet<String> = self
+            .expiring
             .iter()
-            .filter(|(_, row)| !row.alive(now))
-            .map(|(key, _)| key.clone())
+            .take_while(|(at, _)| *at <= now)
+            .map(|(_, key)| key.clone())
             .collect();
         for key in &due {
             let revision = self.alloc(1);
-            self.rows.remove(key);
+            self.write_row(key, None);
             self.emit(revision, key, Event::Expire);
         }
         due.len()
+    }
+
+    /// Makes `self`, the durable copy, equal to `live` by what `live` changed since the
+    /// last sync, which it forgets; the counters are copied whole (there are few).
+    fn sync_from(&mut self, live: &mut Data) {
+        // The trim first: a feed row written below the floor after a trim is copied after.
+        self.trim(live.trimmed);
+        for key in std::mem::take(&mut live.unsynced.rows) {
+            let row = live.rows.get(&key).cloned();
+            self.set_row(&key, row);
+        }
+        for revision in std::mem::take(&mut live.unsynced.feed) {
+            match live.feed.get(&revision) {
+                Some(change) => self.feed.insert(revision, change.clone()),
+                None => self.feed.remove(&revision),
+            };
+        }
+        self.head = live.head;
+        self.counters.clone_from(&live.counters);
     }
 
     /// Applies `txn` with the revisions from `base` on. With `check_each` a precondition
@@ -258,14 +323,14 @@ impl Data {
                         version: Version(revision),
                         expires_at,
                     };
-                    self.rows.insert(key.clone(), row);
+                    self.write_row(key, Some(row));
                     self.emit(revision, key, Event::Put(value.clone()));
                     wrote = Some(Revision(revision));
                 }
                 Op::Delete { key, .. } => {
                     let revision = next_revision;
                     next_revision += 1;
-                    if self.rows.remove(key).is_some() {
+                    if self.write_row(key, None).is_some() {
                         self.emit(revision, key, Event::Delete);
                         wrote = Some(Revision(revision));
                     }
@@ -300,8 +365,9 @@ impl TxnRead for Seen<'_> {
         Ok(self
             .data
             .rows
-            .iter()
-            .filter(|(key, row)| key.starts_with(prefix) && row.alive(self.now))
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .filter(|(_, row)| row.alive(self.now))
             .map(|(key, row)| (key.clone(), row.versioned()))
             .collect())
     }
@@ -523,11 +589,11 @@ impl Fake {
             self.clock.advance(FAKE_SYNC_COST);
             inner.stats.syncs += 1;
         }
-        let mut snapshot = inner.live.clone();
+        let Inner { live, durable, .. } = &mut *inner;
+        durable.sync_from(live);
         if self.flaw == Flaw::CounterNotDurable {
-            snapshot.counters.clear();
+            durable.counters.clear();
         }
-        inner.durable = snapshot;
     }
 
     fn apply_one(&self, txn: &Txn) -> Result<Commit, Conflict> {
@@ -738,14 +804,19 @@ impl Store for Fake {
                 floor: Revision(inner.live.trimmed),
             });
         }
-        let rows: Vec<Change> = inner
-            .live
-            .feed
-            .values()
-            .filter(|change| change.revision.0 > after.0 && change.revision.0 <= horizon)
-            .take(limit)
-            .cloned()
-            .collect();
+        // The feed is keyed by revision, so the rows after `after` to the horizon are a range.
+        let first = after.0.saturating_add(1);
+        let rows: Vec<Change> = if first > horizon {
+            Vec::new()
+        } else {
+            inner
+                .live
+                .feed
+                .range(first..=horizon)
+                .map(|(_, change)| change.clone())
+                .take(limit)
+                .collect()
+        };
         let cursor = if rows.len() >= limit {
             rows.last().map_or(after, |change| change.revision)
         } else {
@@ -765,7 +836,7 @@ impl Store for Fake {
         let removed = inner.live.trim(bound);
         if self.flaw == Flaw::TrimPastCursor {
             // The row past the bound goes too, uncounted and with the floor left behind.
-            inner.live.feed.remove(&(bound + 1));
+            inner.live.unfeed(bound + 1);
         }
         let changed = removed > 0 || inner.live.trimmed != floor;
         drop(inner);

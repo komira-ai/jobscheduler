@@ -18,7 +18,7 @@
 #
 # The deploy path, and what is not on it. A merge reaches the farm through `plan`, `artifacts`
 # (build, sums, attest, verify) and `unit-tests` (the workspace's tests, the ones `ci`'s `test`
-# job runs but its `--ignored` live steps, in four shards beside the build), then `turn`,
+# job runs but its `--ignored` live steps, in eight shards beside the build), then `turn`,
 # `publish`, the apt repository (with `check-apt`, its install check), `blackbox` (the gate before
 # the farm: the black-box tests of the published bytes, below), the control-plane deploy and
 # `desired`, which starts hostkeeper-desired.yml for the release. Nothing else gates it: `ci`
@@ -290,7 +290,12 @@ jobs:
   # `cargo nextest run --workspace`, and with them the four js-sim-cell binaries behind its
   # feature `slow-families` that `test` leaves out (not its `--ignored` live steps, and not the
   # privileged, live and coverage jobs of `ci`, which do not gate the release), under
-  # cargo-nextest in four shards on four runners, beside the build. It starts once `queue-run`
+  # cargo-nextest in eight shards on eight runners, beside the build. The shards are dealt by
+  # time: `cargo xtask coverage-shard` with the plan .config/release-shards.toml runs, in shard
+  # k, the long tests the plan gives k (longest first, each to the shard with the least so far)
+  # and k's slices of all the others, so every test runs in one shard and the long js-sim-cell
+  # scenarios are spread over the eight (a slice of nextest's test list, dealt by count, could
+  # put several of them in one shard). It starts once `queue-run`
   # has answered (a checkout and a build of xtask), without waiting for `plan`, so it is
   # not after the build on the clock; `turn`, and so `publish`, needs every shard to pass. Like
   # `test` it has a Postgres service (js-state's tests fail without it). It restores no Cargo
@@ -305,7 +310,7 @@ jobs:
   # When `queue-run` answered `reused=true` (the merge group's run of `ci` on this tree passed
   # its `test` and `coverage-shard` jobs, which between them ran every test these shards run,
   # those of `slow-families` included), each shard says so and skips its two test steps
-  # (`cargo fetch` and nextest); the rest of the job (the checkout, the pinned nextest) runs
+  # (`cargo fetch` and the shard's run of nextest); the rest of the job (the checkout, the pinned nextest) runs
   # as always, and the job passes, so `turn`, `publish` and every job after them see it
   # succeed: GitHub's implied `success()` is false below a skipped job, so the job itself is
   # never skipped for a reuse. A `queue-run` that fails holds the release like a failed shard;
@@ -321,7 +326,7 @@ jobs:
       # Every shard runs to the end, so one failing test does not hide the others'.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     services:
       postgres:
         image: postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545
@@ -366,7 +371,7 @@ jobs:
         if: ${{ needs.queue-run.outputs.reused != 'true' }}
       - name: Run this shard's unit tests
         if: ${{ needs.queue-run.outputs.reused != 'true' }}
-        run: cargo nextest run --workspace --locked --no-fail-fast --features js-sim-cell/slow-families --partition "slice:${{ matrix.shard }}/${{ strategy.job-total }}"
+        run: cargo xtask coverage-shard --plan .config/release-shards.toml --shard ${{ matrix.shard }} --of ${{ strategy.job-total }} -- cargo nextest run --workspace --locked --no-fail-fast --features js-sim-cell/slow-families
 
   # Takes this run's turn at publishing and deploying (`cargo xtask release turn`,
   # crates/xtask/src/release/turn.rs): it waits while an older run of this workflow holds the
