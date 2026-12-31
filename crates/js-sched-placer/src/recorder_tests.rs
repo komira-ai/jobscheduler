@@ -559,20 +559,21 @@ fn the_sum_handed_to_metrics_is_the_one_the_walk_judged_the_host_by() {
     }
 }
 
-/// Asserts the memory sum handed to `/metrics` is the corrected sum, not the reading or the flat
-/// bookings: host `a`, judged by curve, holds a job of `flat` (one run of 1000 MiB for 60 s) 10 s
-/// old whose agent reports 800 MiB, 200 MiB below its curve, beside a lease that is no job of 2
-/// GiB (`L`), and a reading of 2.5 GiB that saw the job. The host term is 2560 less 800 less 2048
-/// MiB, minus 288 MiB, so the sum now is the job's 800 MiB, `L` and the host term: 2560 MiB, the
-/// reading, where the flat bookings say 3 GiB. Both corrections fade ahead, so the sum rises as
-/// they do, to 1000 MiB less 68 thousandths of 200 MiB, `L` and 2048 MiB less 68 thousandths of
-/// 288 MiB, 3 161 263 703 bytes, at 48 s, the last two seconds the curve holds the job; at 50 s the
-/// job's curve ends and the total falls. The view says 2 684 354 560 now, 3 161 263 703 at most
-/// and 48 000 ms the first offset of it. Catches a figure handed from the reading or from the
-/// flat bookings, a report that is not subtracted from the host term, and a largest total or its
-/// offset taken at another point of the walk.
+/// Asserts the memory sum handed to `/metrics` charges a job at least its report, not the reading
+/// or the flat bookings: host `a`, judged by curve, holds a job of `flat` (one run of 1000 MiB for
+/// 60 s) 10 s old whose agent reports 800 MiB, 200 MiB below its curve, beside a lease that is no
+/// job of 2 GiB (`L`), and a reading of 2.5 GiB that saw the job. The host term is 2560 less 800
+/// less 2048 MiB, minus 288 MiB. The report is below the curve, so the job's term is its curve, 1000
+/// MiB, for the 50 s it has left: the sum now is 1000 MiB, `L` and the host term, 2760 MiB
+/// (2 894 069 760 bytes), where the flat bookings say 3 GiB. The host term fades ahead, so the sum
+/// rises to 1000 MiB, `L` and 2048 MiB less 68 thousandths of 288 MiB, 3 175 524 336 bytes, at 48 s,
+/// the last two seconds the curve holds the job; at 50 s the job's curve ends and the total falls.
+/// The view says 2 894 069 760 now, 3 175 524 336 at most and 48 000 ms the first offset of it.
+/// Catches a report that lowers the term below the curve (2560 MiB now), a figure handed from the
+/// reading or from the flat bookings, a report that is not subtracted from the host term, and a
+/// largest total or its offset taken at another point of the walk.
 #[test]
-fn the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_the_host_term() {
+fn the_memory_sum_handed_to_metrics_charges_a_job_its_curve_when_its_report_is_below_it() {
     let tables = Tables::new();
     let mut engine = judged_engine(Curves::On);
     teach_one(
@@ -606,12 +607,12 @@ fn the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_the_hos
     engine.walk_jobs(&[], &open, at(NOW_MS));
     let seen = engine.memory_shadow_view().unwrap().hosts[&host("a")];
     let expected = SumView {
-        now: 2_684_354_560,
-        max: 3_161_263_703,
+        now: 2_894_069_760,
+        max: 3_175_524_336,
         max_offset_ms: 48_000,
     };
     assert_eq!(seen.judged, Some(expected));
-    assert_eq!(seen.remaining_bytes, Some(3_161_263_703));
+    assert_eq!(seen.remaining_bytes, Some(3_175_524_336));
     assert_ne!(expected.now, 3 * GIB, "the flat bookings");
 }
 

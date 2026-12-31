@@ -1,9 +1,11 @@
 //! What a running job's report of the memory it holds now does to the memory sum under
 //! `--placement-curves on` (`memory_sum`): a live job is its class's curve from its own age, and a
-//! fresh report of its own replaces its figure now, the difference fading over 62 s, above its
-//! curve or below it; the host's reading is netted of what its jobs are predicted to hold now
-//! (their reports where they have one), so the sum starts at the reading. Every walk is a whole
-//! walk over open hosts at a farm time the test sets, as the memory sum's own tests make it.
+//! fresh report of its own holds its term at no less than the report until its curve ends (its
+//! predicted end), without lowering a curve that is above it and without being added to a curve
+//! that rises later; the host's reading is netted of what its jobs hold now (their reports where
+//! they have one), so a report below a job's curve leaves the host term with the rest of the
+//! reading and the sum above the reading. Every walk is a whole walk over open hosts at a farm
+//! time the test sets, as the memory sum's own tests make it.
 //!
 //! One class, `grows`, is taught 24 runs of 300 s, a point every 4 s: each holds 2 GiB for its
 //! first 128 s and 7.5 GiB from there to its end, and two of them (the oldest) also hold 39 GiB
@@ -16,7 +18,6 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobId, JobRecord};
-use js_sizing::faded;
 use js_types::{HostId, ManualClock, Timestamp};
 
 use super::super::Engine;
@@ -200,20 +201,20 @@ fn with_no_report_the_eighth_is_placed_beside_seven_charged_their_curve() {
     assert_eq!(booked, [FLAT]);
 }
 
-/// Asserts a report above the curve replaces the job's figure now and fades: seven live jobs of
-/// `grows` 200 s old each report 30 GiB, far past the 7.5 GiB their class's runs held. Each term is
-/// 30 GiB now and 7.5 GiB plus the 22.5 GiB faded after (a fifth of it at 20 s, none from 62 s),
-/// and the curve to 100 s; the reading's 210 GiB leaves nothing for the host term, so the sum is
-/// 210 GiB at offset 0 and 52.5 GiB at 62 s; and the eighth, 2 GiB beside the 210 GiB, is placed.
-/// Catches a report carried at every offset the class's runs reach, as a floor, and a reading
-/// netted of less than the jobs report.
+/// Asserts a report above the curve is held to the end of the curve: seven live jobs of `grows`
+/// 200 s old each report 30 GiB, far past the 7.5 GiB their class's runs held. Each term is 30 GiB
+/// at every offset before 100 s (0, 20 s, 62 s and 99.999 s) and nothing from 100 s, where the
+/// curve ends; the reading's 210 GiB leaves nothing for the host term, so the sum is 210 GiB at
+/// offset 0 and still 210 GiB at 62 s, with the reports' 157.5 GiB above the curves the correction
+/// there; and the eighth, 2 GiB beside the 210 GiB, is placed. Catches a report that fades away
+/// over 62 s, one that is held past the curve's end, and a reading netted of less than the jobs
+/// report.
 #[test]
-fn a_report_above_the_curve_replaces_the_job_s_figure_now_and_fades() {
+fn a_report_above_the_curve_is_held_to_the_end_of_the_curve() {
     let mut farm = Farm::new(Some(200_000));
     farm.report("a", &[1, 2, 3, 4, 5, 6, 7], (30 * GIB, NOW_MS - 1_000));
-    let over = i64::try_from(30 * GIB - MEAN).unwrap();
-    let at = [0, 20_000, 62_000, REST_MS];
-    let terms = [30 * GIB, MEAN + faded_to(over, 20_000), MEAN, 0];
+    let at = [0, 20_000, 62_000, REST_MS - 1, REST_MS];
+    let terms = [30 * GIB, 30 * GIB, 30 * GIB, 30 * GIB, 0];
     assert_eq!(farm.term(1, &at), terms);
     let charged = farm.charge_now();
     assert_eq!(charged.total_at(0), USED);
@@ -221,14 +222,14 @@ fn a_report_above_the_curve_replaces_the_job_s_figure_now_and_fades() {
         charged.correction_at(0),
         i64::try_from(USED - 7 * MEAN).unwrap()
     );
-    assert_eq!(charged.total_at(62_000), 7 * MEAN);
+    assert_eq!(charged.total_at(62_000), USED);
+    assert_eq!(
+        charged.correction_at(62_000),
+        i64::try_from(USED - 7 * MEAN).unwrap()
+    );
+    assert_eq!(charged.total_at(REST_MS), 0);
     let (placed, refused) = farm.walk();
     assert_eq!((placed, refused), (vec!["eighth@a".to_owned()], None));
-}
-
-/// `correction` faded to `ms` ahead, as the sum fades it.
-fn faded_to(correction: i64, ms: u64) -> u64 {
-    u64::try_from(faded(correction, ms)).unwrap()
 }
 
 /// Asserts the placement a host's reading without its reclaimable slab gives, the reading the
@@ -254,42 +255,42 @@ fn a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it() {
     assert_eq!(walked(202 * GIB), (202 * GIB, placed, None));
 }
 
-/// Asserts a report below the curve lowers the job's term and the host term takes the rest: seven
-/// jobs that report 5 GiB each are 5 GiB now and 7.5 GiB less 2.5 GiB faded after (at 20 s, 7.5 GiB
-/// less 15% of 2.5 GiB), and the host's reading of 210 GiB is netted of the 35 GiB they hold, 175
-/// GiB beyond them, so the sum is the reading, 210 GiB, at offset 0 and the seven curves alone at 62 s (the
-/// reports and the host term faded away), and the eighth, 2 GiB beside it, is placed. Catches a report that lowers no term (a floor under the curve, as the
-/// larger of the report and the curve), and a reading netted of the curves rather than of what the
-/// jobs report, which would count the 17.5 GiB the reports lower the jobs by as the host's.
+/// Asserts a report below the curve leaves the job's term at the curve and the host term takes the
+/// rest: seven jobs that report 5 GiB each are charged their 7.5 GiB at every offset before 100 s
+/// and nothing from 100 s, and the host's reading of 210 GiB is netted of the 35 GiB they report,
+/// 175 GiB beyond them (the correction at offset 0), so the sum is 52.5 GiB of curves and the 175
+/// GiB at offset 0, 227.5 GiB, and the seven curves alone at 62 s, once the host term has faded; the
+/// eighth, 2 GiB beside 227.5 GiB, is refused as `memory-curve` at offset 0 with 227.5 GiB counted,
+/// 2 GiB its own and the limit 226. Catches a report that lowers a term below its curve, and a
+/// reading netted of the curves rather than of what the jobs report, which would count the 17.5 GiB
+/// the reports are below the curves as the jobs' and leave the sum at the reading.
 #[test]
-fn a_report_below_the_curve_lowers_the_job_s_term_and_the_host_term_takes_the_rest() {
+fn a_report_below_the_curve_leaves_the_job_s_term_and_the_host_term_takes_the_rest() {
     let mut farm = Farm::new(Some(200_000));
     farm.report("a", &[1, 2, 3, 4, 5, 6, 7], (5 * GIB, NOW_MS - 1_000));
-    let under = -i64::try_from(MEAN - 5 * GIB).unwrap();
-    let at = [0, 20_000, 62_000];
-    let terms = [5 * GIB, MEAN - faded_to(-under, 20_000), MEAN];
+    let at = [0, 20_000, 62_000, REST_MS - 1, REST_MS];
+    let terms = [MEAN, MEAN, MEAN, MEAN, 0];
     assert_eq!(farm.term(1, &at), terms);
     let charged = farm.charge_now();
-    assert_eq!(charged.total_at(0), USED);
-    assert_eq!(
-        charged.correction_at(0),
-        i64::try_from(USED - 7 * MEAN).unwrap()
-    );
-    let curves: u64 = (1..=7).map(|n| farm.term(n, &[62_000])[0]).sum();
-    assert_eq!(charged.total_at(62_000), curves);
+    let beside = 7 * MEAN + 175 * GIB;
+    assert_eq!(charged.total_at(0), beside);
+    assert_eq!(charged.correction_at(0), i64::try_from(175 * GIB).unwrap());
+    assert_eq!(charged.total_at(62_000), 7 * MEAN);
     let (placed, refused) = farm.walk();
-    assert_eq!((placed, refused), (vec!["eighth@a".to_owned()], None));
+    let figures = ("eighth".to_owned(), beside, LOW, ROOM);
+    assert_eq!((placed, refused), (Vec::new(), Some(figures)));
 }
 
-/// Asserts a job that named its memory is corrected by its report as any job: a job that named
-/// 3 GiB, 200 s old beside the seven, reports 5 GiB, so its term is 5 GiB now and 3 GiB (its
-/// booking, for its life) plus the 2 GiB faded after; the reading's 210 GiB is netted of its 5 GiB
-/// and 7.5 GiB each for the seven (no report): 152.5 GiB beyond them, and the sum is 210 GiB at
-/// offset 0 and 3 GiB for good once the reports and the host term have faded and the seven have
-/// ended. Catches a report that does not reach a job with no class, which would leave the 2 GiB in
-/// the host term, and a named memory that ends with a curve.
+/// Asserts a job that named its memory is held at its report as any job: a job that named 3 GiB,
+/// 200 s old beside the seven, reports 5 GiB, so its term is 5 GiB at every offset, for its life
+/// (its flat booking is no curve that ends, and the report is the larger); the reading's 210 GiB is
+/// netted of its 5 GiB and 7.5 GiB each for the seven (no report): 152.5 GiB beyond them, so the sum
+/// is 210 GiB at offset 0 with a correction of 154.5 GiB (the host term and the 2 GiB the report is
+/// above its booking), and 5 GiB for good once the host term has faded and the seven have ended.
+/// Catches a report that does not reach a job with no class, which would leave the 2 GiB in the host
+/// term, a report that fades back to the booking, and a named memory that ends with a curve.
 #[test]
-fn a_named_job_s_report_corrects_its_booking_and_is_netted_from_the_reading() {
+fn a_named_job_s_report_holds_its_booking_up_for_life_and_is_netted_from_the_reading() {
     let mut farm = Farm::new(Some(200_000));
     let named = running(
         &mut farm.engine,
@@ -300,25 +301,24 @@ fn a_named_job_s_report_corrects_its_booking_and_is_netted_from_the_reading() {
     farm.booked.push(("a", named));
     farm.report("a", &[8], (5 * GIB, NOW_MS - 1_000));
     let at = [0, 20_000, 62_000, 1 << 40];
-    let two = i64::try_from(2 * GIB).unwrap();
-    let terms = [5 * GIB, 3 * GIB + faded_to(two, 20_000), 3 * GIB, 3 * GIB];
-    assert_eq!(farm.term(8, &at), terms);
+    assert_eq!(farm.term(8, &at), [5 * GIB; 4]);
     let charged = farm.charge_now();
     assert_eq!(charged.total_at(0), USED);
     let beyond = i64::try_from(USED - 7 * MEAN - 3 * GIB).unwrap();
     assert_eq!(charged.correction_at(0), beyond);
-    assert_eq!(charged.total_at(REST_MS), 3 * GIB);
-    assert_eq!(charged.total_at(1 << 40), 3 * GIB);
+    assert_eq!(charged.total_at(REST_MS), 5 * GIB);
+    assert_eq!(charged.total_at(1 << 40), 5 * GIB);
 }
 
 /// Asserts what a `memory-curve` refusal says filled the sum when the jobs' reports and their
 /// curves set it: of the seven jobs of `grows` 200 s old, five report 5 GiB, `run-6` reports
 /// 30 GiB and `run-7` nothing, and the reading is 225 GiB. The reading less what the jobs it saw
-/// are predicted to hold now (5 x 5, 30 and `run-7`'s 7.5 GiB: 62.5 GiB) is a host term of 162.5
-/// GiB, so the eighth is refused at offset 0 with 225 GiB counted, 2 GiB its own, 226 GiB the limit
-/// and the readings' correction in the sum there 172.5 GiB (the host term, `run-6`'s 22.5 GiB above
-/// its curve, less the five's 12.5 GiB below theirs). Catches a refusal that does not name the
-/// offset or the correction a report set.
+/// hold now (5 x 5, 30 and `run-7`'s 7.5 GiB: 62.5 GiB) is a host term of 162.5 GiB, and the jobs'
+/// terms are 5 x 7.5, 30 and 7.5 GiB (75 GiB), so the eighth is refused at offset 0 with 237.5 GiB
+/// counted, 2 GiB its own, 226 GiB the limit and the readings' correction in the sum there 185 GiB
+/// (the host term, and `run-6`'s 22.5 GiB above its curve; the five's reports are below theirs and
+/// lift nothing). Catches a refusal that does not name the offset or the correction a report set,
+/// and one that counts a report below a curve as lowering it.
 #[test]
 fn a_memory_curve_refusal_names_the_offset_and_the_correction_the_reports_set() {
     let mut farm = Farm::new(Some(200_000));
@@ -332,40 +332,48 @@ fn a_memory_curve_refusal_names_the_offset_and_the_correction_the_reports_set() 
     let decided = walk(&mut farm.engine, &[eighth], &open, &farm.booked, NOW_MS);
     assert!(decided.is_empty(), "{decided:?}");
     let refused = memory_refusal_at(&mut farm.engine, "a");
-    let figures = ("eighth".to_owned(), 225 * GIB, LOW, ROOM);
-    let correction = i128::from(172 * GIB + GIB / 2);
+    let figures = ("eighth".to_owned(), 237 * GIB + GIB / 2, LOW, ROOM);
+    let correction = i128::from(185 * GIB);
     assert_eq!(refused, Some((figures, (0, correction))));
 }
 
 /// Asserts a report counts only while it is at most 15 s old at the walk and came from the host the
-/// job runs on: seven jobs reporting 5 GiB each in a beat 15 s old are 5 GiB each now, while the
-/// same reports 16 s old, and reports a beat of host `b` made for the jobs of `a`, leave them
-/// 7.5 GiB each; the sum is the reading's 210 GiB at offset 0 in each case. Catches a job counted at
-/// a figure it may no longer hold, and a report of a job that moved counted where it no longer
-/// runs.
+/// job runs on: seven jobs reporting 30 GiB each in a beat 15 s old are charged 30 GiB each, while
+/// the same reports 16 s old, and reports a beat of host `b` made for the jobs of `a`, leave them
+/// 7.5 GiB each; the sum is the reading's 210 GiB at offset 0 in each case. Seven jobs reporting
+/// 5 GiB each in a fresh beat are charged 7.5 GiB each still, but the host term keeps the 175 GiB the
+/// reports leave of the reading, so the sum is 227.5 GiB and the eighth is refused, while the
+/// same reports 16 s old leave the sum at 210 GiB and the eighth placed. Catches a job counted at a
+/// figure it may no longer hold, and a report of a job that moved counted where it no longer runs.
 #[test]
 fn only_a_fresh_report_from_the_jobs_host_counts() {
     let all = [1, 2, 3, 4, 5, 6, 7];
-    let walked = |on: &str, heard_ms: u64| {
+    let walked = |on: &str, heard_ms: u64, bytes: u64| {
         let mut farm = Farm::new(Some(200_000));
-        farm.report(on, &all, (5 * GIB, heard_ms));
+        farm.report(on, &all, (bytes, heard_ms));
         let (placed, _) = farm.walk();
         (placed, farm.charged(), farm.charge_now().total_at(0))
     };
     let placed = vec!["eighth@a".to_owned()];
-    let reported = (placed.clone(), vec![5 * GIB; LIVE], USED);
-    assert_eq!(walked("a", NOW_MS - 15_000), reported);
+    let reported = (placed.clone(), vec![30 * GIB; LIVE], USED);
+    assert_eq!(walked("a", NOW_MS - 15_000, 30 * GIB), reported);
     let plain = (placed, vec![MEAN; LIVE], USED);
-    assert_eq!(walked("a", NOW_MS - 16_000), plain);
-    assert_eq!(walked("b", NOW_MS - 1_000), plain);
+    assert_eq!(walked("a", NOW_MS - 16_000, 30 * GIB), plain);
+    assert_eq!(walked("b", NOW_MS - 1_000, 30 * GIB), plain);
+    let below = (Vec::new(), vec![MEAN; LIVE], 7 * MEAN + 175 * GIB);
+    assert_eq!(walked("a", NOW_MS - 15_000, 5 * GIB), below);
+    assert_eq!(walked("a", NOW_MS - 16_000, 5 * GIB), plain);
+    assert_eq!(walked("b", NOW_MS - 1_000, 5 * GIB), plain);
 }
 
 /// Asserts each beat of a host replaces what the earlier ones reported of its jobs: after the seven
-/// report 5 GiB (each 5 GiB now), a beat of `a` that names none of them leaves them at their curves'
-/// 7.5 GiB, while a beat of another host leaves `a`'s reports as they were. A job id that does not
-/// parse is left out of a beat and the rest of it is kept: job 1's 30 GiB is its term now, beside
-/// the other six's 7.5 GiB. Catches a report kept for a job its host no longer reports, and one
-/// host's beat wiping another's reports.
+/// report 5 GiB (each still 7.5 GiB, the sum 227.5 GiB with the host term's 175 GiB), a beat of `a`
+/// that names none of them leaves them at their curves' 7.5 GiB and the sum at the reading's 210
+/// GiB, while a beat of another host leaves `a`'s reports as they were. A job id that does not parse
+/// is left out of a beat and the rest of it is kept: job 1's 30 GiB is its term, beside the other
+/// six's 7.5 GiB, and the reading's 210 GiB is netted of 30 GiB and 45 GiB, 135 GiB beyond them, so
+/// the sum is 210 GiB. Catches a report kept for a job its host no longer reports, and one host's
+/// beat wiping another's reports.
 #[test]
 fn each_beat_of_a_host_replaces_its_reports() {
     let all = [1, 2, 3, 4, 5, 6, 7];
@@ -375,32 +383,37 @@ fn each_beat_of_a_host_replaces_its_reports() {
     let bad = BTreeMap::from([("not a job id".to_owned(), GIB)]);
     farm.engine
         .jobs_memory_heard(&host("b"), &bad, at(NOW_MS - 1_200));
-    assert_eq!(farm.charged(), [5 * GIB; LIVE]);
+    assert_eq!(farm.charged(), [MEAN; LIVE]);
+    assert_eq!(farm.charge_now().total_at(0), 7 * MEAN + 175 * GIB);
     farm.report("a", &[], (0, NOW_MS - 1_000));
     assert_eq!(farm.charged(), [MEAN; LIVE]);
+    assert_eq!(farm.charge_now().total_at(0), USED);
     let mut mixed = BTreeMap::from([("not a job id".to_owned(), GIB)]);
     mixed.insert(job_id(1), 30 * GIB);
     farm.engine
         .jobs_memory_heard(&host("a"), &mixed, at(NOW_MS - 1_000));
     let expected = [vec![30 * GIB], vec![MEAN; 6]].concat();
     assert_eq!(farm.charged(), expected);
+    assert_eq!(farm.charge_now().total_at(0), USED);
 }
 
 /// Asserts a report is kept only while its job is live: once the job's allocation leaves the
 /// engine's books, the next walk forgets its report, and a job placed under the same id later is
-/// charged its curve (7.5 GiB, not the 30 GiB it reported) until it reports. Catches reports kept
-/// for every job that ever ran.
+/// charged its curve (7.5 GiB, not the 30 GiB it reported, at 62 s as now) until it reports.
+/// Catches reports kept for every job that ever ran, and a report that fades before the curve ends.
 #[test]
 fn a_report_leaves_with_its_job() {
     let mut farm = Farm::new(Some(200_000));
     farm.report("a", &[1], (30 * GIB, NOW_MS - 1_000));
     assert_eq!(farm.charged(), [vec![30 * GIB], vec![MEAN; 6]].concat());
+    assert_eq!(farm.term(1, &[62_000]), [30 * GIB]);
     let job = JobId::parse(&job_id(1)).unwrap();
     let held = farm.engine.book.live.remove(&job).unwrap();
     farm.charge_now();
     assert!(!farm.engine.remaining.held_now.contains_key(&job));
     farm.engine.book.live.insert(job, held);
     assert_eq!(farm.charged(), [MEAN; LIVE]);
+    assert_eq!(farm.term(1, &[62_000]), [MEAN]);
 }
 
 /// Asserts the placer hands the engine what the registry tells it of a beat's jobs, whether its

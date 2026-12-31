@@ -166,8 +166,8 @@ and no new race to the start path. Nothing kills, throttles or moves a running j
 ### Decisions needed
 | # | Question | Recommend |
 |---|---|---|
-| 1 | What a running job is charged | Its class's curve at the job's own age (each point the recency-weighted mean of the kept runs still running there, a run that ended left out past its end, so a job's charge at a moment of its age does not change as it outlives shorter runs), as a step function of the time ahead, summed with the host's other leases and one signed correction of the host's reading; its own fresh report replaces its term now and fades to its curve over 62 s; a candidate is tested by its own curve from age 0, the curve it is charged once placed ([curve-sum.md](curve-sum.md)). A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
-| 2 | The margin, and how it is learned | None. Swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). A class's checks are measured and gate nothing (sections 2, 4) |
+| 1 | What a running job is charged | Its class's curve at the job's own age (each point the recency-weighted mean of the kept runs still running there, a run that ended left out past its end, so a job's charge at a moment of its age does not change as it outlives shorter runs), as a step function of the time ahead, summed with the host's other leases and one signed correction of the host's reading; its own fresh report raises its term to the report at every offset up to its predicted end, never added to its curve; a candidate is tested by its own curve from age 0, the curve it is charged once placed ([curve-sum.md](curve-sum.md)). A queued job books flat in the store (section 2). A judged host with no swap behind its jobs is refused every job as `memory-no-swap` |
+| 2 | The margin, and how it is learned | None. Swap is the emergency fallback, never planned on; a job's own report raises its charge until its predicted end ([memory-host-charge.md](memory-host-charge.md), section 2). A class's checks are measured and gate nothing (sections 2, 4) |
 | 3 | What protects a host when real memory passes the projection | No per-job limit (as today). The measured reading: the sum's total at 0 is the reading plus the terms of the jobs it does not hold (placed and not yet started), never below it, once the reading saw a job (a reading that saw none is the host's own memory, and its host term is at most 0), and the host term fades the rest over 62 s. `memory_schedulable_percent` 100, the pools' default, as the level where a host stops taking jobs. Swap with zswap in front as the cushion (64 GiB on a farm node). The scheduler never kills, throttles or moves a job (section 3) |
 | 4 | A job the kernel ends for host memory | Retried at once on another host, outside the job's retry policy and with no count; a job whose memory the service sizes books at least twice what it booked or held; its class is taught from the run (build step 1) |
 | 4b | A job the kernel kills at its own memory limit | Run again at once with twice the larger of its booking and the most it held, outside the job's retry policy, while its booking can still grow; its class is taught the kill (build step 1d) |
@@ -316,7 +316,7 @@ The terms, in short:
   store (below);
 - the margin of the earlier charge (90th percentile by run with x1.2 + 128 MiB, held to the flat booking), the class's
   live floor, the report at every slot, the residual `R` held at every slot and the largest of the ages a slot covers are
-  gone. Swap is the margin.
+  gone. Swap is the emergency fallback, never planned on.
 
 History in one line: the first charge was one remaining-peak number per job (section 8), then a per-slot row of the 90th
 percentile, then the same cut into spans, then a mean row of the runs still running at each age, then the mean with ended runs
@@ -385,10 +385,11 @@ for the recorder alone.
 ### What it covers, and what it does not
 - **It covers a peak still ahead on the clock.** Suppose a job whose class peaks at 20 s is now 10 s old. At the
   points around 20 s its curve holds that peak, so it counts there; before and after, it counts less.
-- **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report replaces its term
-  now and fades to its curve over 62 s, and the host term takes in the rest of what the host holds beyond its jobs. Where
-  the jobs together hold more than they were charged, reclaim gives their memory to zswap and the host's swap
-  (on a Mac, the compressor and its swap files) and the jobs slow down. Nothing of the scheduler's ends a job for it.
+- **A job that holds more than its charge shows in its host's reading, and in its own report.** Its report raises its term
+  to the report at every offset up to its predicted end, and the host term takes in the rest of what the host holds beyond
+  its jobs. Where the jobs together hold more than they were charged before their reports show it, reclaim gives their
+  memory to zswap and the host's swap (on a Mac, the compressor and its swap files), the emergency fallback, and the jobs
+  slow down. Nothing of the scheduler's ends a job for it.
 - **It does not cover a slow job.**
   - A job running behind its class has its peak ahead of it in its own work, but behind its age on the clock.
   - Say its class peaks at 20 s and it runs at half speed. At 30 s its peak is still coming at 40 s, but its
@@ -443,7 +444,8 @@ fresh, judged or not.
   go bar for the whole canary.
 
 ### No margin
-The charge has no margin and its class learns none: swap is the margin (memory-host-charge.md, section 2). What a
+The charge has no margin and its class learns none: swap is the emergency fallback, never planned on, and a job's own
+report raises its charge until its predicted end (memory-host-charge.md, section 2). What a
 class learns is whether its curve passes section 4's checks, which are measured and gate nothing. The 90th-percentile
 curve with x1.2 + 128 MiB (`MemoryCurve::of`, `crates/js-sizing/src/memory_curve.rs`) stays for the held-out checks and
 the prediction's memory basis. It charges no host.
@@ -457,7 +459,8 @@ From the first defence to the last.
      its peak adds it at the offsets where it reaches it.
      - A running job's term now is what it reports holding when its report is fresh (at most 15 s old, from its own host;
        the heartbeat lists each running job with `memory_bytes`, the last point of the memory series its runtime
-       records, its pages in swap included on Linux), and fades to its curve over 62 s. A class learns a larger
+       records, its pages in swap included on Linux), and at each later offset up to its predicted end the larger of its
+       curve there and that report. A class learns a larger
        population only when its runs end, which takes a quarter of an hour for the longest, so until then its running
        jobs are what shows it. A job with no fresh report (an agent from before the field, a runtime that records no
        memory) is its curve.
@@ -516,7 +519,7 @@ From the first defence to the last.
    - **At a value below 100, a job that names more than that share of a host's memory cannot be placed (INFERRED from the fit test against
      the cut capacity).** It waits with no host. Before the
      change the lead reads the largest named memory in `js usage`. Today's largest common booking is 16 GiB.
-4. **Swap with zswap in front: the only margin.**
+4. **Swap with zswap in front: the emergency fallback, never planned on.**
    - **The farm's Linux nodes run a 64 GiB swap file with zswap (lz4) in front.** The agent reports both in its
      hello (`swap-bytes`, `zswap`), and a judged host that reports both is charged by the mean charge (section 2):
      where its jobs then hold more than they were charged, the jobs' slice reclaims their memory into zswap, and the
@@ -780,9 +783,10 @@ The minimum, in the repository's simulator and unit tests:
   at flat (`a_class_with_two_kept_runs_is_charged_their_weighted_mean_not_the_larger`,
   `an_ended_run_is_left_out_of_the_points_past_its_end`,
   `nine_short_runs_and_one_long_run_charge_a_young_and_an_older_job_the_runs_still_running`).
-- **The report corrects, it is no floor:** a job's fresh report replaces its term now and fades to its curve over 62 s, so a
-  report below the curve lowers the sum, and a class-mate's report raises no other job
-  (`a_job_s_report_replaces_its_figure_now_and_fades_over_62_s`, `a_report_is_a_correction_of_the_curve_not_a_floor_under_it`,
+- **The report raises its own job's term to its predicted end, and only its own:** at every offset before its curve's end a
+  job's term is the larger of its curve there and its fresh report, never the two added, a report below the curve leaves the
+  curve, and a class-mate's report raises no other job (`a_job_s_report_is_a_floor_under_its_term_until_its_curve_ends`,
+  `a_report_above_the_curve_is_held_to_the_curve_s_end_not_added_to_it`,
   `a_class_mate_s_higher_report_does_not_raise_another_job_s_term`).
 - **The reading:** the host term is the reading less the jobs it saw and the leases, read from `jobs_memory_bytes` and, from
   an agent that sends none, from the working set and the swap in use
@@ -851,7 +855,8 @@ The minimum, in the repository's simulator and unit tests:
   first second: five compiles that will each peak at 44 GiB near their end were charged 220 GiB of a 243 GiB host
   while holding far less. The per-slot charge replaced it, and the exact sum of [curve-sum.md](curve-sum.md) that.
 - **A margin, a percentile above the middle or a class floor in the charge.** The owner's ruling (2026-12-12) is that
-  swap is the margin ([memory-host-charge.md](memory-host-charge.md), section 2). They were deleted in memory charge
+  swap is the margin; its ruling of 2026-12-30 makes swap the emergency fallback, never planned on, with a job's own
+  report raising its charge ([memory-host-charge.md](memory-host-charge.md), section 2). They were deleted in memory charge
   step D, and a host with no swap is refused, not charged with them.
 - **Charging by a job's progress, not its age.** It would cover a slow job, but the job service has no measure of
   progress.
