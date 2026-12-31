@@ -2,15 +2,41 @@
 //! directory: when a run holds it and when it lets it go. The stand-in waits on named pipes
 //! the test opens, so every step is an event and nothing waits for a clock.
 
+use std::cell::RefCell;
 use std::fs::{File, TryLockError};
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
+use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
 
 use super::*;
 use crate::oci::HOST_LEASE_MARKER;
 use crate::oci::crun::{Crun, RunEnd, no_scrub};
 use crate::test_dir::TestDir;
+
+/// A run's future, as [`Stage::drive`] hands it to the test.
+type Ran = std::pin::Pin<Box<dyn Future<Output = RunEnd>>>;
+
+thread_local! {
+    /// Where [`forked_while_held`] sends a copy of the lock's descriptor taken on this thread:
+    /// set on a run's thread by [`Stage::start_forked`], unset on every other.
+    static FORK: RefCell<Option<Sender<File>>> = const { RefCell::new(None) };
+}
+
+/// Called by [`lock_file`] in the test build once it holds the lock. On a run's thread that
+/// [`Stage::start_forked`] started, it sends the test a copy of the lock's descriptor (a
+/// `dup`, of the same open file description): what a child that another thread of the daemon
+/// forks while the lock is held has, every descriptor close-on-exec or not, until it execs.
+/// `crun` is started that way (the `runc` crate's `pre_exec` makes std fork), and so is every
+/// other program the daemon or a test binary runs. On every other thread it does nothing.
+pub(super) fn forked_while_held(lock: &File) {
+    FORK.with_borrow(|to| {
+        if let Some(to) = to {
+            let copy = lock.try_clone().expect("a copy of the lock's descriptor");
+            to.send(copy).expect("the test waits for the copy");
+        }
+    });
+}
 
 /// A lease directory (with a bundle directory, and the host lease marker for a host lease)
 /// and the lock its host start takes, in the test's directory.
@@ -67,8 +93,30 @@ impl Stage {
 
     /// `crun.run` over the lease, on a thread of its own with a runtime of its own.
     fn start(&self, crun: Crun) -> JoinHandle<RunEnd> {
+        self.drive(crun, None, |runtime, ran| runtime.block_on(ran))
+    }
+
+    /// `crun.run` as [`Stage::start`] runs it, with the copy of its lock's descriptor a child
+    /// forked while the lock is held has ([`forked_while_held`]): returns once the run holds
+    /// the lock, with the copy, which stays open until the test drops it.
+    fn start_forked(&self, crun: Crun) -> (JoinHandle<RunEnd>, File) {
+        let (to, copy) = std::sync::mpsc::channel();
+        let running = self.drive(crun, Some(to), |runtime, ran| runtime.block_on(ran));
+        (running, copy.recv().expect("the run takes the lock"))
+    }
+
+    /// `crun.run` over the lease, on a thread of its own with a runtime of its own (its lock's
+    /// descriptor copied to `fork`, if given), driven by `with`: given the runtime and the
+    /// run's future, its result is the thread's.
+    fn drive<T: Send + 'static>(
+        &self,
+        crun: Crun,
+        fork: Option<Sender<File>>,
+        with: impl FnOnce(&tokio::runtime::Runtime, Ran) -> T + Send + 'static,
+    ) -> JoinHandle<T> {
         let (dir, lease) = (self.dir.to_path_buf(), self.lease.clone());
         std::thread::spawn(move || {
+            FORK.set(fork);
             let report = File::create(dir.join("report")).expect("the report");
             let out = OwnedFd::from(File::create(dir.join("out")).expect("stdout"));
             let err = OwnedFd::from(File::create(dir.join("err")).expect("stderr"));
@@ -76,8 +124,11 @@ impl Stage {
                 .enable_all()
                 .build()
                 .expect("a runtime");
-            let bundle = lease.join("bundle");
-            runtime.block_on(crun.run(&lease, "job-1", &bundle, report, out, err))
+            let ran = Box::pin(async move {
+                let bundle = lease.join("bundle");
+                crun.run(&lease, "job-1", &bundle, report, out, err).await
+            });
+            with(&runtime, ran)
         })
     }
 
@@ -270,4 +321,148 @@ fn the_node_lock_is_in_dev_for_a_root_daemon_alone() {
         Some(PathBuf::from("/dev/.js-host-start.lock"))
     );
     assert_eq!(node_lock(1000), None);
+}
+
+/// Proves a host start's lock is free once its run has returned, though a child forked while
+/// the lock was held still has a copy of its descriptor ([`Stage::start_forked`]), for a
+/// start that found an old pid file and whose `crun` ends without writing one: the run of
+/// [`a_pid_file_left_by_an_earlier_start_does_not_end_the_hold`], with the copy that another
+/// thread's spawn made while it ran still open when it ends. Catches a run that lets the lock
+/// go only by closing its descriptor, which leaves the lock held until every forked child
+/// has exec'd, so the next host start on the node waits on a child that has nothing to do
+/// with it.
+#[test]
+fn a_run_that_ends_lets_the_lock_go_with_a_forked_copy_open() {
+    let s = stage("forked-ended", true);
+    std::fs::write(s.lease.join("crun.pid"), b"41\n").expect("an old pid file");
+    let (running, copy) = s.start_forked(s.crun("exit 0"));
+    assert_eq!(running.join().expect("the run"), RunEnd::Exited(0));
+    assert!(
+        s.probe().try_lock().is_ok(),
+        "the lock is kept after the run"
+    );
+    drop(copy);
+}
+
+/// Proves a host start whose `crun` writes its pid file lets the lock go, though a child
+/// forked while it was held still has a copy of its descriptor: once the run has returned,
+/// the lock is free. The run lets it go when it sees the pid file or when `crun` ends,
+/// whichever it sees first; both go the same way. Catches a lock let go at the pid file by
+/// closing its descriptor alone.
+#[test]
+fn a_run_whose_crun_wrote_its_pid_file_lets_the_lock_go_with_a_forked_copy_open() {
+    let s = stage("forked-pid", true);
+    let (running, copy) = s.start_forked(s.crun("echo 1 > \"$pid\"\nexit 0"));
+    assert_eq!(running.join().expect("the run"), RunEnd::Exited(0));
+    assert!(
+        s.probe().try_lock().is_ok(),
+        "the lock is kept after the run"
+    );
+    drop(copy);
+    let pid_file = s.lease.join("crun.pid");
+    assert_eq!(std::fs::read_to_string(&pid_file).expect("written"), "1\n");
+}
+
+/// Proves a host start whose `crun` is killed (`SIGKILL`, before any pid file) lets the lock
+/// go, though a child forked while it was held still has a copy of its descriptor, and its
+/// status is the killed `crun`'s (137). Catches a killed `crun` whose start leaves the lock
+/// to the forked child.
+#[test]
+fn a_run_whose_crun_is_killed_lets_the_lock_go_with_a_forked_copy_open() {
+    let s = stage("forked-killed", true);
+    let (running, copy) = s.start_forked(s.crun("kill -9 $$"));
+    assert_eq!(running.join().expect("the run"), RunEnd::Exited(137));
+    assert!(
+        s.probe().try_lock().is_ok(),
+        "the lock is kept after the run"
+    );
+    drop(copy);
+}
+
+/// Proves a host start whose `crun` cannot be started (its program is not executable) fails
+/// saying why, and lets the lock go, though a child forked while it was held still has a copy
+/// of its descriptor. Catches a start that fails after taking the lock and leaves it to the
+/// forked child.
+#[test]
+fn a_run_whose_crun_cannot_start_lets_the_lock_go_with_a_forked_copy_open() {
+    let s = stage("forked-no-exec", true);
+    let program = s.dir.join("crun");
+    js_testkit::spawn::install_script(&program, "#!/bin/sh\nexit 0\n", "644");
+    let crun = Crun::new(program, no_scrub, None).with_start_lock(Some(s.lock.clone()));
+    let (running, copy) = s.start_forked(crun);
+    assert_eq!(
+        running.join().expect("the run"),
+        RunEnd::Failed("crun run: Permission denied (os error 13)".to_owned())
+    );
+    assert!(
+        s.probe().try_lock().is_ok(),
+        "the lock is kept after the failed start"
+    );
+    drop(copy);
+}
+
+/// Proves a host start whose old pid file cannot be removed (a directory with an entry in it
+/// stands at its path) fails, never starts `crun`, and lets the lock go, though a child forked
+/// while it was held still has a copy of its descriptor. Catches a start that fails between
+/// taking the lock and starting `crun` and leaves the lock to the forked child.
+#[test]
+fn a_start_whose_old_pid_file_stays_lets_the_lock_go_with_a_forked_copy_open() {
+    let s = stage("forked-stuck-pid", true);
+    let pid_file = s.lease.join("crun.pid");
+    std::fs::create_dir_all(pid_file.join("entry")).expect("a directory at the pid file");
+    let (running, copy) = s.start_forked(s.crun("exit 0"));
+    assert_eq!(
+        running.join().expect("the run"),
+        RunEnd::Failed(format!(
+            "crun run: Error occurs with fs: {}: Is a directory (os error 21)",
+            pid_file.display()
+        ))
+    );
+    assert_eq!(s.pid_arg(), None, "crun was started");
+    assert!(
+        s.probe().try_lock().is_ok(),
+        "the lock is kept after the failed start"
+    );
+    drop(copy);
+}
+
+/// Proves a host start whose run is dropped while `crun` is at its `/dev` step (before any pid
+/// file; the supervisor cancels a job that way) lets the lock go, though a child forked while
+/// it was held still has a copy of its descriptor: once the dropped run's thread has ended,
+/// the lock is free. Catches a cancelled start that leaves the lock to the forked child.
+#[test]
+fn a_cancelled_run_lets_the_lock_go_with_a_forked_copy_open() {
+    let s = stage("forked-cancelled", true);
+    let go = s.pipe("go");
+    let (to, copy) = std::sync::mpsc::channel();
+    let (cancel, cancelled) = tokio::sync::oneshot::channel::<()>();
+    let crun = s.crun(&format!("read x < {}\nexit 0", go.display()));
+    let running = s.drive(crun, Some(to), move |runtime, mut ran| {
+        runtime.block_on(async move {
+            let mut cancelled = cancelled;
+            std::future::poll_fn(|cx| {
+                assert!(
+                    ran.as_mut().poll(cx).is_pending(),
+                    "the run ended before it was cancelled"
+                );
+                std::pin::Pin::new(&mut cancelled).poll(cx).map(|_| ())
+            })
+            .await;
+            drop(ran);
+        });
+    });
+    let copy = copy.recv().expect("the run takes the lock");
+    let waiting = reached(&go);
+    cancel.send(()).expect("the run waits to be cancelled");
+    running.join().expect("the cancelled run");
+    drop(waiting);
+    assert!(
+        s.probe().try_lock().is_ok(),
+        "the lock is kept after the cancelled run"
+    );
+    drop(copy);
+    assert_eq!(
+        s.pid_arg(),
+        Some(format!("{}\n", s.lease.join("crun.pid").display()))
+    );
 }

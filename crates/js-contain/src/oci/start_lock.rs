@@ -143,7 +143,10 @@ fn lock_file(path: &Path) -> std::io::Result<File> {
         .open(path);
     let locked = opened.and_then(|file| file.lock().map(|()| file));
     let what = format!("the host start lock {}", path.display());
-    locked.map_err(|e| said(&what, &e))
+    let file = locked.map_err(|e| said(&what, &e))?;
+    #[cfg(test)]
+    tests::forked_while_held(&file);
+    Ok(file)
 }
 
 /// `error`, of its kind, said of `what`: `<what>: <error>`.
