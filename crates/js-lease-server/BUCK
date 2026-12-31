@@ -1,3 +1,36 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The masked boot scripts of tests/network/golden, which the Mojo packages src/js_bootstrap (the default-mode script) and
+# src/js_network (the tailscale script) render the same bytes as (their `test_data`); each is exported by reference so it
+# stays at its path.
+export_file(
+    name = "tests/network/golden/default_masked.sh",
+    src = "tests/network/golden/default_masked.sh",
+    mode = "reference",
+    visibility = ["//src/js_bootstrap:", "//src/js_network:"],
+)
+
+export_file(
+    name = "tests/network/golden/lambda_default_masked.sh",
+    src = "tests/network/golden/lambda_default_masked.sh",
+    mode = "reference",
+    visibility = ["//src/js_bootstrap:", "//src/js_network:"],
+)
+
+export_file(
+    name = "tests/network/golden/tailscale_masked.sh",
+    src = "tests/network/golden/tailscale_masked.sh",
+    mode = "reference",
+    visibility = ["//src/js_bootstrap:", "//src/js_network:"],
+)
+
+# The golden file `tests/scaler/golden/unremoved_v1.json` of the hosts the registry refused to remove, which the Mojo package src/js_scaler_shell reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/scaler/golden/unremoved_v1.json",
+    src = "tests/scaler/golden/unremoved_v1.json",
+    mode = "reference",
+    visibility = ["//src/js_scaler_shell:"],
+)

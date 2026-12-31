@@ -24,21 +24,27 @@
 //! the newest window's mean, a memory reading the memory the host's jobs held
 //! ([`Engine::memory_heard`]), so a memory prediction is the sum's total less what it charges for
 //! the memory outside the jobs (`N`, [`super::memory_sum`]), which that reading does not hold. A
-//! placement on the host since the prediction drops every prediction the host keeps (a whole-host
-//! job committed there outside the walk as well), as does a job the walks find on the host that its
-//! predictions did not know (one another server placed); a walk that does not offer the host
-//! (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its prediction
-//! did not charge. The records are counted since the server started, for `/metrics`
+//! job the walk places on the host since the prediction joins each memory prediction the host
+//! keeps by what the walk charged it there: its memory curve from age 0 ([`Walker`]'s), read at
+//! the prediction's moment less the placement's time (at age 0 for a moment already past), the same
+//! figure for both definitions; it drops every CPU prediction the host keeps. A whole-host job
+//! committed there outside the walk drops every prediction, as does a job the walks find on the
+//! host that its predictions did not know (one another server placed); a walk that does not offer
+//! the host (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its
+//! prediction did not charge, and a busy host's memory predictions 60, 300 and 900 s ahead live to
+//! meet their readings. The records are counted since the server started, for `/metrics`
 //! ([`crate::curves::Predictions`]); a host the engine no longer knows leaves them.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use js_jobs::JobId;
+use js_sizing::JobCurve;
 use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
 use super::curve_room::reading_of;
+use super::jobs_walker::Walker;
 use super::memory_shadow::FRESH_MS;
 use crate::curves::{HostErrors, Predictions, RECORD_OFFSETS_MS, RecordDefinition, RecordResource};
 use crate::map;
@@ -113,6 +119,22 @@ impl Waiting {
                 survivor: survivor[offset],
             });
             self.kept_ms[at] = Some(now_ms);
+        }
+    }
+
+    /// Takes a job placed at `now_ms` whose memory is charged `memory` from age 0 into what waits:
+    /// each memory prediction is raised by that curve at its moment less `now_ms` (at age 0 for a
+    /// moment already past), by both definitions, and every CPU prediction is dropped.
+    fn placed(&mut self, now_ms: u64, memory: &JobCurve) {
+        for offset in 0..OFFSETS {
+            let cpu = slot(RecordResource::Cpu, offset);
+            self.queues[cpu].clear();
+            self.kept_ms[cpu] = None;
+            for predicted in &mut self.queues[slot(RecordResource::Memory, offset)] {
+                let held = memory.value_at(predicted.for_ms.saturating_sub(now_ms));
+                predicted.ended0 = predicted.ended0.saturating_add(held);
+                predicted.survivor = predicted.survivor.saturating_add(held);
+            }
         }
     }
 
@@ -214,8 +236,8 @@ impl Engine {
         }
     }
 
-    /// Keeps the memory predictions of each host with a memory sum, by its sum (the survivors of
-    /// each class) and by the sum built again with ended runs counting 0.
+    /// Keeps the memory predictions of each host with a memory sum, by its sum (each class read
+    /// over the runs that reached each point) and by the sum built again with ended runs counting 0.
     fn record_memory(&mut self, on: &BTreeMap<HostId, BTreeSet<JobId>>, now: FarmTime) {
         let charges = self.remaining.charges.iter();
         let charges: Vec<(HostId, Row, u64)> = charges
@@ -257,11 +279,22 @@ impl Engine {
         })
     }
 
-    /// Drops every prediction `host` keeps: a job was placed on it, which the readings after it
-    /// hold and those did not charge.
+    /// Drops every prediction `host` keeps: a job was committed on it outside the walk (a
+    /// whole-host job), which the readings after it hold and those did not charge.
     pub(super) fn record_placed(&mut self, host: &HostId) {
         if let Some((_, waiting)) = self.records.hosts.get_mut(host) {
             *waiting = Waiting::default();
+        }
+    }
+
+    /// Takes `walker`, placed on `host` by the walk at `now`, into what `host` keeps waiting: its
+    /// memory predictions are raised by the job's memory curve from age 0, which the walk charges
+    /// it, and its CPU predictions are dropped ([`Waiting::placed`]). The job joins the jobs the
+    /// predictions know, so the next walk that finds it live keeps them.
+    pub(super) fn record_placed_by_walk(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
+        if let Some((knew, waiting)) = self.records.hosts.get_mut(host) {
+            waiting.placed(now.as_millis(), &walker.memory);
+            knew.insert(walker.job.clone());
         }
     }
 

@@ -19,3 +19,308 @@ export_file(
     mode = "reference",
     visibility = ["PUBLIC"],
 )
+
+# The files the Mojo package src/js_mdm_core reads in its tests (its `test_data`): the goldens the renders are compared with,
+# kbf's own files of tests/kbf_f89ed5c, and the templates and pins.txt that the package embeds as text and checks byte for
+# byte against these files. Each is exported by reference, so it stays at its path.
+
+export_file(
+    name = "pins.txt",
+    src = "pins.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/Caddyfile",
+    src = "tests/golden/example/Caddyfile",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/ade_profile.json",
+    src = "tests/golden/example/ade_profile.json",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/enroll.mobileconfig",
+    src = "tests/golden/example/enroll.mobileconfig",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-cert.service",
+    src = "tests/golden/example/js-mdm-cert.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-cert.timer",
+    src = "tests/golden/example/js-mdm-cert.timer",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-depserver.service",
+    src = "tests/golden/example/js-mdm-depserver.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-depsyncer.service",
+    src = "tests/golden/example/js-mdm-depsyncer.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-nanohub.service",
+    src = "tests/golden/example/js-mdm-nanohub.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-proxy-reload.path",
+    src = "tests/golden/example/js-mdm-proxy-reload.path",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-proxy-reload.service",
+    src = "tests/golden/example/js-mdm-proxy-reload.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-proxy.service",
+    src = "tests/golden/example/js-mdm-proxy.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm-scep.service",
+    src = "tests/golden/example/js-mdm-scep.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/js-mdm.slice",
+    src = "tests/golden/example/js-mdm.slice",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/manifest.keep.sha256",
+    src = "tests/golden/example/manifest.keep.sha256",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/golden/example/manifest.strip.sha256",
+    src = "tests/golden/example/manifest.strip.sha256",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/enroll.mobileconfig",
+    src = "tests/kbf_f89ed5c/enroll.mobileconfig",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/expected_installed.strip.sha256",
+    src = "tests/kbf_f89ed5c/expected_installed.strip.sha256",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/kbf_names.conf",
+    src = "tests/kbf_f89ed5c/kbf_names.conf",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/pins.txt",
+    src = "tests/kbf_f89ed5c/pins.txt",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/Caddyfile",
+    src = "tests/kbf_f89ed5c/templates/Caddyfile",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/dep_profile.json",
+    src = "tests/kbf_f89ed5c/templates/dep_profile.json",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-cert.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-cert.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-cert.timer",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-cert.timer",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-depserver.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-depserver.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-depsyncer.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-depsyncer.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-nanohub.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-nanohub.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-proxy-reload.path",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-proxy-reload.path",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-proxy-reload.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-proxy-reload.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-proxy.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-proxy.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm-scep.service",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm-scep.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "tests/kbf_f89ed5c/templates/kbf-mdm.slice",
+    src = "tests/kbf_f89ed5c/templates/kbf-mdm.slice",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/Caddyfile",
+    src = "templates/Caddyfile",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/cert.service",
+    src = "templates/cert.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/cert.timer",
+    src = "templates/cert.timer",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/depserver.service",
+    src = "templates/depserver.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/depsyncer.service",
+    src = "templates/depsyncer.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/nanohub.service",
+    src = "templates/nanohub.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/proxy-reload.path",
+    src = "templates/proxy-reload.path",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/proxy-reload.service",
+    src = "templates/proxy-reload.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/proxy.service",
+    src = "templates/proxy.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/scep.service",
+    src = "templates/scep.service",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)
+
+export_file(
+    name = "templates/slice",
+    src = "templates/slice",
+    mode = "reference",
+    visibility = ["//src/js_mdm_core:"],
+)

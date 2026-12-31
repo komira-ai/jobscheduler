@@ -1,0 +1,10 @@
+Terminates everything that carries one scheduler's marks. A dry run unless `--apply` is given
+
+Usage: js-watch abort [OPTIONS] --config <CONFIG> --cloud <CLOUD> --scheduler-id <SCHEDULER_ID>
+
+Options:
+      --config <CONFIG>              The configuration file (its `[lambda]` table holds the credentials)
+      --cloud <CLOUD>                The cloud [possible values: lambda]
+      --scheduler-id <SCHEDULER_ID>  The id of the scheduler whose instances are stopped
+      --apply                        Really stop them. Without it nothing is stopped
+  -h, --help                         Print help

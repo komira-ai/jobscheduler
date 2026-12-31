@@ -202,7 +202,7 @@ def load_config_file[
     var feed = estimate_feed_deprecated(feed_on, "server.estimate_feed")
     if feed:
         warnings.append(feed.value().copy())
-    if server.alert_webhook_url:
+    if server.alerts:
         raise not_served("server.alert_webhook_url", "an alert webhook")
     var store = store_from_file(
         server.store, server.allow_sqlite_store, files

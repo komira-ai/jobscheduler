@@ -89,19 +89,56 @@ pub enum RowsError {
 /// [`RowsError`] for a line that is not a row, a scratch store that fails, or a row the job
 /// store does not read.
 pub fn read(text: &str, scratch: &Path) -> Result<BTreeMap<String, Facts>, RowsError> {
+    let (jobs, ids) = scratch_store(text, scratch, &[js_jobs::keys::JOB])?;
+    let mut facts = BTreeMap::new();
+    for id in &ids {
+        let job = jobs.get_job(id).map_err(|e| row_error(id, &e))?;
+        facts.extend(job.map(|job| (id.to_string(), facts_of(&job))));
+    }
+    Ok(facts)
+}
+
+/// The error of the row of `job`, which the job store did not read for `reason`.
+pub(crate) fn row_error(job: &JobId, reason: &dyn std::fmt::Display) -> RowsError {
+    RowsError::Row {
+        job: job.to_string(),
+        reason: reason.to_string(),
+    }
+}
+
+/// The job store over a scratch store made in the directory `scratch` (its file
+/// [`SCRATCH_FILE`] is written over) holding the rows of `text` whose keys open with one of
+/// `kept`, and the ids of its jobs' rows, in key order. Lines of other rows are left out.
+///
+/// # Errors
+/// [`RowsError`] for a line that is not a row, a job row whose key names no job id, or a
+/// scratch store that fails.
+pub(crate) fn scratch_store(
+    text: &str,
+    scratch: &Path,
+    kept: &[&str],
+) -> Result<(JobStore<SqliteStore>, Vec<JobId>), RowsError> {
     let mut rows = Vec::new();
+    let mut ids = Vec::new();
     for (at, line) in text.lines().enumerate() {
         let bad = |what| RowsError::Line { line: at + 1, what };
         if line.trim().is_empty() {
             continue;
         }
         let (key, value) = line.split_once('\t').ok_or(bad("no tab"))?;
-        if !key.starts_with(js_jobs::keys::JOB) {
+        if !kept.iter().any(|prefix| key.starts_with(prefix)) {
             continue;
         }
         let bytes = STANDARD
             .decode(value.trim())
             .map_err(|_| bad("not base64"))?;
+        if let Some(id) = key.strip_prefix(js_jobs::keys::JOB) {
+            let id = JobId::parse(id).map_err(|e| RowsError::Row {
+                job: id.to_owned(),
+                reason: e.to_string(),
+            })?;
+            ids.push(id);
+        }
         rows.push((key.to_owned(), bytes));
     }
     let store = |error: &dyn std::fmt::Display| RowsError::Store(error.to_string());
@@ -119,27 +156,17 @@ pub fn read(text: &str, scratch: &Path) -> Result<BTreeMap<String, Facts>, RowsE
     let jobs = JobStore::new(Arc::new(opened), RandomIds)
         .ok()
         .ok_or(unopened)?;
-    let mut facts = BTreeMap::new();
-    for (key, _) in &rows {
-        let id = &key[js_jobs::keys::JOB.len()..];
-        let failed = |reason: String| RowsError::Row {
-            job: id.to_owned(),
-            reason,
-        };
-        let job_id = JobId::parse(id).map_err(|e| failed(e.to_string()))?;
-        let job = jobs.get_job(&job_id).map_err(|e| failed(e.to_string()))?;
-        facts.extend(job.map(|job| (id.to_owned(), facts_of(&job))));
-    }
-    Ok(facts)
+    ids.sort();
+    Ok((jobs, ids))
 }
 
 /// A time of the store's clock in milliseconds.
-fn ms(time: StoreTime) -> u64 {
+pub(crate) fn ms(time: StoreTime) -> u64 {
     u64::try_from(time.as_duration().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A duration in microseconds.
-fn usec(duration: Duration) -> u64 {
+pub(crate) fn usec(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 

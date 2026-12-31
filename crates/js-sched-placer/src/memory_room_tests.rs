@@ -646,20 +646,18 @@ fn a_reading_at_the_memory_of_the_host_refuses_every_job() {
 
 /// Asserts what a job's fresh report does to its term and to the sum: a job of `compile` 30 s old
 /// read at 3 GiB in use is 1 GiB for its next 30 s by its class and the other 2 GiB are the host
-/// term; once its agent's beat on `a` reports it holding 3 GiB, 1 s old, its term is 3 GiB now and
-/// 1 GiB plus its 2 GiB correction faded from there (0.2 GiB at 30 s, still there when its class's
-/// runs have ended, and nothing from 62 s), the host term is 0, and the sum is the
-/// same at every offset as without the report (the excess counted once, as the job's and not
-/// again as the host's). A report 15 000 ms old is still fresh and one 15 001 ms old is not, and a
-/// report heard from another host is not its own: each leaves the term as without a report. A
-/// report below the curve (0.5 GiB beside a reading of 3 GiB) lowers the term to the report and
-/// the host term takes the 2.5 GiB beyond it: the sum is the same while the job's term is above 0
-/// and, once the term is clamped at 0 beyond its class's runs, above it by the shortfall faded
-/// (the term never goes below 0). Catches a report not read, one kept past its
-/// freshness, one taken from the wrong host, a report that adds to the host term instead of
-/// replacing the job's figure, and one that cannot lower it.
+/// term. Once its agent's beat on `a` reports it holding 3 GiB, 1 s old, its term is 3 GiB at every
+/// offset before its class's runs end (up to 29 999 ms) and 0 from 30 s, not 1 GiB plus a
+/// correction fading over 62 s; the host term is 0, so the sum is 3 GiB up to 29 999 ms and 0 from
+/// 30 s. A report 15 000 ms old is still fresh and one 15 001 ms old is not, and a report heard from
+/// another host is not its own: each leaves the term as without a report. A report below the curve
+/// (0.5 GiB beside a reading of 3 GiB) leaves the term at the curve, 1 GiB for 30 s, and the host
+/// term takes the 2.5 GiB beyond the report: the sum is the one without a report plus the
+/// 0.5 GiB faded. Catches a report not read, one kept past its freshness, one taken from the wrong
+/// host, a report faded away after 62 s or held past the curve's end, one that lowers the term, and
+/// one added to the curve or to the host term.
 #[test]
-fn a_fresh_report_from_the_jobs_own_host_corrects_its_term_and_nothing_else_does() {
+fn a_fresh_report_from_the_jobs_own_host_holds_its_term_at_the_report_to_the_curves_end() {
     let run = JobId::parse("run-1").unwrap();
     let mut scene = Scene::new(Curves::On, ("compile", 30_000), 3 * GIB);
     let mut after = |on: &str, heard_ms: u64, bytes: u64| {
@@ -681,24 +679,23 @@ fn a_fresh_report_from_the_jobs_own_host_corrects_its_term_and_nothing_else_does
     assert_eq!(total[0], 3 * GIB);
     assert_eq!(total[5], 0);
     let own = after("a", NOW_MS - 1_000, 3 * GIB);
-    assert_eq!(own.0[0], 3 * GIB);
-    let excess = i64::try_from(2 * GIB).unwrap();
-    assert_eq!(own.0[4], u64::try_from(faded(excess, 30_000)).unwrap());
-    assert_eq!(own.0[5], 0);
-    assert_eq!(own.1, total);
+    let held = [3 * GIB, 3 * GIB, 3 * GIB, 3 * GIB, 0, 0];
+    assert_eq!(own.0, held);
+    assert_eq!(own.1, held);
+    assert_ne!(own.1, total);
     assert_eq!(after("a", NOW_MS - 15_000, 3 * GIB), own);
     assert_eq!(after("a", NOW_MS - 15_001, 3 * GIB), unreported);
 
     let lower = after("a", NOW_MS - 1_000, GIB / 2);
-    assert_eq!(lower.0[0], GIB / 2);
-    assert_eq!(lower.1[0], 3 * GIB);
+    assert_eq!(lower.0, [GIB, GIB, GIB, GIB, 0, 0]);
+    assert_eq!(lower.1[0], 3 * GIB + GIB / 2);
     // `faded` rounds up for either sign, so the two sums differ by at most a byte where they fade.
-    for (low, plain) in lower.1[..4].iter().zip(total.iter().copied()) {
-        assert!(low.abs_diff(plain) <= 1, "{low} {plain}");
-    }
     let shortfall = i64::try_from(GIB / 2).unwrap();
-    let kept = u64::try_from(faded(shortfall, 30_000)).unwrap();
-    assert!(lower.1[4].abs_diff(total[4] + kept) <= 1, "{:?}", lower.1);
+    let offsets = [0, 2_000, 20_000, 29_999, 30_000];
+    for ((low, plain), ms) in lower.1.iter().zip(total.iter().copied()).zip(offsets) {
+        let kept = u64::try_from(faded(shortfall, ms)).unwrap();
+        assert!(low.abs_diff(plain + kept) <= 1, "{ms}: {low} {plain}");
+    }
     assert_eq!(lower.1[5], 0);
 }
 

@@ -5,14 +5,16 @@
 # The ported test of `versions_compare_numerically_and_normalise`
 # (crates/js-bundle/tests/vocab.rs). The vocabularies have no Rust test of
 # their own (the config golden pins their wire names); the tests here pin the
-# names, the order of `ALL` and the derived order. `env_names_are_checked`,
-# `network_levels_are_ordered`, `xcode_need_is_satisfied_by_version_and_components`
-# and `tree_names_follow_the_grammar` of the same file stay for step J33.
+# names, the order of `ALL` and the derived order. Step J33 adds
+# `network_levels_are_ordered` and `xcode_need_is_satisfied_by_version_and_components`
+# of the same file, and the wire names of `NetworkLevel` and `EnvOp`.
+# (`env_names_are_checked` is in test_env.mojo, `tree_names_follow_the_grammar`
+# in test_names.mojo.)
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_bundle import DottedVersion, ReadGrantKind, XcodeComponent
+from js_bundle import DottedVersion, EnvOp, NetworkLevel, ReadGrantKind, XcodeComponent, XcodeNeed
 
 
 def _v(text: String) raises -> DottedVersion:
@@ -193,6 +195,63 @@ def test_an_xcode_component_name_is_read_whole_and_in_lower_case() raises:
         assert_equal(message, 'invalid xcode component: "' + text + '"')
 
 
+def test_network_levels_are_ordered() raises:
+    assert_true(NetworkLevel.Off < NetworkLevel.Loopback)
+    assert_true(NetworkLevel.Loopback < NetworkLevel.On)
+    assert_true(NetworkLevel.Off < NetworkLevel.On)
+    assert_false(NetworkLevel.On < NetworkLevel.Loopback)
+    assert_true(NetworkLevel.On >= NetworkLevel.Loopback)
+    assert_true(NetworkLevel.On <= NetworkLevel.On)
+    assert_true(NetworkLevel.Off != NetworkLevel.On)
+    # a clamp is the lesser of two
+    var clamped = NetworkLevel.Loopback
+    if NetworkLevel.On < clamped:
+        clamped = NetworkLevel.On
+    assert_true(clamped == NetworkLevel.Loopback)
+
+
+def test_network_levels_and_env_ops_have_their_wire_names() raises:
+    assert_equal(NetworkLevel.Off.as_str(), "off")
+    assert_equal(NetworkLevel.Loopback.as_str(), "loopback")
+    assert_equal(NetworkLevel.On.as_str(), "on")
+    for level in NetworkLevel.all():
+        assert_true(NetworkLevel.parse(level.as_str()) == level)
+    assert_equal(EnvOp.Set.as_str(), "set")
+    assert_equal(EnvOp.Prepend.as_str(), "prepend")
+    assert_equal(EnvOp.Append.as_str(), "append")
+    assert_equal(EnvOp.Default.as_str(), "default")
+    for op in EnvOp.all():
+        assert_true(EnvOp.parse(op.as_str()) == op)
+    var level_message = String("")
+    try:
+        _ = NetworkLevel.parse("all")
+    except e:
+        level_message = String(e)
+    assert_equal(level_message, 'invalid network level: "all"')
+    var op_message = String("")
+    try:
+        _ = EnvOp.parse("remove")
+    except e:
+        op_message = String(e)
+    assert_equal(op_message, 'invalid env op: "remove"')
+
+
+def test_xcode_need_is_satisfied_by_version_and_components() raises:
+    var need = XcodeNeed(
+        min=_v("27.1"), components=[XcodeComponent.Clang, XcodeComponent.Swift]
+    )
+    var both: List[XcodeComponent] = [XcodeComponent.Clang, XcodeComponent.Swift, XcodeComponent.Metal]
+    assert_true(need.satisfied_by(_v("27.1"), both))
+    assert_true(need.satisfied_by(_v("28.0"), [XcodeComponent.Swift, XcodeComponent.Clang]))
+    assert_false(need.satisfied_by(_v("27.0.9"), both))
+    assert_false(need.satisfied_by(_v("27.1"), [XcodeComponent.Clang]))
+    assert_false(need.satisfied_by(_v("27.1"), List[XcodeComponent]()))
+    # a need with no components is met by the version alone
+    var bare = XcodeNeed(min=_v("27.1"), components=List[XcodeComponent]())
+    assert_true(bare.satisfied_by(_v("27.1"), List[XcodeComponent]()))
+    assert_false(bare.satisfied_by(_v("27.0"), both))
+
+
 def main() raises:
     test_versions_compare_numerically_and_normalise()
     test_a_part_of_nine_digits_is_the_longest()
@@ -204,4 +263,7 @@ def main() raises:
     test_xcode_components_have_their_wire_names_in_declaration_order()
     test_xcode_components_order_as_declared()
     test_an_xcode_component_name_is_read_whole_and_in_lower_case()
+    test_network_levels_are_ordered()
+    test_network_levels_and_env_ops_have_their_wire_names()
+    test_xcode_need_is_satisfied_by_version_and_components()
     print("test_vocab: PASS")

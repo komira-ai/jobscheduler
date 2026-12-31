@@ -25,6 +25,7 @@ use tracing::{error, info, warn};
 use super::{Agents, CordonFault};
 use crate::agent_state::BindingStore;
 use crate::error::StartupError;
+use crate::host_lane::on_host_lane;
 use crate::job_store::ServerJobs;
 use crate::util::blocking;
 
@@ -123,6 +124,15 @@ impl Agents {
     /// read, the commit failed or was refused (nothing changed), or in
     /// file mode when the save after it did (the clear holds on this server).
     pub(crate) async fn clear_taint(
+        self: &Arc<Self>,
+        host: &HostId,
+    ) -> Result<Option<Taint>, CordonFault> {
+        // On the host lane, as everything under the gate ([`crate::host_lane`]).
+        on_host_lane(self.clear_taint_on_lane(host)).await
+    }
+
+    /// [`Agents::clear_taint`], its store work on the host lane.
+    async fn clear_taint_on_lane(
         self: &Arc<Self>,
         host: &HostId,
     ) -> Result<Option<Taint>, CordonFault> {

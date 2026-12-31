@@ -218,7 +218,7 @@ assert_true(Bool(StoredTailSpans.decode(spans.encode())))
 
 `RunCurves` keeps the series the agent sent for each kept run beside the class's `Profile`, and `ClassCurve.of` reads
 them at one period. `at` answers a `JobCurve`: what a job of a given age is expected to use at each point ahead, the
-mean of the kept runs still running there. A CPU figure is in millicores and a memory figure in bytes.
+mean of the kept runs still running there for CPU, and for memory the largest such mean over the runs at least as long as one of them. A CPU figure is in millicores and a memory figure in bytes.
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_true -->
 ```mojo

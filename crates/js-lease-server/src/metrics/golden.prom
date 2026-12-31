@@ -365,6 +365,8 @@ js_request_statements_total{route="GetJob"} 1
 # TYPE js_request_blocking_tasks_total counter
 js_request_blocking_tasks_total{route="/v1/agent/heartbeat"} 7
 js_request_blocking_tasks_total{route="GetJob"} 1
+# HELP js_request_abandoned_seconds How long each request whose client went away before its answer (it gave up waiting, or its connection ended) had run when it was dropped, by route as js_requests_total names it; such a request is counted here and not in the families above. A route with none has no series.
+# TYPE js_request_abandoned_seconds histogram
 # HELP js_placement_pass_duration_seconds How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's, run whatever changed) or if-changed (a submit's or a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed, and walks only the jobs queued since the last pass when they are all that changed).
 # TYPE js_placement_pass_duration_seconds histogram
 js_placement_pass_duration_seconds_bucket{pass="always",le="0.001"} 0
@@ -597,6 +599,22 @@ js_curve_checks_total{resource="memory",status="not-a-success"} 4
 # TYPE js_curve_overruns_total counter
 js_curve_overruns_total{resource="cpu"} 2
 js_curve_overruns_total{resource="memory"} 1
+# HELP js_profile_held_bytes The bytes the class profiles the placer learned hold in the server's memory.
+# TYPE js_profile_held_bytes gauge
+js_profile_held_bytes 3000000
+# HELP js_profile_budget_bytes The most bytes the class profiles may hold: a quarter of the server's memory limit, read at its start (the lower of the lowest memory.max of its cgroups and the host's MemTotal). No sample when no limit could be read and the profiles are not bounded.
+# TYPE js_profile_budget_bytes gauge
+js_profile_budget_bytes 4000000
+# HELP js_profile_classes_dropped_total Classes whose profiles were let go, by reason: idle (released in the background once the profiles held more than nine tenths of the budget, the class whose last run ended earliest first, none whose last run ended within the history retention) or budget (evicted at the budget, the class whose last run ended earliest first). A class in use, one that a job queued, placed or running names (its own class, its target class, its target kind class or its kind), is never let go.
+# TYPE js_profile_classes_dropped_total counter
+js_profile_classes_dropped_total{reason="idle"} 3
+js_profile_classes_dropped_total{reason="budget"} 1
+# HELP js_profile_over_budget 1 while the class profiles hold more than their budget, 0 otherwise: every class left is in use (a job queued, placed or running names it as its own class, its target class, its target kind class or its kind) and a class in use is never let go. No sample when the profiles are not bounded.
+# TYPE js_profile_over_budget gauge
+js_profile_over_budget 0
+# HELP js_profile_over_budget_total How many times the class profiles went over their budget with every class left in use (see js_profile_over_budget); each crossing is logged once. No sample when the profiles are not bounded.
+# TYPE js_profile_over_budget_total counter
+js_profile_over_budget_total 2
 # HELP process_cpu_seconds_total The CPU time the server process spent, user and system, in seconds, from its /proc/self/stat.
 # TYPE process_cpu_seconds_total counter
 process_cpu_seconds_total 3.75

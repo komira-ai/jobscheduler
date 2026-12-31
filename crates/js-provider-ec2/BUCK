@@ -1,3 +1,435 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The README of the fixtures `README.md`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/README.md",
+    src = "tests/fixtures/README.md",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_capacity_block_offerings.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_capacity_block_offerings.xml",
+    src = "tests/fixtures/api/describe_capacity_block_offerings.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instance_type_offerings.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instance_type_offerings.xml",
+    src = "tests/fixtures/api/describe_instance_type_offerings.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instance_types_page1.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instance_types_page1.xml",
+    src = "tests/fixtures/api/describe_instance_types_page1.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instance_types_page2.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instance_types_page2.xml",
+    src = "tests/fixtures/api/describe_instance_types_page2.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instances_by_ids.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instances_by_ids.xml",
+    src = "tests/fixtures/api/describe_instances_by_ids.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instances_by_tags_page1.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instances_by_tags_page1.xml",
+    src = "tests/fixtures/api/describe_instances_by_tags_page1.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instances_by_tags_page2.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instances_by_tags_page2.xml",
+    src = "tests/fixtures/api/describe_instances_by_tags_page2.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_instances_empty.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_instances_empty.xml",
+    src = "tests/fixtures/api/describe_instances_empty.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/describe_spot_price_history.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/describe_spot_price_history.xml",
+    src = "tests/fixtures/api/describe_spot_price_history.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_auth_failure.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_auth_failure.xml",
+    src = "tests/fixtures/api/error_auth_failure.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_blocked.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_blocked.xml",
+    src = "tests/fixtures/api/error_blocked.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_instance_limit_exceeded.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_instance_limit_exceeded.xml",
+    src = "tests/fixtures/api/error_instance_limit_exceeded.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_insufficient_free_addresses_in_subnet.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_insufficient_free_addresses_in_subnet.xml",
+    src = "tests/fixtures/api/error_insufficient_free_addresses_in_subnet.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_insufficient_instance_capacity.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_insufficient_instance_capacity.xml",
+    src = "tests/fixtures/api/error_insufficient_instance_capacity.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_internal_error.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_internal_error.xml",
+    src = "tests/fixtures/api/error_internal_error.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_invalid_ami_id_not_found.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_invalid_ami_id_not_found.xml",
+    src = "tests/fixtures/api/error_invalid_ami_id_not_found.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_invalid_instance_id_not_found.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_invalid_instance_id_not_found.xml",
+    src = "tests/fixtures/api/error_invalid_instance_id_not_found.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_invalid_parameter_value.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_invalid_parameter_value.xml",
+    src = "tests/fixtures/api/error_invalid_parameter_value.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_max_spot_instance_count_exceeded.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_max_spot_instance_count_exceeded.xml",
+    src = "tests/fixtures/api/error_max_spot_instance_count_exceeded.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_opt_in_required.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_opt_in_required.xml",
+    src = "tests/fixtures/api/error_opt_in_required.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_pricing_access_denied_exception.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_pricing_access_denied_exception.json",
+    src = "tests/fixtures/api/error_pricing_access_denied_exception.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_pricing_internal_error_exception.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_pricing_internal_error_exception.json",
+    src = "tests/fixtures/api/error_pricing_internal_error_exception.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_pricing_throttling_exception.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_pricing_throttling_exception.json",
+    src = "tests/fixtures/api/error_pricing_throttling_exception.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_quotas_access_denied_exception.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_quotas_access_denied_exception.json",
+    src = "tests/fixtures/api/error_quotas_access_denied_exception.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_quotas_no_such_resource_exception.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_quotas_no_such_resource_exception.json",
+    src = "tests/fixtures/api/error_quotas_no_such_resource_exception.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_quotas_too_many_requests_exception.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_quotas_too_many_requests_exception.json",
+    src = "tests/fixtures/api/error_quotas_too_many_requests_exception.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_request_limit_exceeded.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_request_limit_exceeded.xml",
+    src = "tests/fixtures/api/error_request_limit_exceeded.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_service_unavailable.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_service_unavailable.xml",
+    src = "tests/fixtures/api/error_service_unavailable.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_spot_max_price_too_low.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_spot_max_price_too_low.xml",
+    src = "tests/fixtures/api/error_spot_max_price_too_low.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_unauthorized_operation.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_unauthorized_operation.xml",
+    src = "tests/fixtures/api/error_unauthorized_operation.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_unavailable.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_unavailable.xml",
+    src = "tests/fixtures/api/error_unavailable.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_unsupported.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_unsupported.xml",
+    src = "tests/fixtures/api/error_unsupported.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/error_vcpu_limit_exceeded.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/error_vcpu_limit_exceeded.xml",
+    src = "tests/fixtures/api/error_vcpu_limit_exceeded.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/get_products_page1.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/get_products_page1.json",
+    src = "tests/fixtures/api/get_products_page1.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/get_products_page2.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/get_products_page2.json",
+    src = "tests/fixtures/api/get_products_page2.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/get_service_quota_p_on_demand.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/get_service_quota_p_on_demand.json",
+    src = "tests/fixtures/api/get_service_quota_p_on_demand.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/get_service_quota_p_spot.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/get_service_quota_p_spot.json",
+    src = "tests/fixtures/api/get_service_quota_p_spot.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/get_service_quota_standard_on_demand.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/get_service_quota_standard_on_demand.json",
+    src = "tests/fixtures/api/get_service_quota_standard_on_demand.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/get_service_quota_standard_spot.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/get_service_quota_standard_spot.json",
+    src = "tests/fixtures/api/get_service_quota_standard_spot.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/run_instances.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/run_instances.xml",
+    src = "tests/fixtures/api/run_instances.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `api/terminate_instances.xml`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/api/terminate_instances.xml",
+    src = "tests/fixtures/api/terminate_instances.xml",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `identity/doc.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/doc.json",
+    src = "tests/fixtures/identity/doc.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `identity/doc.sig`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/doc.sig",
+    src = "tests/fixtures/identity/doc.sig",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `identity/other.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/other.json",
+    src = "tests/fixtures/identity/other.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `identity/other.sig`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/other.sig",
+    src = "tests/fixtures/identity/other.sig",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `identity/region.json`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/region.json",
+    src = "tests/fixtures/identity/region.json",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)
+
+# The fixture `identity/region.sig`, which the Mojo package src/js_provider_ec2 reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/identity/region.sig",
+    src = "tests/fixtures/identity/region.sig",
+    mode = "reference",
+    visibility = ["//src/js_provider_ec2:"],
+)

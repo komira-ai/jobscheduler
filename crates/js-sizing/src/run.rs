@@ -109,7 +109,8 @@ pub struct Hint {
 /// Why a run did not become a memory sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Discard {
-    /// A failed (not memory-killed), lost or cancelled run.
+    /// A failed (not memory-killed), lost or cancelled run. A lost or cancelled run with a
+    /// measured peak gives its key a lower bound instead ([`crate::Summary::memory_lower_bound`]).
     NotASample,
     /// No measurement, or a wall time under one second (a node-pressure kill counts whatever
     /// its wall time, and only needs a peak above 0).

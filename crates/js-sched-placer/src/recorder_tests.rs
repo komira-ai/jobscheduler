@@ -10,11 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_jobs::{AllocationId, Booked, Capacity, JobId, JobRecord, Needs};
+use js_sizing::JobCurve;
 use js_types::sched::usage::NodeLoad;
 use js_types::{HostId, Resources};
 
 use super::super::curve_room::LiveJob;
-use super::{FRESH_MS, slot, spacing_ms};
+use super::{FRESH_MS, Waiting, slot, spacing_ms};
 use crate::curves::{
     CurveSettings, Errors, HostErrors, MemoryCurveHosts, RECORD_OFFSETS_MS, RecordDefinition,
     RecordResource, SumView,
@@ -225,27 +226,116 @@ fn a_walk_keeps_a_prediction_only_when_the_last_at_the_offset_is_its_spacing_old
     assert_eq!((both.0.pairs, both.0.signed), (2, 12_800_000_000));
 }
 
-/// Asserts a placement on a host drops what it waits for: a job placed by the walk 1 s after the
-/// one that kept the predictions (a named job of 10 GiB, which the room of 20 GiB takes) means a
-/// reading of 6 000 000 000 2 s after the first walk (the moment of the prediction for now) meets nothing,
-/// where the same reading with no placement is recorded, 1 000 000 000 above. Catches a reading compared
-/// with a prediction that did not charge the job placed since.
+/// Asserts a job the walk places on a host joins the memory predictions the host keeps by what the
+/// walk charges it, so each is still met by its reading: a named job of 10 GiB (10 737 418 240
+/// bytes, charged that for its life), which the room of 20 GiB takes 1 s after the walk that kept
+/// the predictions, raises each by 10 GiB, and readings 2 s, 61 s, 300 s and 900 s after that walk
+/// are recorded against [`PREDICTED`] plus 10 GiB at the offsets now, 60 s, 300 s and 900 s, by
+/// both definitions. With no placement the same first reading is recorded against [`READ`] alone.
+/// Catches a placement that drops the host's memory predictions (no reading 60, 300 or 900 s
+/// ahead of a busy host is ever recorded), and a reading compared with a prediction that did not
+/// charge the job placed since.
 #[test]
-fn a_placement_on_the_host_drops_its_waiting_predictions() {
+fn a_placement_by_the_walk_raises_the_host_s_memory_predictions_by_the_job_s_charge() {
+    const NAMED: u64 = 10 * GIB;
     let tables = Tables::new();
-    let needs = Needs::Shape(Resources::new(1_000, 10 * GIB, 0, None).unwrap());
+    let needs = Needs::Shape(Resources::new(1_000, NAMED, 0, None).unwrap());
     let waiting = tables.submit_with("named-job", needs, 600);
     let mut engine = walked();
     let placed = walk(&mut engine, std::slice::from_ref(&waiting), NOW_MS + 1_000);
     assert_eq!(placed, BTreeMap::from([(waiting.id.clone(), host("a"))]));
-    hear(&mut engine, 6_000_000_000, NOW_MS + 2_000);
-    assert_eq!(recorded(&engine), HostErrors::default());
+    let reads = [6_000_000_000, 16_000_000_000, 11_000_000_000, 9_000_000_000];
+    let after_ms = [2_000, 61_000, 300_000, 900_000];
+    for (offset, (read, after)) in reads.into_iter().zip(after_ms).enumerate() {
+        hear(&mut engine, read, NOW_MS + after);
+        let seen = pairs_of(&recorded(&engine), offset);
+        assert_eq!(seen, met(&[read], PREDICTED[offset] + NAMED), "{offset}");
+    }
+    let first = met(&[6_000_000_000], READ + NAMED);
+    assert_eq!(first.0.signed, -9_737_418_240);
     let mut control = walked();
     walk(&mut control, &[], NOW_MS + 1_000);
     hear(&mut control, 6_000_000_000, NOW_MS + 2_000);
     let one = met(&[6_000_000_000], READ);
     assert_eq!(pairs_of(&recorded(&control), 0), one);
     assert_eq!(one.0.signed, 1_000_000_000);
+}
+
+/// Asserts the predictions a placement by the walk raised outlive the next walk once the placed job
+/// is live: a named job of 10 GiB placed 1 s after the walk that kept the predictions, then taken
+/// into the live jobs as the allocations' sync takes it, and a second walk 30 s after the first,
+/// leave the first walk's prediction 60 s ahead waiting, and a reading 61 s after the first walk is
+/// recorded against [`PREDICTED`] plus 10 GiB there. Catches a placement left out of the jobs the
+/// host's predictions knew, so that the next walk finds it as a job they did not know and drops
+/// them, and no reading 60, 300 or 900 s ahead of a host that places jobs is ever recorded.
+#[test]
+fn the_predictions_a_placement_raised_outlive_the_next_walk_once_the_job_is_live() {
+    const NAMED: u64 = 10 * GIB;
+    let tables = Tables::new();
+    let needs = Needs::Shape(Resources::new(1_000, NAMED, 0, None).unwrap());
+    let waiting = tables.submit_with("named-job", needs, 600);
+    let mut engine = walked();
+    let placed = walk(&mut engine, std::slice::from_ref(&waiting), NOW_MS + 1_000);
+    assert_eq!(placed, BTreeMap::from([(waiting.id.clone(), host("a"))]));
+    let held = LiveJob {
+        allocation: AllocationId::from_bits([9; 16]),
+        host: host("a"),
+        flat_millis: 1_000,
+        memory_bytes: NAMED,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(NOW_MS + 1_000),
+        ended: None,
+        cpu_keys: None,
+    };
+    engine.book.live.insert(waiting.id.clone(), held);
+    walk(&mut engine, &[], NOW_MS + 30_000);
+    hear(&mut engine, 16_000_000_000, NOW_MS + 61_000);
+    let seen = pairs_of(&recorded(&engine), 1);
+    assert_eq!(seen, met(&[16_000_000_000], PREDICTED[1] + NAMED));
+}
+
+/// Asserts what a placement does to the predictions a host keeps: of a host that kept, at 0, a CPU
+/// and a memory prediction at each offset, a job placed at 30 s whose memory is charged 10 bytes
+/// for its first 200 s, 40 for the next 100 s and nothing after raises the memory predictions by
+/// 10 (the moment now, past at the placement, read at age 0), 10 (60 s, age 30 s), 40 (300 s, age
+/// 270 s) and 0 (900 s, past the curve's end), by both definitions alike, and drops every CPU
+/// prediction, so that the next walk keeps a CPU prediction at every offset again. Catches the
+/// curve read at the offset rather than at the moment less the placement's time, a moment already
+/// past read at a wrapped age, CPU predictions kept although they do not charge the job placed
+/// since, and a definition left unraised.
+#[test]
+fn a_placement_raises_each_memory_prediction_by_the_curve_at_its_moment_and_drops_the_cpu() {
+    let mut waiting = Waiting::default();
+    let all = [true; RECORD_OFFSETS_MS.len()];
+    waiting.keep(RecordResource::Cpu, (0, all), ([1; 4], [2; 4]));
+    waiting.keep(
+        RecordResource::Memory,
+        (0, all),
+        ([10, 20, 30, 40], [11, 21, 31, 41]),
+    );
+    waiting.placed(30_000, &JobCurve::new(100_000, 0, vec![10, 10, 40]));
+    let memory: Vec<(u64, u64, u64)> = (0..RECORD_OFFSETS_MS.len())
+        .flat_map(|offset| waiting.queues[slot(RecordResource::Memory, offset)].iter())
+        .map(|predicted| (predicted.for_ms, predicted.ended0, predicted.survivor))
+        .collect();
+    assert_eq!(
+        memory,
+        [
+            (0, 20, 21),
+            (60_000, 30, 31),
+            (300_000, 70, 71),
+            (900_000, 40, 41)
+        ]
+    );
+    for offset in 0..RECORD_OFFSETS_MS.len() {
+        assert!(waiting.queues[slot(RecordResource::Cpu, offset)].is_empty());
+    }
+    assert_eq!(waiting.due(RecordResource::Cpu, 30_000), all);
+    assert_eq!(
+        waiting.due(RecordResource::Memory, 30_000),
+        [true, true, true, false]
+    );
 }
 
 /// A job `keeper` on `a` that books nothing of memory, has no class, and started 60 s before
@@ -421,14 +511,18 @@ fn teach_one(
 
 /// Asserts the two definitions differ where a class's runs end at different points: `mixed` was
 /// run 12 times for 50 s at 1 GiB and 12 times for 120 s at 3 GiB, all ending within a step of the
-/// weight's decay (so they weigh the same). A job of it 10 s old, on a host whose reading (2 GiB)
-/// is what it holds (the mean of the two kinds of run at that age), is predicted by `ended0` (a run
-/// that has ended counts 0) at 2 GiB now, 1.5 GiB at 60 s ahead (the age of 70 s, which only the
-/// long runs reached: 12 of 24 at 3 GiB) and 0 beyond the runs, and by `survivor` at 2 GiB now,
-/// 3 GiB at 60 s ahead (the mean of the runs that reached it) and 0 beyond. Readings of 2 GiB at
-/// each moment give the pairs: at 60 s `ended0` reads 0.5 GiB above and `survivor` 1 GiB below.
-/// Catches a survivor definition that is the other's, a run that ended counted by its last point,
-/// and a definition that is not kept apart from the other.
+/// weight's decay (so they weigh the same). A job of it 10 s old, on a host whose reading is 2 GiB,
+/// is predicted by `ended0` (a run that has ended counts 0) at 2 GiB now (the mean of the two kinds
+/// of run at that age), 1.5 GiB at 60 s ahead (the age of 70 s, which only the long runs reached:
+/// 12 of 24 at 3 GiB) and 0 beyond the runs; by `survivor` at 3 GiB now (a young job is charged
+/// the runs that go on: the largest of the mean of all 24 runs, 2 GiB, and of the 12 long ones,
+/// 3 GiB), 3 GiB at 60 s ahead and 0 beyond. The host's reading of 2 GiB is 1 GiB below the
+/// survivor curve now, and that term fades to 2% by 60 s, so `survivor` is predicted 3 GiB less
+/// 2% of 1 GiB (21 474 836 bytes) at 60 s. Readings of 2 GiB at each moment give the pairs: now
+/// `ended0` and `survivor` are both met (the host term brings the sum to the reading), at 60 s
+/// `ended0` reads 0.5 GiB above and `survivor` 1 GiB less 21 474 836 bytes below. Catches a
+/// survivor definition that is the other's (a mean of the runs still running, 2 GiB now), a run
+/// that ended counted by its last point, and a definition that is not kept apart from the other.
 #[test]
 fn the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() {
     let tables = Tables::new();
@@ -466,7 +560,7 @@ fn the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() {
     };
     let gib = i128::from(GIB);
     assert_eq!(signed(0), (0, 0, 1, 1));
-    assert_eq!(signed(1), (gib / 2, -gib, 1, 1));
+    assert_eq!(signed(1), (gib / 2, -gib + gib / 50, 1, 1));
     assert_eq!(signed(2), (2 * gib, 2 * gib, 1, 1));
     assert_eq!(signed(3), (2 * gib, 2 * gib, 1, 1));
 }
@@ -499,20 +593,21 @@ fn the_sum_handed_to_metrics_is_the_one_the_walk_judged_the_host_by() {
     }
 }
 
-/// Asserts the memory sum handed to `/metrics` is the corrected sum, not the reading or the flat
-/// bookings: host `a`, judged by curve, holds a job of `flat` (one run of 1000 MiB for 60 s) 10 s
-/// old whose agent reports 800 MiB, 200 MiB below its curve, beside a lease that is no job of 2
-/// GiB (`L`), and a reading of 2.5 GiB that saw the job. The host term is 2560 less 800 less 2048
-/// MiB, minus 288 MiB, so the sum now is the job's 800 MiB, `L` and the host term: 2560 MiB, the
-/// reading, where the flat bookings say 3 GiB. Both corrections fade ahead, so the sum rises as
-/// they do, to 1000 MiB less 68 thousandths of 200 MiB, `L` and 2048 MiB less 68 thousandths of
-/// 288 MiB, 3 161 263 703 bytes, at 48 s, the last two seconds the curve holds the job; at 50 s the
-/// job's curve ends and the total falls. The view says 2 684 354 560 now, 3 161 263 703 at most
-/// and 48 000 ms the first offset of it. Catches a figure handed from the reading or from the
-/// flat bookings, a report that is not subtracted from the host term, and a largest total or its
-/// offset taken at another point of the walk.
+/// Asserts the memory sum handed to `/metrics` charges a job at least its report, not the reading
+/// or the flat bookings: host `a`, judged by curve, holds a job of `flat` (one run of 1000 MiB for
+/// 60 s) 10 s old whose agent reports 800 MiB, 200 MiB below its curve, beside a lease that is no
+/// job of 2 GiB (`L`), and a reading of 2.5 GiB that saw the job. The host term is 2560 less 800
+/// less 2048 MiB, minus 288 MiB. The report is below the curve, so the job's term is its curve, 1000
+/// MiB, for the 50 s it has left: the sum now is 1000 MiB, `L` and the host term, 2760 MiB
+/// (2 894 069 760 bytes), where the flat bookings say 3 GiB. The host term fades ahead, so the sum
+/// rises to 1000 MiB, `L` and 2048 MiB less 68 thousandths of 288 MiB, 3 175 524 336 bytes, at 48 s,
+/// the last two seconds the curve holds the job; at 50 s the job's curve ends and the total falls.
+/// The view says 2 894 069 760 now, 3 175 524 336 at most and 48 000 ms the first offset of it.
+/// Catches a report that lowers the term below the curve (2560 MiB now), a figure handed from the
+/// reading or from the flat bookings, a report that is not subtracted from the host term, and a
+/// largest total or its offset taken at another point of the walk.
 #[test]
-fn the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_the_host_term() {
+fn the_memory_sum_handed_to_metrics_charges_a_job_its_curve_when_its_report_is_below_it() {
     let tables = Tables::new();
     let mut engine = judged_engine(Curves::On);
     teach_one(
@@ -546,12 +641,12 @@ fn the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_the_hos
     engine.walk_jobs(&[], &open, at(NOW_MS));
     let seen = engine.memory_shadow_view().unwrap().hosts[&host("a")];
     let expected = SumView {
-        now: 2_684_354_560,
-        max: 3_161_263_703,
+        now: 2_894_069_760,
+        max: 3_175_524_336,
         max_offset_ms: 48_000,
     };
     assert_eq!(seen.judged, Some(expected));
-    assert_eq!(seen.remaining_bytes, Some(3_161_263_703));
+    assert_eq!(seen.remaining_bytes, Some(3_175_524_336));
     assert_ne!(expected.now, 3 * GIB, "the flat bookings");
 }
 

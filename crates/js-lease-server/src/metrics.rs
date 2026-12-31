@@ -70,8 +70,12 @@
 //!   pressure and OOM events, its swap in use, its agent's version, start time and memory
 //!   (none of the three for a lost host) and the hosts kept empty, the ratios of the runs freed while serving
 //!   against what they booked (`js_run_*`, histograms with the buckets of
-//!   [`js_sched_placer::telemetry::FIT_BOUNDS_PERMILLE`]) and the checks of those runs
-//!   (`js_curve_checks_total` by `resource` and `status`).
+//!   [`js_sched_placer::telemetry::FIT_BOUNDS_PERMILLE`]), the checks of those runs
+//!   (`js_curve_checks_total` by `resource` and `status`), and what the class profiles hold
+//!   against their budget, a share of the server's memory limit (`js_profile_held_bytes`,
+//!   `js_profile_budget_bytes`, `js_profile_classes_dropped_total` by `reason`, and
+//!   `js_profile_over_budget` and `js_profile_over_budget_total`, which say the profiles hold more
+//!   than their budget because every class left is one a job names).
 //!   A scrape holds no lock of the
 //!   server's while it renders: the registry's is taken and dropped as `GET /v1/hosts`
 //!   takes it, and the job tables are read on the pool for blocking
@@ -89,18 +93,22 @@
 //!   `process_cpu_seconds_total`, `process_open_fds`, `process_resident_memory_bytes` and
 //!   `process_start_time_seconds`, so the server's memory growth and its restarts can be
 //!   measured. They carry no label.
+//! - **The program's build**, `js_build_info`, written last ([`build`]): one sample of 1 whose
+//!   labels are the server program's version and the commit it was built from.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a change of a host's start streak, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, an ended job's state and reason, a kind of memory kill and how its job came out, a
 //! decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
-//! placement pass's kind, a bucket bound and the version an agent reports for itself,
+//! placement pass's kind, a bucket bound, the version an agent reports for itself and the
+//! server program's own version and commit,
 //! and nothing else. The route takes no
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
 mod absent;
+mod build;
 mod class;
 mod ends;
 mod histogram;
@@ -203,6 +211,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A request of `route` was answered: it took `took` and spent `bill`; by default,
     /// nothing is counted.
     fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
+    /// A request of `route` was dropped before its answer (its client went away) after it had
+    /// run `took`; by default, nothing is counted.
+    fn request_abandoned(&self, _route: &str, _took: Duration) {}
     /// A placement pass of kind `pass` took `took`, and examined and placed `jobs`; by default,
     /// nothing is counted.
     fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration, _jobs: PassJobs) {}
@@ -450,6 +461,11 @@ impl Meter {
     /// Where the events go.
     pub(crate) fn sink(&self) -> &dyn MetricsSink {
         self.sink.as_ref()
+    }
+
+    /// The meter's clock now.
+    pub(crate) fn reading(&self) -> Duration {
+        self.monotonic.reading()
     }
 
     /// Runs `work`; what it returned and how long it took by the meter's clock.
@@ -864,6 +880,10 @@ impl MetricsSink for Recorder {
         self.requests.served(route, took, bill);
     }
 
+    fn request_abandoned(&self, route: &str, took: Duration) {
+        self.requests.abandoned(route, took);
+    }
+
     fn placement_pass_took(&self, pass: PlacementPass, took: Duration, jobs: PassJobs) {
         self.requests.placement_pass(pass, took, jobs);
     }
@@ -917,6 +937,10 @@ pub(crate) fn rendered(recorder: &Recorder) -> String {
 #[cfg(test)]
 #[path = "metrics/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "metrics/build_tests.rs"]
+mod build_tests;
 
 #[cfg(test)]
 #[path = "metrics/agent_tests.rs"]

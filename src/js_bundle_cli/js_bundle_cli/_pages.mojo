@@ -1,0 +1,137 @@
+# =============================================================================
+# _pages.mojo: the help pages of `js-bundle`, as clap prints them.
+#
+# Each constant is a file of crates/js-bundle-cli/tests/goldens/help, byte for byte; tests/test_help_goldens.mojo
+# holds every page to its golden. Clap derives these texts from the declaration of `cli.rs`; this port keeps the
+# result and not the derivation (the options and their texts change with the Rust declaration, and the golden test
+# of the Rust program holds that one to the same files).
+# =============================================================================
+
+comptime PAGE_TOP: StaticString = (
+    "`js-bundle`: pack a directory into a darwin bundle, print one, verify one, or push one to a registry.\n"
+    "\n"
+    "A bundle lives in an OCI image-layout directory (`oci-layout`, `index.json`, `blobs/sha256/`), and `push` puts one into a registry under a tag.\n"
+    "\n"
+    "Usage: js-bundle <COMMAND>\n"
+    "\n"
+    "Commands:\n"
+    "  pack     Packs directories into a bundle in a new layout directory and prints the manifest digest\n"
+    "  inspect  Prints a bundle's manifest and config\n"
+    "  verify   Checks a bundle: the manifest, every blob's digest and length, the media types, the config, and every layer extracted into a scratch directory under the format's rules\n"
+    "  push     Puts a bundle into a registry under a tag, and prints `pushed` or `unchanged` with the reference by digest. A tag that already names another manifest is refused and left as it is\n"
+    "  help     Print this message or the help of the given subcommand(s)\n"
+    "\n"
+    "Options:\n"
+    "  -h, --help\n"
+    "          Print help (see a summary with '-h')\n"
+    "\n"
+    "  -V, --version\n"
+    "          Print version\n"
+)
+"""The program's long help (`--help`, `help`)."""
+
+comptime PAGE_TOP_SHORT: StaticString = (
+    "`js-bundle`: pack a directory into a darwin bundle, print one, verify one, or push one to a registry\n"
+    "\n"
+    "Usage: js-bundle <COMMAND>\n"
+    "\n"
+    "Commands:\n"
+    "  pack     Packs directories into a bundle in a new layout directory and prints the manifest digest\n"
+    "  inspect  Prints a bundle's manifest and config\n"
+    "  verify   Checks a bundle: the manifest, every blob's digest and length, the media types, the config, and every layer extracted into a scratch directory under the format's rules\n"
+    "  push     Puts a bundle into a registry under a tag, and prints `pushed` or `unchanged` with the reference by digest. A tag that already names another manifest is refused and left as it is\n"
+    "  help     Print this message or the help of the given subcommand(s)\n"
+    "\n"
+    "Options:\n"
+    "  -h, --help     Print help (see more with '--help')\n"
+    "  -V, --version  Print version\n"
+)
+"""The program's short help (`-h`, and what a bare `js-bundle` prints on stderr)."""
+
+comptime PAGE_PACK: StaticString = (
+    "Packs directories into a bundle in a new layout directory and prints the manifest digest\n"
+    "\n"
+    "Usage: js-bundle pack [OPTIONS] --out <OUT> --name <NAME> --bundle-version <BUNDLE_VERSION> --os-version <OS_VERSION>\n"
+    "\n"
+    "Options:\n"
+    "      --out <OUT>\n"
+    "          The layout directory to make. It must not exist; its parent must. It is built in `.NAME.partial` beside it and renamed in; a run that is killed can leave both, and both are then removed by hand\n"
+    "      --name <NAME>\n"
+    "          The bundle's name: lowercase letters, digits, `.`, `_` and `-`\n"
+    "      --bundle-version <BUNDLE_VERSION>\n"
+    "          The bundle's version\n"
+    "      --os-version <OS_VERSION>\n"
+    "          The lowest macOS version the bundle runs on, `major.minor[.patch]`\n"
+    "      --tree <NAME=DIR>\n"
+    "          A tree: its name and the directory it is packed from. Repeat for more trees\n"
+    "      --license <NAME=SPDX>\n"
+    "          The SPDX licence expression of a tree. Every tree needs one\n"
+    "      --source-url <NAME=URL>\n"
+    "          The https URL of the source of a tree. Every tree needs one\n"
+    "      --annotation <KEY=VALUE>\n"
+    "          A manifest annotation, `KEY=VALUE`: a reverse-domain key such as `org.opencontainers.image.source` and a non-empty value. Repeat for more\n"
+    "      --entrypoint <NAME=PATH>\n"
+    "          A program a job names as `@bundle/NAME`: `NAME=${tree:TREE}/path`\n"
+    "      --env <OP:NAME=VALUE>\n"
+    "          An environment rule, `OP:NAME=VALUE` where OP is set, prepend, append or default. A name given with the same OP again adds a value to its rule\n"
+    "      --lock-env <NAME>\n"
+    "          Refuses a job's environment that sets this variable; the variable needs an `--env` rule\n"
+    "      --system-path\n"
+    "          The system directories follow the bundle's `PATH` entries\n"
+    "      --writable-tree <NAME>\n"
+    "          A tree that needs a writable clone. Discouraged\n"
+    "      --read <KIND>\n"
+    "          A read the tools need from the host: system-certs, timezone, resolver-config, sysctl-info or locale\n"
+    "      --network <NETWORK>\n"
+    "          The highest network level the tools need: off, loopback or on [default: off]\n"
+    "  -h, --help\n"
+    "          Print help\n"
+)
+"""The long and the short help of `pack`, which are one page."""
+
+comptime PAGE_INSPECT: StaticString = (
+    "Prints a bundle's manifest and config\n"
+    "\n"
+    "Usage: js-bundle inspect [OPTIONS] <LAYOUT>\n"
+    "\n"
+    "Arguments:\n"
+    "  <LAYOUT>  The layout directory\n"
+    "\n"
+    "Options:\n"
+    "      --digest <DIGEST>  The manifest digest. Without it the layout must list exactly one manifest\n"
+    "  -h, --help             Print help\n"
+)
+"""The long and the short help of `inspect`."""
+
+comptime PAGE_VERIFY: StaticString = (
+    "Checks a bundle: the manifest, every blob's digest and length, the media types, the config, and every layer extracted into a scratch directory under the format's rules\n"
+    "\n"
+    "Usage: js-bundle verify [OPTIONS] --scratch <SCRATCH> <LAYOUT>\n"
+    "\n"
+    "Arguments:\n"
+    "  <LAYOUT>  The layout directory\n"
+    "\n"
+    "Options:\n"
+    "      --digest <DIGEST>    The manifest digest. Without it the layout must list exactly one manifest\n"
+    "      --scratch <SCRATCH>  A directory to make and extract the layers into; it must not exist and is removed when the command ends\n"
+    "  -h, --help               Print help\n"
+)
+"""The long and the short help of `verify`."""
+
+comptime PAGE_PUSH: StaticString = (
+    "Puts a bundle into a registry under a tag, and prints `pushed` or `unchanged` with the reference by digest. A tag that already names another manifest is refused and left as it is\n"
+    "\n"
+    "Usage: js-bundle push [OPTIONS] --to <TO> <LAYOUT>\n"
+    "\n"
+    "Arguments:\n"
+    "  <LAYOUT>  The layout directory\n"
+    "\n"
+    "Options:\n"
+    "      --digest <DIGEST>                The manifest digest. Without it the layout must list exactly one manifest\n"
+    "      --to <TO>                        Where: `REGISTRY/REPOSITORY:TAG`, such as `ghcr.io/komira-ai/js/smoke:1`. Only this repository is reached\n"
+    "      --user <USER>                    The user the registry's token realm is asked for a push token as (with `--password-file`). Without both, the token is asked for anonymously\n"
+    "      --password-file <PASSWORD_FILE>  A file that holds the password or token of `--user`, one line (a trailing line end is dropped); `/dev/stdin` reads it from standard input. It goes to the registry's own token realm over https and nowhere else\n"
+    "      --plain-http                     Push over plain http, with no TLS: honoured only for a registry at `127.0.0.1` or `[::1]` with a port (one on this machine), and never with the credentials\n"
+    "  -h, --help                           Print help\n"
+)
+"""The long and the short help of `push`."""

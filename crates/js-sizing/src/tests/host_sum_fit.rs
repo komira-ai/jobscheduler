@@ -12,14 +12,15 @@ fn per_second(values: &[u64]) -> JobCurve {
 /// with a job reporting 1300 against a curve of 1000, 100 of leases and a host term of 50 totals
 /// 1450 for its first 2 s, so a job of 0, 500, 0 and 300 over 1 s points does not fit under 1900
 /// at its second point, whose total is 1450 at the start of the point, with the corrections there
-/// (300 + 50), and fits under 1950 (the last point sees only 1366). Catches a refusal that names a
-/// figure other than the point's own, or a point of 0 that is tested.
+/// (the report's 300 above the curve and the host's 50), and fits under 1950 (the last point sees
+/// 1438, the job's report held and the host term faded). Catches a refusal that names a figure
+/// other than the point's own, or a point of 0 that is tested.
 #[test]
 fn the_first_point_that_does_not_fit_is_named_with_its_figures() {
     let job = JobTerm::reported(JobCurve::held(1_000, 10_000), 1_300);
     let sum = HostSum::new(vec![job], 100, 50);
     assert_eq!(sum.total_at(0), 1_450);
-    assert_eq!(sum.total_at(2_000), 1_366);
+    assert_eq!(sum.total_at(2_000), 1_438);
     let new = per_second(&[0, 500, 0, 300]);
     let refused = sum.fit(&new, 0, 1_900).expect_err("1450 + 500 is over");
     assert_eq!(
@@ -214,8 +215,9 @@ fn the_earliest_start_is_found_beyond_128_seconds_and_a_job_that_cannot_fit_has_
     );
 }
 
-/// Asserts the earliest start is the first one the fit accepts over a host of jobs of two periods
-/// with corrections and a host term, checked at every millisecond for 40 s. Catches a candidate set
+/// Asserts the earliest start is the first one the fit accepts over a host of jobs of two periods,
+/// one held at its report where its curve is below it, and a host term, checked at every millisecond
+/// for 40 s. Catches a candidate set
 /// that misses a start where a point leaves a step of one of the terms.
 #[test]
 fn the_earliest_start_matches_the_fit_on_a_host_of_many_steps() {

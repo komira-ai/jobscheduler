@@ -1,3 +1,75 @@
 load("//:buildrules.bzl", "cargo_package")
 
-cargo_package(path = ".")
+# What this package reads beyond what buildrules gives each of its units, which a Buck2 action sees only when
+# declared: tests/fixtures.rs includes the stored-row fixtures.
+cargo_package(
+    path = ".",
+    extra_srcs = [
+        "tests/fixtures/ended_before.bin",
+        "tests/fixtures/ended_full.bin",
+        "tests/fixtures/hour.bin",
+        "tests/fixtures/profile.bin",
+        "tests/fixtures/tail_count.bin",
+        "tests/fixtures/tail_edges.bin",
+        "tests/fixtures/tail_sum.bin",
+    ],
+)
+
+# The stored ended-allocation rows `ended_before.bin` (a row from before the later slots, which ends after `used`) and
+# `ended_full.bin` (a row with every slot after `used`), which the Mojo package src/js_usage reads in its tests (its `test_data`); exported by
+# reference, so each stays at its path.
+export_file(
+    name = "tests/fixtures/ended_before.bin",
+    src = "tests/fixtures/ended_before.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)
+
+export_file(
+    name = "tests/fixtures/ended_full.bin",
+    src = "tests/fixtures/ended_full.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)
+
+# The stored row `hour.bin` (an hour row of the node series), which the Mojo package src/js_usage reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/hour.bin",
+    src = "tests/fixtures/hour.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)
+
+# The stored row `profile.bin` (a profile row), which the Mojo package src/js_usage reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/profile.bin",
+    src = "tests/fixtures/profile.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)
+
+# The stored tail rows `tail_count.bin` (a counter row holding 5), `tail_edges.bin` (the edges row of the edges of an earlier
+# release) and `tail_sum.bin` (the sum row holding -40 000), which the Mojo package src/js_usage reads in its tests
+# (its `test_data`); exported by reference, so each stays at its path.
+export_file(
+    name = "tests/fixtures/tail_count.bin",
+    src = "tests/fixtures/tail_count.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)
+
+export_file(
+    name = "tests/fixtures/tail_edges.bin",
+    src = "tests/fixtures/tail_edges.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)
+
+export_file(
+    name = "tests/fixtures/tail_sum.bin",
+    src = "tests/fixtures/tail_sum.bin",
+    mode = "reference",
+    visibility = ["//src/js_usage:"],
+)

@@ -9,7 +9,8 @@
 //!   the macOS first install is tested with.
 //! - [`server_image`]: the OCI image tar of `js-lease-server` for one Linux target.
 //! - [`blackbox_package`]: the address, SHA-256 and size of the release's linux-amd64 js-agent
-//!   package, which the black-box tests of the gate before the farm are run on in place of their pin.
+//!   package and of its js-lease-server tarball, which the black-box tests of the gate before the
+//!   farm are run on in place of their pins.
 //! - [`image_digest`]: the manifest digest of the release's linux-x86_64 image and the release's
 //!   addresses of it and its bundle, which the control plane's deploy of `js-server` is given.
 //! - [`turn`]: serializes the publish and deploy of the runs of `release.yml`: waits while an older

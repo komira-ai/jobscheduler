@@ -17,7 +17,6 @@
 use std::collections::BTreeMap;
 
 use js_jobs::{Booked, JobId, JobRecord};
-use js_sizing::faded;
 
 use super::super::Engine;
 use super::tests::{
@@ -123,13 +122,14 @@ fn twenty_test_compiles_hold_more_than_the_host_books_and_its_swap() {
 }
 
 /// Asserts a running compile of a key that has never run, 310 s old and holding 15,888 MiB (the
-/// farm's `test_run_sql_q6`), is charged what its sibling actions held at its age and after: its
-/// report, 15,888 MiB, now, as every sibling run still runs at its age, and the siblings' 15,360 MiB
-/// for the 290 s they run on (to 600 s), plus the 528 MiB beyond them faded; and nothing at the 290th
-/// second, past their end. Catches the kind's mean of 3,264 MiB charged for 62 s, which the farm
-/// logged as `charge=3112MiB held=15888MiB by=flat`.
+/// farm's `test_run_sql_q6`), is charged the larger of what its sibling actions held at its age
+/// and after and its report: the siblings' 15,360 MiB is below the 15,888 MiB it reports, so it is
+/// charged the report at 0, 10,000 ms, 62,000 ms and 289,999 ms ahead, for the 290 s the siblings
+/// run on (to 600 s), and nothing at the 290th second, past their end. Catches the kind's mean of
+/// 3,264 MiB charged for 62 s, which the farm logged as `charge=3112MiB held=15888MiB by=flat`, a
+/// report faded away to the siblings' figure after 62 s, and a report held past the curve's end.
 #[test]
-fn a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held() {
+fn a_compile_of_a_new_key_is_charged_its_report_while_its_sibling_actions_run() {
     let (mut engine, tables) = farm();
     let model = queued(&tables, "q6-model", "test_run_sql_q6");
     let held = (Some(&model), 4 * GIB);
@@ -148,17 +148,11 @@ fn a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held() {
     let held = charge(&engine, "a").unwrap();
     let job = JobId::parse("q6-on-a").unwrap();
     let term = |ms: u64| held.job_at(&job, ms).unwrap();
-    let beyond = i64::try_from(report - FULL_MIB * MIB).unwrap();
     assert_eq!(term(0), report);
-    assert_eq!(term(10_000), FULL_MIB * MIB + faded_to(beyond, 10_000));
-    assert_eq!(term(62_000), FULL_MIB * MIB);
-    assert_eq!(term(289_999), FULL_MIB * MIB);
+    assert_eq!(term(10_000), report);
+    assert_eq!(term(62_000), report);
+    assert_eq!(term(289_999), report);
     assert_eq!(term(290_000), 0);
-}
-
-/// `correction` faded to `ms` ahead, as the sum fades it, in bytes.
-fn faded_to(correction: i64, ms: u64) -> u64 {
-    u64::try_from(faded(correction, ms)).unwrap()
 }
 
 /// Asserts a host is not filled by compiles of keys that have never run: twenty of `sdk_exec`'s
@@ -247,12 +241,11 @@ fn charged_alone(
         .collect()
 }
 
-/// Asserts a key with a kept run of its own is charged its own row, not its target class's, while
-/// its own run ran, and its target class's past it: a coverage test compile of `sdk_exec` 310 s
-/// old, whose own run held 4,096 MiB for 400 s, is charged 4,096 MiB for its next 90 s, where its
-/// sibling actions held 15,360 MiB, and 15,360 MiB from there, what its sibling actions held at
-/// that age and what it is charged once it is that old. Catches the target class read ahead of
-/// the job's own class, and a job counted 0 past its own run though its siblings ran on.
+/// Asserts a key with a kept run of its own is charged its own row, not its target class's, and
+/// nothing past it: a coverage test compile of `sdk_exec` 310 s old, whose own run held 4,096 MiB
+/// for 400 s, is charged 4,096 MiB for its next 90 s, where its sibling actions held 15,360 MiB,
+/// and 0 from there, its siblings' 15,360 MiB not following. Catches the target class read ahead of
+/// the job's own class, and the target's long compiles charged past the job's own run.
 #[test]
 fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let (mut engine, tables) = farm();
@@ -260,7 +253,7 @@ fn a_key_with_a_run_of_its_own_is_charged_its_own_row() {
     let own = memory_run_of(&tables, ("q6-once", spec.clone()), (EVERY, &[4_096; 50]));
     assert!(engine.sizes().observe(&own, run_booking()));
     let jobs = charged_alone(&mut engine, &tables, spec, &[0, 89_999, 90_000]);
-    assert_eq!(jobs, [4_096 * MIB, 4_096 * MIB, FULL_MIB * MIB]);
+    assert_eq!(jobs, [4_096 * MIB, 4_096 * MIB, 0]);
 }
 
 /// Asserts a key whose target class has kept no run either is charged its kind's curve at its age:

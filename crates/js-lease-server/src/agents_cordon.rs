@@ -37,12 +37,14 @@ use std::time::Duration;
 
 use js_jobs::ScaleMark;
 use js_registry::{Cordoned, HostMark, NotHeld, Registry, Uncordoned};
+use js_state::postgres::on_reserve;
 use js_types::cordon::{self, Asker, Cordon, Cordoning, Uncordoning};
 use js_types::{Clock, CordonHolder, HostId};
 use tracing::{error, warn};
 
 use super::{Agents, CordonFault};
 use crate::error::StartupError;
+use crate::host_lane::on_host_lane;
 use crate::job_store::ServerJobs;
 use crate::util::blocking;
 
@@ -77,8 +79,9 @@ impl Agents {
     /// server serves ([`crate::agent_api::rows::refresh`], the one the hello reads them with),
     /// so that a request about the host is decided on what the store holds, and a host held by
     /// another server is not `404`. A host no row and no binding knows stays unheld, and a
-    /// server without the job tables decides on its registry alone. The caller holds
-    /// [`Agents::host_writes`].
+    /// server without the job tables decides on its registry alone. A caller that writes the
+    /// host holds [`Agents::host_writes`] (a host's read of itself does not), and every caller
+    /// runs it on the host lane ([`crate::host_lane`]).
     ///
     /// # Errors
     /// [`CordonFault::Unsaved`] when the rows could not be read: nothing is decided on less
@@ -176,6 +179,18 @@ impl Agents {
         lease: Duration,
         by: Asker,
     ) -> Result<Cordoned, CordonFault> {
+        // On the host lane: a host's own call waits for no thread and no connection that the
+        // rest of the server's store work holds ([`crate::host_lane`]).
+        on_host_lane(self.cordon_on_lane(host, lease, by)).await
+    }
+
+    /// [`Agents::cordon`], its store work on the host lane.
+    async fn cordon_on_lane(
+        self: &Arc<Self>,
+        host: &HostId,
+        lease: Duration,
+        by: Asker,
+    ) -> Result<Cordoned, CordonFault> {
         let gate = self.host_writes.lock().await;
         self.take_from_rows(host).await?;
         let (this, id) = (Arc::clone(self), host.clone());
@@ -201,6 +216,17 @@ impl Agents {
     ///
     /// As [`Agents::cordon`].
     pub(crate) async fn uncordon(
+        self: &Arc<Self>,
+        host: &HostId,
+        holder: Option<CordonHolder>,
+    ) -> Result<Uncordoned, CordonFault> {
+        // On the host lane: a host's own call waits for no thread and no connection that the
+        // rest of the server's store work holds ([`crate::host_lane`]).
+        on_host_lane(self.uncordon_on_lane(host, holder)).await
+    }
+
+    /// [`Agents::uncordon`], its store work on the host lane.
+    async fn uncordon_on_lane(
         self: &Arc<Self>,
         host: &HostId,
         holder: Option<CordonHolder>,
@@ -233,7 +259,9 @@ impl Agents {
     /// As [`Agents::cordon`], without the binding's write.
     pub(crate) fn cordon_now(&self, host: &HostId, lease: Duration) -> Result<(), CordonFault> {
         let _gate = self.host_writes.blocking_lock();
-        let decided = self.decide_cordon(host, lease, &Asker::Unnamed)?;
+        // Under the gate a host's own call waits for: its store work takes the store's
+        // reserve, as the host lane's does ([`crate::host_lane`]).
+        let decided = on_reserve(|| self.decide_cordon(host, lease, &Asker::Unnamed))?;
         self.registry.set_cordon(host, Some(&decided.cordon))?;
         Ok(())
     }
@@ -248,7 +276,8 @@ impl Agents {
             return;
         };
         let gate = self.host_writes.lock().await;
-        match blocking(move || jobs.cordons()).await {
+        // On the host lane, as everything under the gate ([`crate::host_lane`]).
+        match on_host_lane(blocking(move || jobs.cordons())).await {
             Ok(cordons) => self.registry.mirror_cordons(&cordons),
             Err(error) => {
                 self.errors.fetch_add(1, Ordering::SeqCst);

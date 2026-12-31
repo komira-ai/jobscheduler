@@ -22,8 +22,9 @@ pub const HOST_CPU_MILLIS: u64 = 88_000;
 pub const HOST_MEMORY_BYTES: u64 = 256 * GIB;
 
 /// The share of a host's memory the server books, in percent: the pool's
-/// `memory_schedulable_percent`, which the farm's pool file leaves at its default.
-pub const SCHEDULABLE_PERCENT: u64 = 90;
+/// `memory_schedulable_percent`, which the farm's pool file leaves at its default (100 since
+/// komira-ai/jobscheduler#1530; a server before it books 90, within every bound of this one).
+pub const SCHEDULABLE_PERCENT: u64 = 100;
 
 /// The CPU slack, in thousandths: the server's `--cpu-slack`, which the farm's command line leaves
 /// at its default of 1.1.

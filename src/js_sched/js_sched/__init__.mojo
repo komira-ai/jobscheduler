@@ -1,8 +1,9 @@
 """`js_sched`: the scheduler core of jobscheduler, in Mojo (docs/design/mojo-jobscheduler.md, section 2.3).
 
 The port of the Rust crate `js-sched` (crates/js-sched), in several steps. So far it holds its leases and fencing,
-its admission by load with time profiles, its load score, backfill, the walk of a queue in order, and the
-whole-host state that needs no scheduler.
+its admission by load with time profiles, its load score, backfill, the walk of a queue in order, the
+whole-host state that needs no scheduler, and pass 2 of the placement walk: which machine provider is asked for
+which offer (`acquire`), and what happens after a provider refuses (`failover`).
 Pure: it reads no clock, sleeps nowhere, opens no socket. Every time is a `FarmTime` the caller passes in.
 
 - `js_sched.fence`: `SelfFence`, the worker's self-fence clock, and the lease timing of `js_types.sched.fence`,
@@ -24,6 +25,10 @@ Pure: it reads no clock, sleeps nowhere, opens no socket. Every time is a `FarmT
 - `js_sched.queue`: the walk of a queue in order, with backfill (`walk_in_order`, `walk_on`, `Walked`), over what
   its caller says of the entries and hosts (`QueueBackfill`, `HostStart`).
 - `js_sched.whole`: whole-host placement that needs no scheduler (its `__init__` lists its modules).
+- `js_sched.acquire`: pass 2 of the placement walk, which machine provider is asked for which offer (`needs_acquire`,
+  `pick`, `AcquireInput`, `ProviderView`, `AcquireDecision`, `Waiting`, `Skip`, `SkipReason`).
+- `js_sched.failover`: `AcquireMemory`, what pass 2 does when a provider refuses an acquire and when it asks again.
+  Neither is re-exported at the root, as in the Rust crate: import them from their modules.
 - `js_sched.ordered`: `OrderedMap` and the sorted-list sets these modules keep their state in, for Rust's
   `BTreeMap` and `BTreeSet`.
 

@@ -1,9 +1,9 @@
 # =============================================================================
 # test_calls.mojo: `calls()`, the calls of `jobscheduler.v1.JobService` the
-# Rust generator js-job-surface wrote as a Mojo table (calls.mojo).
+# Rust generator js-job-surface writes as a Mojo table (calls.mojo).
 #
-# The table is the generator's rendering of the job service; its freshness is
-# held by the Rust test `mojo_tables_are_fresh` (crates/js-job-surface). These
+# The table is the generator's rendering of the job service, which the build
+# writes from the `.proto` files (crates/js-job-surface, `mojo_tables`). These
 # tests hold what a Mojo client reads from it: each call's gRPC path and
 # messages, in the definition's order, and the one retry key.
 # =============================================================================

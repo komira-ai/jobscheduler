@@ -17,12 +17,16 @@
 //!   that server's last write as that pass would have. No ended job is read: the rows are at
 //!   most one a key and one a class the history keeps, whatever the store's history, and the
 //!   history is bounded by the bytes it holds (`js_sizing::MAX_BYTES`,
-//!   `js_sizing::MAX_PINNED_BYTES`, `PROFILE_BYTES` in `sizes_profile_bound`).
+//!   `js_sizing::MAX_PINNED_BYTES`, and the profiles' budget in `sizes_profile_bound`, which the
+//!   rows a start loads are held to once read).
 //! - **A store with no head** (no server of this build wrote one) or one whose head this build
 //!   cannot read loads nothing: the start teaches the sizes from the ended jobs as before, and
 //!   writes what it sizes from, so the next start loads it.
 //!
-//! A row is named by its kind, `s` for a summary, `c` for a class's profiles, `m` for what its
+//! A row is named by its kind, `s` for a summary, `b` for the lower bounds beside it (a key whose
+//! recent runs were cancelled or lost after their memory was measured,
+//! [`js_sizing::Summary::encode_bounds`]; written with the summary, and deleted once it has none),
+//! `c` for a class's profiles, `m` for what its
 //! memory checks measured ([`js_sizing::StoredMemoryChecks`]), `t` for what its memory runs
 //! held span by span after 128 s ([`js_sizing::StoredTailSpans`]) and `r` for the series its CPU
 //! runs and its memory runs recorded ([`js_sizing::StoredRunCurves`]), all three written and
@@ -31,8 +35,12 @@
 //! next write, and so is a memory checks, spans or series row of a class with no row. A class with
 //! no memory checks row (a server of a build before it kept none) starts its memory checks'
 //! windows empty, and one with no spans row reads each of its memory runs at its peak after 128 s
-//! in every span it reached, until its runs are learned again. A build before the `m`, `t` or `r`
-//! kind reads such a row as one of no kind it writes, and deletes it.
+//! in every span it reached, until its runs are learned again. A build before the `m`, `t`, `r` or
+//! `b` kind reads such a row as one of no kind it writes, and deletes it. A `b` row is given to its
+//! key's summary once every row is read; one whose key has no summary, or that does not decode, is
+//! left out and deleted by the next write, and a summary with no `b` row (a build before it wrote
+//! the summary) has no bound, so a build before the kind reads the summaries this one writes and
+//! loses only the bounds.
 //!
 //! The `c`, `m` and `t` rows are written in the shapes the build before the `r` kind reads, so
 //! that build reads what this one writes and only loses the series. A class with no `r` row (a
@@ -64,6 +72,9 @@ const TAKE_TRIES: usize = 8;
 /// The first letter of a summary's row name.
 const SUMMARY: char = 's';
 
+/// The first letter of the row name of a summary's lower bounds.
+const BOUNDS: char = 'b';
+
 /// The first letter of a class's row name.
 const CLASS: char = 'c';
 
@@ -86,6 +97,8 @@ pub(super) struct Stored {
     writer: Option<Writer>,
     /// The keys whose summary has a row.
     summaries: BTreeSet<Key>,
+    /// The keys whose summary's lower bounds have a row.
+    bounds: BTreeSet<Key>,
     /// The keys whose class has a row of its profiles.
     classes: BTreeSet<Key>,
     /// The keys whose class has a row of what its memory checks measured.
@@ -139,6 +152,8 @@ pub(crate) struct Taken {
     started: StoreTime,
     write: SizesWrite,
     summaries: BTreeSet<Key>,
+    /// The keys whose lower bounds row it deletes, counted stored again if it does not commit.
+    bounds: BTreeSet<Key>,
     classes: BTreeSet<Key>,
     unread: BTreeSet<String>,
 }
@@ -186,6 +201,9 @@ struct Rows {
     profiles: Profiles,
     summary_keys: BTreeSet<Key>,
     class_keys: BTreeSet<Key>,
+    /// What the lower bounds rows held, until every row is read ([`Rows::settle`]).
+    bounds: BTreeMap<Key, Vec<u8>>,
+    bounds_keys: BTreeSet<Key>,
     /// What the memory checks rows held, until every row is read ([`Rows::settle`]).
     memory: BTreeMap<Key, StoredMemoryChecks>,
     memory_keys: BTreeSet<Key>,
@@ -201,8 +219,8 @@ struct Rows {
 }
 
 impl Rows {
-    /// Takes the row `name` holding `bytes`: a summary, a class's profiles, its memory checks, its
-    /// spans or its series, or a row that does not decode.
+    /// Takes the row `name` holding `bytes`: a summary, its lower bounds, a class's profiles, its
+    /// memory checks, its spans or its series, or a row that does not decode.
     fn take(&mut self, name: String, bytes: &[u8]) {
         let parsed = parse_name(&name);
         let taken = match parsed {
@@ -210,6 +228,7 @@ impl Rows {
                 let taken = self.summaries.insert_encoded(&key, bytes).is_ok();
                 taken.then(|| self.summary_keys.insert(key))
             }
+            Some((BOUNDS, key)) => Some(self.bounds.insert(key, bytes.to_vec()).is_none()),
             Some((CLASS, key)) => StoredClass::decode(bytes).map(|class| {
                 self.profiles
                     .insert(key.clone(), ClassProfile::of_stored(class));
@@ -232,8 +251,17 @@ impl Rows {
     /// Gives each class read the memory checks, the spans and the series its rows held, once every
     /// row is read, the series completed from its profiles and spans (a class with no series row
     /// has them converted); a memory checks, spans or series row of a class with no row is left
-    /// out, and deleted by the next write.
+    /// out, and deleted by the next write. Gives each summary read the lower bounds its row held;
+    /// a lower bounds row of a key with no summary, or that does not decode, is left out, and
+    /// deleted by the next write.
     fn settle(&mut self) {
+        for (key, bytes) in std::mem::take(&mut self.bounds) {
+            if self.summaries.insert_encoded_bounds(&key, &bytes).is_ok() {
+                self.bounds_keys.insert(key);
+            } else {
+                self.unread.insert(row_name(BOUNDS, &key));
+            }
+        }
         for (key, checks) in std::mem::take(&mut self.memory) {
             if self.profiles.take_memory(&key, checks) {
                 self.memory_keys.insert(key);
@@ -282,6 +310,7 @@ impl JobSizes {
         let unread = std::mem::take(&mut self.stored.unread);
         let mut rows: Vec<(String, Option<Vec<u8>>)> =
             unread.iter().map(|name| (name.clone(), None)).collect();
+        let bounds = bounds_rows(&summaries, (&mut self.stored.bounds, sizing), &mut rows);
         let summaries = changed_rows(
             (summaries, &mut self.stored.summaries, sizing.len()),
             (SUMMARY, |key| sizing.get(key).is_some()),
@@ -336,6 +365,7 @@ impl JobSizes {
                 after: writer.after,
             },
             summaries,
+            bounds,
             classes,
             unread,
         })
@@ -357,6 +387,7 @@ impl JobSizes {
             .changed_summaries
             .extend(taken.summaries.iter().cloned());
         stored.changed_classes.extend(taken.classes.iter().cloned());
+        stored.bounds.extend(taken.bounds.iter().cloned());
         stored.unread.extend(taken.unread.iter().cloned());
     }
 
@@ -396,6 +427,7 @@ impl JobSizes {
             after: stored.map(|stored| stored.version),
         });
         self.stored.summaries.extend(rows.summary_keys);
+        self.stored.bounds.extend(rows.bounds_keys);
         self.stored.classes.extend(rows.class_keys);
         self.stored.memory.extend(rows.memory_keys);
         self.stored.spans.extend(rows.spans_keys);
@@ -410,13 +442,18 @@ impl JobSizes {
     fn hold(&mut self, rows: Rows, live: BTreeMap<JobId, Booked>, writer: Option<Writer>) {
         self.summaries = rows.summaries;
         let keeps_profiles = self.profiles.is_some();
-        if keeps_profiles {
-            self.profiles = Some(rows.profiles);
+        // The loaded profiles are held to the budget of those they replace, and count what goes
+        // on their counters.
+        if let Some(replaced) = self.profiles.as_ref() {
+            let mut profiles = rows.profiles;
+            profiles.carry_from(replaced);
+            self.profiles = Some(profiles);
         }
         self.live = live.clone();
         self.stored = Stored {
             writer,
             summaries: rows.summary_keys,
+            bounds: rows.bounds_keys,
             classes: rows.class_keys,
             memory: rows.memory_keys,
             spans: rows.spans_keys,
@@ -433,6 +470,35 @@ impl JobSizes {
             ..Stored::default()
         };
     }
+}
+
+/// Adds to `rows` the lower bounds row of each key of `changed` whose summary in `sizing` has a
+/// bound, and a deletion for each key of `stored` (the keys whose bounds have a row) whose summary
+/// is gone or has none, and counts them in `stored`; answers the keys whose row it deletes, to
+/// count stored again if the write does not commit. A key with neither a bound nor a row writes
+/// nothing: most keys have no bound, and a summary's write deletes no row it never had.
+fn bounds_rows(
+    changed: &BTreeSet<Key>,
+    (stored, sizing): (&mut BTreeSet<Key>, &Summaries),
+    rows: &mut Vec<(String, Option<Vec<u8>>)>,
+) -> BTreeSet<Key> {
+    for key in changed {
+        if let Some(bytes) = sizing.get(key).and_then(Summary::encode_bounds) {
+            stored.insert(key.clone());
+            rows.push((row_name(BOUNDS, key), Some(bytes)));
+        }
+    }
+    let bound = |key: &Key| sizing.get(key).and_then(Summary::memory_lower_bound);
+    let gone: BTreeSet<Key> = stored
+        .iter()
+        .filter(|key| bound(key).is_none())
+        .cloned()
+        .collect();
+    for key in &gone {
+        stored.remove(key);
+        rows.push((row_name(BOUNDS, key), None));
+    }
+    gone
 }
 
 /// Adds to `rows` the row of each key of `changed` (`encode` gives its bytes, `None` for a key no
@@ -528,6 +594,10 @@ impl SchedPlacer {
             stored
                 .unread
                 .extend(rows.summary_keys.iter().map(|key| row_name(SUMMARY, key)));
+            let bounds = rows.bounds_keys.iter();
+            stored
+                .unread
+                .extend(bounds.map(|key| row_name(BOUNDS, key)));
             stored
                 .unread
                 .extend(rows.class_keys.iter().map(|key| row_name(CLASS, key)));
@@ -613,3 +683,11 @@ mod tests;
 #[cfg(test)]
 #[path = "sizes_stored_curves_tests.rs"]
 mod curves_tests;
+
+#[cfg(test)]
+#[path = "sizes_stored_bounds_tests.rs"]
+mod bounds_tests;
+
+#[cfg(test)]
+#[path = "sizes_stored_budget_tests.rs"]
+mod budget_tests;

@@ -121,18 +121,23 @@ next push that ships code. Nothing runs on a timer.
    service `js-server` on the update coordinator and waits for it to converge.
 8a. `blackbox`, the gate before the farm: the black-box tests of the release, the published bytes
    started and driven from outside, after `publish`. They are one Buck2 target, `//:blackbox` (a
-   `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository:
-   the update hook's prepare, the install smoke, the released agent, the update hook, and the
-   released server's placement, restart and queue, below),
+   `test_suite` in the root `BUCK` file whose `tests` are every `blackbox_test` of the repository
+   but those held out while the released server fails them: the update hook's prepare, the
+   install smoke, the released agent, the update hook, and the released server's placement, restart
+   and queue, below; its recorded-load test is held out, in `BLACKBOX_HELD_TESTS` and the suite
+   `//:blackbox_held` that runs it by name, until komira-ai/jobscheduler#1591 is fixed),
    named in `release.yml` alone: `blackbox` calls `farm.yml`, whose last step runs `buck2 test` of
    that target on the build farm in place of `buck2 build //:ci`, with `local: 0`
    ([farm.md](farm.md)), on the release's own js-agent package: `blackbox-package` reads its
    address, SHA-256 and size from the files `publish` uploaded (`cargo xtask release
    blackbox-package`, the package held to `SHA256SUMS`), and the step passes them as
    `-c blackbox.js_agent_url=... -c blackbox.js_agent_sha256=... -c blackbox.js_agent_size=...`,
-   which each test of the agent runs on in place of the package it pins (the server's tests run on
-   the server release they pin: the `js_agent` values change no other package). A test that fails
-   fails the step.
+   which each test of the agent runs on in place of the package it pins, and, the same way, the
+   release's own js-lease-server tarball as `-c blackbox.js_lease_server_url=...
+   -c blackbox.js_lease_server_sha256=... -c blackbox.js_lease_server_size=...`, which each test of
+   the server in the suite (its restart and queue) runs on in place of the server release it pins
+   (`blackbox-package` holds the tarball to `SHA256SUMS` too, and gives all six values or none).
+   A test that fails fails the step.
    `cp-deploy-digest` (step 9) and `desired` (step 10) need it to pass, so a red black-box test
    tells the farm nothing, `release-red` (step 11) reports it, and the next fix is the next
    release. The black-box tests that are jobs of the release are the two others `blackbox` needs,
@@ -323,7 +328,7 @@ control and its files back:
 | `/usr/lib/systemd/system/js-agent-crun.service` | 0644 | `packaging/js-agent/deb/js-agent-crun.service`, the agent run with crun |
 | `/usr/lib/systemd/system/js-agent-crun-gpu.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-gpu.service`, the oneshot that writes the GPU drop-in |
 | `/usr/lib/systemd/system/js-agent-crun-scratch.service` | 0644 | `packaging/js-agent/deb/js-agent-crun-scratch.service`, the oneshot that makes and mounts the scratch filesystem, or takes the one there |
-| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory settings of the unit's slice: `MemoryMax=85%` on the jobs together and `MemoryMin=512M` for the agent |
+| `/usr/lib/systemd/system/jobscheduler.slice.d/10-js-agent.conf` | 0644 | `packaging/js-agent/deb/jobscheduler-slice.conf`, the memory setting of the unit's slice: `MemoryMin=512M` for the agent, and no memory limit on the jobs |
 | `/usr/lib/tmpfiles.d/js-agent-crun.conf` | 0644 | `packaging/js-agent/deb/tmpfiles.conf`, the directories of the unit, the package's one tmpfiles.d file |
 | `/usr/lib/sysusers.d/js-agent.conf` | 0644 | `packaging/js-agent/deb/sysusers.conf`, the job user `jsjob` of the unit and the VM user `jsvm` |
 | `/usr/lib/systemd/system/js-agent.service` | 0644 | `packaging/js-agent/js-agent.service`, the agent run through Docker or Podman on a host without hostkeeper |
@@ -342,7 +347,10 @@ The package is `js-agent`, version `X.Y.Z`, architecture `amd64` or `arm64`. Its
 one maintainer script, `postinst` (`packaging/js-agent/deb/postinst`), runs to make the job user
 from the package's sysusers file and to give it a subordinate uid and gid range where it has none
 (`packaging/js-agent/deb/README.md`), which the update hook's `prepare` of a first install also makes,
-with the same rules; nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
+with the same rules. On `configure` on a host booted with systemd it also runs `systemctl daemon-reload`
+and then `systemctl set-property --runtime jobscheduler.slice MemoryMax=infinity`, which clears the
+`MemoryMax=85%` an older package's drop-in gave the running slice (gone at the next boot, when the
+drop-in, with no limit, applies); a call that fails is said on standard error and fails nothing. Nothing enables or starts its units. The release's amd64 package, made with `--vm`, also carries the VM files
 (the last six rows), also depends on `e2fsprogs` (`mkfs.ext4` makes each run's disks), and conflicts with and
 replaces `js-vm-payload`, the separate package it supersedes; its `postinst` checks, on `configure`, the SHA-256 of every
 store file against `/usr/share/js-agent/vm/SHA256SUMS` and fails the install naming a file that differs. After writing the package
@@ -896,34 +904,51 @@ own package.
 
 ## The black-box tests of the released server's placement
 
-`//crates/js-server-blackbox:placer` and `//crates/js-server-blackbox:restart` are `blackbox_test`s
-of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
-release tarball (pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
+`//crates/js-server-blackbox:placer`, `//crates/js-server-blackbox:recorded` and
+`//crates/js-server-blackbox:restart` are `blackbox_test`s of the released js-lease-server: `buck2 test` runs each on the build farm, where the server's
+release tarball (the release's own in a release's `blackbox` job, and otherwise the release
+pinned in `crates/js-server-blackbox/BUCK`) and a Postgres (the theseus-rs build of
 PostgreSQL 16, pinned there too), each written again as a Debian package by the target's packer
 (`tests/bin/pack.rs`), are unpacked onto the farm's base image. The test's driver, the binary
-`js-server-blackbox-placer` or `js-server-blackbox-restart` (`tests/bin/placer.rs`,
-`tests/bin/restart.rs`, sharing `tests/bin/driver/`), runs with the root as its one argument; the
+`js-server-blackbox-placer`, `js-server-blackbox-recorded` or `js-server-blackbox-restart`
+(`tests/bin/placer.rs`, `tests/bin/recorded.rs`, `tests/bin/restart.rs`, sharing
+`tests/bin/driver/`), runs with the root as its one argument; the
 test is its exit status. A run of another release passes its tarball in place of
 the pin with `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
 -c blackbox.js_lease_server_size=...`.
 
 The driver starts the released server as a child process with the control host's command line
 (`crates/js-blackbox/farm/js-server.args`) over the Postgres, which it starts beside it, and is
-everything else the server talks to: three stand-in agents on the agent wire (hosts of 88 cores and
-256 GiB that run nothing and report, when each job's run is over, the CPU and memory its replay
-profile says it measured), and the client that submits jobs on the job service's gateway. No other
+everything else the server talks to: three stand-in agents on the agent wire (hosts that run
+nothing and report, when each job's run is over, the CPU and memory it measured), and the client
+that submits jobs on the job service's gateway. In `placer` and `restart` the hosts have 88 cores
+and 256 GiB and each job measures what its replay profile says. In `recorded` they are the three
+hosts of the farm's recorded runs, `host-1` to `host-3`, with the cores, memory and swap the file
+records (`crates/js-cpu-replay/tests/fixtures/placement.runs.gz`, the file the placement replay
+gate replays, read with its own reader); each job is one recorded run, submitted at its recorded
+time with the classes the farm's client named, and its stand-in reports, while it runs, the memory
+its recorded series held at its age and the host's load from them, and at its end its recorded CPU
+and memory series. No other
 program of this repository runs.
 
 | Test | Passes when |
 |---|---|
-| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most four young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the largest total of the server's own CPU sum of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `placer` | after four classes are taught through ended runs (a heavy-tail CPU class, a bimodal memory class in chunks, a young class of ten runs, small jobs), three bursts each more than the hosts hold are placed with no placement breaking a bound when it reaches its stand-in (a heavy-tail job booked at most its class's mean, not its peaks; a bimodal job booked between its heavy runs' peak and that peak with its margin; at most five young jobs on a host; the peaks of each host's jobs within its bookable memory; the CPU its jobs are expected to use within its cores times the slack and one peak; the largest total of the server's own CPU sum of each host within its cores times the slack), every burst job ended successfully, and the server's queue was seen holding a job during each burst |
+| `recorded` | the farm's recorded evening burst (19:19Z to 19:36Z on its second day, when the farm's own placement held every host above its memory, two for minutes), after the last 64 runs of each of its classes, target classes and kinds ended before it are taught: its runs are submitted at their recorded times, and wherever the server starts them no host holds more than its memory for more than 30 s, or more than its memory and swap together at any second, and the server has started nine in ten of the runs the farm had started by the burst's close |
 | `restart` | with six classes of 12 runs each ended and then 10,500 more runs (more than the 10,000 newest a server before komira-ai/jobscheduler#1327 read at its start), `js_curve_classes{state="curve"}` and the booking of a probe of one of those classes are the same at the server's first readiness after a SIGTERM and a start over the same store as before it, and every job submitted across the restart ended successfully |
 
-`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile. The
-targets are gate tests (the suite `//:blackbox`, step 8a), on the server release they pin. `restart`
-runs for 5 to 8.5 minutes on the farm, most of it the 10,500 filler runs, so `blackbox` gives each test
-of the suite 30 minutes in buck2's test runner (`-- --timeout 1800`; [farm.md](farm.md), "Time
-limits").
+`crates/js-server-blackbox/src/lib.rs` gives the bounds and how each follows from the profile.
+`placer` and `restart` are gate tests (the suite `//:blackbox`, step 8a), on the release's own
+server. `recorded` is held out while the server fails it (komira-ai/jobscheduler#1591: one pass
+places a new target's compiles, booked at their kind's short runs, together on a host, which then
+stands above its memory for about 150 s; [curve-sum.md](design/curve-sum.md), section 9):
+`buck2 test //:blackbox_held` runs it by name, and no release waits for it. `restart`
+runs for 5 to 8.5 minutes on the farm, most of it the 10,500 filler runs, and `recorded` plays
+its burst for 17 minutes in real time after its teaching, so `blackbox` gives each test of the
+suite 30 minutes in buck2's test runner (`-- --timeout 1800`; [farm.md](farm.md), "Time
+limits"); a run of `recorded` by hand needs the same flag, buck2's default of 10 minutes being
+shorter than its burst. A stand-in of `recorded` takes a stop of a job whose recorded run has not
+ended as a breach, as `placer`'s do: the recorded runs ran to their end on the farm.
 
 ## The black-box test of the update hook
 
@@ -1038,11 +1063,12 @@ runs beside the agent.
 | Test | Passes when |
 |---|---|
 | `//crates/js-blackbox:memory_reading` (4 GiB) | with each of three files bound over `/proc/meminfo` in turn while the agent runs (`crates/js-blackbox/src/meminfo.rs`: 256 GiB with 18 GiB of reclaimable slab, its twin with none, and slab larger than what is left), every heartbeat's `host_nonfile_bytes` is exactly `MemTotal - MemFree - (Buffers + Cached - Shmem) - SReclaimable`, never below 0, for the file bound (or the one before, until that reading has come), and three heartbeats carry each. An agent that counts the reclaimable slab as held fails it |
-| `//crates/js-blackbox:slice_containment` (12 GiB) | five jobs of one class, each booking 1 GiB and touching 3 GiB, run while a unit outside the slice holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` is below the guest's memory, no read of its `memory.current` (one each 100 ms while the jobs run) nor its `memory.peak` goes over it, its `oom_kill` grows, every OOM kill the kernel logs is at the slice's limit of a process in the slice, the agent reports a kill for the host's memory for each lease killed and the test's stop for every other job, and keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never killed or restarted. A package without the slice drop-in fails it |
+| `//crates/js-blackbox:slice_containment` (4 GiB) | on a guest given a 2 GiB swap file and zswap (on, its pool at most 10% of memory), four jobs, each booking 512 MiB and touching 1 GiB (three of every four pages random, which zswap cannot keep), run until together they hold all they touched and then on, while a unit outside the slice, with `MemoryMin=` above its block (and its slice too), holds 256 MiB of patterned memory (`crates/js-blackbox/src/slice.rs`): the slice's `memory.max` reads `max` and the agent's `actions/memory.zswap.writeback` reads 1, zswap held some of the jobs' memory and the swap file some (each read every 100 ms), the slice's `oom` and `oom_kill` do not grow and the kernel logs no OOM kill, every job ends by the test's stop, the agent keeps beating, never restarted; and the unit outside ends with its every page as it wrote it, never swapped out, killed or restarted. A package whose drop-in sets `MemoryMax=`, or whose agent turns zswap writeback off, fails it |
 
 `tests/host_contract.rs` holds the slice test's sizes to the package's drop-in and to the VM the
-BUCK file books: one job's touch fits under the limit, the five together do not, and their
-bookings do. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
+BUCK file books: the drop-in sets no `MemoryMax=`, the four jobs together touch more than the
+guest's memory and, with the unit outside and the guest's own allowance, less than its memory and
+its swap file, and their bookings fit in its memory. A VM test is incompatible on a farm that books no VM (`[buildrules_re] vm_properties`
 unset), so the root BUCK file lists the two apart (`BLACKBOX_VM_TESTS`) and the suite `//:blackbox`
 names them only where the farm books VMs (buildrules' `vm_booking_configured()`); there they are
 the gate's tests too (step 8a). The guest image is pinned: a host boots only an image it holds, so
@@ -1142,7 +1168,8 @@ The pass conditions are the header of `crates/js-blackbox/src/downloads.rs`; its
 js-lease-server: its queue order, its backfill and its store's cost, read only through what it
 serves (the job API, the agents' wire and `/metrics`). `buck2 test` runs it on the build farm, on the
 farm's base image, with two packages unpacked onto it: the server read out of its release archive
-(pinned to a release in `crates/js-queue-blackbox/BUCK`; another release's archive is passed with
+(the release's own in a release's `blackbox` job, and otherwise pinned to a release in
+`crates/js-queue-blackbox/BUCK`; another release's archive is passed with
 `-c blackbox.js_lease_server_url=... -c blackbox.js_lease_server_sha256=...
 -c blackbox.js_lease_server_size=...`), and buildrules' pinned Postgres with its `pg_run`. Both are
 written as a build by the crate's packer (`tests/bin/pack.rs`). The driver, the binary
@@ -1162,7 +1189,7 @@ scripted fixture of the agents' wire with a certificate the driver mints, not th
 The red runs it is held to are the releases before each fix: v0.1.562 (no job classes: it refuses the
 configuration's `class`), v0.1.568 (no backfill: no small job is placed while the big one waits) and
 v0.1.487 (a thread for each Postgres statement, and none of the counters). It is one of the gate's
-tests (the suite `//:blackbox`, step 8a), on the server release it pins.
+tests (the suite `//:blackbox`, step 8a), on the release's own server.
 
 ## The smoke bundle
 
