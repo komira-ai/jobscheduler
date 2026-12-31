@@ -207,6 +207,9 @@ pub(crate) trait MetricsSink: Send + Sync + std::fmt::Debug {
     /// A request of `route` was answered: it took `took` and spent `bill`; by default,
     /// nothing is counted.
     fn request_served(&self, _route: &str, _took: Duration, _bill: Bill) {}
+    /// A request of `route` was dropped before its answer (its client went away) after it had
+    /// run `took`; by default, nothing is counted.
+    fn request_abandoned(&self, _route: &str, _took: Duration) {}
     /// A placement pass of kind `pass` took `took`, and examined and placed `jobs`; by default,
     /// nothing is counted.
     fn placement_pass_took(&self, _pass: PlacementPass, _took: Duration, _jobs: PassJobs) {}
@@ -454,6 +457,11 @@ impl Meter {
     /// Where the events go.
     pub(crate) fn sink(&self) -> &dyn MetricsSink {
         self.sink.as_ref()
+    }
+
+    /// The meter's clock now.
+    pub(crate) fn reading(&self) -> Duration {
+        self.monotonic.reading()
     }
 
     /// Runs `work`; what it returned and how long it took by the meter's clock.
@@ -866,6 +874,10 @@ impl MetricsSink for Recorder {
 
     fn request_served(&self, route: &str, took: Duration, bill: Bill) {
         self.requests.served(route, took, bill);
+    }
+
+    fn request_abandoned(&self, route: &str, took: Duration) {
+        self.requests.abandoned(route, took);
     }
 
     fn placement_pass_took(&self, pass: PlacementPass, took: Duration, jobs: PassJobs) {
