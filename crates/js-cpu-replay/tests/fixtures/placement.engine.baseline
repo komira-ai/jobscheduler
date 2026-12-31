@@ -1,12 +1,11 @@
 # The placement replay gate's baseline for the engine compiles (docs/design/placement-replay.md,
 # section 4): no host's real memory above its capacity, which the placer before the engine compiles'
-# fix does not meet. Its other figures are those of that placer's replay with nothing held outside
-# the jobs, until the fix writes the figures its own run prints.
+# fix does not meet. Its other figures are 0 until the fix writes the figures its own run prints.
 over_memory_host_secs 0
 most_over_memory_mib 0
 over_swap_host_secs 0
-over_cpu_host_secs 5920
-room_job_secs 173040
-wait_job_secs 247788
+over_cpu_host_secs 0
+room_job_secs 0
+wait_job_secs 0
 never_placed 0
-makespan_secs 6635
+makespan_secs 0

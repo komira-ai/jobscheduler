@@ -68,9 +68,10 @@ const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.run
 /// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
 
-/// The farm's recorded runs of the engine compiles that went to swap: every Linux x86-64 host of
-/// the pool that ran work, the runs they ran from 2026-12-30 19:00Z to 21:30Z, and the runs from
-/// 03:00Z that teach the placer (the design page, section 6).
+/// The farm's recorded runs of the engine compiles that went to swap: the three hosts of the pool
+/// whose runs held the most memory together in the window, the compiles' host among them, the runs
+/// they ran from 2026-12-30 19:00Z to 21:30Z, and the runs from 03:00Z that teach the placer (the
+/// design page, section 6).
 const ENGINE_RECORDED: &[u8] = include_bytes!("fixtures/placement.engine.runs.gz");
 
 /// The figures the replay of the engine compiles gives, which the gate holds it to: no host's
@@ -124,9 +125,9 @@ const CANCELLED_FARM: Settings = Settings {
 /// What each host of the engine compiles' part holds outside its jobs, in bytes: 26 GiB. It is a
 /// stand-in, not the reading of 20:52Z, which no record keeps: the reading of a host of 250.5 GiB
 /// that was in swap, taken on 2026-12-30 at 23:15Z, after the window, as the agent measures it (the
-/// host's non-file memory less what its jobs' group holds of it). That day's hosts of 250.5 GiB
-/// read 18.0 to 20.4 GiB with nothing in swap and 25.3 to 35.1 GiB in swap; those of 346 and
-/// 376.5 GiB 13.1 to 13.8 GiB. The one figure stands for every host of the part.
+/// host's non-file memory less what its jobs' group holds of it). That day's hosts of 250.5 GiB,
+/// the part's three among them, read 18.0 to 20.4 GiB with nothing in swap and 25.3 to 35.1 GiB
+/// in swap.
 const ENGINE_NONJOB: u64 = 26 * GIB;
 
 /// The settings of the replay of [`ENGINE`]: the farm's, each host holding [`ENGINE_NONJOB`]
@@ -500,7 +501,8 @@ fn runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill() {
 }
 
 /// The made-up replay of one run at the window's start that asks for 1 GiB and holds it for a
-/// minute, on hosts that hold `nonjob_bytes` outside their jobs.
+/// minute, on two hosts of 64 GiB with no cap on their jobs that hold `nonjob_bytes` outside
+/// their jobs.
 fn one_gib_run_beside(nonjob_bytes: u64) -> Report {
     let one = Run {
         asked_milli: 1000,
@@ -511,13 +513,23 @@ fn one_gib_run_beside(nonjob_bytes: u64) -> Report {
         nonjob_bytes,
         ..MADE_UP
     };
-    replay(&runs_of(Vec::new(), vec![one]), settings)
+    // Hosts that cap their jobs at their memory are charged nothing outside the jobs (the memory
+    // they offer is the jobs' slice): these cap nothing.
+    let uncapped = Host {
+        memory_cap_bytes: None,
+        ..small_host()
+    };
+    let runs = Runs {
+        hosts: vec![uncapped, uncapped],
+        ..runs_of(Vec::new(), vec![one])
+    };
+    replay(&runs, settings)
 }
 
 #[test]
 fn a_host_s_memory_outside_its_jobs_counts_in_its_real_memory_against_its_capacity() {
     // 65 GiB outside the jobs of a 64 GiB host: each host stands 1 GiB above its capacity with no
-    // run on it, and the run never fits.
+    // run on it, and the placer, which charges that reading, never places the run.
     let over = one_gib_run_beside(65 * GIB);
     assert_eq!((over.placed, over.never_placed), (0, 1), "{over}");
     for host in &over.hosts {
@@ -545,8 +557,9 @@ fn a_host_s_memory_outside_its_jobs_counts_in_its_real_memory_against_its_capaci
 
 #[test]
 fn a_run_the_memory_outside_the_jobs_leaves_no_room_for_waits_with_no_room_counted() {
-    // 63.5 GiB outside the jobs of a 64 GiB host leaves no host room for the run's 1 GiB, so the
-    // placer never places it, and the hindsight finds no host that could have taken it either.
+    // 63.5 GiB outside the jobs of a 64 GiB host leaves no host room for the run's 1 GiB: the
+    // placer, which charges that reading, never places it, and the hindsight finds no host that
+    // could have taken it either.
     let report = one_gib_run_beside(63 * GIB + 512 * MIB);
     assert_eq!((report.placed, report.never_placed), (0, 1), "{report}");
     assert_eq!(report.over_memory_secs(), 0, "{report}");

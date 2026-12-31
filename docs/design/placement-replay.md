@@ -172,8 +172,7 @@ prints them, in that file's format, when it fails) and says in its body why they
 of the day run in parallel in about 19 minutes (1,121 s for the test binary at the baseline's commit); the made-up cases
 take a few seconds. The incident's part (section 6) takes about 12 minutes on its own, on one core of a build host.
 With it, the test is longer: the PR check of the commit that added it waited on the test alone for 48 minutes (the
-build's log, from its first wait line on the test to its last). With the engine compiles' part (section 6) as well, the
-test binary ran 2,980 s on the farm (its own summary line), on the placer before the engine compiles' fix. Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
+build's log, from its first wait line on the test to its last). Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
 night part at the baseline's commit (100 in the evening), where the farm had 1,238 waiting at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
 build, it would take hours, so their nextest runs leave the parts out (`.config/nextest.toml`'s default filter, by the
@@ -347,25 +346,29 @@ host 1, none above capacity plus swap, and keeps runs waiting with room for less
 `placement.incident.baseline` holds the figures of the placer with all four. The part holds the placer to the farm's load
 of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
 
-**The engine compiles that went to swap** have a file of their own (`placement.engine.runs.gz`, 28 MB compressed;
-218,406 runs on 14 hosts) and a part of their own, 2026-12-30 20:00Z to 21:30Z (opening at 19:00Z), held to
+**The engine compiles that went to swap** have a file of their own (`placement.engine.runs.gz`, 7.1 MB compressed;
+55,518 runs on 3 hosts) and a part of their own, 2026-12-30 20:00Z to 21:30Z (opening at 19:00Z), held to
 `placement.engine.baseline`. On the farm, eight engine compiles were placed on one host at 20:35-20:36Z, each charged its
 class's curve, and each then held far more than it (one 27 GiB against a 10 GiB curve); at 20:52Z the host had 176 GiB
 resident and 57 GiB in swap. The placer charged a running job its own report only at the present and faded it to its
 curve over 62 s, so its walk went on placing onto the memory the compiles already held.
 
-- The file holds every Linux x86-64 host of the pool that ran work in the window (five more ran none), the runs they
-  ran from 19:00Z to 21:30Z, and of those that ended from 03:00Z to 19:00Z the last 288 to end of each class, target
-  class and kind, which teach the placer. It is converted from the rows of allocations freed until 22:00Z: a run of the
-  window still running then is left out, so the part's drain is lighter than the farm's was.
-- The jobs' own memory never stood above a host's memory: the compiles' host's recorded runs held at most 234.8 GiB of
-  its 250.5 GiB, swap counted, at 20:52:46Z. What sent it to swap was that and what the host held outside its jobs.
-  So the part's hosts hold 26 GiB outside their jobs (`ENGINE_NONJOB` in `placement_replay.rs`), which the placer hears
-  with every beat and the measure adds to each host's real memory. That figure is a stand-in, as no record keeps the
-  reading of 20:52Z: the reading of a host of 250.5 GiB in swap, taken on 2026-12-30 at 23:15Z as the agent measures it
-  (the host's non-file memory less what its jobs' group holds of it). That evening the hosts of 250.5 GiB read 18.0 to
-  20.4 GiB with nothing in swap and 25.3 to 35.1 GiB in swap, and those of 346 and 376.5 GiB 13.1 to 13.8 GiB; the one
-  figure stands for every host, which overstates the larger hosts'.
+- The file holds three of the pool's fourteen Linux x86-64 hosts that ran work in the window, each of 250.5 GiB and
+  64 GiB of swap, and the runs they ran from 19:00Z to 21:30Z; of those that ended from 03:00Z to 19:00Z, the last 288
+  to end of each class, target class and kind, which teach the placer. They are the three whose recorded runs held the
+  most memory together in the window, the compiles' host among them: at most 234.8 GiB on it (at 20:52:46Z), 224.7 and
+  207.3 GiB on the others, swap counted. Replayed on all fourteen, the placer before the fix gave the same figures with
+  26 GiB outside the jobs as with none, and no host above its capacity (the PR check of the commit that added the
+  part): spread over fourteen hosts, the window's runs never brought its walk near a host's memory. On these three,
+  each carries the load it really carried, as the day's sampled hosts do. It is converted from the rows of allocations freed until 22:00Z: a run of the window still running then is left
+  out, so the part's drain is lighter than the farm's was.
+- The jobs' own memory never stood above a host's memory: what sent the compiles' host to swap was its jobs' memory
+  and what it held outside its jobs. So the part's hosts hold 26 GiB outside their jobs (`ENGINE_NONJOB` in
+  `placement_replay.rs`), which the placer hears with every beat and charges, and the measure adds to each host's real
+  memory. That figure is a stand-in, as no record keeps the reading of 20:52Z: the reading of a host of 250.5 GiB in
+  swap, taken on 2026-12-30 at 23:15Z as the agent measures it (the host's non-file memory less what its jobs' group
+  holds of it). That evening the hosts of 250.5 GiB read 18.0 to 20.4 GiB with nothing in swap and 25.3 to 35.1 GiB
+  in swap.
 
 To refresh it:
 
