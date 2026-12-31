@@ -313,3 +313,91 @@ fn a_workflow_a_merge_group_starts_holds_the_jobs_it_calls_to_its_trigger() {
     );
     assert_eq!(lint(&workflows("on:\n  pull_request:\n")), (vec![], vec![]));
 }
+
+/// The arm64 tests' workflow as the test writes it: `on` holds `trigger` (the lines under `on:`),
+/// and its one job `job` runs on `runner`.
+fn arm64_tests(trigger: &str, job: &str, runner: &str) -> String {
+    format!(
+        "name: linux-arm64-tests\non:\n  workflow_call:\n{trigger}permissions: {{}}\njobs:\n  {job}:\n    runs-on: {runner}\n    steps:\n      - run: cargo test -p js-agent\n"
+    )
+}
+
+/// The pull request trigger that names the arm64 tests' own file and nothing else.
+const OWN_PATH: &str = "  pull_request:\n    paths: ['.github/workflows/linux-arm64-tests.yml']\n";
+
+/// Asserts that the one exception holds: the job `tests` of `linux-arm64-tests.yml` on
+/// `ubuntu-24.04-arm`, whose pull request trigger names that file alone, is a pull request job
+/// with no problem.
+#[test]
+fn the_arm64_tests_started_by_a_change_to_their_own_file_pass() {
+    let w = arm64_tests(OWN_PATH, "tests", "ubuntu-24.04-arm");
+    assert_eq!(
+        lint(&one("linux-arm64-tests.yml", &w)),
+        (vec!["linux-arm64-tests.yml/tests".to_owned()], vec![])
+    );
+}
+
+/// Asserts that every variation of the exception is refused as any other arm64 pull request
+/// job: a trigger that names another path too, no path, a second key under the trigger, a
+/// merge group or `pull_request_target` besides it, another runner, another job, another file,
+/// and the same workflow when a pull request workflow calls it.
+#[test]
+fn the_arm64_tests_started_any_other_way_are_refused() {
+    let refused = |file: &str, job: &str, runner: &str| {
+        vec![format!(
+            "{file}/{job}: runs on {runner}, not Linux x86_64 (ubuntu-*)"
+        )]
+    };
+    for trigger in [
+        "  pull_request:\n    paths: ['.github/workflows/linux-arm64-tests.yml', 'crates/**']\n",
+        "  pull_request:\n    paths: ['crates/**']\n",
+        "  pull_request:\n",
+        "  pull_request:\n    paths: ['.github/workflows/linux-arm64-tests.yml']\n    types: [opened]\n",
+        "  pull_request:\n    paths: ['.github/workflows/linux-arm64-tests.yml']\n  merge_group:\n",
+        "  pull_request:\n    paths: ['.github/workflows/linux-arm64-tests.yml']\n  pull_request_target:\n",
+    ] {
+        let w = arm64_tests(trigger, "tests", "ubuntu-24.04-arm");
+        assert_eq!(
+            lint(&one("linux-arm64-tests.yml", &w)).1,
+            refused("linux-arm64-tests.yml", "tests", "ubuntu-24.04-arm"),
+            "{trigger}"
+        );
+    }
+    for runner in ["ubuntu-22.04-arm", "macos-15"] {
+        let w = arm64_tests(OWN_PATH, "tests", runner);
+        assert_eq!(
+            lint(&one("linux-arm64-tests.yml", &w)).1,
+            refused("linux-arm64-tests.yml", "tests", runner),
+            "{runner}"
+        );
+    }
+    let other_job = arm64_tests(OWN_PATH, "more", "ubuntu-24.04-arm");
+    assert_eq!(
+        lint(&one("linux-arm64-tests.yml", &other_job)).1,
+        refused("linux-arm64-tests.yml", "more", "ubuntu-24.04-arm")
+    );
+    let own = "  pull_request:\n    paths: ['.github/workflows/other-arm64.yml']\n";
+    let other_file = arm64_tests(own, "tests", "ubuntu-24.04-arm");
+    assert_eq!(
+        lint(&one("other-arm64.yml", &other_file)).1,
+        refused("other-arm64.yml", "tests", "ubuntu-24.04-arm")
+    );
+    let called = vec![
+        (
+            "linux-arm64-tests.yml".to_owned(),
+            arm64_tests(OWN_PATH, "tests", "ubuntu-24.04-arm"),
+        ),
+        (
+            "t.yml".to_owned(),
+            pr_workflow("  call:\n    uses: ./.github/workflows/linux-arm64-tests.yml\n"),
+        ),
+    ];
+    assert_eq!(
+        lint(&called).1,
+        refused(
+            "t.yml/call -> linux-arm64-tests.yml",
+            "tests",
+            "ubuntu-24.04-arm"
+        )
+    );
+}
