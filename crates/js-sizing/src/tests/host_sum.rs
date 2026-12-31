@@ -46,40 +46,35 @@ fn a_correction_fades_rounded_up_for_both_signs_and_is_gone_by_62_seconds() {
     assert_eq!(faded(i64::MIN, 0), i64::MIN);
 }
 
-/// Asserts a job that reports more than its curve says (800 against 500) has its term lifted by the
-/// difference and fading (729 at 2 s, 507 at 61.999 s, 500 from 62 s); one that reports less (199
-/// against 500) is lowered the same way (272 at 2 s); a term is never below 0 (a curve of 100
-/// lowered by 300 reads 0, and one that reports 0 reads 24 at 2 s); and a report is the term now.
-/// Catches a correction that is not signed, that does not fade, or a term below 0.
+/// Asserts a job that reports more than its curve says (801 against 500) is held at its report for
+/// as long as its curve runs (801 at 2 s, at 61.999 s and at 99.999 s, 0 from 100 s), with no
+/// correction of its own; one that reports less (199) is its curve (500 at 0 and 2 s); a term is
+/// never below 0 (a curve of 100 corrected by -300 reads 0), and one that reports 0 is its curve.
+/// A report of the largest figure is held as it is. Catches a report that fades to the curve, one
+/// that lowers the term, one held past the curve's end, and a term below 0.
 #[test]
-fn a_reported_job_is_corrected_up_or_down_and_fades_to_its_curve() {
+fn a_reported_job_is_held_at_its_report_while_its_curve_runs_and_never_lowered() {
     let curve = JobCurve::held(500, 100_000);
     let up = JobTerm::reported(curve.clone(), 801);
-    assert_eq!(up.correction(), 301);
+    assert_eq!(up.correction(), 0);
     assert_eq!(up.curve(), &curve);
-    assert_eq!(up.at(0), 801);
-    assert_eq!(up.at(2_000), 729, "500 + 228.76 up");
-    assert_eq!(up.at(61_999), 507, "500 + 6.02 up");
-    assert_eq!(up.at(62_000), 500);
+    let at = [0, 2_000, 61_999, 62_000, 99_999, 100_000];
+    assert_eq!(at.map(|ms| up.at(ms)), [801, 801, 801, 801, 801, 0]);
     let down = JobTerm::reported(curve.clone(), 199);
-    assert_eq!(down.correction(), -301);
-    assert_eq!(down.at(0), 199);
-    assert_eq!(down.at(2_000), 272, "500 - 228");
-    assert_eq!(down.at(62_000), 500);
-    assert_eq!(down.at(100_000), 0, "after the curve");
+    assert_eq!(down.correction(), 0);
+    let at = [0, 2_000, 62_000, 100_000];
+    assert_eq!(at.map(|ms| down.at(ms)), [500, 500, 500, 0]);
     let low = JobTerm::corrected(JobCurve::held(100, 10_000), -300);
     assert_eq!(low.at(0), 0);
     let silent = JobTerm::reported(JobCurve::held(100, 10_000), 0);
     assert_eq!(
-        (silent.at(0), silent.at(2_000), silent.at(62_000)),
-        (0, 24, 0)
+        (silent.at(0), silent.at(2_000), silent.at(10_000)),
+        (100, 100, 0)
     );
     assert_eq!(JobTerm::new(curve.clone()).correction(), 0);
     assert_eq!(JobTerm::new(curve).at(0), 500);
-    let huge = JobTerm::reported(JobCurve::default(), u64::MAX);
-    assert_eq!(huge.correction(), i64::MAX);
-    let tiny = JobTerm::reported(JobCurve::held(u64::MAX, 1_000), 0);
-    assert_eq!(tiny.correction(), i64::MIN);
+    let huge = JobTerm::reported(JobCurve::held(1, 1_000), u64::MAX);
+    assert_eq!((huge.at(999), huge.at(1_000)), (u64::MAX, 0));
 }
 
 /// Asserts two jobs of different periods sum correctly where both change: a job of 20 points of

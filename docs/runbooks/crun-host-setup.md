@@ -146,7 +146,8 @@ a node it alone set up the agent warns at start that `jobscheduler.slice` keeps 
 The package sets no memory limit on the jobs: its drop-in gives `jobscheduler.slice` its
 `MemoryMin=` and nothing else, so the slice's `memory.max` reads `max`, and neither the agent's
 unit, its `actions/` cgroup nor a lease has a `memory.max`, `memory.high`, `memory.swap.max` or
-`memory.zswap.max`. The host's swap is the jobs' margin. When the jobs together use more than the
+`memory.zswap.max`. The host's swap is the jobs' emergency fallback: placement never plans on it, and the target is
+no swap in use under full load. When the jobs together use more than the
 host's memory, reclaim compresses their pages into zswap and, for the pages zswap cannot keep
 (its pool is full, at most `max_pool_percent` of the host's memory, 10% on a farm node, or a page
 does not compress), writes them to the swap file (`/swap.img`, 64 GiB on a farm node). The jobs
@@ -182,7 +183,7 @@ ends whole; the lease has no limit of its own, so its `memory.events` counts a k
 but no OOM of its own (`oom` 0), and the agent classifies the end as a kill for the node's memory
 (`OomOutcome::BusyNode`, `end_of` in `crates/js-agent/src/crun/spec.rs`), not as the job running
 out of memory. The job service ends the attempt `HostMemory` and runs the job again on another
-host (`crates/js-lease-server/src/job_retry.rs`). With the swap as the margin that is an incident
+host (`crates/js-lease-server/src/job_retry.rs`). With the swap as the fallback that is an incident
 of placement or of the daemons' protection, and the retry counter
 (`js_job_retries_total{outcome="host-memory"}`) and the slice's `memory.events` `oom_kill` stay at 0.
 

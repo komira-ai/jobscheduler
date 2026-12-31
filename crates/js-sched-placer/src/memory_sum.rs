@@ -20,12 +20,16 @@
 //!   most that class's last 32 runs measured, with no margin. A job whose memory demand is not
 //!   known so keeps a term until it ends: its term never drops to nothing while it runs. A job that
 //!   named its memory, or whose record is not read, is its booking for its life. A job with a
-//!   fresh report of its own from its host is corrected by it ([`js_sizing::JobTerm::reported`]):
-//!   its term now is the report, and the correction fades over 62 s, so a report lowers the term
-//!   as it raises it, and nothing is a maximum of the report and the curve. A job that left its
-//!   memory at 0 is never charged below its own class's lower bound, the most a recent run of the
-//!   class held before it was cancelled or lost: a term whose largest figure is below it is that
-//!   bound, flat, for its life (`JobSizes::at_least_bound`);
+//!   fresh report of its own from its host is charged at least the report
+//!   ([`js_sizing::JobTerm::reported`]): at every offset up to the end of its curve (its predicted
+//!   end), the larger of its curve there and the report, and nothing past it; a job charged a flat
+//!   figure for its life is the larger of the figure and the report for its life. A report only
+//!   raises the term: one below the curve leaves the curve, and the report is never added to the
+//!   curve, so a curve that rises above it later is charged its own figure there. A job's next
+//!   fresh report replaces it, so a job that lets its memory go is charged its curve again. A job
+//!   that left its memory at 0 is never charged below its own class's lower bound, the most a
+//!   recent run of the class held before it was cancelled or lost: a term whose largest figure is
+//!   below it is that bound, flat, for its life (`JobSizes::at_least_bound`);
 //! - `L`, the host's leases that are not jobs, at the flat memory the scheduler charges them;
 //! - `N`, what the host held outside its jobs at its last reading
 //!   ([`js_types::sched::usage::NodeLoad::nonjob_memory_bytes`]: the storage service, the agent,
@@ -34,11 +38,14 @@
 //!   last reading did not carry it with what its jobs held, and a host whose agent caps its jobs
 //!   at or below its memory (whose memory is then its jobs' slice, which `N` is outside of), is
 //!   charged no `N`;
-//! - the host term, signed: the reading less `L` and less what each job the reading saw is
-//!   predicted to hold now (its report when it has a fresh one, else its curve now), faded the
-//!   same way. A job seen by the reading is one that had started by the time the reading was
-//!   taken: a job placed and not started, or started after it, is not subtracted, so the
-//!   reading's memory is not counted as the job's and again in the host term. A reading that saw
+//! - the host term, signed: the reading less `L` and less what each job the reading saw holds
+//!   now (its report when it has a fresh one, else its curve now), faded over 62 s
+//!   ([`js_sizing::FADE_PERMILLE`]). It nets a job's report, not the job's term: a job whose report
+//!   raises its term is not counted again in the host term, and one whose report is below its
+//!   curve is charged its curve while the host term holds what the reading shows beyond the
+//!   report. A job seen by the reading is one that had started by the time the reading was taken:
+//!   a job placed and not started, or started after it, is not subtracted, so the reading's
+//!   memory is not counted as the job's and again in the host term. A reading that saw
 //!   no job is the host's own memory and no job's: its host term is never above 0, so an idle
 //!   host's own memory (where the reading is the whole host's, as a Mac's agent sends it) does not
 //!   keep a job off it, as the CPU sum does not count an idle host's own use. A judged host not
@@ -106,13 +113,15 @@ impl Engine {
                 .started_ms
                 .map_or(0, |at| now.as_millis().saturating_sub(at));
             let curve = self.live_memory(&held, age, now);
+            // What the job holds now, which the reading holds too: its report, else its curve now.
+            let holds = report.unwrap_or_else(|| curve.value_at(0));
             let term = match report {
                 Some(report) => JobTerm::reported(curve, report),
                 None => JobTerm::new(curve),
             };
             let in_reading = held.started_ms.zip(read_ms);
             if in_reading.is_some_and(|(started, read)| started <= read) {
-                seen = seen.saturating_add(term.at(0));
+                seen = seen.saturating_add(holds);
                 saw_jobs = true;
             }
             flat = flat.saturating_add(held.memory_bytes);
@@ -134,7 +143,7 @@ impl Engine {
     }
 
     /// What a live job `age_ms` old at `now` is predicted to hold from now, in bytes, before its
-    /// own report corrects it (the module's doc): the curve of its class (alone), else of its
+    /// own report raises it (the module's doc): the curve of its class (alone), else of its
     /// target class or kind (when its class kept no run and measured none), read from its age, but
     /// none past a class of them that kept no run and measured a memory figure, its flat figure for
     /// its life when none has a point at its age or its class kept runs it has outlived
@@ -182,3 +191,7 @@ impl Engine {
 #[cfg(test)]
 #[path = "memory_sum_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "memory_own_reading_tests.rs"]
+mod own_reading_tests;

@@ -1,7 +1,7 @@
 //! A scrape: the snapshot read from the state `GET /v1/hosts` reads and from the job tables,
 //! rendered with the recorder's counts and followed by the server process's own figures
-//! ([`super::process`]) and the server's own work ([`super::work`]), and the router of the
-//! metrics listener.
+//! ([`super::process`]), the server's own work ([`super::work`]) and the program's build
+//! ([`super::build`]), and the router of the metrics listener.
 //!
 //! A scrape reads the jobs that have not ended, the pending callbacks' entries, the node rows
 //! and the live allocations: what it costs grows with the work in hand and the hosts, never
@@ -25,6 +25,7 @@ use js_types::HostId;
 use tracing::warn;
 
 use super::Recorder;
+use super::build;
 use super::process::{self, Process};
 use super::render::{HostSeen, JobsSeen, Snapshot, Split, render};
 use super::work::{self, Work};
@@ -67,6 +68,7 @@ async fn metrics(State(scrape): State<Arc<Scrape>>, peer: Peer) -> Response {
             let mut text = render(&seen, &scrape.recorder);
             process::write(&mut text, &scrape.process.read());
             work::write(&mut text, &Work::now(&scrape.shared, &scrape.recorder));
+            build::write(&mut text, build::THIS);
             ([(CONTENT_TYPE, TEXT_FORMAT)], text).into_response()
         }
         Err(error) => {

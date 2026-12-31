@@ -27,6 +27,7 @@ mod memory_mixed;
 mod memory_remaining;
 mod memory_spans;
 mod memory_windows;
+mod own_reading;
 mod profile;
 mod profile_check;
 mod recent_peak;

@@ -6,13 +6,15 @@
 # The port of `crates/js-sizing/src/host_sum.rs`.
 #
 # The host's total at offset `s` (milliseconds from now) is `max(0, sum of the
-# jobs' terms + leases + fade(s) * host)`. A job's term is `max(0, curve(s) +
-# fade(s) * correction)`: its curve, corrected by what the live reading says of
-# the job now, the correction fading to nothing (`FADE_PERMILLE`). `leases` is
-# what the scheduler books on the host beyond its jobs, constant over `s`;
-# `host` is the signed difference between the reading of the whole host and
-# what its jobs and leases account for, faded the same way. Past every curve
-# and past the fade, the total is `max(0, leases)`.
+# jobs' terms + leases + fade(s) * host)`. A job's term is its curve, either
+# corrected by a signed figure that fades to nothing (`FADE_PERMILLE`),
+# `max(0, curve(s) + fade(s) * correction)`, or, for a job that reports what it
+# holds, the larger of its curve and the report at every offset before its
+# curve ends, `max(curve(s), report)`, and nothing after (`JobTerm.reported`).
+# `leases` is what the scheduler books on the host beyond its jobs, constant
+# over `s`; `host` is the signed difference between the reading of the whole
+# host and what its jobs and leases account for, faded. Past every curve and
+# past the fade, the total is `max(0, leases)`.
 #
 # Every term is a step function, and two terms of different periods change at
 # their own offsets: the total is held as the list of offsets at which it
@@ -113,13 +115,18 @@ def faded(correction: Int64, s_ms: UInt64) -> Int64:
 
 
 struct JobTerm(Copyable, Equatable, Movable):
-    """One job's term of the host's total: its curve, and a correction (signed,
-    in the curve's unit) that fades over the first 62 s. A term starts now, or
-    at a later offset: a job held to start there, which uses nothing before
-    it."""
+    """One job's term of the host's total: its curve, a correction (signed, in
+    the curve's unit) that fades over the first 62 s, and what the job reports
+    it holds, which the term is never below while the curve runs. A term starts
+    now, or at a later offset: a job held to start there, which uses nothing
+    before it."""
 
     var _curve: JobCurve
     var _correction: Int64
+    var _report: UInt64
+    """What the job reports it holds now: the term is at least this at every
+    offset before the curve's end, and is not raised by it after (0 for a job
+    that reports nothing)."""
     var start_ms: UInt64
     """The offset, from now, at which the curve's first point begins."""
 
@@ -127,12 +134,14 @@ struct JobTerm(Copyable, Equatable, Movable):
         """A job with no correction: the host's reading says nothing of it."""
         self._curve = curve^
         self._correction = 0
+        self._report = 0
         self.start_ms = 0
 
     def __init__(out self, var curve: JobCurve, correction: Int64, start_ms: UInt64):
         """A job with this correction, starting at this offset."""
         self._curve = curve^
         self._correction = correction
+        self._report = 0
         self.start_ms = start_ms
 
     @staticmethod
@@ -148,16 +157,15 @@ struct JobTerm(Copyable, Equatable, Movable):
 
     @staticmethod
     def reported(var curve: JobCurve, report: UInt64) -> Self:
-        """A job that reports `report` now: its correction is what the report
-        is above its curve now (below it, negative), so its term now is the
-        report."""
-        var correction = Int128(report) - Int128(curve.value_at(0))
-        var held = Int64(correction)
-        if correction > Int128(Int64.MAX):
-            held = Int64.MAX
-        elif correction < Int128(Int64.MIN):
-            held = Int64.MIN
-        return Self.corrected(curve^, held)
+        """A job that reports holding `report` now: at every offset before its
+        curve ends, the larger of its curve there and the report, and nothing
+        after. A report only raises the term: one below the curve leaves the
+        curve, and one above it is held, not added to a later rise of the
+        curve. The job is charged what it holds for as long as it is predicted
+        to run."""
+        var term = Self(curve^, 0, 0)
+        term._report = report
+        return term^
 
     def curve(self) -> JobCurve:
         """The job's curve."""
@@ -169,7 +177,13 @@ struct JobTerm(Copyable, Equatable, Movable):
 
     def at(self, s_ms: UInt64) -> UInt64:
         """The job's term `s_ms` ahead: its curve from its start and its faded
-        correction, never below 0."""
+        correction, never below 0, and never below its report before its curve
+        ends."""
+        return max64(self._corrected_at(s_ms), self._report_at(s_ms))
+
+    def _corrected_at(self, s_ms: UInt64) -> UInt64:
+        """The job's curve from its start and its faded correction `s_ms`
+        ahead, never below 0: its term without its report."""
         var curve = UInt64(0)
         if s_ms >= self.start_ms:
             curve = self._curve.value_at(s_ms - self.start_ms)
@@ -180,10 +194,24 @@ struct JobTerm(Copyable, Equatable, Movable):
             return U64_MAX
         return UInt64(held)
 
+    def _report_at(self, s_ms: UInt64) -> UInt64:
+        """The report `s_ms` ahead: the report while the curve runs, 0 before
+        the term starts and from the curve's end on."""
+        if s_ms >= self.start_ms and s_ms - self.start_ms < self._curve.end_ms():
+            return self._report
+        return 0
+
+    def _correction_at(self, s_ms: UInt64) -> Int128:
+        """What the job's corrections add to its curve `s_ms` ahead: its faded
+        correction, and what its report lifts the term above that."""
+        var lifted = sat_sub(self.at(s_ms), self._corrected_at(s_ms))
+        return Int128(faded(self._correction, s_ms)) + Int128(lifted)
+
     def __eq__(self, other: Self) -> Bool:
         return (
             self._curve == other._curve
             and self._correction == other._correction
+            and self._report == other._report
             and self.start_ms == other.start_ms
         )
 
@@ -228,7 +256,7 @@ struct Binding(Copyable, Equatable, ImplicitlyCopyable, Movable, Writable):
     """The new job's figure at the point."""
     var correction: Int64
     """What the corrections add to the total there: the host's and the jobs',
-    faded."""
+    faded, and what the jobs' reports lift their terms above their curves."""
     var limit: UInt64
     """The limit the total and the new figure exceed together."""
 
@@ -428,10 +456,11 @@ struct HostSum(Copyable, Equatable, Movable):
 
     def correction_at(self, s_ms: UInt64) -> Int64:
         """What the corrections add to the total `s_ms` ahead: the host's and
-        the jobs', each faded (the total's clamps at 0 are not part of it)."""
+        the jobs', each faded, and what the jobs' reports lift their terms
+        above their curves (the total's clamps at 0 are not part of it)."""
         var jobs = Int128(0)
         for i in range(len(self._terms)):
-            jobs += Int128(faded(self._terms[i]._correction, s_ms))
+            jobs += self._terms[i]._correction_at(s_ms)
         var sum = jobs + Int128(faded(self._host, s_ms))
         if sum > Int128(Int64.MAX):
             return Int64.MAX

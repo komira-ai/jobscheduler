@@ -96,7 +96,7 @@ def test_the_first_point_that_does_not_fit_is_named_with_its_figures() raises:
     var job = JobTerm.reported(JobCurve.held(1000, 10000), 1300)
     var sum = HostSum(_terms(job), 100, 50)
     assert_equal(sum.total_at(0), 1450)
-    assert_equal(sum.total_at(2000), 1366)
+    assert_equal(sum.total_at(2000), 1438)
     var new = _per_second(_v(0, 500, 0, 300))
     var refused = _fit(sum, new, 0, 1900)
     assert_true(Bool(refused))

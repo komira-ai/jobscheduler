@@ -157,6 +157,7 @@ async fn a_scrape_answers_200_in_the_text_format_on_its_own_port_only() {
         "# TYPE process_open_fds gauge\n",
         "# TYPE process_resident_memory_bytes gauge\n",
         "# TYPE process_start_time_seconds gauge\n",
+        "# TYPE js_build_info gauge\n",
     ] {
         assert!(
             scraped.body.contains(line),

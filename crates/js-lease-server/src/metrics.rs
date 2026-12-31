@@ -93,18 +93,22 @@
 //!   `process_cpu_seconds_total`, `process_open_fds`, `process_resident_memory_bytes` and
 //!   `process_start_time_seconds`, so the server's memory growth and its restarts can be
 //!   measured. They carry no label.
+//! - **The program's build**, `js_build_info`, written last ([`build`]): one sample of 1 whose
+//!   labels are the server program's version and the commit it was built from.
 //!
 //! The text names no job, lease, run or token: its labels are a job state, a start failure
 //! code, a host's id, a change of a host's start streak, a host's operating system, a pool's name, a host's mark, a callback's result, a phase of a
 //! submit, an ended job's state and reason, a kind of memory kill and how its job came out, a
 //! decision key, a reading's result, a resource, a check's status, a memory-shadow
 //! verdict, an agent's route, a route of the server's (a path template or a call's name), a
-//! placement pass's kind, a bucket bound and the version an agent reports for itself,
+//! placement pass's kind, a bucket bound, the version an agent reports for itself and the
+//! server program's own version and commit,
 //! and nothing else. The route takes no
 //! token, so it is served only on a private address ([`crate::is_private_address`]), and
 //! only to a private peer, as `/status` is.
 
 mod absent;
+mod build;
 mod class;
 mod ends;
 mod histogram;
@@ -933,6 +937,10 @@ pub(crate) fn rendered(recorder: &Recorder) -> String {
 #[cfg(test)]
 #[path = "metrics/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "metrics/build_tests.rs"]
+mod build_tests;
 
 #[cfg(test)]
 #[path = "metrics/agent_tests.rs"]

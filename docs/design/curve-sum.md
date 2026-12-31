@@ -101,7 +101,9 @@ curve
 For a host, at offset `s`:
 
 ```text
-term_n(s) = max(0, curve_n(s) + fade(s) * c_n)          a job's curve and its own correction
+term_n(s) = curve_n(s)                                   CPU: a job's curve
+term_n(s) = max(curve_n(s), r_n)  for s before curve_n's end, else curve_n(s)
+                                                         memory: a job's curve and its own report r_n
 total(s)  = max(0, sum_n term_n(s) + L + N + fade(s) * h)   the host's sum
 ```
 
@@ -112,11 +114,15 @@ total(s)  = max(0, sum_n term_n(s) + L + N + fade(s) * h)   the host's sum
   offset and never faded, standing until a newer reading. It is charged only when the last reading carried it with
   `jobs_memory_bytes`, and not on a host whose agent reports a memory cap (`memory-cap-bytes`) at or below its memory, whose
   memory is then the jobs' slice, which `N` is outside of. CPU has no `N`.
-- **`c_n`**, a job's own correction, exists for memory only: a job with a fresh report of its own (at most 15 s old, from its
-  host) has `c_n = report - curve_n(0)`, so its term now is its report and fades to its curve. Nothing is the maximum of the
-  report and the curve. CPU has no per-job report.
+- **`r_n`**, a job's own report, exists for memory only: what a job with a fresh report of its own (at most 15 s old, from
+  its host) holds now, else 0. Its term at each offset up to its predicted end (its curve's end; for life when it is
+  charged a flat figure) is the larger of its curve there and the report: what it measurably holds it is charged for as
+  long as it is predicted to run, and the curve's later rise above the report is charged as the curve, never added to the
+  report. A report below the curve leaves the curve, and the next fresh report replaces the last. Past the curve's end the
+  term is 0, as without a report. CPU has no per-job report: its term is its curve.
 - **`h`**, the host term, is signed and one per host: the newest reading less `L` and less what each job the reading saw is
-  predicted to hold now (its report when it has a fresh one, else its curve at 0). The reading for CPU is the **newest window's**
+  predicted to hold now (its report when it has a fresh one, else its curve at 0). A job's report is taken off the reading at
+  the report, so what the job holds is counted once, in its own term, however far the report raises that term. The reading for CPU is the **newest window's**
   mean demand (busy cores plus busy cores times the share of the window some task waited for a CPU), not the larger of the last
   two, so a fall lowers the sum at once; for memory it is what the actions group held (`NodeLoad.jobs_memory_bytes`, swap and
   zswap counted once, [agent-wire.md](agent-wire.md)), or, from an agent that does not send it, the host's non-file memory with
@@ -143,9 +149,9 @@ interval, a fit and a search for a start are exact to the millisecond (`js_sizin
 
 - **The limit.** CPU: the host's cores on a curve host, with no slack; each point of a term is held to the host's cores, the
   most a job can use there. (`--cpu-slack` still sets the cap of a host the scheduler's own CPU test judges.) Memory:
-  `memory_schedulable_percent` of the host's memory, the one memory setting (default 100; a value below 100 is a margin). Swap is not booked: it only absorbs what the jobs hold
-  beyond their predictions. The package sets no memory limit on the jobs' group, so swap is the margin
-  ([memory-host-charge.md](memory-host-charge.md), section 3.5). For memory the test is, for every `s`, the
+  `memory_schedulable_percent` of the host's memory, the one memory setting (default 100; a value below 100 is a margin). Swap is not booked: it is the
+  emergency fallback when the jobs hold more than they were charged, never planned on. The package sets no memory limit on
+  the jobs' group ([memory-host-charge.md](memory-host-charge.md), section 3.5). For memory the test is, for every `s`, the
   jobs' terms at `s`, the new job's curve at `s`, `L`, `fade(s) * h` and `N` together within the limit.
 - **The fit.** A new job with points `v_i` of period `p` fits when, for each of its points with `v_i > 0`, the largest total over
   `[i * p, (i + 1) * p)` plus `v_i` is within the limit. A point of 0 is not tested, whatever the sum is there.
@@ -211,7 +217,8 @@ short runs counted 0; a job older than the short runs is what the long ones held
 them. The recorder computed the survivor mean beside the sum (`survivor`) to measure it.
 No margin is added anywhere: no 90th percentile, no 1.2x and 128 MiB, no floor, no cold figure for a class with a run, no
 250 m step. A prediction that is too low is corrected by the reading, which lowers and raises the sum and fades over 62 s, and,
-for memory, by swap.
+for memory, by the job's own report, which raises its term to what it holds until its predicted end. Swap is the emergency
+fallback for what no reading has seen yet, never planned on.
 
 **The reading placement has now.** The ended-0 reading was reversed in turn. A class whose kept runs mixed short runs (cache
 hits) with long, large compiles charged a new job the diluted mean. Once the jobs outlived the short runs, each was charged the
@@ -224,7 +231,9 @@ and memory (for memory, read since by the runs that go on: below), and that a ru
 a job fits iff for every s >= 0:  sum_n curve_n(t_n + s) + curve_new(s) <= capacity
 ```
 
-for CPU and for memory, with no margin; swap and zswap are the margin, and nothing kills a job for memory. Because a point's
+for CPU and for memory, with no margin, where a running job's memory curve is raised to its own fresh report up to its
+predicted end; swap and zswap are the emergency fallback, never planned on, the target is no swap in use under full load,
+and nothing kills a job for memory. Because a point's
 figure no longer depends on the job's age, the sum a placement is checked against is what the same jobs are counted at later,
 unless a reading or a new job raises it, or a job read by its own class's curve outlives its class's runs: it is 0 past their
 end in the sum it was admitted against, and its class's flat figure, the mean of its runs' peaks, once it is older than all of
@@ -232,7 +241,7 @@ them, which can be above every point of the curve, as when the runs peak at diff
 (`crates/js-sched-placer/src/memory_aging_tests.rs`). The placement replay measures how often and how far a host's later
 charged sum so exceeds the sum it admitted against ([placement-replay.md](placement-replay.md), section 3), and what
 charging such a job its flat figure past its curve's end from its admission on would cost. The charge is kept as it is,
-with no margin (swap and zswap are the margin): on the farm's recorded evening and night, both other charges lose at night
+with no margin: on the farm's recorded evening and night, both other charges lose at night
 on both the time above capacity and the waiting with room, and leave most of the admissions exceeded.
 
 | Charge of an own-class job past its curve's end | Admissions later exceeded (evening, night) | Host-s over capacity (evening, night) | Run-s waited with room (evening, night) |

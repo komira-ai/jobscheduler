@@ -16,7 +16,9 @@
 # stand, then learned; while the kind mode is not off it is checked and learned
 # by its kind's profiles too, whose checks are counted and logged nowhere. A run
 # freed while serving logs one line with what the profiles predicted and what
-# the run did. Every line is logged under the target `js_placer::sizes_profile`.
+# the run did, and, last, where in the run its memory series peaked
+# (`memory_peak_offset_ms`, left out when the run recorded none). Every line is
+# logged under the target `js_placer::sizes_profile`.
 #
 # Differences from Rust:
 # - `Profiles.learn`, which takes a closure, is the pair `learn_take` and
@@ -35,7 +37,7 @@
 # =============================================================================
 
 from js_jobs import JobRecord, JobResult
-from js_types import JobId
+from js_types import JobId, MemorySeries
 from js_sizing import (
     CPU_PRESSURE_MAX_PERMILLE,
     Key,
@@ -304,17 +306,18 @@ struct Profiles(Copyable, Movable):
                         class_.memory_series.push(False)
                     self.classes.put(keys[i], class_^)
         if log_on:
-            self._log_check(job, log, cpu, memory)
+            self._log_check(job, result, log, cpu, memory)
 
     def _log_check(
         mut self,
         job: JobRecord,
+        result: JobResult,
         log: PlaceLog,
         cpu_part: Part,
         memory_part: Part,
     ):
-        """Counts the check of the run `job` ended with and logs it: what its
-        class predicted and what the run did."""
+        """Counts the check of the run `job` ended with, which `result` records,
+        and logs it: what its class predicted and what the run did."""
         var after = Optional[Measured]()
         var own = self.classes.get(key_of(job))
         if own:
@@ -355,12 +358,42 @@ struct Profiles(Copyable, Movable):
         _number(fields, "memory_fit_permille", memory.fit_permille)
         _number(fields, "cpu_recorded_mean_millicores", cpu.recorded_mean)
         _number(fields, "cpu_squeeze_permille", cpu.squeeze_permille)
+        _number(
+            fields, "memory_peak_offset_ms", _peak_offset_ms(result.memory_series)
+        )
         log.say(
             LogLevel.Info,
             TARGET,
             "a run was checked against its class's profile",
             fields,
         )
+
+
+def _peak_offset_ms(series: Optional[MemorySeries]) -> Optional[UInt64]:
+    """Where `series` reached its most memory: the offset from the run's start,
+    in milliseconds, of the first of its points that holds its largest figure;
+    None for no series or a series with no point."""
+    if not series:
+        return Optional[UInt64]()
+    ref held = series.value()
+    if len(held.points) == 0:
+        return Optional[UInt64]()
+    var first_most = 0
+    for i in range(1, len(held.points)):
+        if held.points[i] > held.points[first_most]:
+            first_most = i
+    return Optional[UInt64](_offset_ms(first_most, held.granularity_secs))
+
+
+def _offset_ms(at: Int, granularity_secs: UInt32) -> UInt64:
+    """The offset of point `at` of a series of `granularity_secs` seconds a
+    point, in milliseconds, saturated at `UInt64.MAX` as the Rust placer's
+    `saturating_mul` is."""
+    var step_ms = UInt64(granularity_secs) * 1000
+    var index = UInt64(at)
+    if step_ms != 0 and index > UInt64.MAX // step_ms:
+        return UInt64.MAX
+    return index * step_ms
 
 
 def _read_of_cpu(result: JobResult) -> Read:
