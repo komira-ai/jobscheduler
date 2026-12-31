@@ -427,9 +427,10 @@ fn a_start_whose_old_pid_file_stays_lets_the_lock_go_with_a_forked_copy_open() {
 }
 
 /// Proves a host start whose run is dropped while `crun` is at its `/dev` step (before any pid
-/// file; the supervisor cancels a job that way) lets the lock go, though a child forked while
-/// it was held still has a copy of its descriptor: once the dropped run's thread has ended,
-/// the lock is free. Catches a cancelled start that leaves the lock to the forked child.
+/// file; a run is cancelled that way, and its `crun` killed) lets the lock go, though a child
+/// forked while it was held still has a copy of its descriptor: once the dropped run's thread
+/// has ended, the lock is free. Catches a cancelled start that leaves the lock to the forked
+/// child.
 #[test]
 fn a_cancelled_run_lets_the_lock_go_with_a_forked_copy_open() {
     let s = stage("forked-cancelled", true);
