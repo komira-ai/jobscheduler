@@ -202,15 +202,15 @@ fn release(value: &Value, path: &str) -> Result<Release, Error> {
     Ok(Release { id, assets })
 }
 
+/// How the verb runs the GitHub CLI: its arguments in, its stdout out.
+pub type Gh<'a> = dyn FnMut(&[String]) -> Result<Vec<u8>, super::Error> + 'a;
+
 /// Adds the files of `args` to the release, running `gh` through `gh` (its arguments, its
 /// stdout): one line for each file, saying what was done.
 ///
 /// # Errors
 /// [`Error`] as the module docs say; nothing after the first error is uploaded.
-pub fn promote(
-    args: &PromoteArgs,
-    gh: &mut dyn FnMut(&[String]) -> Result<Vec<u8>, super::Error>,
-) -> Result<Vec<String>, Error> {
+pub fn promote(args: &PromoteArgs, gh: &mut Gh<'_>) -> Result<Vec<String>, Error> {
     if let Some(bad) = args.assets.iter().find(|name| !is_file_name(name)) {
         return Err(Error::BadAsset(bad.clone()));
     }
