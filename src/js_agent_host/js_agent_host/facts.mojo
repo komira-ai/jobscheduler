@@ -343,7 +343,7 @@ def _is_apple(adapter: JsonValue) -> Bool:
     if not vendor or not vendor.value().is_string():
         return False
     try:
-        return vendor.value().as_string().find("Apple") >= 0
+        return vendor.value().as_string().find("Apple").or_else(-1) >= 0
     except:
         return False
 
@@ -724,7 +724,7 @@ def _platform_uuid(text: String) raises ProbeFailed -> String:
     """The value of the `IOPlatformUUID` line of `ioreg`: the second to last
     piece of the line split on `"`."""
     for line in rust_lines(text):
-        if line.find("IOPlatformUUID") >= 0:
+        if line.find("IOPlatformUUID").or_else(-1) >= 0:
             var pieces = split_on(line, UInt8(ord('"')))
             if len(pieces) >= 2 and pieces[len(pieces) - 2].byte_length() > 0:
                 return pieces[len(pieces) - 2].copy()

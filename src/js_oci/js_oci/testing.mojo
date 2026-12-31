@@ -388,7 +388,7 @@ struct Fixture(OciTransport, Movable):
         if self.status != 0:
             return OciResponse(self.status)
         var path = request.path.copy()
-        var query = path.find("?")
+        var query = path.find("?").or_else(-1)
         if query >= 0:
             var _cut = String(path[byte=0:query])
             path = _cut^
@@ -408,7 +408,7 @@ struct Fixture(OciTransport, Movable):
             return denied^
         if self.write_status != 0 and (request.method == HTTP_METHOD_POST or request.method == HTTP_METHOD_PUT):
             return OciResponse(self.write_status)
-        var is_manifest_put = request.method == HTTP_METHOD_PUT and path.find("/manifests/") >= 0
+        var is_manifest_put = request.method == HTTP_METHOD_PUT and path.find("/manifests/").or_else(-1) >= 0
         var is_start = request.method == HTTP_METHOD_POST
         var body = request.body.copy()
         self.fake.host = request.registry.copy()

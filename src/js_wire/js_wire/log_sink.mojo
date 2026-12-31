@@ -486,7 +486,7 @@ def _side(text: String, last_may_be_v4: Bool, mut groups: List[Int]) -> Bool:
         return True
     var parts = split_parts(text, 0x3A)
     for i in range(len(parts)):
-        if last_may_be_v4 and i == len(parts) - 1 and parts[i].find(".") >= 0:
+        if last_may_be_v4 and i == len(parts) - 1 and parts[i].find(".").or_else(-1) >= 0:
             var v4 = _parse_v4(parts[i])
             if not v4:
                 return False
@@ -503,7 +503,7 @@ def _side(text: String, last_may_be_v4: Bool, mut groups: List[Int]) -> Bool:
 
 def _parse_v6(text: String) -> Optional[List[Int]]:
     """The eight groups of an IPv6 address as Rust's `Ipv6Addr` reads it."""
-    var cut = text.find("::")
+    var cut = text.find("::").or_else(-1)
     var groups = List[Int]()
     if cut < 0:
         if not _side(text, True, groups):

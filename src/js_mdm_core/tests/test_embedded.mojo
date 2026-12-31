@@ -59,7 +59,7 @@ def test_a_name_that_is_not_a_template_is_refused_and_a_changed_copy_differs() r
     try:
         _ = template_text("nothing.service")
     except e:
-        refused = String(e).find("nothing.service") >= 0
+        refused = String(e).find("nothing.service").or_else(-1) >= 0
     assert_true(refused)
     assert_false(template_text("slice") + " " == _file("templates/slice"))
     assert_false(String("x") + BUILT_IN == _file("pins.txt"))

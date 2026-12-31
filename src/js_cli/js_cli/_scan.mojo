@@ -86,7 +86,7 @@ def _read_flag(
 ) -> Int:
     """Read the flag `args[at]`; the index of the next argument."""
     var arg = args[at].copy()
-    var eq = arg.find("=")
+    var eq = arg.find("=").or_else(-1)
     var name = String(arg[byte=2:]) if eq < 0 else String(arg[byte=2:eq])
     var found = find_flag(nodes, scan.node, name)
     if not found:

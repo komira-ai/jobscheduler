@@ -157,7 +157,7 @@ def _wake_of(op: Op) -> Optional[Wake]:
         if not op.key.startswith(DISPATCH):
             return Optional[Wake]()
         var rest = String(op.key[byte = DISPATCH.byte_length() :])
-        var slash = rest.find("/")
+        var slash = rest.find("/").or_else(-1)
         if slash < 0:
             return Optional[Wake]()
         try:

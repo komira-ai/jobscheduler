@@ -76,7 +76,7 @@ struct Template(Copyable, Movable):
         var rest = String(text[byte=4:])
         var verb = Optional[String]()
         var path = rest.copy()
-        var colon = rest.find(":")
+        var colon = rest.find(":").or_else(-1)
         if colon >= 0:
             path = String(rest[byte=:colon])
             verb = Optional[String](String(rest[byte = colon + 1 :]))

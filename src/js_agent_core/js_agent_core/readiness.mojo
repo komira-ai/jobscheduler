@@ -138,7 +138,7 @@ def _is_executable_file(path: String) -> Bool:
 def _first_line(text: String) -> String:
     """The first line of `text` as `str::lines` gives it: cut at the first
     newline, a carriage return before it removed."""
-    var end = text.find("\n")
+    var end = text.find("\n").or_else(-1)
     if end < 0:
         return text.copy()
     if end > 0 and text.as_bytes()[end - 1] == 13:

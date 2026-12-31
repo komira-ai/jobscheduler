@@ -315,7 +315,7 @@ def ledger_of(scratch_root: String) -> String:
         var shorter = String(path[byte = : path.byte_length() - 1])
         path = shorter^
     var parent = path.copy()
-    var cut = path.rfind("/")
+    var cut = path.rfind("/").or_else(-1)
     if path != "/":
         if cut < 0:
             parent = String()

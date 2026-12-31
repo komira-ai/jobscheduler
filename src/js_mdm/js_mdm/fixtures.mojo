@@ -73,7 +73,7 @@ def occurrences(text: String, needle: String) -> Int:
     var raw = text.as_bytes()
     var step = needle.byte_length()
     while at + step <= len(raw):
-        var found = text.find(needle, at)
+        var found = text.find(needle, at).or_else(-1)
         if found < 0:
             break
         count += 1

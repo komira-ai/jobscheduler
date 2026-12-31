@@ -74,7 +74,7 @@ def test_directories_that_equal_nest_or_surround_each_other_are_refused() raises
     for i in range(len(keys)):
         var got = _refusal(with_(keys[i], values[i]))
         assert_true(got.startswith(clashes[i] + "="), keys[i] + "=" + values[i] + ": " + got)
-        assert_true(got.find("equal to, inside or around MDM_") >= 0, got)
+        assert_true(got.find("equal to, inside or around MDM_").or_else(-1) >= 0, got)
     var c = MdmConfig.parse(with_("MDM_ETC", "/var/lib/js-mdm-etc"))
     assert_equal(c.etc.as_str(), "/var/lib/js-mdm-etc")
 

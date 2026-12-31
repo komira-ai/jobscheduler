@@ -102,7 +102,7 @@ def test_a_bare_program_prints_its_help_on_stderr_with_status_2() raises:
     assert_equal(e.exit_status, 2)
     assert_false(e.to_stdout())
     assert_equal(e.text, help_text(List[String]()))
-    assert_true(e.text.find("Usage") >= 0)
+    assert_true(e.text.find("Usage").or_else(-1) >= 0)
 
 
 def test_a_bare_group_prints_its_help_on_stderr_with_status_2() raises:

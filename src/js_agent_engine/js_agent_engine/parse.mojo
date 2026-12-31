@@ -128,7 +128,7 @@ def created_id(printed: String) raises CliError -> RunHandle:
 def major_of(text: String) -> Optional[UInt32]:
     """The major version in a `--version` text such as `Docker version
     27.3.1, build ..`."""
-    var at = text.find("version ")
+    var at = text.find("version ").or_else(-1)
     if at < 0:
         return None
     var rest = text.as_bytes()

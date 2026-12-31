@@ -295,7 +295,7 @@ def _add_host(text: String) raises SettingsError -> String:
     var refused = SettingsError(
         "--container-add-host: not <dns-name>:<ip> (an IPv4 or IPv6 address), or a name given twice"
     )
-    var at = text.find(":")
+    var at = text.find(":").or_else(-1)
     if at < 0:
         raise refused^
     var name = String(text[byte=0:at])
@@ -470,9 +470,9 @@ struct Settings(Copyable, Movable):
         out._add_hosts = List[String]()
         for entry in entries:
             var checked = _add_host(entry)
-            var name = String(checked[byte = 0 : checked.find(":")])
+            var name = String(checked[byte = 0 : checked.find(":").or_else(-1)])
             for kept in out._add_hosts:
-                if String(kept[byte = 0 : kept.find(":")]) == name:
+                if String(kept[byte = 0 : kept.find(":").or_else(-1)]) == name:
                     raise SettingsError(
                         "--container-add-host: not <dns-name>:<ip> (an IPv4 or IPv6 address), or a name given"
                         " twice"

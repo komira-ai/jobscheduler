@@ -88,9 +88,9 @@ struct Row(Copyable, Movable):
 def _layers_member() raises -> String:
     """The golden document's `layers` array, as written."""
     var text = two_tree_text()
-    var start = text.find('"layers":') + 9
+    var start = text.find('"layers":').or_else(-1) + 9
     var rest = String(text[byte=start:])
-    return String(rest[byte=0 : rest.find(',"env"')])
+    return String(rest[byte=0 : rest.find(',"env"').or_else(-1)])
 
 
 def _table() raises -> List[Row]:

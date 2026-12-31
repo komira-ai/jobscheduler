@@ -118,7 +118,7 @@ def _form(request: StsRequest) raises -> List[List[String]]:
     """The form fields of the request's body, decoded, in their order, as [name, value] pairs."""
     var fields = List[List[String]]()
     for pair in request.body.split("&"):
-        var cut = pair.find("=")
+        var cut = pair.find("=").or_else(-1)
         var whole = String(pair)
         fields.append([_decode(String(whole[byte=0:cut])), _decode(String(whole[byte = cut + 1 : whole.byte_length()]))])
     return fields^

@@ -182,7 +182,7 @@ def _insert_route() raises -> String:
 def _form_value(body: String, name: String) -> String:
     for pair in body.split("&"):
         var text = String(pair)
-        var at = text.find("=")
+        var at = text.find("=").or_else(-1)
         if at >= 0 and String(text[byte=0:at]) == name:
             return String(text[byte = at + 1 : text.byte_length()])
     return String("")

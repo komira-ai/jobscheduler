@@ -69,7 +69,7 @@ def _http_uri_host(url: String) -> Optional[String]:
     for c in url.as_bytes():
         if c <= UInt8(0x20) or c >= UInt8(0x7F):
             return Optional[String]()
-    var sep = url.find("://")
+    var sep = url.find("://").or_else(-1)
     if sep < 0:
         return Optional[String]()
     var scheme = String(url[byte=0:sep]).lower()
@@ -78,7 +78,7 @@ def _http_uri_host(url: String) -> Optional[String]:
     var rest = String(url[byte = sep + 3 :])
     var end = rest.byte_length()
     for mark in ["/", "?", "#"]:
-        var at = rest.find(mark)
+        var at = rest.find(mark).or_else(-1)
         if at >= 0 and at < end:
             end = at
     var authority = String(rest[byte=0:end])
@@ -104,7 +104,7 @@ def _http_uri_host(url: String) -> Optional[String]:
     var host = String()
     var port = String()
     if host_port.startswith("["):
-        var close = host_port.find("]")
+        var close = host_port.find("]").or_else(-1)
         if close < 0:
             return Optional[String]()
         host = String(host_port[byte = 0 : close + 1])
@@ -114,7 +114,7 @@ def _http_uri_host(url: String) -> Optional[String]:
                 return Optional[String]()
             port = String(after[byte=1:])
     else:
-        var colon = host_port.find(":")
+        var colon = host_port.find(":").or_else(-1)
         if colon < 0:
             host = host_port.copy()
         else:

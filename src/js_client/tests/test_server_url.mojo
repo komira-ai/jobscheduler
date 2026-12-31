@@ -202,7 +202,7 @@ def test_every_spelling_of_the_loopback_is_accepted_for_http() raises:
         "http://1.2.3.x",
     ]
     for i in range(len(no)):
-        assert_true(_refused(no[i]).find("plain http to a host off the loopback") >= 0, no[i])
+        assert_true(_refused(no[i]).find("plain http to a host off the loopback").or_else(-1) >= 0, no[i])
 
 
 def main() raises:

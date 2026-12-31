@@ -189,7 +189,7 @@ def _groups(text: String) -> Optional[List[Int]]:
     var parts = text.split(":")
     for i in range(len(parts)):
         var part = String(parts[i])
-        if i == len(parts) - 1 and part.find(".") >= 0:
+        if i == len(parts) - 1 and part.find(".").or_else(-1) >= 0:
             var v4 = _v4(part)
             if not v4:
                 return None
@@ -237,7 +237,7 @@ def _loopback(authority: String) -> Bool:
     or `::1`. A name is not one, nor is `0.0.0.0`."""
     var bytes = authority.as_bytes()
     if len(bytes) > 0 and bytes[0] == 0x5B:
-        var close = authority.find("]")
+        var close = authority.find("]").or_else(-1)
         if close < 0 or close + 1 >= len(bytes) or bytes[close + 1] != 0x3A:
             return False
         if not _port(String(authority[byte = close + 2 : authority.byte_length()])):
@@ -251,7 +251,7 @@ def _loopback(authority: String) -> Bool:
         return _is_v6_loopback(authority)
     var host = authority
     if colons == 1:
-        var at = authority.find(":")
+        var at = authority.find(":").or_else(-1)
         if not _port(String(authority[byte = at + 1 : authority.byte_length()])):
             return False
         host = String(authority[byte=0:at])
@@ -309,7 +309,7 @@ def _ca_reason(path: String, text: String) -> String:
     (`TlsTrust: <path> cannot be read: <why>` or `TlsTrust: <path>: no
     certificate found`), as the words that follow `<path>: `."""
     var read = String(" cannot be read: ")
-    var at = text.find(read)
+    var at = text.find(read).or_else(-1)
     if at >= 0:
         return String(text[byte = at + read.byte_length() : text.byte_length()])
     if text.endswith(": no certificate found"):

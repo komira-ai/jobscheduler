@@ -66,7 +66,7 @@ struct RegistryTransport[C: Connector](OciTransport, Movable, Deinitable):
         if self._plain:
             default = HTTP_PORT
         var port = default
-        var colon = registry.find(":")
+        var colon = registry.find(":").or_else(-1)
         if colon >= 0:
             host = String(registry[byte=0:colon])
             var parsed = parse_port(String(registry[byte = colon + 1 : registry.byte_length()]))

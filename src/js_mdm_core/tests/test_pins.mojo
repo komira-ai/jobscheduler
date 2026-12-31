@@ -96,7 +96,7 @@ def test_a_pin_moved_in_part_or_a_bad_line_is_refused() raises:
     assert_equal(len(texts), 14)
     for i in range(len(texts)):
         var got = _refusal(texts[i])
-        assert_true(got.find(wants[i]) >= 0, got + " lacks " + wants[i])
+        assert_true(got.find(wants[i]).or_else(-1) >= 0, got + " lacks " + wants[i])
     var ok = Pins.parse(head + _line("mdmctl", "1.0", "b.tar.gz"))
     assert_true(ok.get(Tool.Mdmctl).packing == Packing.TarGz)
     var missing = False

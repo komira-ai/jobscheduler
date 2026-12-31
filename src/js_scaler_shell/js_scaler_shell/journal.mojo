@@ -129,6 +129,6 @@ struct Journal(Copyable, Movable):
     def contains(self, part: String) -> Bool:
         """Whether any kept line holds `part`."""
         for ref line in self.lines():
-            if line.find(part) >= 0:
+            if line.find(part).or_else(-1) >= 0:
                 return True
         return False

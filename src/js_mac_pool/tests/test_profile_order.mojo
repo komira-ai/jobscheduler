@@ -65,8 +65,8 @@ def test_every_profile_denies_mounting_right_before_the_process_info_lines() rai
                 want = 6
             assert_equal(count_of(text, "file-mount"), want, name)
             if local:
-                var from_at = text.find("(deny file-mount)\n")
-                var to_at = text.find("(deny process-info*")
+                var from_at = text.find("(deny file-mount)\n").or_else(-1)
+                var to_at = text.find("(deny process-info*").or_else(-1)
                 var between = lines_of(String(text[byte=from_at:to_at]))
                 assert_true(between[0] == "(deny file-mount)", name)
                 assert_true(between[1].startswith("(allow"), name)

@@ -151,8 +151,8 @@ def test_a_file_that_cannot_be_read_as_records_stops_the_start() raises:
     _put(path, _bytes(encode_records(_sample())), 0o644)
     var readable = _refusal(file)
     assert_true(readable.startswith("--state-file: "))
-    assert_true(readable.find(path) >= 0)
-    assert_true(readable.find("0600") >= 0)
+    assert_true(readable.find(path).or_else(-1) >= 0)
+    assert_true(readable.find("0600").or_else(-1) >= 0)
 
     var not_text = List[UInt8]()
     not_text.append(0xFF)
@@ -168,7 +168,7 @@ def test_a_file_that_cannot_be_read_as_records_stops_the_start() raises:
     _put(path, _bytes('{"version": 99, "instances": [], "cooldowns": {}}'), 0o600)
     var versioned = _refusal(file)
     assert_true(versioned.startswith(named + "records:"))
-    assert_true(versioned.find("version") >= 0)
+    assert_true(versioned.find("version").or_else(-1) >= 0)
 
     remove(path)
     mkdir(path)

@@ -481,7 +481,7 @@ def test_an_account_with_no_key_gets_one_made_by_the_api_and_the_private_half_is
     var ctx = _account_key(server, "hp_no_key")
     var answer = _acquire(server, ctx, _ask())
     assert_true(answer.is_accepted(), String(answer))
-    assert_equal(String(answer).find("PRIVATE-CANARY"), -1)
+    assert_equal(String(answer).find("PRIVATE-CANARY").or_else(-1), -1)
     var want: List[String] = [_KEYS, _MAKE_KEY, _RULESETS, _LIST, _LAUNCH]
     _routes(server, want)
     assert_equal(server.seen()[1].body_text(), '{"name":"js-sched-one"}')

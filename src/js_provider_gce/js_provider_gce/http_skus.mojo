@@ -90,7 +90,7 @@ def item(description: String) -> Optional[PricedItem]:
         if description.startswith(lead):
             words = String(description[byte = lead.byte_length() : description.byte_length()])
             break
-    var at = words.find(_RUNNING_IN)
+    var at = words.find(_RUNNING_IN).or_else(-1)
     if at < 0:
         return Optional[PricedItem]()
     var what = String(words[byte=0:at])

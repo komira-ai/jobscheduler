@@ -138,7 +138,7 @@ struct _AcquireLeg(ServerLeg):
 
 
 def _contains(text: String, needle: String) -> Bool:
-    return text.find(needle) >= 0
+    return text.find(needle).or_else(-1) >= 0
 
 
 def test_the_payload_and_a_made_keys_private_half_are_in_no_debug_text() raises:

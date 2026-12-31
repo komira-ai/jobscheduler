@@ -68,7 +68,7 @@ def _groups(text: String, last_may_be_v4: Bool) -> Optional[List[UInt16]]:
     var items = _split(text, UInt8(ord(":")))
     for i in range(len(items)):
         var item = items[i]
-        if item.find(".") >= 0:
+        if item.find(".").or_else(-1) >= 0:
             if not (last_may_be_v4 and i == len(items) - 1):
                 return None
             var v4 = _parse_v4(item)
@@ -94,7 +94,7 @@ def _groups(text: String, last_may_be_v4: Bool) -> Optional[List[UInt16]]:
 def _parse_v6(text: String) -> Optional[List[UInt16]]:
     """The eight groups of the IPv6 address `text`, `::` compression and an
     embedded IPv4 tail included."""
-    var gap = text.find("::")
+    var gap = text.find("::").or_else(-1)
     if gap < 0:
         var whole = _groups(text, True)
         if not whole or len(whole.value()) != 8:
@@ -132,7 +132,7 @@ struct IpAddress(Copyable, Equatable, Movable, Writable):
     def parse(text: String) -> Optional[IpAddress]:
         """The address `text` spells: dotted IPv4 with decimal octets, or IPv6
         with `::` compression and an optional IPv4 tail."""
-        if text.find(":") >= 0:
+        if text.find(":").or_else(-1) >= 0:
             var groups = _parse_v6(text)
             if not groups:
                 return None

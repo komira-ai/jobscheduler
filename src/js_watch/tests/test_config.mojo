@@ -39,7 +39,7 @@ def _file(dir: String, name: String, text: String, mode: Int) raises -> String:
 
 
 def _replace_first(text: String, old: String, new: String) raises -> String:
-    var at = text.find(old)
+    var at = text.find(old).or_else(-1)
     if at < 0:
         raise Error(String(old, " not found"))
     return String(text[byte=0:at], new, text[byte = at + old.byte_length() : text.byte_length()])

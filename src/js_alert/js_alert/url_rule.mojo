@@ -125,15 +125,15 @@ def is_loopback_authority(authority: String) -> Bool:
     literal, and a bracketed address needs its port."""
     var bytes = authority.as_bytes()
     if len(bytes) > 0 and bytes[0] == UInt8(ord("[")):
-        var close = authority.find("]")
+        var close = authority.find("]").or_else(-1)
         if close > 0:
             var rest = String(authority[byte = close + 1 : authority.byte_length()])
             var inside = String(authority[byte=1:close])
             if _port_after_colon(rest):
                 return _v6_loopback(_ipv6(_without_scope_id(inside)))
         return False
-    var colon = authority.find(":")
-    if colon >= 0 and authority.find(":", colon + 1) < 0:
+    var colon = authority.find(":").or_else(-1)
+    if colon >= 0 and authority.find(":", colon + 1).or_else(-1) < 0:
         var host = String(authority[byte=0:colon])
         var port = String(authority[byte=colon:authority.byte_length()])
         var v4 = _ipv4(host)
@@ -150,7 +150,7 @@ def _without_scope_id(inside: String) -> String:
     Rust's `SocketAddr` reads after the address (one or more decimal digits
     that fit a `u32`). Text with any other `%` suffix comes back unchanged, and
     is then no address."""
-    var at = inside.find("%")
+    var at = inside.find("%").or_else(-1)
     if at < 0:
         return inside
     var bytes = inside.as_bytes()
@@ -241,7 +241,7 @@ def _groups(text: String) -> List[Int]:
     var pieces = text.split(":")
     for p in range(len(pieces)):
         var piece = String(pieces[p])
-        if piece.find(".") >= 0:
+        if piece.find(".").or_else(-1) >= 0:
             var v4 = _ipv4(piece)
             if len(v4) != 4 or p != len(pieces) - 1:
                 return [-1]
@@ -265,14 +265,14 @@ def _ipv6(text: String) -> List[Int]:
     """The eight groups of an IPv6 address, or an empty list when `text` is
     not one: groups of one to four hex digits, one `::` standing for a run of
     zero groups, an IPv4 address allowed last."""
-    var gap = text.find("::")
+    var gap = text.find("::").or_else(-1)
     var head = List[Int]()
     var tail = List[Int]()
     if gap < 0:
         head = _groups(text)
     else:
         var rest = String(text[byte = gap + 2 : text.byte_length()])
-        if rest.find("::") >= 0:
+        if rest.find("::").or_else(-1) >= 0:
             return List[Int]()
         head = _groups(String(text[byte=0:gap]))
         tail = _groups(rest)

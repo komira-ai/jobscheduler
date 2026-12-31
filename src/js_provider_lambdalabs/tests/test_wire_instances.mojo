@@ -251,7 +251,7 @@ def test_a_list_with_a_page_token_is_incomplete_and_the_client_asks_for_no_secon
     var seen = server.seen()
     assert_equal(len(seen), 1)
     assert_equal(seen[0].target, "/api/v1/instances")
-    assert_true(seen[0].target.find("EXAMPLE-PAGE-TOKEN-1") < 0)
+    assert_true(seen[0].target.find("EXAMPLE-PAGE-TOKEN-1").or_else(-1) < 0)
 
 
 def test_an_empty_or_missing_page_token_is_a_complete_list() raises:

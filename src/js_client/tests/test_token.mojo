@@ -135,7 +135,7 @@ def test_a_missing_file_and_a_directory_are_refused() raises:
     )
     var folder = _dir("token_folder")
     var said = _refused(folder)
-    assert_true(said.find("must be a regular file owned by you") >= 0, said)
+    assert_true(said.find("must be a regular file owned by you").or_else(-1) >= 0, said)
     assert_true(said.startswith("--token-file: " + folder + " must be"), said)
 
 
@@ -173,8 +173,8 @@ def test_the_mode_is_checked_before_the_content() raises:
     var dir = _dir("token_order")
     var path = _write(dir, "t", _bytes("two words"), 0o644)
     var said = _refused(path)
-    assert_true(said.find("not mode 0644") >= 0, said)
-    assert_true(said.find("two words") < 0, said)
+    assert_true(said.find("not mode 0644").or_else(-1) >= 0, said)
+    assert_true(said.find("two words").or_else(-1) < 0, said)
 
 
 def main() raises:

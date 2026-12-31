@@ -93,7 +93,7 @@ def test_reserved_prefix_is_refused_from_callers() raises:
         assert_true(Bool(err), keys[i].key())
         assert_true(err.value() == LabelError.Reserved(keys[i].key()))
     var other = _caller_error(_map1("jobscheduler.dev/other", "x"))
-    assert_true(String(other.value()).find("jobscheduler.dev/other") != -1)
+    assert_true(String(other.value()).find("jobscheduler.dev/other").or_else(-1) != -1)
 
 
 def test_malformed_keys_and_values_are_refused() raises:

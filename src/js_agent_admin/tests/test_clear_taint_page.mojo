@@ -99,7 +99,7 @@ def _count(text: String, part: String) -> Int:
     var n = 0
     var at = 0
     while True:
-        var found = text.find(part, at)
+        var found = text.find(part, at).or_else(-1)
         if found < 0:
             return n
         n += 1
@@ -361,7 +361,7 @@ def _flat(text: String) -> String:
 def _after(text: String, marker: String) raises -> String:
     """What follows the first `marker` in `text`; raises (the page drifted)
     when it is not there."""
-    var at = text.find(marker)
+    var at = text.find(marker).or_else(-1)
     if at < 0:
         raise Error("the page no longer says: " + marker)
     return String(text[byte = at + marker.byte_length() :])
@@ -369,7 +369,7 @@ def _after(text: String, marker: String) raises -> String:
 
 def _until(text: String, marker: String) raises -> String:
     """What precedes the first `marker` in `text`."""
-    var at = text.find(marker)
+    var at = text.find(marker).or_else(-1)
     if at < 0:
         raise Error("the page no longer says: " + marker)
     return String(text[byte=0:at])
@@ -422,10 +422,10 @@ def _spans(text: String) -> List[String]:
     var out = List[String]()
     var at = 0
     while True:
-        var open = text.find("`", at)
+        var open = text.find("`", at).or_else(-1)
         if open < 0:
             return out^
-        var close = text.find("`", open + 1)
+        var close = text.find("`", open + 1).or_else(-1)
         if close < 0:
             return out^
         out.append(String(text[byte = open + 1 : close]))
@@ -726,9 +726,9 @@ def test_clear_page_the_kept_names_and_their_order_are_the_verbs() raises:
 
     # The page's order is the verb's: each `owed-<run>`, `taint.pinned`, then
     # `taint.json`.
-    var at_owed = section.find(forms[0])
-    var at_pin = section.find("`taint.pinned.cleared-")
-    var at_marker = section.find("`taint.json.cleared-")
+    var at_owed = section.find(forms[0]).or_else(-1)
+    var at_pin = section.find("`taint.pinned.cleared-").or_else(-1)
+    var at_marker = section.find("`taint.json.cleared-").or_else(-1)
     assert_true(at_owed >= 0 and at_owed < at_pin and at_pin < at_marker)
     assert_true("in that order" in section)
     var rig = Rig()
@@ -739,9 +739,9 @@ def test_clear_page_the_kept_names_and_their_order_are_the_verbs() raises:
     var clock = FakeClock()
     _ = _go(rig.args(List[String]()), units, clock)
     var record = _read(rig.state() + "/" + RECORD)
-    var in_record_owed = record.find("\"file\":\"owed-r1\"")
-    var in_record_pin = record.find("\"file\":\"taint.pinned\"")
-    var in_record_marker = record.find("\"file\":\"taint.json\"")
+    var in_record_owed = record.find("\"file\":\"owed-r1\"").or_else(-1)
+    var in_record_pin = record.find("\"file\":\"taint.pinned\"").or_else(-1)
+    var in_record_marker = record.find("\"file\":\"taint.json\"").or_else(-1)
     assert_true(in_record_owed >= 0 and in_record_owed < in_record_pin and in_record_pin < in_record_marker)
     # Nothing is removed: the kept files hold what the files held.
     assert_equal(_read(rig.state() + "/taint.json." + TAIL), _residue_json())

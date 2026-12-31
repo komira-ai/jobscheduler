@@ -254,9 +254,9 @@ def test_the_message_and_suggestion_are_not_kept() raises:
     var files: List[String] = ["error_invalid_api_key.json", "error_provider_unavailable.json"]
     for file in files:
         var err = _list_error(Reply.json(400, _fixture(file)), "we_canary")
-        assert_true(String(err).find("CANARY") < 0, String(err))
-        assert_true(String(err.code).find("CANARY") < 0)
-        assert_true(err.request_id.value().find("CANARY") < 0)
+        assert_true(String(err).find("CANARY").or_else(-1) < 0, String(err))
+        assert_true(String(err.code).find("CANARY").or_else(-1) < 0)
+        assert_true(err.request_id.value().find("CANARY").or_else(-1) < 0)
 
 
 def test_a_code_that_is_not_known_is_kept_as_printable_text_and_shortened() raises:
@@ -361,7 +361,7 @@ def test_the_malformed_message_quotes_no_part_of_the_answer() raises:
     the 5000-character body."""
     var why = _malformed('{"data": "' + _rep("y", 5000) + '"}')
     assert_true(why.startswith("unexpected answer shape (line 1, column "), why)
-    assert_true(why.find("y") < 0, why)
+    assert_true(why.find("y").or_else(-1) < 0, why)
 
 
 def test_an_instance_id_that_could_alter_a_path_is_malformed() raises:
@@ -374,7 +374,7 @@ def test_an_instance_id_that_could_alter_a_path_is_malformed() raises:
             + text
             + '", "status": "active", "region": {"name": "r"}, "instance_type": {"name": "t"}}]}'
         )
-        assert_true(_malformed(body).find("id") >= 0, text)
+        assert_true(_malformed(body).find("id").or_else(-1) >= 0, text)
 
 
 def main() raises:

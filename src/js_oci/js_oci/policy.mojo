@@ -65,7 +65,7 @@ struct Allow(Copyable, Movable, Writable):
         Raises:
             `OciError` of kind `REFERENCE` when the entry is not of that form.
         """
-        var slash = entry.find("/")
+        var slash = entry.find("/").or_else(-1)
         if slash < 0:
             raise reference_error(entry)
         var host = String(entry[byte=0:slash])
@@ -82,7 +82,7 @@ struct Allow(Copyable, Movable, Writable):
         if host.startswith("["):
             port_named = not host.endswith("]")
         else:
-            port_named = host.find(":") >= 0
+            port_named = host.find(":").or_else(-1) >= 0
         return Allow(authority.take(), prefix^, port_named)
 
     def with_credentials(var self, var credentials: Credentials) -> Self:
