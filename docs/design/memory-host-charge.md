@@ -225,11 +225,13 @@ komira-ai/jobscheduler#1604 (the gate's baselines, then with the test):
 | incident | 0 → 0 | 2,464,680 → 2,457,390 |
 | night | 0 → 250 | 4,001,640 → 4,001,220 |
 
-The 250 host-seconds are one host, at most 15.9 GiB above its capacity, from 02:22Z to 02:25Z of 2026-12-29. Why a
+The 250 host-seconds are one host, at most 15.9 GiB above its capacity, in four stretches from 02:20:40Z to 02:25:45Z
+of 2026-12-29, the longest from 02:22:05Z to 02:25:45Z (the replay's report lists them). Why a
 test that refuses more puts a host over is INFERRED: refusing a job at one of its points of 0 moves which jobs start
 when, and a later placement met a peak on that host. So the memory fit keeps testing the points above 0. The CPU fit
-keeps them too, as a measured exception to the rule: testing every offset for CPU kept runs waiting 1.4 to 4.4 times
-as long (the first table). Testing the CPU's points of 0 within the job's life alone was not replayed.
+keeps them too, as an exception to the rule: CPU and memory tested together at every offset kept runs waiting 1.4 to 4.4
+times as long, and memory alone did not (the first table), so that cost comes from the CPU side (INFERRED from the two
+runs; CPU alone was not replayed, nor the CPU's points of 0 within the job's life alone).
 
 ### What the margins cost (MEASURED: the job service's refusal lines, 2026-12-11, 19:29Z to 22:29Z)
 These are the 73,035 `memory-curve` refusal lines on the five Linux nodes. The limit in every line
