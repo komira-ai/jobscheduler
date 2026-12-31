@@ -1,0 +1,152 @@
+# The plan of the unit-test shards of .github/workflows/release.yml (the job `unit-tests`), read by
+# `cargo xtask coverage-shard --plan .config/release-shards.toml --shard <k> --of <shards> --
+# cargo nextest run ...`, the verb that also deals ci.yml's coverage shards (its own plan is
+# .config/coverage-shards.toml; see that file for how the verb deals a plan out).
+#
+# The numbers are slot-seconds: what a test held of a shard's four test slots (a 4-vCPU runner,
+# nextest's default of one slot a CPU), its seconds times its `threads-required` in
+# .config/nextest.toml (4 for the scenarios named there, 1 for every other test). A shard's
+# slot-seconds divided by four is about how long its tests run. Each test's seconds are the
+# median of the durations it printed (`PASS [ <seconds>s ] <binary-id> <test>`) in the logs of
+# the unit-test shards of release.yml's 20 runs on main 52626114938 to 52966795566, built with
+# the `test` profile. A test of 60 slot-seconds or more is named below; every other test is a
+# light test, and `light-seconds` is the sum of the slot-seconds of all of them. That sum counts
+# the four tests of js-sched-placer that filled the in-memory store with thousands of jobs (each
+# 31 to 444 seconds in those runs) at 5 seconds each: the store's sync and reap no longer copy
+# or read every row on each commit.
+#
+# Every test runs in exactly one shard, by construction (the verb's header says why), including
+# a test this plan names under a name it no longer has: such a test is a light test. A named
+# test that is renamed or removed must leave this file in the same change: `cargo test -p xtask
+# --test coverage_shard` fails while an entry names a test its binary's source does not have.
+# `shards` is the length of the `shard` matrix of release.yml's `unit-tests` (`cargo test -p
+# xtask --test release_workflow` holds the two equal), and `slices`, four a shard, keeps the
+# slices even.
+shards = 8
+slices = 32
+light-seconds = 3460
+
+[[heavy]]
+binary-id = "js-sim-cell::agreement"
+test = "fake_and_real_agents_give_the_client_the_same_outcomes_on_a_lossy_wire"
+seconds = 61
+
+[[heavy]]
+binary-id = "js-sim-cell::elastic"
+test = "a_lambda_like_pool_bills_whole_minutes_and_releases_idle_machines"
+seconds = 147
+
+[[heavy]]
+binary-id = "js-sim-cell::elastic"
+test = "an_ec2_like_pool_scales_up_to_demand_and_back_to_zero"
+seconds = 134
+
+[[heavy]]
+binary-id = "js-sim-cell::failover"
+test = "two_hundred_hosts_three_providers_kill_ten_agents_and_partition_thirty_seconds"
+seconds = 217
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "a_lossy_wire_launches_every_run_once"
+seconds = 317
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "a_restart_of_the_server_with_runs_in_flight_double_books_nothing"
+seconds = 167
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "a_silent_host_is_never_given_a_second_copy_of_its_run"
+seconds = 75
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "a_thirty_second_partition_of_twenty_agents_loses_no_result"
+seconds = 654
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "agents_killed_for_good_leave_no_booking_once_clients_release"
+seconds = 298
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "ten_of_two_hundred_agents_die_mid_run_seeds_0_to_3"
+seconds = 723
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "ten_of_two_hundred_agents_die_mid_run_seeds_12_to_15"
+seconds = 732
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "ten_of_two_hundred_agents_die_mid_run_seeds_4_to_7"
+seconds = 723
+
+[[heavy]]
+binary-id = "js-sim-cell::faults"
+test = "ten_of_two_hundred_agents_die_mid_run_seeds_8_to_11"
+seconds = 753
+
+[[heavy]]
+binary-id = "js-sim-cell::jobs"
+test = "the_headline_over_jobs"
+seconds = 63
+
+[[heavy]]
+binary-id = "js-sim-cell::replay"
+test = "a_seed_replays_to_the_same_trace_hash"
+seconds = 152
+
+[[heavy]]
+binary-id = "js-sim-cell::replay"
+test = "pinned_seeds_match_the_golden_file"
+seconds = 60
+
+[[heavy]]
+binary-id = "js-sim-cell::replay"
+test = "the_smoke_scenario_matches_the_golden_file"
+seconds = 66
+
+[[heavy]]
+binary-id = "js-sim-cell::smoke"
+test = "a_hundred_hosts_settle_four_hundred_runs"
+seconds = 172
+
+[[heavy]]
+binary-id = "js-sim-cell::smoke"
+test = "a_lossy_agent_wire_settles_every_run"
+seconds = 168
+
+[[heavy]]
+binary-id = "js-sim-cell::smoke"
+test = "a_partition_of_ten_agents_that_heals_settles_every_run"
+seconds = 176
+
+[[heavy]]
+binary-id = "js-sim-cell::whole_host"
+test = "fifty_whole_host_requests_over_twenty_hosts_are_each_held_once_and_released"
+seconds = 231
+
+[[heavy]]
+binary-id = "js-sim-cell::whole_host_prepare"
+test = "a_job_is_terminal_after_max_replace_silent_prepares_among_fifty_hosts"
+seconds = 235
+
+[[heavy]]
+binary-id = "js-sim-cell::whole_host_prepare"
+test = "a_ready_report_racing_the_prepare_deadline_never_double_books"
+seconds = 105
+
+[[heavy]]
+binary-id = "js-sim-cell::whole_host_prepare"
+test = "a_refused_prepare_goes_elsewhere_for_each_refusal_reason"
+seconds = 142
+
+[[heavy]]
+binary-id = "js-sim-cell::whole_host_prepare"
+test = "a_silent_host_among_fifty_fails_the_prepare_and_the_job_goes_to_another_host"
+seconds = 133

@@ -1,5 +1,6 @@
 //! `cargo xtask coverage-shard`: the plan's assignment and the arguments of each run (through the
-//! library), the checked-in plan `.config/coverage-shards.toml`, and the verb run as the built
+//! library), the checked-in plans `.config/coverage-shards.toml` and `.config/release-shards.toml`,
+//! and the verb run as the built
 //! `xtask` program with a stand-in program that logs its arguments.
 
 use std::ffi::OsStr;
@@ -43,9 +44,27 @@ fn refused(text: &str) -> String {
         .to_string()
 }
 
-/// The checked-in plan.
+/// The checked-in plan of ci.yml's coverage shards.
 fn real_plan_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/coverage-shards.toml")
+}
+
+/// The checked-in plan of release.yml's unit-test shards.
+fn release_plan_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.config/release-shards.toml")
+}
+
+/// The most a shard of `plan` is dealt, in its seconds times its `slices`.
+fn busiest(plan: &Plan) -> u64 {
+    assign(plan)
+        .iter()
+        .map(|s| {
+            let named: u64 = s.heavy.iter().map(|&i| plan.heavy[i].seconds).sum();
+            named * u64::from(plan.slices)
+                + u64::try_from(s.slices.len()).unwrap() * plan.light_seconds
+        })
+        .max()
+        .unwrap()
 }
 
 /// Asserts that every named test and every slice from 1 to `slices` is in exactly one shard, and
@@ -195,27 +214,37 @@ fn the_checked_in_plan_deals_every_test_and_slice_to_exactly_one_shard() {
     assert_eq!(plan.heavy.len(), 26);
     assert!(plan.heavy.iter().all(|h| h.seconds > 100));
     assert_dealt_once(&plan);
-    let all = assign(&plan);
-    let busiest = all
-        .iter()
-        .map(|s| {
-            let named: u64 = s.heavy.iter().map(|&i| plan.heavy[i].seconds).sum();
-            named * u64::from(plan.slices)
-                + u64::try_from(s.slices.len()).unwrap() * plan.light_seconds
-        })
-        .max()
-        .unwrap();
     // No shard is dealt more than the longest named test, 1562 s, plus a slice of the light tests.
-    assert!(busiest <= (1562 + 104) * u64::from(plan.slices));
+    assert!(busiest(&plan) <= (1562 + 104) * u64::from(plan.slices));
 }
 
-/// Asserts that every test the checked-in plan names is a test function of the source of its
+/// Asserts that the checked-in release plan is a plan of 8 shards and 32 slices, which
+/// `release.yml`'s `unit-tests` runs, naming 25 tests of 60 slot-seconds or more, that every named
+/// test and every slice is in exactly one of its shards, and that no shard is dealt more than
+/// 1300 slot-seconds (its four slots busy for under six minutes) of the 10164 the plan holds:
+/// about an eighth, where a count-based slice of four shards gave one shard several of the
+/// longest scenarios.
+#[test]
+fn the_checked_in_release_plan_deals_every_test_and_slice_to_exactly_one_shard() {
+    let plan = Plan::load(&release_plan_path()).unwrap();
+    assert_eq!((plan.shards, plan.slices), (8, 32));
+    assert_eq!(plan.light_seconds, 3460);
+    assert_eq!(plan.heavy.len(), 25);
+    assert!(plan.heavy.iter().all(|h| h.seconds >= 60));
+    let named: u64 = plan.heavy.iter().map(|h| h.seconds).sum();
+    assert_eq!(named + plan.light_seconds, 10164);
+    assert_dealt_once(&plan);
+    assert!(busiest(&plan) <= 1300 * u64::from(plan.slices));
+}
+
+/// Asserts that every test each checked-in plan names is a test function of the source of its
 /// binary: `crates/<package>/tests/<binary>.rs` or `crates/<package>/tests/<binary>/main.rs`.
 #[test]
-fn every_test_the_checked_in_plan_names_exists_in_its_binary() {
-    let plan = Plan::load(&real_plan_path()).unwrap();
+fn every_test_the_checked_in_plans_name_exists_in_its_binary() {
+    let coverage = Plan::load(&real_plan_path()).unwrap();
+    let release = Plan::load(&release_plan_path()).unwrap();
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for h in &plan.heavy {
+    for h in coverage.heavy.iter().chain(&release.heavy) {
         let (package, binary) = h.binary_id.split_once("::").unwrap();
         let tests = crates.join(package).join("tests");
         let source = fs::read_to_string(tests.join(format!("{binary}.rs")))
