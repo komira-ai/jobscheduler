@@ -1,16 +1,15 @@
 //! No generated file is checked in: every generated output goes to a build's output directory
 //! (cargo's `target`, Buck2's `buck-out`) and from there to a site or a release, never into
-//! the source tree. The one kind of exception is the generated Mojo of the gateway's package
-//! `js_gateway`, which its build does not generate yet (design D12): each such file is listed
-//! in [`EXCLUDED`] and held byte for byte to its generator by a freshness check.
+//! the source tree.
 //!
 //! - [`marked`] walks a tree and names each file that carries a marker generators write at the
 //!   top of what they generate ([`MARKERS`]), but for the files of [`EXCLUDED`], each with the
 //!   reason it may stay. The walk does not enter the directories of [`OUTPUTS`], where builds,
 //!   tools and the version control keep what is not source.
-//! - [`present`] names each of [`JOB_SURFACE_OUTPUTS`], the files the job-surface generator
-//!   (crate js-job-surface) once wrote into the tree, that is there again; the build now writes
-//!   them into its output directory.
+//! - [`present`] names each file of a list that is there again: [`JOB_SURFACE_OUTPUTS`], the
+//!   files the job-surface generator (crate js-job-surface) once wrote into the tree, and
+//!   [`GATEWAY_OUTPUTS`], the Mojo the gateway's generator (crate js-api-gateway) once wrote
+//!   into the package `js_gateway`; the build now writes both into its output directory.
 //! - [`in_generated_dir`] names each file below a directory [`GENERATED_DIR`] of `src/`, where
 //!   komira's Mojo rules read a library's committed generated sources from; the build now
 //!   generates every Mojo library of `src/` from its generator.
@@ -38,9 +37,8 @@ const OUTPUTS: &[(&str, &str)] = &[
 ];
 
 /// The files that carry a marker and stay in the tree, from the repository root, each with
-/// its reason. None is an output of the build: each is an input it reads (the gateway's
-/// committed generated Mojo sources among them, which a freshness check holds to their
-/// generator), a test's expected text, or source that names a marker.
+/// its reason. None is an output of the build: each is an input it reads, a test's expected
+/// text, or source that names a marker.
 const EXCLUDED: &[(&str, &str)] = &[
     (
         "Cargo.lock",
@@ -99,14 +97,6 @@ const EXCLUDED: &[(&str, &str)] = &[
         "a test's expected text: the generator's rendering of the test definition, which the golden test compares",
     ),
     (
-        "src/js_gateway/js_gateway/calls.mojo",
-        "the Mojo glue that calls the job service for each gateway route, committed because the Mojo build cannot run the Rust generator; js-api-gateway's test `mojo_routes_are_current` holds it to what the generator renders",
-    ),
-    (
-        "src/js_gateway/js_gateway/routes.mojo",
-        "the Mojo route table and request schema of the JSON gateway, committed because the Mojo build cannot run the Rust generator; js-api-gateway's test `mojo_routes_are_current` holds it to what the generator renders",
-    ),
-    (
         "third_party/buildrules/BUCK",
         "a build table `buildrules sync` writes: Buck2 reads it to build the vendored crates, so no build can write it",
     ),
@@ -133,6 +123,14 @@ const JOB_SURFACE_OUTPUTS: &[&str] = &[
     "docs/job-surface.md",
     "src/js_job_surface/js_job_surface/calls.mojo",
     "src/js_job_surface/js_job_surface/commands.mojo",
+];
+
+/// The files the gateway's generator (crate js-api-gateway) wrote into the package
+/// `js_gateway` before the build wrote them into its output directory, from the repository
+/// root: the call glue and the route table.
+const GATEWAY_OUTPUTS: &[&str] = &[
+    "src/js_gateway/js_gateway/calls.mojo",
+    "src/js_gateway/js_gateway/routes.mojo",
 ];
 
 /// The name of the directory of a Mojo package in which komira's Mojo rules read a generated
@@ -176,9 +174,9 @@ fn carries_marker(path: &Path) -> bool {
     })
 }
 
-/// The files of [`JOB_SURFACE_OUTPUTS`] that are under `root`.
-fn present(root: &Path) -> Vec<&'static str> {
-    JOB_SURFACE_OUTPUTS
+/// The files of `files` (paths from `root`) that are under `root`, in the order of `files`.
+fn present(root: &Path, files: &[&'static str]) -> Vec<&'static str> {
+    files
         .iter()
         .copied()
         .filter(|file| root.join(file).exists())
@@ -233,9 +231,10 @@ fn put(root: &Path, path: &str, text: &str) {
 /// Asserts that no file of the repository carries a generated-file marker but those excluded
 /// with a reason, and that every exclusion names a file of the repository that carries one.
 /// On a tree made here, the check names a source file that carries each marker (one generated
-/// Rust file, one lock file outside the exclusions, one page), and passes over the same marker
-/// in an excluded path, in a build output directory at the top or below, and in a file without
-/// one. It fails when a generated file is checked in.
+/// Rust file, one lock file outside the exclusions, one page, one Mojo module), and passes over
+/// the same marker in an excluded path, in a build output directory at the top or below, and in
+/// a file without one. It fails when a generated file is checked in, the generated Mojo of the
+/// gateway's package `js_gateway` included, which no exclusion names.
 #[test]
 fn no_generated_file_checked_in() {
     let dir = scratch("marked");
@@ -251,6 +250,11 @@ fn no_generated_file_checked_in() {
         "# @generated by Cargo\n",
     );
     put(fixture, "docs/page.md", "<!-- DO NOT EDIT -->\n");
+    put(
+        fixture,
+        "src/p/p/routes.mojo",
+        "# @generated by a generator.\n",
+    );
     put(fixture, "Cargo.lock", "# @generated by Cargo\n");
     put(fixture, "target/debug/out.rs", "// Generated by a build.\n");
     put(fixture, "crates/x/target/debug/out.rs", "// DO NOT EDIT\n");
@@ -260,7 +264,8 @@ fn no_generated_file_checked_in() {
         [
             "crates/x/fuzz/Cargo.lock",
             "crates/x/src/generated.rs",
-            "docs/page.md"
+            "docs/page.md",
+            "src/p/p/routes.mojo"
         ]
     );
     assert_eq!(marked(Path::new(ROOT)), Vec::<String>::new());
@@ -300,14 +305,54 @@ fn job_surface_outputs_not_in_tree() {
         "\n",
     );
     assert_eq!(
-        present(dir.path()),
+        present(dir.path(), JOB_SURFACE_OUTPUTS),
         [
             "crates/js-cli/src/jobs/generated.rs",
             "docs/job-surface.md",
             "src/js_job_surface/js_job_surface/commands.mojo"
         ]
     );
-    assert_eq!(present(Path::new(ROOT)), Vec::<&str>::new());
+    assert_eq!(
+        present(Path::new(ROOT), JOB_SURFACE_OUTPUTS),
+        Vec::<&str>::new()
+    );
+}
+
+/// Asserts that neither file the gateway's generator once wrote into the package `js_gateway`
+/// (the call glue `calls.mojo` and the route table `routes.mojo`) is in the repository. On a
+/// tree made here, the check names nothing while the package holds only hand-written modules
+/// (`table.mojo`, `rpc.mojo`, which the generated ones import) and the job-surface package holds
+/// a `calls.mojo` of its own; it names each of the two once it is there, alone and together. It
+/// fails when the gateway's generated Mojo is checked in again.
+#[test]
+fn gateway_outputs_not_in_tree() {
+    let dir = scratch("gateway");
+    let fixture = dir.path();
+    put(fixture, "src/js_gateway/js_gateway/table.mojo", "\n");
+    put(fixture, "src/js_gateway/js_gateway/rpc.mojo", "\n");
+    put(
+        fixture,
+        "src/js_job_surface/js_job_surface/calls.mojo",
+        "\n",
+    );
+    assert_eq!(present(fixture, GATEWAY_OUTPUTS), Vec::<&str>::new());
+    put(fixture, "src/js_gateway/js_gateway/routes.mojo", "\n");
+    assert_eq!(
+        present(fixture, GATEWAY_OUTPUTS),
+        ["src/js_gateway/js_gateway/routes.mojo"]
+    );
+    put(fixture, "src/js_gateway/js_gateway/calls.mojo", "\n");
+    assert_eq!(
+        present(fixture, GATEWAY_OUTPUTS),
+        [
+            "src/js_gateway/js_gateway/calls.mojo",
+            "src/js_gateway/js_gateway/routes.mojo"
+        ]
+    );
+    assert_eq!(
+        present(Path::new(ROOT), GATEWAY_OUTPUTS),
+        Vec::<&str>::new()
+    );
 }
 
 /// Asserts that no Mojo package of `src/` holds a directory `generated/`, the form in which
