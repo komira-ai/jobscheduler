@@ -4,11 +4,15 @@
 //! The owner's rule: x86_64 Linux tests are the pull request checks, because there are so many
 //! of those hosts; every other platform (macOS, Linux arm64) is the beta stage of the release
 //! pipeline (`release.yml` on a push to main, which calls `beta.yml` and the other workflows
-//! the stage runs). So no job a pull request starts may name another runner. On a push to main
-//! the stage holds back the macOS archives (`promote-macos` needs all four jobs), and the deploy
-//! path through `blackbox` alone, the gate before the farm, which needs the first install
-//! (`beta-macos-first-install`) among its black-box tests; besides, only `pkg-upload` (the
-//! package job, passed) and the two reports (`release-red`, `release-green`) need a beta job.
+//! the stage runs). So no job a pull request starts may name another runner, but one: the native
+//! arm64 tests of js-agent's arm64 package (`linux-arm64-tests.yml`'s `tests`), on a pull request
+//! that changes that file and nothing it does not name ([`lint::ARM64_TESTS`]). On a push to main
+//! the stage holds back the macOS archives (`promote-macos` needs all four jobs), the arm64
+//! package (`promote-arm64` and the apt repository's first job, `testing-apt-read`, need
+//! `beta-linux-arm64`), and the deploy path through `blackbox`, the gate before the farm, which
+//! needs the first install (`beta-macos-first-install`) among its black-box tests, and through the
+//! apt repository; besides, only `pkg-upload` (the package job, passed) and the two reports
+//! (`release-red`, `release-green`) need a beta job.
 //!
 //! A job is one a pull request starts when
 //!   - its workflow starts on `pull_request`, `pull_request_target` or `merge_group` (the merge
@@ -98,6 +102,7 @@ fn every_job_a_pull_request_starts_runs_on_linux_x86_64() {
                 && !job.starts_with("js-agent-macos-first-install.yml/")
                 && !job.starts_with("js-agent-native-isolation.yml/")
                 && !job.contains("beta-macos")
+                && !job.contains("beta-linux-arm64")
                 && !job.contains("artifacts.yml/build")
                 && !job.contains("artifacts.yml/deb-amd64")
                 && !job.contains("artifacts.yml/vm-files")
@@ -255,21 +260,79 @@ fn the_beta_stage_workflows_are_called_not_started_by_a_pull_request() {
             "paths: ['.github/workflows/release.yml']",
         ]
     );
+    // The arm64 tests are called too, and their own pull request trigger is a change to their
+    // file alone.
+    let arm64 = Workflow::parse("linux-arm64-tests.yml", &read("linux-arm64-tests.yml"));
+    assert_eq!(
+        arm64.top_block("on").expect("on"),
+        [
+            "workflow_call:",
+            "pull_request:",
+            "paths: ['.github/workflows/linux-arm64-tests.yml']",
+        ]
+    );
+}
+
+/// The arm64 tests run on a pull request that changes their file: the lint lists their job and
+/// finds nothing wrong, and it is the one pull request job of the repository that is not Linux
+/// x86_64.
+#[test]
+fn the_arm64_tests_run_on_a_pull_request_that_changes_their_file() {
+    let (jobs, problems) = lint(&repository_workflows());
+    assert_eq!(problems, Vec::<String>::new());
+    assert!(
+        jobs.iter().any(|j| j == "linux-arm64-tests.yml/tests"),
+        "{jobs:?}"
+    );
+    let w = Workflow::parse("linux-arm64-tests.yml", &read("linux-arm64-tests.yml"));
+    let (_, lines) = w.jobs.iter().find(|(n, _)| n == "tests").expect("tests");
+    assert_eq!(
+        block(lines, 4, "runs-on").expect("runs-on"),
+        ["ubuntu-24.04-arm"]
+    );
+}
+
+/// The arm64 tests' trigger widened to the crates' code, or the release's call of them without
+/// its push condition, start an arm64 job on pull requests that do not change the file, and the
+/// lint refuses each.
+#[test]
+fn the_arm64_tests_on_other_pull_requests_are_refused() {
+    let own = "    paths: ['.github/workflows/linux-arm64-tests.yml']\n";
+    let wide = "    paths: ['.github/workflows/linux-arm64-tests.yml', 'crates/**']\n";
+    assert_eq!(
+        lint(&changed("linux-arm64-tests.yml", own, wide)).1,
+        ["linux-arm64-tests.yml/tests: runs on ubuntu-24.04-arm, not Linux x86_64 (ubuntu-*)"]
+    );
+    let gate = "  beta-linux-arm64:\n    needs: [plan]\n    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' }}\n";
+    let ungated = "  beta-linux-arm64:\n    needs: [plan]\n";
+    let (jobs, problems) = lint(&changed("release.yml", gate, ungated));
+    let job = "release.yml/beta-linux-arm64 -> linux-arm64-tests.yml/tests";
+    assert!(jobs.iter().any(|j| j == job), "{jobs:?}");
+    assert_eq!(
+        problems,
+        [format!(
+            "{job}: runs on ubuntu-24.04-arm, not Linux x86_64 (ubuntu-*)"
+        )]
+    );
 }
 
 /// The jobs of release.yml that need a beta job but are not one of the six that may (the
-/// first install is a beta job that needs `beta-macos-pkg`), and the jobs of the deploy path that
-/// need one; that `blackbox`, the gate before the farm through which the deploy path waits for
+/// first install is a beta job that needs `beta-macos-pkg`), the jobs that need the arm64 tests
+/// but are not one of the four that may, and the jobs of the deploy path that need a macOS one; that `blackbox`, the gate before the farm through which the deploy path waits for
 /// the beta stage, needs `beta-macos-first-install` and no other beta job; what `pkg-upload`
 /// needs, and that it runs only when its package job passed.
 fn beta_need_problems(text: &str) -> Vec<String> {
     let w = Workflow::parse("release.yml", text);
     let mut problems = Vec::new();
     let mut waiting = Vec::new();
+    let mut waiting_arm64 = Vec::new();
     for (name, lines) in &w.jobs {
         let needs = block(lines, 4, "needs").unwrap_or_default().join(" ");
         if needs.contains("beta-macos") {
             waiting.push(name.as_str());
+        }
+        if needs.contains("beta-linux-arm64") {
+            waiting_arm64.push(name.as_str());
         }
         let deploy_path = [
             "turn",
@@ -300,6 +363,20 @@ fn beta_need_problems(text: &str) -> Vec<String> {
         ]
     {
         problems.push(format!("jobs that need a beta job: {waiting:?}"));
+    }
+    // The arm64 package's tests hold back its promotion to the release and the apt repository
+    // (through its first job), and the reports count them; nothing else needs them.
+    if waiting_arm64
+        != [
+            "promote-arm64",
+            "testing-apt-read",
+            "release-red",
+            "release-green",
+        ]
+    {
+        problems.push(format!(
+            "jobs that need beta-linux-arm64: {waiting_arm64:?}"
+        ));
     }
     let find = |name: &str| w.jobs.iter().find(|(n, _)| n == name).map(|(_, l)| l);
     let upload = find("pkg-upload").expect("pkg-upload");
@@ -495,6 +572,24 @@ fn a_deploy_job_that_needs_a_beta_job_is_refused() {
         (
             "    needs: [plan, publish, blackbox-package, check-apt, beta-macos-first-install]\n",
             "    needs: [plan, publish, blackbox-package, check-apt, beta-macos-pkg]\n",
+        ),
+        // The arm64 tests holding back all of `publish`, or gamma.
+        (
+            "    needs: [plan, artifacts, unit-tests, turn]\n",
+            "    needs: [plan, artifacts, unit-tests, turn, beta-linux-arm64]\n",
+        ),
+        (
+            "    needs: [plan, publish, deploy-tool]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 150\n",
+            "    needs: [plan, publish, deploy-tool, beta-linux-arm64]\n    runs-on: ubuntu-24.04\n    timeout-minutes: 150\n",
+        ),
+        // The arm64 package's promotion or the apt repository no longer waiting for them.
+        (
+            "    needs: [plan, publish, beta-linux-arm64]\n",
+            "    needs: [plan, publish]\n",
+        ),
+        (
+            "    needs: [plan, publish, deploy-tool, beta-linux-arm64]\n",
+            "    needs: [plan, publish, deploy-tool]\n",
         ),
     ] {
         assert_eq!(beta_need_problems(&text), Vec::<String>::new());

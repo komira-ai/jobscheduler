@@ -246,6 +246,26 @@ pub(crate) fn runner(job: &[String]) -> Runner {
     }
 }
 
+/// The one job a pull request may start on another runner: the native arm64 tests of js-agent's
+/// arm64 package, the job `tests` of `linux-arm64-tests.yml` on `ubuntu-24.04-arm`.
+pub(crate) const ARM64_TESTS: (&str, &str, &str) =
+    ("linux-arm64-tests.yml", "tests", "ubuntu-24.04-arm");
+
+/// Whether the job `name` (`lines`) of `w`, started by a pull request itself and not through a
+/// call, is [`ARM64_TESTS`] on its runner, in a workflow whose pull request trigger names that
+/// workflow's own path and nothing else (so only a pull request that changes the file starts it)
+/// and that starts on no merge group.
+fn arm64_tests_on_their_own_change(w: &Workflow, name: &str, lines: &[String]) -> bool {
+    let (file, job, label) = ARM64_TESTS;
+    let own_path = format!("paths: ['.github/workflows/{file}']");
+    w.file == file
+        && name == job
+        && runner(lines) == Runner::Other(vec![label.to_owned()])
+        && !w.on_merge_group()
+        && block(&w.top, 2, "pull_request_target").is_none()
+        && block(&w.top, 2, "pull_request") == Some(vec![own_path])
+}
+
 /// What is wrong with one job that a pull request starts, by its id.
 fn runner_problems(id: &str, lines: &[String]) -> Vec<String> {
     match runner(lines) {
@@ -260,7 +280,8 @@ fn runner_problems(id: &str, lines: &[String]) -> Vec<String> {
 
 /// The jobs a pull request starts in `workflows` (file name and text), as `<file>/<job>` and,
 /// for a called workflow's job, `<file>/<calling job> -> <called file>/<job>`, and what is
-/// wrong with them: a runner that is not Linux x86_64, a call the lint cannot read.
+/// wrong with them: a runner that is not Linux x86_64 (but for [`ARM64_TESTS`] started by a pull
+/// request that changes its own file), a call the lint cannot read.
 pub(crate) fn lint(workflows: &[(String, String)]) -> (Vec<String>, Vec<String>) {
     let parsed: Vec<Workflow> = workflows
         .iter()
@@ -278,7 +299,9 @@ pub(crate) fn lint(workflows: &[(String, String)]) -> (Vec<String>, Vec<String>)
             let id = format!("{}/{name}", w.file);
             // A job that calls a workflow: that workflow's jobs run for this pull request.
             let Some(uses) = block(lines, 4, "uses") else {
-                problems.extend(runner_problems(&id, lines));
+                if !arm64_tests_on_their_own_change(w, name, lines) {
+                    problems.extend(runner_problems(&id, lines));
+                }
                 jobs.push(id);
                 continue;
             };
