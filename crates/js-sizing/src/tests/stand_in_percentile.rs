@@ -227,3 +227,33 @@ fn a_stand_in_cpu_is_the_keys_own_booking_where_that_is_above_the_90th_percentil
     assert_eq!(s.stand_in_cpu(&k, DAY, &b), Some(10_000));
     assert_eq!(s.stand_in_curve_cpu_millis(&k, DAY, &b), Some(8_000));
 }
+
+/// Asserts every stand-in reading reads past a level it cannot read: a fresh L1 with no CPU sample
+/// leaves the CPU booking and the flat CPU charge to L2 (four runs at four cores); an L1 last seen
+/// past the stale window leaves the memory booking, the flat memory charge and the CPU to L2 (its
+/// runs peaked at 1 GiB, booked 1.5 GiB with the margin; of its eight runs' means, four at one
+/// core and four at four, the 8th smallest is four cores); and a key with no config reads its L2
+/// alone. Catches a stand-in that read its first level whatever that level held.
+#[test]
+fn a_stand_in_reads_past_a_level_it_cannot_read() {
+    let b = Bounds::default();
+    let mut idle = Summaries::default();
+    feed(&mut idle, &linux(1), &success(3 * GIB), 4);
+    feed(&mut idle, &linux(2), &busy(4_000, Some(0)), 4);
+    assert_eq!(idle.stand_in_cpu(&linux(1), DAY, &b), Some(4_000));
+    assert_eq!(
+        idle.stand_in_curve_cpu_millis(&linux(1), DAY, &b),
+        Some(4_000)
+    );
+
+    let mut stale = Summaries::default();
+    let old = Day(DAY.0 - STALE_DAYS - 1);
+    feed_on(&mut stale, &linux(1), &busy(1_000, Some(0)), 4, old);
+    feed(&mut stale, &linux(2), &busy(4_000, Some(0)), 4);
+    for k in [linux(1), linux(1).l2()] {
+        assert_eq!(stale.stand_in_memory(&k, DAY, &b), Some(6 * 256 * MIB));
+        assert_eq!(stale.stand_in_memory_charge(&k, DAY), Some(GIB));
+        assert_eq!(stale.stand_in_cpu(&k, DAY, &b), Some(4_000));
+        assert_eq!(stale.stand_in_curve_cpu_millis(&k, DAY, &b), Some(4_000));
+    }
+}
