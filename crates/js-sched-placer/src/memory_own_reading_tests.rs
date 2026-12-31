@@ -5,30 +5,40 @@
 //! life. A report only raises the charge, and the host term nets the report, so the job's bytes
 //! are counted once.
 //!
-//! The classes' runs are 10 s a point of memory in MiB, so their curves step at whole multiples of
-//! 10 s from a job's age; each job here is 100 s old at the walk.
+//! The classes' runs are 8 s a point of memory in MiB (a series' granularity is a power of two),
+//! and every step of their curves falls on a whole multiple of 32 s from a run's start; each job
+//! here is 96 s old at the walk, so a step stays where it is if the curve keeps a coarser period.
 
 use js_sched::RefusalKind;
 
 use super::super::Engine;
 
-use super::tests::{GIB, NOW_MS, hear, held, live, place, report, sum_of, teach, term_of, world};
+use super::tests::{GIB, NOW_MS, hear, live, place, report, sum_of, teach, term_of, world};
 use crate::engine::rig::{Tables, host};
 use crate::sizes::Curves;
 use crate::sizes::curve_rig::queued_of;
 
 /// The age of each running job at the walk, in milliseconds.
-const AGE_MS: u64 = 100_000;
+const AGE_MS: u64 = 96_000;
 
-/// What a job of `steady` or `grows` 100 s old has left of its class's runs, in milliseconds: the
-/// runs are 900 s long.
+/// What a job of `steady` or `grows` 96 s old has left of its class's runs, in milliseconds: the
+/// runs are 896 s long.
 const LEFT_MS: u64 = 800_000;
 
-/// Where the curve of a job of `grows` 100 s old rises from 10 GiB to 40 GiB, in milliseconds ahead.
-const RISES_MS: u64 = 500_000;
+/// Where the curve of a job of `grows` 96 s old rises from 10 GiB to 40 GiB, in milliseconds
+/// ahead: its runs rise 512 s after their start.
+const RISES_MS: u64 = 416_000;
 
-/// Teaches `class` four runs of `points`, ten seconds a point, the last ending a second before the
-/// walk: alike, so the class's curve is the series itself.
+/// Where the curve of a queued job of `late` peaks, in milliseconds after its start.
+const LATE_PEAK_MS: u64 = 576_000;
+
+/// `points` points of `mib` MiB, eight seconds a point.
+fn eights(points: usize, mib: u32) -> Vec<u32> {
+    vec![mib; points]
+}
+
+/// Teaches `class` four runs of `points`, eight seconds a point, the last ending a second before
+/// the walk: alike, so the class's curve is the series itself.
 fn teach_four(engine: &mut Engine, tables: &Tables, class: &str, points: &[u32]) {
     for n in 0..4u64 {
         let id = format!("{class}-{n}");
@@ -36,22 +46,22 @@ fn teach_four(engine: &mut Engine, tables: &Tables, class: &str, points: &[u32])
             engine,
             tables,
             (&id, class),
-            (10, points),
+            (8, points),
             NOW_MS - (4 - n) * 1_000,
         );
     }
 }
 
-/// An engine in mode `curves` taught `steady` (10 GiB for 900 s), `grows` (10 GiB for 600 s,
-/// then 40 GiB for 300 s), `short` (2 GiB for 60 s) and `late` (1 MiB for 600 s, then 20 GiB for
-/// 60 s), with the job `job` of `class`, booked 2 GiB, 100 s old on host `a`.
+/// An engine in mode `curves` taught `steady` (10 GiB for 896 s), `grows` (10 GiB for 512 s,
+/// then 40 GiB for 384 s), `short` (2 GiB for 64 s) and `late` (1 MiB for 576 s, then 20 GiB for
+/// 64 s), with the job `job` of `class`, booked 2 GiB, 96 s old on host `a`.
 fn running(curves: Curves, (job, class): (&str, &str)) -> (Engine, Tables) {
     let (mut engine, tables) = world(curves);
-    teach_four(&mut engine, &tables, "steady", &held(90, 10 * 1024));
-    let grows = [held(60, 10 * 1024), held(30, 40 * 1024)].concat();
+    teach_four(&mut engine, &tables, "steady", &eights(112, 10 * 1024));
+    let grows = [eights(64, 10 * 1024), eights(48, 40 * 1024)].concat();
     teach_four(&mut engine, &tables, "grows", &grows);
-    teach_four(&mut engine, &tables, "short", &held(6, 2 * 1024));
-    let late = [held(60, 1), held(6, 20 * 1024)].concat();
+    teach_four(&mut engine, &tables, "short", &eights(8, 2 * 1024));
+    let late = [eights(72, 1), eights(8, 20 * 1024)].concat();
     teach_four(&mut engine, &tables, "late", &late);
     let model = queued_of(&tables, &format!("{class}-model"), class);
     live(&mut engine, ("a", job), (Some(&model), 2 * GIB), AGE_MS);
@@ -85,7 +95,7 @@ fn a_job_holding_more_than_its_curve_is_charged_its_report_until_its_predicted_e
 }
 
 /// Asserts the report is not added to the curve's later rise: a job of `grows` that reports 27 GiB
-/// is 27 GiB until its curve rises to 40 GiB 500 s ahead and 40 GiB from there to its end, not
+/// is 27 GiB until its curve rises to 40 GiB 416 s ahead and 40 GiB from there to its end, not
 /// 27 GiB plus the curve's rise (57 GiB) or plus the curve (67 GiB). Catches a term that is the
 /// curve plus the report's excess.
 #[test]
@@ -97,7 +107,7 @@ fn a_job_s_report_is_not_added_to_its_curve_s_later_rise() {
 }
 
 /// Asserts a report below the curve leaves the job charged its curve: a job of `grows` that reports
-/// 4 GiB is 10 GiB now and at 62 s and 40 GiB from 500 s, as a job with no report is. Catches a
+/// 4 GiB is 10 GiB now and at 62 s and 40 GiB from 416 s, as a job with no report is. Catches a
 /// report that lowers the term (4 GiB now, fading back to the curve).
 #[test]
 fn a_job_reporting_less_than_its_curve_is_charged_its_curve() {
@@ -132,7 +142,7 @@ fn a_job_whose_next_report_falls_is_charged_its_curve_again() {
 }
 
 /// Asserts a job that has outlived every run of its class is charged the larger of its flat figure
-/// and its report for as long as it runs: a job of `short` (runs of 60 s at 2 GiB) 100 s old that
+/// and its report for as long as it runs: a job of `short` (runs of 64 s at 2 GiB) 96 s old that
 /// reports 27 GiB is 27 GiB now, 600 s ahead and a day ahead; one that reports 1 GiB, or none, is
 /// its flat figure, 2 GiB, at each. Catches the overdue job's report faded to its flat figure after
 /// 62 s, and a report that lowers it.
@@ -169,14 +179,14 @@ fn the_host_term_nets_the_job_s_report_so_its_bytes_are_counted_once() {
     assert_eq!(totals(4 * GIB), [36 * GIB, 10 * GIB]);
 }
 
-/// Asserts a queued job whose peak comes 600 s after its start meets the running job's report
-/// there: on host `a` held to 40 GiB, a job of `steady` 100 s old reports 27 GiB (the host's reading),
-/// and a queued job of `late` (1 MiB for 600 s, then 20 GiB for 60 s) is refused as `memory-curve`
-/// at 600 s ahead, with 27 GiB counted and its 20 GiB new; when the running job reports 10 GiB the
+/// Asserts a queued job whose peak comes 576 s after its start meets the running job's report
+/// there: on host `a` held to 40 GiB, a job of `steady` 96 s old reports 27 GiB (the host's reading),
+/// and a queued job of `late` (1 MiB for 576 s, then 20 GiB for 64 s) is refused as `memory-curve`
+/// at 576 s ahead, with 27 GiB counted and its 20 GiB new; when the running job reports 10 GiB the
 /// queued job is placed. Catches a fit that tests a job's later points against the running job's
 /// curve alone (10 GiB + 20 GiB fits) while the running job holds 27 GiB.
 #[test]
-fn a_queued_job_whose_peak_comes_600_s_ahead_meets_the_running_job_s_report_there() {
+fn a_queued_job_whose_peak_comes_576_s_ahead_meets_the_running_job_s_report_there() {
     let walk = |reported: u64| {
         let (mut engine, tables) = running(Curves::On, ("holder", "steady"));
         report(&mut engine, "a", &[("holder", reported)]);
@@ -193,7 +203,7 @@ fn a_queued_job_whose_peak_comes_600_s_ahead_meets_the_running_job_s_report_ther
     };
     let (placed, refusal) = walk(27 * GIB);
     assert_eq!(placed, Vec::<String>::new());
-    let expected = (27 * GIB, 20 * GIB, 40 * GIB, Some(600_000));
+    let expected = (27 * GIB, 20 * GIB, 40 * GIB, Some(LATE_PEAK_MS));
     assert_eq!(refusal, Some(expected));
     let (placed, refusal) = walk(10 * GIB);
     assert_eq!(placed, ["q-1@a"]);

@@ -57,13 +57,12 @@ const CANCELLED_BASELINE: &str = include_str!("fixtures/placement.cancelled.base
 /// 2026-12-29 20:00Z to 22:30Z, and the runs from 02:00Z that teach the placer.
 const INCIDENT_RECORDED: &[u8] = include_bytes!("fixtures/placement.incident.runs.gz");
 
-/// The figures the replay of the incident gives at the placer that holds every class a job names
-/// within its profiles' budget, charges a job whose memory chain ends at a class that kept no
-/// curve but measured its memory the most that class's runs measured, and reads a young job's
-/// memory by the runs that go on past its age, and charges a job at least the lower bound its own
-/// class's cancelled runs measured (110 host-seconds above capacity, none above capacity plus
-/// swap), which the gate holds it to. The placer before that bound gave 185, before that reading
-/// 350, and without the charge 330, since no class is let go here. Under the earlier 256 MiB bound
+/// The figures the replay of the incident gives at the placer that also charges a running job at
+/// least its own fresh memory report until its predicted end (no host above capacity), which the
+/// gate holds it to. The placer before it, which faded the report to the curve over 62 s, gave 110
+/// host-seconds above capacity; before the lower bound of a class's cancelled runs, 185; before
+/// reading a young job's memory by the runs that go on past its age, 350; without the charge of a
+/// class that kept no curve, 330, since no class is let go here. Under the earlier 256 MiB bound
 /// the placer without that charge gave 920 host-seconds above capacity on this part, and with
 /// it 170.
 const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseline");
@@ -74,8 +73,9 @@ const INCIDENT_BASELINE: &str = include_str!("fixtures/placement.incident.baseli
 /// design page, section 6).
 const ENGINE_RECORDED: &[u8] = include_bytes!("fixtures/placement.engine.runs.gz");
 
-/// The figures the replay of the engine compiles gives, which the gate holds it to: no host's
-/// real memory above its capacity.
+/// The figures the replay of the engine compiles gives at the placer that charges a running job
+/// at least its own fresh memory report until its predicted end, which the gate holds it to: no
+/// host's real memory above its capacity, as at the placer before it.
 const ENGINE_BASELINE: &str = include_str!("fixtures/placement.engine.baseline");
 
 /// The part of the engine compiles' recorded runs the gate measures, in milliseconds since the
@@ -731,6 +731,24 @@ fn the_gate_fails_a_report_worse_than_its_baseline_in_either_direction() {
     assert_eq!(
         failures,
         ["room_job_secs: 105001, worse than the baseline's 100000 by more than 5000"]
+    );
+    // Near zero the floor holds: 3601 run-seconds is more than the floor of 3600.
+    let failures = gate::judge(&report_of(0, 3601), &baseline_of(0, 0));
+    assert_eq!(
+        failures,
+        ["room_job_secs: 3601, worse than the baseline's 0 by more than 3600"]
+    );
+}
+
+#[test]
+fn the_gate_fails_a_report_better_than_its_baseline_until_the_baseline_is_written() {
+    let failures = gate::judge(&report_of(0, 94_999), &baseline_of(0, 100_000));
+    assert_eq!(
+        failures,
+        [
+            "room_job_secs: 94999, better than the baseline's 100000 by more than 5000: \
+             write the new figures into the baseline"
+        ]
     );
 }
 

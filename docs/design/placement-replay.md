@@ -266,6 +266,17 @@ room 1 % less (3,799,590 against 3,837,990); in the incident 110 host-seconds ab
 capacity (675 host-seconds before, at most 62.7 GiB on host-1). No part's last run ends later by more than its
 tolerance.
 
+A running job charged at least its own fresh memory report until its predicted end ([memory-host-charge.md](memory-host-charge.md),
+section 5, "The engine compiles that went to swap"), against the placer that charged the report now and faded it to the
+curve over 62 s, from one run of the test binary on the build farm (the PR check of the commit that made the change):
+at night no host stands above capacity (310 host-seconds before, at most 12,027 MiB), and runs wait with room 5 %
+longer (4,001,640 run-seconds against 3,799,590); in the incident no host above capacity (110 host-seconds before, at
+most 15,566 MiB), and runs wait with room 21 % longer (2,464,680 against 2,034,750); in the evening, the cancelled
+coverage compiles' part and the engine compiles' part no host above capacity before or after, and the waits with room
+within their tolerance (70,560, 0 and 651,300 run-seconds). The waiting with room is the price of charging what the
+jobs hold: the hindsight counts a host as having room by what the runs on it will really hold, while the placer
+charges each run its report to its class's predicted end, which a run that lets memory go before then holds less than.
+
 ## 6. The trace: its source, and how to refresh it
 
 The runs are the farm's Linux x86-64 pool from 2026-12-27 16:00Z to 2026-12-29 03:00Z: the day before 2026-12-28
@@ -343,7 +354,9 @@ keeps runs waiting with room for less (2,071,470 run-seconds, from 2,172,630).
 The placer that also charges a job at least its own class's lower bound from cancelled runs, and ends the memory
 chain at a class whose only runs were cancelled, stands above capacity for 110 host-seconds, at most 15.2 GiB, all on
 host 1, none above capacity plus swap, and keeps runs waiting with room for less again (2,034,750 run-seconds).
-`placement.incident.baseline` holds the figures of the placer with all four. The part holds the placer to the farm's load
+The placer that also charges a running job at least its own fresh report until its predicted end stands above
+capacity for none of it, and keeps runs waiting with room for 2,464,680 run-seconds. `placement.incident.baseline`
+holds the figures of the placer with all five. The part holds the placer to the farm's load
 of the incident's hours, and a change that let those classes go again would fail it (a class let go fails any part).
 
 **The engine compiles that went to swap** have a file of their own (`placement.engine.runs.gz`, 7.1 MB compressed;
@@ -369,6 +382,10 @@ curve over 62 s, so its walk went on placing onto the memory the compiles alread
   swap, taken on 2026-12-30 at 23:15Z as the agent measures it (the host's non-file memory less what its jobs' group
   holds of it). That evening the hosts of 250.5 GiB read 18.0 to 20.4 GiB with nothing in swap and 25.3 to 35.1 GiB
   in swap.
+- On these three hosts the placer before the engine compiles' fix stood above no host's capacity either, and kept runs
+  waiting with room for 652,590 run-seconds; the placer with it, 651,300 (`placement.engine.baseline`). The replay
+  does not pack the compiles together as the farm's placer did, so the part does not show the swap. It holds the placer to that
+  window's load on the hosts the farm filled most, so a change that packs them past their memory fails it.
 
 To refresh it:
 

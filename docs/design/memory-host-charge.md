@@ -126,7 +126,7 @@ Jobs charged without a curve of their own class:
   class has a kept run (section 3.4, step G), and by its kind's from where that ends when the kind's lasts longer
   ([curve-sum.md](curve-sum.md), section 3), else its kind's curve (the class its `size-fallback` label names) when the
   kind has one and `--placement-kind-curves` is `on`, the default. Else it is charged `f_j`, its class's flat figure
-  (section 3.4), for as long as it runs, corrected by its report like any job: the flat figure stands for its curve. A
+  (section 3.4), for as long as it runs, or its report when that is larger: the flat figure stands for its curve. A
   job whose memory demand is not known keeps a term until it ends; the reading of its host does not stand in for it.
 - **A job that has outlived every kept run** of its class (none is as old as the job) is read by its target class's or
   its kind's curve at its age when one of them has a run that long, else charged `f_j` for as long as it runs, and its
@@ -584,8 +584,9 @@ and the percentile in `remaining_max`.
   (`js-sizing`'s `own_reading`, the engine's `memory_own_reading_tests`, and the Mojo port's). The replay of that window
   (`placement.engine.runs.gz`, [placement-replay.md](placement-replay.md), section 6) holds the placer to the three
   hosts the window's runs filled most with a stand-in reading of the memory outside their jobs; the placer before this
-  change kept them under their memory there too, as it charged the compiles' reports at the moment of each placement,
-  so the part guards against a placer that packs past them and does not show the swap itself.
+  change kept them under their memory there too, so the part guards against a placer that packs past them and does not
+  show the swap itself. On the replay's night and incident parts the placer before this change stood above capacity
+  for 310 and 110 host-seconds; with it, for none ([placement-replay.md](placement-replay.md), section 5).
 
 ## 6. Order of work
 

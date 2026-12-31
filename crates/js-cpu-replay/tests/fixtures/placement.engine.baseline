@@ -1,11 +1,17 @@
 # The placement replay gate's baseline for the engine compiles (docs/design/placement-replay.md,
-# section 4): no host's real memory above its capacity, which the placer before the engine compiles'
-# fix does not meet. Its other figures are 0 until the fix writes the figures its own run prints.
+# section 4): the figures the replay of that part of its recorded runs gives at the placer of the
+# change that wrote them. A change that moves them past their tolerance writes the figures its run
+# prints here, and says in its pull request why they moved.
+#
+# They are the figures of the placer that charges a running job at least its own fresh memory
+# report until its predicted end, its three hosts each holding 26 GiB outside their jobs. The
+# placer before it also stood above no host's capacity here, and kept runs waiting with room for
+# 652,590 run-seconds (section 6 says why the part does not show the farm's swap).
 over_memory_host_secs 0
 most_over_memory_mib 0
 over_swap_host_secs 0
-over_cpu_host_secs 0
-room_job_secs 0
-wait_job_secs 0
+over_cpu_host_secs 1960
+room_job_secs 651300
+wait_job_secs 732886
 never_placed 0
-makespan_secs 0
+makespan_secs 9791

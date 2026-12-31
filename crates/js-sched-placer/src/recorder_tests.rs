@@ -252,7 +252,7 @@ fn a_placement_by_the_walk_raises_the_host_s_memory_predictions_by_the_job_s_cha
         assert_eq!(seen, met(&[read], PREDICTED[offset] + NAMED), "{offset}");
     }
     let first = met(&[6_000_000_000], READ + NAMED);
-    assert_eq!(first.0.signed, -4_737_418_240);
+    assert_eq!(first.0.signed, -9_737_418_240);
     let mut control = walked();
     walk(&mut control, &[], NOW_MS + 1_000);
     hear(&mut control, 6_000_000_000, NOW_MS + 2_000);
