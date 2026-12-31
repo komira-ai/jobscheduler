@@ -587,9 +587,9 @@ answer from what the commit returned; neither holds anything of its own outside 
    launching provider could ever serve is refused `no-capable-host`, and nothing is
    recorded. A VM job counts only a host that reports `vm.slots` of at least 1 and its
    image's digest in `vm.image`; when no host that is not departing does, the refusal's
-   gRPC detail names that digest (`no host and no catalog could ever serve the job: no host
-   reports a VM slot and the guest image sha256:<hex>`), and the JSON body is the code
-   alone, as for every refusal. The catalogs are read from the server's catalog cache, so a
+   gRPC detail names that digest, as in
+   `no host and no catalog could ever serve the job: no host reports a VM slot and the guest image sha256:<hex>`,
+   and the JSON body is the code alone, as for every refusal. The catalogs are read from the server's catalog cache, so a
    submit calls no provider; a catalog the cache has not read (never fetched, or its fetch
    failed) may offer, so the job is admitted.
 4. **Commit, then answer.** The job is inserted as queued in one transaction; the answer is
