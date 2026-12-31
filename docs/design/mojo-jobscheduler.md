@@ -253,7 +253,7 @@ jobscheduler packages (from 2.3). Line counts of the module rows add up to the c
 | `js-jobs` | 38,766 | d | `js_jobs`; `json`, `crypto`; its suite becomes the test package `js_jobs_suite` | The job tables and their row codec over the store. About 22,700 lines are test support (`src/suite`: 20,823), behind `test-support`. |
 | `js-state` | 11,204 | d | `js_state`; `db`, `db_postgres` (b), `db_sqlite`, `libc` (b) | The versioned store contract (compare-and-set, transactions, counters, expiry, revisions, change feed) with Postgres, SQLite and in-memory back ends. The Postgres back end keeps its own commit-head order, row locks in key order and `pg_notify`. |
 | `js-registry` | 4,289 | d | `js_registry`; `crypto`, `sync` | Host admission, sessions, the credential check by constant-time compare. |
-| `js-api-gateway` | 3,286 | d | `js_gateway`; `http_server`, `proto_codec` | The JSON routes of the 14 calls. Mojo has no runtime protobuf reflection, so the route table is generated from the `.proto` files and checked in (section 2.4). |
+| `js-api-gateway` | 3,286 | d | `js_gateway`; `http_server`, `proto_codec` | The JSON routes of the 14 calls. Mojo has no runtime protobuf reflection, so the route table is generated from the `.proto` files in the build, and nothing of it is checked in (section 2.4). |
 | `js-callback` | 1,455 | d | `js_callback`; `crypto`, `encoding`, `net`, `http_client` (b) | The completion callback: URL rule, address rule, Standard Webhooks signing, one try. |
 | `js-alert` | 1,089 | d | `js_alert`; `http_client`, `json` | Alert sinks and the dedupe rule. |
 | `js-logstore` | 3,338 | d | `js_logstore`; `objectstore_s3`, `aws_core`, `clock`; tests on `s3_server` | The object layout of live logs, presigned URLs, credentials. Its fake (about 1,150 lines) becomes a test helper on `s3_server`. |
@@ -361,7 +361,7 @@ every komira package above:
 - **The curve model stays here.** It is placement logic, and tierstore places nothing.
 - **No runtime protobuf reflection.** `js call`, the CLI renderer and the JSON gateway use `prost-reflect` today. In Mojo
   they use the generated structs and a generated table of methods, generated in the build and never checked in, as komira
-  does with its generated code (the gateway's route table is still checked in, with a freshness test).
+  does with its generated code.
 - **The gates stay Rust.** They are the one oracle that both binaries face (Decision D7).
 
 ## 3. Threads and I/O on komira's runtime
@@ -652,8 +652,9 @@ time can switch and switch back), then the server, then the Mac agent and the to
 - **D10.** The Rust tree keeps its normal work during the port. A step ports main as it is when the step starts.
 - **D11.** `js-vmm` and `js-guest` are deferred until the VM backend ships.
 - **D12.** The generators of Mojo (`js-job-surface`, the gateway's route table) stay Rust and write Mojo until a protoc
-  plugin replaces them. `js_proto` and `js_job_surface` are compiled from what the build generates, and nothing of them is
-  checked in; the gateway's route table is still checked in, with a freshness test.
+  plugin replaces them. `js_proto`, `js_job_surface` and `js_gateway` are compiled from what the build generates, and no
+  generated Mojo is checked in: a build action runs each Rust generator, `//crates/js-job-surface:mojo_tables` for the
+  tables of `js_job_surface` and `//crates/js-api-gateway:mojo_routes` for the route table and call glue of `js_gateway`.
 
 ## 8. Open questions
 

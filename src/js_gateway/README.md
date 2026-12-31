@@ -17,7 +17,7 @@ as JSON with the route's status, or an error `{"error", "field", "reason"}` that
 | `text`, `jsonx` | Percent-decoding with the UTF-8 rule, the job id grammar, members in key order, exact 64-bit integers. |
 | `answer` | The error table: `Answer`, `Answer.of_status`, `answer_of`. |
 | `table`, `rpc` | The types of the generated tables and `RpcCalls`, the call by route. |
-| `routes`, `calls` | Generated: the routes, the message schema and the decoding probe, and `ServiceCalls`, the calls over a `JobService`. |
+| `routes`, `calls` | Generated in the build, not files of this directory: the routes, the message schema and the decoding probe, and `ServiceCalls`, the calls over a `JobService`. |
 | `testing` | `StubCalls` and `Harness`, a recording service and the router over it, for tests. |
 
 ## An error answer
@@ -47,18 +47,17 @@ assert_equal(Int(answer_of(CallStatus.unknown_job()).status), 404)
 - A body is already buffered when the dispatcher runs, so the Rust "the body could not be read" answer does not exist.
 - A `CallStatus` carries its refusal, not details bytes, so a status whose details do not decode cannot exist.
 
-## Regenerating
-
-`routes.mojo` and `calls.mojo` are committed: the Mojo build cannot run the Rust generator. The test
-`mojo_routes_are_current` of `crates/js-api-gateway` (`src/mojo.rs`) fails while either differs from what the crate
-renders from js-proto's `.proto` files, and prints the text it expected between `---------- begin <file>` and
-`---------- end <file>` lines. After a change to the definition or to the generator, run that test on the farm
-(`./buck2 test //crates/js-api-gateway:test`) and copy each printed text, exactly, over its file.
-
 ## Build files
 
-`BUCK` builds the package with komira's `mojo_library`; `buck2 build //src/js_gateway:js_gateway` runs every test of
-`tests/` and the examples above, and makes the package only when they all pass. `test_golden.mojo` reads the Rust
-crate's golden files (`crates/js-api-gateway/tests/golden`), staged under `golden/`. `coverage_held` holds the line
-coverage at komira's 99% target; the two generated modules open with komira's mark of a generated file and its
-coverage leaves them out.
+`BUCK` builds the package with komira's `mojo_library` from the hand-written modules of `js_gateway/` and from the two
+generated ones, which are build outputs and not files of this directory: `//crates/js-api-gateway:mojo_routes` runs
+js-api-gateway's command `js-api-gateway-mojo` (`src/mojo.rs`) over the job service's descriptor set
+(`//crates/js-proto:proto_descriptors`, the set the Rust builds read) and writes `routes.mojo` and `calls.mojo`, which
+the package is compiled from. A change to the `.proto` files or to the generator reaches them in the same build; there
+is nothing to regenerate. To read them, build that target (`buck2 build //crates/js-api-gateway:mojo_routes
+--show-output`).
+
+`buck2 build //src/js_gateway:js_gateway` runs every test of `tests/` and the examples above, and makes the package
+only when they all pass. `test_golden.mojo` reads the Rust crate's golden files (`crates/js-api-gateway/tests/golden`),
+staged under `golden/`. `coverage_held` holds the line coverage of the hand-written modules at komira's 99% target;
+the two generated modules open with komira's mark of a generated file, and komira's coverage leaves them out.

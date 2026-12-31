@@ -158,8 +158,7 @@ mod answer;
 #[cfg(test)]
 mod codegen;
 mod input;
-#[cfg(test)]
-mod mojo;
+pub mod mojo;
 mod serve;
 
 pub use annotation::Verb;
