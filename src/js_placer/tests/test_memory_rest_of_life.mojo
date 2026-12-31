@@ -10,7 +10,8 @@
 #
 # The port of crates/js-sched-placer/src/memory_rest_of_life_tests.rs: the tests
 # the_model_of_the_class_is_the_sum_s_curve,
-# a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room and
+# a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room,
+# a_compile_is_refused_at_once_where_the_compiles_curves_with_the_reading_fill_the_host and
 # a_compile_is_placed_where_the_growth_to_come_fits.
 #
 # The rig is the farm's: Mojo compiles of one class, `so`, on a host that books
@@ -54,7 +55,7 @@ from js_placer.testing_memory import (
     world,
 )
 from js_sched.ordered import OrderedMap
-from js_sizing import GIB, MIB
+from js_sizing import GIB, MIB, faded
 
 # The farm time of the walks, in milliseconds.
 comptime NOW_MS: UInt64 = 5_000_000
@@ -189,15 +190,20 @@ struct _Over(Copyable, Movable):
         self.offset_ms = offset_ms
 
 
+def _residual_at(t_s: UInt64) -> UInt64:
+    # What the residual adds to the host's sum `t_s` seconds ahead, in bytes: the reading's `RESIDUAL_MIB` beyond the jobs, faded to nothing from the 62nd second (`faded`).
+    return UInt64(faded(Int64(RESIDUAL_MIB * MIB), t_s * 1_000))
+
+
 def _first_over(ages: List[UInt64]) -> Optional[_Over]:
-    # The sum of the compiles and the refusal of the queued compile, by the model: the first 32 s point of the queued compile (from point 2, past the 62 s the readings fade over) at which the fullest the compiles on the host get over it and the point itself do not fit `ROOM`, as the counted figure, the new one and the offset in ms, or none when every point fits.
-    for point in range(2, 94):
+    # The sum of the compiles and the refusal of the queued compile, by the model: the first 32 s point of the queued compile at which the fullest the compiles on the host get over it, the residual faded in, and the point itself do not fit `ROOM`, as the counted figure, the new one and the offset in ms, or none when every point fits. Each compile is at least what it reports (a full compile's figure at its age) while its curve runs, which its curve, the mean of the runs, is never below.
+    for point in range(0, 94):
         var new = _curve_half_mib(0, UInt64(point) * 32) * MIB // 2
         var from_ = UInt64(point) * 32
         var most = UInt64(0)
         var first = UInt64(0)
         for k in range(32):
-            var total = _modelled(ages, from_ + UInt64(k))
+            var total = _modelled(ages, from_ + UInt64(k)) + _residual_at(from_ + UInt64(k))
             if total > most:
                 most = total
                 first = UInt64(k)
@@ -229,26 +235,54 @@ def test_the_model_of_the_class_is_the_sum_s_curve() raises:
     assert_equal(_short(37), UInt64(12_288))
 
 
-# Asserts a compile is refused on a host whose compiles, each over the rest of its life, will fill
-# it: the host's sum is the model's, second by second from the 62nd to the end of the runs (the 20
-# compiles, each the mean of the runs still running at each point, the ended left out), and the
-# twenty-first is refused as `memory-curve` at the first point of its own curve where that sum and its
-# figure do not fit 219,119 MiB, with the model's figures there. Catches a running job charged
-# the most its class held from an age to its end at every offset, the growth still to come after
-# an offset charged at it, and the first point over mistaken for the largest.
-def test_a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room() raises:
-    var ages = _ages(20)
+def _refused_by_the_model(ages: List[UInt64]) raises -> _Over:
+    # Walks the queued compile over a host with the compiles of `ages` and returns the figures of its `memory-curve` refusal, the counted figure, the new one and the offset in ms, after asserting they are the model's (`_first_over`), that its correction there is the residual's, faded, and that the host's sum is the model's, second by second, from the 62nd to the end of the runs.
     var a = _Host(ages)
     var walked = a.walk()
     assert_equal(len(walked[0]), 0)
     var over = _first_over(ages).value().copy()
+    var correction = Int128(_residual_at(over.offset_ms // 1_000))
     assert_refusal(
         walked[1],
-        Optional[MemoryRefusal](MemoryRefusal(String("so-next"), over.counted, over.new, ROOM, over.offset_ms, 0)),
+        Optional[MemoryRefusal](
+            MemoryRefusal(String("so-next"), over.counted, over.new, ROOM, over.offset_ms, correction)
+        ),
     )
     var held = charge(a.engine, "a").value().copy()
     for t in range(62, 3_100):
         assert_equal(held.total_at(UInt64(t) * 1_000), _modelled(ages, UInt64(t)), String(t))
+    return over^
+
+
+# Asserts a compile is refused on a host whose compiles, each over the rest of its life, will fill
+# it: the host's sum is the model's, second by second from the 62nd to the end of the runs (the 19
+# compiles, each the mean of the runs still running at each point, the ended left out), and the
+# twentieth is refused as `memory-curve` at the first point of its own curve where that sum and its
+# figure do not fit 219,119 MiB, the 8th (offset 248 s, past the fade, so with no correction), with
+# the model's figures there, 226,053,586,944 bytes beside its 3,890,216,960. Catches a running job
+# charged the most its class held from an age to its end at every offset, the growth still to
+# come after an offset charged at it, and the first point over mistaken for the largest.
+def test_a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room() raises:
+    var over = _refused_by_the_model(_ages(19))
+    assert_equal(over.counted, UInt64(226_053_586_944))
+    assert_equal(over.new, UInt64(3_890_216_960))
+    assert_equal(over.offset_ms, UInt64(248_000))
+
+
+# Asserts a report is held and never below the curve: the 20 compiles, 2 to 40 minutes old, each
+# charged the larger of its curve and what it reports (a full compile's figure at its age, which
+# the curve, the mean of all the runs, is never under while it runs), hold 230,603,358,208 bytes
+# at once with the reading's 16,445 MiB beside them, over the 219,119 MiB the host books before
+# the twenty-first compile's 2,048 MiB: it is refused as `memory-curve` at the first point of its
+# curve, offset 0, the correction there the residual's 16,445 MiB whole. The sum from the 62nd
+# second is the model's. Where a report lowered a term by fading (the compiles under 1,216 s old
+# reported less than their curve) the sum at offset 0 was 222,283,431,936 bytes and the refusal
+# came at the fourth point, 120 s ahead. Catches a report that lowers a term below its curve.
+def test_a_compile_is_refused_at_once_where_the_compiles_curves_with_the_reading_fill_the_host() raises:
+    var over = _refused_by_the_model(_ages(20))
+    assert_equal(over.counted, UInt64(230_603_358_208))
+    assert_equal(over.new, UInt64(2_147_483_648))
+    assert_equal(over.offset_ms, UInt64(0))
 
 
 # Asserts the boundary: a host with six of the compiles (2 to 12 minutes old), whose growth to
@@ -267,5 +301,6 @@ def test_a_compile_is_placed_where_the_growth_to_come_fits() raises:
 def main() raises:
     test_the_model_of_the_class_is_the_sum_s_curve()
     test_a_compile_is_refused_where_the_compiles_on_the_host_will_grow_past_its_room()
+    test_a_compile_is_refused_at_once_where_the_compiles_curves_with_the_reading_fill_the_host()
     test_a_compile_is_placed_where_the_growth_to_come_fits()
     print("test_memory_rest_of_life: PASS")

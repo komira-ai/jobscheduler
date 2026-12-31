@@ -13,6 +13,9 @@
 #     visibility; the stored form of a summary is `js_sizing.codec`
 #     (`encode_summary`, `decode_summary`), which reads the fields.
 #   - Sorting is a small insertion sort of at most 32 numbers.
+#   - The lower bounds of a summary (`LowerBounds`, `Summary.memory_lower_bound`)
+#     are an `Optional[LowerBounds]` where Rust holds an `Option<Box<..>>`; their
+#     stored record is `js_sizing.codec` (`encode_bounds`, `with_bounds`).
 # =============================================================================
 
 from ._arith import (
@@ -239,8 +242,54 @@ def floor_ceiling(host_memory: UInt64) -> UInt64:
     return sat_sub(host_memory, 1) // MEMORY_STEP * MEMORY_STEP
 
 
+struct LowerBounds(Copyable, Equatable, Movable):
+    """The lower bounds of a summary's last 32 runs that gave a memory sample or
+    a lower bound (`Summary.memory_lower_bound`), held apart from the summary so
+    that a key none of whose recent runs was cancelled or lost keeps none."""
+
+    var ring: List[UInt64]
+    """Run `i` of them (counted from 0 over both, `n_total + runs` in all) is
+    slot `i % 32`, which holds its lower bound and 0 for a sample, so a bound
+    leaves the ring once 32 later runs gave either. At least one slot is above
+    0."""
+    var runs: UInt64
+    """Runs that gave a lower bound since the ring was last empty."""
+
+    def __init__(out self):
+        """No bound and no run."""
+        self.ring = _zeros64(RING)
+        self.runs = 0
+
+    def __init__(out self, var ring: List[UInt64], runs: UInt64):
+        """Bounds with this ring and count of runs."""
+        self.ring = ring^
+        self.runs = runs
+
+    def __eq__(self, other: Self) -> Bool:
+        return self.ring == other.ring and self.runs == other.runs
+
+    def __ne__(self, other: Self) -> Bool:
+        return not self == other
+
+
+def bound_slot(samples: UInt64, bounds: UInt64) -> Int:
+    """The slot of a lower bounds' ring that the next run giving a sample or a
+    bound takes, after `samples` samples and `bounds` bounds."""
+    return Int((samples + bounds) % UInt64(RING))
+
+
+def _bounds_eq(a: Optional[LowerBounds], b: Optional[LowerBounds]) -> Bool:
+    if Bool(a) != Bool(b):
+        return False
+    if Bool(a):
+        return a.value() == b.value()
+    return True
+
+
 struct Summary(Copyable, Equatable, Movable):
-    """Everything the estimator keeps for one key (about 850 bytes)."""
+    """Everything the estimator keeps for one key (about 850 bytes, and 264
+    more on the heap for a key with lower bounds, which the stores' byte bounds
+    do not count)."""
 
     var _basis: Basis
     var n_total: UInt64
@@ -254,6 +303,9 @@ struct Summary(Copyable, Equatable, Movable):
     peak for one that swapped), sized with the usual margin."""
     var ring: List[UInt64]
     """The last 32 samples as contributed, for the dispersion test."""
+    var bounds: Optional[LowerBounds]
+    """The lower bounds of the last 32 runs that gave a memory sample or a lower
+    bound, None when none of them gave a bound (`Summary.memory_lower_bound`)."""
     var day_stamp: List[UInt32]
     """The day each `day_max` slot was last written (slot `day % 8`)."""
     var day_max: List[UInt64]
@@ -287,6 +339,7 @@ struct Summary(Copyable, Equatable, Movable):
         self.chunk_max = _zeros64(SLOTS)
         self.chunk_held = _zeros64(SLOTS)
         self.ring = _zeros64(RING)
+        self.bounds = None
         self.day_stamp = _zeros32(DAYS)
         self.day_max = _zeros64(DAYS)
         self.cpu_n = 0
@@ -406,6 +459,17 @@ struct Summary(Copyable, Equatable, Movable):
                 self.record_memory(need, True, at, minutes_reached(run))
             else:
                 memory = Discard.Untrusted
+        elif run.outcome == Outcome.Lost or run.outcome == Outcome.Cancelled:
+            # Ended for an outside reason (its client cancelled it, or its host
+            # was lost) while it ran: what it held until then is a lower bound
+            # of its need, as a node-pressure kill's is, but not a sample: it
+            # enters no sample, mean, curve or floor of the key.
+            if Bool(run.peak_memory_bytes) and run.peak_memory_bytes.value() > 0:
+                var held = sat_add(run.peak_memory_bytes.value(), run.swap_peak_bytes)
+                var bound = min64(held, sat_sub(host, 1))
+                if bound > 0:
+                    self.record_bound(bound)
+            memory = Discard.NotASample
         else:
             memory = Discard.NotASample
         var cpu = CpuSample.Skipped
@@ -485,6 +549,16 @@ struct Summary(Copyable, Equatable, Movable):
 
     def record_memory(mut self, sample: UInt64, held: Bool, now: Day, minute: UInt8):
         """Enters one memory sample (a measured one, or a held one)."""
+        # A sample takes the next slot of the bounds' ring too, with no bound; a
+        # ring left with no bound is let go.
+        if self.bounds:
+            self.bounds.value().ring[bound_slot(self.n_total, self.bounds.value().runs)] = 0
+            var any_bound = False
+            for i in range(RING):
+                if self.bounds.value().ring[i] > 0:
+                    any_bound = True
+            if not any_bound:
+                self.bounds = None
         var slot = Int((self.n_total // CHUNK_RUNS) % UInt64(SLOTS))
         if self.n_total % CHUNK_RUNS == 0:
             self.chunk_max[slot] = 0
@@ -502,6 +576,30 @@ struct Summary(Copyable, Equatable, Movable):
             self.day_max[day] = 0
         self.day_max[day] = max64(self.day_max[day], sample)
         self.n_total += 1
+
+    def record_bound(mut self, bound: UInt64):
+        """A lower bound of `bound` bytes, above 0, from a run that ended for an
+        outside reason (`Summary.memory_lower_bound`)."""
+        if not self.bounds:
+            self.bounds = Optional[LowerBounds](LowerBounds())
+        var runs = self.bounds.value().runs
+        self.bounds.value().ring[bound_slot(self.n_total, runs)] = bound
+        self.bounds.value().runs = sat_add(runs, 1)
+
+    def memory_lower_bound(self) -> Optional[UInt64]:
+        """The largest lower bound of the key's last 32 runs that gave a memory
+        sample or a lower bound, in bytes: the peak plus the swap peak of a run
+        that ended cancelled or lost after its memory was measured, kept below
+        the host as a held sample is, with no margin, step or least booking.
+        None when none of those runs gave one. It is no sample: it changes no
+        estimate, mean, curve or floor of the key, and only the caller raises a
+        figure to it."""
+        if not self.bounds:
+            return None
+        var most = UInt64(0)
+        for i in range(RING):
+            most = max64(most, self.bounds.value().ring[i])
+        return Optional[UInt64](most)
 
     def record_cpu(mut self, millis: UInt32, peak: UInt32):
         """Enters one CPU sample with the peak of its run (0: none)."""
@@ -564,9 +662,10 @@ struct Summary(Copyable, Equatable, Movable):
             self.floor_day = now
 
     def strip_samples(mut self):
-        """Forgets the samples but keeps the safety state (floor, its day,
-        raise-only), as an idle summary does: the floor then needs 256 new runs
-        and 7 days to decay."""
+        """Forgets the samples and the lower bounds but keeps the safety state
+        (floor, its day, raise-only), as an idle summary does: the floor then
+        needs 256 new runs and 7 days to decay."""
+        self.bounds = None
         self.n_total = 0
         self.chunk_max = _zeros64(SLOTS)
         self.chunk_held = _zeros64(SLOTS)
@@ -782,6 +881,7 @@ struct Summary(Copyable, Equatable, Movable):
             and self.chunk_max == other.chunk_max
             and self.chunk_held == other.chunk_held
             and self.ring == other.ring
+            and _bounds_eq(self.bounds, other.bounds)
             and self.day_stamp == other.day_stamp
             and self.day_max == other.day_max
             and self.cpu_n == other.cpu_n

@@ -14,12 +14,15 @@ pointers. A refusal that Rust returns in an `Err` is a typed error (`Fallback`, 
 
 from .class_curve import ClassCurve
 from .codec import (
+    BOUNDS_LEN,
     SUMMARY_LEN,
     SUMMARY_LEN_V1,
     SUMMARY_LEN_V2,
     checksum,
     decode_summary,
+    encode_bounds,
     encode_summary,
+    with_bounds,
 )
 from .curve import (
     CURVE_SLOTS,
@@ -121,6 +124,7 @@ from .summary import (
     KILL_WINDOW_RUNS,
     KillFloor,
     LIFE_HORIZON,
+    LowerBounds,
     MAX_DAY,
     MIN_MEMORY,
     MIN_SAMPLES,

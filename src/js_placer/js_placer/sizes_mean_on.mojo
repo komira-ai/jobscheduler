@@ -7,7 +7,7 @@
 #
 # The port of the `impl JobSizes` of crates/js-sched-placer/src/sizes_mean.rs
 # (`mean_memory_under`, `measured_memory`, `class_mean_memory_of`,
-# `class_max_memory_of`, `cold_memory_on`) and, from
+# `class_max_memory_of`, `at_least_bound`, `cold_memory_on`) and, from
 # sizes.rs, `set_bounds`, `size_of`, `cold_memory`, `cpu_of` and
 # `cold_cpu`.
 #
@@ -245,9 +245,13 @@ def _measured_in(
     ref summaries: Summaries, keys: MeanKeys, key: Key, day: Day, bounds: Bounds
 ) -> Optional[UInt64]:
     """The flat figure the class `key` gives on `day` in `summaries`: the plain
-    mean of its last 32 memory samples, held at the most memory a host has for
-    the job's own class and only below that memory for any other."""
+    mean of its last 32 memory samples, else, for a class none of whose recent
+    runs gave a sample, the lower bound its cancelled or lost runs measured;
+    held at the most memory a host has for the job's own class and only below
+    that memory for any other."""
     var mean = summaries.mean_memory(key, day)
+    if not mean:
+        mean = summaries.memory_lower_bound(key, day)
     if not mean:
         return Optional[UInt64]()
     if key == keys.own:
@@ -264,13 +268,54 @@ def measured_memory(
 ) -> Optional[UInt64]:
     """The flat figure the class `key`, one of the classes `keys` name, gives on
     `day` under `bounds`, as `mean_memory_under` reads it: the plain mean of its
-    last 32 memory samples, held at the most memory a host has for the job's own
-    class and only below that memory for any other. None when its fresh summary
+    last 32 memory samples, else, for a class none of whose recent runs gave a
+    sample, the lower bound its cancelled or lost runs measured
+    (`Summaries.memory_lower_bound`); held at the most memory a host has for the
+    job's own class and only below that memory for any other. None when its fresh summary
     holds no such figure: no run of the class measured a memory the job may be
     charged."""
     if sizes.held:
         return _measured_in(sizes.held.value().interim, keys, key, day, bounds)
     return _measured_in(sizes.summaries, keys, key, day, bounds)
+
+
+def _raised_bound(
+    ref summaries: Summaries, keys: MeanKeys, day: Day, bounds: Bounds, largest: UInt64
+) -> Optional[UInt64]:
+    """The lower bound of the own class in `summaries` on `day`, held at the most
+    memory a host has, when `largest` is below it; none otherwise."""
+    var bound = summaries.memory_lower_bound(keys.own, day)
+    if not bound:
+        return Optional[UInt64]()
+    var held = bound.value()
+    if held > bounds.host_memory:
+        held = bounds.host_memory
+    if largest < held:
+        return Optional[UInt64](held)
+    return Optional[UInt64]()
+
+
+def at_least_bound(
+    sizes: JobSizes,
+    keys: MeanKeys,
+    day: Day,
+    bounds: Bounds,
+    largest: UInt64,
+) -> Optional[UInt64]:
+    """The memory term of a job whose figure `keys` read, raised on `day` under
+    `bounds` to the lower bound of its own class (`Summaries.memory_lower_bound`:
+    the most a recent run of the class held before it was cancelled or lost, its
+    peak plus its swap peak), held at the most memory a host has. `largest` is
+    the largest figure of the term (its curve's largest point, else its flat
+    figure). Some(bound) when `largest` is below the bound: the term is then the
+    bound, flat, with no curve; none for any other term and for a class with no
+    bound. No margin: the bound is what the run measured.
+
+    Differs from Rust, whose `at_least_bound` takes and answers the term; the
+    caller here drops its curve and its flat figure when this answers a bound."""
+    if sizes.held:
+        return _raised_bound(sizes.held.value().interim, keys, day, bounds, largest)
+    return _raised_bound(sizes.summaries, keys, day, bounds, largest)
 
 
 def class_max_memory_of(sizes: JobSizes, key: Key, day: Day) -> Optional[UInt64]:

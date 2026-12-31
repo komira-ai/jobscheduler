@@ -4,9 +4,9 @@
 #
 # The port of the data of crates/js-sched-placer/src/recorder.rs (the part
 # before `impl Engine`): `Predicted`, `Waiting` (`expire`, `due`, `keep`,
-# `meet`), `RecordBook`, `slot` and `spacing_ms`. The walks that keep the
+# `meet`, `placed`), `RecordBook`, `slot` and `spacing_ms`. The walks that keep the
 # predictions (`record_walk`, `record_cpu`, `record_memory`, `waiting_of`,
-# `record_placed`, `cpu_heard`, `record_heard`) read the engine and are not
+# `record_placed`, `record_placed_by_walk`, `cpu_heard`, `record_heard`) read the engine and are not
 # here.
 #
 # As a walk begins, each host with a sum and a reading keeps, for each of
@@ -34,6 +34,7 @@
 # =============================================================================
 
 from js_sched.ordered import OrderedMap
+from js_sizing import JobCurve
 from js_types import HostId, JobId
 
 from .curves import (
@@ -164,6 +165,26 @@ struct Waiting(Copyable, Movable):
             var at = slot(resource, offset)
             self.queues[at].append(Predicted(_sat_add(now_ms, offsets[offset]), ended0[offset], survivor[offset]))
             self.kept_ms[at] = Optional[UInt64](now_ms)
+
+    def placed(mut self, now_ms: UInt64, memory: JobCurve):
+        """Takes a job placed at `now_ms` whose memory is charged `memory` from
+        age 0 into what waits: each memory prediction is raised by that curve at
+        its moment less `now_ms` (at age 0 for a moment already past), by both
+        definitions, and every CPU prediction is dropped."""
+        for offset in range(OFFSETS):
+            var cpu = slot(RecordResource.Cpu, offset)
+            self.queues[cpu] = List[Predicted]()
+            self.kept_ms[cpu] = Optional[UInt64]()
+            var at = slot(RecordResource.Memory, offset)
+            for i in range(len(self.queues[at])):
+                var predicted = self.queues[at][i]
+                var after = UInt64(0)
+                if predicted.for_ms > now_ms:
+                    after = predicted.for_ms - now_ms
+                var held = memory.value_at(after)
+                predicted.ended0 = _sat_add(predicted.ended0, held)
+                predicted.survivor = _sat_add(predicted.survivor, held)
+                self.queues[at][i] = predicted
 
     def meet(mut self, resource: RecordResource, observed: UInt64, at_ms: UInt64, mut errors: HostErrors):
         """Takes the predictions of `resource` whose moment `observed`, seen at

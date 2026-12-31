@@ -38,6 +38,7 @@
 #   (`_changed_summaries` over a `Summaries`, `_changed_classes` over the
 #   profiles, with a number choosing which of a class's four records it writes),
 #   and the rows they add go to a list.
+# - `bounds_rows` is `_bounds_rows`, over a `Summaries` and a list of keys.
 # - The history a write reads is `held.interim` while a teaching is begun and not
 #   taught, else `summaries` (Rust's `JobSizes::sizing`): `take_write` and
 #   `all_changed` branch on `sizes.held` where they read it.
@@ -52,7 +53,7 @@ from js_jobs._ordered import OrderedMap as JobsMap
 from js_jobs._ordered import map_eq
 from js_jobs.store.sizes import SizesChange, SizesHead, SizesOutcome, SizesWrite
 from js_sched.ordered import set_insert, set_remove
-from js_sizing import Key, Summaries, encode_summary
+from js_sizing import Key, Summaries, encode_bounds, encode_summary
 from js_state import ResumeToken, Store, StoreTime, Version
 from js_types import JobId
 
@@ -61,6 +62,7 @@ from .sizes import JobSizes
 from .sizes_profile import Profiles
 from .sizes_profile_curves import stored_curves
 from .sizes_stored import (
+    BOUNDS,
     CLASS,
     MEMORY_CHECKS,
     RUN_CURVES,
@@ -164,6 +166,38 @@ def _changed_summaries(
     return wrote^
 
 
+def _bounds_rows(
+    changed: List[Key],
+    mut stored: List[Key],
+    sizing: Summaries,
+    mut rows: List[SizesChange],
+) -> List[Key]:
+    """Adds to `rows` the lower bounds row of each key of `changed` whose summary
+    in `sizing` has a bound, and a deletion for each key of `stored` (the keys
+    whose bounds have a row) whose summary is gone or has none, and counts them
+    in `stored`; answers the keys whose row it deletes, to count stored again if
+    the write does not commit. A key with neither a bound nor a row writes
+    nothing: most keys have no bound, and a summary's write deletes no row it
+    never had."""
+    for i in range(len(changed)):
+        var summary = sizing.get(changed[i])
+        if not summary:
+            continue
+        var bytes = encode_bounds(summary.value())
+        if bytes:
+            _ = set_insert(stored, changed[i].copy())
+            rows.append(SizesChange(row_name(BOUNDS, changed[i]), bytes^))
+    var gone = List[Key]()
+    for i in range(len(stored)):
+        var summary = sizing.get(stored[i])
+        if not summary or not summary.value().memory_lower_bound():
+            gone.append(stored[i].copy())
+    for i in range(len(gone)):
+        _ = set_remove(stored, gone[i])
+        rows.append(SizesChange(row_name(BOUNDS, gone[i]), Optional[List[UInt8]]()))
+    return gone^
+
+
 def _changed_classes(
     kind: String,
     which: Int,
@@ -217,11 +251,16 @@ def take_write(mut sizes: JobSizes) -> Optional[Taken]:
     for i in range(len(unread)):
         rows.append(SizesChange(unread[i].copy(), Optional[List[UInt8]]()))
     var wrote_summaries: List[Key]
+    var gone_bounds: List[Key]
     if sizes.held:
+        gone_bounds = _bounds_rows(
+            summaries, stored.bounds, sizes.held.value().interim, rows
+        )
         wrote_summaries = _changed_summaries(
             summaries, stored.summaries, sizes.held.value().interim, rows
         )
     else:
+        gone_bounds = _bounds_rows(summaries, stored.bounds, sizes.summaries, rows)
         wrote_summaries = _changed_summaries(
             summaries, stored.summaries, sizes.summaries, rows
         )
@@ -262,6 +301,7 @@ def take_write(mut sizes: JobSizes) -> Optional[Taken]:
             writer.started,
             SizesWrite(rows^, head^, writer.after.copy()),
             wrote_summaries^,
+            gone_bounds^,
             wrote_classes^,
             unread^,
         )
@@ -285,6 +325,8 @@ def unwritten(mut sizes: JobSizes, taken: Taken):
         _ = set_insert(sizes.stored.changed_summaries, taken.summaries[i].copy())
     for i in range(len(taken.classes)):
         _ = set_insert(sizes.stored.changed_classes, taken.classes[i].copy())
+    for i in range(len(taken.bounds)):
+        _ = set_insert(sizes.stored.bounds, taken.bounds[i].copy())
     for i in range(len(taken.unread)):
         _ = set_insert(sizes.stored.unread, taken.unread[i].copy())
 
@@ -353,6 +395,8 @@ def _take_head(
     sizes.stored.writer = Optional[Writer](Writer(started, after))
     for i in range(len(rows.summary_keys)):
         _ = set_insert(sizes.stored.summaries, rows.summary_keys[i].copy())
+    for i in range(len(rows.bounds_keys)):
+        _ = set_insert(sizes.stored.bounds, rows.bounds_keys[i].copy())
     for i in range(len(rows.class_keys)):
         _ = set_insert(sizes.stored.classes, rows.class_keys[i].copy())
     for i in range(len(rows.memory_keys)):
@@ -389,6 +433,7 @@ def hold_rows(
     var stored = Stored()
     stored.writer = writer.copy()
     stored.summaries = rows.summary_keys.copy()
+    stored.bounds = rows.bounds_keys.copy()
     stored.classes = rows.class_keys.copy()
     stored.memory = rows.memory_keys.copy()
     stored.spans = rows.spans_keys.copy()
@@ -472,6 +517,8 @@ def load_sizes[
         sizes.stored.unread = rows.unread.copy()
         for i in range(len(rows.summary_keys)):
             _ = set_insert(sizes.stored.unread, row_name(SUMMARY, rows.summary_keys[i]))
+        for i in range(len(rows.bounds_keys)):
+            _ = set_insert(sizes.stored.unread, row_name(BOUNDS, rows.bounds_keys[i]))
         for i in range(len(rows.class_keys)):
             _ = set_insert(sizes.stored.unread, row_name(CLASS, rows.class_keys[i]))
         for i in range(len(rows.memory_keys)):

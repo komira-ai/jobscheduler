@@ -2,7 +2,7 @@
 # engine_predict.mojo: what each placement of a walk predicts, the readings the recorder meets, and the refusals the engine books.
 #
 # The port of crates/js-sched-placer/src/engine/predict.rs, the part of recorder.rs (`impl Engine`) that records a reading
-# and a placement (`record_placed`, `room_add`, `cpu_heard`, `record_heard`), refusals.rs (`impl Engine`) and last_walk.rs (`impl Engine`).
+# and a placement (`record_placed`, `record_placed_by_walk`, `room_add`, `cpu_heard`, `record_heard`), refusals.rs (`impl Engine`) and last_walk.rs (`impl Engine`).
 #
 # Under `--placement-curves shadow` and `on`, when the walk places a job on a host, `predict` keeps what the placement
 # predicts of the job's own CPU and memory (its class's curve, or its flat number and why), its kind's curve when its class
@@ -27,7 +27,7 @@
 
 from js_jobs import Booked, Placement
 from js_sched import Refusal, RefusalKind
-from js_sched.ordered import OrderedMap
+from js_sched.ordered import OrderedMap, set_insert
 from js_sched.scheduler.view import load_view, take_refusals
 from js_sizing import Key
 from js_types import (
@@ -158,10 +158,18 @@ def decided(mut engine: Engine, var walker: Walker, var host: HostId) -> Decided
 
 
 def record_placed(mut engine: Engine, host: HostId):
-    """Drops every prediction `host` keeps: a job was placed on it, which the readings after it hold and those did not charge (`Engine::record_placed`)."""
+    """Drops every prediction `host` keeps: a job was committed on it outside the walk (a whole-host job), which the readings after it hold and those did not charge (`Engine::record_placed`)."""
     var at = engine.records.hosts.index_of(host)
     if at >= 0:
         engine.records.hosts.value_mut(at).waiting = Waiting()
+
+
+def record_placed_by_walk(mut engine: Engine, walker: Walker, host: HostId, now: FarmTime):
+    """Takes `walker`, placed on `host` by the walk at `now`, into what `host` keeps waiting: its memory predictions are raised by the job's memory curve from age 0 and its CPU predictions are dropped; the job joins the jobs the predictions know (`Engine::record_placed_by_walk`)."""
+    var at = engine.records.hosts.index_of(host)
+    if at >= 0:
+        engine.records.hosts.value_mut(at).waiting.placed(now.as_millis(), walker.memory)
+        _ = set_insert(engine.records.hosts.value_mut(at).knew, walker.job.copy())
 
 
 def cpu_heard(mut engine: Engine, host: HostId, now: FarmTime):

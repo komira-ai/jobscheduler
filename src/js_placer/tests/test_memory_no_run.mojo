@@ -1,17 +1,16 @@
 # =============================================================================
 # test_memory_no_run.mojo: a running job whose class, target class and kind have
 # kept no memory run, under `--placement-curves on`: it is its flat figure for as
-# long as it runs, corrected by its own fresh report (replaced by it now, the
-# difference fading over 62 s, the flat figure after), so it may be charged below
-# its flat figure as well as above; a queued job is tested by the term it is
-# charged once placed; and a class with no run is never charged a cold figure or
-# a margin.
+# long as it runs, or its own fresh report for as long as it runs when that is larger (the
+# larger of the two at every offset, for its life), so a report only raises it and never
+# lowers it; a queued job is tested by the term it is charged once placed; and a class with
+# no run is never charged a cold figure or a margin.
 #
 # The port of crates/js-sched-placer/src/memory_no_run_tests.rs: the tests
 # nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_its_life,
-# a_job_of_a_class_with_no_kept_run_is_charged_its_report_now,
+# a_job_of_a_class_with_no_kept_run_is_charged_its_report_for_its_life,
 # a_job_of_a_class_with_no_kept_run_the_reading_saw_is_netted_by_its_report,
-# a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_replaces_it,
+# a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_above_it_raises_it,
 # a_job_admitted_by_the_walk_never_puts_its_host_over_the_limit_once_charged and
 # a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hold.
 #
@@ -153,14 +152,14 @@ def test_nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_its_life() raises
 
 
 # Asserts a running job of a class with no kept run, and no target class, that reports holding 20
-# GiB by a fresh report while its flat figure is 2 GiB, is charged 20 GiB now and its flat 2 GiB
-# plus the 18 GiB faded after, its flat 2 GiB alone from 62 s on (an hour on too); and that the
-# walk then refuses a queued job of 2 GiB on a host that books 22 GiB, counting 21 GiB (the 20 GiB
-# and the 1 GiB the reading showed before the job started, which counts in full because a `keeper`
-# job of nothing, started before the reading, is on the host). Catches the job charged its flat 2
-# GiB while it holds 20 GiB, which counted 3 GiB and placed the queued job beside it, and a flat
-# figure that stops at 62 s.
-def test_a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() raises:
+# GiB by a fresh report while its flat figure is 2 GiB, is charged its 20 GiB report at every
+# offset, now, 20 s, 61,999 ms, 62 s and an hour on, as the larger of its flat 2 GiB and the
+# report; and that the walk then refuses a queued job of 2 GiB on a host that books 22 GiB,
+# counting 21 GiB (the 20 GiB and the 1 GiB the reading showed before the job started, which
+# counts in full because a `keeper` job of nothing, started before the reading, is on the host).
+# Catches the job charged its flat 2 GiB while it holds 20 GiB, which counted 3 GiB and placed the
+# queued job beside it, and a report faded away to the flat figure after 62 s.
+def test_a_job_of_a_class_with_no_kept_run_is_charged_its_report_for_its_life() raises:
     var scene = _Scene()
     hear(scene.engine, "a", 1, GIB, NOW_MS - 10_000)
     _keep_a(scene.engine)
@@ -170,12 +169,8 @@ def test_a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() raises:
     var decided = walk(scene.engine, queued, open, _on_a(booked^), NOW_MS)
     assert_equal(len(placed_on(decided)), 0)
     var held = charge(scene.engine, "a").value().copy()
-    var over = Int64(REPORT - FLAT)
     var offsets = ms_list(0, 20_000, 61_999, 62_000, 3_600_000)
-    var terms = bytes_list(
-        REPORT, FLAT + _faded_to(over, 20_000), FLAT + _faded_to(over, 61_999), FLAT, FLAT
-    )
-    assert_list(_big_at(held, offsets), terms)
+    assert_list(_big_at(held, offsets), bytes_list(REPORT, REPORT, REPORT, REPORT, REPORT))
     var refused = memory_refusal(scene.engine, "a")
     assert_refusal(
         refused, Optional[MemoryRefusal](MemoryRefusal(String("q-1"), REPORT + GIB, FLAT, 22 * GIB, 0, 0))
@@ -187,7 +182,8 @@ def test_a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() raises:
 # the host term is the 1 GiB beyond it, so the sum is the reading at offset 0 and the readings'
 # correction in it is the job's 18 GiB above its flat figure and the 1 GiB. Catches the reading
 # netted by the flat 2 GiB, which leaves the job's 18 GiB beyond it in the host term as well as in
-# the job's.
+# the job's, and a job whose report is not held for its life. The job is charged 20 GiB an hour
+# on too.
 def test_a_job_of_a_class_with_no_kept_run_the_reading_saw_is_netted_by_its_report() raises:
     var scene = _Scene()
     hear(scene.engine, "a", 1, REPORT + GIB, NOW_MS - 1_000)
@@ -195,7 +191,7 @@ def test_a_job_of_a_class_with_no_kept_run_the_reading_saw_is_netted_by_its_repo
     var open = open_of(offer_a(Optional[UInt64](40 * GIB)))
     _ = walk(scene.engine, List[JobRecord](), open, _on_a(booked^), NOW_MS)
     var held = charge(scene.engine, "a").value().copy()
-    assert_list(_big_at(held, ms_list(0)), bytes_list(REPORT))
+    assert_list(_big_at(held, ms_list(0, 3_600_000)), bytes_list(REPORT, REPORT))
     assert_equal(held.total_at(0), REPORT + GIB)
     var beyond = Int64(REPORT - FLAT + GIB)
     assert_equal(held.correction_at(0), beyond)
@@ -216,15 +212,15 @@ def _charged_with(report: Optional[UInt64], report_age_ms: UInt64) raises -> UIn
 
 
 # Asserts a job of a class with no kept run is its flat figure, 2 GiB, now when it has no fresh
-# report: none at all, or one 16 s old (past the 15 s a report stays fresh); and that a fresh report
-# replaces it whether it is above (20 GiB), equal to (2 GiB) or below it (1 GiB, which lowers the
-# term). Catches a stale report taken for a fresh one, and a report below the flat figure that is
-# held up to it as a floor.
-def test_a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_replaces_it() raises:
+# report: none at all, or one 16 s old (past the 15 s a report stays fresh); and that a fresh
+# report above it (20 GiB) is charged, while one equal to it (2 GiB) or below it (1 GiB) leaves the
+# flat figure. Catches a stale report taken for a fresh one, and a report below the flat figure
+# that lowers the term.
+def test_a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_above_it_raises_it() raises:
     assert_equal(_charged_with(Optional[UInt64](), 1_000), FLAT)
     assert_equal(_charged_with(Optional[UInt64](REPORT), 16_000), FLAT)
     assert_equal(_charged_with(Optional[UInt64](REPORT), 15_000), REPORT)
-    assert_equal(_charged_with(Optional[UInt64](GIB), 1_000), GIB)
+    assert_equal(_charged_with(Optional[UInt64](GIB), 1_000), FLAT)
     assert_equal(_charged_with(Optional[UInt64](FLAT), 1_000), FLAT)
 
 
@@ -285,10 +281,11 @@ def test_a_job_admitted_by_the_walk_never_puts_its_host_over_the_limit_once_char
 # Asserts a refusal counts what jobs that named their memory report holding: on a host that books
 # 20 GiB, `named-1` named 2 GiB and holds 6 GiB, `named-2` named 1 GiB and holds 2 GiB, and `run-1`
 # of `compile`, 30 s old, reports nothing, with a reading of 12 GiB. The named jobs are their
-# reports now and their names after, so the sum is 12 GiB at offset 0 and a queued job of
-# `compile` (10 GiB now) is refused there with 12 GiB counted and 8 GiB of correction (4 GiB and
-# 1 GiB above the two names, and the 3 GiB of the reading beyond what the three are predicted to
-# hold). Catches a named job charged what it named while it holds more, which counted 4 GiB less.
+# reports for their lives (6 GiB and 2 GiB, each above its name, at 0 and an hour on), so the sum
+# is 12 GiB at offset 0 and a queued job of `compile` (10 GiB now) is refused there with 12 GiB
+# counted and 8 GiB of correction (4 GiB and 1 GiB above the two names, and the 3 GiB of the
+# reading beyond what the three are predicted to hold). Catches a named job charged what it named
+# while it holds more, which counted 4 GiB less, and a report faded away after 62 s.
 def test_a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hold() raises:
     var scene = _Scene()
     hear(scene.engine, "a", 1, 12 * GIB, NOW_MS - 1_000)
@@ -311,6 +308,9 @@ def test_a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hol
     booked.append(Tuple[String, Booked](String("a"), run_1^))
     var decided = walk(scene.engine, queued, open, booked, NOW_MS)
     assert_equal(len(placed_on(decided)), 0)
+    var held = charge(scene.engine, "a").value().copy()
+    assert_equal(held.job_at(JobId.parse("named-1"), 3_600_000).value(), 6 * GIB)
+    assert_equal(held.job_at(JobId.parse("named-2"), 3_600_000).value(), 2 * GIB)
     var refused = memory_refusal_at(scene.engine, "a")
     assert_refusal(
         refused,
@@ -320,9 +320,9 @@ def test_a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hol
 
 def main() raises:
     test_nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_its_life()
-    test_a_job_of_a_class_with_no_kept_run_is_charged_its_report_now()
+    test_a_job_of_a_class_with_no_kept_run_is_charged_its_report_for_its_life()
     test_a_job_of_a_class_with_no_kept_run_the_reading_saw_is_netted_by_its_report()
-    test_a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_replaces_it()
+    test_a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_above_it_raises_it()
     test_a_job_admitted_by_the_walk_never_puts_its_host_over_the_limit_once_charged()
     test_a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hold()
     print("test_memory_no_run: PASS")

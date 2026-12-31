@@ -35,7 +35,7 @@ from js_placer.sizes_class import Curves
 from js_placer.sizes_mean_on import class_max_memory_of
 from js_placer.sizes_observe_on import observe
 from js_placer.sizes_on import sized_from
-from js_placer.sizes_profile_on import drop_profiles_ended_by
+from js_placer.testing_profile import drop_profiles_ended_by
 from js_placer.sizes_target import target_key_of
 from js_placer.testing import Tables
 from js_placer.testing_curves import memory_run_of, queued_spec, run_booking, spec_of_action

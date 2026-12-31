@@ -5,8 +5,9 @@
 # memory. A prediction met by a reading at most `FRESH_MS` after its moment is
 # recorded, a later one is dropped.
 #
-# Covers js_placer/engine_predict.mojo (`record_heard`, `record_placed`),
-# engine_record.mojo and record_book.mojo; the first seven tests of
+# Covers js_placer/engine_predict.mojo (`record_heard`, `record_placed`,
+# `record_placed_by_walk`),
+# engine_record.mojo and record_book.mojo; the first nine tests of
 # crates/js-sched-placer/src/recorder_tests.rs. The others are in
 # test_recorder_more.mojo.
 #
@@ -20,15 +21,17 @@
 
 from std.testing import assert_equal, assert_true
 
-from js_jobs import AllocationRecord, Booked, JobRecord, Needs
+from js_jobs import AllocationId, AllocationRecord, Booked, JobRecord, Needs
+from js_placer.curve_room_book import Ended, LiveJob
 from js_placer.curves import Errors, HostErrors, RecordResource, record_offsets_ms
 from js_placer.engine import Engine
 from js_placer.engine_predict import room_add
 from js_placer.engine_walk import walk_jobs
 from js_placer.memory_shadow_book import FRESH_MS
-from js_placer.record_book import spacing_ms
+from js_placer.record_book import Predicted, Waiting, slot, spacing_ms
 from js_placer.room import OpenHost, Room
 from js_placer.sizes_class import Curves
+from js_placer.sizes_mean import MeanKeys
 from js_placer.testing import Tables, at, host, spec_of
 from js_placer.testing_recorder import (
     GIB,
@@ -48,6 +51,7 @@ from js_placer.testing_recorder import (
     walk,
 )
 from js_sched.ordered import OrderedMap
+from js_sizing import JobCurve, Key
 from js_types import HostId, Resources
 from js_types.sched.usage import NodeLoad
 
@@ -165,27 +169,102 @@ def test_a_walk_keeps_a_prediction_only_when_the_last_at_the_offset_is_its_spaci
     assert_true(both.signed == 12_800_000_000)
 
 
-# Behaviour: a placement on a host drops what it waits for: a job placed by the walk 1 s after the
-# one that kept the predictions (a named job of 10 GiB, which the room of 20 GiB takes) means a
-# reading of 6 000 000 000 2 s after the first walk (the moment of the prediction for now) meets
-# nothing, where the same reading with no placement is recorded, 1 000 000 000 above.
-def test_a_placement_on_the_host_drops_its_waiting_predictions() raises:
+# Behaviour: a job the walk places on a host joins the memory predictions the host keeps by what
+# the walk charges it, so each is still met by its reading: a named job of 10 GiB (10 737 418 240
+# bytes, charged that for its life), which the room of 20 GiB takes 1 s after the walk that kept
+# the predictions, raises each by 10 GiB, and readings 2 s, 61 s, 300 s and 900 s after that walk
+# are recorded against `_predicted` plus 10 GiB at the offsets now, 60 s, 300 s and 900 s, by both
+# definitions. With no placement the same first reading is recorded against `READ` alone.
+def test_a_placement_by_the_walk_raises_the_host_s_memory_predictions_by_the_job_s_charge() raises:
+    var named = 10 * GIB
     var tables = Tables()
-    var needs = Needs.shape(Resources.new(1_000, 10 * GIB, 0, Optional[String]()))
+    var needs = Needs.shape(Resources.new(1_000, named, 0, Optional[String]()))
     var waiting = tables.submit_with("named-job", spec_of(needs^, 600))
     var id = waiting.id.copy()
     var engine = _walked()
     var placed = walk(engine, one_job(waiting^), NOW_MS + 1_000)
     assert_equal(len(placed), 1)
     assert_true(placed.get(id).value() == host("a"))
-    hear(engine, 6_000_000_000, NOW_MS + 2_000)
-    assert_true(is_untouched(recorded(engine)))
+    var reads = _reads(6_000_000_000, 16_000_000_000, 11_000_000_000, 9_000_000_000)
+    var after_ms = _reads(2_000, 61_000, 300_000, 900_000)
+    for offset in range(4):
+        hear(engine, reads[offset], NOW_MS + after_ms[offset])
+        _assert_pairs(recorded(engine), offset, met(_reads(reads[offset]), _predicted(offset) + named))
+    var first = met(_reads(6_000_000_000), READ + named)
+    assert_true(first.signed == -9_737_418_240)
     var control = _walked()
     _ = walk(control, no_jobs(), NOW_MS + 1_000)
     hear(control, 6_000_000_000, NOW_MS + 2_000)
     var one = met(_reads(6_000_000_000), READ)
     _assert_pairs(recorded(control), 0, one)
     assert_true(one.signed == 1_000_000_000)
+
+
+# Behaviour: the predictions a placement by the walk raised outlive the next walk once the placed
+# job is live: a named job of 10 GiB placed 1 s after the walk that kept the predictions, then taken
+# into the live jobs as the allocations' sync takes it, and a second walk 30 s after the first,
+# leave the first walk's prediction 60 s ahead waiting, and a reading 61 s after the first walk is
+# recorded against `_predicted` plus 10 GiB there.
+def test_the_predictions_a_placement_raised_outlive_the_next_walk_once_the_job_is_live() raises:
+    var named = 10 * GIB
+    var tables = Tables()
+    var needs = Needs.shape(Resources.new(1_000, named, 0, Optional[String]()))
+    var waiting = tables.submit_with("named-job", spec_of(needs^, 600))
+    var id = waiting.id.copy()
+    var engine = _walked()
+    var placed = walk(engine, one_job(waiting^), NOW_MS + 1_000)
+    assert_equal(len(placed), 1)
+    assert_true(placed.get(id).value() == host("a"))
+    var bits = List[UInt8]()
+    for _ in range(16):
+        bits.append(9)
+    var held = LiveJob(
+        AllocationId.from_bits(bits),
+        host("a"),
+        1_000,
+        named,
+        Optional[MeanKeys](),
+        Optional[Key](),
+        Optional[MeanKeys](),
+        Optional[UInt64](NOW_MS + 1_000),
+        Optional[Ended](),
+    )
+    engine.book.live.insert(id^, held^)
+    _ = walk(engine, no_jobs(), NOW_MS + 30_000)
+    hear(engine, 16_000_000_000, NOW_MS + 61_000)
+    _assert_pairs(recorded(engine), 1, met(_reads(16_000_000_000), _predicted(1) + named))
+
+
+# Behaviour: what a placement does to the predictions a host keeps: of a host that kept, at 0, a
+# CPU and a memory prediction at each offset, a job placed at 30 s whose memory is charged 10
+# bytes for its first 200 s, 40 for the next 100 s and nothing after raises the memory predictions
+# by 10 (the moment now, past at the placement, read at age 0), 10 (60 s, age 30 s), 40 (300 s, age
+# 270 s) and 0 (900 s, past the curve's end), by both definitions alike, and drops every CPU
+# prediction, so that the next walk keeps a CPU prediction at every offset again.
+def test_a_placement_raises_each_memory_prediction_by_the_curve_at_its_moment_and_drops_the_cpu() raises:
+    var waiting = Waiting()
+    var all = List[Bool]()
+    for _ in range(4):
+        all.append(True)
+    waiting.keep(RecordResource.Cpu, 0, all.copy(), _reads(1, 1, 1, 1), _reads(2, 2, 2, 2))
+    waiting.keep(RecordResource.Memory, 0, all.copy(), _reads(10, 20, 30, 40), _reads(11, 21, 31, 41))
+    waiting.placed(30_000, JobCurve(100_000, 0, _reads(10, 10, 40)))
+    var memory = List[Predicted]()
+    for offset in range(4):
+        for predicted in waiting.queues[slot(RecordResource.Memory, offset)]:
+            memory.append(predicted)
+    assert_equal(len(memory), 4)
+    assert_true(memory[0] == Predicted(0, 20, 21))
+    assert_true(memory[1] == Predicted(60_000, 30, 31))
+    assert_true(memory[2] == Predicted(300_000, 70, 71))
+    assert_true(memory[3] == Predicted(900_000, 40, 41))
+    for offset in range(4):
+        assert_equal(len(waiting.queues[slot(RecordResource.Cpu, offset)]), 0)
+    var cpu_due = waiting.due(RecordResource.Cpu, 30_000)
+    var memory_due = waiting.due(RecordResource.Memory, 30_000)
+    for offset in range(4):
+        assert_true(cpu_due[offset])
+        assert_equal(memory_due[offset], offset < 3)
 
 
 # Behaviour: a job the walks find on a host that its predictions did not know drops them: a job
@@ -250,7 +329,9 @@ def main() raises:
     test_a_reading_meets_the_predictions_whose_moment_it_is_at_or_after_within_fifteen_seconds()
     test_a_reading_before_a_predictions_moment_leaves_it_waiting()
     test_a_walk_keeps_a_prediction_only_when_the_last_at_the_offset_is_its_spacing_old()
-    test_a_placement_on_the_host_drops_its_waiting_predictions()
+    test_a_placement_by_the_walk_raises_the_host_s_memory_predictions_by_the_job_s_charge()
+    test_the_predictions_a_placement_raised_outlive_the_next_walk_once_the_job_is_live()
+    test_a_placement_raises_each_memory_prediction_by_the_curve_at_its_moment_and_drops_the_cpu()
     test_a_job_found_on_the_host_that_its_predictions_did_not_know_drops_them()
     test_a_whole_host_commit_and_a_walk_that_does_not_offer_the_host_drop_its_predictions()
     test_a_host_with_no_reading_keeps_no_predictions()

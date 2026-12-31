@@ -6,7 +6,7 @@
 #
 # The port of crates/js-sched-placer/src/memory_new_key_tests.rs: the tests
 # twenty_test_compiles_hold_more_than_the_host_books_and_its_swap,
-# a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held,
+# a_compile_of_a_new_key_is_charged_its_report_while_its_sibling_actions_run,
 # compiles_of_new_keys_do_not_fill_the_host_past_its_room,
 # a_job_refused_by_its_target_s_curve_is_refused_where_the_curve_grows,
 # a_key_with_a_run_of_its_own_is_charged_its_own_row and
@@ -51,7 +51,7 @@ from js_placer.testing_memory import (
     world,
 )
 from js_sched.ordered import OrderedMap
-from js_sizing import GIB, MIB, faded
+from js_sizing import GIB, MIB
 
 # The farm time of the walks, in milliseconds.
 comptime NOW_MS: UInt64 = 5_000_000
@@ -140,11 +140,6 @@ def _queue_many(mut tables: Tables, count: Int) raises -> List[JobRecord]:
     return out^
 
 
-def _faded_to(correction: Int64, ms: UInt64) -> UInt64:
-    # `correction` faded to `ms` ahead, as the sum fades it, in bytes.
-    return UInt64(faded(correction, ms))
-
-
 def _charged_alone(
     mut farm: _Farm, var spec: JobSpec, offsets_ms: List[UInt64]
 ) raises -> List[UInt64]:
@@ -188,12 +183,13 @@ def test_twenty_test_compiles_hold_more_than_the_host_books_and_its_swap() raise
 
 
 # Asserts a running compile of a key that has never run, 310 s old and holding 15,888 MiB (the
-# farm's `test_run_sql_q6`), is charged what its sibling actions held at its age and after: its
-# report, 15,888 MiB, now, as every sibling run still runs at its age, and the siblings' 15,360 MiB
-# for the 290 s they run on (to 600 s), plus the 528 MiB beyond them faded; and nothing at the 290th
-# second, past their end. Catches the kind's mean of 3,264 MiB charged for 62 s, which the farm
-# logged as `charge=3112MiB held=15888MiB by=flat`.
-def test_a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held() raises:
+# farm's `test_run_sql_q6`), is charged the larger of what its sibling actions held at its age
+# and after and its report: the siblings' 15,360 MiB is below the 15,888 MiB it reports, so it is
+# charged the report at 0, 10,000 ms, 62,000 ms and 289,999 ms ahead, for the 290 s the siblings
+# run on (to 600 s), and nothing at the 290th second, past their end. Catches the kind's mean of
+# 3,264 MiB charged for 62 s, which the farm logged as `charge=3112MiB held=15888MiB by=flat`, a
+# report faded away to the siblings' figure after 62 s, and a report held past the curve's end.
+def test_a_compile_of_a_new_key_is_charged_its_report_while_its_sibling_actions_run() raises:
     var farm = _Farm()
     var model = _queued(farm.tables, "q6-model", "test_run_sql_q6")
     var booked = running(
@@ -210,11 +206,10 @@ def test_a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held() raise
     _ = walk(farm.engine, List[JobRecord](), open, on, NOW_MS)
     var held = charge(farm.engine, "a").value().copy()
     var job = JobId.parse("q6-on-a")
-    var beyond = Int64(report - FULL_MIB * MIB)
     assert_equal(held.job_at(job, 0).value(), report)
-    assert_equal(held.job_at(job, 10_000).value(), FULL_MIB * MIB + _faded_to(beyond, 10_000))
-    assert_equal(held.job_at(job, 62_000).value(), FULL_MIB * MIB)
-    assert_equal(held.job_at(job, 289_999).value(), FULL_MIB * MIB)
+    assert_equal(held.job_at(job, 10_000).value(), report)
+    assert_equal(held.job_at(job, 62_000).value(), report)
+    assert_equal(held.job_at(job, 289_999).value(), report)
     assert_equal(held.job_at(job, 290_000).value(), UInt64(0))
 
 
@@ -298,7 +293,7 @@ def test_a_key_of_a_target_that_never_ran_is_charged_its_kind_s_curve() raises:
 
 def main() raises:
     test_twenty_test_compiles_hold_more_than_the_host_books_and_its_swap()
-    test_a_compile_of_a_new_key_is_charged_what_its_sibling_actions_held()
+    test_a_compile_of_a_new_key_is_charged_its_report_while_its_sibling_actions_run()
     test_compiles_of_new_keys_do_not_fill_the_host_past_its_room()
     test_a_job_refused_by_its_target_s_curve_is_refused_where_the_curve_grows()
     test_a_key_with_a_run_of_its_own_is_charged_its_own_row()

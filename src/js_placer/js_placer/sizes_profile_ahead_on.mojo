@@ -32,7 +32,12 @@ from js_placer.sizes_base import day_of
 from js_placer.sizes_kind import KindCurves
 from js_placer.sizes_kind_on import kind_curves_of, teaches_kinds
 from js_placer.sizes_mean import MeanKeys
-from js_placer.sizes_mean_on import class_max_memory_of, mean_memory_under, measured_memory
+from js_placer.sizes_mean_on import (
+    at_least_bound,
+    class_max_memory_of,
+    mean_memory_under,
+    measured_memory,
+)
 from js_placer.sizes_profile_ahead import (
     Ahead,
     CurveCache,
@@ -83,7 +88,8 @@ def ahead_of(
     figure its runs measured (`measured_memory`) ends the chain: no curve after
     it is read, and a job none of whose classes before it has one has no curve
     (its flat figure). Whatever a class's checks say, a class that has kept a run
-    has its curve."""
+    has its curve. A memory term whose largest figure is below the lower bound of
+    the job's own class is that bound, flat (`at_least_bound`)."""
     if not sizes.bounds:
         return Optional[Ahead]()
     var bounds = sizes.bounds.value()
@@ -169,6 +175,21 @@ def ahead_of(
                 flat = most.value()
                 if flat > bounds.host_memory:
                     flat = bounds.host_memory
+    if resource == Resource.Memory:
+        # The term is never below the lower bound of the job's own class: a term
+        # whose largest figure is below it is the bound, flat, with no curve.
+        var largest = flat
+        if curve:
+            largest = 0
+            var points = curve.value().values()
+            for i in range(len(points)):
+                if points[i] > largest:
+                    largest = points[i]
+        var raised = at_least_bound(sizes, keys, day_of(now), bounds, largest)
+        if raised:
+            curve = Optional[JobCurve]()
+            by = Optional[Key]()
+            flat = raised.value()
     var source = TermSource.Flat
     if curve and by:
         source = source_of(keys, by.value())

@@ -76,7 +76,7 @@ from .engine_predict import cpu_heard
 from .engine_whole import feed, pending_on, unplace_whole_where
 from .map import host as map_host
 from .map import worker
-from .sizes_budget import profile_memory
+from .sizes_budget_on import profile_memory
 from .sizes_on import curve_checks, run_fit
 from .sizes_profile_demand_on import host_forgotten, host_read
 from .telemetry import HostLoad, Telemetry

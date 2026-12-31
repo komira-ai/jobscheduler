@@ -7,7 +7,7 @@
 # the ported tests call: `GRANULARITY`, `burst_at`, `run_booking`,
 # `spec_falling_back`, `queued_falling_back`, `spec_of_action`, `queued_spec`,
 # `queued_of`, `series_run`, `series_run_of`, `teach`, `without_series`,
-# `without_series_of`, `failed`, `failed_of`, `memory_run`, `memory_run_at`,
+# `without_series_of`, `failed`, `failed_of`, `cancelled_of`, `memory_run`, `memory_run_at`,
 # `memory_run_of`, `teach_memory`, `teach_both` and `peak_run`.
 #
 # Differences from Rust:
@@ -242,6 +242,32 @@ def failed_of(mut tables: Tables, id: String, var spec: JobSpec) raises -> JobRe
     var end = exited(1, GIB, 10_000_000_000)
     return ran_for(
         tables, id, Optional[String](), spec^, run_booking(), end^, 10_000_000_000
+    )
+
+
+def cancelled_of(
+    mut tables: Tables,
+    id: String,
+    var spec: JobSpec,
+    peak: UInt64,
+    swap: Optional[UInt64],
+    secs: UInt64,
+) raises -> JobRecord:
+    """A run of the spec `spec` recorded as `id` and freed in `tables` that its
+    client cancelled after `secs` seconds, having held `peak` bytes at most and
+    swapped `swap` bytes (none: no swap reported), with a core of CPU time a
+    second and no series."""
+    var out = output(peak, secs * 1_000_000_000)
+    out.usage.value().peak_swap_bytes = swap
+    var end = JobEnd.cancelled(Optional[Int32](), out^)
+    return ran_for(
+        tables,
+        id,
+        Optional[String](),
+        spec^,
+        booked(2000, 4 * GIB),
+        end^,
+        secs * 1_000_000_000,
     )
 
 

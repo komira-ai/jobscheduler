@@ -59,7 +59,7 @@ from .memory_room import FOR_LIFE_MS
 from .oldest import OldestRoom, OldestWatch
 from .room import OpenHost
 from .sizes_base import class_name, day_of, key_of, millis
-from .sizes_budget import name_in_use
+from .sizes_budget_on import name_in_use
 from .sizes_class import Curves
 from .sizes_mean import MeanKeys, mean_keys_of
 from .sizes_profile_ahead import FLAT_TERM_MS, Resource, prediction_slots

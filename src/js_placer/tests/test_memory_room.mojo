@@ -511,6 +511,16 @@ def _after(mut scene: Scene, on: String, heard_ms: UInt64, bytes: UInt64) raises
     return _After(jobs^, totals(held, offsets))
 
 
+def _same(a: List[UInt64], b: List[UInt64]) -> Bool:
+    # Whether the lists hold the same figures.
+    if len(a) != len(b):
+        return False
+    for i in range(len(a)):
+        if a[i] != b[i]:
+            return False
+    return True
+
+
 def _near(a: UInt64, b: UInt64) -> Bool:
     # Whether the figures differ by at most a byte.
     return (a - b if a > b else b - a) <= 1
@@ -518,32 +528,29 @@ def _near(a: UInt64, b: UInt64) -> Bool:
 
 # Asserts what a job's fresh report does to its term and to the sum: a job of
 # `compile` 30 s old read at 3 GiB in use is 1 GiB for its next 30 s by its class
-# and the other 2 GiB are the host term; once its agent's beat on `a` reports it
-# holding 3 GiB, 1 s old, its term is 3 GiB now and 1 GiB plus its 2 GiB correction
-# faded from there (0.2 GiB at 30 s, still there when its class's runs have ended,
-# and nothing from 62 s), the host term is 0, and the sum is the same at every
-# offset as without the report (the excess counted once, as the job's and not again
-# as the host's). A report 15 000 ms old is still fresh and one 15 001 ms old is
-# not, and a report heard from another host is not its own: each leaves the term as
-# without a report. A report below the curve (0.5 GiB beside a reading of 3 GiB)
-# lowers the term to the report and the host term takes the 2.5 GiB beyond it: the
-# sum is the same while the job's term is above 0 and, once the term is clamped at 0
-# beyond its class's runs, above it by the shortfall faded (the term never goes
-# below 0). Catches a report not read, one kept past its freshness, one taken from
-# the wrong host, a report that adds to the host term instead of replacing the job's
-# figure, and one that cannot lower it.
-def test_a_fresh_report_from_the_jobs_own_host_corrects_its_term_and_nothing_else_does() raises:
+# and the other 2 GiB are the host term. Once its agent's beat on `a` reports it
+# holding 3 GiB, 1 s old, its term is 3 GiB at every offset before its class's runs
+# end (up to 29 999 ms) and 0 from 30 s, not 1 GiB plus a correction fading over 62
+# s; the host term is 0, so the sum is 3 GiB up to 29 999 ms and 0 from 30 s. A
+# report 15 000 ms old is still fresh and one 15 001 ms old is not, and a report
+# heard from another host is not its own: each leaves the term as without a report.
+# A report below the curve (0.5 GiB beside a reading of 3 GiB) leaves the term at
+# the curve, 1 GiB for 30 s, and the host term takes the 2.5 GiB beyond the report:
+# the sum is the one without a report plus the 0.5 GiB faded. Catches a report not
+# read, one kept past its freshness, one taken from the wrong host, a report faded
+# away after 62 s or held past the curve's end, one that lowers the term, and one
+# added to the curve or to the host term.
+def test_a_fresh_report_from_the_jobs_own_host_holds_its_term_at_the_report_to_the_curves_end() raises:
     var scene = Scene(Curves.On, "compile", 30_000, 3 * GIB)
     var unreported = _after(scene, "b", NOW_MS - 1_000, 3 * GIB)
     assert_equal(unreported.job[0], GIB)
     assert_equal(unreported.total[0], 3 * GIB)
     assert_equal(unreported.total[5], UInt64(0))
     var own = _after(scene, "a", NOW_MS - 1_000, 3 * GIB)
-    assert_equal(own.job[0], 3 * GIB)
-    var excess = Int64(2 * GIB)
-    assert_equal(own.job[4], UInt64(faded(excess, 30_000)))
-    assert_equal(own.job[5], UInt64(0))
-    assert_list(own.total, unreported.total, "own total")
+    var held = bytes_list(3 * GIB, 3 * GIB, 3 * GIB, 3 * GIB, 0, 0)
+    assert_list(own.job, held, "own job")
+    assert_list(own.total, held, "own total")
+    assert_true(not _same(own.total, unreported.total), "the report changes the sum")
     var edge = _after(scene, "a", NOW_MS - 15_000, 3 * GIB)
     assert_list(edge.job, own.job, "report 15 000 ms old")
     assert_list(edge.total, own.total, "report 15 000 ms old")
@@ -552,14 +559,15 @@ def test_a_fresh_report_from_the_jobs_own_host_corrects_its_term_and_nothing_els
     assert_list(stale.total, unreported.total, "report 15 001 ms old")
 
     var lower = _after(scene, "a", NOW_MS - 1_000, GIB // 2)
-    assert_equal(lower.job[0], GIB // 2)
-    assert_equal(lower.total[0], 3 * GIB)
+    assert_list(lower.job, bytes_list(GIB, GIB, GIB, GIB, 0, 0), "lower job")
+    assert_equal(lower.total[0], 3 * GIB + GIB // 2)
     # `faded` rounds up for either sign, so the two sums differ by at most a byte
     # where they fade.
-    for i in range(4):
-        assert_true(_near(lower.total[i], unreported.total[i]), "the sums differ")
-    var kept = UInt64(faded(Int64(GIB // 2), 30_000))
-    assert_true(_near(lower.total[4], unreported.total[4] + kept), "the shortfall is not kept")
+    var shortfall = Int64(GIB // 2)
+    var offsets = ms_list(0, 2_000, 20_000, 29_999, 30_000)
+    for i in range(5):
+        var kept = UInt64(faded(shortfall, offsets[i]))
+        assert_true(_near(lower.total[i], unreported.total[i] + kept), "the sums differ at " + String(offsets[i]))
     assert_equal(lower.total[5], UInt64(0))
 
 
@@ -884,7 +892,7 @@ def main() raises:
     test_a_job_above_its_profile_raises_the_sum_and_stays_live()
     test_an_action_lease_counts_at_its_flat_memory_and_a_reading_that_misses_it_lowers_the_sum()
     test_a_reading_at_the_memory_of_the_host_refuses_every_job()
-    test_a_fresh_report_from_the_jobs_own_host_corrects_its_term_and_nothing_else_does()
+    test_a_fresh_report_from_the_jobs_own_host_holds_its_term_at_the_report_to_the_curves_end()
     test_a_job_started_after_the_reading_is_not_netted_from_it()
     test_only_the_named_host_is_judged_by_its_charge()
     test_a_host_not_named_or_not_booking_by_curve_is_booked_flat_and_a_late_reading_stands()

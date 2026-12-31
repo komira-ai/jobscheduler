@@ -324,54 +324,6 @@ struct CurveChecks(Copyable, Equatable, Movable):
 
 
 @fieldwise_init
-struct ProfileMemory(Copyable, Equatable, ImplicitlyCopyable, Movable):
-    """What the class profiles hold against their budget
-    (`sizes_profile_bound`)."""
-
-    var held_bytes: UInt64
-    """The bytes the profiles of every class hold."""
-    var budget_bytes: Optional[UInt64]
-    """The most bytes they may hold, a share of the server's memory limit; None
-    when they are not bounded (no limit could be read)."""
-    var released: UInt64
-    """How many classes the background release let go: idle past the history
-    retention, once the profiles held more than nine tenths of the budget."""
-    var evicted: UInt64
-    """How many classes not in use were evicted at the budget, whenever their
-    last run ended."""
-    var over_budget: Bool
-    """Whether the profiles hold more than their budget: every class left is in
-    use (a job queued, placed or running names it), and none is let go."""
-    var over_budget_total: UInt64
-    """How many times the profiles went over their budget."""
-
-    def __init__(out self):
-        """Nothing held, no budget, nothing let go."""
-        self.held_bytes = 0
-        self.budget_bytes = Optional[UInt64]()
-        self.released = 0
-        self.evicted = 0
-        self.over_budget = False
-        self.over_budget_total = 0
-
-    def __eq__(self, other: Self) -> Bool:
-        if Bool(self.budget_bytes) != Bool(other.budget_bytes):
-            return False
-        if Bool(self.budget_bytes) and self.budget_bytes.value() != other.budget_bytes.value():
-            return False
-        return (
-            self.held_bytes == other.held_bytes
-            and self.released == other.released
-            and self.evicted == other.evicted
-            and self.over_budget == other.over_budget
-            and self.over_budget_total == other.over_budget_total
-        )
-
-    def __ne__(self, other: Self) -> Bool:
-        return not (self == other)
-
-
-@fieldwise_init
 struct HostLoad(Copyable, Movable):
     """One host's load as the scheduler charges it."""
 

@@ -2,20 +2,21 @@
 # test_memory_outgrown.mojo: a class whose live jobs outgrow everything its ended
 # runs taught it, under `--placement-curves on`, on hosts judged by the memory
 # sum: a job on a host is its class's curve from its own age (at each point the
-# mean by run of the runs still running there, the runs that had ended left out),
-# and a job that reports holding more or less than that is its report now, the
-# difference fading over 62 s; a queued job is tested by its class's curve from
-# age 0. No class-mate raises another job, and no margin or flat booking caps or
-# lifts anything.
+# largest, over the lengths the runs reaching it have, of the mean by run of the
+# runs at least that long, the runs that had ended left out), and a job that
+# reports holding more than that is its report, held to the end of its curve (one
+# that reports less is its curve); a queued job is tested by its class's curve
+# from age 0. No class-mate raises another job, and no margin or flat booking
+# caps or lifts anything.
 #
 # The port of crates/js-sched-placer/src/memory_outgrown_tests.rs: the tests
 # the_class_is_charged_and_booked_as_on_the_farm,
 # a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_curve,
 # a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report,
 # the_jobs_of_the_burst_are_placed_each_charged_its_curve_from_age_0,
-# a_young_job_that_outgrew_its_class_is_its_report_now_fading_to_its_curve,
-# a_job_in_its_tail_is_its_report_now_fading_to_the_curve_of_the_runs_that_reached_its_age,
-# a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_life and
+# a_young_job_that_outgrew_its_class_is_the_larger_of_its_report_and_its_curve,
+# a_job_in_its_tail_is_its_report_or_its_curve_whichever_is_larger_to_the_curve_s_end,
+# a_job_that_outlived_every_run_is_the_larger_of_its_report_and_its_flat_figure_for_life and
 # a_class_mate_that_reports_more_raises_no_other_job.
 #
 # The rig is a farm's: one class of Mojo compiles, `sdk_exec`, whose 538 ended
@@ -24,11 +25,13 @@
 # runs of that shape: 16 short runs of 50 s (a point a second: 512 MiB for 10 s,
 # then 2,048 MiB) and 48 long runs of 704 s (8 s a point: 512 MiB for 8 s, 4,864
 # MiB to their 128th second, then 9,504 MiB to their end, or 10,560 MiB for four
-# of them). So a new job of the class is tested by 512 MiB for its first 8 s,
-# 4,160 MiB to its 56th second, 4,864 MiB to its 128th and 9,592 MiB to its
-# 704th, and it books 12,800 MiB flat. Three jobs of the large group run on host
-# `b`, 364 to 390 s old, and report holding 16 GiB each. Host `a` books 219,119
-# MiB and its reading shows 145,781 MiB in use.
+# of them). So a new job of the class is tested at each point of 8 s by the largest of
+# the means by run over the runs at least as long as each length the runs have there:
+# 512 MiB for its first 8 s, 4,864 MiB to its 128th second (the 48 long runs' mean; the
+# mean of all 64 runs to the 56th second, 4,160 MiB, is below it, the short runs holding
+# 2,048 MiB), and 9,592 MiB to its 704th, and it books 12,800 MiB flat. Three jobs of the
+# large group run on host `b`, 364 to 390 s old, and report holding 16 GiB each. Host `a`
+# books 219,119 MiB and its reading shows 145,781 MiB in use.
 #
 # Differences from Rust:
 #
@@ -71,7 +74,7 @@ from js_placer.testing_memory import (
     world,
 )
 from js_sched.ordered import OrderedMap
-from js_sizing import GIB, MIB, faded
+from js_sizing import GIB, MIB
 
 # The farm time of the walks, in milliseconds.
 comptime NOW_MS: UInt64 = 5_000_000
@@ -89,9 +92,9 @@ comptime TAKEN: Int = 22
 comptime TAIL_MIB: UInt64 = 9_592
 # What a job 200 s old is charged to its 704th second, the long runs' mean there.
 comptime PEAK_MIB: UInt64 = 9_592
-# What a queued job of the class is tested by over its 8th to 56th second.
-comptime GROWN_MIB: UInt64 = 4_160
-# What a queued job of the class is tested by over its 56th to 128th second: the long runs alone.
+# What a queued job of the class is tested by over its 8th to 128th second: the long runs' mean
+# there, above the mean of all 64 runs to the 56th second (4,160 MiB), because the longer runs hold
+# more than the short ones.
 comptime LONG_MIB: UInt64 = 4_864
 
 
@@ -152,11 +155,6 @@ def _flat() raises -> UInt64:
     queued.append(probe^)
     var decided = walk(off.engine, queued, open, List[Tuple[String, Booked]](), NOW_MS)
     return memory_of(decided[0].booked)
-
-
-def _faded_to(correction: Int64, ms: UInt64) -> UInt64:
-    # `correction` faded to `ms` ahead, as the sum fades it, in bytes.
-    return UInt64(faded(correction, ms))
 
 
 def _no_booked() -> List[Tuple[String, Booked]]:
@@ -251,14 +249,15 @@ def _grid() -> List[UInt64]:
 
 
 def _curve_mib() -> List[UInt64]:
-    return _mib_list(512, 512, GROWN_MIB, GROWN_MIB, LONG_MIB, LONG_MIB, TAIL_MIB, TAIL_MIB, 0)
+    return _mib_list(512, 512, LONG_MIB, LONG_MIB, LONG_MIB, LONG_MIB, TAIL_MIB, TAIL_MIB, 0)
 
 
-# Asserts the rig: the class books 12,800 MiB flat, as the farm's did, and a new job is tested by
-# its curve from age 0, with no margin and the flat booking capping none of it: 512 MiB for its
-# first 8 s, 4,160 MiB to its 56th second, 4,864 MiB to its 128th, 9,592 MiB to its 704th and
-# nothing after. Catches a rig whose numbers are not the ones the tests here reason from, and a
-# curve that takes a margin, the flat booking, or the runs that ended as holding 0.
+# Asserts the rig: the class books 12,800 MiB flat, as the farm's did, and a new job is tested
+# by its curve from age 0, with no margin and the flat booking capping none of it: 512 MiB for
+# its first 8 s, 4,864 MiB to its 128th (the long runs' mean, above the 4,160 MiB of all 64
+# runs to its 56th second), 9,592 MiB to its 704th and nothing after. Catches a rig whose
+# numbers are not the ones the tests here reason from, and a curve that takes a margin, the
+# flat booking, or the runs that ended as holding 0.
 def test_the_class_is_charged_and_booked_as_on_the_farm() raises:
     var farm = _Farm(False)
     var flat = farm.flat
@@ -309,15 +308,18 @@ def _burst_refusal() -> MemoryRefusal:
 # where the class grows to 9,592 MiB: counted 211,024 MiB, which is 22 times 9,592 MiB with the
 # reading faded out of the sum there, and new 9,592 MiB, so 220,616 MiB is above the 219,119 MiB
 # `a` books; it then holds `a`, so the jobs behind it are not tried there); the second walk, with
-# the 22 started 9 s before and reporting 512 MiB each (their report replacing their figure now,
-# the reading netted of it, so nothing is counted twice), places none: the job tried fits its 56th
-# to 128th second beside the 22 (4,864 MiB beside 211,024 MiB) and is refused at its 128th, at
-# offset 128 000 ms, with the same figures as in the first walk: the 22 are counted at the same
-# 9,592 MiB whatever their age. The large jobs of the class on `b`, reporting 16 GiB, change none
-# of it: no class-mate raises another job. Catches a class floor or a margin kept in the sum, the
-# short runs that had ended counted as 0 beside the long runs still running (30 placed, which
-# count 287,760 MiB once past the short runs' end), a job charged what a class-mate on another
-# host reports, and a reading netted of figures its jobs do not hold.
+# the 22 started 9 s before and reporting 512 MiB each, places none and refuses `new-22` at its
+# first point, at offset 0: a report below a job's curve leaves the curve, so each of the 22 is
+# charged its 4,864 MiB (the curve at 9 s old) and not the 512 MiB it reports, 107,008 MiB, and
+# the reading, risen by the 22 reports (netted of them) leaves the host term at the 145,781 MiB
+# the reading showed beyond the jobs, which is the whole correction there, so 252,789 MiB is
+# counted, and with the 512 MiB of the new job's first point is above the 219,119 MiB `a` books.
+# The large jobs of the class on `b`, reporting 16 GiB, change none of it: no class-mate raises
+# another job. Catches a class floor or a margin kept in the sum, the short runs that had ended
+# counted as 0 beside the long runs still running (30 placed, which count 287,760 MiB once past
+# the short runs' end), a job charged what a class-mate on another host reports, a report below
+# the curve that lowers the term (157,045 MiB counted at offset 0, and `new-22` refused at its
+# 128th second as in the first walk), and a reading netted of figures its jobs do not hold.
 def test_a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_curve() raises:
     var both = _burst(True)
     var first = both[0].copy()
@@ -331,7 +333,10 @@ def test_a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_c
     assert_true(counted + TAIL_MIB * MIB > ROOM)
     assert_true(counted + LONG_MIB * MIB <= ROOM)
     assert_equal(len(second.placed), 0)
-    assert_refusal(second.refused, Optional[MemoryRefusal](_burst_refusal()))
+    var after = (107_008 + 145_781) * MIB
+    var figures = MemoryRefusal(_job_id("new", TAKEN), after, 512 * MIB, ROOM, 0, Int128(USED))
+    assert_refusal(second.refused, Optional[MemoryRefusal](figures^))
+    assert_true(after + 512 * MIB > ROOM)
 
 
 # Asserts the burst with no report from `b` is charged the same figures as the burst with the
@@ -345,13 +350,14 @@ def test_a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report() 
 
 
 # Asserts the sum the burst leaves on `a`: the 22 jobs, each counted by its curve from age 0
-# whatever the reading, so at each offset the jobs alone hold 22 times what every run held (512
-# MiB for 8 s), what the runs still running held (4,160 MiB to 56 s, 4,864 MiB to 128 s) and their
-# 9,592 MiB to the 704th second, and nothing after; and the reading's 145,781 MiB (`a` runs a job
-# of nothing that the reading saw, so it counts in full) is the host term beside them, 145,781 MiB
-# at offset 0 and none from 62 s. Catches a placement counted by any curve but the class's, the
-# runs' later peak charged from the first second (9,592 MiB at offset 0), a long run's growth
-# averaged with the short runs that had ended counted 0, and a sum that drops a placement's curve.
+# whatever the reading, so at each offset the jobs alone hold 22 times what every run held
+# (512 MiB for 8 s), what the long runs held (4,864 MiB to 128 s, the mean of all 64 runs to
+# 56 s being below it) and their 9,592 MiB to the 704th second, and nothing after; and the
+# reading's 145,781 MiB (`a` runs a job of nothing that the reading saw, so it counts in full)
+# is the host term beside them, 145,781 MiB at offset 0 and none from 62 s. Catches a
+# placement counted by any curve but the class's, the runs' later peak charged from the first
+# second (9,592 MiB at offset 0), a long run's growth averaged with the short runs (4,160 MiB
+# to 56 s), and a sum that drops a placement's curve.
 def test_the_jobs_of_the_burst_are_placed_each_charged_its_curve_from_age_0() raises:
     var farm = _Farm(True)
     farm.keep_a_job_of_nothing()
@@ -392,62 +398,62 @@ def _charged_at(age_ms: Optional[UInt64], report: Optional[UInt64], offsets_ms: 
     return out^
 
 
-# Asserts a young job that reports more than its class's curve is its report now, fading to the
-# curve over 62 s: a job 8 s old reporting 16 GiB is 16 GiB now and, from its curve (4,160 MiB for
-# 48 s, 4,864 MiB for 72 s, 9,592 MiB for 576 s, nothing after) plus the excess faded. Catches a
-# report carried at every offset, as if the job outlived its class's runs, or by the share of the
-# runs still running, and one dropped for the class's curve.
-def test_a_young_job_that_outgrew_its_class_is_its_report_now_fading_to_its_curve() raises:
+# Asserts a young job's term is the larger of its report and its class's curve until the curve
+# ends: a job 8 s old (the curve is 4,864 MiB for 120 s, 9,592 MiB for 576 s, nothing after)
+# reporting 16 GiB is 16 GiB at every offset to the 695,999 ms and 0 from 696,000 ms; reporting 8
+# GiB (8,192 MiB) it is 8,192 MiB to 119,999 ms, then the curve's 9,592 MiB, which is above it,
+# to 695,999 ms and 0 after; reporting 1 GiB, below the curve, it is the curve. Catches a report
+# faded away over 62 s, a report added to the curve (16 GiB and 4,864 MiB), a report that lowers
+# the term below the curve, and a report held past the curve's end.
+def test_a_young_job_that_outgrew_its_class_is_the_larger_of_its_report_and_its_curve() raises:
     var ms = ms_list(0, 20_000, 62_000, 119_999, 120_000, 695_999, 696_000)
+    var long = LONG_MIB * MIB
+    var tail = TAIL_MIB * MIB
     var young = _charged_at(Optional[UInt64](8_000), Optional[UInt64](LARGE), ms)
-    var excess = Int64(LARGE - GROWN_MIB * MIB)
-    var at_20 = GROWN_MIB * MIB + _faded_to(excess, 20_000)
-    var curve = bytes_list(
-        LARGE, at_20, LONG_MIB * MIB, LONG_MIB * MIB, TAIL_MIB * MIB, TAIL_MIB * MIB, 0
-    )
-    assert_list(young, curve)
+    assert_list(young, bytes_list(LARGE, LARGE, LARGE, LARGE, LARGE, LARGE, 0))
+    var between = _charged_at(Optional[UInt64](8_000), Optional[UInt64](8 * GIB), ms)
+    var held = 8 * GIB
+    assert_list(between, bytes_list(held, held, held, held, tail, tail, 0))
+    var small = _charged_at(Optional[UInt64](8_000), Optional[UInt64](GIB), ms)
+    assert_list(small, bytes_list(long, long, long, long, tail, tail, 0))
 
 
-# Asserts a job in its tail that reports more than its class's curve is its report now, fading to
-# the curve: a job 200 s old reporting 16 GiB is 16 GiB now and the long runs' 9,592 MiB plus the
-# excess faded to the 504th second, where they end, and nothing after; the 1 GiB it reports beside
-# 9,592 MiB lowers it the same way (1 GiB now, 9,592 MiB less the shortfall faded after). Catches a
-# report that lifts a job only at age 0, a curve held to the flat booking, and a correction that
-# ends too early or too late.
-def test_a_job_in_its_tail_is_its_report_now_fading_to_the_curve_of_the_runs_that_reached_its_age() raises:
+# Asserts a job in its tail is the larger of its report and the curve of the runs that reached its
+# age, to the curve's end: a job 200 s old reporting 16 GiB is 16 GiB to the 503,999 ms (the 504th
+# second is where the long runs end) and nothing from 504,000 ms; reporting 1 GiB, below the
+# long runs' 9,592 MiB, it is 9,592 MiB, not 1 GiB, at every offset to the same end. Catches a
+# report that lifts a job only at age 0 or fades away, a report that lowers a job below its curve,
+# a curve held to the flat booking, and a figure that ends too early or too late.
+def test_a_job_in_its_tail_is_its_report_or_its_curve_whichever_is_larger_to_the_curve_s_end() raises:
     var ms = ms_list(0, 20_000, 62_000, 503_999, 504_000)
     var peak = PEAK_MIB * MIB
-    var over = Int64(LARGE - peak)
     var old = _charged_at(Optional[UInt64](200_000), Optional[UInt64](LARGE), ms)
-    assert_list(old, bytes_list(LARGE, peak + _faded_to(over, 20_000), peak, peak, 0))
-    var under = Int64(peak - GIB)
+    assert_list(old, bytes_list(LARGE, LARGE, LARGE, LARGE, 0))
     var small = _charged_at(Optional[UInt64](200_000), Optional[UInt64](GIB), ms)
-    var lowered = UInt64(Int64(peak) + faded(-under, 20_000))
-    assert_list(small, bytes_list(GIB, lowered, peak, peak, 0))
+    assert_list(small, bytes_list(peak, peak, peak, peak, 0))
 
 
-# Asserts a job that has outlived every kept run of its class is its report now when it has one,
-# fading to its class's flat figure (the mean of its last 32 peaks, 5,908 MiB: 12 runs of 9,504,
-# four of 10,560 and 16 of 2,048 MiB, not the 12,800 MiB it books), and the flat figure for as
-# long as it runs when it reports nothing: at 62 s and after, the report faded away, it is still
-# 5,908 MiB. Catches an outlived job charged nothing once 62 s have passed, its booking, or a
-# report that stops where its class's runs stopped.
-def test_a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_life() raises:
+# Asserts a job that has outlived every kept run of its class is the larger of its report and its
+# class's flat figure (the mean of its last 32 peaks, 5,908 MiB: 12 runs of 9,504, four of 10,560
+# and 16 of 2,048 MiB, not the 12,800 MiB it books) for as long as it runs: reporting 16 GiB it is
+# 16 GiB at every offset, at 62 s and after as at 0; reporting 1 GiB, or nothing, it is 5,908 MiB.
+# Catches an outlived job whose report fades to its flat figure after 62 s, charged nothing, its
+# booking, or a report that stops where its class's runs stopped.
+def test_a_job_that_outlived_every_run_is_the_larger_of_its_report_and_its_flat_figure_for_life() raises:
     var ms = ms_list(0, 20_000, 61_999, 62_000, 1 << 40)
     var flat = 5_908 * MIB
-    var over = Int64(LARGE - flat)
-    var reported = _charged_at(Optional[UInt64](710_000), Optional[UInt64](LARGE), ms)
-    var expected = bytes_list(
-        LARGE, flat + _faded_to(over, 20_000), flat + _faded_to(over, 61_999), flat, flat
-    )
-    assert_list(reported, expected)
+    var big = _charged_at(Optional[UInt64](710_000), Optional[UInt64](LARGE), ms)
+    assert_list(big, bytes_list(LARGE, LARGE, LARGE, LARGE, LARGE))
+    var small = _charged_at(Optional[UInt64](710_000), Optional[UInt64](GIB), ms)
+    assert_list(small, bytes_list(flat, flat, flat, flat, flat))
     assert_list(_charged_at(Optional[UInt64](710_000), Optional[UInt64](), ms), bytes_list(flat, flat, flat, flat, flat))
 
 
 # Asserts a class-mate's report raises no other job: two jobs 200 s old on `a`, one reporting
 # 16 GiB and one reporting nothing, are 16,384 MiB now and 9,592 MiB (its class's curve) from the
-# same age; the second is 9,592 MiB to its 504th second and nothing after. Catches a class floor
-# that raises every job of a class to its largest live report.
+# same age; the first is 16,384 MiB to its 504th second and nothing after, the second 9,592 MiB
+# to the same end. Catches a class floor that raises every job of a class to its largest live
+# report.
 def test_a_class_mate_that_reports_more_raises_no_other_job() raises:
     var farm = _Farm(True)
     var booked = List[Tuple[String, Booked]]()
@@ -460,6 +466,8 @@ def test_a_class_mate_that_reports_more_raises_no_other_job() raises:
     farm.report("a", names_of("two"), LARGE, NOW_MS - 1_000)
     var held = farm.charge_now(booked)
     assert_equal(held.job_at(JobId.parse("two"), 0).value(), LARGE)
+    assert_equal(held.job_at(JobId.parse("two"), 503_999).value(), LARGE)
+    assert_equal(held.job_at(JobId.parse("two"), 504_000).value(), UInt64(0))
     assert_equal(held.job_at(JobId.parse("one"), 0).value(), PEAK_MIB * MIB)
     assert_equal(held.job_at(JobId.parse("one"), 503_999).value(), PEAK_MIB * MIB)
     assert_equal(held.job_at(JobId.parse("one"), 504_000).value(), UInt64(0))
@@ -470,8 +478,8 @@ def main() raises:
     test_a_burst_beside_jobs_that_outgrew_their_class_is_tested_by_the_class_s_curve()
     test_a_burst_is_charged_alike_whether_or_not_class_mates_elsewhere_report()
     test_the_jobs_of_the_burst_are_placed_each_charged_its_curve_from_age_0()
-    test_a_young_job_that_outgrew_its_class_is_its_report_now_fading_to_its_curve()
-    test_a_job_in_its_tail_is_its_report_now_fading_to_the_curve_of_the_runs_that_reached_its_age()
-    test_a_job_that_outlived_every_run_is_its_report_or_its_flat_figure_for_life()
+    test_a_young_job_that_outgrew_its_class_is_the_larger_of_its_report_and_its_curve()
+    test_a_job_in_its_tail_is_its_report_or_its_curve_whichever_is_larger_to_the_curve_s_end()
+    test_a_job_that_outlived_every_run_is_the_larger_of_its_report_and_its_flat_figure_for_life()
     test_a_class_mate_that_reports_more_raises_no_other_job()
     print("test_memory_outgrown: PASS")

@@ -7,7 +7,7 @@
 #
 # Covers js_placer/engine_record.mojo, engine_predict.mojo, record_book.mojo and
 # curves.mojo; the last eight tests of
-# crates/js-sched-placer/src/recorder_tests.rs. The first seven are in
+# crates/js-sched-placer/src/recorder_tests.rs. The first nine are in
 # test_recorder.mojo.
 #
 # Needs `walk_jobs` (engine_walk) and the curve and memory walks it begins.
@@ -128,12 +128,16 @@ def test_off_keeps_no_predictions() raises:
 
 # Behaviour: the two definitions differ where a class's runs end at different points: `mixed` was
 # run 12 times for 50 s at 1 GiB and 12 times for 120 s at 3 GiB, all ending within a step of the
-# weight's decay (so they weigh the same). A job of it 10 s old, on a host whose reading (2 GiB) is
-# what it holds (the mean of the two kinds of run at that age), is predicted by `ended0` (a run that
-# has ended counts 0) at 2 GiB now, 1.5 GiB at 60 s ahead (the age of 70 s, which only the long runs
-# reached: 12 of 24 at 3 GiB) and 0 beyond the runs, and by `survivor` at 2 GiB now, 3 GiB at 60 s
-# ahead (the mean of the runs that reached it) and 0 beyond. Readings of 2 GiB at each moment give
-# the pairs: at 60 s `ended0` reads 0.5 GiB above and `survivor` 1 GiB below.
+# weight's decay (so they weigh the same). A job of it 10 s old, on a host whose reading is 2 GiB,
+# is predicted by `ended0` (a run that has ended counts 0) at 2 GiB now (the mean of the two kinds
+# of run at that age), 1.5 GiB at 60 s ahead (the age of 70 s, which only the long runs reached:
+# 12 of 24 at 3 GiB) and 0 beyond the runs; by `survivor` at 3 GiB now (a young job is charged
+# the runs that go on: the largest of the mean of all 24 runs, 2 GiB, and of the 12 long ones,
+# 3 GiB), 3 GiB at 60 s ahead and 0 beyond. The host's reading of 2 GiB is 1 GiB below the
+# survivor curve now, and that term fades to 2% by 60 s, so `survivor` is predicted 3 GiB less
+# 2% of 1 GiB (21 474 836 bytes) at 60 s. Readings of 2 GiB at each moment give the pairs: now
+# `ended0` and `survivor` are both met (the host term brings the sum to the reading), at 60 s
+# `ended0` reads 0.5 GiB above and `survivor` 1 GiB less 21 474 836 bytes below.
 def test_the_definitions_differ_where_the_runs_of_a_class_end_at_different_times() raises:
     var tables = Tables()
     var engine = engine_in(Curves.Shadow)
@@ -166,7 +170,7 @@ def test_the_definitions_differ_where_the_runs_of_a_class_end_at_different_times
     assert_equal(zero[1].pairs, 1)
     var one = pairs_of(errors, RecordResource.Memory, 1)
     assert_true(one[0].signed == gib // 2)
-    assert_true(one[1].signed == -gib)
+    assert_true(one[1].signed == -gib + gib // 50)
     assert_equal(one[0].pairs, 1)
     assert_equal(one[1].pairs, 1)
     var two = pairs_of(errors, RecordResource.Memory, 2)
@@ -200,17 +204,17 @@ def test_the_sum_handed_to_metrics_is_the_one_the_walk_judged_the_host_by() rais
             assert_true(not Bool(seen.judged))
 
 
-# Behaviour: the memory sum handed to `/metrics` is the corrected sum, not the reading or the flat
-# bookings: host `a`, judged by curve, holds a job of `flat` (one run of 1000 MiB for 60 s) 10 s old
-# whose agent reports 800 MiB, 200 MiB below its curve, beside a lease that is no job of 2 GiB
-# (`L`), and a reading of 2.5 GiB that saw the job. The host term is 2560 less 800 less 2048 MiB,
-# minus 288 MiB, so the sum now is the job's 800 MiB, `L` and the host term: 2560 MiB, the reading,
-# where the flat bookings say 3 GiB. Both corrections fade ahead, so the sum rises as they do, to
-# 1000 MiB less 68 thousandths of 200 MiB, `L` and 2048 MiB less 68 thousandths of 288 MiB,
-# 3 161 263 703 bytes, at 48 s, the last two seconds the curve holds the job; at 50 s the job's
-# curve ends and the total falls. The view says 2 684 354 560 now, 3 161 263 703 at most and
-# 48 000 ms the first offset of it.
-def test_the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_the_host_term() raises:
+# Behaviour: the memory sum handed to `/metrics` charges a job at least its report, not the reading
+# or the flat bookings: host `a`, judged by curve, holds a job of `flat` (one run of 1000 MiB for
+# 60 s) 10 s old whose agent reports 800 MiB, 200 MiB below its curve, beside a lease that is no
+# job of 2 GiB (`L`), and a reading of 2.5 GiB that saw the job. The host term is 2560 less 800
+# less 2048 MiB, minus 288 MiB. The report is below the curve, so the job's term is its curve,
+# 1000 MiB, for the 50 s it has left: the sum now is 1000 MiB, `L` and the host term, 2760 MiB
+# (2 894 069 760 bytes), where the flat bookings say 3 GiB. The host term fades ahead, so the sum
+# rises to 1000 MiB, `L` and 2048 MiB less 68 thousandths of 288 MiB, 3 175 524 336 bytes, at 48 s,
+# the last two seconds the curve holds the job; at 50 s the job's curve ends and the total falls.
+# The view says 2 894 069 760 now, 3 175 524 336 at most and 48 000 ms the first offset of it.
+def test_the_memory_sum_handed_to_metrics_charges_a_job_its_curve_when_its_report_is_below_it() raises:
     var tables = Tables()
     var engine = judged_engine(Curves.On)
     teach_one(engine, "run", "flat", 1, _filled(1000, 60), NOW_MS - 1_000)
@@ -231,11 +235,11 @@ def test_the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_t
     engine.set_room(Room.of(open, List[AllocationRecord]()))
     _ = walk_jobs(engine, no_jobs(), open, at(NOW_MS))
     var seen = memory_shadow_view(engine).value().copy().hosts.get(host("a")).value().copy()
-    var expected = _sum(2_684_354_560, 3_161_263_703, 48_000)
+    var expected = _sum(2_894_069_760, 3_175_524_336, 48_000)
     assert_true(Bool(seen.judged))
     assert_true(seen.judged.value() == expected)
     assert_true(Bool(seen.remaining_bytes))
-    assert_equal(seen.remaining_bytes.value(), 3_161_263_703)
+    assert_equal(seen.remaining_bytes.value(), 3_175_524_336)
     assert_true(expected.now != 3 * GIB)
 
 
@@ -334,7 +338,7 @@ def main() raises:
     test_off_keeps_no_predictions()
     test_the_definitions_differ_where_the_runs_of_a_class_end_at_different_times()
     test_the_sum_handed_to_metrics_is_the_one_the_walk_judged_the_host_by()
-    test_the_memory_sum_handed_to_metrics_holds_the_jobs_report_the_leases_and_the_host_term()
+    test_the_memory_sum_handed_to_metrics_charges_a_job_its_curve_when_its_report_is_below_it()
     test_the_figures_of_an_offset_the_recorder_does_not_predict_at_hold_nothing()
     test_a_silent_host_keeps_only_the_predictions_a_reading_could_still_meet()
     test_a_prediction_leaves_out_what_the_host_holds_outside_its_jobs()

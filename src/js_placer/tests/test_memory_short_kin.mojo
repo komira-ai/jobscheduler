@@ -65,7 +65,8 @@ comptime SQL_SHELL = "sql-shell.mojo-compile.cov.build"
 comptime SDK_EXEC = "sdk-exec.mojo-compile.cov.build"
 # The `size-fallback` label of every Mojo compile: its kind.
 comptime KIND = "mojo-compile.build.kind"
-# The first age no finished run of the target reached, in points of the kind's 16 s.
+# The first age no finished run of the target reached, in points of the kind's 16 s: the longest
+# ended at 104 s, so it is in the point from 96 s to 112 s, which holds the kind's figure too.
 comptime PAST_TARGET_MS: UInt64 = 112_000
 # The offset the kind's long runs ended at: 88 points of 16 s.
 comptime KIND_ENDS_MS: UInt64 = 1_408_000
@@ -164,11 +165,14 @@ def _expect(got: List[Optional[UInt64]], expected: List[Optional[UInt64]], label
 
 # Asserts the walk that offers the host the ten compiles it took places the seven that fit it
 # by what their kind's long runs held (7 x 13,202 MiB beside the 117,890 MiB of the host's other
-# jobs is 210,304 MiB of 218,052) and refuses the eighth as `memory-curve` 112 s ahead, where the
-# kind's curve is its long runs alone; the host is then held for it, and the last two wait. Catches
-# a job of a new action counted 0 from the 104th second on, where its target's short runs end,
-# which placed all ten: the host's jobs then held 131,210 MiB more than their curves said, and its
-# swap filled.
+# jobs is 210,304 MiB of 218,052) and refuses the eighth as `memory-curve` 96 s ahead, in the
+# point from 96 s to 112 s, where the target's runs end (104 s) and the kind's curve takes up: the
+# kind's memory at a point is the largest mean over the runs that go on past it, which at every
+# point is its six long runs alone (13,202 MiB; the target's five short runs are in the kind too,
+# but only lower a mean that takes them in), so the point holds 13,202 MiB all through. The host is
+# then held for it, and the last two wait. Catches a job of a new action counted 0 from the 104th
+# second on, where its target's short runs end, which placed all ten: the host's jobs then held
+# 131,210 MiB more than their curves said, and its swap filled.
 def test_a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short_runs() raises:
     var farm = _Farm()
     var others = running(farm.engine, HOST, "others", Optional[JobRecord](), OTHERS, Optional[UInt64](600_000))
@@ -189,7 +193,7 @@ def test_a_host_stops_taking_new_actions_whose_kind_outlasts_their_targets_short
     var refused = memory_refusal_at(farm.engine, HOST)
     assert_refusal(
         refused,
-        Optional[MemoryRefusal](MemoryRefusal(taken[7], OTHERS + 7 * long, long, ROOM, 112_000, 0)),
+        Optional[MemoryRefusal](MemoryRefusal(taken[7], OTHERS + 7 * long, long, ROOM, 96_000, 0)),
     )
 
 

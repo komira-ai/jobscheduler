@@ -70,7 +70,7 @@ from .engine_hosts import (
 from .engine_memory import jobs_memory_heard
 from .seen import Kept, Seen
 from .sizes_base import ColdCpuOn, ColdMemoryOn
-from .sizes_budget import set_profile_budget
+from .sizes_budget_on import set_profile_budget
 from .sizes_profile_bound import ProfileBudget
 from .telemetry import Telemetry
 from .walk_end import Resume

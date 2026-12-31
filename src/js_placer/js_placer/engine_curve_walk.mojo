@@ -18,10 +18,10 @@ from .curves import SumView, TermTotals
 from .engine import Engine
 from .engine_curve import table_of
 from .engine_memory import begin_memory_walk, end_memory_walk
-from .engine_predict import predict, record_placed
+from .engine_predict import predict, record_placed_by_walk
 from .engine_record import record_walk
 from .memory_charge import HostCharge
-from .sizes_budget import name_all_in_use
+from .sizes_budget_on import name_all_in_use
 from .sizes_profile_ahead import CurveCache
 from .walker import Walker
 
@@ -85,7 +85,7 @@ def end_curve_walk(mut engine: Engine):
 def placed_by_curve(mut engine: Engine, walker: Walker, host: HostId, now: FarmTime):
     """Adds the job `walker` stands for to `host`'s table and records its prediction (`Engine::placed_by_curve`)."""
     predict(engine, walker, host, now)
-    record_placed(engine, host)
+    record_placed_by_walk(engine, walker, host, now)
     _ = set_remove(engine.book.shadowed, walker.job)
     var term = walker.cpu_term()
     var at = engine.book.tables.index_of(host)

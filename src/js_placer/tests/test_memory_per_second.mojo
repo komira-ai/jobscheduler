@@ -154,6 +154,31 @@ def _held(run: List[UInt32], age_s: UInt64) -> UInt64:
     return 0
 
 
+def _largest_mean(runs: List[List[UInt32]], age_s: UInt64) -> UInt64:
+    # A class's figure `age_s` seconds into its runs, in bytes: the largest, over the lengths the `runs` reach past that age, of the mean of what the runs at least that long held there (the runs weigh alike), each mean rounded to the nearest byte, half up.
+    var point = Int(age_s // UInt64(EVERY))
+    var longest_first = List[Int]()
+    for n in range(len(runs)):
+        var at_ = len(longest_first)
+        for k in range(len(longest_first)):
+            if len(runs[longest_first[k]]) < len(runs[n]):
+                at_ = k
+                break
+        longest_first.insert(at_, n)
+    var total = UInt64(0)
+    var count = UInt64(0)
+    var most = UInt64(0)
+    for n in longest_first:
+        if point >= len(runs[n]):
+            break
+        total += UInt64(runs[n][point]) * MIB
+        count += 1
+        var mean = (2 * total + count) // (2 * count)
+        if mean > most:
+            most = mean
+    return most
+
+
 def _teach(mut engine: Engine, mut tables: Tables) raises:
     # Teaches the engine's history `so` and `bench` their runs.
     var so = _so()
@@ -260,14 +285,18 @@ def test_twenty_one_compiles_never_hold_their_late_peaks_together() raises:
 
 # Asserts a compile is placed beside compiles whose peaks come at different times, and that the
 # sum it is placed by covers what the host then holds: each of the 21 compiles is its class's
-# curve at the age it will be at each offset, corrected by what it reports now and the host term
-# by what the reading shows beyond them, so the sum at offset 0 is the reading, 130,221 MiB, and
-# the waiting compile's own curve fits beside them at every point, so the host's sum with it,
-# 703.5 MiB at offset 0, never goes above the 219,119 MiB it books. Before, each was charged at
-# slot 0 the most its class's runs still held from its age to their ends, 224,123 MiB with the
-# residual there, and the compile was refused as `memory-curve` at slot 0. Catches a running
-# job's later peak charged at every offset before it, which counts the peaks of jobs that never
-# hold them together.
+# curve at the age it will be at each offset, and at least what it reports until its curve ends,
+# and the host term what the reading shows beyond the reports, so the sum at offset 0 is the
+# larger of each compile's curve and its report (11 of the 21 report more than their curve,
+# which is the mean of the class's runs and not one run's figure), 125,840,304,811 bytes, with
+# the residual's 13,486 MiB and the waiting compile's own 703.5 MiB at offset 0:
+# 140,719,073,963 bytes, 3,434,785,451 bytes above the reading and that compile. The waiting
+# compile's own curve fits beside them at every point, so the host's sum with it never goes above
+# the 219,119 MiB it books. Before, each was charged at slot 0 the most its class's runs still
+# held from its age to their ends, 224,123 MiB with the residual there, and the compile was
+# refused as `memory-curve` at slot 0. Catches a running job's later peak charged at every offset
+# before it, which counts the peaks of jobs that never hold them together, and a report lower
+# than the curve that lowers a term (the sum at offset 0 would be the reading's 130,924.5 MiB).
 def test_a_compile_is_placed_beside_compiles_whose_peaks_come_at_different_times() raises:
     var ages = _ages(21, 50)
     var a = _Host(ages)
@@ -276,8 +305,16 @@ def test_a_compile_is_placed_beside_compiles_whose_peaks_come_at_different_times
     assert_equal(walked[0][0], "bench-next@a")
     assert_false(Bool(walked[1]))
     var held = charged(a.engine, "a")
-    var reading = 130_221 * MIB
-    assert_equal(held.total_at(0), reading + 7035 * MIB // 10)
+    var so = _so()
+    var jobs = UInt64(0)
+    for n in range(len(ages)):
+        var curve = _largest_mean(so, ages[n])
+        var report = _held(so[n % 3], ages[n]) * MIB
+        jobs += curve if curve > report else report
+    assert_equal(jobs, UInt64(125_840_304_811))
+    var beside = jobs + RESIDUAL_MIB * MIB + _largest_mean(_bench(), 0)
+    assert_equal(held.total_at(0), beside)
+    assert_equal(held.total_at(0), UInt64(140_719_073_963))
     assert_true(held.peak().total <= ROOM)
 
 
@@ -295,14 +332,14 @@ def test_thirty_compiles_leave_room_for_it_at_every_offset() raises:
 
 
 def _held_ahead(ages: List[UInt64], t: UInt64) -> UInt64:
-    # What the compiles of `ages` (in seconds), each its class's curve at its own age, hold `t` seconds ahead, in bytes: each of the three runs of `so` reaches every age here, and the runs weigh alike, so each compile holds the third of what they held at its age then, rounded to the nearest byte. The readings' correction has faded by then (beyond 62 s).
+    # What the compiles of `ages` (in seconds), each its class's curve at its own age, hold `t` seconds ahead, in bytes: each holds the largest, over the runs of `so` that reach its age then, of the mean of the runs at least that long, so a run that has ended no longer counts but the longer runs it was shorter than do. The readings' correction has faded by then (beyond 62 s). A compile holds at least what it reported (what the run it follows held at its age) for as long as its curve runs: where the largest mean is below that figure, the figure, and 0 once the curve has ended.
     var so = _so()
     var total = UInt64(0)
-    for age in ages:
-        var mib = UInt64(0)
-        for run in so:
-            mib += _held(run, age + t)
-        total += (mib * MIB + 1) // 3
+    for n in range(len(ages)):
+        var curve = _largest_mean(so, ages[n] + t)
+        if curve > 0:
+            var report = _held(so[n % 3], ages[n]) * MIB
+            total += curve if curve > report else report
     return total
 
 
@@ -318,14 +355,13 @@ struct _Over(Movable):
 
 
 def _first_point_over(ages: List[UInt64]) -> _Over:
-    # Where a compile of `bench` started now first does not fit beside the compiles of `ages` at `ROOM`, by the model of the sum: its curve is a point of 16 s each, the mean of the two runs of `bench` there. The first point whose figure above 0 is over the room beside the largest the compiles hold over it is the one: the figure the compiles hold there, the point's figure and the first offset, in milliseconds, at which they hold it.
+    # Where a compile of `bench` started now first does not fit beside the compiles of `ages` at `ROOM`, by the model of the sum: its curve is a point of 16 s each, the largest mean of the runs of `bench` at least as long as one of them there. The first point whose figure above 0 is over the room beside the largest the compiles hold over it is the one: the figure the compiles hold there, the point's figure and the first offset, in milliseconds, at which they hold it.
     var every = UInt64(EVERY)
-    var a = _bench_a()
-    var b = _bench_b()
+    var bench = _bench()
     var point = UInt64(0)
     while True:
         var from_ = point * every
-        var new = (_held(a, from_) + _held(b, from_)) * MIB // 2
+        var new = _largest_mean(bench, from_)
         var best = UInt64(0)
         var best_at = from_
         for t in range(from_, from_ + every):
@@ -345,10 +381,13 @@ def _first_point_over(ages: List[UInt64]) -> _Over:
 # last reach their middles. So the compile is refused as `memory-curve`, not at offset 0 where it
 # would fit, and the refusal names the sum there, the point's figure and the limit: the point of
 # 192 s to 208 s, whose figure is 5156 MiB (the mean of the two runs of `bench` there), beside the
-# 225,780,782,422 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
-# them, each compile a third of its class's three runs at its age. Catches a sum that lets a job
-# past the offset where the jobs on the host, held point by point, fill it, and one that refuses at
-# offset 0 for a host that is full only later.
+# 226,151,454,038 bytes the compiles hold at its largest, 206 s ahead, as the model above sums
+# them, each compile the largest mean of its class's runs at least as long as one of them at its
+# age (the mean of the three runs where all reach it, a longer run alone where it holds more), or
+# what it reported where that is more, as 12 MiB of the sum there is: the refusal's correction.
+# Catches a sum that lets a job past the offset where the jobs on the host, held point by point,
+# fill it, one that refuses at offset 0 for a host that is full only later, and a report that is
+# faded away or left out of the sum past 62 s.
 def test_thirty_six_compiles_leave_no_room_for_it_where_their_sum_fills_the_host() raises:
     var a = _Host(_ages(36, 25))
     var walked = a.walk()
@@ -361,6 +400,13 @@ def test_thirty_six_compiles_leave_no_room_for_it_where_their_sum_fills_the_host
     assert_equal(found.counted, expected.counted)
     assert_equal(found.new, expected.new)
     assert_equal(found.offset_ms, expected.at_ms)
+    assert_equal(found.counted, UInt64(226_151_454_038))
+    var so = _so()
+    var curves = UInt64(0)
+    for age in _ages(36, 25):
+        curves += _largest_mean(so, age + found.offset_ms // 1_000)
+    assert_equal(found.correction, Int128(found.counted - curves))
+    assert_equal(found.correction, Int128(12 * MIB))
 
 
 def main() raises:

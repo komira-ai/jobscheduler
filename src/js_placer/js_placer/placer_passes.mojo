@@ -49,7 +49,7 @@ from .placer_sizes import commit_capacity_of, learn_freed, log_sized, read_live_
 from .jobs_retry import placeable
 from .room import OpenHost, Pictured, Room, booked_on
 from .seen import Noted, Seen, Tables, Watched
-from .sizes_budget import release_profiles, retain_in_use
+from .sizes_budget_on import release_profiles, retain_in_use
 from .walk_end import Resume, WalkEnd
 from .walk_notes import LastWalk
 from .walker import Walker

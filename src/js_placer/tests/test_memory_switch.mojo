@@ -42,9 +42,12 @@ from js_placer.testing_memory import (
     BIG,
     MemoryRefusal,
     ROOM,
+    assert_list,
+    bytes_list,
     charge,
     flat_of,
     hear,
+    ms_list,
     naming,
     names_of,
     offer_a,
@@ -418,8 +421,10 @@ def test_a_queued_job_is_tested_by_its_curve_and_counted_by_it_once_placed() rai
 # Asserts a host that takes the sum has no class live floor: `long` holds 1 GiB for 320 s (8 s a
 # point) in each of its 24 runs; a job of it 10 s old runs on `a` and one 200 s old runs on `b`
 # and reports holding 50 GiB. Both report swap and zswap. On `a` the young job is 1 GiB for its
-# next 310 s and nothing after, though its older class-mate holds 50 GiB (and is its own report,
-# 50 GiB, on `b`). Catches a class floor kept on a host that takes the sum.
+# next 310 s and nothing after, though its older class-mate holds 50 GiB; on `b` the old job is
+# its own report, 50 GiB, to the end of its curve, 120 s from now, and nothing after. Catches a
+# class floor kept on a host that takes the sum, and a report that does not last to its job's
+# predicted end.
 def test_a_host_that_takes_the_sum_charges_no_class_floor() raises:
     var names = names_of("a", "b")
     var w = world(Curves.On, naming(names), names, BIG)
@@ -449,7 +454,10 @@ def test_a_host_that_takes_the_sum_charges_no_class_floor() raises:
     assert_equal(on_a.job_at(young, 309_999).value(), GIB)
     assert_equal(on_a.job_at(young, 310_000).value(), UInt64(0))
     var on_b = charge(w.engine, "b").value().copy()
-    assert_equal(on_b.job_at(JobId.parse("old"), 0).value(), 50 * GIB)
+    var old = JobId.parse("old")
+    assert_equal(on_b.job_at(old, 0).value(), 50 * GIB)
+    assert_equal(on_b.job_at(old, 119_999).value(), 50 * GIB)
+    assert_equal(on_b.job_at(old, 120_000).value(), UInt64(0))
 
 
 struct _Reserved(Movable):
@@ -550,18 +558,18 @@ comptime HELD_TO: UInt64 = 80 * GIB
 
 
 struct _Farm(Movable):
-    var now: UInt64
+    var now: List[UInt64]
     var most: UInt64
     var placed: List[String]
 
-    def __init__(out self, now: UInt64, most: UInt64, var placed: List[String]):
-        self.now = now
+    def __init__(out self, var now: List[UInt64], most: UInt64, var placed: List[String]):
+        self.now = now^
         self.most = most
         self.placed = placed^
 
 
 def _farm_class() raises -> _Farm:
-    # A host `a` named for memory and held to `HELD_TO`, reporting swap and zswap, that runs eleven jobs of `exec`: `big`, 200 s old and reporting 22 GiB, and `exec-00` to `exec-09`, 10 s old and reporting 5 GiB each; read at 73 GiB in use. `exec` was taught 24 runs of 320 s: four holding 22 GiB throughout and 20 holding 1.5 GiB, so its runs' 90th percentile is 22 GiB and their mean under 5 GiB; `tiny`, 24 runs holding 200 MiB. What the eleven jobs' terms add to at offset 0, the most `a`'s sum reaches at any offset, and the jobs a walk then places of one queued job of `tiny`.
+    # A host `a` named for memory and held to `HELD_TO`, reporting swap and zswap, that runs eleven jobs of `exec`: `big`, 200 s old and reporting 22 GiB, and `exec-00` to `exec-09`, 10 s old and reporting 5 GiB each; read at 73 GiB in use. `exec` was taught 24 runs of 320 s: four holding 22 GiB throughout and 20 holding 1.5 GiB, so its runs' 90th percentile is 22 GiB and their mean under 5 GiB; `tiny`, 24 runs holding 200 MiB. What the eleven jobs' terms add to at offsets 0, 119 999, 120 000, 309 999 and 310 000 ms, the most `a`'s sum reaches at any offset, and the jobs a walk then places of one queued job of `tiny`.
     var w = world(Curves.On, naming(names_of("a")), names_of("a"), BIG)
     for n in range(24):
         var tag = (String("0") if n < 10 else String("")) + String(n)
@@ -592,27 +600,34 @@ def _farm_class() raises -> _Farm:
     var open = open_of(offer_a(Optional[UInt64](HELD_TO)))
     assert_equal(len(walk(w.engine, List[JobRecord](), open, List[Tuple[String, Booked]](), NOW_MS)), 0)
     var charged = charge(w.engine, "a").value().copy()
-    var now = UInt64(0)
-    for n in range(len(held)):
-        now += charged.job_at(JobId.parse(held.key_at(n)), 0).value()
+    var now = List[UInt64]()
+    for ms in ms_list(0, 119_999, 120_000, 309_999, 310_000):
+        var sum = UInt64(0)
+        for n in range(len(held)):
+            sum += charged.job_at(JobId.parse(held.key_at(n)), ms).value()
+        now.append(sum)
     var most = charged.peak().total
     var queued = List[JobRecord]()
     queued.append(queued_of(w.tables, "t-1", "tiny"))
     var decided = walk(w.engine, queued, open, List[Tuple[String, Booked]](), NOW_MS)
-    return _Farm(now, most, placed_on(decided))
+    return _Farm(now^, most, placed_on(decided))
 
 
-# Asserts that on a host that takes the sum, a job that reports what it holds is its report now,
-# fading to its class's curve, never its class's live floor or the 90th percentile of its class's
-# runs: `exec`'s ten young jobs reporting 5 GiB and `big` reporting 22 GiB add to 72 GiB at offset
-# 0 and the sum is 73 GiB there with the reading's 1 GiB, and at no offset more, though `big`, in
-# its tail at 22 GiB, is the class's live floor for the young jobs' tails, and the class's 90th
-# percentile is 22 GiB. So a queued job of `tiny` (200 MiB by its curve) is placed, as the reading
-# (73 GiB of 80) and the sum allow. Catches the class floor or the curve's 90th percentile setting
-# a reported job's figure.
-def test_on_a_host_with_swap_a_reported_job_is_its_report_not_the_class_floor_or_curve() raises:
+# Asserts that on a host that takes the sum, a job that reports what it holds is the larger of
+# its report and its class's curve until the curve ends, never its class's live floor or the
+# 90th percentile of its class's runs: `exec`'s ten young jobs (a curve under 5 GiB for 310 s,
+# the mean of 4 runs of 22 GiB and 20 of 1.5 GiB) reporting 5 GiB and `big` (the same curve for
+# 120 s) reporting 22 GiB add to 72 GiB at offsets 0 and 119 999 ms, to 50 GiB from 120 000 ms,
+# where `big`'s curve ends, to 309 999 ms and to 0 from 310 000 ms, and the sum is 73 GiB at
+# offset 0 with the reading's 1 GiB and at no offset more, though `big`, in its tail at 22 GiB,
+# is the class's live floor for the young jobs' tails, and the class's 90th percentile is 22
+# GiB. So a queued job of `tiny` (200 MiB by its curve) is placed, as the reading (73 GiB of
+# 80) and the sum allow. Catches the class floor or the curve's 90th percentile setting a
+# reported job's figure, a report that fades to the curve (well under 72 GiB at 119 999 ms),
+# and a report held past its job's curve end.
+def test_on_a_host_with_swap_a_reported_job_is_its_report_to_its_curve_s_end_not_the_class_floor() raises:
     var got = _farm_class()
-    assert_equal(got.now, 72 * GIB)
+    assert_list(got.now, bytes_list(72 * GIB, 72 * GIB, 50 * GIB, 50 * GIB, 0))
     assert_equal(got.most, 73 * GIB)
     assert_equal(len(got.placed), 1)
     assert_equal(got.placed[0], "t-1@a")
@@ -627,5 +642,5 @@ def main() raises:
     test_a_host_that_takes_the_sum_charges_no_class_floor()
     test_a_waiting_job_holds_the_swap_backed_host_it_fits_and_no_host_without_swap_has_a_start()
     test_a_mac_reporting_the_compressor_takes_the_sum_and_one_reporting_it_off_is_refused()
-    test_on_a_host_with_swap_a_reported_job_is_its_report_not_the_class_floor_or_curve()
+    test_on_a_host_with_swap_a_reported_job_is_its_report_to_its_curve_s_end_not_the_class_floor()
     print("test_memory_switch: PASS")

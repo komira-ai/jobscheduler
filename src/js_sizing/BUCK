@@ -33,6 +33,8 @@ mojo_library(
         "tests/test_host_sum_reading.mojo",
         "tests/test_job_curve.mojo",
         "tests/test_life.mojo",
+        "tests/test_lower_bound.mojo",
+        "tests/test_lower_bound_stored.mojo",
         "tests/test_median.mojo",
         "tests/test_memory.mojo",
         "tests/test_memory_agree.mojo",

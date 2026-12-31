@@ -206,7 +206,9 @@ struct Discard(Copyable, Equatable, ImplicitlyCopyable, Movable, Writable):
 
     var _v: UInt8
 
-    # A failed (not memory-killed), lost or cancelled run.
+    # A failed (not memory-killed), lost or cancelled run. A lost or cancelled
+    # run with a measured peak gives its key a lower bound instead
+    # (`Summary.memory_lower_bound`).
     comptime NotASample = Discard(0)
     # No measurement, or a wall time under one second (a node-pressure kill
     # counts whatever its wall time, and only needs a peak above 0).

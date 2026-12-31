@@ -302,7 +302,7 @@ def _memory_term(ahead: Optional[Ahead], booked: UInt64) -> JobCurve:
 
 
 def live_memory(mut engine: Engine, held: LiveJob, age_ms: UInt64, now: FarmTime) -> JobCurve:
-    """What a live job `age_ms` old at `now` is predicted to hold from now, in bytes, before its own report corrects it (`Engine::live_memory`)."""
+    """What a live job `age_ms` old at `now` is predicted to hold from now, in bytes, before its own report raises it (`Engine::live_memory`)."""
     if not held.mean_keys:
         return JobCurve.held(held.memory_bytes, FOR_LIFE_MS)
     var ahead = ahead_of(engine.sizes, held.mean_keys.value(), Resource.Memory, age_ms, now, engine.book.curves)
@@ -332,13 +332,18 @@ def charge_of(mut engine: Engine, host: HostId, limit: UInt64, used: Optional[UI
         if held.started_ms:
             age = sat_sub(now.as_millis(), held.started_ms.value())
         var curve = live_memory(engine, held, age, now)
+        # What the job holds now, which the reading holds too: its report, else
+        # its curve now.
+        var holds = curve.value_at(0)
+        if report:
+            holds = report.value()
         var term: JobTerm
         if report:
             term = JobTerm.reported(curve^, report.value())
         else:
             term = JobTerm(curve^)
         if held.started_ms and read_ms and held.started_ms.value() <= read_ms.value():
-            seen = sat_add(seen, term.at(0))
+            seen = sat_add(seen, holds)
             saw_jobs = True
         flat = sat_add(flat, held.memory_bytes)
         ids.append(job.copy())

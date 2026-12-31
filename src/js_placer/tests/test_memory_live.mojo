@@ -1,11 +1,13 @@
 # =============================================================================
 # test_memory_live.mojo: what a running job's report of the memory it holds now
 # does to the memory sum under `--placement-curves on`: a live job is its class's
-# curve from its own age, and a fresh report of its own replaces its figure now,
-# the difference fading over 62 s, above its curve or below it; the host's reading
-# is netted of what its jobs are predicted to hold now (their reports where they
-# have one), so the sum starts at the reading. Every walk is a whole walk over open
-# hosts at a farm time the test sets.
+# curve from its own age, and a fresh report of its own holds its term at no less
+# than the report until its curve ends (its predicted end), without lowering a
+# curve that is above it and without being added to a curve that rises later; the
+# host's reading is netted of what its jobs hold now (their reports where they have
+# one), so a report below a job's curve leaves the host term with the rest of the
+# reading and the sum above the reading. Every walk is a whole walk over open hosts
+# at a farm time the test sets.
 #
 # The port of crates/js-sched-placer/src/memory_live_tests.rs. One class, `grows`,
 # is taught 24 runs of 300 s, a point every 4 s: each holds 2 GiB for its first
@@ -57,7 +59,7 @@ from js_placer.testing_memory import (
     world,
 )
 from js_sched.ordered import OrderedMap
-from js_sizing import GIB, MIB, faded
+from js_sizing import GIB, MIB
 
 comptime NOW_MS: UInt64 = 5_000_000
 """The farm time of the walks, in milliseconds."""
@@ -94,11 +96,6 @@ def _grown(large: Bool) -> List[UInt32]:
 
 def _job_id(n: Int) -> String:
     return "run-" + String(n)
-
-
-def _faded_to(correction: Int64, ms: UInt64) -> UInt64:
-    # `correction` faded to `ms` ahead, as the sum fades it.
-    return UInt64(faded(correction, ms))
 
 
 struct _Walked(Movable):
@@ -246,24 +243,26 @@ def test_with_no_report_the_eighth_is_placed_beside_seven_charged_their_curve() 
     assert_list(walked.booked, _list(FLAT))
 
 
-# Asserts a report above the curve replaces the job's figure now and fades: seven live jobs of
-# `grows` 200 s old each report 30 GiB, far past the 7.5 GiB their class's runs held. Each term is
-# 30 GiB now and 7.5 GiB plus the 22.5 GiB faded after (a fifth of it at 20 s, none from 62 s),
-# and the curve to 100 s; the reading's 210 GiB leaves nothing for the host term, so the sum is
-# 210 GiB at offset 0 and 52.5 GiB at 62 s; and the eighth, 2 GiB beside the 210 GiB, is placed.
-# Catches a report carried at every offset the class's runs reach, as a floor, and a reading
-# netted of less than the jobs report.
-def test_a_report_above_the_curve_replaces_the_job_s_figure_now_and_fades() raises:
+# Asserts a report above the curve is held to the end of the curve: seven live jobs of `grows`
+# 200 s old each report 30 GiB, far past the 7.5 GiB their class's runs held. Each term is 30 GiB
+# at every offset before 100 s (0, 20 s, 62 s and 99.999 s) and nothing from 100 s, where the
+# curve ends; the reading's 210 GiB leaves nothing for the host term, so the sum is 210 GiB at
+# offset 0 and still 210 GiB at 62 s, with the reports' 157.5 GiB above the curves the correction
+# there; and the eighth, 2 GiB beside the 210 GiB, is placed. Catches a report that fades away
+# over 62 s, one that is held past the curve's end, and a reading netted of less than the jobs
+# report.
+def test_a_report_above_the_curve_is_held_to_the_end_of_the_curve() raises:
     var farm = _Farm(Optional[UInt64](200_000))
     farm.report("a", _all(), 30 * GIB, NOW_MS - 1_000)
-    var over = Int64(30 * GIB - MEAN)
-    var offsets = _list(0, 20_000, 62_000, REST_MS)
-    var terms = _list(30 * GIB, MEAN + _faded_to(over, 20_000), MEAN, 0)
+    var offsets = _list(0, 20_000, 62_000, REST_MS - 1, REST_MS)
+    var terms = _list(30 * GIB, 30 * GIB, 30 * GIB, 30 * GIB, 0)
     assert_list(farm.term(1, offsets), terms)
     var held = farm.charge_now()
     assert_equal(held.total_at(0), USED)
     assert_equal(held.correction_at(0), Int64(USED - 7 * MEAN))
-    assert_equal(held.total_at(62_000), 7 * MEAN)
+    assert_equal(held.total_at(62_000), USED)
+    assert_equal(held.correction_at(62_000), Int64(USED - 7 * MEAN))
+    assert_equal(held.total_at(REST_MS), UInt64(0))
     _assert_eighth_placed(farm.walk_booking())
 
 
@@ -294,39 +293,40 @@ def test_a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it() rai
     _assert_eighth_placed(without[1])
 
 
-# Asserts a report below the curve lowers the job's term and the host term takes the rest: seven
-# jobs that report 5 GiB each are 5 GiB now and 7.5 GiB less 2.5 GiB faded after (at 20 s, 7.5 GiB
-# less 15% of 2.5 GiB), and the host's reading of 210 GiB is netted of the 35 GiB they hold, 175
-# GiB beyond them, so the sum is the reading, 210 GiB, at offset 0 and the seven curves alone at
-# 62 s (the reports and the host term faded away), and the eighth, 2 GiB beside it, is placed.
-# Catches a report that lowers no term (a floor under the curve, as the larger of the report and
-# the curve), and a reading netted of the curves rather than of what the jobs report, which would
-# count the 17.5 GiB the reports lower the jobs by as the host's.
-def test_a_report_below_the_curve_lowers_the_job_s_term_and_the_host_term_takes_the_rest() raises:
+# Asserts a report below the curve leaves the job's term at the curve and the host term takes the
+# rest: seven jobs that report 5 GiB each are charged their 7.5 GiB at every offset before 100 s
+# and nothing from 100 s, and the host's reading of 210 GiB is netted of the 35 GiB they report,
+# 175 GiB beyond them (the correction at offset 0), so the sum is 52.5 GiB of curves and the 175
+# GiB at offset 0, 227.5 GiB, and the seven curves alone at 62 s, once the host term has faded; the
+# eighth, 2 GiB beside 227.5 GiB, is refused as `memory-curve` at offset 0 with 227.5 GiB counted,
+# 2 GiB its own and the limit 226. Catches a report that lowers a term below its curve, and a
+# reading netted of the curves rather than of what the jobs report, which would count the 17.5 GiB
+# the reports are below the curves as the jobs' and leave the sum at the reading.
+def test_a_report_below_the_curve_leaves_the_job_s_term_and_the_host_term_takes_the_rest() raises:
     var farm = _Farm(Optional[UInt64](200_000))
     farm.report("a", _all(), 5 * GIB, NOW_MS - 1_000)
-    var under = -Int64(MEAN - 5 * GIB)
-    var offsets = _list(0, 20_000, 62_000)
-    var terms = _list(5 * GIB, MEAN - _faded_to(-under, 20_000), MEAN)
+    var offsets = _list(0, 20_000, 62_000, REST_MS - 1, REST_MS)
+    var terms = _list(MEAN, MEAN, MEAN, MEAN, 0)
     assert_list(farm.term(1, offsets), terms)
     var held = farm.charge_now()
-    assert_equal(held.total_at(0), USED)
-    assert_equal(held.correction_at(0), Int64(USED - 7 * MEAN))
-    var curves = UInt64(0)
-    for n in range(1, 8):
-        curves += farm.term(n, _list(62_000))[0]
-    assert_equal(held.total_at(62_000), curves)
-    _assert_eighth_placed(farm.walk_booking())
+    var beside = 7 * MEAN + 175 * GIB
+    assert_equal(held.total_at(0), beside)
+    assert_equal(held.correction_at(0), Int64(175 * GIB))
+    assert_equal(held.total_at(62_000), 7 * MEAN)
+    var walked = farm.walk_booking()
+    assert_equal(len(walked.placed), 0)
+    assert_refusal(walked.refused, _eighth_refused(beside))
 
 
-# Asserts a job that named its memory is corrected by its report as any job: a job that named
-# 3 GiB, 200 s old beside the seven, reports 5 GiB, so its term is 5 GiB now and 3 GiB (its
-# booking, for its life) plus the 2 GiB faded after; the reading's 210 GiB is netted of its 5 GiB
-# and 7.5 GiB each for the seven (no report): 152.5 GiB beyond them, and the sum is 210 GiB at
-# offset 0 and 3 GiB for good once the reports and the host term have faded and the seven have
-# ended. Catches a report that does not reach a job with no class, which would leave the 2 GiB in
-# the host term, and a named memory that ends with a curve.
-def test_a_named_job_s_report_corrects_its_booking_and_is_netted_from_the_reading() raises:
+# Asserts a job that named its memory is held at its report as any job: a job that named 3 GiB,
+# 200 s old beside the seven, reports 5 GiB, so its term is 5 GiB at every offset, for its life
+# (its flat booking is no curve that ends, and the report is the larger); the reading's 210 GiB is
+# netted of its 5 GiB and 7.5 GiB each for the seven (no report): 152.5 GiB beyond them, so the sum
+# is 210 GiB at offset 0 with a correction of 154.5 GiB (the host term and the 2 GiB the report is
+# above its booking), and 5 GiB for good once the host term has faded and the seven have ended.
+# Catches a report that does not reach a job with no class, which would leave the 2 GiB in the host
+# term, a report that fades back to the booking, and a named memory that ends with a curve.
+def test_a_named_job_s_report_holds_its_booking_up_for_life_and_is_netted_from_the_reading() raises:
     var farm = _Farm(Optional[UInt64](200_000))
     var named = running(farm.engine, "a", "run-8", Optional[JobRecord](), 3 * GIB, Optional[UInt64](200_000))
     farm.booked.append(Tuple[String, Booked](String("a"), named))
@@ -334,24 +334,23 @@ def test_a_named_job_s_report_corrects_its_booking_and_is_netted_from_the_readin
     only.append(8)
     farm.report("a", only, 5 * GIB, NOW_MS - 1_000)
     var offsets = _list(0, 20_000, 62_000, UInt64(1) << 40)
-    var two = Int64(2 * GIB)
-    var terms = _list(5 * GIB, 3 * GIB + _faded_to(two, 20_000), 3 * GIB, 3 * GIB)
-    assert_list(farm.term(8, offsets), terms)
+    assert_list(farm.term(8, offsets), _repeat(5 * GIB, 4))
     var held = farm.charge_now()
     assert_equal(held.total_at(0), USED)
     assert_equal(held.correction_at(0), Int64(USED - 7 * MEAN - 3 * GIB))
-    assert_equal(held.total_at(REST_MS), 3 * GIB)
-    assert_equal(held.total_at(UInt64(1) << 40), 3 * GIB)
+    assert_equal(held.total_at(REST_MS), 5 * GIB)
+    assert_equal(held.total_at(UInt64(1) << 40), 5 * GIB)
 
 
 # Asserts what a `memory-curve` refusal says filled the sum when the jobs' reports and their
 # curves set it: of the seven jobs of `grows` 200 s old, five report 5 GiB, `run-6` reports
 # 30 GiB and `run-7` nothing, and the reading is 225 GiB. The reading less what the jobs it saw
-# are predicted to hold now (5 x 5, 30 and `run-7`'s 7.5 GiB: 62.5 GiB) is a host term of 162.5
-# GiB, so the eighth is refused at offset 0 with 225 GiB counted, 2 GiB its own, 226 GiB the limit
-# and the readings' correction in the sum there 172.5 GiB (the host term, `run-6`'s 22.5 GiB above
-# its curve, less the five's 12.5 GiB below theirs). Catches a refusal that does not name the
-# offset or the correction a report set.
+# hold now (5 x 5, 30 and `run-7`'s 7.5 GiB: 62.5 GiB) is a host term of 162.5 GiB, and the jobs'
+# terms are 5 x 7.5, 30 and 7.5 GiB (75 GiB), so the eighth is refused at offset 0 with 237.5 GiB
+# counted, 2 GiB its own, 226 GiB the limit and the readings' correction in the sum there 185 GiB
+# (the host term, and `run-6`'s 22.5 GiB above its curve; the five's reports are below theirs and
+# lift nothing). Catches a refusal that does not name the offset or the correction a report set,
+# and one that counts a report below a curve as lowering it.
 def test_a_memory_curve_refusal_names_the_offset_and_the_correction_the_reports_set() raises:
     var farm = _Farm(Optional[UInt64](200_000))
     hear(farm.engine, "a", 2, 225 * GIB, NOW_MS - 500)
@@ -366,37 +365,49 @@ def test_a_memory_curve_refusal_names_the_offset_and_the_correction_the_reports_
     var decided = walk(farm.engine, queued, open, farm.booked, NOW_MS)
     assert_equal(len(decided), 0)
     var refused = memory_refusal_at(farm.engine, "a")
-    var expected = MemoryRefusal("eighth", 225 * GIB, LOW, ROOM, 0, Int128(172 * GIB + GIB // 2))
+    var expected = MemoryRefusal("eighth", 237 * GIB + GIB // 2, LOW, ROOM, 0, Int128(185 * GIB))
     assert_refusal(refused, Optional[MemoryRefusal](expected^))
 
 
-def _fresh_case(on: String, heard_ms: UInt64, per_job: UInt64) raises:
-    # Seven jobs report 5 GiB in a beat of `on` heard at `heard_ms`: the eighth is placed, each job is charged `per_job` now and the sum is the reading's `USED` at offset 0.
+def _fresh_case(on: String, heard_ms: UInt64, bytes: UInt64, per_job: UInt64, placed: Bool, total: UInt64) raises:
+    # Seven jobs report `bytes` each in a beat of `on` heard at `heard_ms`: whether the eighth is placed, what each job is charged now and the sum's total at offset 0.
     var farm = _Farm(Optional[UInt64](200_000))
-    farm.report(on, _all(), 5 * GIB, heard_ms)
-    _assert_eighth_placed(farm.walk_booking())
-    assert_list(farm.charged_terms(), _repeat(per_job, LIVE), on + " " + String(heard_ms))
-    assert_equal(farm.charge_now().total_at(0), USED)
+    farm.report(on, _all(), bytes, heard_ms)
+    var walked = farm.walk_booking()
+    var label = on + " " + String(heard_ms) + " " + String(bytes)
+    if placed:
+        _assert_eighth_placed(walked)
+    else:
+        assert_equal(len(walked.placed), 0, label)
+    assert_list(farm.charged_terms(), _repeat(per_job, LIVE), label)
+    assert_equal(farm.charge_now().total_at(0), total, label)
 
 
 # Asserts a report counts only while it is at most 15 s old at the walk and came from the host the
-# job runs on: seven jobs reporting 5 GiB each in a beat 15 s old are 5 GiB each now, while the
-# same reports 16 s old, and reports a beat of host `b` made for the jobs of `a`, leave them
-# 7.5 GiB each; the sum is the reading's 210 GiB at offset 0 in each case. Catches a job counted at
-# a figure it may no longer hold, and a report of a job that moved counted where it no longer
-# runs.
+# job runs on: seven jobs reporting 30 GiB each in a beat 15 s old are charged 30 GiB each, while
+# the same reports 16 s old, and reports a beat of host `b` made for the jobs of `a`, leave them
+# 7.5 GiB each; the sum is the reading's 210 GiB at offset 0 in each case. Seven jobs reporting
+# 5 GiB each in a fresh beat are charged 7.5 GiB each still, but the host term keeps the 175 GiB the
+# reports leave of the reading, so the sum is 227.5 GiB and the eighth is refused, while the
+# same reports 16 s old leave the sum at 210 GiB and the eighth placed. Catches a job counted at a
+# figure it may no longer hold, and a report of a job that moved counted where it no longer runs.
 def test_only_a_fresh_report_from_the_jobs_host_counts() raises:
-    _fresh_case("a", NOW_MS - 15_000, 5 * GIB)
-    _fresh_case("a", NOW_MS - 16_000, MEAN)
-    _fresh_case("b", NOW_MS - 1_000, MEAN)
+    _fresh_case("a", NOW_MS - 15_000, 30 * GIB, 30 * GIB, True, USED)
+    _fresh_case("a", NOW_MS - 16_000, 30 * GIB, MEAN, True, USED)
+    _fresh_case("b", NOW_MS - 1_000, 30 * GIB, MEAN, True, USED)
+    _fresh_case("a", NOW_MS - 15_000, 5 * GIB, MEAN, False, 7 * MEAN + 175 * GIB)
+    _fresh_case("a", NOW_MS - 16_000, 5 * GIB, MEAN, True, USED)
+    _fresh_case("b", NOW_MS - 1_000, 5 * GIB, MEAN, True, USED)
 
 
 # Asserts each beat of a host replaces what the earlier ones reported of its jobs: after the seven
-# report 5 GiB (each 5 GiB now), a beat of `a` that names none of them leaves them at their
-# curves' 7.5 GiB, while a beat of another host leaves `a`'s reports as they were. A job id that
-# does not parse is left out of a beat and the rest of it is kept: job 1's 30 GiB is its term
-# now, beside the other six's 7.5 GiB. Catches a report kept for a job its host no longer
-# reports, and one host's beat wiping another's reports.
+# report 5 GiB (each still 7.5 GiB, the sum 227.5 GiB with the host term's 175 GiB), a beat of `a`
+# that names none of them leaves them at their curves' 7.5 GiB and the sum at the reading's 210
+# GiB, while a beat of another host leaves `a`'s reports as they were. A job id that does not parse
+# is left out of a beat and the rest of it is kept: job 1's 30 GiB is its term, beside the other
+# six's 7.5 GiB, and the reading's 210 GiB is netted of 30 GiB and 45 GiB, 135 GiB beyond them, so
+# the sum is 210 GiB. Catches a report kept for a job its host no longer reports, and one host's
+# beat wiping another's reports.
 def test_each_beat_of_a_host_replaces_its_reports() raises:
     var farm = _Farm(Optional[UInt64](200_000))
     farm.report("a", _all(), 5 * GIB, NOW_MS - 2_000)
@@ -404,32 +415,37 @@ def test_each_beat_of_a_host_replaces_its_reports() raises:
     var bad = OrderedMap[String, UInt64]()
     bad.insert("not a job id", GIB)
     jobs_memory_heard(farm.engine, host("b"), bad, at(NOW_MS - 1_200))
-    assert_list(farm.charged_terms(), _repeat(5 * GIB, LIVE))
+    assert_list(farm.charged_terms(), _repeat(MEAN, LIVE))
+    assert_equal(farm.charge_now().total_at(0), 7 * MEAN + 175 * GIB)
     farm.report("a", List[Int](), 0, NOW_MS - 1_000)
     assert_list(farm.charged_terms(), _repeat(MEAN, LIVE))
+    assert_equal(farm.charge_now().total_at(0), USED)
     var mixed = OrderedMap[String, UInt64]()
     mixed.insert("not a job id", GIB)
     mixed.insert(_job_id(1), 30 * GIB)
     jobs_memory_heard(farm.engine, host("a"), mixed, at(NOW_MS - 1_000))
     assert_list(farm.charged_terms(), _joined(_list(30 * GIB), _repeat(MEAN, 6)))
+    assert_equal(farm.charge_now().total_at(0), USED)
 
 
 # Asserts a report is kept only while its job is live: once the job's allocation leaves the
 # engine's books, the next walk forgets its report, and a job placed under the same id later is
-# charged its curve (7.5 GiB, not the 30 GiB it reported) until it reports. Catches reports kept
-# for every job that ever ran.
+# charged its curve (7.5 GiB, not the 30 GiB it reported, at 62 s as now) until it reports.
+# Catches reports kept for every job that ever ran, and a report that fades before the curve ends.
 def test_a_report_leaves_with_its_job() raises:
     var farm = _Farm(Optional[UInt64](200_000))
     var one = List[Int]()
     one.append(1)
     farm.report("a", one, 30 * GIB, NOW_MS - 1_000)
     assert_list(farm.charged_terms(), _joined(_list(30 * GIB), _repeat(MEAN, 6)))
+    assert_list(farm.term(1, _list(62_000)), _list(30 * GIB))
     var job = JobId.parse(_job_id(1))
     var held = farm.engine.book.live.remove(job).value().copy()
     _ = farm.charge_now()
     assert_true(not farm.engine.remaining.held_now.contains(job))
     farm.engine.book.live.insert(job^, held^)
     assert_list(farm.charged_terms(), _repeat(MEAN, LIVE))
+    assert_list(farm.term(1, _list(62_000)), _list(MEAN))
 
 
 def _placer_in(curves: Curves) -> SchedPlacer[ManualClock]:
@@ -483,10 +499,10 @@ def test_the_placer_hands_the_engine_its_jobs_reports() raises:
 
 def main() raises:
     test_with_no_report_the_eighth_is_placed_beside_seven_charged_their_curve()
-    test_a_report_above_the_curve_replaces_the_job_s_figure_now_and_fades()
+    test_a_report_above_the_curve_is_held_to_the_end_of_the_curve()
     test_a_reading_without_reclaimable_slab_places_the_job_that_fits_in_it()
-    test_a_report_below_the_curve_lowers_the_job_s_term_and_the_host_term_takes_the_rest()
-    test_a_named_job_s_report_corrects_its_booking_and_is_netted_from_the_reading()
+    test_a_report_below_the_curve_leaves_the_job_s_term_and_the_host_term_takes_the_rest()
+    test_a_named_job_s_report_holds_its_booking_up_for_life_and_is_netted_from_the_reading()
     test_a_memory_curve_refusal_names_the_offset_and_the_correction_the_reports_set()
     test_only_a_fresh_report_from_the_jobs_host_counts()
     test_each_beat_of_a_host_replaces_its_reports()

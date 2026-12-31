@@ -15,7 +15,7 @@
 #   - `Summaries` has no `Clone`: it is a value that is moved.
 #   - `Summaries.observe`, `estimate` and the like take their arguments by
 #     value as Rust takes them by reference.
-#   - `estimate` and `insert_encoded` raise the `Fallback` Rust returns in the
+#   - `estimate`, `insert_encoded` and `insert_encoded_bounds` raise the `Fallback` Rust returns in the
 #     `Err` of a `Result`.
 #   - The bytes of one key (`Summaries.entry_bytes`) count the sizes the Rust
 #     build has (`KEY_BYTES`, `SUMMARY_BYTES`, `STAMP_BYTES`), as Mojo has no
@@ -25,7 +25,7 @@
 
 from ._arith import max64, sat_sub32
 from ._tree import GrowMap
-from .codec import decode_summary
+from .codec import decode_summary, with_bounds
 from .key import Day, Instance, Key, Level
 from .run import Bounds, CpuSample, Hint, Observed, Run
 from .summary import MAX_DAY, N_MIN, Summary
@@ -304,6 +304,16 @@ struct _Table(Movable):
             self.shares.put(key.instance(), left)
         return held.summary.copy()
 
+    def replace(mut self, key: Key, var summary: Summary) -> Bool:
+        """Gives `key`, if held, `summary` in place of its own, keeping its
+        stamp; False when the table holds no such key."""
+        var entry = self.map.take(key)
+        if not entry:
+            return False
+        var stamp = entry.value().stamp
+        self.map.put(key.copy(), _Entry(stamp, summary^))
+        return True
+
     def put(mut self, var key: Key, var summary: Summary, stamp: Stamp):
         """Callers `take` a key before they `put` it, so a put is always a new
         key."""
@@ -565,6 +575,26 @@ struct Summaries(Movable, Sized):
         self._place(key.copy(), summary^, stamp)
         self._evict(key.instance())
 
+    def insert_encoded_bounds(mut self, key: Key, bytes: List[UInt8]) raises Fallback:
+        """Gives the summary of `key`, held, the lower bounds of a record read
+        back from the durable store (`encode_bounds`) in place of its own;
+        nothing else of it changes. A record that does not decode is not taken
+        (`Fallback.Corrupt`), nor one of a key with no summary held
+        (`Fallback.Missing`): its summary keeps the bounds it has."""
+        var held = self._lru.get(key)
+        var in_lru = Bool(held)
+        if not held:
+            held = self._pinned.get(key)
+        if not held:
+            raise Fallback.Missing
+        var updated = with_bounds(held.value(), bytes)
+        if not updated:
+            raise Fallback.Corrupt
+        if in_lru:
+            _ = self._lru.replace(key, updated.value().copy())
+        else:
+            _ = self._pinned.replace(key, updated.value().copy())
+
     def key_floor(self, key: Key, bounds: Bounds) -> UInt64:
         """The memory floor to apply to every operation of `key`'s shape that is
         not yet granted, on every path, including when `Summaries.estimate`
@@ -650,18 +680,37 @@ struct Summaries(Movable, Sized):
         return None
 
     def max_memory(self, key: Key, now: Day) -> Optional[UInt64]:
-        """The highest measured memory peak in the summary of `key` on `now`, in
-        bytes: the largest of the last 32 memory samples (each a run's peak;
-        kills and held samples as recorded) of the first fresh level (L1, then
-        L2) that holds a memory sample, the same level `Summaries.mean_memory`
-        reads, with no margin, step, least booking or floor; None when no fresh
-        level holds a memory sample. It can reach `bounds.host_memory`: the
-        caller decides what that means."""
+        """The highest measured memory in the summary of `key` on `now`, in bytes:
+        the larger of the largest of the last 32 memory samples (each a run's
+        peak; kills and held samples as recorded) and the largest lower bound of
+        a recent run that ended cancelled or lost
+        (`Summary.memory_lower_bound`), of the first fresh level (L1, then L2)
+        that holds either, with no margin, step, least booking or floor. None
+        when no fresh level holds one (no run of `key` measured its memory, or
+        none recently enough). It can reach `bounds.host_memory`: the caller
+        decides what that means."""
         var levels = self._fresh_levels(key, _clamped(now))
         for i in range(len(levels)):
             var most = levels[i].max_memory()
+            var bound = levels[i].memory_lower_bound()
+            if Bool(bound) and ((not most) or bound.value() > most.value()):
+                most = bound
             if most:
                 return most
+        return None
+
+    def memory_lower_bound(self, key: Key, now: Day) -> Optional[UInt64]:
+        """The largest lower bound of the memory of `key` on `now`, in bytes
+        (`Summary.memory_lower_bound`: the peak plus the swap peak of a recent
+        run of it that ended cancelled or lost after its memory was measured,
+        below the host, with no margin), from the first fresh level (L1, then
+        L2) that holds one; None when no fresh level does. It is no estimate,
+        mean or curve: the caller charges at least it."""
+        var levels = self._fresh_levels(key, _clamped(now))
+        for i in range(len(levels)):
+            var bound = levels[i].memory_lower_bound()
+            if bound:
+                return bound
         return None
 
     def cpu(self, key: Key, now: Day, bounds: Bounds) -> Optional[UInt32]:

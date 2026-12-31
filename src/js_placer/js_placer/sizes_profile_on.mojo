@@ -6,7 +6,8 @@
 # kill (`profile_kill`).
 #
 # The port of `crates/js-sched-placer/src/sizes_profile.rs`: the
-# `impl JobSizes` block (lines 605-790, `drop_profiles_ended_by` included) and
+# `impl JobSizes` block (lines 605-790, `drop_profiles_ended_by` excepted: it is
+# `js_placer.testing_profile.drop_profiles_ended_by`) and
 # `class_changed` (lines 794-802).
 #
 # Differences from Rust:
@@ -15,8 +16,6 @@
 # - `class_changed` is here and not beside `Profiles`: it takes a `Stored`,
 #   whose module imports `Profiles`.
 # - A class is read from the profiles as a copy (`Classes.get`).
-# - `drop_profiles_ended_by`, which Rust compiles for tests alone, is always
-#   compiled, and raises where Rust panics.
 # - `log_checks_start` takes the time the teaching took as nanoseconds, and
 #   logs it in whole seconds.
 # - Every line is logged to `sizes.log` under the target
@@ -268,12 +267,3 @@ def class_changed(mut stored: Stored, profiles: Profiles, job: JobRecord, kinds:
     for i in range(len(keys)):
         if profiles.classes.contains(keys[i]):
             stored.class_changed(keys[i])
-
-
-def drop_profiles_ended_by(mut sizes: JobSizes, ended_ms: UInt64) raises:
-    """Drops from the profiles, as their bound drops classes, every class whose
-    last run ended at or before `ended_ms`, keeping the others; the summaries the
-    flat sizes read keep every class. The history keeps profiles."""
-    if not sizes.profiles:
-        raise Error("profiles are kept")
-    sizes.profiles.value().classes.bound_to_ended_after(ended_ms)

@@ -2,32 +2,20 @@
 # test_input_runnable.mojo: `Request.runnable_on` and `serves`, the test of
 # whether a worker could run a request once its bookings end.
 #
-# The port of the tests of crates/js-sched/tests/hold_refusal.rs
-# `a_worker_runs_a_request_only_if_driver_platform_and_capacity_all_fit` and
-# of crates/js-sched/tests/whole_worker.rs
-# `runnable_on_ignores_cpu_and_memory_for_a_whole_worker_request`, which call
-# `runnable_on` directly and read no scheduler. The rest of those files (the
-# scheduler's own tests) come with the scheduler. `serves` has no Rust test of
-# its own; `test_serves_needs_a_driver_of_the_kind` runs it for each lease kind.
+# `serves` has no Rust test of its own; `test_serves_needs_a_driver_of_the_kind`
+# runs it for each lease kind. The Rust tests that call `runnable_on` directly
+# (hold_refusal.rs `a_worker_runs_a_request_only_if_driver_platform_and_capacity_all_fit`
+# and whole_worker.rs `runnable_on_ignores_cpu_and_memory_for_a_whole_worker_request`)
+# are ported in test_hold_refusal.mojo and test_whole_worker.mojo.
 #
-# Differences from the Rust tests: `Request::from_platform` and
-# `NodeCaps::from_report` are the functions `request_from_platform` and
-# `node_caps_from_report`; the Rust `whole_worker.rs` test runs under both
-# admission rules of its `both_rules!` macro, which only the scheduler reads.
-#
-# Catches: a worker taken to run a request it has no driver for, whose
-# platform is not the request's, or that is too small; a worker that serves no
-# kind with no driver; a whole-worker request judged by its own CPU and memory;
-# GPUs not compared for a whole-worker request.
+# Catches: a worker that serves no kind with no driver.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_caps import CapEntry, NodeCaps, node_caps_from_report, request_from_platform
-from js_sched.input import Request, serves
-from js_types.sched import LeaseKind, Resources, WorkKey
-
-comptime GIB: UInt64 = 1 << 30
+from js_caps import CapEntry, NodeCaps, node_caps_from_report
+from js_sched.input import serves
+from js_types.sched import LeaseKind
 
 
 def _pairs(items: List[String]) -> List[CapEntry]:
@@ -55,58 +43,6 @@ def _mac() raises -> NodeCaps:
     return node_caps_from_report(entries).with_drivers(_drivers("native"))
 
 
-def _request(os: String) raises -> Request:
-    """An action, one core and 1 GiB, for a worker of operating system `os`."""
-    var r = Request.new(
-        WorkKey.new("main", "a"), LeaseKind.Action, Resources.new(1_000, GIB)
-    )
-    r.needs = request_from_platform(_pairs(["OSFamily", os]))
-    return r^
-
-
-def test_a_worker_runs_a_request_only_if_driver_platform_and_capacity_all_fit() raises:
-    var linux_action = _request("linux")
-    var big = Resources.new(4_000, 8 * GIB)
-    var no_driver = node_caps_from_report(
-        _pairs(["arch", "x86_64", "os", "linux"])
-    )
-
-    assert_true(linux_action.runnable_on(_linux(), big))
-    # A worker with no driver for the lease kind.
-    assert_false(linux_action.runnable_on(no_driver, big))
-    # A worker whose platform is not the action's.
-    assert_false(linux_action.runnable_on(_mac(), big))
-    # A worker smaller than the request.
-    assert_false(linux_action.runnable_on(_linux(), Resources.new(500, GIB)))
-
-
-def test_runnable_on_ignores_cpu_and_memory_for_a_whole_worker_request() raises:
-    var small = Resources.new(4_000, 8 * GIB)
-    var caps = node_caps_from_report(
-        _pairs(["arch", "x86_64", "os", "linux"])
-    ).with_drivers(_drivers("container"))
-    var whole = Request.new(
-        WorkKey.new("main", "w"),
-        LeaseKind.Action,
-        Resources.new(1_000, UInt64.MAX),
-    )
-    whole.whole_worker = True
-    assert_true(whole.runnable_on(caps, small))
-
-    var plain = whole.copy()
-    plain.whole_worker = False
-    assert_false(plain.runnable_on(caps, small))
-
-    var gpu = Request.new(
-        WorkKey.new("main", "g"),
-        LeaseKind.Action,
-        Resources.new(1_000, GIB).with_gpus(1),
-    )
-    gpu.whole_worker = True
-    # GPUs are still compared.
-    assert_false(gpu.runnable_on(caps, small))
-
-
 def test_serves_needs_a_driver_of_the_kind() raises:
     var container = _linux()
     var native = _mac()
@@ -126,7 +62,5 @@ def test_serves_needs_a_driver_of_the_kind() raises:
 
 
 def main() raises:
-    test_a_worker_runs_a_request_only_if_driver_platform_and_capacity_all_fit()
-    test_runnable_on_ignores_cpu_and_memory_for_a_whole_worker_request()
     test_serves_needs_a_driver_of_the_kind()
     print("test_input_runnable: PASS")
