@@ -57,14 +57,10 @@ message's other fields (prost in field-number order).
 
 `BUCK` declares the package with `js_proto_library` (`defs.bzl`), which runs komira's Mojo proto toolchain
 (`toolchains/BUCK`, whose plugin is the program of `crates/js-mojo-protoc`) over `//crates/js-proto:proto` with
-`messages_only=true`. The generated files are committed in `generated/js_proto/`; `:js_proto_fresh` holds them to the
-generator byte for byte, and the package is not built while they differ. After a change to a `.proto` file,
-regenerate them with
-
-    buck2 run komira//tools/build/gen:regen -- jobscheduler//src/js_proto:js_proto
-
-(the check's message, komira's, spells the command `./buck2`, komira's own launcher; here it is the `buck2` of
-`docs/farm.md`).
+`messages_only=true`. The generated files are build outputs, not files of this directory: `:js_proto_gen` runs the
+plugin as a build action over the `.proto` files of `crates/js-proto/proto` and the package is compiled from what it
+writes, so a change to a `.proto` file reaches the package in the same build and there is nothing to regenerate. To
+read them, build `//src/js_proto:js_proto_gen` (`buck2 build //src/js_proto:js_proto_gen --show-output`).
 
 `buck2 build //src/js_proto:js_proto` runs every test of `tests/` and the examples above, and makes the package only
 when they all pass. Every source of the package is generated and opens with komira's mark of a generated file, so

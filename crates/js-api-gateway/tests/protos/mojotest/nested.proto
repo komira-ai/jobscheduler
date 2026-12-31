@@ -1,0 +1,39 @@
+// A job service whose one route's request holds a message nested in another. Its options pass
+// the gateway's checks, and the Mojo generator refuses it: the generated Mojo names every message
+// a request reaches as a top-level message of jobscheduler.v1. The test
+// the_command_names_a_message_the_mojo_cannot_name of tests/mojo.rs reads it.
+
+syntax = "proto3";
+
+package jobscheduler.v1;
+
+import "google/api/annotations.proto";
+
+// A message with a message nested in it.
+message Outer {
+  // The nested message, which the request of `Act` holds.
+  message Inner {
+    // A name.
+    string name = 1;
+  }
+}
+
+// The request of `Act`.
+message Req {
+  // The nested message.
+  Outer.Inner inner = 1;
+}
+
+// The response of `Act`.
+message Reply {}
+
+// A service named as the job service, with one annotated method.
+service JobService {
+  // A call whose request holds the nested message.
+  rpc Act(Req) returns (Reply) {
+    option (google.api.http) = {
+      post: "/v1/things"
+      body: "*"
+    };
+  }
+}

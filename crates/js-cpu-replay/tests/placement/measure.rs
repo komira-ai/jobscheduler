@@ -2,17 +2,19 @@
 //! section 3).
 //!
 //! Over-booking: per host and over time, the sum of what its running runs really held, from their
-//! recorded memory series, against the memory the host offers for booking (the server's
-//! `js_host_memory_capacity_bytes`): the host-seconds above it and the most above, the host-seconds
-//! above it plus the host's swap and the most above that, and the real CPU sum against the host's
-//! cores the same way.
+//! recorded memory series, plus what the host holds outside its jobs (the replay's
+//! [`Settings::nonjob_bytes`], the reading its agent sends), against the memory the host offers for
+//! booking (the server's `js_host_memory_capacity_bytes`: the host's whole memory, its `MemTotal`,
+//! at the schedulable share of 100% every recorded part replays at): the host-seconds above it and
+//! the most above, the host-seconds above it plus the host's swap and the most above that, and the
+//! real CPU sum against the host's cores the same way.
 //!
 //! Under-booking: the run-seconds a run of the window waited while, with hindsight from the
 //! recorded series, some host could have taken it: its own series, from the start it would have
-//! had, added to what the runs already on that host really hold over their recorded rest, stays
-//! within the host's memory and CPU capacity at every sampled second. Also the total queue wait of
-//! the window's runs, the runs never placed, and the time from the window's start until its last
-//! run ends.
+//! had, added to what the runs already on that host really hold over their recorded rest and to
+//! what the host holds outside its jobs, stays within the host's memory and CPU capacity at every
+//! sampled second. Also the total queue wait of the window's runs, the runs never placed, and the
+//! time from the window's start until its last run ends.
 //!
 //! The figures are sampled at the replay's tick; a run's memory at an age is the largest second
 //! its series recorded in the span of that age (a series point is the most of its span), so a
@@ -344,7 +346,8 @@ impl<'a> Measure<'a> {
             return;
         }
         let tick_secs = self.settings.tick_ms / 1000;
-        let mut sums = vec![(0u64, 0u64); self.runs.hosts.len()];
+        // A host's real memory is its runs' and what it holds outside them.
+        let mut sums = vec![(self.settings.nonjob_bytes, 0u64); self.runs.hosts.len()];
         for (run, at) in placed {
             if at.started_ms <= ms {
                 let (memory, cpu) = at_age(&self.runs.runs[*run], ms - at.started_ms);
@@ -444,7 +447,8 @@ impl<'a> Measure<'a> {
                         };
                         let sample = usize::try_from(offset / step).unwrap();
                         let (memory, cpu) = ahead[host].get(sample).copied().unwrap_or((0, 0));
-                        memory + own.0 <= memory_room && cpu + own.1 <= cpu_room
+                        memory + own.0 + self.settings.nonjob_bytes <= memory_room
+                            && cpu + own.1 <= cpu_room
                     })
             });
             if fits {

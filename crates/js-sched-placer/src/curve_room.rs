@@ -732,7 +732,7 @@ impl Engine {
     /// the shadow logged it while it waited.
     pub(super) fn placed_by_curve(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
         self.predict(walker, host, now);
-        self.record_placed(host);
+        self.record_placed_by_walk(walker, host, now);
         self.book.shadowed.remove(&walker.job);
         let term = walker.cpu_term();
         let table = self.book.tables.get_mut(host).into_iter();

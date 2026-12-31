@@ -14,6 +14,10 @@
 # a_class_remembers_the_end_of_its_latest_run,
 # a_shaped_class_keeps_its_profile_while_an_hours_classes_run_once_after_it and
 # the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow.
+# Ported here as well:
+# the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak.
+# Mojo only: the_peak_offset_saturates_where_the_rust_placer_s_does (the Rust
+# placer's `saturating_mul` is the standard library's).
 # Not ported: the_engine_builds_its_history_with_the_curves_setting (it builds
 # an `Engine`, which has no Mojo port).
 #
@@ -29,6 +33,7 @@ from std.testing import assert_equal, assert_false, assert_true
 from js_placer.sizes import JobSizes
 from js_placer.sizes_class import Curves
 from js_placer.sizes_observe_on import freed_run, observe
+from js_placer.sizes_profile import _offset_ms
 from js_placer.sizes_teach_on import begin_teaching, read_page, teach
 from js_placer.testing import Tables, at
 from js_placer.testing_profile import (
@@ -144,7 +149,7 @@ def test_shadow_learns_each_class_and_logs_one_line_per_run_freed() raises:
         + "cpu_mean_millicores=1000 cpu_peak_millicores=1000 cpu_overruns=0 "
         + "cpu_usable_series=1 memory=\"learned\" "
         + "memory_runs=1 memory_shaped=false memory_mean_mib=1024 memory_peak_mib=1024 "
-        + "cpu_recorded_mean_millicores=1000 cpu_squeeze_permille=1000"
+        + "cpu_recorded_mean_millicores=1000 cpu_squeeze_permille=1000 memory_peak_offset_ms=0"
     )
     expected.append(
         PREFIX
@@ -153,7 +158,7 @@ def test_shadow_learns_each_class_and_logs_one_line_per_run_freed() raises:
         + "cpu_overruns=0 cpu_usable_series=2 "
         + "memory=\"learned\" memory_runs=2 memory_shaped=false memory_mean_mib=1024 "
         + "memory_level_mib=1024 memory_peak_mib=1024 cpu_recorded_mean_millicores=1000 "
-        + "cpu_squeeze_permille=1000"
+        + "cpu_squeeze_permille=1000 memory_peak_offset_ms=0"
     )
     expected.append(
         PREFIX
@@ -161,7 +166,8 @@ def test_shadow_learns_each_class_and_logs_one_line_per_run_freed() raises:
         + "cpu_mean_millicores=2000 cpu_peak_millicores=2000 cpu_overruns=0 "
         + "cpu_usable_series=1 memory=\"learned\" "
         + "memory_runs=1 memory_shaped=false memory_mean_mib=2048 memory_peak_mib=2048 "
-        + "cpu_recorded_mean_millicores=2000 cpu_squeeze_permille=1000"
+        + "cpu_recorded_mean_millicores=2000 cpu_squeeze_permille=1000 "
+        + "memory_peak_offset_ms=0"
     )
     _assert_lines(checked(log), expected)
     assert_equal(sizes.profiles.value().classes.len(), 2)
@@ -274,6 +280,71 @@ def test_a_teaching_with_the_profiles_off_logs_no_start() raises:
     assert_equal(len(profile_lines(log)), 0)
 
 
+# Asserts that the check line ends with where the run's memory peak came: a run whose memory
+# series, a point a second, holds 512, 2048, 1024, 2048 and 256 MiB is learned and logs, last,
+# `memory_peak_offset_ms=1000`, the first of its two points of 2048 MiB; a run with no
+# memory series, and one whose series has no point, log no offset. Catches the offset of the
+# last point of the peak, an offset in points rather than milliseconds, and an offset logged for
+# a run that measured no memory.
+def test_the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak() raises:
+    var tables = Tables()
+    var sizes = sizes_with(Curves.Shadow)
+    var log = sizes.log.copy()
+    var points = List[UInt32]()
+    points.append(512)
+    points.append(2048)
+    points.append(1024)
+    points.append(2048)
+    points.append(256)
+    var peaked = run_with(
+        tables,
+        "o0",
+        "o",
+        0,
+        Optional[CpuSeries](cpu_series(_u16s(16, 5), False)),
+        Optional[MemorySeries](memory_series(points, False)),
+    )
+    var bare = run_with(
+        tables,
+        "o1",
+        "o",
+        0,
+        Optional[CpuSeries](cpu_series(_u16s(16, 5), False)),
+        Optional[MemorySeries](),
+    )
+    var empty = run_with(
+        tables,
+        "o2",
+        "o",
+        0,
+        Optional[CpuSeries](cpu_series(_u16s(16, 5), False)),
+        Optional[MemorySeries](memory_series(List[UInt32](), False)),
+    )
+    freed_run(sizes, peaked^, bk())
+    freed_run(sizes, bare^, bk())
+    freed_run(sizes, empty^, bk())
+    var logged = checked(log)
+    assert_equal(len(logged), 3)
+    assert_true(" memory=\"learned\" " in logged[0], logged[0])
+    assert_true(
+        logged[0].endswith(" cpu_squeeze_permille=1000 memory_peak_offset_ms=1000"), logged[0]
+    )
+    assert_false("memory_peak_offset_ms" in logged[1], logged[1])
+    assert_false("memory_peak_offset_ms" in logged[2], logged[2])
+
+
+# Asserts the offset of a series' point saturates as the Rust placer's does: point 1 at a second a
+# point is 1000 ms, point 0 at the largest granularity is 0, the largest product that fits is
+# itself, and one point past it is `UInt64.MAX`, not a wrapped figure. Catches a product that wraps.
+def test_the_peak_offset_saturates_where_the_rust_placer_s_does() raises:
+    assert_equal(_offset_ms(1, 1), UInt64(1000))
+    assert_equal(_offset_ms(0, UInt32.MAX), UInt64(0))
+    var step_ms = UInt64(UInt32.MAX) * 1000
+    var last = Int(UInt64.MAX // step_ms)
+    assert_equal(_offset_ms(last, UInt32.MAX), UInt64(last) * step_ms)
+    assert_equal(_offset_ms(last + 1, UInt32.MAX), UInt64.MAX)
+
+
 def main() raises:
     test_the_modes_are_named_off_and_shadow_and_off_is_the_default()
     test_off_learns_nothing_and_logs_nothing()
@@ -283,4 +354,6 @@ def main() raises:
     test_a_teaching_in_shadow_logs_once_that_the_checks_start_before_the_held_runs()
     test_a_teaching_not_read_through_logs_that_the_checks_start_from_nothing()
     test_a_teaching_with_the_profiles_off_logs_no_start()
+    test_the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak()
+    test_the_peak_offset_saturates_where_the_rust_placer_s_does()
     print("test_sizes_profile: PASS")

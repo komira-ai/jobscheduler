@@ -1,8 +1,8 @@
 //! A running job whose class, target class and kind have kept no memory run, under
 //! `--placement-curves on` (`docs/design/memory-host-charge.md`, section 1): it is its flat figure
-//! for as long as it runs, corrected by its own fresh report (replaced by it now, the difference
-//! fading over 62 s, the flat figure after), so it may be charged below its flat figure as well as
-//! above; a queued job is tested by the term it is charged once placed; and a class with no run is
+//! for as long as it runs, or its own fresh report for as long as it runs when that is larger (the
+//! larger of the two at every offset, for its life), so a report only raises it and never lowers
+//! it; a queued job is tested by the term it is charged once placed; and a class with no run is
 //! never charged a cold figure or a margin.
 //!
 //! The scene is the memory sum's own (`memory_room_tests`), with one more class, `nohist`,
@@ -111,15 +111,15 @@ fn nohist_has_no_kept_run_and_a_flat_figure_of_2_gib_for_its_life() {
 }
 
 /// Asserts a running job of a class with no kept run, and no target class, that reports holding 20
-/// GiB by a fresh report while its flat figure is 2 GiB, is charged 20 GiB now and its flat 2 GiB
-/// plus the 18 GiB faded after, its flat 2 GiB alone from 62 s on (an hour on too); and that the
-/// walk then refuses a queued job of 2 GiB on a host that books 22 GiB, counting 21 GiB (the 20 GiB
-/// and the 1 GiB the reading showed before the job started, which counts in full because a `keeper`
-/// job of nothing, started before the reading, is on the host). Catches the job charged its flat 2
-/// GiB while it holds 20 GiB, which counted 3 GiB and placed the queued job beside it, and a flat
-/// figure that stops at 62 s.
+/// GiB by a fresh report while its flat figure is 2 GiB, is charged its 20 GiB report at every
+/// offset, now, 20 s, 61,999 ms, 62 s and an hour on, as the larger of its flat 2 GiB and the
+/// report; and that the walk then refuses a queued job of 2 GiB on a host that books 22 GiB,
+/// counting 21 GiB (the 20 GiB and the 1 GiB the reading showed before the job started, which
+/// counts in full because a `keeper` job of nothing, started before the reading, is on the host).
+/// Catches the job charged its flat 2 GiB while it holds 20 GiB, which counted 3 GiB and placed the
+/// queued job beside it, and a report faded away to the flat figure after 62 s.
 #[test]
-fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() {
+fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_for_its_life() {
     let (mut engine, tables) = scene();
     hear(&mut engine, "a", (1, GIB), NOW_MS - 10_000);
     keep_a(&mut engine);
@@ -129,16 +129,8 @@ fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() {
     let decided = walk(&mut engine, &queued, &open, &[("a", booked)], NOW_MS);
     assert!(placed_on(&decided).is_empty());
     let held = charge(&engine, "a").unwrap();
-    let over = i64::try_from(REPORT - FLAT).unwrap();
     let at = [0, 20_000, 61_999, 62_000, 3_600_000];
-    let terms = [
-        REPORT,
-        FLAT + faded_to(over, 20_000),
-        FLAT + faded_to(over, 61_999),
-        FLAT,
-        FLAT,
-    ];
-    assert_eq!(big_at(&held, &at), terms);
+    assert_eq!(big_at(&held, &at), [REPORT; 5]);
     let refused = memory_refusal(&mut engine, "a");
     let expected = ("q-1".to_owned(), REPORT + GIB, FLAT, 22 * GIB);
     assert_eq!(refused, Some(expected));
@@ -149,7 +141,8 @@ fn a_job_of_a_class_with_no_kept_run_is_charged_its_report_now() {
 /// the host term is the 1 GiB beyond it, so the sum is the reading at offset 0 and the readings'
 /// correction in it is the job's 18 GiB above its flat figure and the 1 GiB. Catches the reading
 /// netted by the flat 2 GiB, which leaves the job's 18 GiB beyond it in the host term as well as in
-/// the job's.
+/// the job's, and a job whose report is not held for its life. The job is charged 20 GiB an hour
+/// on too.
 #[test]
 fn a_job_of_a_class_with_no_kept_run_the_reading_saw_is_netted_by_its_report() {
     let (mut engine, tables) = scene();
@@ -158,7 +151,7 @@ fn a_job_of_a_class_with_no_kept_run_the_reading_saw_is_netted_by_its_report() {
     let open = open_of(&[("a", Some(40 * GIB))]);
     walk(&mut engine, &[], &open, &[("a", booked)], NOW_MS);
     let held = charge(&engine, "a").unwrap();
-    assert_eq!(big_at(&held, &[0]), [REPORT]);
+    assert_eq!(big_at(&held, &[0, 3_600_000]), [REPORT; 2]);
     assert_eq!(held.total_at(0), REPORT + GIB);
     let beyond = i64::try_from(REPORT - FLAT + GIB).unwrap();
     assert_eq!(held.correction_at(0), beyond);
@@ -187,16 +180,16 @@ fn charged_with(report: Option<u64>, report_age_ms: u64) -> u64 {
 }
 
 /// Asserts a job of a class with no kept run is its flat figure, 2 GiB, now when it has no fresh
-/// report: none at all, or one 16 s old (past the 15 s a report stays fresh); and that a fresh report
-/// replaces it whether it is above (20 GiB), equal to (2 GiB) or below it (1 GiB, which lowers the
-/// term). Catches a stale report taken for a fresh one, and a report below the flat figure that is
-/// held up to it as a floor.
+/// report: none at all, or one 16 s old (past the 15 s a report stays fresh); and that a fresh
+/// report above it (20 GiB) is charged, while one equal to it (2 GiB) or below it (1 GiB) leaves the
+/// flat figure. Catches a stale report taken for a fresh one, and a report below the flat figure
+/// that lowers the term.
 #[test]
-fn a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_replaces_it() {
+fn a_job_of_a_class_with_no_kept_run_is_its_flat_figure_unless_a_fresh_report_above_it_raises_it() {
     assert_eq!(charged_with(None, 1_000), FLAT);
     assert_eq!(charged_with(Some(REPORT), 16_000), FLAT);
     assert_eq!(charged_with(Some(REPORT), 15_000), REPORT);
-    assert_eq!(charged_with(Some(GIB), 1_000), GIB);
+    assert_eq!(charged_with(Some(GIB), 1_000), FLAT);
     assert_eq!(charged_with(Some(FLAT), 1_000), FLAT);
 }
 
@@ -253,10 +246,11 @@ fn a_job_admitted_by_the_walk_never_puts_its_host_over_the_limit_once_charged() 
 /// Asserts a refusal counts what jobs that named their memory report holding: on a host that books
 /// 20 GiB, `named-1` named 2 GiB and holds 6 GiB, `named-2` named 1 GiB and holds 2 GiB, and `run-1`
 /// of `compile`, 30 s old, reports nothing, with a reading of 12 GiB. The named jobs are their
-/// reports now and their names after, so the sum is 12 GiB at offset 0 and a queued job of
-/// `compile` (10 GiB now) is refused there with 12 GiB counted and 8 GiB of correction (4 GiB and
-/// 1 GiB above the two names, and the 3 GiB of the reading beyond what the three are predicted to
-/// hold). Catches a named job charged what it named while it holds more, which counted 4 GiB less.
+/// reports for their lives (6 GiB and 2 GiB, each above its name, at 0 and an hour on), so the sum
+/// is 12 GiB at offset 0 and a queued job of `compile` (10 GiB now) is refused there with 12 GiB
+/// counted and 8 GiB of correction (4 GiB and 1 GiB above the two names, and the 3 GiB of the
+/// reading beyond what the three are predicted to hold). Catches a named job charged what it named
+/// while it holds more, which counted 4 GiB less, and a report faded away after 62 s.
 #[test]
 fn a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hold() {
     let (mut engine, tables) = scene();
@@ -276,6 +270,10 @@ fn a_memory_curve_refusal_counts_what_the_jobs_that_named_their_memory_hold() {
     let booked = [("a", named_1), ("a", named_2), ("a", run_1)];
     let decided = walk(&mut engine, &queued, &open, &booked, NOW_MS);
     assert!(placed_on(&decided).is_empty());
+    let held = charge(&engine, "a").unwrap();
+    let term = |id: &str, ms: u64| held.job_at(&JobId::parse(id).unwrap(), ms).unwrap();
+    assert_eq!(term("named-1", 3_600_000), 6 * GIB);
+    assert_eq!(term("named-2", 3_600_000), 2 * GIB);
     let refused = memory_refusal_at(&mut engine, "a");
     let figures = ("c-1".to_owned(), 12 * GIB, 10 * GIB, 20 * GIB);
     assert_eq!(refused, Some((figures, (0, i128::from(8 * GIB)))));

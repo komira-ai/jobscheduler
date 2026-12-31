@@ -81,6 +81,7 @@ mod listen;
 mod not_up;
 mod pending;
 mod reach;
+mod reserve;
 pub mod schema;
 pub mod serving;
 mod session;
@@ -110,6 +111,7 @@ pub use listen::{Heard, Listener};
 pub use not_up::OpenError;
 pub use pending::Pending;
 pub use reach::{Unreached, reach};
+pub use reserve::{RESERVED, on_reserve};
 use session::{Edge, Pool, Pooled, RangeShape, Session};
 pub use timeouts::Timeouts;
 use tls::Tls;
@@ -202,8 +204,9 @@ impl PostgresConfig {
     /// The schema a store lives in unless told otherwise.
     pub const DEFAULT_SCHEMA: &'static str = "kbf_state";
 
-    /// The most connections a store opens unless told otherwise. Transactions run their
-    /// bodies at once and queue only for the commit head at their tails.
+    /// The most connections a store opens unless told otherwise, besides its reserve
+    /// ([`RESERVED`]). Transactions run their bodies at once and queue only for the commit head
+    /// at their tails.
     pub const DEFAULT_MAX_CONNECTIONS: usize = 8;
 
     /// Reads a `postgres://` URL. Its `sslmode` takes every value libpq does but `allow`
@@ -336,7 +339,8 @@ impl PostgresConfig {
         self
     }
 
-    /// Opens at most `n` connections (at least one).
+    /// Opens at most `n` connections (at least one) for the calls outside [`on_reserve`], and
+    /// [`RESERVED`] more for the calls inside it.
     #[must_use]
     pub fn with_max_connections(mut self, n: usize) -> PostgresConfig {
         self.max_connections = n.max(1);

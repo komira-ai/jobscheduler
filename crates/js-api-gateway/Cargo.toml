@@ -7,8 +7,17 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+# `js-api-gateway-mojo`, which writes the route table and the call glue of the Mojo package
+# `js_gateway`: the Buck2 target `mojo_routes` (routes.bzl) runs it, and src/js_gateway is
+# compiled from its output.
+[[bin]]
+name = "js-api-gateway-mojo"
+path = "src/bin/mojo.rs"
+
 [dependencies]
 axum = { workspace = true, features = ["json"] }
+# The Mojo generator (src/mojo.rs) names a message's function and a method in snake case.
+heck.workspace = true
 http-body-util.workspace = true
 js-proto = { path = "../js-proto" }
 percent-encoding.workspace = true
@@ -29,7 +38,8 @@ prost-reflect.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-heck.workspace = true
+# The scratch directories the tests of the command `js-api-gateway-mojo` write into.
+js-testkit = { path = "../js-testkit" }
 # The request decoder's property tests: requests round-trip, malformed bodies are refused.
 proptest.workspace = true
 prost-types.workspace = true

@@ -25,3 +25,12 @@ export_file(
     mode = "reference",
     visibility = ["//src/js_bootstrap:", "//src/js_network:"],
 )
+
+# The golden file `tests/scaler/golden/unremoved_v1.json` of the hosts the registry refused to remove, which the Mojo package src/js_scaler_shell reads in its tests (its `test_data`);
+# exported by reference, so it stays at its path.
+export_file(
+    name = "tests/scaler/golden/unremoved_v1.json",
+    src = "tests/scaler/golden/unremoved_v1.json",
+    mode = "reference",
+    visibility = ["//src/js_scaler_shell:"],
+)

@@ -93,7 +93,8 @@ pub(crate) struct Settings {
     /// The CPU slack of the load settings, in thousandths (`--cpu-slack`): a host offers its
     /// cores times one plus this.
     pub(crate) cpu_slack_permille: u64,
-    /// What each host holds outside its jobs, as its agent reports it.
+    /// What each host holds outside its jobs, as its agent reports it: the placer hears it with
+    /// every beat, and the measure adds it to what the host's runs hold.
     pub(crate) nonjob_bytes: u64,
     /// How often the replay moves on from the opening: the agents' beat, and the step of the
     /// measure.
@@ -687,3 +688,7 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     report.profiles = farm.placer.telemetry().profiles;
     report
 }
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod tests;

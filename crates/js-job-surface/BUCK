@@ -1,11 +1,13 @@
 load("//:buildrules.bzl", "cargo_package")
+load(":tables.bzl", "mojo_tables", "tables_unit")
 
-# The Mojo tables committed in src/js_job_surface, which the test `mojo_tables_are_fresh` (tests/mojo_tables.rs)
-# holds to what the generator renders.
-cargo_package(
-    path = ".",
-    extra_srcs = [
-        "//src/js_job_surface:calls.mojo",
-        "//src/js_job_surface:commands.mojo",
-    ],
+cargo_package(path = ".")
+
+# The Mojo tables of the package src/js_job_surface, `calls.mojo` and `commands.mojo`, written by the binary
+# `js-job-surface-mojo` from the job service's descriptor set (tables.bzl); src/js_job_surface is compiled from them.
+mojo_tables(
+    name = "mojo_tables",
+    descriptors = "//crates/js-proto:proto_descriptors",
+    render = tables_unit(),
+    visibility = ["PUBLIC"],
 )

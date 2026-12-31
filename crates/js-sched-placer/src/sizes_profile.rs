@@ -45,7 +45,11 @@
 //! and the check line logs that series, and after its other fields the mean of the series as the
 //! run recorded it (`cpu_recorded_mean_millicores`) and how far over its cores the host was over
 //! the run (`cpu_squeeze_permille`, 1000 where it was not or was never heard), so the learned mean
-//! can be read beside what the run recorded. It teaches the memory profile when it succeeded and
+//! can be read beside what the run recorded. Last, when the run recorded a memory series, the line
+//! gives where its measured peak came (`memory_peak_offset_ms`, from the run's start to the first
+//! point of the series that holds its most memory), so it can be read beside the offset of the
+//! peak its placement was charged (`memory_peak_offset_ms` of the line that logged the
+//! placement). It teaches the memory profile when it succeeded and
 //! its memory series is whole. A run its host's memory ended teaches no profile; it is scored in
 //! its class's check 3 (`sizes_kill`), and while that window holds a miss the memory shadow reads
 //! no memory curve for the class. The profiles of all classes hold at most their budget
@@ -64,6 +68,8 @@
 //! from them: the host sum of the placer reads it for each job on a curve host.
 //! Every line of this module is logged under the target `js_sched_placer::sizes::profile`.
 
+use std::cmp::Reverse;
+
 use js_jobs::{JobId, JobRecord, JobResult};
 use js_sizing::{
     CPU_PRESSURE_MAX_PERMILLE, CPU_UNIT, Checks, HeldOut, HeldOutWindow, JobCurve, Key,
@@ -71,6 +77,7 @@ use js_sizing::{
     RunSeries, SeriesWindow, StoredClass, StoredMemoryChecks, StoredTailSpans, TailSpans,
     in_curve_slots,
 };
+use js_types::MemorySeries;
 use js_types::sched::FarmTime;
 use js_types::{CpuBasis, MemoryBasis, Slots};
 use tracing::info;
@@ -635,10 +642,20 @@ impl Profiles {
                 memory_fit_permille = memory.fit_permille,
                 cpu_recorded_mean_millicores = cpu.recorded_mean,
                 cpu_squeeze_permille = cpu.squeeze_permille,
+                memory_peak_offset_ms = result.memory_series.as_ref().and_then(peak_offset_ms),
                 "a run was checked against its class's profile"
             );
         }
     }
+}
+
+/// Where `series` reached its most memory: the offset from the run's start, in milliseconds, of
+/// the first of its points that holds its largest figure; `None` for a series with no point.
+fn peak_offset_ms(series: &MemorySeries) -> Option<u64> {
+    let step_ms = u64::from(series.granularity_secs) * 1_000;
+    let first_most = |(at, point): &(usize, &u32)| (**point, Reverse(*at));
+    let most = series.points.iter().enumerate().max_by_key(first_most);
+    most.map(|(at, _)| (at as u64).saturating_mul(step_ms))
 }
 
 impl JobSizes {
