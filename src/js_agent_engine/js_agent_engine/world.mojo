@@ -28,7 +28,8 @@ def _hex64(n: Int) -> String:
     var out = String()
     var rest = n
     while rest > 0:
-        out = String(digits[byte = rest % 16 : rest % 16 + 1]) + out
+        var joined = String(digits[byte = rest % 16 : rest % 16 + 1]) + out
+        out = joined^
         rest //= 16
     return "0" * (64 - out.byte_length()) + out
 

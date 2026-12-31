@@ -592,5 +592,6 @@ def stranger(n: Int) -> String:
     `n` in three digits, far above the ids the fake gives its own inserts."""
     var digits = String(n)
     while digits.byte_length() < 3:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return "9000" + digits

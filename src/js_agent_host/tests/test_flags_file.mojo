@@ -483,10 +483,12 @@ def _octal4(mode: Int) -> String:
     if m == 0:
         out = String("0")
     while m > 0:
-        out = String(m % 8) + out
+        var joined = String(m % 8) + out
+        out = joined^
         m //= 8
     while out.byte_length() < 4:
-        out = "0" + out
+        var joined = "0" + out
+        out = joined^
     return out^
 
 

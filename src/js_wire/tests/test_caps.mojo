@@ -45,7 +45,8 @@ def wide_digest(n: Int) -> String:
     var v = n
     for _ in range(64):
         var d = v % 16
-        hex = String(digits[byte = d : d + 1]) + hex
+        var joined = String(digits[byte = d : d + 1]) + hex
+        hex = joined^
         v = v // 16
     return String("sha256:") + hex
 

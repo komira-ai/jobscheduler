@@ -124,7 +124,8 @@ def _two(first: List[UInt8], second: List[UInt8]) -> List[UInt8]:
 def _pad5(n: Int) -> String:
     var digits = String(n)
     while digits.byte_length() < 5:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return digits^
 
 

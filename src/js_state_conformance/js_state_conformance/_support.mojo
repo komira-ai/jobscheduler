@@ -316,5 +316,6 @@ def padded(n: UInt64, width: Int) -> String:
     `{n:0width$}`)."""
     var text = String(n)
     while text.byte_length() < width:
-        text = String("0") + text
+        var joined = String("0") + text
+        text = joined^
     return text^

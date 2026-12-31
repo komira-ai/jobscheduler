@@ -482,7 +482,7 @@ def make_fifo(path: String) raises:
     # FFI-BOUNDARY: `mkfifo(3)` reads the NUL-terminated path during the call and keeps no pointer; the fifo file
     # it makes belongs to the scratch directory, which removes it.
     # SAFETY: `p` owns its NUL-terminated buffer and outlives the synchronous call.
-    var rc = external_call["mkfifo", Int32](p.as_c_string_slice().unsafe_ptr(), UInt32(0o600))
+    var rc = external_call["mkfifo", Int32](p.as_c_string_span().ptr(), UInt32(0o600))
     if rc != 0:
         raise Error("mkfifo failed for " + path)
 

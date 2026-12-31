@@ -310,7 +310,7 @@ def test_a_pipe_is_refused_without_blocking() raises:
     # SAFETY: `p` outlives this synchronous call, so the pointer is valid
     # for all of it.
     var rc = external_call["mkfifo", Int32](
-        p.as_c_string_slice().unsafe_ptr(), Int32(0o600)
+        p.as_c_string_span().ptr(), Int32(0o600)
     )
     assert_equal(Int(rc), 0)
     assert_equal(_refusal(fifo, _me(), SECRET, 16), "not a regular file")

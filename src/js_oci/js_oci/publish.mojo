@@ -10,6 +10,8 @@
 # token is asked for in the one scope a publish needs (`pull,push`).
 # =============================================================================
 
+from async_rt.ops.waker_sink import NoopSink
+from async_rt.runtime.blocking_runtime import BlockingRuntime
 from http_core.codec.types import HTTP_METHOD_GET, HTTP_METHOD_POST, HTTP_METHOD_PUT
 from json import JsonValue, parse_json_bytes
 from oci import query_escape
@@ -412,7 +414,11 @@ struct Repository[T: OciTransport](Movable):
         if len(body) > 0:
             request.with_body(body.copy())
         try:
-            return self.transport.send(request^)
+            # The transport runs on its caller's reactor: each request gets a blocking runtime of its own, as
+            # it had when the transport started one per request.
+            var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
+            ref reactor = rt.reactor()
+            return self.transport.send[BlockingRuntime[NoopSink]](request^, reactor)
         except e:
             raise transport_failure(url, String(e))
 

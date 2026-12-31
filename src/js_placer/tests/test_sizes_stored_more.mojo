@@ -104,7 +104,8 @@ def _pad(n: Int, width: Int) -> String:
     """`n` in decimal, padded with zeros on the left to `width` digits."""
     var digits = String(n)
     while digits.byte_length() < width:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return digits^
 
 

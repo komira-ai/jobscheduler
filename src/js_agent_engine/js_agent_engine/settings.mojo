@@ -220,7 +220,8 @@ def _hex_text(value: Int) -> String:
     var out = String()
     var rest = value
     while rest > 0:
-        out = String(digits[byte = rest % 16 : rest % 16 + 1]) + out
+        var joined = String(digits[byte = rest % 16 : rest % 16 + 1]) + out
+        out = joined^
         rest //= 16
     if out == "":
         return "0"

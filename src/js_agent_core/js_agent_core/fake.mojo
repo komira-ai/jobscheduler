@@ -142,14 +142,14 @@ struct FakeRuntime(Runtime, Copyable, Movable):
     def wait_entered(self, count: Int) -> Bool:
         """Waits until `count` creates reached the gate; false past the hang
         guard."""
-        var guard = MonotonicClock()
-        var deadline = guard.now_ns() + FAKE_GUARD_NS
+        var `guard` = MonotonicClock()
+        var deadline = `guard`.now_ns() + FAKE_GUARD_NS
         ref w = self._world[]
         while True:
             w.mutex.lock()
             var entered = w.entered
             w.mutex.unlock()
-            if entered >= count or not w.entered_signal.wait_until(guard, deadline):
+            if entered >= count or not w.entered_signal.wait_until(`guard`, deadline):
                 return entered >= count
 
     def launches(self, run_id: String) -> Int:
@@ -281,8 +281,8 @@ struct FakeRuntime(Runtime, Copyable, Movable):
     def create_and_start(mut self, spec: RunSpec) raises RuntimeError -> RunHandle:
         """Creates and starts a container for `spec`, after the gate."""
         ref w = self._world[]
-        var guard = MonotonicClock()
-        var deadline = guard.now_ns() + FAKE_GUARD_NS
+        var `guard` = MonotonicClock()
+        var deadline = `guard`.now_ns() + FAKE_GUARD_NS
         var counted = False
         while True:
             w.mutex.lock()
@@ -294,7 +294,7 @@ struct FakeRuntime(Runtime, Copyable, Movable):
             if not held:
                 break
             w.entered_signal.notify()
-            if not w.release_signal.wait_until(guard, deadline):
+            if not w.release_signal.wait_until(`guard`, deadline):
                 raise RuntimeError("the fake's gate was never opened")
         if self._fails("create", spec.run_id):
             raise RuntimeError("the fake cannot create " + spec.run_id)
@@ -659,20 +659,20 @@ struct SeamClock(Clock, Copyable, Movable, Deinitable):
     def _wait_for(self, resumed: Bool) -> Bool:
         """Waits until the reading is resumed (`resumed`) or reached; false
         past the hang guard."""
-        var guard = MonotonicClock()
-        var deadline = guard.now_ns() + FAKE_GUARD_NS
+        var `guard` = MonotonicClock()
+        var deadline = `guard`.now_ns() + FAKE_GUARD_NS
         ref seam = self._seam[]
         while True:
             seam.mutex.lock()
             var done = seam.resumed if resumed else seam.reached
             seam.mutex.unlock()
-            if done or not self._signal(resumed, guard, deadline):
+            if done or not self._signal(resumed, `guard`, deadline):
                 return done
 
-    def _signal(self, resumed: Bool, guard: MonotonicClock, deadline: UInt64) -> Bool:
+    def _signal(self, resumed: Bool, `guard`: MonotonicClock, deadline: UInt64) -> Bool:
         """Waits for the resume's signal (`resumed`) or the mark's; false past
         `deadline` on `guard`."""
         ref seam = self._seam[]
         if resumed:
-            return seam.resume_signal.wait_until(guard, deadline)
-        return seam.reached_signal.wait_until(guard, deadline)
+            return seam.resume_signal.wait_until(`guard`, deadline)
+        return seam.reached_signal.wait_until(`guard`, deadline)

@@ -219,7 +219,8 @@ def _hex(value: Int) -> String:
     var out = String()
     var v = value
     while v > 0:
-        out = String(digits[byte = v % 16 : v % 16 + 1]) + out
+        var joined = String(digits[byte = v % 16 : v % 16 + 1]) + out
+        out = joined^
         v = v // 16
     return out^
 

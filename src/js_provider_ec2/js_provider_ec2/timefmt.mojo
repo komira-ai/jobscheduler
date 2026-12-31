@@ -134,7 +134,8 @@ def stamp(unix_seconds: Int) -> String:
     var date = _civil_from_days(days)
     var year = String(date[0])
     while year.byte_length() < 4:
-        year = "0" + year
+        var joined = "0" + year
+        year = joined^
     return String(
         year, "-", _two(date[1]), "-", _two(date[2]), "T", _two(rest // 3600), ":", _two((rest % 3600) // 60), ":",
         _two(rest % 60), "Z",

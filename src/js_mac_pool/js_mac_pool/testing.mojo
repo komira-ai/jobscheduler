@@ -257,7 +257,8 @@ def diff_id_n(n: Int) raises -> DiffId:
     var text = String()
     var rest = n
     for _ in range(64):
-        text = String(digits[byte = rest % 16 : rest % 16 + 1]) + text
+        var joined = String(digits[byte = rest % 16 : rest % 16 + 1]) + text
+        text = joined^
         rest = rest // 16
     return DiffId.parse("sha256:" + text)
 
