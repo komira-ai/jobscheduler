@@ -22,13 +22,13 @@
 # open home="..." raised=<n>`. Any error of the open refuses the start, naming
 # the flag of the job service's address (`setup.flag`).
 #
-# Not ported: `history_trim` (the usage history's trim, whose rows come with
-# J29), `ServerIds` (a second id source is a type parameter here), and
-# `JobSources` (the clock and the ids are arguments). The Rust tests of the open
-# that make another server write the tables while the open runs (the boot's
-# raise and the index backfill beaten by a writer, the busy tests) are the
-# checks of `JobStore.raise_at_boot` and `JobStore.new` that src/js_jobs_suite
-# runs against the Mojo job store; here the open's own behaviour is tested.
+# Not ported: `history_trim` (the usage history's trim, which is
+# src/js_server_passes' `HistoryTrim`), `ServerIds` (a second id source is a
+# type parameter here), and `JobSources` (the clock and the ids are arguments).
+# The Rust tests of the open that make another server write the tables while
+# the open runs are tests/test_job_open_races.mojo (the boot's raise and the
+# index backfill beaten by a writer) and tests/test_job_open_busy.mojo (the open
+# over Postgres while a second server changes a job before every call).
 #
 # Differences from the Rust code:
 #   * two functions, `open_kept` and `open_beside`, where Rust's `open` takes an
@@ -126,7 +126,7 @@ def _booted[
     except e:
         raise StartupError.new(flag, String(e))
     try:
-        var jobs = JobStore[S, I].new(store, ids^).with_log(log)
+        var jobs = JobStore[S, I].new_logged(store, ids^, log)
         raised = jobs.raise_at_boot(boot)
         return jobs^
     except e:

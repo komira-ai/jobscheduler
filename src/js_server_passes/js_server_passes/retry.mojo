@@ -23,16 +23,21 @@
 # (`retry_host_memory`) run the job again outside the policy, as the Rust
 # module's header says; `end_or_retry` is the one entry the passes call.
 #
+# Each retry is told to the `PassMetrics` the caller passes, by how the attempt
+# ended (`RetryOutcome`), and an end whose policy's attempts ran out is told
+# as `attempts_exhausted` when the commit that made it is the one that ended
+# the job.
+#
 # Differences from the Rust code:
-# - The `MetricsSink` parameter is dropped (J32 ports the metrics): nothing is
-#   counted, and no `tracing` line is written (the server's log comes with
-#   the passes' tick, J29).
+# - The `MetricsSink` is a `PassMetrics` (metrics.mojo), the last argument of
+#   `retry` and `end_or_retry`.
+# - No `tracing` line is written (the server's log comes with the passes'
+#   tick).
 # - `Duration` is a `UInt64` of nanoseconds (`wait_ns`).
 # - `Next` and `Settled` are tagged structs; `Settled.record` is the record
 #   either answer carries, `is_ended` and `is_retried` tell which.
-# - `requeues_by_design` (crates/js-lease-server/src/job_held.rs, with the
-#   agent refusal codes of crates/js-agent-wire/src/refusal.rs) is ported here
-#   privately, as `host_refused` is its only reader in this package.
+# - `requeues_by_design` (crates/js-lease-server/src/job_held.rs) is in
+#   held_refusal.mojo, which this module imports.
 # - `retry_memory` and `retry_host_memory` are private, as in Rust.
 # =============================================================================
 
@@ -53,6 +58,9 @@ from js_jobs import (
 from js_jobs.attempt import requeue_policy
 from js_state import Store
 from js_types import AttemptEnd, Decision, RetryPolicy, decide
+
+from .held_refusal import requeues_by_design
+from .metrics import PassMetrics, RetryOutcome
 
 
 @fieldwise_init
@@ -183,34 +191,6 @@ def _code_of(detail: String) -> String:
     return String(detail[byte=:at])
 
 
-def _provider_wait(detail: String) -> Bool:
-    """Whether a refusal's `detail` is `input-unavailable`, `: ` and
-    `provider-wait`, alone or followed by `:` and the provider's reason."""
-    var at = detail.find(":")
-    if at < 0 or String(detail[byte=:at]) != "input-unavailable":
-        return False
-    var rest = String(detail[byte = at + 1 :])
-    var next = rest.find(":")
-    var word = rest.copy()
-    if next >= 0:
-        word = String(rest[byte=:next])
-    return word == " provider-wait"
-
-
-def _requeues_by_design(detail: String) -> Bool:
-    """Whether a refusal's `detail` is one of the codes that send a job back
-    to the queue (`host-held`, `no-capacity`, `bundle-pending`,
-    `input-unavailable: provider-wait`): the host's word that it cannot take
-    the job now, never a sign that it cannot start one."""
-    var code = _code_of(detail)
-    return (
-        code == "host-held"
-        or code == "no-capacity"
-        or code == "bundle-pending"
-        or _provider_wait(detail)
-    )
-
-
 def _every_attempt() -> RetryPolicy:
     """A policy that leaves every attempt."""
     return RetryPolicy(
@@ -231,7 +211,7 @@ def host_refused(end: JobEnd, job: JobId) -> Bool:
     if end.tag() == JobEnd.FAILED_TO_START:
         start = True
     elif end.tag() == JobEnd.REFUSED:
-        start = not _requeues_by_design(end.detail().value())
+        start = not requeues_by_design(end.detail().value())
     return start and not decide(
         _every_attempt(), attempt_end(end), 1, job
     ).is_end()
@@ -282,7 +262,11 @@ def next(job: JobRecord, end: JobEnd) -> Next:
 def _retry_memory[
     S: Store, I: IdSource
 ](
-    jobs: JobStore[S, I], job: JobRecord, end: JobEnd, held: Optional[UInt64]
+    jobs: JobStore[S, I],
+    job: JobRecord,
+    end: JobEnd,
+    held: Optional[UInt64],
+    metrics: PassMetrics,
 ) raises JobStoreError -> Optional[JobRecord]:
     """Runs `job` again with more memory when the kernel killed its current
     attempt at its own memory limit holding at most `held` bytes and
@@ -299,30 +283,42 @@ def _retry_memory[
     var rule = memory_retry(job, allocation.value().booked, held)
     if rule.is_end():
         return Optional[JobRecord]()
-    return Optional[JobRecord](
-        jobs.retry_for_memory(
-            job.id,
-            AttemptRecord.of_end(end),
-            rule.booked,
-            rule.at_least,
-        )
+    var queued = jobs.retry_for_memory(
+        job.id,
+        AttemptRecord.of_end(end),
+        rule.booked,
+        rule.at_least,
     )
+    metrics.job_retried(RetryOutcome.Memory)
+    return Optional[JobRecord](queued^)
 
 
 def retry[
     S: Store, I: IdSource
 ](
-    jobs: JobStore[S, I], job: JobRecord, end: JobEnd, wait_ns: UInt64
+    jobs: JobStore[S, I],
+    job: JobRecord,
+    end: JobEnd,
+    wait_ns: UInt64,
+    metrics: PassMetrics,
 ) raises JobStoreError -> JobRecord:
     """Queues the next attempt of `job`, whose current attempt ended as `end`,
-    placeable `wait_ns` from the store's clock now (`JobStore.retry_txn`) and
-    answers the job as queued.
+    placeable `wait_ns` from the store's clock now (`JobStore.retry_txn`),
+    tells `metrics` the retry by how the attempt ended and answers the job as
+    queued.
 
     Raises `JobStoreError.illegal_transition` when the job moved on (it ended,
     or a cancel was asked for) since it was read, `JobStoreError.stale` when it
-    changed before the commit; nothing is written."""
+    changed before the commit; nothing is written or counted."""
     var not_before = jobs.now().saturating_add(wait_ns)
-    return jobs.retry_txn(job.id, AttemptRecord.of_end(end), not_before)
+    var queued = jobs.retry_txn(job.id, AttemptRecord.of_end(end), not_before)
+    var outcome = RetryOutcome.StartFailed
+    if end.tag() == JobEnd.LOST or end.tag() == JobEnd.HOST_SILENT:
+        outcome = RetryOutcome.HostLost
+    elif end.tag() == JobEnd.HOST_MEMORY:
+        outcome = RetryOutcome.HostMemory
+    metrics.job_retried(outcome)
+    return queued^
 
 
 struct _HostMemory(Copyable, Movable):
@@ -341,7 +337,11 @@ struct _HostMemory(Copyable, Movable):
 def _retry_host_memory[
     S: Store, I: IdSource
 ](
-    jobs: JobStore[S, I], job: JobRecord, end: JobEnd, held: Optional[UInt64]
+    jobs: JobStore[S, I],
+    job: JobRecord,
+    end: JobEnd,
+    held: Optional[UInt64],
+    metrics: PassMetrics,
 ) raises JobStoreError -> Optional[_HostMemory]:
     """Runs `job` again when the kernel ended its current attempt, booked as
     its allocation says, for its host's memory holding at most `held` bytes:
@@ -373,35 +373,37 @@ def _retry_host_memory[
             booked.value(),
             at_least.value(),
         )
+        metrics.job_retried(RetryOutcome.HostMemory)
         return Optional[_HostMemory](_HostMemory(Optional[JobRecord](queued^)))
-    var queued = retry(jobs, job, end, 0)
+    var queued = retry(jobs, job, end, 0, metrics)
     return Optional[_HostMemory](_HostMemory(Optional[JobRecord](queued^)))
 
 
 def end_or_retry[
     S: Store, I: IdSource
 ](
-    jobs: JobStore[S, I], job: JobRecord, end: JobEnd
+    jobs: JobStore[S, I], job: JobRecord, end: JobEnd, metrics: PassMetrics
 ) raises JobStoreError -> Settled:
     """Ends the current attempt of `job` as `end`: for a kill at the job's own
     memory limit, the job run again with more memory when the rule allows it;
     for a kill for its host's memory, the job run again, or ended for memory
     when the attempt alone held all it could be booked; else a retry when
     `next` says one follows, else the job's end (`JobStore.end_job`, in one
-    commit with its allocation's move to releasing).
+    commit with its allocation's move to releasing), an end whose policy's
+    attempts ran out told to `metrics` when it is the one the commit made.
 
     Raises what `retry_for_memory`, `retry_for_host_memory`, `retry` or
     `end_job` raise."""
     var ending = end.copy()
     if end.tag() == JobEnd.MEMORY:
         var held = end.output().value().most_memory_bytes()
-        var queued = _retry_memory(jobs, job, end, held)
+        var queued = _retry_memory(jobs, job, end, held, metrics)
         if queued:
             return Settled.retried_as(queued.take())
     if end.tag() == JobEnd.HOST_MEMORY:
         var output = end.output().value().copy()
         var held = output.most_memory_bytes()
-        var settled = _retry_host_memory(jobs, job, end, held)
+        var settled = _retry_host_memory(jobs, job, end, held, metrics)
         if settled:
             var done = settled.take()
             if done.queued:
@@ -409,5 +411,11 @@ def end_or_retry[
             ending = JobEnd.memory(end.exit_code(), output^)
     var following = next(job, ending)
     if following.is_retry:
-        return Settled.retried_as(retry(jobs, job, ending, following.wait_ns))
-    return Settled.ended_as(jobs.end_job(job.id, ending^))
+        return Settled.retried_as(
+            retry(jobs, job, ending, following.wait_ns, metrics)
+        )
+    var state = ending.state()
+    var ended = jobs.end_job(job.id, ending^)
+    if following.exhausted and ended.state == state:
+        metrics.attempts_exhausted()
+    return Settled.ended_as(ended^)

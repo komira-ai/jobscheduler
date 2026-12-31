@@ -8,7 +8,7 @@
 # `spec_falling_back`, `queued_falling_back`, `spec_of_action`, `queued_spec`,
 # `queued_of`, `series_run`, `series_run_of`, `teach`, `without_series`,
 # `without_series_of`, `failed`, `failed_of`, `memory_run`, `memory_run_at`,
-# `memory_run_of`, `teach_memory` and `teach_both`.
+# `memory_run_of`, `teach_memory`, `teach_both` and `peak_run`.
 #
 # Differences from Rust:
 # - The tuple arguments are separate arguments, in order: `(id, class)` is
@@ -17,7 +17,7 @@
 #   `MemorySeries.new` refuses (they answer None) makes the helper raise, as
 #   the Rust `unwrap` panics.
 # - The helpers of the rig that no ported test calls (`booking`,
-#   `spec_of_class`, `busy_until`, `peak_run`, `teach_ends`, `teach_shaped`,
+#   `spec_of_class`, `busy_until`, `teach_ends`, `teach_shaped`,
 #   `teach_brief_burst`, the tracing captures) are not ported; `IDLE` and
 #   `GRANULARITY` are the rig's constants.
 # - The `assert!` of `teach` on whether a run was observed raises an `Error`.
@@ -79,6 +79,14 @@ def burst_at(start: Int, burst: UInt16, secs: Int) -> List[UInt16]:
 def run_booking() -> Booked:
     """What every run of this module booked: two cores and 4 GiB."""
     return booked(2000, 4 * GIB)
+
+
+def peak_run(mut tables: Tables, id: String, class_: String, peak: UInt64) raises -> JobRecord:
+    """A successful run of `class_` recorded as `id` and freed in `tables`, that
+    peaked at `peak` bytes in 10 s and recorded no series."""
+    var end = exited(0, peak, 10_000_000_000)
+    var spec = of_class(class_, needs(0, 0))
+    return ran_for(tables, id, Optional[String](), spec^, booked(2000, 16 * GIB), end^, 10_000_000_000)
 
 
 def spec_falling_back(class_: String, fallback: String) raises -> JobSpec:

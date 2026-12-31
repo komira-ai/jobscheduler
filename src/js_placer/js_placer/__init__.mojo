@@ -1,6 +1,6 @@
 # =============================================================================
-# __init__.mojo: the placer of jobscheduler: the port of the part of the Rust
-# crate `js-sched-placer` that reads no scheduler (see README.md), and the names
+# __init__.mojo: the placer of jobscheduler: the port of the Rust crate
+# `js-sched-placer`, its engine and placer included (see README.md), and the names
 # its tests import from the package.
 #
 # The port of crates/js-sched-placer/src/lib.rs (its re-exports).
@@ -12,7 +12,7 @@
 #     `learn_ended`, `load_sizes` and the others below.
 #   - `bounds_of` is the sizes' (`sizes_base`); the open files' is
 #     `open_files_bounds_of`.
-#   - `ProviderRank` is `room.mojo`'s: `js_sched` has no such type.
+#   - `ProviderRank` is `js_sched.provider_rank.ProviderRank`.
 #   - Every other name is the module's own: a test that needs one imports it
 #     from `js_placer.<module>`.
 # =============================================================================
@@ -36,7 +36,7 @@ from .sizes_base import (
 )
 from .sizes_kind import KindCurves
 from .sizes_class import Curves
-from .sizes_profile_bound import PROFILE_BYTES
+from .sizes_profile_bound import ProfileBudget
 from .sizes_stored import LoadedSizes
 from .sizes_teach import BRIDGE_PAGES, Teaching
 from .sizes import JobSizes
@@ -48,6 +48,7 @@ from .telemetry import (
     CheckCounts,
     CurveChecks,
     HostLoad,
+    ProfileMemory,
     RatioHistogram,
     RunFit,
     Telemetry,
@@ -86,10 +87,31 @@ from .map import (
     vm_slots,
     worker,
 )
-from .room import OpenHost, Pictured, ProviderRank, Room, booked_on, on_host
+from js_sched.provider_rank import ProviderRank
+from .room import OpenHost, Pictured, Room, booked_on, on_host
 from .jobs_retry import Placeable, placeable
 from .whole_jobs import farm_of, store_of
 from .open_files_learned import LearnedOpenFiles, RUNS_KEPT
 from .open_files_learned import bounds_of as open_files_bounds_of
 from .memory_room import FOR_LIFE_MS
+from .curve_room_book import (
+    CpuStart,
+    CurveBook,
+    Curved,
+    Ended,
+    Fill,
+    Granted,
+    KindCurve,
+    LiveJob,
+    Shaped,
+    fill_of_table,
+    leaves_cpu,
+    leaves_memory,
+)
+from .memory_charge import HeldNow, HostCharge, RemainingBook, swap_backed, swap_facts
+from .memory_shadow_book import FRESH_MS, MemoryShadow, PlacedMemory, curve_peak
+from .oldest import Oldest, OldestQueued, OldestRead, OldestRoom, OldestWatch, oldest_of
+from .oldest import read as read_oldest
+from .walker import Decided, JOB_TERM, Walker, job_capabilities, job_network, job_request, providers_of
+from .engine import AtReading, Engine, JobHold, Node, Placed, Settings, TERM
 from .log import LogLevel, PlaceLog

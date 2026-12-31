@@ -18,7 +18,8 @@
 #   - Every field is public: the tests read `summaries`, `live`, `bounds`,
 #     `held`, `profiles` and `log` as the Rust tests read them in the module.
 #   - The `tracing` subscriber is the field `log` (`PlaceLog.silent()` until
-#     `with_log`).
+#     `with_log`), which the profiles' classes say their crossings of the budget
+#     to as well.
 #   - The builders take `var self` and return it: `JobSizes.with_cold(c)
 #     .with_curves(Curves.Shadow)`.
 #   - `live` is the `js_jobs` ordered map, the type `SizesHead.live` has.
@@ -133,7 +134,9 @@ struct JobSizes(Movable):
         if curves == Curves.Off:
             self.profiles = Optional[Profiles]()
         else:
-            self.profiles = Optional[Profiles](Profiles())
+            var profiles = Profiles()
+            profiles.classes.log = self.log.copy()
+            self.profiles = Optional[Profiles](profiles^)
         return self^
 
     def with_kind_curves(var self, kinds: KindCurves) -> Self:
@@ -143,6 +146,9 @@ struct JobSizes(Movable):
         return self^
 
     def with_log(var self, var log: PlaceLog) -> Self:
-        """This history saying what it does to `log`."""
+        """This history saying what it does to `log`, the crossings of the budget
+        of its profiles included."""
+        if self.profiles:
+            self.profiles.value().classes.log = log.copy()
         self.log = log^
         return self^

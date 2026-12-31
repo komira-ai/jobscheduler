@@ -680,6 +680,16 @@ struct Summary(Copyable, Equatable, Movable):
             return UInt64(18446744073709551615)
         return UInt64(mean)
 
+    def max_memory(self) -> Optional[UInt64]:
+        """The highest measured memory peak in the summary: the largest of the
+        last 32 memory samples (fewer while fewer were seen; kills and held
+        samples as recorded), with no margin, step, least booking or floor;
+        None when the summary holds no memory sample."""
+        var samples = self.recent_samples()
+        if len(samples) == 0:
+            return None
+        return samples[len(samples) - 1]
+
     def recent_samples(self) -> List[UInt64]:
         """The last 32 memory samples (fewer while fewer were seen), smallest
         first."""

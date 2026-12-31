@@ -3,32 +3,32 @@
 # as much of it as the passes of this package need.
 #
 # The port of crates/js-lease-server/src/job_alloc.rs: `Freed`,
-# `free_allocation`, `lose_on_absent`, and the private `reason_of` and
-# `retried_reason`, which say why an ended (or retried) job's allocation is
-# freed.
+# `free_allocation`, `answer_retired`, `cancel_and_free`, `lose_on_absent`, and
+# `reason_of` and `retried_reason`, which say why an ended (or retried) job's
+# allocation is freed.
 #
 # An allocation is freed only when the host confirms the job's container is
 # gone (`Freed.HostConfirmed`), the provider reads the host absent
 # (`Freed.ProviderAbsent`), or the operator retires the host while the stop of
 # an ended job is unconfirmed (`Freed.Retired`).
 #
+# Each free also records the allocation in the usage history: the rows of
+# `usage/ended/<ended-at>/<job id>` and its index entry (`alloc_history.history`,
+# the port of Rust's `history`) are written in the commit that frees, through
+# `JobStore.free_with` and `JobStore.end_and_free_with`.
+#
 # Differences from the Rust code:
-# - The usage history row that Rust writes in the commit that frees
-#   (`history`, `js_usage::ended_writes`) is not written: this package writes
-#   no row beside a free (the usage history comes with step J29/J30 of the
-#   design, with its readers). Every free here is `JobStore.free` and
-#   `JobStore.end_and_free`, the commits of Rust's `free_with` and
-#   `end_and_free_with` with no rows beside.
-# - `answer_retired` and `cancel_and_free` are not ported: the retirement of
-#   a host and the cancel of a job whose host holds no container are served by
-#   the agent and cancel paths of later steps.
-# - `attempt_over` (crates/js-lease-server/src/per_job.rs) is ported here
-#   privately: a job whose attempt is over has ended or is queued again.
+# - Rust passes the history rows to the store as a closure; here the closure
+#   is the `Beside` struct `HistoryBeside` (alloc_history.mojo).
+# - `attempt_over` (crates/js-lease-server/src/per_job.rs) is defined here,
+#   public, for the passes that use it: a job whose attempt is over has ended
+#   or is queued again.
 # - `reason_of` is public, for the tests that hold it to Rust's table.
 # =============================================================================
 
 from js_jobs import (
     AllocationRecord,
+    AllocationStep,
     AttemptOutcome,
     AttemptRecord,
     EndReason,
@@ -40,9 +40,13 @@ from js_jobs import (
     JobStore,
     JobStoreError,
     ResultReason,
+    Output,
     StartFailure,
 )
 from js_state import Store
+from js_types import HostId
+
+from .alloc_history import HistoryBeside
 
 
 @fieldwise_init
@@ -74,7 +78,7 @@ struct Freed(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
             writer.write("Retired")
 
 
-def _attempt_over(job: JobRecord) -> Bool:
+def attempt_over(job: JobRecord) -> Bool:
     """Whether the current attempt of `job` is over: it has ended, or it is
     queued again, which a job with a live allocation is only when that
     allocation is its previous attempt's, which a retry ended."""
@@ -164,7 +168,7 @@ def free_allocation[
     if freed == Freed.HostConfirmed:
         if job:
             ref record = job.value()
-            if not _attempt_over(record) and not record.cancel_requested:
+            if not attempt_over(record) and not record.cancel_requested:
                 raise JobStoreError.not_releasable(id.copy())
             reason = reason_of(record)
         else:
@@ -172,7 +176,60 @@ def free_allocation[
             # stays as history; such a job ended long ago, and how is in no
             # row any longer.
             reason = EndReason.Exited
-    return jobs.free(id, reason)
+    var beside = HistoryBeside(job^)
+    return jobs.free_with(id, reason, beside)
+
+
+def answer_retired[
+    S: Store, I: IdSource
+](jobs: JobStore[S, I], host: HostId, id: JobId) raises JobStoreError:
+    """Answers the host `host` retiring the job `id`.
+
+    The host was told to stop a job it does not hold, and that answer counts as stopped and gone (design
+    section 5.3, the cancel bullets, and section 8, row 38). When the job's
+    live allocation is on `host`:
+
+    - a job with a cancel intent that has not ended becomes cancelled and its
+      allocation freed in one commit, so the host is not left booked and the
+      job is never started after;
+    - a job that has ended (a start timeout, say), or whose attempt there a
+      retry ended, has its allocation freed, as on any confirmation.
+
+    Anything else (an id the store does not know, an allocation freed or on
+    another host, a job neither ended nor asked to cancel) is left as it is:
+    nothing is revived or made.
+
+    Raises what `cancel_and_free` and `free_allocation` raise."""
+    var job = jobs.get_job(id)
+    var allocation = jobs.get_allocation(id)
+    if not job or not allocation:
+        return
+    ref held = allocation.value()
+    if held.host != host or held.step == AllocationStep.Freed:
+        return
+    ref record = job.value()
+    if attempt_over(record):
+        _ = free_allocation(jobs, id, Freed.HostConfirmed)
+    elif record.cancel_requested:
+        cancel_and_free(jobs, record)
+
+
+def cancel_and_free[
+    S: Store, I: IdSource
+](jobs: JobStore[S, I], job: JobRecord) raises JobStoreError:
+    """Ends `job`, which has a cancel intent, as cancelled and frees its
+    allocation in one commit, with the allocation's usage history row: the end
+    of a job whose host holds no container for it (a start never delivered, a
+    whole-host prepare that has ended).
+
+    Raises what `JobStore.end_and_free_with` raises."""
+    var beside = HistoryBeside(Optional[JobRecord](job.copy()))
+    _ = jobs.end_and_free_with(
+        job.id,
+        JobEnd.cancelled(Optional[Int32](), Output()),
+        EndReason.Cancelled,
+        beside,
+    )
 
 
 def lose_on_absent[
@@ -180,19 +237,23 @@ def lose_on_absent[
 ](jobs: JobStore[S, I], id: JobId) raises JobStoreError -> Optional[JobRecord]:
     """Answers the provider reading the host of the job `id`'s live allocation
     absent (design section 6.3): a job that has not ended becomes lost and its
-    allocation is freed for `Freed.ProviderAbsent` in one commit, whatever the
-    job's cancel intent (lost wins: no host report exists, and the record keeps
-    the intent). A job that has ended, one queued again whose previous attempt
-    the allocation held, and one whose row was deleted at its retention end,
-    keep what they have and only the allocation is freed. Returns the job this
-    call made lost, if it made one.
+    allocation is freed for `Freed.ProviderAbsent` in one commit, with the
+    allocation's usage history row, whatever the job's cancel intent (lost
+    wins: no host report exists, and the record keeps the intent). A job that
+    has ended, one queued again whose previous attempt the allocation held, and
+    one whose row was deleted at its retention end, keep what they have and
+    only the allocation is freed. Returns the job this call made lost, if it
+    made one.
 
-    Raises what `JobStore.end_and_free` and `free_allocation` raise."""
+    Raises what `JobStore.end_and_free_with` and `free_allocation` raise."""
     var job = jobs.get_job(id)
-    if not job or _attempt_over(job.value()):
+    if not job or attempt_over(job.value()):
         _ = free_allocation(jobs, id, Freed.ProviderAbsent)
         return Optional[JobRecord]()
-    var done = jobs.end_and_free(id, JobEnd.lost(), EndReason.HostAbsent)
+    var beside = HistoryBeside(job.copy())
+    var done = jobs.end_and_free_with(
+        id, JobEnd.lost(), EndReason.HostAbsent, beside
+    )
     # A job another writer ended between the read and the commit keeps that
     # end.
     if done[0].state == JobState.Lost:

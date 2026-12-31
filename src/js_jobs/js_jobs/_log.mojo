@@ -30,17 +30,20 @@ from sync import SpinMutex
 
 @fieldwise_init
 struct LogLevel(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
-    """How loudly a line speaks: `LogLevel.Warn` or `LogLevel.Info`."""
+    """How loudly a line speaks: `LogLevel.Warn`, `LogLevel.Info` or `LogLevel.Error`."""
 
     var _v: UInt8
 
     comptime Warn = LogLevel(_v=0)
     comptime Info = LogLevel(_v=1)
+    comptime Error = LogLevel(_v=2)
 
     def name(self) -> String:
-        """`WARN` or `INFO`, as tracing writes the level."""
+        """`WARN`, `INFO` or `ERROR`, as tracing writes the level."""
         if self._v == 0:
             return "WARN"
+        if self._v == 2:
+            return "ERROR"
         return "INFO"
 
     def __eq__(self, other: Self) -> Bool:

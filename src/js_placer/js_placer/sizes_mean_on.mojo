@@ -6,7 +6,8 @@
 # made of.
 #
 # The port of the `impl JobSizes` of crates/js-sched-placer/src/sizes_mean.rs
-# (`mean_memory_under`, `class_mean_memory_of`, `cold_memory_on`) and, from
+# (`mean_memory_under`, `measured_memory`, `class_mean_memory_of`,
+# `class_max_memory_of`, `cold_memory_on`) and, from
 # sizes.rs, `set_bounds`, `size_of`, `cold_memory`, `cpu_of` and
 # `cold_cpu`.
 #
@@ -212,44 +213,65 @@ def mean_memory_under(sizes: JobSizes, keys: MeanKeys, day: Day, bounds: Bounds)
     return _mean_in(sizes, sizes.summaries, keys, day, bounds)
 
 
+def _chain(keys: MeanKeys) -> List[Key]:
+    """The classes a job's flat memory is read from, in order: its own, its
+    target class, its target kind class, its fallback and its client's."""
+    var chain = List[Key]()
+    chain.append(keys.own.copy())
+    if keys.target:
+        chain.append(keys.target.value().copy())
+    if keys.target_kind:
+        chain.append(keys.target_kind.value().copy())
+    if keys.fallback:
+        chain.append(keys.fallback.value().copy())
+    chain.append(keys.client.copy())
+    return chain^
+
+
 def _mean_in(
     sizes: JobSizes, ref summaries: Summaries, keys: MeanKeys, day: Day, bounds: Bounds
 ) -> UInt64:
     """The mean memory a host's memory sum charges `keys`' job flat on `day`
-    under `bounds`: its own class's mean held at the host's memory, else its
-    target class's, its target kind class's, its fallback's or its client's mean
-    when that is below the host's memory, else the cold memory of its operating
+    under `bounds`: the figure of the first class of its chain (its own class,
+    its target class, its target kind class, its fallback and its client's) that
+    measured one (`_measured_in`), else the cold memory of its operating
     system."""
-    var own = summaries.mean_memory(keys.own, day)
-    if own:
-        if own.value() > bounds.host_memory:
-            return bounds.host_memory
-        return own.value()
-    if keys.target:
-        var found = _stand_in(summaries, keys.target.value(), day, bounds)
+    var chain = _chain(keys)
+    for i in range(len(chain)):
+        var found = _measured_in(summaries, keys, chain[i], day, bounds)
         if found:
             return found.value()
-    if keys.target_kind:
-        var found = _stand_in(summaries, keys.target_kind.value(), day, bounds)
-        if found:
-            return found.value()
-    if keys.fallback:
-        var found = _stand_in(summaries, keys.fallback.value(), day, bounds)
-        if found:
-            return found.value()
-    var found = _stand_in(summaries, keys.client, day, bounds)
-    if found:
-        return found.value()
     return cold_memory_on(sizes, keys.os, bounds)
 
 
-def _stand_in(ref summaries: Summaries, key: Key, day: Day, bounds: Bounds) -> Optional[UInt64]:
-    """The mean memory of `key` when it is below the most bookable memory a
-    host has."""
+def _measured_in(
+    ref summaries: Summaries, keys: MeanKeys, key: Key, day: Day, bounds: Bounds
+) -> Optional[UInt64]:
+    """The flat figure the class `key`, one of the classes `keys` name, gives on
+    `day` under `bounds`: the plain mean of its last 32 memory samples, held at
+    the most memory a host has for the job's own class and only below that
+    memory for any other. None when its fresh summary holds no such figure."""
     var mean = summaries.mean_memory(key, day)
-    if mean and mean.value() >= bounds.host_memory:
+    if not mean:
+        return Optional[UInt64]()
+    if key == keys.own:
+        if mean.value() > bounds.host_memory:
+            return Optional[UInt64](bounds.host_memory)
+        return mean^
+    if mean.value() >= bounds.host_memory:
         return Optional[UInt64]()
     return mean^
+
+
+def measured_memory(
+    sizes: JobSizes, keys: MeanKeys, key: Key, day: Day, bounds: Bounds
+) -> Optional[UInt64]:
+    """The flat figure the class `key`, one of the classes `keys` name, gives on
+    `day` under `bounds` (`_measured_in`), from the history a job is sized from:
+    None when no run of the class measured a memory the job may be charged."""
+    if sizes.held:
+        return _measured_in(sizes.held.value().interim, keys, key, day, bounds)
+    return _measured_in(sizes.summaries, keys, key, day, bounds)
 
 
 def class_mean_memory_of(sizes: JobSizes, key: Key, day: Day) -> Optional[UInt64]:
@@ -258,3 +280,13 @@ def class_mean_memory_of(sizes: JobSizes, key: Key, day: Day) -> Optional[UInt64
     if sizes.held:
         return sizes.held.value().interim.mean_memory(key, day)
     return sizes.summaries.mean_memory(key, day)
+
+
+def class_max_memory_of(sizes: JobSizes, key: Key, day: Day) -> Optional[UInt64]:
+    """The largest of the last 32 memory samples of the class `key` on `day`, in
+    bytes (`Summaries.max_memory`), from the level the mean reads and the history
+    a job is sized from: the figure a job whose memory chain ends at the class is
+    charged."""
+    if sizes.held:
+        return sizes.held.value().interim.max_memory(key, day)
+    return sizes.summaries.max_memory(key, day)
