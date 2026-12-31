@@ -32,12 +32,14 @@
 //! runs. When no kept run is `t` long the job has outlived all of them and has no curve.
 //!
 //! [`ClassCurve::stand_in_at`] reads the curve for a job whose own class has kept no run, which the
-//! class stands in for (its target class, target kind class or kind): each point is the
-//! nearest-rank 90th percentile ([`crate::STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th smallest)
-//! of the figures of the kept runs that reached it, unweighted, for CPU as for memory, the runs
-//! that had ended left out as above. Of ten runs at a point, eight at 2 GiB and two at 20 GiB, a
-//! new job is charged 20 GiB there, where their mean is 5.6 GiB. A point's figure is still the
-//! same whatever the age of the job it is read for.
+//! class stands in for (its target class, target kind class or kind): the same points over the
+//! same runs, the runs that had ended left out as above, with the nearest-rank 90th percentile
+//! ([`crate::STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th smallest) of the runs' figures, unweighted,
+//! in place of their weighted mean. A CPU point is the percentile over the runs still running
+//! there; a memory point the largest, over the lengths the kept runs reach past it, of the
+//! percentile over the runs at least that long. Of ten runs at a point, eight at 2 GiB and two at
+//! 20 GiB, a new job is charged 20 GiB there, where their mean is 5.6 GiB. A point's figure is
+//! still the same whatever the age of the job it is read for.
 //!
 //! [`ClassCurve::at_ended0`] reads the curve as placement once did: a job of age `t` is the mean
 //! over the kept runs at least `t` long, a run that ended counting 0 at each point past its end.
@@ -139,11 +141,12 @@ impl ClassCurve {
     }
 
     /// The curve of a job `age_ms` old whose own class has kept no run, which this class stands in
-    /// for (the module docs): from the point the job is in on, each point the nearest-rank
-    /// [`STAND_IN_PERMILLE`]th percentile (the `ceil(0.9 x n)`-th smallest) of the figures of the
-    /// kept runs that reached it, the runs that had ended left out, for CPU as for memory, with no
-    /// weight. It ends where the longest run ends. `None` when no kept run is `age_ms` long: the
-    /// job has outlived every one.
+    /// for (the module docs): from the point the job is in on, each point read over the kept runs
+    /// that reached it, the runs that had ended left out, with no weight: for CPU their
+    /// nearest-rank [`STAND_IN_PERMILLE`]th percentile (the `ceil(0.9 x n)`-th smallest), for
+    /// memory the largest such percentile over the runs at least as long as one of them. It ends
+    /// where the longest run ends. `None` when no kept run is `age_ms` long: the job has outlived
+    /// every one.
     #[must_use]
     pub fn stand_in_at(&self, age_ms: u64) -> Option<JobCurve> {
         if self.runs.iter().all(|run| run.length_ms < age_ms) {
@@ -151,27 +154,37 @@ impl ClassCurve {
         }
         let period_ms = u64::from(self.period_secs) * 1_000;
         let first = usize::try_from(age_ms / period_ms).unwrap_or(usize::MAX);
-        let last = self.runs.iter().map(|run| run.points.len()).max();
-        let values = (first..last.unwrap_or(0))
-            .map(|point| self.percentile_of(point, STAND_IN_PERMILLE))
+        let mut longest_first: Vec<&CurveRun> = self.runs.iter().collect();
+        longest_first.sort_by_key(|run| std::cmp::Reverse(run.points.len()));
+        let last = longest_first.first().map_or(0, |run| run.points.len());
+        let values = (first..last)
+            .map(|point| self.stand_in_of(&longest_first, point))
             .collect();
         Some(JobCurve::new(period_ms, age_ms % period_ms, values))
     }
 
-    /// The nearest-rank `permille`th percentile of point `point` over the kept runs that reached
-    /// it, rounded to the nearest (half up) in the output unit; 0 when no run reached it.
-    fn percentile_of(&self, point: usize, permille: usize) -> u64 {
-        let mut figures: Vec<u128> = self
-            .runs
-            .iter()
-            .filter_map(|run| run.points.get(point))
-            .map(|held| self.figure(*held))
-            .collect();
-        figures.sort_unstable();
-        // The rank is 0 only for no run, where the empty list has nothing at 0 either.
-        let rank = (figures.len() * permille).div_ceil(1000);
-        let figure = figures.get(rank.saturating_sub(1)).copied().unwrap_or(0);
-        rounded(figure, 1)
+    /// Point `point` of a stand-in's curve over `longest_first` (the kept runs, longest first):
+    /// for CPU the percentile over the runs that reached it, for memory the largest percentile over
+    /// the lengths those runs reach past the point, each over the runs at least that long; 0 when
+    /// no run reached it.
+    fn stand_in_of(&self, longest_first: &[&CurveRun], point: usize) -> u64 {
+        // The figures of the runs read so far, kept sorted: one pass, a run inserted at a time.
+        let mut figures: Vec<u128> = Vec::new();
+        let mut most = 0;
+        for (at, run) in longest_first.iter().enumerate() {
+            let Some(held) = run.points.get(point) else {
+                break;
+            };
+            let figure = self.figure(*held);
+            figures.insert(figures.partition_point(|&other| other <= figure), figure);
+            let next = longest_first.get(at + 1);
+            let length_ends = next.is_none_or(|next| next.points.len() != run.points.len());
+            let reach_ends = next.is_none_or(|next| next.points.len() <= point);
+            if reach_ends || (length_ends && self.reads_longest()) {
+                most = most.max(percentile_of(&figures));
+            }
+        }
+        most
     }
 
     /// The curve of a job `age_ms` old: each point read over the kept runs that reached it
@@ -273,6 +286,14 @@ impl ClassCurve {
             Combine::Max => (point.num << 20) << FRACTION_BITS,
         }
     }
+}
+
+/// The nearest-rank [`STAND_IN_PERMILLE`]th percentile of `sorted` (the `ceil(0.9 x n)`-th
+/// smallest), rounded to the nearest (half up) in the output unit; 0 for an empty list.
+fn percentile_of(sorted: &[u128]) -> u64 {
+    // The rank is 0 only for an empty list, which has nothing at 0 either.
+    let rank = (sorted.len() * STAND_IN_PERMILLE).div_ceil(1000);
+    rounded(sorted.get(rank.saturating_sub(1)).copied().unwrap_or(0), 1)
 }
 
 /// `total` over `weight` (each in [`FRACTION_BITS`] fraction bits), rounded to the nearest, half up.

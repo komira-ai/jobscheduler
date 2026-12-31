@@ -1,7 +1,8 @@
 //! A job whose own class has kept no run, under `--placement-curves on`, is charged by the curve of
 //! the class it is read by (its target class here) at the 90th percentile of that class's kept runs
-//! still running at each point (the nearest rank: the `ceil(0.9 x n)`-th smallest), not their
-//! recency-weighted mean.
+//! (the nearest rank: the `ceil(0.9 x n)`-th smallest), not their recency-weighted mean: at each
+//! point, the largest, over the lengths the runs reach past it, of that percentile over the runs at
+//! least that long.
 //!
 //! The rig: a target whose ten compiles each ran under a key of their own for 600 s, eight of them
 //! at 2 GiB throughout and two at 2 GiB for 400 s and 20 GiB from then on. A new compile of the

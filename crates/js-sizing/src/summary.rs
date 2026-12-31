@@ -51,8 +51,8 @@ pub(crate) const PEAK_PERMILLE: usize = 950;
 /// `ceil(0.9 x n)`-th smallest), of its last 32 memory samples
 /// ([`Summaries::stand_in_memory`](crate::Summaries::stand_in_memory)), of its runs' mean CPU
 /// ([`Summaries::stand_in_cpu`](crate::Summaries::stand_in_cpu)) and, at each point of its curve,
-/// of its kept runs still running there
-/// ([`ClassCurve::stand_in_at`](crate::ClassCurve::stand_in_at)).
+/// of its kept runs still running there, for memory the largest such percentile over the runs at
+/// least as long as one of them ([`ClassCurve::stand_in_at`](crate::ClassCurve::stand_in_at)).
 pub const STAND_IN_PERMILLE: usize = 900;
 /// The fewest of a key's last 32 CPU samples that must carry a peak before its tail is
 /// judged: below it the key books the median of its means, whatever its peaks.

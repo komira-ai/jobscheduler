@@ -123,8 +123,9 @@ The terms:
 
 Jobs charged without a curve of their own class:
 - **A job that names its memory** is charged what it named, for its life.
-- **A job whose class has no kept run** is charged its target class's curve, read at each point at the 90th percentile
-  of the target's kept runs still running there rather than their mean, when its target
+- **A job whose class has no kept run** is charged its target class's curve, read at the 90th percentile of the
+  target's kept runs rather than their mean (at each point, the largest, over the lengths the runs reach past it, of that
+  percentile over the runs at least that long), when its target
   class has a kept run (section 3.4, step G), and by its kind's from where that ends when the kind's lasts longer
   ([curve-sum.md](curve-sum.md), section 3), else its kind's curve (the class its `size-fallback` label names) when the
   kind has one and `--placement-kind-curves` is `on`, the default. Else it is charged `f_j`, its class's flat figure
@@ -775,8 +776,9 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   class (section 3.4). Every run is taught to it: its peak to its ring, its memory series to its kept
   runs. A job whose own class has kept no memory run (and measured no memory figure: the bullet
   "When the profiles' bound drops a class" below) is charged its target class's rows as if they
-  were its class's, each point the 90th percentile of the target's runs still running there rather
-  than their weighted mean (`ClassCurve::stand_in_at`; the same for its kind's rows after them): tested by its mean row when queued (by its remaining row since step H), charged
+  were its class's, each point the largest, over the lengths the target's runs reach past it, of the 90th
+  percentile over the runs at least that long, rather than the largest weighted mean (`ClassCurve::stand_in_at`; the same
+  for its kind's rows after them): tested by its mean row when queued (by its remaining row since step H), charged
   its remaining row on a host, its own report carried ahead by their share. Its flat figure takes its target class's 90th
   percentile before its kind's (its target class's largest peak when that class ends its chain, as below). No margin, cap, floor or setting is added, and no new figure: the target's runs are what
   the job's sibling actions held at each age.

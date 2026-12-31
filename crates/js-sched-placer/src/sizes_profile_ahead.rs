@@ -6,10 +6,12 @@
 //! for CPU and, for memory, the largest mean over the runs at least as long as one of them, so
 //! what a job is charged at a moment of its age does not change as it ages. A curve of a class
 //! other than the job's own (its target class's, its target kind class's or its kind's, read
-//! because its own class has kept no run) stands in for it, and is read at each moment at the
-//! nearest-rank 90th percentile of the kept runs still running then, unweighted, for CPU as for
-//! memory ([`js_sizing::ClassCurve::stand_in_at`]): a new action is as likely to be one of its
-//! kin's heavy runs as one of their light ones. CPU in millicores,
+//! because its own class has kept no run) stands in for it, and is read unweighted at the
+//! nearest-rank 90th percentile ([`js_sizing::ClassCurve::stand_in_at`]): for CPU, at each moment,
+//! of the kept runs still running then; for memory, the largest, over the lengths the kept runs
+//! reach past the moment, of the 90th percentile over the runs at least that long, as the job's own
+//! class takes the largest weighted mean. A new action is as likely to be one of its kin's heavy
+//! runs as one of their light ones. CPU in millicores,
 //! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling.
 //!
 //! A CPU curve is the first that has kept a CPU run of the job's class's, its target class's (its

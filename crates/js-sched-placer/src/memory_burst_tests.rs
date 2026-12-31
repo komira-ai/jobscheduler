@@ -4,7 +4,8 @@
 //! from the nearest history that has one: its class's curve, its target class's, its kind's (the
 //! class its `size-fallback` label names, under `--placement-kind-curves on`, the default), and
 //! else its flat figure, for its life. A history of another class than the job's own is read at
-//! its 90th percentile, nearest rank (each point of a curve, the flat figure), with no margin.
+//! its 90th percentile, nearest rank (the flat figure; a curve's points as `stand_in_at` reads
+//! them), with no margin.
 //!
 //! The rig is the farm's case: Mojo coverage compiles of one library, `so`, each of a history key
 //! that has never run and of a target class (`so`'s coverage compiles) that has kept no run, so

@@ -12,8 +12,10 @@
 //!   measured a memory figure (a new action), its target class's curve, else its kind's (under
 //!   `--placement-kind-curves on`), each read from its age the same way, and whichever of them it
 //!   is read by followed past its end by the next of them that lasts longer (the target class's by
-//!   its kind's), each point of those the 90th percentile of the kept runs still running there,
-//!   not their mean; a job none of whose classes has a curve with a point at its age has its flat
+//!   its kind's), each point of those the largest, over the lengths the kept runs reach past it, of
+//!   the 90th percentile over the runs at least that long (a class's own curve takes the largest
+//!   weighted mean there), not the mean; a job none of whose classes has a curve with a point at
+//!   its age has its flat
 //!   figure for as long as it runs, with the figure of the job's own class the mean of its last 32
 //!   peaks and that of its target, target kind, kind, fallback or client class their 90th
 //!   percentile (nearest rank), no margin in either. A class of that chain that has kept no run but

@@ -545,10 +545,11 @@ class to its kind, the class its `size-fallback` label names (`sizing.md`, secti
     the kind.
   - Under `off`, no kind is taught and no kind curve is read.
 - **Read at the 90th percentile.** A curve of a class other than the job's own (its target class's, its target kind
-  class's or its kind's, read because the job's own class has kept no run) stands in for the job's: each point is the
-  nearest-rank 90th percentile (the `ceil(0.9 x n)`-th smallest, `js_sizing::STAND_IN_PERMILLE`) of what the kept runs
-  still running there used, unweighted, for CPU and for memory (`ClassCurve::stand_in_at`), not their recency-weighted
-  mean. Which runs are kept, the survivor rule (a run counts only at the points it reached), the 128 points of one period
+  class's or its kind's, read because the job's own class has kept no run) stands in for the job's, read unweighted at the
+  nearest-rank 90th percentile (the `ceil(0.9 x n)`-th smallest, `js_sizing::STAND_IN_PERMILLE`; `ClassCurve::stand_in_at`),
+  not at the recency-weighted mean. A CPU point is that percentile of what the kept runs still running there used. A memory
+  point is the largest, over the lengths the kept runs reach past it, of that percentile over the runs at least that long, as
+  a class's own memory curve takes the largest weighted mean. Which runs are kept, the survivor rule (a run counts only at the points it reached), the 128 points of one period
   and the time-aligned sum of the packing rule are as for a class's own curve. Of ten runs of a target, eight at one core
   and two that rise to 40 cores at 200 s, a new action of the target is predicted 40 cores from 200 s, where the mean is
   8.8 (`crates/js-sched-placer/src/curve_stand_in_tests.rs`; the memory case is

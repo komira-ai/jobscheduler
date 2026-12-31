@@ -51,10 +51,12 @@ in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one r
 for a class that has a run.
 
 A class's curve read for a job of another class, whose own class has kept no run (its target class's, its target kind class's
-or its kind's), stands in for the job's and is read otherwise: point `j` is the nearest-rank 90th percentile (the
-`ceil(0.9 x n)`-th smallest) of point `j` of the kept runs that reached it, unweighted, for CPU and for memory
-(`ClassCurve::stand_in_at`; [sizing.md](sizing.md), 7.8). The survivor rule, the period and the rounding are as above, and the
-figure at a point is still the same whatever the age of the job.
+or its kind's), stands in for the job's and is read otherwise, unweighted, at the nearest-rank 90th percentile (the
+`ceil(0.9 x n)`-th smallest; `ClassCurve::stand_in_at`; [sizing.md](sizing.md), 7.8). Point `j` of its CPU curve is that
+percentile of point `j` of the kept runs that reached it. Point `j` of its memory curve is the largest, over the lengths `L`
+the kept runs reach past `j`, of that percentile of point `j` over the runs at least `L` long, the rule the class's own memory
+curve uses with the 90th percentile in place of the weighted mean. The survivor rule, the period and the rounding are as above,
+and the figure at a point is still the same whatever the age of the job.
 
 The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
 past the last point any kept run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are

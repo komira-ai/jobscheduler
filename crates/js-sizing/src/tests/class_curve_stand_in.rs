@@ -1,6 +1,7 @@
 //! A class's curve read for a job of another class with no run of its own
 //! ([`ClassCurve::stand_in_at`]): each point the nearest-rank 90th percentile of the kept runs
-//! still running there, unweighted, for CPU as for memory.
+//! still running there, unweighted; for memory, the largest such percentile over the runs at least
+//! as long as one of them.
 
 use super::*;
 
@@ -85,20 +86,43 @@ fn a_stand_in_point_is_the_ceiling_of_nine_tenths_of_its_runs() {
 }
 
 /// Asserts a point is over the runs still running there, and a job that has outlived every run
-/// has no curve: of nine 2 s runs at 1 GiB and one 40 s run at 46.5 GiB, a new job is predicted
-/// 1 GiB for 2 s (the 9th smallest of ten) and 46.5 GiB from then to 40 s (the one run left);
-/// a job 41 s old has none. Catches a run that ended counted 0, or counted at its last point.
+/// has no curve: of nine 2 s CPU runs at one core and one 40 s run at 40 cores, a new job is
+/// predicted 1,000 m for 2 s (the 9th smallest of ten) and 40,000 m from then to 40 s (the one run
+/// left); a job 41 s old has none. Catches a run that ended counted 0, which put the 9th smallest
+/// of ten at 0 past the short runs' end, or counted at its last point.
 #[test]
 fn a_stand_in_point_leaves_out_the_runs_that_ended() {
-    let (short, long) = (vec![1_024u32; 2], vec![47_616u32; 40]);
+    let (short, long) = (vec![16u32; 2], vec![640u32; 40]);
     let mut runs: Vec<(RunSeries<'_>, u64)> = (0..9).map(|_| (whole(&short, 1), E)).collect();
+    runs.push((whole(&long, 1), E));
+    let curve = curve_of(CPU_UNIT, &runs, E);
+    let new = curve.stand_in_at(0).expect("a curve");
+    let mut want = points(2, 1_000);
+    want.extend(points(38, 40_000));
+    assert_eq!(new.values(), want.as_slice());
+    assert_eq!(curve.stand_in_at(41_000), None);
+}
+
+/// Asserts a memory point is the largest, over the lengths the runs reach past it, of the 90th
+/// percentile over the runs at least that long: of eighteen 2 s runs at 1 GiB, one 20 s run at
+/// 10 GiB and one 40 s run at 1 GiB, a new job is predicted 10 GiB for 20 s (the 90th percentile
+/// of the two runs at least 20 s long; that of all twenty, the 18th smallest, is 1 GiB) and 1 GiB
+/// from then to 40 s, where the class's own reading is the mean of those two, 5.5 GiB, for 20 s.
+/// Catches a memory stand-in read over all the runs still running alone, which charged a new job
+/// 1 GiB for its first 2 s.
+#[test]
+fn a_stand_in_memory_point_is_the_largest_90th_percentile_over_the_runs_lengths() {
+    let (short, middle, long) = (vec![1_024u32; 2], vec![10_240u32; 20], vec![1_024u32; 40]);
+    let mut runs: Vec<(RunSeries<'_>, u64)> = (0..18).map(|_| (whole(&short, 1), E)).collect();
+    runs.push((whole(&middle, 1), E));
     runs.push((whole(&long, 1), E));
     let curve = curve_of(MEMORY_UNIT, &runs, E);
     let new = curve.stand_in_at(0).expect("a curve");
-    let mut want = points(2, GIB);
-    want.extend(points(38, 47_616 * MIB));
+    let mut want = points(20, 10 * GIB);
+    want.extend(points(20, GIB));
     assert_eq!(new.values(), want.as_slice());
-    assert_eq!(curve.stand_in_at(41_000), None);
+    let own = curve.at(0).expect("a curve");
+    assert_eq!(own.value_at(0), 11 * GIB / 2, "(10 + 1) / 2 GiB");
 }
 
 /// Asserts the runs weigh alike: two heavy runs that ended four half-lives before eight light ones
