@@ -93,7 +93,11 @@ fn a_stand_in_point_is_the_ceiling_of_nine_tenths_of_its_runs() {
 /// predicted 40,000 m for 2 s (the 9th smallest of ten, above their mean, 36,100 m) and 1,000 m
 /// from then to 40 s (the one run left); a job 41 s old has none. Catches a run that ended
 /// counted at its last point, which kept the 9th smallest of ten at 40,000 m past the short
-/// runs' end.
+/// runs' end. And of eight 2 s runs at one core and two 40 s runs, one at one core and one at 40,
+/// a new job is predicted their mean, 4,900 m, for 2 s (the 9th smallest of ten is 1,000 m) and
+/// the 2nd smallest of the two left, 40,000 m, after (their mean is 20,500 m). Catches an ended
+/// run counted 0 (the 9th smallest of ten would be 1,000 m, the point their mean) or at its last
+/// point.
 #[test]
 fn a_stand_in_point_leaves_out_the_runs_that_ended() {
     let (short, long) = (vec![640u32; 2], vec![16u32; 40]);
@@ -105,6 +109,17 @@ fn a_stand_in_point_leaves_out_the_runs_that_ended() {
     want.extend(points(38, 1_000));
     assert_eq!(new.values(), want.as_slice());
     assert_eq!(curve.stand_in_at(41_000), None);
+
+    let (light, heavy) = (vec![16u32; 40], vec![640u32; 40]);
+    let (short, mut runs) = (vec![16u32; 2], Vec::new());
+    runs.extend((0..8).map(|_| (whole(&short, 1), E)));
+    runs.extend([(whole(&light, 1), E), (whole(&heavy, 1), E)]);
+    let new = curve_of(CPU_UNIT, &runs, E)
+        .stand_in_at(0)
+        .expect("a curve");
+    let mut want = points(2, 4_900);
+    want.extend(points(38, 40_000));
+    assert_eq!(new.values(), want.as_slice());
 }
 
 /// Asserts a memory point is the largest, over the lengths the runs reach past it, of the 90th

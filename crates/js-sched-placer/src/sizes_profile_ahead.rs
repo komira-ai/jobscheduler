@@ -269,8 +269,9 @@ impl JobSizes {
     }
 
     /// The curve of the kind of a job of `keys` when none of the job's class, its target class and
-    /// its target kind class has a CPU curve and its kind has one, read at age 0 at the 90th
-    /// percentile of its runs ([`js_sizing::ClassCurve::stand_in_at`]), while kinds are
+    /// its target kind class has a CPU curve and its kind has one, read at age 0 at the larger
+    /// of the 90th percentile of its runs and their weighted mean at each point
+    /// ([`js_sizing::ClassCurve::stand_in_at`]), while kinds are
     /// taught ([`KindCurves::Off`] teaches none): the curve a job falls back to under
     /// [`KindCurves::On`] and the one a placement records beside the flat booking under
     /// [`KindCurves::Shadow`]. `None` while no host's bounds are known.

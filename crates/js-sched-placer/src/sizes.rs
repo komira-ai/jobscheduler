@@ -59,10 +59,11 @@
 //!   books all of that memory: it waits for a host with nothing else on it.
 //! - **CPU.** The learned CPU of the class, else of its fallback class, else of the client's
 //!   whole history (the first with a CPU sample): the median of its runs' mean CPU (CPU time
-//!   over wall time; the nearest-rank 50th percentile) for its own class and the 90th for
-//!   another ([`js_sizing::Summaries::stand_in_cpu`]), rounded up to a quarter core, and at
-//!   most a quarter of the most cores a host has; the cold CPU when none has a sample. A booking is a share of its
-//!   host's CPU, not a ceiling. Placement packs these bookings within the CPU slack and admits
+//!   over wall time; the nearest-rank 50th percentile) for its own class, and for another the
+//!   larger of that and the same booking at the 90th percentile of the means
+//!   ([`js_sizing::Summaries::stand_in_cpu`]), rounded up to a quarter core, and at most a
+//!   quarter of the most cores a host has; the cold CPU when none has a sample. A booking is a
+//!   share of its host's CPU, not a ceiling. Placement packs these bookings within the CPU slack and admits
 //!   by the host's measured load, so a job's bursts above its mean are the load's to judge,
 //!   not its booking's, however far its runs' five-second peaks are above it
 //!   (`docs/design/sizing.md`, 7.11): the pack limit spreads a burst of its jobs.
