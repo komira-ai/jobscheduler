@@ -93,7 +93,6 @@ hyper-util 0.1.21 126820
 ident_case 1.0.1 3492
 indexmap 2.14.2 103014
 is_terminal_polyfill 1.70.2 7548
-itertools 0.13.0 146261
 itertools 0.14.0 152715
 itoa 1.0.18 15935
 lazy_static 1.5.1 13937
