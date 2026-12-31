@@ -174,11 +174,11 @@ struct _Tag(CapacityProvider, Copyable, Movable):
 
     def payload_limit(self) -> Int:
         self._note("payload_limit")
-        return 100 * (1 + (ord(self.tag) - ord("a")))
+        return 100 * (1 + (Int(self.tag.as_bytes()[0]) - ord("a")))
 
     def acquire(self, request: AcquireRequest) -> Acquired:
         self._note("acquire:" + String(request.acquire))
-        return Acquired.Deferred(UInt64(1 + (ord(self.tag) - ord("a"))))
+        return Acquired.Deferred(UInt64(1 + (Int(self.tag.as_bytes()[0]) - ord("a"))))
 
     def list(self) raises ProviderError -> List[Held]:
         self._note("list")

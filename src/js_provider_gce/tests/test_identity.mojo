@@ -113,13 +113,13 @@ def _is(found: Optional[IdentityClaims], want: IdentityClaims) -> Bool:
 
 def _rsplit_dot(text: String) -> Tuple[String, String]:
     """The text before the last dot and the text after it."""
-    var at = text.rfind(".")
+    var at = text.rfind(".").or_else(-1)
     return (String(text[byte=:at]), String(text[byte = at + 1 :]))
 
 
 def _split_dot(text: String) -> Tuple[String, String]:
     """The text before the first dot and the text after it."""
-    var at = text.find(".")
+    var at = text.find(".").or_else(-1)
     return (String(text[byte=:at]), String(text[byte = at + 1 :]))
 
 

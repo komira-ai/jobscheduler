@@ -256,7 +256,7 @@ def _settings_refusal(error: SettingsError) -> Refused:
     """The refusal of a catalog setting: the error's text starts with the key it
     names."""
     var text = String(error)
-    var at = text.find(": ")
+    var at = text.find(": ").or_else(-1)
     if at < 0:
         return Refused(String(), String())
     return Refused(String(text[byte=:at]), String(text[byte = at + 2 :]))

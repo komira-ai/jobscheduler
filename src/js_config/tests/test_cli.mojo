@@ -484,7 +484,7 @@ def _beside() -> List[String]:
 
 
 def _flag_of(arg: String) -> String:
-    var eq = arg.find("=")
+    var eq = arg.find("=").or_else(-1)
     if eq < 0:
         return arg.copy()
     return String(arg[byte=0:eq])

@@ -106,7 +106,7 @@ def _count(n: Int) -> UInt32:
 
 def _id_part(reference: String) -> String:
     """The text after the last `/` of `reference`, or all of it."""
-    return String(reference[byte = reference.rfind("/") + 1 :])
+    return String(reference[byte = reference.rfind("/").or_else(-1) + 1 :])
 
 
 struct Records(Movable):

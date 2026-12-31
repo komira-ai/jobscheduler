@@ -118,8 +118,8 @@ def test_an_offer_with_an_accelerator_round_trips_through_the_record() raises:
     keys.append("os")
     keys.append("arch")
     keys.append("exec")
-    var at = text.find('"offer": {')
-    var close = text.find("}", at)
+    var at = text.find('"offer": {').or_else(-1)
+    var close = text.find("}", at).or_else(-1)
     var body = String(text[byte=at:close])
     var seen = 0
     for key in keys:

@@ -40,7 +40,7 @@ struct Credentials(Copyable, Equatable, Movable, Writable):
             `OciError` of kind `CREDENTIALS` saying which rule the text
             breaks, and never holding it.
         """
-        var user_bad = user.byte_length() == 0 or user.find(":") >= 0 or _has_control(user)
+        var user_bad = user.byte_length() == 0 or user.find(":").or_else(-1) >= 0 or _has_control(user)
         var password_bad = password.byte_length() == 0 or _has_control(password)
         if user_bad:
             raise credentials_error("the user name is empty or holds a colon or a control character")

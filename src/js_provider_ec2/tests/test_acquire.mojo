@@ -377,7 +377,7 @@ def test_the_boot_payload_is_delivered_as_rendered() raises:
     var texts: List[String] = [shown, String(answer), String(sent[0].user_data), String(sent[0])]
     for text in texts:
         for secret in ["MARKER", "JS_JOIN_TOKEN", "#!/bin/sh"]:
-            assert_equal(text.find(secret), -1, text)
+            assert_equal(text.find(secret).or_else(-1), -1, text)
     assert_equal(String(sent[0].user_data), "UserData(" + String(len(rendered.as_bytes())) + " bytes)")
 
 

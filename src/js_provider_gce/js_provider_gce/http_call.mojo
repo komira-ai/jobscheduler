@@ -157,7 +157,10 @@ def _exchange(mut inner: _Inner, billing: Bool, method: String, path: String, qu
     var outcome = _Outcome()
     var token: String
     try:
-        token = inner.tokens.access_token()
+        # The token's call runs on a runtime of its own; the request below has another.
+        var token_rt = Rt.new(NoopSink(_placeholder=UInt8(0)))
+        ref token_reactor = token_rt.reactor()
+        token = inner.tokens.access_token[Rt](token_reactor)
     except e:
         outcome.error = Optional[ApiError](token_failure(String(e)))
         return outcome^

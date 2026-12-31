@@ -362,7 +362,7 @@ def test_the_removed_pool_config_flag_is_refused_whatever_its_value() raises:
         _refusal(_plus(["--pool-config", "/no/such/file"]), files),
         POOL_CONFIG_REFUSED,
     )
-    assert_equal(String(POOL_CONFIG_REFUSED).find("hosts.toml"), -1)
+    assert_equal(String(POOL_CONFIG_REFUSED).find("hosts.toml").or_else(-1), -1)
 
 
 def test_the_removed_pool_config_flag_is_refused_beside_config() raises:

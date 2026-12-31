@@ -290,7 +290,7 @@ def _line_of(block: Block, key: String) -> Int:
             break
     if at < 0:
         for i in range(len(block.body)):
-            if block.body[i].find(key) >= 0:
+            if block.body[i].find(key).or_else(-1) >= 0:
                 at = i
                 break
     if at < 0:
@@ -407,11 +407,11 @@ def check_page(file: String, text: String) raises -> PageResult:
             if refusal:
                 var message = refusal.value().copy()
                 var marker = String("unknown field `")
-                var at = message.find(marker)
+                var at = message.find(marker).or_else(-1)
                 if at >= 0:
                     var from_ = at + marker.byte_length()
                     var rest = String(message[byte=from_:])
-                    var stop = rest.find("`")
+                    var stop = rest.find("`").or_else(-1)
                     var key = String(rest[byte=0:stop]) if stop >= 0 else rest.copy()
                     var line = _line_of(block, key)
                     result.failures.append(

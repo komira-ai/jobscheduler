@@ -88,7 +88,7 @@ struct Split(Copyable, Movable):
 def split_once(text: String, sep: String) -> Optional[Split]:
     """`str::split_once`: the text before and after the first `sep`, or None
     when it holds none."""
-    var at = text.find(sep)
+    var at = text.find(sep).or_else(-1)
     if at < 0:
         return None
     return Optional[Split](

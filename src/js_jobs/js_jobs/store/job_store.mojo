@@ -173,7 +173,7 @@ from ..keys import SCHEMA
 from ._io import get_row, now as _now, txn_plain
 from .core import EndRecorder, SCHEMA_VERSION, _Core
 from .ends import tell_ends as _tell_ends
-from .guard import guarded as _guarded, guarded_absent as _guarded_absent
+from .`guard` import guarded as _guarded, guarded_absent as _guarded_absent
 from .indexing import first_open
 from .jobs import schema_of
 

@@ -222,7 +222,8 @@ def _made_id(mut state: _State, prefix: String) -> String:
     state.made += 1
     var digits = String(state.made)
     while digits.byte_length() < 4:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return prefix + digits
 
 
@@ -294,7 +295,8 @@ def _launch(mut state: _State, request: LaunchRequest, mut ids: List[InstanceId]
         state.launched += 1
         var digits = String(state.launched)
         while digits.byte_length() < 4:
-            digits = "0" + digits
+            var joined = "0" + digits
+            digits = joined^
         var id = InstanceId.made("fake" + digits)
         state.instances.append(
             Instance(

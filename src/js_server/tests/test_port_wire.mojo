@@ -215,11 +215,11 @@ struct _Calls(_ClientLeg):
         var token = Optional[String](String(TOKEN_CONFORMANCE))
         var submitted = _call(self.port, HttpMethod.post(), "/v1/jobs", token, String(SPEC))
         assert_equal(submitted.status, 201)
-        assert_true(submitted.body.find('"id":"j1"') >= 0, submitted.body)
-        assert_true(submitted.body.find('"state":"JOB_STATE_QUEUED"') >= 0, submitted.body)
+        assert_true(submitted.body.find('"id":"j1"').or_else(-1) >= 0, submitted.body)
+        assert_true(submitted.body.find('"state":"JOB_STATE_QUEUED"').or_else(-1) >= 0, submitted.body)
         var read = _call(self.port, HttpMethod.get(), "/v1/jobs/j1", token, String(""))
         assert_equal(read.status, 200)
-        assert_true(read.body.find('"id":"j1"') >= 0, read.body)
+        assert_true(read.body.find('"id":"j1"').or_else(-1) >= 0, read.body)
 
     def _a_request_with_no_token_or_a_wrong_one_is_401_with_an_empty_body(mut self) raises:
         var none = _call(self.port, HttpMethod.post(), "/v1/jobs", None, String(SPEC))

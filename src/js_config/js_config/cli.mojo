@@ -484,7 +484,7 @@ def given_flags(args: List[String], command: Command) -> List[String]:
         i += 1
         if not (arg.startswith("--") and arg.byte_length() > 2):
             continue
-        var eq = arg.find("=")
+        var eq = arg.find("=").or_else(-1)
         var name = String(arg[byte=2:]) if eq < 0 else String(arg[byte=2:eq])
         var at = -1
         for j in range(len(command.flags)):

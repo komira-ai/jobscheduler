@@ -343,7 +343,7 @@ def test_any_other_server_error_is_failed_with_its_description() raises:
     var said = "ERROR: duplicate key value violates unique constraint \"kv_pkey\" (SQLSTATE 23505)"
     assert_equal(Fail.pg(unique, False).into_store(), StoreError.failed(said))
     assert_equal(Fail.pg(unique, False).into_failed(), StoreError.failed(said))
-    assert_true(String(Fail.pg(unique, False).into_store()).find("SQLSTATE 23505") >= 0)
+    assert_true(String(Fail.pg(unique, False).into_store()).find("SQLSTATE 23505").or_else(-1) >= 0)
     var missing = _server("ERROR", "42P01", "relation \"kbf_state.kv\" does not exist")
     assert_equal(
         Fail.pg(missing, False).into_store(),

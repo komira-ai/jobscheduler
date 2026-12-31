@@ -57,7 +57,7 @@ struct ServerUrl(Copyable, Movable):
         var https = parts.scheme == "https"
         var web = https or parts.scheme == "http"
         var secure = https or _is_loopback(host)
-        var user = parts.authority.find("@") >= 0
+        var user = parts.authority.find("@").or_else(-1) >= 0
         var bare = (parts.path == "" or parts.path == "/") and not parts.has_query
         if web and secure and not user and bare:
             var port = _port_of(parts.authority)
@@ -388,7 +388,7 @@ def _groups(text: String) -> List[Int]:
     var pieces = text.split(":")
     for p in range(len(pieces)):
         var piece = String(pieces[p])
-        if piece.find(".") >= 0:
+        if piece.find(".").or_else(-1) >= 0:
             var v4 = _ipv4(piece)
             if len(v4) != 4 or p != len(pieces) - 1:
                 return [-1]
@@ -412,14 +412,14 @@ def _ipv6(text: String) -> List[Int]:
     """The eight groups of an IPv6 address, or an empty list when `text` is
     not one: groups of one to four hex digits, one `::` standing for a run of
     zero groups, an IPv4 address allowed last."""
-    var gap = text.find("::")
+    var gap = text.find("::").or_else(-1)
     var head = List[Int]()
     var tail = List[Int]()
     if gap < 0:
         head = _groups(text)
     else:
         var rest = String(text[byte=gap + 2 : text.byte_length()])
-        if rest.find("::") >= 0:
+        if rest.find("::").or_else(-1) >= 0:
             return List[Int]()
         head = _groups(String(text[byte=0:gap]))
         tail = _groups(rest)

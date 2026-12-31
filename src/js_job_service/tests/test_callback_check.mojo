@@ -116,7 +116,7 @@ def test_a_refusal_repeats_nothing_of_the_callback() raises:
     var url = _url("127.0.0.1")
     var got = _fault(_given(url, 31, None), AddressRule.default())
     assert_equal(got.status().message, "field: spec.callback.url: refused-address")
-    assert_false(got.status().message.find("receiver") >= 0)
+    assert_false(got.status().message.find("receiver").or_else(-1) >= 0)
 
 
 def _taken(given: CallbackMsg, rule: AddressRule) raises -> JobCallback:

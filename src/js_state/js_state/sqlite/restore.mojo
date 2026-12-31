@@ -28,7 +28,7 @@ from std.os.path import exists
 
 from ._sql import Connection
 from .error import SqliteError
-from .guard import StoreLock, dir_part
+from .`guard` import StoreLock, dir_part
 from .schema import (
     bump_epoch as _bump_epoch,
     configure as _configure,
@@ -176,7 +176,7 @@ def _copy_file(src: String, dst: String) raises:
             break
         output.write_bytes(Span(chunk))
     output.close()
-    input.close()
+    input^.close()
 
 
 def _copied(backup: String, staging: String) raises SqliteError:

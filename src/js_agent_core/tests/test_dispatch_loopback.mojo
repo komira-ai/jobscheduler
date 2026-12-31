@@ -155,11 +155,11 @@ def test_serve_without_a_transport_backs_off_and_ends_with_the_cell() raises:
     var dial = Dial(String("https://localhost:1"), String("missing-cert.pem"), String(HOST_KEY), None)
     var thread = NamedThread[_Serving](String("dispatch"), _Serving(cell, dial^, worker.handle(), clock))
     var lines = List[String]()
-    var guard = 0
+    var `guard` = 0
     # A hang guard on tries, never a time: the line comes after one failed dial.
-    while len(lines) == 0 and guard < 1 << 30:
+    while len(lines) == 0 and `guard` < 1 << 30:
         lines = cell.take_lines()
-        guard += 1
+        `guard` += 1
     cell.close()
     _ = thread.join()
     assert_equal(len(lines), 1)

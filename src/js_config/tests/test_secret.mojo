@@ -145,7 +145,7 @@ def _chmod(path: String, mode: Int) raises:
     # SAFETY: `p` owns the NUL-terminated path and outlives this synchronous
     # call; chmod reads it and keeps no pointer.
     var rc = external_call["chmod", Int32](
-        p.as_c_string_slice().unsafe_ptr(), Int32(mode)
+        p.as_c_string_span().ptr(), Int32(mode)
     )
     if rc != 0:
         raise Error("test: chmod failed for '" + path + "'")
@@ -157,7 +157,7 @@ def _symlink(target: String, link: String) raises:
     # SAFETY: `t` and `l` own NUL-terminated paths that outlive this
     # synchronous call; symlink reads both and keeps no pointer.
     var rc = external_call["symlink", Int32](
-        t.as_c_string_slice().unsafe_ptr(), l.as_c_string_slice().unsafe_ptr()
+        t.as_c_string_span().ptr(), l.as_c_string_span().ptr()
     )
     if rc != 0:
         raise Error("test: symlink failed for '" + link + "'")

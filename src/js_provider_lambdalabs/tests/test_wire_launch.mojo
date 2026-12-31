@@ -120,12 +120,12 @@ def test_a_launch_body_is_the_documented_shape_with_one_ssh_key_and_no_quantity(
         '"ssh_key_names":["fixture-key"],"name":"js-0123456789ab-000000000001",'
         '"tags":[{"key":"jobscheduler:pool","value":"fixture"}]}',
     )
-    assert_equal(body.find("quantity"), -1)
-    assert_equal(body.find("user_data"), -1)
-    assert_equal(body.find("firewall_rulesets"), -1)
+    assert_equal(body.find("quantity").or_else(-1), -1)
+    assert_equal(body.find("user_data").or_else(-1), -1)
+    assert_equal(body.find("firewall_rulesets").or_else(-1), -1)
     var none = _request()
     none.tags = List[Tag]()
-    assert_true(launch_body(none).find('"tags":[]') > 0)
+    assert_true(launch_body(none).find('"tags":[]').or_else(-1) > 0)
 
 
 def test_a_launch_body_carries_the_user_data_and_the_ruleset_ids_it_was_given() raises:
@@ -148,7 +148,7 @@ def test_a_launch_body_carries_the_user_data_and_the_ruleset_ids_it_was_given() 
     var odd = _request()
     odd.user_data = Optional[Secret](Secret(payload))
     assert_equal(parse_json_value(launch_body(odd)).get("user_data").as_string(), payload)
-    assert_equal(launch_body(odd).find("firewall_rulesets"), -1)
+    assert_equal(launch_body(odd).find("firewall_rulesets").or_else(-1), -1)
 
 
 def test_a_launch_answer_gives_the_ids_it_lists() raises:
@@ -259,8 +259,8 @@ def test_a_key_body_is_a_name_alone_and_the_private_half_the_answer_carries_is_n
     assert_equal(key_body("js-sched-one"), '{"name":"js-sched-one"}')
     var made = one_key(_fixture("ssh_key_generated.json"))
     assert_true(made == SshKey(id="k3", name="js-sched-one"))
-    assert_equal(String(made).find("PRIVATE"), -1)
-    assert_equal(String(made).find("CANARY"), -1)
+    assert_equal(String(made).find("PRIVATE").or_else(-1), -1)
+    assert_equal(String(made).find("CANARY").or_else(-1), -1)
 
 
 def test_a_key_answer_of_the_wrong_shape_does_not_quote_the_secret_it_holds() raises:

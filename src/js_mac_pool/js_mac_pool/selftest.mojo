@@ -551,7 +551,7 @@ def _under(path: AbsPath, dir: String) -> Bool:
 
 
 def _parent_of_str(path: String) -> String:
-    var at = path.rfind("/")
+    var at = path.rfind("/").or_else(-1)
     if at <= 0:
         return String("/")
     return String(path[byte=:at])

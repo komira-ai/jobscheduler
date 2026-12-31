@@ -227,7 +227,7 @@ def _authority_ok(authority: String) -> Bool:
     var host_end = len(bytes)
     var start = 0
     if bytes[0] == UInt8(ord("[")):
-        var close = authority.find("]")
+        var close = authority.find("]").or_else(-1)
         if close < 2:
             return False
         host_end = close + 1
@@ -266,8 +266,8 @@ def _authority_ok(authority: String) -> Bool:
 def _bare_host(authority: String) -> String:
     """The host of `authority` without its port."""
     if authority.startswith("["):
-        return String(authority[byte=0 : authority.find("]") + 1])
-    var colon = authority.find(":")
+        return String(authority[byte=0 : authority.find("]").or_else(-1) + 1])
+    var colon = authority.find(":").or_else(-1)
     if colon < 0:
         return authority.copy()
     return String(authority[byte=0:colon])

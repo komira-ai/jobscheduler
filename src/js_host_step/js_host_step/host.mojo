@@ -24,10 +24,12 @@ def octal4(n: Int) -> String:
     if rest == 0:
         digits = String("0")
     while rest > 0:
-        digits = String(rest % 8) + digits
+        var joined = String(rest % 8) + digits
+        digits = joined^
         rest //= 8
     while digits.byte_length() < 4:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return digits^
 
 
@@ -39,7 +41,8 @@ def _hex(n: Int) -> String:
         return "0"
     while rest > 0:
         var d = rest % 16
-        digits = chr(48 + d if d < 10 else 87 + d) + digits
+        var joined = chr(48 + d if d < 10 else 87 + d) + digits
+        digits = joined^
         rest //= 16
     return digits^
 

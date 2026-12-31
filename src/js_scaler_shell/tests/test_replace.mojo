@@ -113,7 +113,7 @@ def test_a_replace_in_a_missing_directory_is_an_error_naming_the_step() raises:
     except e:
         text = e.text.copy()
     assert_true(text.startswith(path + ".tmp: open: "))
-    assert_true(text.find("ENOENT") >= 0)
+    assert_true(text.find("ENOENT").or_else(-1) >= 0)
     assert_equal(len(listdir(dir)), 0)
 
 
@@ -159,7 +159,7 @@ def test_read_if_present_refuses_a_file_others_can_read() raises:
     _put(path, _bytes("{}"), 0o644)
     var text = _refusal(path)
     assert_true(text.startswith(path + " must be a regular file"))
-    assert_true(text.find("0600") >= 0)
+    assert_true(text.find("0600").or_else(-1) >= 0)
 
 
 def test_read_if_present_refuses_a_directory() raises:

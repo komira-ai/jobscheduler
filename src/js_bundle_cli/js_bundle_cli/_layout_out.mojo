@@ -102,7 +102,7 @@ def _staged_name(dir: String) -> String:
     while trimmed.byte_length() > 1 and trimmed.endswith("/"):
         var shorter = String(trimmed[byte = 0 : trimmed.byte_length() - 1])
         trimmed = shorter^
-    var slash = trimmed.rfind("/")
+    var slash = trimmed.rfind("/").or_else(-1)
     if slash < 0:
         return "." + trimmed + ".partial"
     var parent = String(trimmed[byte = 0 : slash + 1])

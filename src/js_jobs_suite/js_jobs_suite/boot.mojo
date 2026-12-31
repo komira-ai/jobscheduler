@@ -82,7 +82,8 @@ def _pad3(n: Int) -> String:
     """`n` in decimal, at least three digits wide (`{n:03}`)."""
     var text = String(n)
     while text.byte_length() < 3:
-        text = String("0") + text
+        var joined = String("0") + text
+        text = joined^
     return text^
 
 

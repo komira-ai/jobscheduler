@@ -203,7 +203,7 @@ def test_a_refused_purchase_is_the_cloud_code() raises:
     )
     var found = _purchase_error(Answer.status(400, body))
     assert_true(found.value() == ApiError.answered("Unsupported"))
-    assert_false(String(found.value()).find("secret-tag") >= 0)
+    assert_false(String(found.value()).find("secret-tag").or_else(-1) >= 0)
 
 
 def test_a_reservation_read_filters_by_tag_and_walks_the_pages() raises:

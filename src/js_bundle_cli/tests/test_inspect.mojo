@@ -32,7 +32,7 @@ def _count_prefix(text: String, prefix: String) -> Int:
     var count = 0
     var start = 0
     while True:
-        var at = text.find(prefix, start)
+        var at = text.find(prefix, start).or_else(-1)
         if at < 0:
             return count
         if at == 0 or text.as_bytes()[at - 1] == 10:
@@ -122,7 +122,7 @@ def test_inspect_refuses_what_verify_refuses_before_any_layer() raises:
     fs_write_bytes(path, bytes)
     var shown = run(words("inspect", made.layout))
     assert_equal(shown.status, 1)
-    assert_true(shown.err.find("not the pinned") >= 0, shown.err)
+    assert_true(shown.err.find("not the pinned").or_else(-1) >= 0, shown.err)
     assert_equal(shown.out, "")
     work.remove()
 
@@ -156,13 +156,13 @@ def test_inspect_prints_a_hostile_annotation_as_one_escaped_line() raises:
     var shown = run(words("inspect", made.layout))
     assert_equal(shown.status, 0, shown.err)
     assert_equal(_count_prefix(shown.out, "manifest "), 1)
-    assert_false(shown.out.find(chr(0x1B)) >= 0)
-    assert_false(shown.out.find(chr(0x202E)) >= 0)
+    assert_false(shown.out.find(chr(0x1B)).or_else(-1) >= 0)
+    assert_false(shown.out.find(chr(0x202E)).or_else(-1) >= 0)
     var want = (
         "annotation org.example\\u{001b}.j plain\n"
         "annotation org.example.k x\\u{000a}manifest sha256:fake\\u{001b}[31m back\\\\slash \\u{202e}\n"
     )
-    assert_true(shown.out.find(want) >= 0, shown.out)
+    assert_true(shown.out.find(want).or_else(-1) >= 0, shown.out)
     work.remove()
 
 

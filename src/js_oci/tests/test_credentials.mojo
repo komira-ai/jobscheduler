@@ -55,7 +55,7 @@ def test_a_user_or_password_that_cannot_be_sent_is_refused() raises:
         var refused = _refusal("name", p)
         assert_equal(refused.kind, OciErrorKind.CREDENTIALS)
         assert_equal(String(refused), password)
-        assert_true(String(refused).find("secret") < 0)
+        assert_true(String(refused).find("secret").or_else(-1) < 0)
 
 
 def test_printing_shows_nothing_of_the_secret() raises:

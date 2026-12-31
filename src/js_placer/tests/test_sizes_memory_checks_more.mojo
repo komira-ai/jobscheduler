@@ -167,7 +167,8 @@ struct _Class(Movable):
         self.taught += 1
         var text = String(self.taught)
         if self.taught < 10:
-            text = "0" + text
+            var joined = "0" + text
+            text = joined^
         return self.name + "-" + text
 
     # A successful run with the whole series `points`, booked `memory_bytes`.

@@ -765,7 +765,7 @@ def test_a_missing_server_or_pool_is_the_parsers_text() raises:
         only_server.startswith("error: the following required arguments were not provided:\n  --pool <NAME>\n"),
         only_server,
     )
-    var head = String(only_server[byte=0 : only_server.find("Usage:")])
+    var head = String(only_server[byte=0 : only_server.find("Usage:").or_else(-1)])
     assert_false("--server" in head, only_server)
     assert_equal(_status(_args("--server", "http://127.0.0.1:1")), 2)
 

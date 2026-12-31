@@ -256,7 +256,7 @@ def test_each_family_and_purchase_asks_its_own_quota_code() raises:
     assert_equal(url_of(request), "https://servicequotas.region-b.amazonaws.com/")
     assert_equal(header_of(request, "x-amz-target").value(), QUOTAS_TARGET)
     assert_equal(json_body(request).get("ServiceCode").as_string(), "ec2")
-    assert_true(header_of(request, "authorization").value().find("/20261105/region-b/servicequotas/aws4_request") >= 0)
+    assert_true(header_of(request, "authorization").value().find("/20261105/region-b/servicequotas/aws4_request").or_else(-1) >= 0)
 
 
 def _quota(answer: Answer) raises -> Optional[ApiError]:

@@ -54,7 +54,7 @@ struct DefaultMode(NetworkMode, Movable):
             for ref path in self.tls_files:
                 try:
                     var file = open(path, "r")
-                    file.close()
+                    file^.close()
                 except e:
                     raise NetworkError.Misconfigured(path + ": " + String(e))
 

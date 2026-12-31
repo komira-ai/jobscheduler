@@ -94,7 +94,7 @@ def test_a_brake_writes_its_count_and_its_trip() raises:
     var plain = Brake(failures=2, tripped_at=Optional[Millis]())
     assert_equal(String(plain), "Brake { failures: 2, tripped_at: None }")
     var tripped = Brake(failures=3, tripped_at=Optional[Millis](at(5)))
-    assert_true(String(tripped).find("tripped_at: Some(") >= 0)
+    assert_true(String(tripped).find("tripped_at: Some(").or_else(-1) >= 0)
     assert_true(tripped != plain)
 
 

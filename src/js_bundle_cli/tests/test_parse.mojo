@@ -75,10 +75,10 @@ def test_help_is_taken_wherever_it_stands() raises:
     """`--help` after other flags and values of a verb prints that verb's help, exit 0."""
     var ran = run(words("pack", "--out", "o", "--help"))
     assert_equal(ran.status, 0, ran.err)
-    assert_true(ran.out.find("Usage: js-bundle pack") >= 0, ran.out)
+    assert_true(ran.out.find("Usage: js-bundle pack").or_else(-1) >= 0, ran.out)
     var verify = run(words("verify", "somewhere", "-h"))
     assert_equal(verify.status, 0, verify.err)
-    assert_true(verify.out.find("Usage: js-bundle verify") >= 0, verify.out)
+    assert_true(verify.out.find("Usage: js-bundle verify").or_else(-1) >= 0, verify.out)
 
 
 def test_a_pack_with_the_flags_in_another_order_gives_the_same_digest() raises:
@@ -122,7 +122,7 @@ def test_a_stdout_that_cannot_be_written_is_a_failure_line_and_status_1() raises
     var status = run_with(pack_args(work.join("out"), trees), MemoryOutput.closed("closed"), stderr.copy(), services)
     assert_equal(status, 1)
     assert_true(stderr.text().startswith("js-bundle: "), stderr.text())
-    assert_true(stderr.text().find("closed") >= 0, stderr.text())
+    assert_true(stderr.text().find("closed").or_else(-1) >= 0, stderr.text())
     assert_true(stderr.text().endswith("\n"))
     work.remove()
 

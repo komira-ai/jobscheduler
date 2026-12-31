@@ -76,11 +76,11 @@ def test_the_profile_is_written_with_tabs_in_the_order_the_keys_were_set() raise
         order.append(keys[i])
     var in_text = List[Int]()
     for i in range(len(order)):
-        in_text.append(text.find("\n\t<key>" + order[i] + "</key>\n"))
+        in_text.append(text.find("\n\t<key>" + order[i] + "</key>\n").or_else(-1))
     for i in range(1, len(in_text)):
         assert_true(in_text[i] > in_text[i - 1], order[i])
-    assert_true(text.find("\n\t\t\t\t<key>Key Usage</key>\n\t\t\t\t<integer>5</integer>\n") >= 0)
-    assert_false(text.find("\n <") >= 0)
+    assert_true(text.find("\n\t\t\t\t<key>Key Usage</key>\n\t\t\t\t<integer>5</integer>\n").or_else(-1) >= 0)
+    assert_false(text.find("\n <").or_else(-1) >= 0)
     assert_equal(len(order), 7)
     assert_equal(order[0], "PayloadContent")
     assert_equal(order[6], "PayloadVersion")
@@ -102,8 +102,8 @@ def test_a_plist_that_is_read_back_has_the_integers_the_golden_has() raises:
 def test_a_challenge_or_value_with_markup_is_escaped() raises:
     var c = MdmConfig.parse(with_("MDM_ORG", "Tom's \"Labs\" & <Co>"))
     var out = _bytes(c)
-    assert_true(out.find("<string>Tom&apos;s &quot;Labs&quot; &amp; &lt;Co&gt;</string>") >= 0)
-    assert_false(out.find("<Co>") >= 0)
+    assert_true(out.find("<string>Tom&apos;s &quot;Labs&quot; &amp; &lt;Co&gt;</string>").or_else(-1) >= 0)
+    assert_false(out.find("<Co>").or_else(-1) >= 0)
 
 
 def main() raises:

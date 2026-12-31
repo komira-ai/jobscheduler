@@ -106,7 +106,7 @@ def _base() -> List[String]:
 
 
 def _key_of(line: String) -> String:
-    return String(line[byte = 0 : line.find(" = ")])
+    return String(line[byte = 0 : line.find(" = ").or_else(-1)])
 
 
 def _with(var lines: List[String], edit: String) -> List[String]:

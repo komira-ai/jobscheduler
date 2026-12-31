@@ -10,6 +10,8 @@
 # token is asked for in the one scope a publish needs (`pull,push`).
 # =============================================================================
 
+from async_rt.ops.waker_sink import NoopSink
+from async_rt.runtime.blocking_runtime import BlockingRuntime
 from http_core.codec.types import HTTP_METHOD_GET, HTTP_METHOD_POST, HTTP_METHOD_PUT
 from json import JsonValue, parse_json_bytes
 from oci import query_escape
@@ -105,7 +107,7 @@ struct _Challenge(Copyable, Movable):
 def _parse_challenge(header: String) raises OciError -> _Challenge:
     """Reads the Bearer challenge `header`: the scheme in any case, then the
     `key=value` and `key="quoted, value"` pairs, the keys in any case."""
-    var space = header.find(" ")
+    var space = header.find(" ").or_else(-1)
     var scheme = header.copy()
     var rest = String()
     if space >= 0:
@@ -120,7 +122,7 @@ def _parse_challenge(header: String) raises OciError -> _Challenge:
     var scope = Optional[String]()
     rest = _ltrim(rest)
     while True:
-        var eq = rest.find("=")
+        var eq = rest.find("=").or_else(-1)
         if eq < 0:
             break
         var key = _trim(_ltrim_commas(_trim(String(rest[byte=0:eq])))).lower()
@@ -129,14 +131,14 @@ def _parse_challenge(header: String) raises OciError -> _Challenge:
         var tail = String()
         if after.startswith('"'):
             var quoted = String(after[byte = 1 : after.byte_length()])
-            var close = quoted.find('"')
+            var close = quoted.find('"').or_else(-1)
             if close >= 0:
                 value = String(quoted[byte=0:close])
                 tail = String(quoted[byte = close + 1 : quoted.byte_length()])
             else:
                 value = quoted^
         else:
-            var comma = after.find(",")
+            var comma = after.find(",").or_else(-1)
             if comma >= 0:
                 value = String(after[byte=0:comma])
                 tail = String(after[byte = comma + 1 : after.byte_length()])
@@ -156,7 +158,7 @@ def _parse_challenge(header: String) raises OciError -> _Challenge:
 
 
 def _has_scheme(reference: String) -> Bool:
-    var colon = reference.find(":")
+    var colon = reference.find(":").or_else(-1)
     if colon <= 0:
         return False
     var bytes = reference.as_bytes()
@@ -215,12 +217,12 @@ struct _Parts(Copyable, Movable):
 def _parts(url: String) -> Optional[_Parts]:
     """The parts of `url` (`scheme://authority/path?query`, a fragment
     dropped); none for a text that is not an absolute URL."""
-    var at = url.find("://")
+    var at = url.find("://").or_else(-1)
     if at <= 0:
         return None
     var scheme = String(url[byte=0:at])
     var rest = String(url[byte = at + 3 : url.byte_length()])
-    var hash = rest.find("#")
+    var hash = rest.find("#").or_else(-1)
     if hash >= 0:
         var _cut = String(rest[byte=0:hash])
         rest = _cut^
@@ -232,7 +234,7 @@ def _parts(url: String) -> Optional[_Parts]:
     var tail = String(rest[byte = end : len(bytes)])
     var query = Optional[String]()
     var path = tail.copy()
-    var q = tail.find("?")
+    var q = tail.find("?").or_else(-1)
     if q >= 0:
         path = String(tail[byte=0:q])
         query = String(tail[byte = q + 1 : tail.byte_length()])
@@ -247,7 +249,7 @@ def _resolve(base: String, location: String) -> String:
     query. The fragment is dropped, dot segments are removed. Whether the
     result points where it may is for the caller's checks."""
     var loc = location.copy()
-    var hash = loc.find("#")
+    var hash = loc.find("#").or_else(-1)
     if hash >= 0:
         var _cut = String(loc[byte=0:hash])
         loc = _cut^
@@ -261,7 +263,7 @@ def _resolve(base: String, location: String) -> String:
         return from_base.scheme + ":" + loc
     var path = loc.copy()
     var query = Optional[String]()
-    var q = loc.find("?")
+    var q = loc.find("?").or_else(-1)
     if q >= 0:
         path = String(loc[byte=0:q])
         query = String(loc[byte = q + 1 : loc.byte_length()])
@@ -271,7 +273,7 @@ def _resolve(base: String, location: String) -> String:
     elif path.startswith("/"):
         merged = _remove_dot_segments(path)
     else:
-        var slash = from_base.path.rfind("/")
+        var slash = from_base.path.rfind("/").or_else(-1)
         var dir = String("/")
         if slash >= 0:
             dir = String(from_base.path[byte = 0 : slash + 1])
@@ -412,7 +414,11 @@ struct Repository[T: OciTransport](Movable):
         if len(body) > 0:
             request.with_body(body.copy())
         try:
-            return self.transport.send(request^)
+            # The transport runs on its caller's reactor: each request gets a blocking runtime of its own, as
+            # it had when the transport started one per request.
+            var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
+            ref reactor = rt.reactor()
+            return self.transport.send[BlockingRuntime[NoopSink]](request^, reactor)
         except e:
             raise transport_failure(url, String(e))
 
@@ -440,7 +446,7 @@ struct Repository[T: OciTransport](Movable):
         with exactly the registry's authority for a plain entry) on the
         registry's host or a listed one."""
         var base = params.realm.copy()
-        var hash = base.find("#")
+        var hash = base.find("#").or_else(-1)
         if hash >= 0:
             var _cut = String(base[byte=0:hash])
             base = _cut^
@@ -531,7 +537,7 @@ struct Repository[T: OciTransport](Movable):
             raise upload_error(start, "the upload's answer has no Location")
         var resolved = self._own(start, at.value())
         var separator = "?"
-        if resolved.find("?") >= 0:
+        if resolved.find("?").or_else(-1) >= 0:
             separator = "&"
         var url = resolved + separator + "digest=" + query_escape(blob.digest().as_str())
         var done = self._call(HTTP_METHOD_PUT, url, "", _OCTET_STREAM, bytes)

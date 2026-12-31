@@ -68,11 +68,11 @@ def _mentions(text: String, name: String) -> Bool:
     """Whether `text` names the file `name` as a whole name, not as the tail of
     a longer one."""
     var bytes = text.as_bytes()
-    var at = text.find(name)
+    var at = text.find(name).or_else(-1)
     while at >= 0:
         if at == 0 or not _is_word_byte(bytes[at - 1]):
             return True
-        at = text.find(name, at + 1)
+        at = text.find(name, at + 1).or_else(-1)
     return False
 
 
@@ -193,7 +193,7 @@ def _placeholder_faults(text: String) -> List[String]:
         start = end
     var prefixes: List[String] = ["AKIA", "ASIA"]
     for prefix in prefixes:
-        var at = text.find(prefix)
+        var at = text.find(prefix).or_else(-1)
         while at >= 0:
             var key_end = at
             while (
@@ -205,7 +205,7 @@ def _placeholder_faults(text: String) -> List[String]:
             var key = String(unsafe_from_utf8=bytes[at:key_end])
             if key.byte_length() == 20 and key != _ACCESS_KEY_ID:
                 faults.append(key + " looks like an access key id")
-            at = text.find(prefix, at + 1)
+            at = text.find(prefix, at + 1).or_else(-1)
     return faults^
 
 
@@ -246,12 +246,12 @@ def test_only_the_generated_key_fixture_holds_a_private_half_and_it_is_a_canary(
     """The made key's private half is the canary string, not a key; no other
     new fixture carries a private key header or the canary."""
     var generated = _json("ssh_key_generated.json").get("data").get("private_key").as_string()
-    assert_true(generated.find("PRIVATE-CANARY") >= 0)
+    assert_true(generated.find("PRIVATE-CANARY").or_else(-1) >= 0)
     for name in _names():
         if name == "ssh_key_generated.json":
             continue
-        assert_equal(_read(name).find("PRIVATE KEY"), -1, name)
-        assert_equal(_read(name).find("PRIVATE-CANARY"), -1, name)
+        assert_equal(_read(name).find("PRIVATE KEY").or_else(-1), -1, name)
+        assert_equal(_read(name).find("PRIVATE-CANARY").or_else(-1), -1, name)
 
 
 def _require(object: JsonValue, keys: List[String], what: String) raises:

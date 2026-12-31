@@ -157,10 +157,10 @@ def next_token(ref answer: XmlNode) -> Optional[String]:
 def _transport_error(text: String) -> ApiError:
     """The error a failed exchange is, from the failure text of the transport
     (`HttpError[<KIND>]: ...`)."""
-    var open = text.find("HttpError[")
+    var open = text.find("HttpError[").or_else(-1)
     if open >= 0:
         var start = open + 10
-        var close = text.find("]", start)
+        var close = text.find("]", start).or_else(-1)
         if close >= 0:
             var kind = String(text[byte=start:close])
             if kind == "TIMEOUT" or kind == "CONNECT_TIMEOUT":
@@ -177,7 +177,7 @@ def _json_code(body: List[UInt8]) -> Optional[String]:
     try:
         var answer = parse_json_value(text.value())
         var kind = answer.get("__type").as_string()
-        var hash = kind.rfind("#")
+        var hash = kind.rfind("#").or_else(-1)
         if hash >= 0:
             return Optional[String](String(kind[byte = hash + 1 :]))
         return Optional[String](kind)

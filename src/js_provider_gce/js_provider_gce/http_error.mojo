@@ -115,15 +115,15 @@ def classify(text: String) -> ApiError:
     failure below HTTP (`HttpError[...]`)."""
     if text.startswith("HttpError[TIMEOUT]") or text.startswith("HttpError[CONNECT_TIMEOUT]"):
         return ApiError.Timeout()
-    var head = text.find(": HTTP ")
+    var head = text.find(": HTTP ").or_else(-1)
     if head < 0:
         return ApiError.Transport(cut(text, _QUOTED))
     var status = _number_at(text, head + 7)
-    var code = text.find(" (code ")
-    var name_at = text.find(", ", head + 7)
+    var code = text.find(" (code ").or_else(-1)
+    var name_at = text.find(", ", head + 7).or_else(-1)
     if status < 0 or code < 0 or name_at < 0 or name_at + 2 > code:
         return ApiError.Transport(cut(text, _QUOTED))
-    var close = text.find(")", code)
+    var close = text.find(")", code).or_else(-1)
     var after = close + 1
     var tail = String(text[byte = after : text.byte_length()])
     var reason = Optional[String]()

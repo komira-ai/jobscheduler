@@ -363,7 +363,8 @@ def test_restore_refuses_a_damaged_backup() raises:
     for n in range(200):
         var key = String(n)
         while key.byte_length() < 4:
-            key = "0" + key
+            var joined = "0" + key
+            key = joined^
         _ = _put(first, "key-" + key, value)
     _ = first^
     var saved = _backup_of(dir, "backup.db")

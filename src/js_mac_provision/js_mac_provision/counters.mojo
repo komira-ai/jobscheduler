@@ -188,8 +188,8 @@ struct RuleCounters(Copyable, Movable, Equatable, Writable):
 
     def _is(self, which: Which) -> Bool:
         if which == Which.LINK_LOCAL:
-            return self.rule.find(LINK_LOCAL) >= 0
-        return self.rule.find(LINK_LOCAL) < 0 and self.rule.find("inet6") < 0
+            return self.rule.find(LINK_LOCAL).or_else(-1) >= 0
+        return self.rule.find(LINK_LOCAL).or_else(-1) < 0 and self.rule.find("inet6").or_else(-1) < 0
 
     def __eq__(self, other: Self) -> Bool:
         return (
@@ -235,7 +235,7 @@ def parse(text: String) raises CountersError -> List[RuleCounters]:
             if pending:
                 raise CountersError.no_counters(pending.value())
             var rest = slice_of(row, 1, row.byte_length())
-            var space = rest.find(" ")
+            var space = rest.find(" ").or_else(-1)
             var rule = String()
             if space >= 0:
                 rule = trim(slice_of(rest, space + 1, rest.byte_length()))

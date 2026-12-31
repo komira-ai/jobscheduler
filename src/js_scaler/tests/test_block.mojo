@@ -254,7 +254,7 @@ def test_a_reclaim_notice_for_a_block_host_at_its_end_is_not_a_loss() raises:
 def test_the_end_is_not_stored_and_the_next_list_restores_it_after_a_restart() raises:
     var made = _registered_in_block(settings("gpu"), HOUR)
     var text = encode_records(made.rig.state.records)
-    assert_false(text.find("ends_at") >= 0, text)
+    assert_false(text.find("ends_at").or_else(-1) >= 0, text)
 
     var fresh = Rig(settings("gpu"))
     fresh.input = made.rig.input.copy()

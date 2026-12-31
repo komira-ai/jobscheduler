@@ -23,7 +23,7 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_sched.admission.guard import (
+from js_sched.admission.`guard` import (
     DEMOTED_RUNS,
     MAX_KEYS,
     Resource,

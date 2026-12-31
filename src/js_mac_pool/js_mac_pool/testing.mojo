@@ -92,7 +92,7 @@ def count_of(text: String, needle: String) -> Int:
     var count = 0
     var at = 0
     while True:
-        var found = text.find(needle, at)
+        var found = text.find(needle, at).or_else(-1)
         if found < 0:
             return count
         count += 1
@@ -101,12 +101,12 @@ def count_of(text: String, needle: String) -> Int:
 
 def find_in(text: String, needle: String) -> Int:
     """The byte index of the first `needle` in `text`, or -1."""
-    return text.find(needle)
+    return text.find(needle).or_else(-1)
 
 
 def rfind_in(text: String, needle: String) -> Int:
     """The byte index of the last `needle` in `text`, or -1."""
-    return text.rfind(needle)
+    return text.rfind(needle).or_else(-1)
 
 
 def position_of(lines: List[String], line: String) -> Int:
@@ -257,7 +257,8 @@ def diff_id_n(n: Int) raises -> DiffId:
     var text = String()
     var rest = n
     for _ in range(64):
-        text = String(digits[byte = rest % 16 : rest % 16 + 1]) + text
+        var joined = String(digits[byte = rest % 16 : rest % 16 + 1]) + text
+        text = joined^
         rest = rest // 16
     return DiffId.parse("sha256:" + text)
 
@@ -367,7 +368,7 @@ def shown(question: Question) -> String:
     """What a question looks like in a log: the program's last component (`xcrun` for the shim) and the args."""
     var program = String("xcrun")
     if question.program != XCRUN:
-        var at = question.program.rfind("/")
+        var at = question.program.rfind("/").or_else(-1)
         program = String(question.program[byte = at + 1 :])
     return program + " " + _joined(question.args)
 
@@ -458,7 +459,7 @@ struct Scratch(Movable):
 
     def file(self, relative: String, content: String) raises -> String:
         """Makes the file `relative` (and the directories above it) holding `content`, and answers its path."""
-        var at = relative.rfind("/")
+        var at = relative.rfind("/").or_else(-1)
         if at > 0:
             _ = self.dir(String(relative[byte=:at]))
         var full = self.root + "/" + relative

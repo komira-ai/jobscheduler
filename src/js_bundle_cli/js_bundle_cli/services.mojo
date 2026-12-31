@@ -146,11 +146,11 @@ guard."""
 def _guarded_plain(registry: String) -> _Conn:
     """The plain connector for the registry `registry`: the address guard lets a loopback address through for that
     host and port alone (a plain-http entry is a registry on this machine, named with its port)."""
-    var guard = _Plain(KernelTcpConnector.new())
+    var `guard` = _Plain(KernelTcpConnector.new())
     var authority = Authority.parse(registry)
     if authority:
-        guard.allow_loopback(authority.value().host(), authority.value().port())
-    return _Conn(plain=guard^)
+        `guard`.allow_loopback(authority.value().host(), authority.value().port())
+    return _Conn(plain=`guard`^)
 
 
 def _guarded_tls(registry: String) -> _Conn:
