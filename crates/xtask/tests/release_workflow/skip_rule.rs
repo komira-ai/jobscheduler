@@ -701,6 +701,85 @@ fn a_failed_beta_job_outside_the_chain_holds_nothing_back() {
     );
 }
 
+/// The jobs that publish the arm64 package: its promotion to the release, and the apt
+/// repository's jobs of `testing` and `stable` (whose index carries both architectures), with
+/// `check-apt`.
+const ARM64_PUBLISH: [&str; 6] = [
+    "promote-arm64",
+    "testing-apt-read",
+    "testing-apt-write",
+    "check-apt",
+    "stable-apt-read",
+    "stable-apt-write",
+];
+
+/// What is wrong with the arm64 gate in `text`: on a normal release the arm64 package is not
+/// published, or with its native arm64 tests (`beta-linux-arm64`) failing a job of
+/// [`ARM64_PUBLISH`] or of [`FARM`] runs, `publish` (the other files of the release) does not, or
+/// the run is not reported red.
+fn arm64_gate_problems(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let normal_run = run(text, normal(&[])).unwrap_or_else(|e| panic!("{e}"));
+    for job in ARM64_PUBLISH {
+        if normal_run[job] != Outcome::Success {
+            problems.push(format!("a normal release: {job} is {:?}", normal_run[job]));
+        }
+    }
+    let red = run(text, normal(&["beta-linux-arm64"])).unwrap_or_else(|e| panic!("{e}"));
+    for job in ARM64_PUBLISH.into_iter().chain(FARM) {
+        if red[job] != Outcome::Skipped {
+            problems.push(format!("a failed arm64 test: {job} is {:?}", red[job]));
+        }
+    }
+    for (job, want) in [
+        ("publish", Outcome::Success),
+        ("gamma", Outcome::Success),
+        ("release-red", Outcome::Success),
+        ("release-green", Outcome::Skipped),
+    ] {
+        if red[job] != want {
+            problems.push(format!("a failed arm64 test: {job} is {:?}", red[job]));
+        }
+    }
+    problems
+}
+
+/// Asserts that a failed native arm64 test publishes the arm64 package nowhere (it is not
+/// promoted to the release, the apt repository is not written, the farm is told nothing) while
+/// `publish` and gamma still run and the run is reported red; and that a normal release
+/// publishes it. Then that `promote-arm64` or `testing-apt-read` without the need of
+/// `beta-linux-arm64` publishes it after a failed test, and that the need moved to `publish`
+/// holds back the other files too: each is refused.
+#[test]
+fn a_failed_arm64_test_publishes_the_arm64_package_nowhere() {
+    let text = workflow();
+    assert_eq!(arm64_gate_problems(&text), Vec::<String>::new());
+    for (from, to, problem) in [
+        (
+            "    needs: [plan, deploy-tool, publish, beta-linux-arm64]\n",
+            "    needs: [plan, deploy-tool, publish]\n",
+            "a failed arm64 test: promote-arm64 is Success",
+        ),
+        (
+            "    needs: [plan, publish, deploy-tool, beta-linux-arm64]\n",
+            "    needs: [plan, publish, deploy-tool]\n",
+            "a failed arm64 test: testing-apt-read is Success",
+        ),
+        (
+            "    needs: [plan, artifacts, unit-tests, turn]\n",
+            "    needs: [plan, artifacts, unit-tests, turn, beta-linux-arm64]\n",
+            "a failed arm64 test: publish is Skipped",
+        ),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        let problems = arm64_gate_problems(&text.replacen(from, to, 1));
+        assert!(
+            problems.iter().any(|p| p == problem),
+            "{from}: {problems:?}"
+        );
+    }
+}
+
 /// Asserts that a failed `cp-deploy-digest` runs no `cp-deploy`, and that the deploy's
 /// variables unset skip both deploy jobs while the gate and `desired` still run.
 #[test]

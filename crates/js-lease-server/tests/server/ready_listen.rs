@@ -283,6 +283,8 @@ async fn a_server_waits_for_a_held_lock_and_serves_when_it_is_released() {
     let held = WriterLock::acquire(&target).unwrap();
     let mut config = config(waiting_args(&scratch)).unwrap();
     let ready = config.bind_ready().unwrap().unwrap();
+    // Both servers are plain: a port an earlier TLS server of this binary had is not TLS now.
+    crate::support::trust_addrs(&scratch, &[ready]);
     let (_ticks, ticker) = channel_ticker();
     let (_checks, check_ticker) = channel_ticker();
     let (retry, retries) = channel_ticker();
@@ -300,6 +302,7 @@ async fn a_server_waits_for_a_held_lock_and_serves_when_it_is_released() {
     };
     let (started, ()) = tokio::join!(starting, watching);
     let running = started.unwrap();
+    crate::support::trust_addrs(&scratch, &[running.addr()]);
     assert_eq!(readyz(ready).await, (200, "ready".to_owned()));
     let health = request(running.addr(), "GET", "/healthz", None, None).await;
     assert_eq!(health.status, 200);

@@ -159,7 +159,9 @@ pub const JOBS: [Job; 18] = [
     Job {
         name: "testing-apt-read",
         kind: Kind::Read,
-        needs: &["plan", "publish"],
+        // `beta-linux-arm64`: the arm64 package goes into the repository only once its native
+        // arm64 tests passed, and the index carries both architectures in one write.
+        needs: &["beta-linux-arm64", "plan", "publish"],
         condition: RELEASE_IF,
         requires: &[],
         last: false,
