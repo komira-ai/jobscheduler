@@ -4,14 +4,14 @@
 # prints here, and says in its pull request why they moved.
 #
 # They are the figures of the placer that charges a host's waiting only beyond its idle cores. The
-# placer before it (main's, which charges the waiting in full) gives on the same runs
-# 160 host-seconds above capacity, at most 7,467 MiB, none above capacity plus swap, and 3,045,390
+# placer before it (main's, which charges the waiting in full) gives on the same runs 10
+# host-seconds above capacity, at most 827 MiB, none above capacity plus swap, and 3,051,480
 # run-seconds waited with room.
 over_memory_host_secs 0
 most_over_memory_mib 0
 over_swap_host_secs 0
-over_cpu_host_secs 7670
-room_job_secs 2677200
-wait_job_secs 2745950
+over_cpu_host_secs 7795
+room_job_secs 2732340
+wait_job_secs 2798630
 never_placed 0
-makespan_secs 8669
+makespan_secs 8689

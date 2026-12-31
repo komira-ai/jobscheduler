@@ -186,11 +186,11 @@ prints them, in that file's format, when it fails) and says in its body why they
 
 **Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
 of the day run in parallel in about 19 minutes (1,121 s for the test binary at the first baseline's commit); the made-up
-cases take a few seconds. With all five parts in parallel the test binary took 3,143 s at this page's commit, the CPU
+cases take a few seconds. With all six parts in parallel the test binary took 3,299 s at this page's commit, the CPU
 incident's hours on its ten hosts the longest; the coverage compiles' incident takes about 12 minutes on its own, on one
 core of a build host, and the PR check of the commit that added it waited on the test alone for 48 minutes (the build's
 log, from its first wait line on the test to its last). Most of it is the placer's own pass, which costs more the more
-runs wait: at most 859 waited at once in the night part at this page's commit (112 in the evening, 2,155 in the CPU
+runs wait: at most 859 waited at once in the night part at this page's commit (112 in the evening, 2,180 in the CPU
 incident's hours), where the farm had 1,238 waiting for the day's three hosts at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
 build, it would take hours, so their nextest runs leave the recorded parts out (`.config/nextest.toml`'s default filter,
@@ -257,19 +257,20 @@ On the day's file with its waiting and the CPU incident's runs, at this page's c
 
 | Placer | Part | Over capacity (host-s) | Above swap (host-s) | Waited with room (run-s) | Waited in all (run-s) | Gate |
 |---|---|---:|---:|---:|---:|---|
-| main before this change (charges the waiting in full) | evening | 0 | 0 | 74,400 | 86,852 | fails: under-booking (+12,060, tolerance 3,600) |
-| | night | 455 | 0 | 4,419,060 | 4,793,667 | fails: under-booking (+463,650, tolerance 197,770); over-booking better than the baseline |
-| | CPU incident | 160 | 0 | 3,045,390 | 3,104,185 | fails: over-booking (+160, tolerance 60) and under-booking (+368,190, tolerance 133,860) |
-| this page's commit (charges the waiting only beyond the idle cores) | evening | 35 | 0 | 62,340 | 75,917 | passes: the baseline |
-| | night | 600 | 0 | 3,955,410 | 4,397,307 | passes: the baseline |
-| | CPU incident | 0 | 0 | 2,677,200 | 2,745,950 | passes: the baseline |
+| main before this change (charges the waiting in full) | evening | 0 | 0 | 70,650 | 82,082 | fails: under-booking (+5,700, tolerance 3,600) |
+| | night | 140 | 0 | 4,603,020 | 4,971,382 | fails: under-booking (+492,720, tolerance 205,515); over-booking better than the baseline |
+| | CPU incident | 10 | 0 | 3,051,480 | 3,108,890 | fails: over-booking (+10, no tolerance) and under-booking (+319,140, tolerance 136,617) |
+| this page's commit (charges the waiting only beyond the idle cores) | evening | 0 | 0 | 64,950 | 78,422 | passes: the baseline |
+| | night | 190 | 0 | 4,110,300 | 4,575,452 | passes: the baseline |
+| | CPU incident | 0 | 0 | 2,732,340 | 2,798,630 | passes: the baseline |
 
-Charging the waiting only beyond the idle cores keeps runs waiting with room 16 % less in the evening, 10 % less at
-night and 12 % less in the CPU incident's hours, and no host passes its capacity plus its swap in any part. At night
-its hosts stand above capacity 145 host-seconds longer than main's (600 against 455): 574 of its 600 are on twelve
-runs whose own class and target had no run, read by their kind's curve (the by-run table of section 3), the new
+Charging the waiting only beyond the idle cores keeps runs waiting with room 8 % less in the evening, 11 % less at
+night and 10 % less in the CPU incident's hours, and no host passes its capacity plus its swap in any part. At night
+its hosts stand above capacity 50 host-seconds longer than main's (190 against 140, at most 11,203 MiB against 7,422),
+on two hosts from 02:21Z to 02:25Z; before a running job was charged at least its own memory report the two stood at
+600 and 455, 574 of the 600 on twelve runs whose own class and target had no run, read by their kind's curve, the new
 target that section 9 of [curve-sum.md](curve-sum.md) leaves to the owner. The coverage compiles' incident and the
-cancelled coverage compiles give the same memory and room figures under both placers.
+engine compiles give the same figures under both placers, and the cancelled coverage compiles the same memory figures.
 
 The young job's memory reading (`docs/design/curve-sum.md`, section 8) books a young job of a class whose runs mix short
 small runs and long large ones at the long runs from its first second. In the evening no host passes its swap any more
