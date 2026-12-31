@@ -20,20 +20,17 @@
 //! process runs (a test runs many). A panic in the work is raised again in the caller.
 
 use std::future::Future;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 
 use js_state::postgres::{RESERVED, on_reserve};
 
-use crate::util::or_pending;
-
 /// The lane's threads: a host's read of itself beside the holder of the gate.
 const THREADS: usize = RESERVED - 1;
 
 /// One piece of work handed to the lane.
-type Job = Box<dyn FnOnce() + Send>;
+pub(crate) type Job = Box<dyn FnOnce() + Send>;
 
 tokio::task_local! {
     /// Set while a future runs inside [`on_host_lane`].
@@ -77,19 +74,11 @@ fn serve(receive: &Mutex<Receiver<Job>>) {
     jobs.for_each(on_reserve);
 }
 
-/// Runs `work` on a thread of the lane and waits for it, without holding up a worker: what it
-/// returned, or the panic it raised.
-pub(crate) async fn run<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> thread::Result<T> {
-    let (answer, answered) = tokio::sync::oneshot::channel();
-    let job: Job = Box::new(move || {
-        // The caller may have gone (its request was dropped): the answer is then for no one.
-        let _ = answer.send(catch_unwind(AssertUnwindSafe(work)));
-    });
-    // The lane's threads never end, so the queue always takes the work and it is answered.
+/// Hands `job` to a thread of the lane, which runs it after the work handed before it. The
+/// job answers its caller itself ([`crate::util::blocking`]), and catches its own panic.
+pub(crate) fn hand(job: Job) {
+    // The lane's threads never end, so the queue always takes the job.
     let _ = lock(lane()).send(job);
-    or_pending(answered.await.ok()).await
 }
 
 #[cfg(test)]

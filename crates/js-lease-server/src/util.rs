@@ -1,9 +1,11 @@
 //! Small helpers shared by the modules.
 
 use std::future::pending;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use tokio::task::{JoinError, spawn_blocking};
+use tokio::sync::oneshot;
+use tokio::task::spawn_blocking;
 
 /// The calls of [`blocking`] the process has made: each one a task on the runtime's pool for
 /// blocking calls, what `js_blocking_tasks_total` serves.
@@ -29,17 +31,21 @@ pub(crate) async fn or_pending<T>(value: Option<T>) -> T {
 pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     BLOCKING_TASKS.fetch_add(1, Ordering::Relaxed);
     let spent = crate::cost::handing_off();
-    let work = move || {
+    let (answer, answered) = oneshot::channel();
+    let job = move || {
         let _open = crate::cost::open(spent);
-        work()
+        // The caller may have gone (its request was dropped): the answer is then for no one.
+        let _ = answer.send(catch_unwind(AssertUnwindSafe(work)));
     };
-    let done = match crate::host_lane::on_lane() {
-        true => crate::host_lane::run(work).await,
-        false => spawn_blocking(work).await.map_err(JoinError::into_panic),
-    };
-    match done {
+    // Both hand the job off and return at once; the one wait is the answer's, below.
+    match crate::host_lane::on_lane() {
+        true => crate::host_lane::hand(Box::new(job)),
+        false => drop(spawn_blocking(job)),
+    }
+    // A job is dropped unrun only when the runtime shuts down, which drops this task too.
+    match or_pending(answered.await.ok()).await {
         Ok(done) => done,
-        Err(failed) => std::panic::resume_unwind(failed),
+        Err(failed) => resume_unwind(failed),
     }
 }
 
