@@ -183,7 +183,7 @@ fn the_config_knows_whether_the_url_carries_a_password() {
 #[test]
 fn a_refusal_is_not_retried_and_keeps_its_words() {
     let refusal = Fail::Refused("synchronous_commit is off".to_owned());
-    assert!(!refusal.retryable());
+    assert_eq!(refusal.retry(), None);
     assert_eq!(
         refusal.into_store(),
         StoreError::Failed("synchronous_commit is off".to_owned())
@@ -233,18 +233,20 @@ fn raised(client: &mut postgres::Client, code: &str) -> postgres::Error {
 // Catches a serialization failure or a deadlock not being retried (the store would
 // fail a transaction the server only asked it to run again), a failure that is
 // neither being retried, and a retry loop with no end. The server's words name the
-// state.
+// state. Catches too a run after a deadlock that does not take the head first (it can
+// deadlock with the same holder of the head again), and a first run, or one after a
+// serialization failure, that does (it would hold the head through its body for nothing).
 #[test]
 fn only_serialization_failures_and_deadlocks_are_run_again_and_not_for_ever() {
     let (store, mut client) = store_and_client("kbf_unit_retry");
     // One result type throughout: the coverage of a generic function is that of its
     // best single instantiation.
-    let tries = std::cell::Cell::new(0);
+    let tries = std::cell::RefCell::new(Vec::new());
     let mut run = |codes: &[&str]| -> Result<(), StoreError> {
-        tries.set(0);
-        store.retrying(|| {
-            tries.set(tries.get() + 1);
-            match codes.get(tries.get() - 1) {
+        tries.borrow_mut().clear();
+        store.retrying(|head_first| {
+            tries.borrow_mut().push(head_first.0);
+            match codes.get(tries.borrow().len() - 1) {
                 Some(code) => Err(Fail::Pg(raised(&mut client, code))),
                 None => Ok(()),
             }
@@ -257,13 +259,27 @@ fn only_serialization_failures_and_deadlocks_are_run_again_and_not_for_ever() {
             "{code}: run again until it works"
         );
     }
-    assert_eq!(tries.get(), 3, "two failures, then the run that worked");
+    assert_eq!(
+        *tries.borrow(),
+        [false, true, true],
+        "two deadlocks, then the run that worked: each run after a deadlock takes the head first"
+    );
+    assert_eq!(run(&["40P01", "40001"]), Ok(()));
+    assert_eq!(
+        *tries.borrow(),
+        [false, true, false],
+        "the run after a serialization failure takes the head at its tail"
+    );
     let refused = run(&["23505", "40001"]);
-    assert_eq!(tries.get(), 1, "a unique violation is not run again");
+    assert_eq!(
+        *tries.borrow(),
+        [false],
+        "a unique violation is not run again"
+    );
     let said = format!("{refused:?}");
     assert!(said.contains("SQLSTATE 23505"), "{said}");
     let endless = run(&["40001"; MAX_ATTEMPTS + 1]);
-    assert_eq!(tries.get(), MAX_ATTEMPTS);
+    assert_eq!(tries.borrow().len(), MAX_ATTEMPTS);
     assert_eq!(
         endless,
         Err(StoreError::Failed(format!(
