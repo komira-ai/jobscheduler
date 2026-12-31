@@ -127,8 +127,8 @@ pub(super) const STATE_WRITE_FAILED: &str = "state-write-failed";
 pub(crate) enum Refused {
     /// No host and no catalog could ever serve the job.
     NoCapableHost,
-    /// The job runs in a VM, no host that is not leaving reports a VM slot and an image of the
-    /// digest of this one, its guest image, and no catalog could serve it either.
+    /// The job runs in a VM whose guest image is this one, no catalog could serve it, and no host
+    /// that is not leaving reports a VM slot and an image of this image's digest.
     NoHostHoldsImage(VmImage),
 }
 

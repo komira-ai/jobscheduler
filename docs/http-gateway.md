@@ -542,7 +542,7 @@ answer from what the commit returned; neither holds anything of its own outside 
    (`docs/design/vm-leases-linux.md`, section 9.2) are made in the guest: each, in order, has no target at or below
    `/inputs` or `/outputs` (else `spec.mounts[<i>].target`), no mode `COPY_ON_WRITE` and no second `READ_WRITE` mount
    (else `spec.mounts[<i>].mode`), and there are at most eight `READ_ONLY` mounts (else `spec.mounts`). A refusal
-   never repeats the image or a path. The job is placed only on a host that reports `vm.slots` of at least 1 and the image's
+   of these checks never repeats the image or a path (admission's, step 3, names only the image's digest). The job is placed only on a host that reports `vm.slots` of at least 1 and the image's
    digest in `vm.image`, and, when it names mounts, `vm-mounts=true`, which it records among its capabilities in place of
    `layered-rootfs=true`; admission (step 3 below) counts only such a host; a read echoes `runtime` and `vm` back; a job of any other runtime echoes neither. The layers,
    mounts and host ports (`docs/design/job-rootfs.md`, section 2.5) are at most 16, 64 and
