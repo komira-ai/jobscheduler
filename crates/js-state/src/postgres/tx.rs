@@ -11,14 +11,15 @@
 //! latest committed one and stays so to the end, and a reserved key stays absent: the
 //! preconditions judged on them hold at the commit.
 //!
-//! The commit head is one row. Only the tail takes it: `LOCK TABLE head` (the mode every
-//! release takes, so writers of an older release queue the same way), then the head moves by
-//! the number of writes, then one statement writes the feed rows, the rows and the deletes
-//! (placeholders included), then the commit. The head is held for those statements and the
-//! commit's flush and for nothing else, so revisions commit in the order they were taken and
-//! the feed has no gap a poller could step over (C5), while the bodies of any number of
+//! The commit head is one row. The tail takes it: `LOCK TABLE head` (the mode every release
+//! takes, so writers of an older release queue the same way), then the head moves by the
+//! number of writes, then one statement writes the feed rows, the rows and the deletes
+//! (placeholders included), then the commit. A tail holds the head for those statements and
+//! the commit's flush and for nothing else, so revisions commit in the order they were taken
+//! and the feed has no gap a poller could step over (C5), while the bodies of any number of
 //! transactions run at once. A tail locks no key (its body holds them all), so it waits for
-//! nothing but the head.
+//! nothing but the head. Only a decided claim, and a transaction run again after a deadlock,
+//! take the head sooner, when they open ([`HeadFirst`]), and hold it through their bodies.
 //!
 //! Inside the transaction a written row's version is a provisional one, below zero, that no
 //! precondition can name; the revisions a transaction reports are settled by its tail
@@ -36,6 +37,12 @@ use crate::{Commit, Cond, Conflict, Op, Revision, Txn};
 const KIND_PUT: i16 = 0;
 const KIND_DELETE: i16 = 1;
 const KIND_EXPIRE: i16 = 2;
+
+/// Whether a transaction takes the commit head when it opens, before it locks any key, rather
+/// than only at its tail: a decided claim always does, and any other transaction does on the
+/// run that follows a deadlock ([`super::PostgresStore::start`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HeadFirst(pub bool);
 
 /// A stored row, as loaded.
 #[derive(Clone, Debug)]
@@ -118,12 +125,14 @@ pub(super) struct Tx<'p> {
 }
 
 impl<'p> Tx<'p> {
-    /// Opens a transaction. `over` is an injected clock reading, or `None` for the
+    /// Opens a transaction, which takes the commit head at once ([`Tx::hold_head`]) when
+    /// `head_first` says so. `over` is an injected clock reading, or `None` for the
     /// database's own clock.
     pub(super) fn begin(
         mut session: Pooled<'p>,
         over: Option<i64>,
         flaw: Flaw,
+        head_first: HeadFirst,
     ) -> Result<Tx<'p>, Fail> {
         let begin = session
             .client
@@ -144,6 +153,9 @@ impl<'p> Tx<'p> {
         };
         let s: &mut Session = &mut tx.session;
         tx.now = s.client.query_one(&s.st.now, &[&over])?.get(0);
+        if head_first.0 {
+            tx.hold_head()?;
+        }
         Ok(tx)
     }
 

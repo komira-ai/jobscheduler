@@ -12,13 +12,13 @@
 //! only the keys its transaction writes are locked, when it applies. Such a key can be held by
 //! a batch whose body has run and which waits for the head at its tail: the server finds that
 //! deadlock (after its `deadlock_timeout`) and rolls one of the two back, and the store runs it
-//! again. The keys a placement writes are its own job's, so the two meet only when another
-//! write of that job runs at the same moment. The closures must not
-//! call the store: they run inside a transaction that holds a connection, and the decision
-//! holds the head. A transaction the server rolls back for a deadlock is run again from the
-//! start, closures included.
+//! again, taking the head first, so the two cannot meet that way again. The keys a placement
+//! writes are its own job's, so the two meet only when another write of that job runs at the
+//! same moment. The closures must not call the store: they run inside a transaction that
+//! holds a connection, and the decision holds the head. A transaction the server rolls back
+//! for a deadlock is run again from the start, closures included.
 
-use super::tx::{Revs, Tx};
+use super::tx::{HeadFirst, Revs, Tx};
 use super::{Claimed, Fail, Flaw, PostgresStore, describe, versioned};
 use crate::store::{Claim, TxnRead};
 use crate::{StoreError, Txn, Versioned};
@@ -42,7 +42,7 @@ impl PostgresStore {
         limit: usize,
         mut make: impl FnMut(&str, &Versioned) -> Option<Txn>,
     ) -> Result<Vec<Claimed>, StoreError> {
-        self.retrying(|| self.claim_in(prefix, limit, &mut make))
+        self.retrying(|head_first| self.claim_in(prefix, limit, &mut make, head_first))
     }
 
     fn claim_in(
@@ -50,8 +50,9 @@ impl PostgresStore {
         prefix: &str,
         limit: usize,
         make: &mut dyn FnMut(&str, &Versioned) -> Option<Txn>,
+        head_first: HeadFirst,
     ) -> Result<Vec<Claimed>, Fail> {
-        let mut tx = self.start()?;
+        let mut tx = self.start(head_first)?;
         let take = i64::try_from(limit).unwrap_or(i64::MAX);
         let skip_locked = self.flaw != Flaw::ClaimBlocks;
         let rows = tx.claim_rows(prefix, take, skip_locked)?;
@@ -86,7 +87,7 @@ impl PostgresStore {
         claim: &[String],
         decide: &mut dyn FnMut(&mut dyn TxnRead) -> Option<Txn>,
     ) -> Result<Claim, StoreError> {
-        self.retrying(|| self.claim_decide_in(claim, decide))
+        self.retrying(|_| self.claim_decide_in(claim, decide))
     }
 
     fn claim_decide_in(
@@ -94,8 +95,7 @@ impl PostgresStore {
         claim: &[String],
         decide: &mut dyn FnMut(&mut dyn TxnRead) -> Option<Txn>,
     ) -> Result<Claim, Fail> {
-        let mut tx = self.start()?;
-        tx.hold_head()?;
+        let mut tx = self.start(HeadFirst(true))?;
         let locked = tx.lock_keys(claim)?;
         if locked.len() != claim.len() {
             return Ok(Claim::Held);
