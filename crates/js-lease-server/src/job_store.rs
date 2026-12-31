@@ -50,6 +50,7 @@ use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use js_jobs::{IdSource, JobStore, JobStoreError, MintError, RandomIds, Retention};
 use js_state::sqlite::{Options, SqliteStore};
@@ -98,20 +99,28 @@ impl IdSource for ServerIds {
     }
 }
 
-/// The clock the job store stamps its rows with and the source it mints ids from: the
-/// system's clock and random source unless the in-process seam or a test gives others.
+/// The clock the job store stamps its rows with, the source it mints ids from, and how the
+/// start waits between its reads of a busy store (`crate::job_sizes::begin`): the system's
+/// clock, random source and sleep unless the in-process seam or a test gives others.
 pub(crate) struct JobSources {
     /// The store's clock.
     pub(crate) clock: Arc<dyn Clock>,
     /// The store's ids.
     pub(crate) ids: ServerIds,
+    /// Waits the time it is given: the start's pause before it reads the job sizes again.
+    pub(crate) pause: Pause,
 }
+
+/// How the start waits before it reads again from a store that was busy: the thread sleeps,
+/// unless a test records the waits instead.
+pub(crate) type Pause = Arc<dyn Fn(Duration) + Send + Sync>;
 
 impl Default for JobSources {
     fn default() -> JobSources {
         JobSources {
             clock: Arc::new(SystemClock::default()),
             ids: ServerIds::random(),
+            pause: Arc::new(std::thread::sleep),
         }
     }
 }

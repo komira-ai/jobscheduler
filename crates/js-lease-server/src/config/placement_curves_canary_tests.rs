@@ -109,7 +109,7 @@ fn teach_burst(rig: &Rig) {
     }
     let placer = rig.agents.placer.clone().unwrap();
     assert_eq!(
-        crate::job_sizes::begin(&placer, &rig.jobs).teach(),
+        crate::job_sizes::begin(&placer, &rig.jobs, &|_| {}).teach(),
         crate::job_sizes::Taught::Read { classes: 24 }
     );
 }
