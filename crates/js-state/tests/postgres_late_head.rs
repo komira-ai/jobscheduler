@@ -1,9 +1,11 @@
-//! The commit head taken only at a transaction's tail, on a real Postgres server: the bodies
+//! The commit head taken at a transaction's tail, on a real Postgres server: the bodies
 //! of many writers run at once and a commit goes through while another transaction is under
 //! way; a key with no row is reserved so two writers that both need it absent do not both
 //! write it; a reservation never outlives its transaction; a pool with no connection free and
 //! a statement past its server limit answer [`StoreError::Unavailable`]; and a writer of the
-//! previous release, which takes the head first, still queues with this one.
+//! previous release, which takes the head first, still queues with this one. Only a decided
+//! claim, and a transaction run again after a deadlock, take the head when they open; the run
+//! again then holds no key while it waits, so it cannot meet the same holder of the head again.
 //!
 //! The tests need a server (`KBF_TEST_POSTGRES_URL` names it) and fail without one. They wait
 //! on conditions (a count of threads, a count of connections waiting on a lock), never on
