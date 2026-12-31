@@ -756,8 +756,8 @@ fn a_failed_arm64_test_publishes_the_arm64_package_nowhere() {
     assert_eq!(arm64_gate_problems(&text), Vec::<String>::new());
     for (from, to, problem) in [
         (
-            "    needs: [plan, publish, beta-linux-arm64]\n",
-            "    needs: [plan, publish]\n",
+            "    needs: [plan, deploy-tool, publish, beta-linux-arm64]\n",
+            "    needs: [plan, deploy-tool, publish]\n",
             "a failed arm64 test: promote-arm64 is Success",
         ),
         (

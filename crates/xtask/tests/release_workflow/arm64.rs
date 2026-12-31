@@ -254,11 +254,11 @@ fn release_problems(text: &str) -> Vec<String> {
     let promote = job(&all, "promote-arm64");
     if !promote
         .iter()
-        .any(|l| l == "    needs: [plan, publish, beta-linux-arm64]")
+        .any(|l| l == "    needs: [plan, deploy-tool, publish, beta-linux-arm64]")
     {
         problems.push("promote-arm64 does not wait for the arm64 tests".to_owned());
     }
-    let uploads = "          for name in \"js-agent_${VERSION}_arm64.deb\" \"js-agent_${VERSION}_arm64.deb.sigstore.json\"; do";
+    let uploads = "        run: tool/xtask release promote --repo \"$REPO\" --tag \"$TAG\" --dir dist --asset \"js-agent_${VERSION}_arm64.deb\" --asset \"js-agent_${VERSION}_arm64.deb.sigstore.json\"";
     if !promote.iter().any(|l| l == uploads) {
         problems.push("promote-arm64 does not upload the package and its bundle".to_owned());
     }
@@ -279,13 +279,13 @@ fn the_arm64_package_reaches_the_release_only_through_its_tests() {
             "publish uploads the arm64 package itself",
         ),
         (
-            "    needs: [plan, publish, beta-linux-arm64]\n",
-            "    needs: [plan, publish]\n",
+            "    needs: [plan, deploy-tool, publish, beta-linux-arm64]\n",
+            "    needs: [plan, deploy-tool, publish]\n",
             "promote-arm64 does not wait for the arm64 tests",
         ),
         (
-            " \"js-agent_${VERSION}_arm64.deb.sigstore.json\"; do",
-            "; do",
+            " --asset \"js-agent_${VERSION}_arm64.deb.sigstore.json\"",
+            "",
             "promote-arm64 does not upload the package and its bundle",
         ),
         (

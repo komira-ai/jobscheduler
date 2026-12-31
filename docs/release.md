@@ -127,9 +127,10 @@ next push that ships code. Nothing runs on a timer.
    release_workflow` derives that list with `cargo metadata --locked` and refuses a run line that leaves a crate
    out. The `#[ignore]`d tests (root and a prepared host: crun, XFS quotas, FUSE, KVM, podman, the
    egress namespaces; the S3-compatible store; macOS) do not run there, as they do not in the unit
-   tests. When it and `publish` passed, `promote-arm64` (`contents: write` alone, no repository
-   code) adds the arm64 package and its bundle to the published release; a package the release
-   already has must equal this run's byte for byte. The apt repository's first job,
+   tests. When it and `publish` passed, `promote-arm64` (`contents: write` alone, no checkout) runs
+   `xtask release promote` (built by `deploy-tool`, without write credentials) to add the arm64
+   package and its bundle to the published release: it checks them against SHA256SUMS, uploads
+   what the release lacks, and refuses a package the release already has with other bytes. The apt repository's first job,
    `testing-apt-read`, needs it as well, so a failing arm64 test puts the arm64 package neither on
    the release nor in the apt repository. The apt index carries both architectures in one signed
    write, so the amd64 package waits for it there too, and with it `check-apt`, `blackbox`, the

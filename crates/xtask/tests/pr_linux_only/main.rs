@@ -584,8 +584,8 @@ fn a_deploy_job_that_needs_a_beta_job_is_refused() {
         ),
         // The arm64 package's promotion or the apt repository no longer waiting for them.
         (
-            "    needs: [plan, publish, beta-linux-arm64]\n",
-            "    needs: [plan, publish]\n",
+            "    needs: [plan, deploy-tool, publish, beta-linux-arm64]\n",
+            "    needs: [plan, deploy-tool, publish]\n",
         ),
         (
             "    needs: [plan, publish, deploy-tool, beta-linux-arm64]\n",
