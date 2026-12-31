@@ -261,6 +261,40 @@ fn a_placement_by_the_walk_raises_the_host_s_memory_predictions_by_the_job_s_cha
     assert_eq!(one.0.signed, 1_000_000_000);
 }
 
+/// Asserts the predictions a placement by the walk raised outlive the next walk once the placed job
+/// is live: a named job of 10 GiB placed 1 s after the walk that kept the predictions, then taken
+/// into the live jobs as the allocations' sync takes it, and a second walk 30 s after the first,
+/// leave the first walk's prediction 60 s ahead waiting, and a reading 61 s after the first walk is
+/// recorded against [`PREDICTED`] plus 10 GiB there. Catches a placement left out of the jobs the
+/// host's predictions knew, so that the next walk finds it as a job they did not know and drops
+/// them, and no reading 60, 300 or 900 s ahead of a host that places jobs is ever recorded.
+#[test]
+fn the_predictions_a_placement_raised_outlive_the_next_walk_once_the_job_is_live() {
+    const NAMED: u64 = 10 * GIB;
+    let tables = Tables::new();
+    let needs = Needs::Shape(Resources::new(1_000, NAMED, 0, None).unwrap());
+    let waiting = tables.submit_with("named-job", needs, 600);
+    let mut engine = walked();
+    let placed = walk(&mut engine, std::slice::from_ref(&waiting), NOW_MS + 1_000);
+    assert_eq!(placed, BTreeMap::from([(waiting.id.clone(), host("a"))]));
+    let held = LiveJob {
+        allocation: AllocationId::from_bits([9; 16]),
+        host: host("a"),
+        flat_millis: 1_000,
+        memory_bytes: NAMED,
+        memory_key: None,
+        mean_keys: None,
+        started_ms: Some(NOW_MS + 1_000),
+        ended: None,
+        cpu_keys: None,
+    };
+    engine.book.live.insert(waiting.id.clone(), held);
+    walk(&mut engine, &[], NOW_MS + 30_000);
+    hear(&mut engine, 16_000_000_000, NOW_MS + 61_000);
+    let seen = pairs_of(&recorded(&engine), 1);
+    assert_eq!(seen, met(&[16_000_000_000], PREDICTED[1] + NAMED));
+}
+
 /// Asserts what a placement does to the predictions a host keeps: of a host that kept, at 0, a CPU
 /// and a memory prediction at each offset, a job placed at 30 s whose memory is charged 10 bytes
 /// for its first 200 s, 40 for the next 100 s and nothing after raises the memory predictions by
