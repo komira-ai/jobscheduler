@@ -581,8 +581,10 @@ fn a_batch_run_again_after_a_deadlock_holds_no_key_while_it_waits_for_the_head()
                 .execute("UPDATE kv SET value = 'h' WHERE key = 'shared'", &[])
                 .map(|_| holder)
         });
+        // The server's count first: each poll is then a round trip, as in every other wait of
+        // this file, so the bound of polls outlasts the server's `deadlock_timeout`.
         until("the batch is run again and waits", || {
-            store.retries() == 1 && waiting(&mut watch, &app) == 1
+            waiting(&mut watch, &app) == 1 && store.retries() == 1
         });
         let probe = monitor().batch_execute(&format!(
             "BEGIN; SELECT 1 FROM {schema}.kv WHERE key = 'free' FOR UPDATE NOWAIT; ROLLBACK"
