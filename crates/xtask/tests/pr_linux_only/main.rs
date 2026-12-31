@@ -456,9 +456,9 @@ fn the_beta_stage_runs_after_the_build_and_holds_back_only_the_macos_archives() 
         block(promote, 4, "needs").expect("needs"),
         ["[plan, publish, beta-macos, beta-macos-pkg, beta-macos-first-install, beta-macos-probe]"]
     );
-    // `publish` leaves the macOS archives to it.
+    // `publish` leaves the macOS archives to it (and the arm64 package to `promote-arm64`).
     assert!(text.contains(
-        "            case \"$name\" in\n              *-aarch64-apple-darwin.tar.gz) continue ;;\n            esac\n"
+        "            case \"$name\" in\n              *-aarch64-apple-darwin.tar.gz) continue ;;\n              js-agent_*_arm64.deb | js-agent_*_arm64.deb.sigstore.json) continue ;;\n            esac\n"
     ));
 }
 
