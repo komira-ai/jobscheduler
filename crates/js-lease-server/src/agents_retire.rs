@@ -33,6 +33,7 @@ use js_types::HostId;
 use tracing::{error, info};
 
 use super::Agents;
+use crate::host_lane::on_host_lane;
 use crate::job_alloc::{self, Freed};
 use crate::job_store::ServerJobs;
 use crate::util::blocking;
@@ -61,6 +62,12 @@ impl Agents {
     /// host), or whose row the job store keeps ([`js_jobs::Kept`]); [`RetireFault::Unsaved`]
     /// when a store could not be read or written.
     pub(crate) async fn retire(self: &Arc<Self>, host: &HostId) -> Result<bool, RetireFault> {
+        // On the host lane, as everything under the gate ([`crate::host_lane`]).
+        on_host_lane(self.retire_on_lane(host)).await
+    }
+
+    /// [`Agents::retire`], its store work on the host lane.
+    async fn retire_on_lane(self: &Arc<Self>, host: &HostId) -> Result<bool, RetireFault> {
         let gate = self.host_writes.lock().await;
         // What the store holds of the host is taken into the registry first, as before a hello:
         // a taint another server stored keeps the host (and is not written over by the next

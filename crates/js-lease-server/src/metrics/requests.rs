@@ -128,6 +128,8 @@ impl RouteSeen {
 #[derive(Debug)]
 pub(crate) struct Requests {
     routes: Mutex<BTreeMap<String, RouteSeen>>,
+    /// How long the requests dropped before their answer had run, by route.
+    abandoned: Mutex<BTreeMap<String, Histogram>>,
     passes: [Histogram; 2],
     examined: [AtomicU64; 2],
     placed: [AtomicU64; 2],
@@ -137,6 +139,7 @@ impl Default for Requests {
     fn default() -> Self {
         Self {
             routes: Mutex::default(),
+            abandoned: Mutex::default(),
             passes: std::array::from_fn(|_| Histogram::new(REQUEST)),
             examined: Default::default(),
             placed: Default::default(),
@@ -165,6 +168,17 @@ impl Requests {
         };
         seen.count(took, bill);
         routes.insert(route.to_owned(), seen);
+    }
+
+    /// Times a request of `route` dropped before its answer after it had run `took`.
+    pub(crate) fn abandoned(&self, route: &str, took: Duration) {
+        let mut routes = self
+            .abandoned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let seen = routes.entry(route.to_owned());
+        seen.or_insert_with(|| Histogram::new(REQUEST))
+            .observe(took);
     }
 
     /// Times a placement pass of kind `pass` that took `took`, and counts the queued jobs it
@@ -213,6 +227,17 @@ pub(super) fn write(out: &mut String, requests: &Requests) {
         let _ = writeln!(out, "{name}{{route=\"{}\"}} {count}", label(route));
     }
     drop(routes);
+    let name = "js_request_abandoned_seconds";
+    let help = "How long each request whose client went away before its answer (it gave up waiting, or its connection ended) had run when it was dropped, by route as js_requests_total names it; such a request is counted here and not in the families above. A route with none has no series.";
+    family(out, name, "histogram", help);
+    let abandoned = requests
+        .abandoned
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    for (route, took) in abandoned.iter() {
+        series(out, name, ("route", &label(route)), took);
+    }
+    drop(abandoned);
     let name = "js_placement_pass_duration_seconds";
     let help = "How long each placement pass took, from the read of the hosts to its last commit, by pass: always (the tick's, run whatever changed) or if-changed (a submit's or a heartbeat's, which reads the hosts and is then skipped when nothing it depends on changed, and walks only the jobs queued since the last pass when they are all that changed).";
     family(out, name, "histogram", help);

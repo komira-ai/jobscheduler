@@ -9,7 +9,7 @@
 # The rest of its methods are free functions over it, in the modules whose names
 # end in `_on`: `sizes_mean_on`, `sizes_retried_on`, `sizes_kind_on`,
 # `sizes_profile_on`, `sizes_profile_demand_on`, `sizes_profile_curves_on`,
-# `sizes_profile_ahead_on`, `sizes_kill_on`, `sizes_observe_on`, `sizes_on`,
+# `sizes_profile_ahead_on`, `sizes_budget_on`, `sizes_kill_on`, `sizes_observe_on`, `sizes_on`,
 # `sizes_stored_on` and `sizes_teach_on`.
 #
 # Differences from Rust:
@@ -18,8 +18,8 @@
 #   - Every field is public: the tests read `summaries`, `live`, `bounds`,
 #     `held`, `profiles` and `log` as the Rust tests read them in the module.
 #   - The `tracing` subscriber is the field `log` (`PlaceLog.silent()` until
-#     `with_log`), which the profiles' classes say their crossings of the budget
-#     to as well.
+#     `with_log`), which the profiles' classes share: `with_log` and
+#     `with_curves` hand it to them, in either order.
 #   - The builders take `var self` and return it: `JobSizes.with_cold(c)
 #     .with_curves(Curves.Shadow)`.
 #   - `live` is the `js_jobs` ordered map, the type `SizesHead.live` has.
@@ -146,8 +146,8 @@ struct JobSizes(Movable):
         return self^
 
     def with_log(var self, var log: PlaceLog) -> Self:
-        """This history saying what it does to `log`, the crossings of the budget
-        of its profiles included."""
+        """This history saying what it does to `log`, the profiles it keeps
+        included: they say the crossing of their budget to it."""
         if self.profiles:
             self.profiles.value().classes.log = log.copy()
         self.log = log^

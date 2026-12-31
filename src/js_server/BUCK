@@ -1,12 +1,13 @@
 load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 
 # The server's start, lanes, drain and job port, in Mojo (docs/design/mojo-jobscheduler.md, section 3.2, steps J26,
-# J27 and J28): the workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the
+# J27, J28 and J31): the workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the
 # store lane of js_store, a Listen lane and a Pass lane of one thread each, the start line that names their sizes, the
 # drain that waits for the requests running when it begins and then for the ones it cut, the shape of a host
-# certificate, the job port: komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it, and the
-# placement poller, which runs the pass one at a time on the Pass lane (step J29) (crates/js-lease-server/src/program.rs,
-# drain.rs, host_cert.rs, listener.rs and poller.rs).
+# certificate, the job port: komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it
+# (crates/js-lease-server/src/program.rs, drain.rs, host_cert.rs and listener.rs); step J31 adds the delivery of jobs'
+# completion callbacks (callbacks.rs) and the webhook sink of the alerts (alerts.rs), and step J29 the placement
+# poller, which runs the pass one at a time on the Pass lane (poller.rs).
 #
 # `buck2 build //src/js_server:js_server` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
@@ -15,16 +16,20 @@ mojo_library(
     srcs = glob(["js_server/**/*.mojo"]),
     # Nothing publishes this package: it is built into the programs of this repository.
     conda = False,
-    # The full transitive closure of the Mojo libraries this package builds on: js_config, js_state, js_store and
-    # their closures, js_gateway (and through it js_job_service) and komira's http_server and http_client.
+    # The full transitive closure of the Mojo libraries this package builds on: js_alert, js_callback, js_caps,
+    # js_config, js_elastic, js_gateway (and through it js_job_service), js_jobs, js_provider_lambdalabs (the alert
+    # token's key), js_proto, js_state, js_store and their closures, and komira's http_server and http_client.
     deps = [
+        "//src/js_alert:js_alert",
         "//src/js_callback:js_callback",
         "//src/js_caps:js_caps",
         "//src/js_config:js_config",
+        "//src/js_elastic:js_elastic",
         "//src/js_gateway:js_gateway",
         "//src/js_job_service:js_job_service",
         "//src/js_jobs:js_jobs",
         "//src/js_proto:js_proto",
+        "//src/js_provider_lambdalabs:js_provider_lambdalabs",
         "//src/js_state:js_state",
         "//src/js_store:js_store",
         "//src/js_types:js_types",
@@ -86,7 +91,17 @@ mojo_library(
         "komira//src/zlib:zlib",
         "komira//third_party/s2n-tls:s2n",
     ],
+    # The failing store of the callback tests (Interfere) is js_jobs_suite's, with js_state_conformance beyond `deps`.
+    test_deps = [
+        "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_state_conformance:js_state_conformance",
+    ],
     test_srcs = [
+        "tests/test_alerts.mojo",
+        "tests/test_callbacks.mojo",
+        "tests/test_callbacks_deliverers.mojo",
+        "tests/test_callbacks_send.mojo",
+        "tests/test_callbacks_start.mojo",
         "tests/test_drain.mojo",
         "tests/test_host_cert.mojo",
         "tests/test_poller.mojo",

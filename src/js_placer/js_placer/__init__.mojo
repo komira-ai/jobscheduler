@@ -37,6 +37,14 @@ from .sizes_base import (
 from .sizes_kind import KindCurves
 from .sizes_class import Curves
 from .sizes_profile_bound import ProfileBudget
+from .sizes_budget_on import (
+    name_all_in_use,
+    name_in_use,
+    profile_memory,
+    release_profiles,
+    retain_in_use,
+    set_profile_budget,
+)
 from .sizes_stored import LoadedSizes
 from .sizes_teach import BRIDGE_PAGES, Teaching
 from .sizes import JobSizes

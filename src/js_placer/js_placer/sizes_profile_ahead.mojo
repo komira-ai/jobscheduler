@@ -10,9 +10,16 @@
 # never imports `JobSizes`.
 #
 # The term of a job is its class's curve read from the job's age
-# (`js_sizing.ClassCurve.at`): at each moment the mean of the kept runs still
-# running then, weighted by how recently each ended. A job with no curve is
+# (`js_sizing.ClassCurve.at`): at each moment, over the kept runs still running
+# then, weighted by how recently each ended, their mean for CPU and, for memory,
+# the largest mean over the runs at least as long as one of them. A job with no curve is
 # charged its flat figure for `FLAT_TERM_MS` (`Ahead.term`).
+#
+# A class whose profile keeps no memory run but whose runs measured a memory
+# figure (`measured_memory`) ends the memory chain where it stands: no class
+# after it is read, and a job with no curve before it is charged, as its flat
+# figure, the most that class's last 32 runs measured, held at the most memory a
+# host has, with no margin.
 #
 # Differences from Rust:
 # - `Resource` is a struct of one byte with the constants `Resource.Cpu` and

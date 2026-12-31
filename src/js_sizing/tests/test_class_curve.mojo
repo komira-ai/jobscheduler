@@ -1,13 +1,15 @@
 # =============================================================================
 # test_class_curve.mojo: a class's curve (`ClassCurve`): the kept runs' own
 # series at one period, read for a job of any age as, at each point, the
-# weighted mean of the runs still running there.
+# weighted mean of the runs still running there for CPU, and for memory the
+# largest such mean over the runs at least as long as each length the point is
+# reached by.
 #
 # The ported tests of crates/js-sizing/src/tests/class_curve.rs:
 # a_class_of_twenty_minute_runs_has_a_16_second_period_and_its_burst_is_in_the_sum_at_minute_15,
 # a_class_of_3_second_runs_has_a_1_second_period_and_three_non_zero_points,
 # the_period_is_the_smallest_power_of_two_that_holds_the_longest_run_and_its_coarsest_points,
-# a_job_curve_is_at_each_point_the_mean_of_the_runs_still_running_there,
+# a_job_curve_is_at_each_point_the_largest_mean_of_the_runs_that_go_on_there,
 # a_young_and_an_older_job_of_a_mixed_class_are_charged_the_same_at_each_moment_of_their_age,
 # the_runs_of_a_class_weigh_by_the_age_of_their_end,
 # runs_too_old_to_weigh_weigh_alike_only_when_every_run_is,
@@ -229,17 +231,16 @@ def test_the_period_is_the_smallest_power_of_two_that_holds_the_longest_run_and_
     assert_false(Bool(ClassCurve.of(empty.profile, empty.curves, TailSpans(), E)))
 
 
-def test_a_job_curve_is_at_each_point_the_mean_of_the_runs_still_running_there() raises:
+def test_a_job_curve_is_at_each_point_the_largest_mean_of_the_runs_that_go_on_there() raises:
     var short = _rep(100, 10)
     var long = _rep(200, 30)
     var curve = _curve_of(MEMORY_UNIT, _runs(_Ended(_whole(short, 1), E), _Ended(_whole(long, 1), E)), E)
     var at_zero = _job(curve, 0)
+    # The first 10 s are the long run alone, 200 MiB, above both runs' mean of
+    # 150 MiB; the last 20 s it is the only run still running.
     var expected = List[UInt64]()
-    for s in range(30):
-        if s < 10:
-            expected.append(_mib(150))
-        else:
-            expected.append(_mib(200))
+    for _ in range(30):
+        expected.append(_mib(200))
     assert_true(_same(at_zero.values(), expected))
     assert_equal(at_zero.period_ms(), 1000)
     assert_equal(at_zero.into_first_ms(), 0)
@@ -267,8 +268,10 @@ def test_a_young_and_an_older_job_of_a_mixed_class_are_charged_the_same_at_each_
     runs.append(_Ended(_whole(long, 1), E + 9))
     var curve = _curve_of(MEMORY_UNIT, runs, E + 9)
     var young = _job(curve, 0)
-    assert_equal(young.value_at(0), _mib(190))
-    assert_equal(young.value_at(19999), _mib(190))
+    # The long run it would be if it goes on, above the ten runs' mean of
+    # 190 MiB, from its first second.
+    assert_equal(young.value_at(0), _mib(1000))
+    assert_equal(young.value_at(19999), _mib(1000))
     assert_equal(young.value_at(20000), _mib(1000))
     assert_equal(young.value_at(99999), _mib(1000))
     assert_equal(young.end_ms(), 100000)
@@ -416,7 +419,10 @@ def test_memory_points_combine_to_the_period_by_their_maximum() raises:
     )
     var curve = _curve_of(MEMORY_UNIT, runs, E)
     assert_equal(curve.period_secs(), 4)
-    assert_true(_same(_job(curve, 0).values(), _u(_mib(29), _mib(40))))
+    # The first run alone, the longer, is above both runs' mean of
+    # (50 + 8) / 2 = 29 MiB at the first point; the second run has ended by the
+    # second.
+    assert_true(_same(_job(curve, 0).values(), _u(_mib(50), _mib(40))))
 
 
 def test_a_cpu_burst_recorded_finer_than_the_period_is_held_whole_at_the_period() raises:
@@ -508,7 +514,7 @@ def main() raises:
     test_a_class_of_twenty_minute_runs_has_a_16_second_period_and_its_burst_is_in_the_sum_at_minute_15()
     test_a_class_of_3_second_runs_has_a_1_second_period_and_three_non_zero_points()
     test_the_period_is_the_smallest_power_of_two_that_holds_the_longest_run_and_its_coarsest_points()
-    test_a_job_curve_is_at_each_point_the_mean_of_the_runs_still_running_there()
+    test_a_job_curve_is_at_each_point_the_largest_mean_of_the_runs_that_go_on_there()
     test_a_young_and_an_older_job_of_a_mixed_class_are_charged_the_same_at_each_moment_of_their_age()
     test_the_runs_of_a_class_weigh_by_the_age_of_their_end()
     test_runs_too_old_to_weigh_weigh_alike_only_when_every_run_is()

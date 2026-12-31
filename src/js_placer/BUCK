@@ -205,6 +205,7 @@ mojo_library(
         "tests/test_sizes_memory_series.mojo",
         "tests/test_sizes_more.mojo",
         "tests/test_sizes_named.mojo",
+        "tests/test_sizes_own_dropped.mojo",
         "tests/test_sizes_profile.mojo",
         "tests/test_sizes_profile_ahead.mojo",
         "tests/test_sizes_profile_ahead_more.mojo",

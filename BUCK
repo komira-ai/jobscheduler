@@ -64,6 +64,9 @@ BLACKBOX_TESTS = [
     # The released js-lease-server's queue: order by class, backfill under load, and its store's
     # cost a heartbeat.
     "//crates/js-queue-blackbox:released_blackbox",
+    # The released js-lease-server's placement: bookings follow the taught curves at every
+    # placement of three bursts.
+    "//crates/js-server-blackbox:placer",
     # The released js-lease-server's restart: the classes booked by curve, and a class's booking,
     # are the same at the first readiness after a SIGTERM and a start over the same store.
     "//crates/js-server-blackbox:restart",
@@ -95,10 +98,6 @@ BLACKBOX_VM_TESTS = [
 # in sorted order, each with the issue that brings it back into BLACKBOX_TESTS: `buck2 test
 # //:blackbox_held` runs them by name, and no release waits for them.
 BLACKBOX_HELD_TESTS = [
-    # The released js-lease-server's placement: bookings follow the taught curves at every
-    # placement of three bursts. Held out: komira-ai/jobscheduler#1591 (a young burst job booked
-    # below its long run).
-    "//crates/js-server-blackbox:placer",
     # The released js-lease-server's placement on the farm's recorded evening burst: no host holds
     # more than its memory past half a minute, and the server starts nine in ten of the runs the
     # farm had started by the close. Held out: komira-ai/jobscheduler#1591 (the burst packs a host
@@ -148,6 +147,7 @@ filegroup(
         "//src/js_agent_host:js_agent_host",
         "//src/js_agent_service:js_agent_service",
         "//src/js_alert:js_alert",
+        "//src/js_bootstrap:js_bootstrap",
         "//src/js_bundle:js_bundle",
         "//src/js_bundle_cli:js-bundle",
         "//src/js_bundle_cli:js_bundle_cli",
@@ -170,18 +170,23 @@ filegroup(
         "//src/js_job_surface:js_job_surface",
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_logmint:js_logmint",
         "//src/js_mac_pool:js_mac_pool",
         "//src/js_mac_provision:js_mac_provision",
         "//src/js_mdm:js-mdm",
         "//src/js_mdm:js_mdm",
         "//src/js_mdm_core:js_mdm_core",
+        "//src/js_network:js_network",
         "//src/js_oci:js_oci",
         "//src/js_placer:js_placer",
         "//src/js_platform:js_platform",
         "//src/js_proto:js_proto",
+        "//src/js_provider_ec2:js_provider_ec2",
+        "//src/js_provider_gce:js_provider_gce",
         "//src/js_provider_lambdalabs:js_provider_lambdalabs",
         "//src/js_registry:js_registry",
         "//src/js_scaler:js_scaler",
+        "//src/js_scaler_shell:js_scaler_shell",
         "//src/js_sched:js_sched",
         "//src/js_server:js_server",
         "//src/js_server_passes:js_server_passes",

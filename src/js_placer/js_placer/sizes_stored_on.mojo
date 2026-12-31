@@ -378,11 +378,12 @@ def hold_rows(
     swap(sizes.summaries, rows.summaries)
     var keeps_profiles = Bool(sizes.profiles)
     if keeps_profiles:
-        # The loaded profiles are held to the budget of those they replace, and
-        # count what goes on their counters.
+        # The loaded profiles are held to the budget of those they replace,
+        # say to their log and count what goes on their counters.
         var profiles = Profiles()
         swap(profiles, rows.profiles)
-        profiles.carry_from(sizes.profiles.value())
+        if sizes.profiles:
+            profiles.carry_from(sizes.profiles.value())
         sizes.profiles = Optional[Profiles](profiles^)
     sizes.live = live.copy()
     var stored = Stored()

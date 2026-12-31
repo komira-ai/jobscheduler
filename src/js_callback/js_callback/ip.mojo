@@ -8,7 +8,9 @@
 # family flag and the address as 128 bits in two words (an IPv4 address in the
 # low 32 bits of `lo`). Differences from Rust: no `Ord` (the cluster set of
 # the address rule is a list, which needs only equality); `write_to` writes an
-# IPv6 address as eight groups with no `::` compression.
+# IPv6 address as eight groups with no `::` compression, and `display` writes it
+# as Rust's `Display` does (the longest run of zero groups as `::`, an
+# IPv4-mapped address with a dotted tail).
 #
 # The parse follows Rust's `FromStr`: an IPv4 address is four decimal parts of
 # one to three digits, none with a leading zero but 0 itself, each at most 255;
@@ -159,6 +161,55 @@ struct IpAddr(Copyable, Equatable, Movable, Writable):
             var word = self._hi if i < 4 else self._lo
             var shift = UInt64((3 - (i % 4)) * 16)
             writer.write(_hex((word >> shift) & 0xFFFF))
+
+    def display(self) -> String:
+        """The address as Rust's `Display` of `IpAddr` writes it: IPv4 dotted;
+        IPv6 in lowercase hex with the longest run of two or more zero groups
+        (the first of equal runs) written `::`, and an IPv4-mapped address with
+        a dotted tail."""
+        if not self._v6:
+            return String(self)
+        if self.is_ipv4_mapped():
+            return "::ffff:" + String(Self.from_u32(self.low32()))
+        var best_at = -1
+        var best_len = 0
+        var run_at = -1
+        var run_len = 0
+        for i in range(8):
+            if self._group(i) == 0:
+                if run_at < 0:
+                    run_at = i
+                    run_len = 0
+                run_len += 1
+                if run_len > best_len:
+                    best_len = run_len
+                    best_at = run_at
+            else:
+                run_at = -1
+        if best_len < 2:
+            best_at = -1
+        var out = String("")
+        var i = 0
+        var after_group = False
+        while i < 8:
+            if i == best_at:
+                out += "::"
+                i += best_len
+                after_group = False
+                continue
+            if after_group:
+                out += ":"
+            out += _hex(self._group(i))
+            after_group = True
+            i += 1
+        return out^
+
+    def _group(self, index: Int) -> UInt64:
+        """The 16-bit group `index` (0 to 7, the first highest) of the 128
+        bits."""
+        if index < 4:
+            return (self._hi >> UInt64(48 - 16 * index)) & 0xFFFF
+        return (self._lo >> UInt64(48 - 16 * (index - 4))) & 0xFFFF
 
 
 def _parse_v4(bytes: Span[UInt8, _], start: Int, end: Int) -> Optional[UInt32]:

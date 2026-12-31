@@ -87,10 +87,7 @@ program(
 # the farm's base image, with no root, and the test's driver runs in it.
 #
 # `placer`: bookings follow the taught curves at every placement of three bursts (a heavy-tail
-# CPU class, a bimodal memory class, a young class). Held out of //:blackbox (the root BUCK
-# file's BLACKBOX_HELD_TESTS, run by name through //:blackbox_held) until
-# komira-ai/jobscheduler#1591 is fixed: the released server books a young burst job below its long
-# run, so a host holds six young jobs, 279 GiB of 256 GiB.
+# CPU class, a bimodal memory class, a young class); one of //:blackbox.
 blackbox_test(
     name = "placer",
     image = UBUNTU,
@@ -107,8 +104,9 @@ blackbox_test(
 # host holds more than its memory for more than half a minute, or more than its memory and swap
 # at any second, and the server starts nine in ten of the runs the farm had started by the close.
 # Held out of //:blackbox (the root BUCK file's BLACKBOX_HELD_TESTS, run by name through
-# //:blackbox_held) until komira-ai/jobscheduler#1591 is fixed: the released server packs host-1
-# past its 212.94 GiB of memory for 152 s.
+# //:blackbox_held) until komira-ai/jobscheduler#1591 is fixed: the server packs a host past its
+# 212.94 GiB of memory for about 150 s, one pass placing a new target's compiles, which its kind's
+# short runs book at a few GiB each, together on it (docs/design/curve-sum.md, section 9).
 blackbox_test(
     name = "recorded",
     image = UBUNTU,

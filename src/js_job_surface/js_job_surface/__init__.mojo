@@ -1,8 +1,9 @@
 """`js_job_surface`: the calls of the job service and the command table of `js`, in Mojo (docs/design/mojo-jobscheduler.md, D12).
 
 The Rust generator js-job-surface (crates/js-job-surface) renders, from the job service's descriptor set, the same
-calls and the same command table the Rust client and `js` are built from, as Mojo values; the two files are
-committed here and a test of that crate holds them to what it renders. Pure: it reads no clock and opens no socket.
+calls and the same command table the Rust client and `js` are built from, as Mojo values; the build writes the two
+files and compiles this package from them, beside the hand-written modules of this directory. Pure: it reads no
+clock and opens no socket.
 
 Modules:
   - table.mojo    : the types, `Call`, `Command`, `Flag`, `Kind`, `Choice`

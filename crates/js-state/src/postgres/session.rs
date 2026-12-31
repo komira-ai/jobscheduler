@@ -13,6 +13,7 @@ use postgres::types::ToSql;
 
 use super::Fail;
 use super::conn::{Conn, Dial};
+use super::reserve::{self, RESERVED};
 use super::schema::{SchemaError, Supported, check_conn, require_durable};
 use crate::store::successor;
 
@@ -370,14 +371,26 @@ struct PoolState {
     open: usize,
 }
 
-/// At most `max` sessions; a caller past that waits for one to come back, for `wait` at most.
+impl PoolState {
+    /// Sessions checked out or being connected.
+    fn lent(&self) -> usize {
+        self.open - self.idle.len()
+    }
+}
+
+/// At most `max` sessions on loan to calls outside [`reserve::on_reserve`], and [`RESERVED`]
+/// more to calls inside it; a caller past its limit waits for one to come back, for `wait` at
+/// most.
 pub(super) struct Pool {
     dial: Dial,
     schema: String,
     max: usize,
     wait: Duration,
     state: Mutex<PoolState>,
+    /// Where the calls outside the reserve wait.
     ready: Condvar,
+    /// Where the calls inside the reserve wait.
+    reserve_ready: Condvar,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -405,11 +418,13 @@ impl Pool {
                 open: 1,
             }),
             ready: Condvar::new(),
+            reserve_ready: Condvar::new(),
         })
     }
 
-    /// A session: an idle one, or a new connection while there are fewer than `max`, or
-    /// else the first to come back within `wait`. Past `wait` the call fails with
+    /// A session: an idle one, or a new connection, while fewer than the caller's limit are on
+    /// loan (`max`, or `max` and the reserve inside [`reserve::on_reserve`]), or else the first
+    /// to come back within `wait` while that holds. Past `wait` the call fails with
     /// [`Fail::Busy`], which says the store is busy, not broken: a caller may try again. The
     /// time it took, whatever its answer, is added to the tally open on this thread
     /// ([`super::checkout_waits`]).
@@ -418,15 +433,19 @@ impl Pool {
     }
 
     fn lend(&self) -> Result<Pooled<'_>, Fail> {
+        let (limit, ready) = match reserve::marked() {
+            true => (self.max + RESERVED, &self.reserve_ready),
+            false => (self.max, &self.ready),
+        };
         let mut state = lock(&self.state);
         loop {
-            if let Some(session) = state.idle.pop() {
-                return Ok(Pooled {
-                    pool: self,
-                    session: Some(session),
-                });
-            }
-            if state.open < self.max {
+            if state.lent() < limit {
+                if let Some(session) = state.idle.pop() {
+                    return Ok(Pooled {
+                        pool: self,
+                        session: Some(session),
+                    });
+                }
                 state.open += 1;
                 drop(state);
                 return match connect(&self.dial, &self.schema, None) {
@@ -440,16 +459,13 @@ impl Pool {
                     }
                 };
             }
-            let (back, waited) = self
-                .ready
-                .wait_timeout_while(state, self.wait, |state| {
-                    state.idle.is_empty() && state.open >= self.max
-                })
+            let (back, waited) = ready
+                .wait_timeout_while(state, self.wait, |state| state.lent() >= limit)
                 .unwrap_or_else(PoisonError::into_inner);
             if waited.timed_out() {
                 return Err(Fail::Busy(format!(
-                    "every one of the store's {} connections stayed in use for {:?}",
-                    self.max, self.wait
+                    "every one of the store's {limit} connections stayed in use for {:?}",
+                    self.wait
                 )));
             }
             state = back;
@@ -479,7 +495,13 @@ impl Pool {
 
     fn forget_one(&self) {
         lock(&self.state).open -= 1;
+        self.wake_one();
+    }
+
+    /// Wakes a waiting caller of each kind: a session on loan less frees one for either.
+    fn wake_one(&self) {
         self.ready.notify_one();
+        self.reserve_ready.notify_one();
     }
 
     fn give_back(&self, session: Session) {
@@ -489,7 +511,7 @@ impl Pool {
             self.forget_one();
         } else {
             lock(&self.state).idle.push(session);
-            self.ready.notify_one();
+            self.wake_one();
         }
     }
 }
@@ -536,8 +558,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{Pool, RangeShape};
+    use crate::StoreError;
     use crate::clock::{Clock, StoreTime};
-    use crate::postgres::PostgresConfig;
+    use crate::postgres::{Fail, PostgresConfig, on_reserve};
 
     // Catches an index that does not invert the order of the prepared statements, which
     // would run a scan on another shape's statement (wrong bounds or direction), and a
@@ -551,6 +574,12 @@ mod tests {
 
     /// A pool of one connection over the schema `schema`, made afresh.
     fn pool_of_one(schema: &str) -> Pool {
+        pool_waiting(schema, None)
+    }
+
+    /// A pool of one connection over the schema `schema`, made afresh, whose callers wait
+    /// `wait` at most for a session (the configuration's checkout wait for none).
+    fn pool_waiting(schema: &str, wait: Option<Duration>) -> Pool {
         let url = js_testkit::database::server_url();
         let config = PostgresConfig::parse(&url)
             .and_then(|config| config.with_schema(schema))
@@ -569,7 +598,7 @@ mod tests {
         Pool::open(
             config.dial(),
             schema.to_owned(),
-            (1, config.timeouts.checkout),
+            (1, wait.unwrap_or(config.timeouts.checkout)),
             config.supported,
         )
         .expect("opens")
@@ -629,5 +658,45 @@ mod tests {
         drop(first);
         let mut second = pool.checkout().expect("the same session again");
         assert_eq!(pid(&mut second), first_pid);
+    }
+
+    /// The answer of a checkout of `pool` that is busy: the error, or `None` when it got a
+    /// session (which goes back at once).
+    fn busy(pool: &Pool) -> Option<StoreError> {
+        pool.checkout().err().map(Fail::into_store)
+    }
+
+    /// The error of a checkout that found `limit` sessions on loan for the whole of a wait of
+    /// nothing.
+    fn in_use(limit: usize) -> Option<StoreError> {
+        let text = format!("every one of the store's {limit} connections stayed in use for 0ns");
+        Some(StoreError::Unavailable(text))
+    }
+
+    // Catches a pool that gives a call inside the reserve no session while the pool's limit is
+    // on loan, one that lends the reserve (or a session it gave back) to a call outside it,
+    // and a reserve with no bound: with the one session of a pool of one on loan, a call
+    // outside the reserve is busy; calls inside it get the reserve's two sessions, and a third
+    // is busy, naming the limit it waited on; the two given back stay out of reach of a call
+    // outside the reserve until the first comes back.
+    #[test]
+    fn the_reserve_lends_past_the_limit_only_to_calls_inside_it() {
+        let pool = pool_waiting("kbf_unit_pool_reserve", Some(Duration::ZERO));
+        let first = pool.checkout().expect("the session of the limit");
+        assert_eq!(busy(&pool), in_use(1));
+        let reserved = on_reserve(|| {
+            let lent = (0..super::RESERVED).map(|_| pool.checkout());
+            let lent: Vec<_> = lent
+                .collect::<Result<_, _>>()
+                .expect("the reserve's sessions");
+            (lent, busy(&pool))
+        });
+        assert_eq!(reserved.0.len(), super::RESERVED);
+        assert_eq!(reserved.1, in_use(1 + super::RESERVED));
+        assert_eq!(busy(&pool), in_use(1));
+        drop(reserved);
+        assert_eq!(busy(&pool), in_use(1), "the limit is still on loan");
+        drop(first);
+        assert_eq!(busy(&pool), None, "the limit has room again");
     }
 }

@@ -312,8 +312,10 @@ fn a_queued_job_is_tested_by_its_curve_and_counted_by_it_once_placed() {
 /// Asserts a host that takes the sum has no class live floor: `long` holds 1 GiB for 320 s (8 s a
 /// point) in each of its 24 runs; a job of it 10 s old runs on `a` and one 200 s old runs on `b`
 /// and reports holding 50 GiB. Both report swap and zswap. On `a` the young job is 1 GiB for its
-/// next 310 s and nothing after, though its older class-mate holds 50 GiB (and is its own report,
-/// 50 GiB, on `b`). Catches a class floor kept on a host that takes the sum.
+/// next 310 s and nothing after, though its older class-mate holds 50 GiB; on `b` the old job is
+/// its own report, 50 GiB, to the end of its curve, 120 s from now, and nothing after. Catches a
+/// class floor kept on a host that takes the sum, and a report that does not last to its job's
+/// predicted end.
 #[test]
 fn a_host_that_takes_the_sum_charges_no_class_floor() {
     let names = ["a", "b"];
@@ -353,6 +355,8 @@ fn a_host_that_takes_the_sum_charges_no_class_floor() {
     let on_b = charge(&engine, "b").unwrap();
     let old = JobId::parse("old").unwrap();
     assert_eq!(on_b.job_at(&old, 0), Some(50 * GIB));
+    let at = [119_999, 120_000].map(|ms| on_b.job_at(&old, ms).unwrap());
+    assert_eq!(at, [50 * GIB, 0]);
 }
 
 /// What a queued job of `compile` holds when it waits for hosts `a` and `b`, both named for memory
@@ -440,10 +444,10 @@ const HELD_TO: u64 = 80 * GIB;
 /// old and reporting 5 GiB each; read at 73 GiB in use (the jobs' 72 GiB and 1 GiB beside them).
 /// `exec` was taught 24 runs of 320 s: four holding 22 GiB throughout and 20 holding 1.5 GiB, so
 /// its runs' 90th percentile is 22 GiB and their mean under 5 GiB; `tiny`, 24 runs holding
-/// 200 MiB. What the eleven jobs' terms add to at offset 0, the most `a`'s sum reaches at any
-/// offset as a walk at [`NOW_MS`] that places nothing finds it, and the jobs a walk then places of
-/// one queued job of `tiny`.
-fn farm_class() -> (u64, u64, Vec<String>) {
+/// 200 MiB. What the eleven jobs' terms add to at offsets 0, 119 999, 120 000, 309 999 and 310 000
+/// ms, the most `a`'s sum reaches at any offset as a walk at [`NOW_MS`] that places nothing finds
+/// it, and the jobs a walk then places of one queued job of `tiny`.
+fn farm_class() -> ([u64; 5], u64, Vec<String>) {
     let (mut engine, tables) = world((Curves::On, naming(&["a"])), &["a"], BIG);
     for n in 0..24 {
         let (id, mib) = (
@@ -476,10 +480,11 @@ fn farm_class() -> (u64, u64, Vec<String>) {
     let open = open_of(&[("a", Some(HELD_TO))]);
     assert!(walk(&mut engine, &[], &open, &[], NOW_MS).is_empty());
     let charged = charge(&engine, "a").expect("a is judged");
-    let now: u64 = held
-        .keys()
-        .map(|id| charged.job_at(&JobId::parse(id).unwrap(), 0).unwrap())
-        .sum();
+    let now = [0, 119_999, 120_000, 309_999, 310_000].map(|ms| {
+        held.keys()
+            .map(|id| charged.job_at(&JobId::parse(id).unwrap(), ms).unwrap())
+            .sum::<u64>()
+    });
     let most = charged.peak().total;
     let queued = [queued_of(&tables, "t-1", "tiny")];
     (
@@ -489,18 +494,22 @@ fn farm_class() -> (u64, u64, Vec<String>) {
     )
 }
 
-/// Asserts that on a host that takes the sum, a job that reports what it holds is its report now,
-/// fading to its class's curve, never its class's live floor or the 90th percentile of its class's
-/// runs: `exec`'s ten young jobs reporting 5 GiB and `big` reporting 22 GiB add to 72 GiB at offset
-/// 0 and the sum is 73 GiB there with the reading's 1 GiB, and at no offset more, though `big`, in
-/// its tail at 22 GiB, is the class's live floor for the young jobs' tails, and the class's 90th
+/// Asserts that on a host that takes the sum, a job that reports what it holds is the larger of
+/// its report and its class's curve until the curve ends, never its class's live floor or the 90th
+/// percentile of its class's runs: `exec`'s ten young jobs (a curve under 5 GiB for 310 s, the mean
+/// of 4 runs of 22 GiB and 20 of 1.5 GiB) reporting 5 GiB and `big` (the same curve for 120 s)
+/// reporting 22 GiB add to 72 GiB at offsets 0 and 119 999
+/// ms, to 50 GiB from 120 000 ms, where `big`'s curve ends, to 309 999 ms and to 0 from 310 000 ms,
+/// and the sum is 73 GiB at offset 0 with the reading's 1 GiB and at no offset more, though `big`,
+/// in its tail at 22 GiB, is the class's live floor for the young jobs' tails, and the class's 90th
 /// percentile is 22 GiB. So a queued job of `tiny` (200 MiB by its curve) is placed, as the reading
 /// (73 GiB of 80) and the sum allow. Catches the class floor or the curve's 90th percentile setting
-/// a reported job's figure.
+/// a reported job's figure, a report that fades to the curve (well under 72 GiB at 119 999 ms), and
+/// a report held past its job's curve end.
 #[test]
-fn on_a_host_with_swap_a_reported_job_is_its_report_not_the_class_floor_or_curve() {
+fn on_a_host_with_swap_a_reported_job_is_its_report_to_its_curve_s_end_not_the_class_floor() {
     let (now, most, placed) = farm_class();
-    assert_eq!(now, 72 * GIB);
+    assert_eq!(now, [72, 72, 50, 50, 0].map(|gib| gib * GIB));
     assert_eq!(most, 73 * GIB);
     assert_eq!(placed, ["t-1@a"]);
 }

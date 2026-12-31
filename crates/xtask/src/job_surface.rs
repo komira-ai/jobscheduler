@@ -1,12 +1,12 @@
 //! `gen-job-surface --out <dir> [--descriptor <path>]`: writes the job commands of `js`, the
 //! methods of `js_client::jobs::JobClient`, the same calls and commands as Mojo tables and the
 //! page that says how they are generated (crate js-job-surface: `client.rs`, `cli.rs`,
-//! `calls.mojo`, `commands.mojo` and `job-surface.md`) into `<dir>`, to read them, or to copy
-//! the Mojo tables into the Mojo package that commits them (`src/js_job_surface`). The builds
-//! of js-client and js-cli write the same files into their own output
-//! directories and compile them from there; nothing here or there writes into the source
-//! tree, and js-job-surface refuses an `<dir>` inside it ([`ROOT`], but for its `target` and
-//! `buck-out`).
+//! `calls.mojo`, `commands.mojo` and `job-surface.md`) into `<dir>`, to read them. The builds
+//! of js-client and js-cli write the same files into their own output directories and compile
+//! the Rust ones from there, and the Buck2 target `//crates/js-job-surface:mojo_tables` writes
+//! the Mojo tables the package `src/js_job_surface` is compiled from; nothing here or there
+//! writes into the source tree, and js-job-surface refuses an `<dir>` inside it ([`ROOT`], but
+//! for its `target` and `buck-out`).
 //!
 //! Without `--descriptor` the verb reads the set js-proto builds
 //! ([`js_proto::FILE_DESCRIPTOR_SET`]), the one the builds read.

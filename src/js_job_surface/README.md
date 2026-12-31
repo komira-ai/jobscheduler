@@ -40,19 +40,19 @@ assert_equal(get.flags[0].kind.code, Kind.TEXT)
 assert_true(get.flags[0].required)
 ```
 
-## Regenerating
-
-`calls.mojo` and `commands.mojo` are committed: the Mojo build cannot run the Rust generator. js-job-surface's test
-`mojo_tables_are_fresh` fails while either differs from what the generator renders from js-proto's `.proto` files,
-and prints the text it expected. After a change to the definition or to the generator, regenerate them with
-
-    cargo xtask gen-job-surface --out target/job-surface
-    cp target/job-surface/calls.mojo target/job-surface/commands.mojo src/js_job_surface/js_job_surface/
-
 ## Build files
 
-`BUCK` builds the package with komira's `mojo_library`; the root `BUCK`'s `//:mojo`, which the farm lane builds
-(`docs/farm.md`), names it. `buck2 build //src/js_job_surface:js_job_surface` runs every test of `tests/` and the
-examples above, and makes the package only when they all pass. `coverage_held` holds the line coverage of
-`table.mojo`, the one hand-written module, at komira's 99% target; the two tables are generated, open with komira's
-mark of a generated file, and komira's coverage leaves them out.
+`BUCK` builds the package with komira's `mojo_library` from the hand-written `table.mojo` and `__init__.mojo` and
+from the two tables, which are build outputs and not files of this directory: `//crates/js-job-surface:mojo_tables`
+runs js-job-surface's command `js-job-surface-mojo` over the job service's descriptor set
+(`//crates/js-proto:proto_descriptors`, the set the Rust builds read) and writes `calls.mojo` and `commands.mojo`,
+which the package is compiled from. A change to the `.proto` files or to the generator reaches the tables in the
+same build; there is nothing to regenerate. To read them, build that target
+(`buck2 build //crates/js-job-surface:mojo_tables --show-output`), or run `cargo xtask gen-job-surface --out <dir>`,
+which writes the same two files with the Rust ones.
+
+The root `BUCK`'s `//:mojo`, which the farm lane builds (`docs/farm.md`), names the package.
+`buck2 build //src/js_job_surface:js_job_surface` runs every test of `tests/` and the examples above, and makes the
+package only when they all pass. `coverage_held` holds the line coverage of `table.mojo`, the one hand-written
+module, at komira's 99% target; the two tables open with komira's mark of a generated file, and komira's coverage
+leaves them out.

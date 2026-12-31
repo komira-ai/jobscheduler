@@ -4,8 +4,8 @@
 # sends a history key, which is then its class. A build farm sends each action's
 # history key as its target, its kind and its output path, and its `size-class`
 # label as its target and kind, so a job's target class holds the runs of every
-# action of its target and kind: its sibling actions'. A new action, whose key
-# has kept no run and measured no memory, is charged by that history before the
+# action of its target and kind: its sibling actions'. A new action, whose key has
+# kept no run and measured no memory, is charged by that history before the
 # kind's, which mixes every target. Every run is taught to it, as to the job's
 # class and its fallback class.
 #
@@ -15,9 +15,8 @@
 # program, before its output path. A build farm's coverage compile of a test
 # (`cov/`) has the test's own compile (`tests/`) there, the same source files
 # compiled by the same program, where its target class holds only the target's
-# coverage compiles. A new action whose target class has kept no run and measured
-# no memory figure is charged by it before its kind, and every run is taught to
-# it too.
+# coverage compiles. A new action whose target class has kept no run and measured no
+# memory figure is charged by it before its kind, and every run is taught to it too.
 #
 # The port of crates/js-sched-placer/src/sizes_target.rs (the whole file).
 #

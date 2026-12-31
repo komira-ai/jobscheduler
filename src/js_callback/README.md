@@ -1,17 +1,38 @@
 # js_callback
 
-The submit-time part of the completion callback of a job, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.2 and step
-J28). It ports `src/url.rs` and `src/address.rs` of the Rust crate `js-callback` (`crates/js-callback`) with their tests:
-whether a text is a callback URL, and which addresses a callback may be sent to. The sender, the signing and the
-resolver of the Rust crate are not ported here (step J31). No configuration key or flag is added.
+A job's completion callback, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.2 and steps J28 and J31): the port of
+the Rust crate `js-callback` (`crates/js-callback`) with its tests. A callback is one bare POST with an empty body, signed
+in the Standard Webhooks form with the key the job's submitter gave, to the URL it gave, once the job reaches its final
+state. No configuration key or flag is added.
+
+Step J28 is the submit-time part (`src/url.rs` and `src/address.rs`): whether a text is a callback URL, and which
+addresses a callback may be sent to. Step J31 is the send (`src/sign.rs`, `src/resolve.rs`, `src/sender.rs`): the
+signature, how a name becomes addresses, and one try.
 
 | Module | What it holds |
 |---|---|
-| `js_callback.ip` | `IpAddr`: an IPv4 or IPv6 address, its parse from text (as Rust's `FromStr`), `is_loopback`, `to_canonical` |
+| `js_callback.ip` | `IpAddr`: an IPv4 or IPv6 address, its parse from text (as Rust's `FromStr`), `is_loopback`, `to_canonical`, `display` (Rust's `Display` text; `write_to` writes IPv6 as eight groups) |
 | `js_callback.url` | `check_url`, `CallbackUrl` (`as_str`, `host`, `port`, `literal`), `UrlError` (`code`), `MAX_URL_LEN` |
 | `js_callback.address` | `AddressRule` (`admits`, `admit_loopback`, `add_cluster_address`, `default`) and `literal` |
+| `js_callback.sign` | `sign`, `signature`, `mint_webhook_id`, `WEBHOOK_ID_BYTES` |
+| `js_callback.resolve` | `Resolve`, `ResolveError`, `SystemResolver` |
+| `js_callback.sender` | `Sender`, `TcpSource`, `KernelTcpSource` |
+
+`SigningKey`, `CallbackAnswer` and `FailureClass` are defined in `js_types` and re-exported.
 
 komira's `net.dns.IpAddr` holds IPv4 only, and the rule judges IPv6 ranges, so the package has its own `IpAddr`.
+
+The resolver is komira's `getaddrinfo`, IPv4 only. Each lookup runs on a thread of its own, named `js-resolve`, and the
+caller waits for its answer at most the limit it is passed: a lookup that has not answered by then is
+`ResolveError.TimedOut()`, and its late answer is dropped. A lookup that never answers keeps its thread, as in Rust.
+
+The sender judges every address of an answer before it dials any, dials the first IPv4 address on the URL's port
+with the URL's host as the TLS name, follows no redirect and never reads the answer's body: 2xx is `Delivered`, 410
+`Abandoned`, anything else `Failed`, and a refused address is `Failed(RefusedAddress)` with nothing dialled. An answer with
+no IPv4 address is `Failed`. The request is the bare signed POST of the Rust sender: an empty body, `Host`, `Content-Length: 0` and the three
+Standard Webhooks headers, and no `User-Agent` (the client's `default_user_agent` is `None`).
+
+The examples below are built and run as tests with the package.
 
 ## The form of a URL
 
@@ -69,4 +90,26 @@ assert_false(rule.admits(IpAddr.v4(169, 254, 169, 254)))
 rule.add_cluster_address(IpAddr.v4(10, 1, 2, 3))
 assert_false(held.admits(IpAddr.v4(10, 1, 2, 3)))
 assert_true(held.admits(IpAddr.v4(10, 1, 2, 4)))
+```
+
+## A call is signed in the Standard Webhooks form
+
+<!-- mojo-hidden from std.testing import assert_equal -->
+```mojo
+from js_callback import SigningKey, WEBHOOK_ID_BYTES, mint_webhook_id, sign
+
+var bytes = List[UInt8]()
+for i in range(32):
+    bytes.append(UInt8(i))
+var key = SigningKey.new(bytes^)
+
+var draw = Array[UInt8, WEBHOOK_ID_BYTES](fill=UInt8(0))
+for i in range(WEBHOOK_ID_BYTES):
+    draw[i] = UInt8(i)
+var id = mint_webhook_id(draw)
+assert_equal(id, "AAECAwQFBgcICQoLDA0ODw")
+assert_equal(
+    sign(key, id, UInt64(1_798_761_600)),
+    "v1,LnmnFoYopwXHnsZ0Wh/Xiu8raPGSGuBjRcb43YsTs6M=",
+)
 ```

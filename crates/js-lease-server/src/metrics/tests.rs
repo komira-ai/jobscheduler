@@ -882,7 +882,8 @@ async fn answer(fixture: &Fixture, request: HttpRequest<Body>) -> (StatusCode, S
 /// Asserts who the route answers: a private peer (v4 or v6) gets 200 with the text format's
 /// content type and the scrape, followed by the figures of the process the router was given
 /// (those of the fixture's procfs), then by the server's own work (the blocking tasks and the
-/// queue status writes, and no store families, as this server has no Postgres store); a
+/// queue status writes, and no store families, as this server has no Postgres store), and last
+/// by the program's build sample; a
 /// public peer, a request whose peer is unknown and another path get the answer of an
 /// unknown route. It catches metrics served to the internet
 /// from a wildcard listener, and a route that leaves out the server's work or the process's
@@ -904,7 +905,9 @@ async fn only_a_private_peer_is_answered_and_only_on_metrics() {
         let (tasks, writes) = work.strip_prefix(WORK).unwrap().split_once('\n').unwrap();
         assert!(tasks.parse::<u64>().is_ok(), "{work}");
         let written = fixture.recorder.queue_status_writes.load(Ordering::Relaxed);
-        assert_eq!(writes, format!("{WRITES}{written}\n"));
+        let mut build = String::new();
+        super::build::write(&mut build, super::build::THIS);
+        assert_eq!(writes, format!("{WRITES}{written}\n{build}"));
     }
     let unknown = crate::api::not_found();
     let unknown = to_bytes(unknown.into_body(), 1 << 20).await.unwrap();

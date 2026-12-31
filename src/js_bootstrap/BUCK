@@ -1,0 +1,43 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
+
+# The boot script of a launched machine, in Mojo (docs/design/mojo-jobscheduler.md, step J31): the port of
+# crates/js-lease-server/src/bootstrap. A `js_elastic` `BootPlan` is rendered into the script the machine runs, masked (every
+# secret prints as `***`, for the status page and logs) or filled (the secrets in, as the `BootPayload` a provider delivers).
+# It reads no clock and opens no socket: it builds on `js_elastic`, `js_types` and their closure.
+#
+# `buck2 build //src/js_bootstrap:js_bootstrap` runs every test of `test_srcs` and the examples of README.md, and makes the
+# package only once they all pass.
+mojo_library(
+    name = "js_bootstrap",
+    srcs = glob(["js_bootstrap/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_elastic:js_elastic",
+        "//src/js_types:js_types",
+        "komira//src/async_api:async_api",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/containers:containers",
+        "komira//src/crypto:crypto",
+        "komira//src/encoding:encoding",
+        "komira//src/json:json",
+    ],
+    # The masked script of the default mode, which the Rust tests (tests/network/golden.rs) compare byte for byte.
+    test_data = {
+        "tests/test_golden.mojo": {
+            "golden/default_masked.sh": "//crates/js-lease-server:tests/network/golden/default_masked.sh",
+        },
+    },
+    test_srcs = [
+        "tests/test_golden.mojo",
+        "tests/test_metadata_block.mojo",
+        "tests/test_render.mojo",
+        "tests/test_render_limits.mojo",
+        "tests/test_secrets.mojo",
+        "tests/test_shell.mojo",
+        "tests/test_userns.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)

@@ -12,12 +12,11 @@
 
 from std.testing import assert_equal, assert_false, assert_true
 
-from js_sizing import ClassCurve, Day, JobCurve, TailSpans
+from js_sizing import ClassCurve, Day, JobCurve, Key, TailSpans
 from js_types.sched import FarmTime, Resources as Capacity
 
 from js_placer import Curves, JobSizes, KindCurves, TermSource, bounds_of, observe, set_bounds
 from js_placer.sizes_mean import MeanKeys, mean_keys_of
-from js_placer.sizes_mean_on import class_max_memory_of
 from js_placer.sizes_profile_ahead import (
     Ahead,
     CurveCache,
@@ -510,6 +509,15 @@ def test_a_job_of_an_action_with_cpu_runs_is_read_by_it_alone_past_its_runs() ra
         assert_true(past.term() == JobCurve.held(past.flat, FLAT_TERM_MS), why)
 
 
+# The most the runs of the class `key` measured on `day`, in bytes: the Rust `class_max_memory_of`, a
+# test method of `JobSizes` that reads `Summaries.max_memory` of the history a job is sized from (the
+# interim history of a teaching that is held, else the history).
+def _class_max_memory_of(sizes: JobSizes, key: Key, day: Day) -> Optional[UInt64]:
+    if sizes.held:
+        return sizes.held.value().interim.max_memory(key, day)
+    return sizes.summaries.max_memory(key, day)
+
+
 # Asserts a class that kept no memory run but measured a memory figure ends the chain after a
 # class that kept a curve, and leaves that job's flat figure the mean: `lib`'s compiles `one`
 # (1 GiB for 10 s) and `three` (3 GiB for 10 s) teach its target class, its target kind class and
@@ -524,7 +532,7 @@ def test_a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after
     var tables = Tables()
     var sizes = _sizes_in(Curves.On).with_kind_curves(KindCurves.On)
     var tests: List[String] = ["one", "three"]
-    var mibs: List[UInt32] = [1_024, 3_072]
+    var mibs = _v32(1_024, 3_072)
     for i in range(2):
         var spec = spec_of_action(_action_key("lib", tests[i]), "lib.target", "lib.kind")
         var run = memory_run_of(tables, tests[i], spec^, 1, _u32s(mibs[i], 10))
@@ -536,17 +544,18 @@ def test_a_class_that_measured_its_memory_and_kept_no_curve_ends_the_chain_after
     var keys = mean_keys_of(queued_spec(tables, "fresh", fresh^))
     assert_true(Bool(keys.target_kind), "a target kind class")
     var kin = keys.target_kind.value().copy()
-    var most = class_max_memory_of(sizes, kin, Day(0))
+    var most = _class_max_memory_of(sizes, kin, Day(0))
     assert_true(Bool(most))
     assert_equal(most.value(), 3 * GIB)
     var cache = CurveCache()
-    cache.put(kin^, Resource.Memory, Optional[ClassCurve]())
-    var memory = ahead_of(sizes, keys, Resource.Memory, 0, _now(), cache)
-    assert_true(Bool(memory), "bounds are known")
-    assert_true(memory.value().has_run)
-    assert_true(Bool(memory.value().curve))
-    assert_equal(len(memory.value().curve.value().values()), 10)
-    assert_equal(memory.value().flat, 2 * GIB)
+    cache.put(kin, Resource.Memory, Optional[ClassCurve]())
+    var answer = ahead_of(sizes, keys, Resource.Memory, 0, _now(), cache)
+    assert_true(Bool(answer), "bounds are known")
+    var memory = answer.value().copy()
+    assert_true(memory.has_run)
+    assert_true(Bool(memory.curve))
+    assert_equal(len(memory.curve.value().values()), 10)
+    assert_equal(memory.flat, 2 * GIB)
 
 
 def main() raises:

@@ -12,12 +12,7 @@
 # run, read at the job's age. A memory curve is its own class's alone when that
 # has kept a run; for a class that has kept none it is the first of the target
 # class's, the target kind class's and the kind's with a point at the job's age,
-# followed past its end by the next that lasts longer (`followed_by`). A class of
-# the memory chain with no curve but a memory figure its runs measured
-# (`measured_memory`) ends the chain: no curve after it is read, and a job none
-# of whose classes before it has one has no curve, and is charged as its flat
-# figure the most that class's last 32 runs measured (`class_max_memory_of`), held
-# at the most memory a host has.
+# followed past its end by the next that lasts longer (`followed_by`).
 #
 # Differences from Rust:
 # - Methods of `JobSizes` are free functions taking `sizes` first; the tuple
@@ -84,11 +79,11 @@ def ahead_of(
     run: its flat figure); for a class that has kept none it is the first of the
     target class's, the target kind class's and the kind's with a point at
     `age_ms`, followed past its end by the next that lasts longer
-    (`followed_by`). A class of the memory chain with no curve but a memory figure
-    its runs measured (`measured_memory`) ends the chain: no curve after it is
-    read, and a job none of whose classes before it has one has no curve (its flat
-    figure). Whatever a class's checks say, a class that has kept a run has its
-    curve."""
+    (`followed_by`). A class of the memory chain with no curve but a memory
+    figure its runs measured (`measured_memory`) ends the chain: no curve after
+    it is read, and a job none of whose classes before it has one has no curve
+    (its flat figure). Whatever a class's checks say, a class that has kept a run
+    has its curve."""
     if not sizes.bounds:
         return Optional[Ahead]()
     var bounds = sizes.bounds.value()
@@ -124,29 +119,22 @@ def ahead_of(
             chain.append(keys.target_kind.value().copy())
         if kind:
             chain.append(kind.value().copy())
-        for key in chain:
-            _load(sizes, key, resource, now, cache)
         # A class whose runs measured a memory figure but whose profile keeps no
         # run of it (the profiles' bound dropped the class, or no run recorded a
-        # whole series) ends the chain: no class after it is read, and a job with
-        # no curve before it is charged the most that class's recent runs
+        # whole series) ends the chain: no class after it is read, and a job
+        # with no curve before it is charged the most that class's recent runs
         # measured, with no margin.
         var day = day_of(now)
-        var ends = -1
-        for i in range(len(chain)):
-            if not Bool(cache.get(chain[i], resource)) and Bool(
-                measured_memory(sizes, keys, chain[i], day, bounds)
-            ):
-                ends = i
-                break
-        var upto = len(chain)
-        if ends >= 0:
-            upto = ends
+        var ends = Optional[Int]()
         var kept = List[_Kept]()
-        for i in range(upto):
+        for i in range(len(chain)):
+            _load(sizes, chain[i], resource, now, cache)
             var found = cache.get(chain[i], resource)
             if found:
                 kept.append(_Kept(chain[i].copy(), found.value().copy()))
+            elif Bool(measured_memory(sizes, keys, chain[i], day, bounds)):
+                ends = Optional[Int](i)
+                break
         if len(kept) > 0 and kept[0].key == keys.own:
             # A job whose own class has kept a run is read by that class alone:
             # its curve to its end, nothing past it, and, once it has outlived
@@ -175,8 +163,8 @@ def ahead_of(
             curve = whole^
         has_run = len(kept) > 0
         flat = mean_memory_under(sizes, keys, day, bounds)
-        if ends >= 0 and len(kept) == 0:
-            var most = class_max_memory_of(sizes, chain[ends], day)
+        if ends and len(kept) == 0:
+            var most = class_max_memory_of(sizes, chain[ends.value()], day)
             if most:
                 flat = most.value()
                 if flat > bounds.host_memory:

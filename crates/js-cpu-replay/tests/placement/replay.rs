@@ -58,6 +58,7 @@ use js_types::{
     SIZE_FALLBACK_LABEL, Shape, Timestamp,
 };
 
+use super::by_job::Booking;
 use super::measure::{Measure, Report, at_age};
 use super::watch::Watch;
 
@@ -91,7 +92,8 @@ pub(crate) struct Settings {
     /// The CPU slack of the load settings, in thousandths (`--cpu-slack`): a host offers its
     /// cores times one plus this.
     pub(crate) cpu_slack_permille: u64,
-    /// What each host holds outside its jobs, as its agent reports it.
+    /// What each host holds outside its jobs, as its agent reports it: the placer hears it with
+    /// every beat, and the measure adds it to what the host's runs hold.
     pub(crate) nonjob_bytes: u64,
     /// How often the replay moves on from the opening: the agents' beat, and the step of the
     /// measure.
@@ -483,6 +485,22 @@ impl<'a> Farm<'a> {
             .unwrap()
     }
 
+    /// What the pass booked run `index`, which it placed on host `host`: which history sized it,
+    /// and its term in the host's memory sum as the walk ended.
+    fn booking(&self, index: usize, host: usize) -> Booking {
+        let id = job_id(index);
+        let allocation = self.jobs.get_allocation(&id).unwrap().unwrap();
+        let terms = self.placer.memory_terms(&self.hosts[host]);
+        let curve = terms.and_then(|terms| {
+            let term = terms.into_iter().find(|(job, _)| *job == id);
+            term.map(|(_, curve)| curve)
+        });
+        Booking {
+            sized_from: allocation.sized_from.map(|from| from.as_str()),
+            curve,
+        }
+    }
+
     /// The memory each host offers for booking, as the server's metrics say
     /// (`js_host_memory_capacity_bytes`).
     fn memory_capacities(&self) -> Vec<u64> {
@@ -606,7 +624,7 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
                 ends_ms: started_ms + record.wall_ms,
             };
             placed.insert(run, at);
-            measure.placed(run, at);
+            measure.placed(run, at, farm.booking(run, host));
             new.push((run, host));
         }
         if opened {

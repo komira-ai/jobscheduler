@@ -5,11 +5,10 @@
 # checks and learns each run, and the check line it logs.
 #
 # The port of `crates/js-sched-placer/src/sizes_profile.rs`: `Profiles` and its
-# methods (lines 280-600; `carry_from`, `set_budget`, `release`, `is_named`,
-# `name`, `retain_named` and `memory` read the budget and the classes in use of
-# `sizes_profile_bound`) and `also_of`. `Curves` and `ClassProfile` are
+# methods (lines 280-600) and `also_of`. `Curves` and `ClassProfile` are
 # `sizes_class.mojo`; the bound on the bytes the classes hold is
-# `sizes_profile_bound.mojo`; the functions of `impl JobSizes` (`profile_run`,
+# `sizes_profile_bound.mojo` (the budget, the classes in use and the release);
+# the functions of `impl JobSizes` (`profile_run`,
 # `profile_kill`, `memory_curve_of` and the rest) and `class_changed`, which
 # takes a `Stored`, are `sizes_profile_on.mojo`.
 #
@@ -17,14 +16,15 @@
 # stand, then learned; while the kind mode is not off it is checked and learned
 # by its kind's profiles too, whose checks are counted and logged nowhere. A run
 # freed while serving logs one line with what the profiles predicted and what
-# the run did. Every line is logged under the target `js_placer::sizes_profile`.
+# the run did, and, last, where in the run its memory series peaked
+# (`memory_peak_offset_ms`, left out when the run recorded none). Every line is
+# logged under the target `js_placer::sizes_profile`.
 #
 # Differences from Rust:
 # - `Profiles.learn`, which takes a closure, is the pair `learn_take` and
 #   `learn_put`: the caller takes the class (made when it has none), changes it
 #   and puts it back, so its bytes are counted again and the classes over the
 #   bound go.
-# - `Profiles.retain_named` takes the jobs to keep as a list (`Classes`).
 # - `Profiles.check_class` has no `self`: it is the free function `check_class`.
 #   `check` and `kill` do not take the pair `(log, kinds)` of Rust but the log
 #   (`PlaceLog`), whether to say the line (`log_on`) and `kinds` as arguments.
@@ -36,7 +36,8 @@
 #   is written quoted, as `tracing` writes a `Debug` value.
 # =============================================================================
 
-from js_jobs import JobId, JobRecord, JobResult
+from js_jobs import JobRecord, JobResult
+from js_types import JobId, MemorySeries
 from js_sizing import (
     CPU_PRESSURE_MAX_PERMILLE,
     Key,
@@ -101,8 +102,8 @@ struct Profiles(Copyable, Movable):
         return self.classes.keys()
 
     def carry_from(mut self, replaced: Profiles):
-        """Takes the place of `replaced`: held to its budget, counting on its
-        counters."""
+        """Takes the place of `replaced`: held to its budget, saying what it
+        says to its log, counting on its counters."""
         self.classes.carry_from(replaced.classes)
 
     def set_budget(mut self, budget: ProfileBudget):
@@ -111,17 +112,17 @@ struct Profiles(Copyable, Movable):
         self.classes.set_budget(budget)
 
     def release(mut self, now_ms: UInt64) -> Int:
-        """The background release of the profiles at `now_ms` (the header of
-        `sizes_profile_bound`); how many classes went."""
+        """The background release of the profiles at `now_ms`
+        (`sizes_profile_bound`); how many classes went."""
         return self.classes.release(now_ms)
 
     def is_named(self, job: JobId) -> Bool:
         """Whether `job` names its classes already (`Classes.name`)."""
         return self.classes.is_named(job)
 
-    def name(mut self, job: JobId, keys: List[Key]):
+    def name(mut self, job: JobId, var keys: List[Key]):
         """Names the classes `keys` as in use by `job` (`Classes.name`)."""
-        self.classes.name(job, keys)
+        self.classes.name(job, keys^)
 
     def retain_named(mut self, keep: List[JobId]):
         """Lets go the jobs `keep` does not say are queued, placed or running
@@ -305,17 +306,18 @@ struct Profiles(Copyable, Movable):
                         class_.memory_series.push(False)
                     self.classes.put(keys[i], class_^)
         if log_on:
-            self._log_check(job, log, cpu, memory)
+            self._log_check(job, result, log, cpu, memory)
 
     def _log_check(
         mut self,
         job: JobRecord,
+        result: JobResult,
         log: PlaceLog,
         cpu_part: Part,
         memory_part: Part,
     ):
-        """Counts the check of the run `job` ended with and logs it: what its
-        class predicted and what the run did."""
+        """Counts the check of the run `job` ended with, which `result` records,
+        and logs it: what its class predicted and what the run did."""
         var after = Optional[Measured]()
         var own = self.classes.get(key_of(job))
         if own:
@@ -356,12 +358,42 @@ struct Profiles(Copyable, Movable):
         _number(fields, "memory_fit_permille", memory.fit_permille)
         _number(fields, "cpu_recorded_mean_millicores", cpu.recorded_mean)
         _number(fields, "cpu_squeeze_permille", cpu.squeeze_permille)
+        _number(
+            fields, "memory_peak_offset_ms", _peak_offset_ms(result.memory_series)
+        )
         log.say(
             LogLevel.Info,
             TARGET,
             "a run was checked against its class's profile",
             fields,
         )
+
+
+def _peak_offset_ms(series: Optional[MemorySeries]) -> Optional[UInt64]:
+    """Where `series` reached its most memory: the offset from the run's start,
+    in milliseconds, of the first of its points that holds its largest figure;
+    None for no series or a series with no point."""
+    if not series:
+        return Optional[UInt64]()
+    ref held = series.value()
+    if len(held.points) == 0:
+        return Optional[UInt64]()
+    var first_most = 0
+    for i in range(1, len(held.points)):
+        if held.points[i] > held.points[first_most]:
+            first_most = i
+    return Optional[UInt64](_offset_ms(first_most, held.granularity_secs))
+
+
+def _offset_ms(at: Int, granularity_secs: UInt32) -> UInt64:
+    """The offset of point `at` of a series of `granularity_secs` seconds a
+    point, in milliseconds, saturated at `UInt64.MAX` as the Rust placer's
+    `saturating_mul` is."""
+    var step_ms = UInt64(granularity_secs) * 1000
+    var index = UInt64(at)
+    if step_ms != 0 and index > UInt64.MAX // step_ms:
+        return UInt64.MAX
+    return index * step_ms
 
 
 def _read_of_cpu(result: JobResult) -> Read:

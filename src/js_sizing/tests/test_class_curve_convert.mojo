@@ -216,7 +216,9 @@ def test_two_series_of_runs_that_ended_together_are_read_each_for_one_run_in_lea
     assert_true(curves.learn(RunSeries(2, _rep(400, 20), 40000000), E))
     var job = _of(learned, curves, learned.spans).at(0)
     assert_true(Bool(job))
-    assert_equal(job.value().value_at(0), _mib(350))
+    # The largest of the 40 s run alone, 400 MiB, and the mean of the two,
+    # 350 MiB: the runs that go on weigh in first.
+    assert_equal(job.value().value_at(0), _mib(400))
     assert_equal(job.value().value_at(6000), _mib(400))
     assert_equal(job.value().end_ms(), 40000)
 
