@@ -659,12 +659,12 @@ mod cancelled_tests;
 mod cap_tests;
 
 #[cfg(test)]
-#[path = "memory_every_offset_tests.rs"]
-mod every_offset_tests;
-
-#[cfg(test)]
 #[path = "memory_late_tests.rs"]
 mod late_tests;
+
+#[cfg(test)]
+#[path = "memory_life_tests.rs"]
+mod life_tests;
 
 #[cfg(test)]
 #[path = "memory_live_tests.rs"]

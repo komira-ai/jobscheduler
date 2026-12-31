@@ -630,15 +630,16 @@ fn nine_short_runs_and_one_long_run_charge_a_young_and_an_older_job_the_runs_sti
     assert_eq!(figures, (mib(2000), mib(1000), mib(2200)));
 }
 
-/// Asserts a point where the new job's term is 0 does not refuse, even where the host's sum is over
-/// the limit: a host held to 20 GiB, running a job of `steady` 10 s old, is read at 24 GiB, so its
-/// sum is 24 GiB at offset 0 (the 23 GiB beyond the job fading over 62 s). A queued job of `gap`,
-/// whose four runs hold 0 for 2 s and then 1 GiB to 20 s, is placed: its first point, 0 over the
-/// full host, is not tested, and its 1 GiB from 2 s on (the host's sum, 18.48 GiB at most, fits it).
-/// Catches a fit that refuses a job for the memory it does not hold, and a job whose term is 0 at
-/// a point left out of the curve.
+/// Asserts a point where the new job's term is 0 within its life is tested like any other, against
+/// the host's sum there: a host held to 20 GiB, running a job of `steady` 10 s old, is read at
+/// 24 GiB, so its sum is 24 GiB at offset 0 (the 23 GiB beyond the job fading over 62 s). A queued
+/// job of `gap`, whose four runs hold 0 for 2 s and then 1 GiB to 20 s, is refused as
+/// `memory-curve` at its first point: 24 GiB counted, nothing new, the 20 GiB limit, at offset 0
+/// with the reading's 23 GiB in it, though its 1 GiB from 2 s on would fit (the host's sum is
+/// 18.48 GiB at most there). Catches a fit that skips the points of 0 of a job's life, which placed
+/// the job on a host over its limit.
 #[test]
-fn a_point_where_the_new_term_is_zero_does_not_refuse() {
+fn a_point_where_the_new_term_is_zero_within_its_life_is_refused_where_the_host_is_over() {
     let (mut engine, tables) = world(Curves::On);
     teach_all(&mut engine, &tables, "steady", &vec![held(20, 1024); 4]);
     let gap = [held(2, 0), held(18, 1024)].concat();
@@ -653,15 +654,20 @@ fn a_point_where_the_new_term_is_zero_does_not_refuse() {
     hear(&mut engine, "a", 24 * GIB, NOW_MS - 1_000);
     let queued = [queued_of(&tables, "gap-1", "gap")];
     let placed = place(&mut engine, &queued, 20 * GIB);
-    assert_eq!(placed, ["gap-1@a"]);
+    assert_eq!(placed, Vec::<String>::new());
     let held = engine.remaining.charges.get(&host("a")).cloned().unwrap();
-    assert_eq!(held.total_at(0), 25 * GIB - GIB);
-    assert_eq!(term_of(&held, "gap-1", &[0, 1_999, 2_000]), [0, 0, GIB]);
-    assert!(
-        engine
-            .take_refused()
-            .latest(&host("a"), RefusalKind::MemoryCurve)
-            .is_none()
+    assert_eq!(held.total_at(0), 24 * GIB);
+    let refused = engine.take_refused();
+    let (job, refusal) = refused
+        .latest(&host("a"), RefusalKind::MemoryCurve)
+        .unwrap();
+    assert_eq!(job.to_string(), "gap-1");
+    let figures = (refusal.counted, refusal.new, refusal.limit);
+    assert_eq!(figures, (24 * GIB, 0, 20 * GIB));
+    let terms = refusal.terms.as_ref().unwrap();
+    assert_eq!(
+        (terms.offset_ms, terms.correction),
+        (0, i128::from(23 * GIB))
     );
 }
 
