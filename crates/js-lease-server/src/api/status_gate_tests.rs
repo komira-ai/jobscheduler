@@ -143,6 +143,7 @@ fn a_launch_is_planned_for_the_floor() {
         host_ports: Vec::new(),
         layered_rootfs: false,
         vm_mounts: false,
+        vm_image: None,
         mount_providers: Vec::new(),
     };
     let asked = wanted(&floor);
