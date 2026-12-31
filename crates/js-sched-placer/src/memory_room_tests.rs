@@ -313,11 +313,15 @@ impl Scene {
 /// its longest run) and 61 s old (outlived every run), its flat figure, 10 GiB (the mean of its
 /// peaks), for as long as it runs (the 80 s asserted), as no curve of its class has a point at its
 /// age. A job of `link` 50 s old holds 10 GiB for 10 s; of `spike` 20 s old, 10 GiB for 10 s and
-/// then 1 GiB for 70; of `short` 10 s old, 2 GiB for 10 s; and a job of a class never taught holds
-/// the cold 4 GiB for as long as it runs. No term has a margin, a 90th percentile or a floor.
+/// then 1 GiB for 70; of `short` 10 s old, 2 GiB for 10 s; and a job of a class never taught, with
+/// no fallback, falls back to the client's history, whose last 32 peaks are 8 spike runs at 10 GiB
+/// and 24 short runs at 2 GiB (mean 4 GiB, the cold figure): it holds their nearest-rank 90th
+/// percentile (the 29th smallest of 32, 10 GiB) for as long as it runs, not the 4 GiB mean. A class
+/// with a run of its own has no margin, no 90th percentile and no floor in its terms.
 /// Catches a class charged a flat line where its curve is read, a margin left in a term, a class
-/// with no profile charged a curve, and a job whose memory is not known charged nothing from the
-/// 62nd second or from the end of its class's longest run.
+/// with no profile charged a curve, a class with no run of its own charged the history's mean
+/// (4 GiB) and not its 90th percentile (10 GiB), and a job whose memory
+/// is not known charged nothing from the 62nd second or from the end of its class's longest run.
 #[test]
 fn every_class_with_a_kept_run_is_charged_its_curve_from_its_age() {
     let held = |class: &str, age_ms: u64| {
@@ -349,8 +353,7 @@ fn every_class_with_a_kept_run_is_charged_its_curve_from_its_age() {
     let two = 2 * g;
     let short_10 = [two, two, two, two, none, none, none, none, none, none, none];
     assert_eq!(held("short", 10_000), short_10);
-    let cold = 4 * g;
-    assert_eq!(held("untaught", 5_000), [cold; 11]);
+    assert_eq!(held("untaught", 5_000), [ten; 11]);
 }
 
 /// Asserts a job past its peak: a job of `compile` 30 s old (its peak ended at 20 s), read at the

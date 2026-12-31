@@ -3,16 +3,17 @@
 //! job whose class has no memory curve with a point at its age keeps a term for as long as it runs,
 //! from the nearest history that has one: its class's curve, its target class's, its kind's (the
 //! class its `size-fallback` label names, under `--placement-kind-curves on`, the default), and
-//! else its flat figure, for its life. No percentile, margin or floor is added.
+//! else its flat figure, for its life. A history of another class than the job's own is read at
+//! its 90th percentile, nearest rank (each point of a curve, the flat figure), with no margin.
 //!
 //! The rig is the farm's case: Mojo coverage compiles of one library, `so`, each of a history key
 //! that has never run and of a target class (`so`'s coverage compiles) that has kept no run, so
 //! the kind is the nearest history with a curve. The kind's last 32 runs are eight coverage
 //! compiles of another library, `big`, whose memory grows over 5 minutes to 20 GiB and holds there
 //! to their end at 1,024 s, and 24 library compiles of `json` of 1,536 MiB for 64 s. So the kind's
-//! curve is 20 GiB from a job's 296th second to its 1,024th, and its flat figure, the mean of its
-//! last 32 peaks, is 6,272 MiB: a sum that charged a job its flat figure for 62 s would take 34 of
-//! them, 680 GiB at their fullest, on a host that books 213 GiB.
+//! curve is 20 GiB from a job's 296th second to its 1,024th, and its flat figure, the 90th
+//! percentile of its last 32 peaks (the 29th smallest, one of the eight of 20 GiB), is 20,480 MiB:
+//! ten compiles hold 200 GiB at their fullest, on a host that books 213 GiB, and eleven do not fit.
 
 use js_jobs::{Booked, JobId, JobRecord};
 
@@ -56,9 +57,9 @@ const EVERY: u32 = 8;
 /// What a coverage compile of `big` holds at its fullest, in MiB.
 const FULL_MIB: u64 = 20_480;
 
-/// The flat figure of a compile of `so`: the mean of the kind's last 32 peaks,
-/// (8 x 20,480 + 24 x 1,536) / 32 MiB.
-const FLAT: u64 = 6_272 * MIB;
+/// The flat figure of a compile of `so`: the 90th percentile, nearest rank, of the kind's last 32
+/// peaks, the 29th smallest of 24 of 1,536 MiB and 8 of 20,480 MiB: 20,480 MiB.
+const FLAT: u64 = 20_480 * MIB;
 
 /// The `size-class` label of `so`'s coverage compiles: its target and kind and `cov`.
 const SO: &str = "so.mojo-compile.cov.build";
@@ -225,9 +226,10 @@ fn lagging(age_ms: i64) -> u64 {
 
 /// Asserts the rig: the kind has a memory curve that holds 20 GiB from a job's 296th second to its
 /// 1,024th; `so`'s compiles have no curve of their own or of their target class's; their flat
-/// figure, as a walk reads it, is the kind's mean, 6,272 MiB; ten compiles at their fullest hold
-/// 200 GiB, within the 213 GiB the host books, and eleven 220 GiB, past it. Catches a rig whose
-/// numbers are not the ones the tests here reason from.
+/// figure, as a walk reads it, is the kind's 90th percentile, 20,480 MiB; ten compiles at their
+/// fullest hold 200 GiB, within the 213 GiB the host books, and eleven 220 GiB, past it. Catches
+/// a rig whose numbers are not the ones the tests here reason from, and a flat figure read as the
+/// kind's mean (6,272 MiB) and not its 90th percentile.
 #[test]
 fn ten_compiles_fit_the_host_at_their_fullest_and_eleven_do_not() {
     assert_eq!(ramp()[37], 20_480);
@@ -260,8 +262,8 @@ fn ten_compiles_fit_the_host_at_their_fullest_and_eleven_do_not() {
 /// holds more than the host books at any second: walked every 2 s for five minutes while the
 /// readings lag the kind's curve by a minute, the host takes ten of them in its first walk, the
 /// ten fill it at their fullest (200 GiB, from their 296th second to their 1,024th) and no later
-/// walk adds one. Catches each job charged its flat figure, 6,272 MiB, for 62 s and nothing after,
-/// which took all 30 in one walk: 600 GiB at their fullest on a host that books 213 GiB.
+/// walk adds one. Catches a job charged for 62 s and nothing after, which lets a later walk add
+/// jobs to the ten at their fullest, past the host.
 #[test]
 fn a_burst_of_a_class_with_no_kept_memory_run_never_overfills_the_host() {
     let (mut engine, tables) = farm(KindCurves::On);
@@ -335,7 +337,7 @@ fn beside_outlived(count: usize) -> (Vec<String>, Refused, Engine) {
 }
 
 /// Asserts a running compile that has outlived every run its classes kept (1,100 s old, the kind's
-/// runs ending at 1,024 s) is charged its flat figure, 6,272 MiB, now, a minute on and an hour on:
+/// runs ending at 1,024 s) is charged its flat figure, 20,480 MiB, now, a minute on and an hour on:
 /// its term lasts as long as it runs. Catches the term that ended 62 s ahead, which left nothing of
 /// the job in the sum past its next minute.
 #[test]
@@ -347,20 +349,20 @@ fn a_job_that_has_outlived_every_kept_run_keeps_its_flat_figure_while_it_runs() 
     assert_eq!(at.map(|ms| held.job_at(&job, ms).unwrap()), [FLAT; 4]);
 }
 
-/// Asserts a queued compile, whose kind's curve reaches 17,785 MiB at its 256th second, is refused
-/// beside 32 compiles that have outlived every kept run (32 x 6,272 MiB, 196 GiB, for as long as
-/// they run): at its 33rd point, with 200,704 MiB counted, 17,785 MiB new and the 213 GiB the host
-/// books; and that it is placed beside 31 of them, which leave room for its fullest 20 GiB.
-/// Catches outlived jobs dropped from the sum 62 s ahead, which placed it beside 32 and the 20 GiB
+/// Asserts a queued compile, whose kind's curve reaches 13,473 MiB at its 192nd second, is refused
+/// beside 10 compiles that have outlived every kept run (10 x 20,480 MiB, 200 GiB, for as long as
+/// they run): at its 25th point, with 204,800 MiB counted, 13,473 MiB new and the 213 GiB the host
+/// books; and that it is placed beside 9 of them, which leave room for its fullest 20 GiB.
+/// Catches outlived jobs dropped from the sum 62 s ahead, which placed it beside 10 and the 20 GiB
 /// it then grew to.
 #[test]
 fn a_job_is_refused_where_outlived_jobs_and_its_growth_meet_and_placed_where_they_fit() {
-    let (placed, refused, _) = beside_outlived(32);
+    let (placed, refused, _) = beside_outlived(10);
     assert!(placed.is_empty());
-    let figures = ("new".to_owned(), 32 * FLAT, 17_785 * MIB, ROOM);
-    assert_eq!(refused, Some((figures, (256_000, 0))));
+    let figures = ("new".to_owned(), 10 * FLAT, 13_473 * MIB, ROOM);
+    assert_eq!(refused, Some((figures, (192_000, 0))));
 
-    let (placed, refused, _) = beside_outlived(31);
+    let (placed, refused, _) = beside_outlived(9);
     assert_eq!(placed, ["new@a"]);
     assert_eq!(refused, None);
 }
@@ -384,7 +386,7 @@ fn a_job_past_its_target_class_curve_is_charged_its_kinds_curve_at_its_age() {
 }
 
 /// Asserts under `--placement-kind-curves shadow` a compile whose classes have no memory curve is
-/// charged its flat figure, 6,272 MiB, for as long as it runs, and not its kind's curve, which
+/// charged its flat figure, 20,480 MiB, for as long as it runs, and not its kind's curve, which
 /// that mode only records. Catches the kind's memory curve read in a mode that books nothing by
 /// a kind.
 #[test]
@@ -403,7 +405,8 @@ fn under_kind_shadow_a_job_with_no_curve_is_charged_its_flat_figure_while_it_run
 const SIZES_GIB: [u64; 4] = [15, 20, 30, 50];
 
 /// The `size-fallback` label of the burst's compiles: a kind of their own, so the runs taught to
-/// them leave the flat figure of `so`'s compiles, the mean of [`KIND`]'s last 32 peaks, as it is.
+/// them leave the flat figure of `so`'s compiles, the 90th percentile of [`KIND`]'s last 32 peaks,
+/// as it is.
 const SIZED_KIND: &str = "mojo-compile.sized.build.kind";
 
 /// The `size-class` label of the coverage compiles of a target whose compiles grow to `gib` GiB.
@@ -433,11 +436,12 @@ fn ramp_to_at(gib: u64, age_ms: i64) -> u64 {
 /// Asserts a burst of 34 compiles of 15 to 50 GiB each (955 GiB at their fullest together, more
 /// than four times the host), on the host that books 228,646,187,008 B and runs three compiles
 /// whose classes have no history left at their age (1,100 s old, each its flat figure,
-/// 6,272 MiB, for as long as it runs), is admitted only while the sum of every job's curve at its
-/// own age, time-aligned, stays within the host at every second ahead; and that admission stops
-/// there: each compile left queued would put that sum past the host at some second. The
-/// compiles' classes have kept runs: each grows to its size over 296 s and holds it to 1,024 s.
-/// Catches a running job of no history dropped from the sum 62 s ahead (its 18 GiB taken again
+/// 20,480 MiB, 60 GiB for the three, for as long as it runs), is admitted only while the sum of
+/// every job's curve at its own age, time-aligned, stays within the host at every second ahead;
+/// and that admission stops there: each compile left queued would put that sum past the host at
+/// some second. The compiles' target classes have kept runs, all alike, so their 90th percentile
+/// is the run: each grows to its size over 296 s and holds it to 1,024 s.
+/// Catches a running job of no history dropped from the sum 62 s ahead (their 60 GiB taken again
 /// by the burst) and a burst judged by its first minute alone.
 #[test]
 fn a_burst_of_compiles_of_15_to_50_gib_stops_where_their_sum_passes_the_host() {

@@ -31,20 +31,29 @@
 //! is in, and what it is charged at a moment of its age does not change as it outlives the shorter
 //! runs. When no kept run is `t` long the job has outlived all of them and has no curve.
 //!
+//! [`ClassCurve::stand_in_at`] reads the curve for a job whose own class has kept no run, which the
+//! class stands in for (its target class, target kind class or kind): each point is the
+//! nearest-rank 90th percentile ([`crate::STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th smallest)
+//! of the figures of the kept runs that reached it, unweighted, for CPU as for memory, the runs
+//! that had ended left out as above. Of ten runs at a point, eight at 2 GiB and two at 20 GiB, a
+//! new job is charged 20 GiB there, where their mean is 5.6 GiB. A point's figure is still the
+//! same whatever the age of the job it is read for.
+//!
 //! [`ClassCurve::at_ended0`] reads the curve as placement once did: a job of age `t` is the mean
 //! over the kept runs at least `t` long, a run that ended counting 0 at each point past its end.
 //! Nothing places by it; the record of what a host's sum predicted measures it beside the curve
 //! placement reads.
 //!
 //! A CPU figure leaves in millicores and a memory figure in bytes, rounded to the nearest (half
-//! up) once, from the weighted mean; there is no floor, margin or percentile. A run's CPU point at
-//! the period is one of the points the agent sent, a whole number of sixteenths of a core, and
-//! enters the mean exactly, to 2^-32 of a millicore, so a mean that is exactly half a millicore
-//! rounds up.
+//! up) once, from the weighted mean or from the run at the percentile; there is no floor or
+//! margin. A run's CPU point at the period is one of the points the agent sent, a whole number of
+//! sixteenths of a core, and enters the mean exactly, to 2^-32 of a millicore, so a mean that is
+//! exactly half a millicore rounds up.
 
 use crate::job_curve::JobCurve;
 use crate::profile::{Combine, Profile};
 use crate::run_curves::{Pt, RunCurves, period_of};
+use crate::summary::STAND_IN_PERMILLE;
 use crate::tail_spans::TailSpans;
 
 /// The fraction bits a run's point is held to in the weighted mean.
@@ -127,6 +136,42 @@ impl ClassCurve {
     #[must_use]
     pub fn at_ended0(&self, age_ms: u64) -> Option<JobCurve> {
         self.mean_at(age_ms, true)
+    }
+
+    /// The curve of a job `age_ms` old whose own class has kept no run, which this class stands in
+    /// for (the module docs): from the point the job is in on, each point the nearest-rank
+    /// [`STAND_IN_PERMILLE`]th percentile (the `ceil(0.9 x n)`-th smallest) of the figures of the
+    /// kept runs that reached it, the runs that had ended left out, for CPU as for memory, with no
+    /// weight. It ends where the longest run ends. `None` when no kept run is `age_ms` long: the
+    /// job has outlived every one.
+    #[must_use]
+    pub fn stand_in_at(&self, age_ms: u64) -> Option<JobCurve> {
+        if self.runs.iter().all(|run| run.length_ms < age_ms) {
+            return None;
+        }
+        let period_ms = u64::from(self.period_secs) * 1_000;
+        let first = usize::try_from(age_ms / period_ms).unwrap_or(usize::MAX);
+        let last = self.runs.iter().map(|run| run.points.len()).max();
+        let values = (first..last.unwrap_or(0))
+            .map(|point| self.percentile_of(point, STAND_IN_PERMILLE))
+            .collect();
+        Some(JobCurve::new(period_ms, age_ms % period_ms, values))
+    }
+
+    /// The nearest-rank `permille`th percentile of point `point` over the kept runs that reached
+    /// it, rounded to the nearest (half up) in the output unit; 0 when no run reached it.
+    fn percentile_of(&self, point: usize, permille: usize) -> u64 {
+        let mut figures: Vec<u128> = self
+            .runs
+            .iter()
+            .filter_map(|run| run.points.get(point))
+            .map(|held| self.figure(*held))
+            .collect();
+        figures.sort_unstable();
+        // The rank is 0 only for no run, where the empty list has nothing at 0 either.
+        let rank = (figures.len() * permille).div_ceil(1000);
+        let figure = figures.get(rank.saturating_sub(1)).copied().unwrap_or(0);
+        rounded(figure, 1)
     }
 
     /// The curve of a job `age_ms` old: each point read over the kept runs that reached it

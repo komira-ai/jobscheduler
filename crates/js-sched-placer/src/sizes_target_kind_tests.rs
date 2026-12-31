@@ -180,12 +180,15 @@ fn cpu_run(tables: &Tables, (id, spec): (&str, JobSpec), (cpu, secs): (u16, usiz
 
 /// Asserts a coverage compile whose target's test compile kept a CPU run is read by that run's
 /// curve (counted as its target's, 4 cores at age 0) with that class's CPU as its flat figure
-/// (3,999 millicores: the run's CPU time over the wall time its record holds, a little over its
-/// 20 s), and has no kind curve; while a compile of another target of the kind, whose target kind
-/// class kept none, has the kind's curve and the kind's median CPU (999 millicores, of the test
-/// compile's 4 cores and `json`'s two runs of 1 core, measured the same way). Catches the target
-/// kind class left out of the CPU chain, the flat CPU or the kind curve's test, each of which
-/// would read the kind's mixed runs for every coverage compile.
+/// (3,999 millicores: the 90th percentile of its one run's CPU time over the wall time its record
+/// holds, a little over its 20 s), and has no kind curve; while a compile of another target of
+/// the kind, whose target kind class kept none, has the kind's curve and the kind's 90th
+/// percentile CPU as its flat figure: the kind's three runs are the test compile's 4 cores
+/// (3,999 millicores) and `json`'s two of 1 core (999 each, measured the same way), and the
+/// nearest-rank 90th percentile of three is the third smallest, 3,999, where the median was 999.
+/// Catches the target kind class left out of the CPU chain, the flat CPU or the kind curve's test,
+/// each of which would read the kind's mixed runs for every coverage compile, and a class other
+/// than the job's own read at its median instead of its 90th percentile.
 #[test]
 fn a_new_coverage_compile_is_read_by_its_target_s_cpu_curve_before_its_kind_s() {
     let tables = Tables::new();
@@ -211,7 +214,7 @@ fn a_new_coverage_compile_is_read_by_its_target_s_cpu_curve_before_its_kind_s() 
     let other = format!("komira//src/csv:csv {COMPILE} ungated/csv.mojoc");
     let other = spec_of_action(&other, ("csv.mojo-compile.ungated.build", KIND));
     let (source, _, flat, kind_curve) = read(other);
-    assert_eq!((source, flat, kind_curve), (TermSource::Kind, 999, true));
+    assert_eq!((source, flat, kind_curve), (TermSource::Kind, 3_999, true));
 }
 
 /// Asserts a restarted server keeps the target kind class's memory runs: a test compile of

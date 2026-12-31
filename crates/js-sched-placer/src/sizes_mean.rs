@@ -47,9 +47,10 @@ impl JobSizes {
     /// The flat figure on `day` of a job whose figure `keys` read, under `bounds`, which the
     /// caller holds: the plain mean of its class's last 32 memory samples
     /// ([`js_sizing::Summaries::mean_memory`]), held at the most memory a host has (a figure there
-    /// books the whole host); else the mean of its target class's, else of its target kind
-    /// class's, else of its fallback class's, else of its client's whole history, each only below
-    /// that memory; else the cold memory set for its operating system, else the server's
+    /// books the whole host); else the nearest-rank 90th percentile of the last 32 samples
+    /// ([`js_sizing::Summaries::stand_in_memory_charge`]) of its target class's, else of its target
+    /// kind class's, else of its fallback class's, else of its client's whole history, each only
+    /// below that memory; else the cold memory set for its operating system, else the server's
     /// (`cold_memory_bytes`). No margin, step, least booking or kill floor.
     pub(super) fn mean_memory_under(&self, keys: &MeanKeys, day: Day, bounds: &Bounds) -> u64 {
         let chain = [
@@ -67,7 +68,9 @@ impl JobSizes {
 
     /// The flat figure the class `key`, one of the classes `keys` name, gives on `day` under
     /// `bounds`, as [`JobSizes::mean_memory_under`] reads it: the plain mean of its last 32 memory
-    /// samples ([`js_sizing::Summaries::mean_memory`]), else, for a class none of whose recent runs
+    /// samples ([`js_sizing::Summaries::mean_memory`]) for the job's own class and their
+    /// nearest-rank 90th percentile ([`js_sizing::Summaries::stand_in_memory_charge`]) for any
+    /// other, else, for a class none of whose recent runs
     /// gave a sample, the lower bound its cancelled or lost runs measured
     /// ([`js_sizing::Summaries::memory_lower_bound`]); held at the most memory a host has for the
     /// job's own class and only below that memory for any other. `None` when its fresh summary
@@ -80,9 +83,12 @@ impl JobSizes {
         bounds: &Bounds,
     ) -> Option<u64> {
         let sizing = self.sizing();
-        let mean = sizing
-            .mean_memory(key, day)
-            .or_else(|| sizing.memory_lower_bound(key, day));
+        let figure = if *key == keys.own {
+            sizing.mean_memory(key, day)
+        } else {
+            sizing.stand_in_memory_charge(key, day)
+        };
+        let mean = figure.or_else(|| sizing.memory_lower_bound(key, day));
         if *key == keys.own {
             mean.map(|memory| memory.min(bounds.host_memory))
         } else {

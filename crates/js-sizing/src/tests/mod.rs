@@ -4,6 +4,7 @@
 mod calibration;
 mod class_curve;
 mod class_curve_convert;
+mod class_curve_stand_in;
 mod class_curve_young;
 mod cpu;
 mod curve;
@@ -36,6 +37,7 @@ mod run_curves;
 mod run_curves_stored;
 mod safety;
 mod stand_in;
+mod stand_in_percentile;
 mod storage;
 mod stored;
 mod swap;

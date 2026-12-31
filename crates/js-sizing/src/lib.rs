@@ -58,10 +58,13 @@
 //!   of their nine chunk maxima: what runs in two different chunks of 32 reached), its largest
 //!   held sample of those runs and its floor, with the same margin;
 //!   [`Summaries::median_memory`] what its typical recent sample asks for (the median
-//!   of its last 32 samples, the larger middle one for an even count, with the same margin),
-//!   the figure of a key that stands in for another one, which takes the key's floor only
-//!   while the key is raise-only (its kills are frequent: a kill raises the key killed, not
-//!   every key it stands in for).
+//!   of its last 32 samples, the larger middle one for an even count, with the same margin);
+//!   [`Summaries::stand_in_memory`] what the nearest-rank 90th percentile of them asks for
+//!   ([`STAND_IN_PERMILLE`], with the same margin), the figure of a key that stands in for
+//!   another one with no run of its own, which takes the key's floor only while the key is
+//!   raise-only (its kills are frequent: a kill raises the key killed, not every key it
+//!   stands in for). A stand-in's CPU is likewise the 90th percentile of its runs' means in
+//!   place of their median ([`Summaries::stand_in_cpu`]).
 //! * **Never a whole host.** A booking at or above the memory of the largest matching
 //!   live node ([`Bounds::host_memory`]) owns the host. The crate's key floors stay
 //!   strictly below it, and an estimate (with the client's hint) that would reach it is
@@ -267,8 +270,8 @@ pub use stored::{StoredClass, StoredMemoryChecks, StoredRunCurves, StoredTailSpa
 pub use summary::{
     COLD_CPU_MILLIS, CPU_MIN_MILLIS, CPU_PRESSURE_MAX_PERMILLE, DECAY_DAYS, DECAY_RUNS,
     KILL_WINDOW_RUNS, KillFloor, LIFE_HORIZON, MAX_DAY, MIN_MEMORY, MIN_SAMPLES, MIN_WALL_US,
-    MIXED_RATIO, N_MIN, RAISE_ONLY_DAYS, Summary, TAIL_MIN_PEAKS, TAIL_PERMILLE, TAIL_RATIO,
-    floor_ceiling, kill_floor,
+    MIXED_RATIO, N_MIN, RAISE_ONLY_DAYS, STAND_IN_PERMILLE, Summary, TAIL_MIN_PEAKS, TAIL_PERMILLE,
+    TAIL_RATIO, floor_ceiling, kill_floor,
 };
 pub use tail_spans::{
     MEMORY_SLOTS, TAIL_SPAN_SECS, TAIL_SPANS, TailSpans, in_curve_slots, memory_slot,

@@ -12,15 +12,18 @@
 //!   measured a memory figure (a new action), its target class's curve, else its kind's (under
 //!   `--placement-kind-curves on`), each read from its age the same way, and whichever of them it
 //!   is read by followed past its end by the next of them that lasts longer (the target class's by
-//!   its kind's); a job none of whose classes has a curve with a point at its age has its flat
-//!   figure for as long as it runs, with the class's last 32 peaks' mean as the figure and no
-//!   margin. A class of that chain that has kept no run but whose runs measured a memory figure
-//!   (the profiles' bound dropped it, or no run of it recorded a whole series) ends the chain: no
-//!   class after it is read, and a job with no curve before it has, for as long as it runs, the
-//!   most that class's last 32 runs measured, with no margin. A job whose memory demand is not
-//!   known so keeps a term until it ends: its term never drops to nothing while it runs. A job that
-//!   named its memory, or whose record is not read, is its booking for its life. A job with a
-//!   fresh report of its own from its host is charged at least the report
+//!   its kind's), each point of those the 90th percentile of the kept runs still running there,
+//!   not their mean; a job none of whose classes has a curve with a point at its age has its flat
+//!   figure for as long as it runs, with the figure of the job's own class the mean of its last 32
+//!   peaks and that of its target, target kind, kind, fallback or client class their 90th
+//!   percentile (nearest rank), no margin in either. A class of that chain that has kept no run but
+//!   whose runs measured a memory figure (the profiles' bound dropped it, or no run of it recorded
+//!   a whole series) ends the chain: no class after it is read, and a job with no curve before it
+//!   has, for as long as it runs, the most that class's last 32 runs measured, with no margin. A
+//!   job whose memory demand is not known so keeps a term until it ends: its term never drops to
+//!   nothing while it runs. A job that named its memory, or whose record is not read, is its
+//!   booking for its life. A job with a fresh report of its own from its host is charged at least
+//!   the report
 //!   ([`js_sizing::JobTerm::reported`]): at every offset up to the end of its curve (its predicted
 //!   end), the larger of its curve there and the report, and nothing past it; a job charged a flat
 //!   figure for its life is the larger of the figure and the report for its life. A report only

@@ -210,13 +210,16 @@ fn target_runs(
 
 /// Asserts that a memory kill raises the target that was killed and teaches its kind the kill,
 /// and that the kind books that floor for a new target only while its kills are frequent:
-/// with a kind at 1.5 GiB, a target killed at 1.5 GiB books 3 GiB next (its floor, twice the
-/// booking it died at), while a new target of the kind books the kind's median run, 1.5 GiB.
-/// Killed again at its 3 GiB, the target books 6 GiB; that second kill event of the kind within
-/// 256 runs makes its kills frequent, and a new target books the kind's floor, 6 GiB.
+/// with a kind of five 1 GiB runs, a target killed at 1.5 GiB books 3 GiB next (its floor, twice
+/// the booking it died at), while a new target of the kind books the 90th percentile of the
+/// kind's six peaks (the killed run counts as its 1.5 GiB booking; the 6th of 6 is the largest):
+/// `1.2 x 1.5 GiB + 128 MiB` rounded up to 256 MiB, 2 GiB, with no floor. Killed again at its
+/// 3 GiB, the target books 6 GiB; that second kill event of the kind within 256 runs makes its
+/// kills frequent, and a new target books the kind's floor, 6 GiB, over its percentile (the 7th
+/// of 7 peaks, 3 GiB, books 3.75 GiB).
 /// Catches a kill floor lost because the size came from the kind, a kind's one kill that
-/// books every new target at its floor (3 GiB), and a kind whose kills keep coming that does
-/// not.
+/// books every new target at its floor (3 GiB) or at the median (1.5 GiB), and a kind whose
+/// kills keep coming that does not.
 #[test]
 fn a_kill_raises_its_target_and_the_kinds_floor_books_new_targets_only_while_kills_recur() {
     let tables = Tables::new();
@@ -241,8 +244,8 @@ fn a_kill_raises_its_target_and_the_kinds_floor_books_new_targets_only_while_kil
     assert_eq!(size(&sizes, &step("oom-next", "oom")), (1000, raised));
     assert_eq!(
         size(&sizes, &step("sibling", "sibling")),
-        (1000, first),
-        "one kill: the kind's median run"
+        (1000, 2 * GIB),
+        "one kill: the 90th percentile of the kind's runs"
     );
     let again = ran(
         &tables,
