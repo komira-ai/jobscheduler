@@ -539,6 +539,7 @@ pub fn request_demand() -> Requirements {
         host_ports: Vec::new(),
         layered_rootfs: false,
         vm_mounts: false,
+        vm_image: None,
         mount_providers: Vec::new(),
     }
 }
