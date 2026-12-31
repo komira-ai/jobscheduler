@@ -46,7 +46,8 @@ a step function of the time ahead `s`:
 H(s) = max(0, L + N + fade(s) · h + Σ_j term_j(s))
 
 term_j(s) = max(curve_j(s), h_j)   while s is before curve_j's end (for a flat figure for life: always)
-term_j(s) = curve_j(s) = 0         from curve_j's end, and for every s when job j has no fresh report (h_j = 0)
+term_j(s) = curve_j(s)             before curve_j's end when job j has no fresh report
+term_j(s) = 0                      from curve_j's end, with a report or without
 ```
 
 A queued job `x` fits when, at each point of its own curve above 0, the largest `H` over the point plus the point's figure

@@ -16,6 +16,8 @@
 # the_sizes_booked_are_the_same_with_the_profiles_off_and_in_shadow.
 # Ported here as well:
 # the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak.
+# Mojo only: the_peak_offset_saturates_where_the_rust_placer_s_does (the Rust
+# placer's `saturating_mul` is the standard library's).
 # Not ported: the_engine_builds_its_history_with_the_curves_setting (it builds
 # an `Engine`, which has no Mojo port).
 #
@@ -31,6 +33,7 @@ from std.testing import assert_equal, assert_false, assert_true
 from js_placer.sizes import JobSizes
 from js_placer.sizes_class import Curves
 from js_placer.sizes_observe_on import freed_run, observe
+from js_placer.sizes_profile import _offset_ms
 from js_placer.sizes_teach_on import begin_teaching, read_page, teach
 from js_placer.testing import Tables, at
 from js_placer.testing_profile import (
@@ -330,6 +333,18 @@ def test_the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak()
     assert_false("memory_peak_offset_ms" in logged[2], logged[2])
 
 
+# Asserts the offset of a series' point saturates as the Rust placer's does: point 1 at a second a
+# point is 1000 ms, point 0 at the largest granularity is 0, the largest product that fits is
+# itself, and one point past it is `UInt64.MAX`, not a wrapped figure. Catches a product that wraps.
+def test_the_peak_offset_saturates_where_the_rust_placer_s_does() raises:
+    assert_equal(_offset_ms(1, 1), UInt64(1000))
+    assert_equal(_offset_ms(0, UInt32.MAX), UInt64(0))
+    var step_ms = UInt64(UInt32.MAX) * 1000
+    var last = Int(UInt64.MAX // step_ms)
+    assert_equal(_offset_ms(last, UInt32.MAX), UInt64(last) * step_ms)
+    assert_equal(_offset_ms(last + 1, UInt32.MAX), UInt64.MAX)
+
+
 def main() raises:
     test_the_modes_are_named_off_and_shadow_and_off_is_the_default()
     test_off_learns_nothing_and_logs_nothing()
@@ -340,4 +355,5 @@ def main() raises:
     test_a_teaching_not_read_through_logs_that_the_checks_start_from_nothing()
     test_a_teaching_with_the_profiles_off_logs_no_start()
     test_the_check_line_ends_with_the_offset_of_the_run_s_measured_memory_peak()
+    test_the_peak_offset_saturates_where_the_rust_placer_s_does()
     print("test_sizes_profile: PASS")

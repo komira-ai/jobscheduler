@@ -382,7 +382,18 @@ def _peak_offset_ms(series: Optional[MemorySeries]) -> Optional[UInt64]:
     for i in range(1, len(held.points)):
         if held.points[i] > held.points[first_most]:
             first_most = i
-    return Optional[UInt64](UInt64(first_most) * UInt64(held.granularity_secs) * 1000)
+    return Optional[UInt64](_offset_ms(first_most, held.granularity_secs))
+
+
+def _offset_ms(at: Int, granularity_secs: UInt32) -> UInt64:
+    """The offset of point `at` of a series of `granularity_secs` seconds a
+    point, in milliseconds, saturated at `UInt64.MAX` as the Rust placer's
+    `saturating_mul` is."""
+    var step_ms = UInt64(granularity_secs) * 1000
+    var index = UInt64(at)
+    if step_ms != 0 and index > UInt64.MAX // step_ms:
+        return UInt64.MAX
+    return index * step_ms
 
 
 def _read_of_cpu(result: JobResult) -> Read:

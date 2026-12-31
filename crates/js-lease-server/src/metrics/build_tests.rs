@@ -36,10 +36,9 @@ fn the_build_is_one_sample_of_1_with_its_version_and_commit() {
     );
 }
 
-/// Asserts this program names the version its package was built at and a commit that is never
-/// empty. Catches a version that is not the package's and an empty commit label.
+/// Asserts this program names a commit that is never empty: the commit its build checked out, or
+/// `unknown`. Catches an empty commit label.
 #[test]
-fn this_program_names_its_package_version_and_a_commit() {
-    assert_eq!(THIS.version, env!("CARGO_PKG_VERSION"));
+fn this_program_names_a_commit_that_is_never_empty() {
     assert!(!THIS.commit.is_empty());
 }

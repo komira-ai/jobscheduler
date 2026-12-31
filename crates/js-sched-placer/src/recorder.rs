@@ -289,10 +289,12 @@ impl Engine {
 
     /// Takes `walker`, placed on `host` by the walk at `now`, into what `host` keeps waiting: its
     /// memory predictions are raised by the job's memory curve from age 0, which the walk charges
-    /// it, and its CPU predictions are dropped ([`Waiting::placed`]).
+    /// it, and its CPU predictions are dropped ([`Waiting::placed`]). The job joins the jobs the
+    /// predictions know, so the next walk that finds it live keeps them.
     pub(super) fn record_placed_by_walk(&mut self, walker: &Walker, host: &HostId, now: FarmTime) {
-        if let Some((_, waiting)) = self.records.hosts.get_mut(host) {
+        if let Some((knew, waiting)) = self.records.hosts.get_mut(host) {
             waiting.placed(now.as_millis(), &walker.memory);
+            knew.insert(walker.job.clone());
         }
     }
 
