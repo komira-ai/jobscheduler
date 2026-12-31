@@ -31,8 +31,8 @@
 //! measured a memory figure (the profiles' bound dropped it) ends the chain, and a job with no
 //! curve before it is the most that class's last 32 runs measured, with no margin;
 //! a job none of whose classes has a curve with a point at its age is its flat figure (the mean
-//! of its own class's last 32 peaks, else the 90th percentile, nearest rank, of its target
-//! class's, its target kind's, its kind's, its fallback's or its client's, else the cold memory)
+//! of its own class's last 32 peaks, else the larger of the mean and the 90th percentile, nearest
+//! rank, of its target class's, its target kind's, its kind's, its fallback's or its client's, else the cold memory)
 //! for as long as it runs: a job whose   memory demand is not known never drops out of
 //! the sum while it runs, so a burst of a class   whose memory grows over minutes, which no reading
 //! has seen yet, is charged the growth to come;   a job that named its memory is its booking for

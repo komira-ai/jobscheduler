@@ -1,7 +1,8 @@
 //! A class's curve read for a job of another class with no run of its own
-//! ([`ClassCurve::stand_in_at`]): each point the nearest-rank 90th percentile of the kept runs
-//! still running there, unweighted; for memory, the largest such percentile over the runs at least
-//! as long as one of them.
+//! ([`ClassCurve::stand_in_at`]): each point the larger of the nearest-rank 90th percentile of the
+//! kept runs still running there, unweighted (for memory, the largest such percentile over the
+//! runs at least as long as one of them), and the point the class's own reading
+//! ([`ClassCurve::at`]) gives there.
 
 use super::*;
 
@@ -70,8 +71,10 @@ fn a_stand_in_memory_point_is_the_9th_smallest_of_ten_runs_still_running() {
     assert_eq!(older.values(), &want[3..]);
 }
 
-/// Asserts the rank: of twenty runs, three that grow put the 18th smallest at their figure and two
-/// leave it at the others'; one run alone is its own figure. Catches a rank one too low or high.
+/// Asserts the rank: of twenty runs, three that grow put the 18th smallest at their figure; two
+/// leave it at the others' 2 GiB, below the twenty's mean, 3.8 GiB, which the point is then; one
+/// run alone is its own figure. Catches a rank one too low (the 17th, 2 GiB, with three grown) or
+/// one too high (the 19th, 20 GiB, with two).
 #[test]
 fn a_stand_in_point_is_the_ceiling_of_nine_tenths_of_its_runs() {
     let small = vec![2_048u32; 10];
@@ -81,24 +84,25 @@ fn a_stand_in_point_is_the_ceiling_of_nine_tenths_of_its_runs() {
         curve.stand_in_at(0).expect("a curve").value_at(6_000)
     };
     assert_eq!(at_six((17, 3)), 20 * GIB);
-    assert_eq!(at_six((18, 2)), 2 * GIB);
+    assert_eq!(at_six((18, 2)), 4_080_218_931, "(18 x 2 + 2 x 20) / 20 GiB");
     assert_eq!(at_six((0, 1)), 20 * GIB);
 }
 
 /// Asserts a point is over the runs still running there, and a job that has outlived every run
-/// has no curve: of nine 2 s CPU runs at one core and one 40 s run at 40 cores, a new job is
-/// predicted 1,000 m for 2 s (the 9th smallest of ten) and 40,000 m from then to 40 s (the one run
-/// left); a job 41 s old has none. Catches a run that ended counted 0, which put the 9th smallest
-/// of ten at 0 past the short runs' end, or counted at its last point.
+/// has no curve: of nine 2 s CPU runs at 40 cores and one 40 s run at one core, a new job is
+/// predicted 40,000 m for 2 s (the 9th smallest of ten, above their mean, 36,100 m) and 1,000 m
+/// from then to 40 s (the one run left); a job 41 s old has none. Catches a run that ended
+/// counted at its last point, which kept the 9th smallest of ten at 40,000 m past the short
+/// runs' end.
 #[test]
 fn a_stand_in_point_leaves_out_the_runs_that_ended() {
-    let (short, long) = (vec![16u32; 2], vec![640u32; 40]);
+    let (short, long) = (vec![640u32; 2], vec![16u32; 40]);
     let mut runs: Vec<(RunSeries<'_>, u64)> = (0..9).map(|_| (whole(&short, 1), E)).collect();
     runs.push((whole(&long, 1), E));
     let curve = curve_of(CPU_UNIT, &runs, E);
     let new = curve.stand_in_at(0).expect("a curve");
-    let mut want = points(2, 1_000);
-    want.extend(points(38, 40_000));
+    let mut want = points(2, 40_000);
+    want.extend(points(38, 1_000));
     assert_eq!(new.values(), want.as_slice());
     assert_eq!(curve.stand_in_at(41_000), None);
 }
@@ -156,4 +160,32 @@ fn a_stand_in_cpu_point_is_the_9th_smallest_of_ten_runs_still_running() {
     want.extend(points(4, 40_000));
     assert_eq!(new.values(), want.as_slice());
     assert_eq!(curve.at(0).expect("a curve").value_at(6_000), 8_800);
+}
+
+/// Asserts a point is never below the class's own reading: one heavy run among ten, the most
+/// recent, leaves the 9th smallest of ten at the light runs' figure, and the recency-weighted mean
+/// there, above it, is the point; for memory (2 GiB light, 20 GiB heavy from 6 s) and for CPU (one
+/// core light, 40 cores heavy). Catches a stand-in charged the 90th percentile alone, below what a
+/// job of the class itself is charged.
+#[test]
+fn a_stand_in_point_is_the_weighted_mean_where_that_is_above_the_90th_percentile() {
+    for (unit, light, heavy) in [(MEMORY_UNIT, 2_048u32, 20_480u32), (CPU_UNIT, 16, 640)] {
+        let small = vec![light; 10];
+        let grown = [vec![light; 6], vec![heavy; 4]].concat();
+        let old = E - 4 * HALF_LIFE_MS;
+        let mut runs: Vec<(RunSeries<'_>, u64)> = (0..9).map(|_| (whole(&small, 1), old)).collect();
+        runs.push((whole(&grown, 1), E));
+        let curve = curve_of(unit, &runs, E);
+        let (new, own) = (
+            curve.stand_in_at(0).expect("a curve"),
+            curve.at(0).expect("a curve"),
+        );
+        assert_eq!(new.values(), own.values());
+        let light_figure = new.value_at(0);
+        assert!(
+            new.value_at(6_000) > 5 * light_figure,
+            "the recent heavy run weighs the most: {} against {light_figure}",
+            new.value_at(6_000)
+        );
+    }
 }

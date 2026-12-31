@@ -1,7 +1,8 @@
 //! A key read for a job of another key with no run of its own (a stand-in: a kind for a new
 //! target, a client's whole history) is read at the nearest-rank 90th percentile of its runs
-//! ([`STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th smallest), not their median or mean: its memory
-//! booking ([`Summaries::stand_in_memory`]), its flat memory charge
+//! ([`STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th smallest), and never below what the key books
+//! for a job of its own at the same place (its median, or its mean for the flat charge): its
+//! memory booking ([`Summaries::stand_in_memory`]), its flat memory charge
 //! ([`Summaries::stand_in_memory_charge`]), its CPU booking ([`Summaries::stand_in_cpu`]) and its
 //! flat CPU charge ([`Summaries::stand_in_curve_cpu_millis`]).
 
@@ -108,7 +109,7 @@ fn a_stand_in_books_its_floor_only_while_its_kills_are_frequent() {
 /// Asserts a stand-in is the larger of its fresh levels and none once stale, and its flat charge
 /// is the 90th percentile of the first fresh level's last 32 samples with no margin: 20 GiB of 28
 /// at 2 GiB and 4 at 20 GiB, where their mean is 4.25 GiB; none without a sample or once stale.
-/// Catches the mean in the charge, a margin added to it, and a stale level read.
+/// Catches the mean alone in the charge, a margin added to it, and a stale level read.
 #[test]
 fn a_stand_in_reads_its_fresh_levels_and_its_charge_has_no_margin() {
     let mut s = mixed(&linux(1), (3, 500 * MIB), (0, 0));
@@ -188,4 +189,41 @@ fn a_summarys_stand_in_cpu_keeps_the_cold_cost_and_the_heavy_tail() {
     let mut s = Summaries::default();
     feed(&mut s, &linux(1), &run, 32);
     assert_eq!(s.stand_in_cpu(&linux(1), DAY, &b), Some(40_000));
+}
+
+/// Asserts a stand-in's flat charge is never below the mean of its samples: of 29 peaks at 1 GiB
+/// and 3 at 40 GiB the 29th smallest is 1 GiB and the mean, 4.65625 GiB, is charged. Catches the
+/// 90th percentile charged alone where one heavy run in eleven or more lifts the mean above it.
+#[test]
+fn a_stand_in_charge_is_the_mean_where_that_is_above_the_90th_percentile() {
+    let k = linux(1);
+    let three = mixed(&k, (29, GIB), (3, 40 * GIB));
+    assert_eq!(three.mean_memory(&k, DAY), Some(149 * GIB / 32));
+    assert_eq!(three.stand_in_memory_charge(&k, DAY), Some(149 * GIB / 32));
+    assert_eq!(
+        stand_in(&three, &k),
+        Some(6 * 256 * MIB),
+        "the booking: 1.2 x 1 GiB + 128 MiB, as the median books"
+    );
+}
+
+/// Asserts a stand-in's CPU booking is never below the key's own: of 28 runs at one core and 4 at
+/// eight, every one peaking at ten cores, the key's own booking is its heavy tail, ten cores (the
+/// peaks are over twice the median, one core), while the tail is not over twice the 90th
+/// percentile, eight cores; the stand-in books the ten cores, and is charged flat the eight
+/// cores, the larger of the two percentiles of the means. Catches a stand-in whose higher base
+/// switched off the heavy tail its own key books.
+#[test]
+fn a_stand_in_cpu_is_the_keys_own_booking_where_that_is_above_the_90th_percentile() {
+    let (k, b) = (linux(1), Bounds::default());
+    let peaking = |mean: u64| Run {
+        cpu_peak_millis: Some(10_000),
+        ..busy(mean, Some(0))
+    };
+    let mut s = Summaries::default();
+    feed(&mut s, &k, &peaking(1_000), 28);
+    feed(&mut s, &k, &peaking(8_000), 4);
+    assert_eq!(s.cpu(&k, DAY, &b), Some(10_000));
+    assert_eq!(s.stand_in_cpu(&k, DAY, &b), Some(10_000));
+    assert_eq!(s.stand_in_curve_cpu_millis(&k, DAY, &b), Some(8_000));
 }

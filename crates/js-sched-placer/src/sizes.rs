@@ -32,10 +32,10 @@
 //!   after its many small ones, book what they used on the builds before.
 //! - **Fallback.** A job may name a second class in its label [`SIZE_FALLBACK_LABEL`] (a build
 //!   farm names the kind of step, where its `size-class` names the target). A class with no
-//!   run of its own books the 90th percentile of its fallback's runs
-//!   ([`js_sizing::Summaries::stand_in_memory`]: `1.2 x` the nearest-rank 90th percentile, the
-//!   `ceil(0.9 x n)`-th smallest, of the peaks of its last 32 runs plus 128 MiB, at least
-//!   1 GiB), not its typical run nor its largest peak: a new target is booked for the kind's
+//!   run of its own books the 90th percentile of its fallback's runs, never below their typical
+//!   run ([`js_sizing::Summaries::stand_in_memory`]: `1.2 x` the larger of the nearest-rank 90th
+//!   percentile, the `ceil(0.9 x n)`-th smallest, and the median of the peaks of its last 32 runs,
+//!   plus 128 MiB, at least 1 GiB), not its largest peak: a new target is booked for the kind's
 //!   heavier targets, and one outlier of the kind does not size every new target of it. Nor
 //!   does one kill of one target: the kind's kill floor counts only while its kills are
 //!   frequent (two kill events within 256 runs of the kind, for 7 days after the second); a
@@ -43,7 +43,7 @@
 //!   names none or that class has no fresh run, the client's whole history on the
 //!   job's platform ([`JobSizes::client_key_of`], which every run of the client but a memory
 //!   kill teaches), and at least its own kill floor. A target that needs more than its kind's
-//!   90th percentile runs on what its host has (the booking is no limit, and placement counts its
+//!   stand-in figure runs on what its host has (the booking is no limit, and placement counts its
 //!   host's measured memory) and its first run sizes it. The fallback class is the class of
 //!   that name, under the same client and platform (`docs/design/sizing.md`, 7.8).
 //! - **Cold.** A class with no history of its own, whose client has no fresh run either, books
@@ -518,7 +518,8 @@ impl JobSizes {
     /// ([`js_sizing::Summaries::peak_memory`]: `1.2 x` the 95th percentile of their last 32
     /// peaks, or the heavy mode that came back over their last 256 if higher, plus 128 MiB, at
     /// least 1 GiB, and its kill floor), from its first run on, whatever
-    /// their number or spread. Any other class books the 90th percentile of its fallback's runs
+    /// their number or spread. Any other class books the larger of the 90th percentile and the
+    /// median of its fallback's runs, with the margin
     /// ([`js_sizing::Summaries::stand_in_memory`], of the fallback class, else of the client's
     /// whole history; the cold memory when the client has none; the fallback's kill floor only
     /// while its kills are frequent), and its own kill floor. A booking
@@ -535,9 +536,9 @@ impl JobSizes {
                 (cpu, own.max(floor), SizedFrom::Class)
             };
         }
-        // A stand-in books the 90th percentile of its runs, not its typical run nor its heaviest:
-        // a new target of a kind is booked for the kind's heavier targets, and one outlier of
-        // the kind does not size every new target of it.
+        // A stand-in books the 90th percentile of its runs, never below their typical run, and
+        // not their heaviest: a new target of a kind is booked for the kind's heavier targets,
+        // and one outlier of the kind does not size every new target of it.
         let stand_in = |key: &Key| {
             let memory = summaries.stand_in_memory(key, day, bounds);
             memory.filter(|memory| *memory < bounds.host_memory)
@@ -563,8 +564,9 @@ impl JobSizes {
     }
 
     /// The CPU `job` books on `day` under `bounds`: the learned CPU of its own class, else the
-    /// 90th percentile of its fallback class's, else of its client's whole history (the first
-    /// that has a CPU sample, [`js_sizing::Summaries::stand_in_cpu`]), at most a
+    /// larger of the learned CPU and the same booking at the 90th percentile of the runs' means
+    /// of its fallback class, else of its client's whole history (the first that has a CPU
+    /// sample, [`js_sizing::Summaries::stand_in_cpu`]), at most a
     /// [`HOST_CPU_SHARE`]th of the most cores a host has ([`host_share`]) and at least a quarter
     /// core; the cold CPU ([`JobSizes::cold_cpu`]), held at the same share,
     /// when none has a sample.

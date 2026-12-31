@@ -51,12 +51,15 @@ in millicores (sixteenths x 1000 / 16), memory in bytes (MiB x 2^20), with one r
 for a class that has a run.
 
 A class's curve read for a job of another class, whose own class has kept no run (its target class's, its target kind class's
-or its kind's), stands in for the job's and is read otherwise, unweighted, at the nearest-rank 90th percentile (the
-`ceil(0.9 x n)`-th smallest; `ClassCurve::stand_in_at`; [sizing.md](sizing.md), 7.8). Point `j` of its CPU curve is that
-percentile of point `j` of the kept runs that reached it. Point `j` of its memory curve is the largest, over the lengths `L`
-the kept runs reach past `j`, of that percentile of point `j` over the runs at least `L` long, the rule the class's own memory
-curve uses with the 90th percentile in place of the weighted mean. The survivor rule, the period and the rounding are as above,
-and the figure at a point is still the same whatever the age of the job.
+or its kind's), stands in for the job's and is read otherwise (`ClassCurve::stand_in_at`; [sizing.md](sizing.md), 7.8). Each
+point is the larger of two figures: the unweighted nearest-rank 90th percentile (the `ceil(0.9 x n)`-th smallest) at that
+point, and the point `ClassCurve::at` gives there, the class's own reading, so that the job is charged at least the 90th
+percentile and never below the class's own figure. For CPU the percentile is over the kept runs still running at point `j`,
+and the own reading is their recency-weighted mean. For memory the percentile is the largest, over the lengths `L` the kept
+runs reach past `j`, of the percentile of point `j` over the runs at least `L` long, and the own reading is the largest
+weighted mean over those cohorts. The weighted mean is the larger where the heavy runs are few (under a tenth) and recent,
+which weigh the most. The survivor rule, the period and the rounding are as above, and the figure at a point is still the same
+whatever the age of the job.
 
 The job's **term** is a step function of the offset `s` (milliseconds from now): point `floor((t + s) / p)` of its curve, and 0
 past the last point any kept run reached. Its steps fall at `s = k * p - t`, so two jobs of one class at different ages are
@@ -77,9 +80,9 @@ CPU, its flat figure for the first 62 s and nothing after; for memory, its flat 
 a job none of whose class, target class and kind has a kept run, or a job older than every kept run of the one it is read by (`ClassCurve::at` gives
 `None`; this is unchanged by the survivor reading); a job exactly as old as the longest kept run, at a whole number of
 periods, is not `None`: `at` gives it an empty curve, so it is charged 0 and not the flat figure. For memory it is a job whose own class has kept a run and that is older than every one of them, or exactly as old as the longest; or a job whose own class has kept no run and none of whose target class and kind has a curve with a point at its age; or a job whose chain ends, before any curve, at a class whose runs measured a memory figure (below). The flat figure is the flat figure of the history with no margin: for CPU, the median of the class's last 32
-runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else the 90th percentile of those means of its target class's, its kind's, its client's (`stand_in_curve_cpu_millis`), and the cold CPU (22 cores by default,
-never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else the 90th percentile (nearest rank) of its
-target class's, target kind class's, kind's and client's, and the cold memory (4 GiB by default) only when none has one. A job that named its
+runs' mean CPU, unrounded (`Summary::curve_cpu_millis`), else, of its target class's, its kind's and its client's, the larger of the median and the 90th percentile (nearest rank) of those means (`stand_in_curve_cpu_millis`), and the cold CPU (22 cores by default,
+never above the largest host's cores) when none has a sample; for memory, the mean of the class's last 32 peaks, else, of its
+target class's, target kind class's, kind's and client's, the larger of the 90th percentile (nearest rank) of its last 32 peaks and their mean, and the cold memory (4 GiB by default) only when none has one. A job that named its
 CPU or its memory, or whose record is not read, is its booking for its life, held to the host's cores for CPU. A job placed and not started is a term at age 0.
 
 Wherever this section reads a job's target class, for CPU and for memory, for its curve and for its flat figure, it reads its
@@ -287,7 +290,7 @@ cannot be both: if it goes on past 2 s it is the long run from its start, and if
 figure is charged. A memory point is therefore read, of the lengths the runs reach past it, by the weighted mean over the
 runs at least that long that asks the most (`ClassCurve::at`): the young job is charged 46.5 GiB from its first second. It is
 still no margin, no percentile and no floor for the job's own class's curve (a class that stands in for another's is read at
-the 90th percentile, see the paragraph on `ClassCurve::stand_in_at` above): the figure is a recency-weighted mean of what recent runs used, never above the
+the larger of the 90th percentile and this figure, see the paragraph on `ClassCurve::stand_in_at` above): the figure is a recency-weighted mean of what recent runs used, never above the
 largest run and never below the survivor mean, equal to the survivor mean for a class whose runs end together, and it does
 not depend on the job's age, so the rule above holds as it is. When the runs that go on hold less than the ones that end (a
 10 s run at 300 MiB and a 30 s run at 100 MiB) the point is the survivor mean, 200 MiB (`crates/js-sizing/src/tests/class_curve_young.rs`,

@@ -59,12 +59,13 @@
 //!   held sample of those runs and its floor, with the same margin;
 //!   [`Summaries::median_memory`] what its typical recent sample asks for (the median
 //!   of its last 32 samples, the larger middle one for an even count, with the same margin);
-//!   [`Summaries::stand_in_memory`] what the nearest-rank 90th percentile of them asks for
-//!   ([`STAND_IN_PERMILLE`], with the same margin), the figure of a key that stands in for
-//!   another one with no run of its own, which takes the key's floor only while the key is
-//!   raise-only (its kills are frequent: a kill raises the key killed, not every key it
-//!   stands in for). A stand-in's CPU is likewise the 90th percentile of its runs' means in
-//!   place of their median ([`Summaries::stand_in_cpu`]).
+//!   [`Summaries::stand_in_memory`] the larger of that and what the nearest-rank 90th
+//!   percentile of them asks for ([`STAND_IN_PERMILLE`], with the same margin), the figure of a
+//!   key that stands in for another one with no run of its own, which takes the key's floor
+//!   only while the key is raise-only (its kills are frequent: a kill raises the key killed,
+//!   not every key it stands in for). A stand-in's CPU is likewise the larger of the key's own
+//!   CPU booking and the same booking at the 90th percentile of its runs' means in place of
+//!   their median ([`Summaries::stand_in_cpu`]).
 //! * **Never a whole host.** A booking at or above the memory of the largest matching
 //!   live node ([`Bounds::host_memory`]) owns the host. The crate's key floors stay
 //!   strictly below it, and an estimate (with the client's hint) that would reach it is

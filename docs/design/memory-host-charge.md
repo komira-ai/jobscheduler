@@ -123,10 +123,10 @@ The terms:
 
 Jobs charged without a curve of their own class:
 - **A job that names its memory** is charged what it named, for its life.
-- **A job whose class has no kept run** is charged its target class's curve, read at the 90th percentile of the
-  target's kept runs rather than their mean (at each point, the largest, over the lengths the runs reach past it, of that
-  percentile over the runs at least that long), when its target
-  class has a kept run (section 3.4, step G), and by its kind's from where that ends when the kind's lasts longer
+- **A job whose class has no kept run** is charged its target class's curve, each point the larger of the 90th
+  percentile of the target's kept runs there (the largest, over the lengths the runs reach past it, of that percentile
+  over the runs at least that long) and the point the target's own curve gives (the largest weighted mean over the
+  run-length cohorts), when its target class has a kept run (section 3.4, step G), and by its kind's from where that ends when the kind's lasts longer
   ([curve-sum.md](curve-sum.md), section 3), else its kind's curve (the class its `size-fallback` label names) when the
   kind has one and `--placement-kind-curves` is `on`, the default. Else it is charged `f_j`, its class's flat figure
   (section 3.4), for as long as it runs, or its report when that is larger: the flat figure stands for its curve. A
@@ -349,7 +349,7 @@ large runs hold, because under a mean each large run counts only at its weight.
   reading is older than `FRESH_MS` keeps its last reading (decision 10).
 - **The figure.** For the job's own class it is the plain mean of the class's ring of its last 32 peaks (`RING`,
   `crates/js-sizing/src/summary.rs:66`). This is the owner's "keep the `n` most recent", with
-  `n` = 32. A class with no peaks of its own is charged another class's 90th percentile (below). One exception: a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is charged the largest of that class's ring, not its mean
+  `n` = 32. A class with no peaks of its own is charged the larger of another class's 90th percentile and its mean (below). One exception: a job whose memory chain ends, before any curve, at a class that kept no run but whose runs measured a memory figure is charged the largest of that class's ring, not its mean
   (the bullets "When the profiles' bound drops a class" and "What changed" of section 6, step G).
 - **A job's target class.** A job whose client sends a history key (`JobSpec.history_key`) and a
   `size-class` label has a target class: the class the label names, under the same client and
@@ -361,15 +361,17 @@ large runs hold, because under a mean each large run counts only at its weight.
   runs.
 - **A class with no kept run of its own** is charged its target class's rows when the target class
   has a kept run (step G), and its flat figure only when neither has.
-- **A class with no peaks of its own** takes the nearest-rank 90th percentile (the `ceil(0.9 x n)`-th
-  smallest) of its target class's ring, else its fallback class's (its kind's), else its client
-  class's ring, each only below the most memory a host has, with no margin
-  (`Summaries::stand_in_memory_charge`). That is the mean charge's flat figure (`mean_memory_under`,
-  `crates/js-sched-placer/src/sizes_mean.rs`); a class's own ring gives its mean. The flat booking
-  (`size_of`, `crates/js-sched-placer/src/sizes.rs`), which a host that is not judged books, does
-  not read the target class: it takes its own class's peaks, else its fallback class's 90th
-  percentile with the margin, else its client class's, else the cold memory
-  ([sizing.md](sizing.md), 7.8).
+- **A class with no peaks of its own** takes, from its target class's ring, else its fallback
+  class's (its kind's), else its client class's ring, each only below the most memory a host has,
+  the larger of the nearest-rank 90th percentile (the `ceil(0.9 x n)`-th smallest) and the plain
+  mean of the ring's last 32 peaks, with no margin (`Summaries::stand_in_memory_charge`, through
+  `stand_in_figure`). The mean can be the larger: 29 peaks of 1 GiB and 3 of 40 GiB give a 90th
+  percentile of 1 GiB and a mean of 4.66 GiB. That is the mean charge's flat figure
+  (`mean_memory_under`, `crates/js-sched-placer/src/sizes_mean.rs`); a class's own ring gives its
+  mean. The flat booking (`size_of`, `crates/js-sched-placer/src/sizes.rs`), which a host that is
+  not judged books, does not read the target class: it takes its own class's peaks, else its
+  fallback class's figure (the larger of the 90th percentile and the median, each with the margin),
+  else its client class's, else the cold memory ([sizing.md](sizing.md), 7.8).
 - **A class whose runs were cancelled or lost** after their memory was measured has a lower bound,
   the most one of its last 32 runs held before it ended so, peak plus swap peak, with no margin
   (`memory_lower_bound`, `crates/js-sizing/src/summary.rs`). Such a run adds nothing to the ring or
@@ -554,12 +556,13 @@ and the percentile in `remaining_max`.
 
 **The fallback median with margin**
 - **Where (READ):** `summary.rs:572` (`median_memory`); used at `sizes.rs:520-530`. The flat
-  booking now reads the fallback class's 90th percentile there (`stand_in_memory`,
-  [sizing.md](sizing.md), 7.8).
+  booking now reads the larger of the fallback class's 90th percentile and its median there
+  (`stand_in_memory`, [sizing.md](sizing.md), 7.8).
 - **What it does:** gave a class with no peaks 1.2 times its fallback class's median, plus
-  128 MiB, rounded up. The flat booking now gives it 1.2 times the fallback class's 90th
-  percentile plus 128 MiB, rounded up (`stand_in_memory`); the mean charge's flat figure for a
-  class with no peaks is the 90th percentile of the other class's peaks, with no margin
+  128 MiB, rounded up. The flat booking now gives it the larger of that figure and the
+  same figure with the fallback class's 90th percentile in place of its median
+  (`stand_in_memory`); the mean charge's flat figure for a class with no peaks is the larger of
+  the 90th percentile and the mean of the other class's peaks, with no margin
   (`stand_in_memory_charge`).
 - **Size:** not measured.
 
@@ -817,11 +820,11 @@ Built (the change after komira-ai/jobscheduler#1490). Kept by the sum: the targe
   class (section 3.4). Every run is taught to it: its peak to its ring, its memory series to its kept
   runs. A job whose own class has kept no memory run (and measured no memory figure: the bullet
   "When the profiles' bound drops a class" below) is charged its target class's rows as if they
-  were its class's, each point the largest, over the lengths the target's runs reach past it, of the 90th
-  percentile over the runs at least that long, rather than the largest weighted mean (`ClassCurve::stand_in_at`; the same
-  for its kind's rows after them): tested by its mean row when queued (by its remaining row since step H), charged
-  its remaining row on a host, its own report carried ahead by their share. Its flat figure takes its target class's 90th
-  percentile before its kind's (its target class's largest peak when that class ends its chain, as below). No margin, cap, floor or setting is added, and no new figure: the target's runs are what
+  were its class's, each point the larger of the largest, over the lengths the target's runs reach past it, of the 90th
+  percentile over the runs at least that long, and the largest weighted mean the target's own curve gives there
+  (`ClassCurve::stand_in_at`; the same for its kind's rows after them): tested by its mean row when queued (by its remaining row since step H), charged
+  its remaining row on a host, its own report carried ahead by their share. Its flat figure takes the larger of its target class's 90th
+  percentile and mean before its kind's (its target class's largest peak when that class ends its chain, as below). No margin, cap, floor or setting is added, and no new figure: the target's runs are what
   the job's sibling actions held at each age.
 - **Why the target, not the kind.** The target and kind is the history key the client sent before
   it added the output path. It is the nearest history of a new action that has runs: the target's
@@ -985,7 +988,7 @@ report at every offset up to its predicted end (section 1), and a queued job is 
 | 2 | Weighted mean or last `n` | The weighted mean, over the store that exists: 64 runs, 6 h half-life. For the flat figure, the mean of the last 32 peaks |
 | 3 | The unit | Accept the mean of point maxima (section 3.2). Step A's records measure the sum against the readings |
 | 4 | Runs that were not clean | Memory learns every success, slowed or not; a run that failed or was ended is not learned. The CPU profile keeps a slowed run only when it raises the level |
-| 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the kind's rows under `--placement-kind-curves on`; else the 90th percentile (nearest rank, no margin) of the target class's last 32 peaks, else the fallback class's, else the client class's, else `cold_memory_bytes` (the one figure that is not measured), for as long as the job runs; a class of that chain that kept no run but measured a memory figure ends the chain and charges the largest of its last 32 peaks for as long as the job runs; replaced now by the job's own fresh report |
+| 5 | A class with no history | Its target class's rows when that class has a kept run (step G); else the kind's rows under `--placement-kind-curves on`; else the larger of the 90th percentile (nearest rank) and the mean of the target class's last 32 peaks, no margin, else the target kind class's, else the fallback class's, else the client class's, else `cold_memory_bytes` (the one figure that is not measured), for as long as the job runs; a class of that chain that kept no run but measured a memory figure ends the chain and charges the largest of its last 32 peaks for as long as the job runs; replaced now by the job's own fresh report |
 | 6 | `M` | The memory the agent reports (the host's `MemTotal` when no cap is set), at 100%. A limit, not a margin |
 | 7 | A wrong prediction | Swap is the emergency fallback, never planned on: zswap, with writeback on, so pages it cannot keep go to the swap file; each job's next report raises its charge to what it holds until its predicted end. The kernel ends a job only when the host's memory and swap are both gone. Nothing of ours ends a job. A host-level guard that would end the largest job stays off |
 | 8 | Which hosts switch | Those whose agent reports swap and zswap on (Linux) or the compressor on (Mac), one node at a time, after steps A and B. A judged host that reports no swap is refused as `memory-no-swap`, not charged with margins |

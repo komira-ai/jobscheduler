@@ -33,13 +33,16 @@
 //!
 //! [`ClassCurve::stand_in_at`] reads the curve for a job whose own class has kept no run, which the
 //! class stands in for (its target class, target kind class or kind): the same points over the
-//! same runs, the runs that had ended left out as above, with the nearest-rank 90th percentile
-//! ([`crate::STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th smallest) of the runs' figures, unweighted,
-//! in place of their weighted mean. A CPU point is the percentile over the runs still running
-//! there; a memory point the largest, over the lengths the kept runs reach past it, of the
-//! percentile over the runs at least that long. Of ten runs at a point, eight at 2 GiB and two at
-//! 20 GiB, a new job is charged 20 GiB there, where their mean is 5.6 GiB. A point's figure is
-//! still the same whatever the age of the job it is read for.
+//! same runs, the runs that had ended left out as above. A point is the larger of two figures:
+//! the nearest-rank 90th percentile ([`crate::STAND_IN_PERMILLE`]: the `ceil(0.9 x n)`-th
+//! smallest) of the runs' figures, unweighted, and the point [`ClassCurve::at`] reads there. For
+//! CPU the percentile is over the runs still running at the point; for memory it is the largest,
+//! over the lengths the kept runs reach past the point, of the percentile over the runs at least
+//! that long. So a new job is charged at least the 90th percentile and never below the class's
+//! own reading, which is the larger where the heavy runs are few and the recent ones, weighing the
+//! most. Of ten runs at a point, eight at 2 GiB and two at 20 GiB, all of one weight, a new job is
+//! charged 20 GiB there, where their mean is 5.6 GiB. A point's figure is still the same whatever
+//! the age of the job it is read for.
 //!
 //! [`ClassCurve::at_ended0`] reads the curve as placement once did: a job of age `t` is the mean
 //! over the kept runs at least `t` long, a run that ended counting 0 at each point past its end.
@@ -55,7 +58,7 @@
 use crate::job_curve::JobCurve;
 use crate::profile::{Combine, Profile};
 use crate::run_curves::{Pt, RunCurves, period_of};
-use crate::summary::STAND_IN_PERMILLE;
+use crate::summary::{STAND_IN_PERMILLE, stand_in_figure};
 use crate::tail_spans::TailSpans;
 
 /// The fraction bits a run's point is held to in the weighted mean.
@@ -144,9 +147,10 @@ impl ClassCurve {
     /// for (the module docs): from the point the job is in on, each point read over the kept runs
     /// that reached it, the runs that had ended left out, with no weight: for CPU their
     /// nearest-rank [`STAND_IN_PERMILLE`]th percentile (the `ceil(0.9 x n)`-th smallest), for
-    /// memory the largest such percentile over the runs at least as long as one of them. It ends
-    /// where the longest run ends. `None` when no kept run is `age_ms` long: the job has outlived
-    /// every one.
+    /// memory the largest such percentile over the runs at least as long as one of them; each
+    /// point then the larger of that and the point [`ClassCurve::at`] reads there
+    /// (`stand_in_figure`). It ends where the longest run ends. `None` when no kept run is
+    /// `age_ms` long: the job has outlived every one.
     #[must_use]
     pub fn stand_in_at(&self, age_ms: u64) -> Option<JobCurve> {
         if self.runs.iter().all(|run| run.length_ms < age_ms) {
@@ -158,7 +162,14 @@ impl ClassCurve {
         longest_first.sort_by_key(|run| std::cmp::Reverse(run.points.len()));
         let last = longest_first.first().map_or(0, |run| run.points.len());
         let values = (first..last)
-            .map(|point| self.stand_in_of(&longest_first, point))
+            .map(|point| {
+                let typical = if self.reads_longest() {
+                    self.longest_mean_of(&longest_first, point)
+                } else {
+                    self.mean_of(&longest_first, point, true)
+                };
+                stand_in_figure(self.stand_in_of(&longest_first, point), typical)
+            })
             .collect();
         Some(JobCurve::new(period_ms, age_ms % period_ms, values))
     }

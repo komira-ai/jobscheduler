@@ -6,12 +6,13 @@
 //! for CPU and, for memory, the largest mean over the runs at least as long as one of them, so
 //! what a job is charged at a moment of its age does not change as it ages. A curve of a class
 //! other than the job's own (its target class's, its target kind class's or its kind's, read
-//! because its own class has kept no run) stands in for it, and is read unweighted at the
-//! nearest-rank 90th percentile ([`js_sizing::ClassCurve::stand_in_at`]): for CPU, at each moment,
-//! of the kept runs still running then; for memory, the largest, over the lengths the kept runs
-//! reach past the moment, of the 90th percentile over the runs at least that long, as the job's own
-//! class takes the largest weighted mean. A new action is as likely to be one of its kin's heavy
-//! runs as one of their light ones. CPU in millicores,
+//! because its own class has kept no run) stands in for it, and is read at each moment at the
+//! larger of the class's own reading there and the unweighted nearest-rank 90th percentile
+//! ([`js_sizing::ClassCurve::stand_in_at`]): for CPU, of the kept runs still running then; for
+//! memory, the largest, over the lengths the kept runs reach past the moment, of the 90th
+//! percentile over the runs at least that long, as the job's own class takes the largest weighted
+//! mean. A new action is as likely to be one of its kin's heavy runs as one of their light ones,
+//! and is never charged below what the class charges its own jobs. CPU in millicores,
 //! memory in bytes, with nothing added to it and nothing held to a floor or a ceiling.
 //!
 //! A CPU curve is the first that has kept a CPU run of the job's class's, its target class's (its
@@ -24,8 +25,8 @@
 //! alone, whatever the job's own target uses. A job none of whose classes has kept a CPU
 //! run, or that has outlived every run of the one it is read by, has no curve and is charged its
 //! flat CPU (the CPU of the first of its class, its target class, its target kind class, its kind
-//! and its client that has a CPU sample, the median of its runs' means for its own class and their
-//! 90th percentile for another, the cold CPU of the server when none has, never more than the cores
+//! and its client that has a CPU sample, the median of its runs' means for its own class and the
+//! larger of that and their 90th percentile for another, the cold CPU of the server when none has, never more than the cores
 //! of a host) for [`FLAT_TERM_MS`] ([`Ahead::term`]).
 //!
 //! A memory curve is read by one of a job's classes. A job whose own class has kept a memory run is
@@ -33,8 +34,8 @@
 //! past it, with no curve of its target class, target kind class or kind following it, whose late
 //! part is the target's largest compiles. A job that has outlived every run its own class kept (or
 //! is as old as the longest) has no curve: its memory is its flat figure (its class's last 32
-//! samples' mean, [`JobSizes::mean_memory_under`], the 90th percentile of them for a class other
-//! than its own, the cold memory of the server when no history has one), which the host's memory
+//! samples' mean, [`JobSizes::mean_memory_under`], the larger of that and their 90th percentile
+//! for a class other than its own, the cold memory of the server when no history has one), which the host's memory
 //! sum charges for as long as the job runs (`crate::engine`'s `memory_sum`). A job whose own
 //! class has kept no run and measured no memory figure (a new action) is read by the first, of its
 //! target class's, its target kind class's and (under [`KindCurves::On`]) its kind's, that has a
@@ -146,8 +147,9 @@ impl JobSizes {
     /// ([`Ahead`]); `None` while no host's bounds are known. `cache` holds the curves read so far
     /// at `now`.
     ///
-    /// A curve of a class other than the job's own is read at the 90th percentile of its runs
-    /// ([`js_sizing::ClassCurve::stand_in_at`]), the job's own class's at their weighted mean
+    /// A curve of a class other than the job's own is read at the larger of the 90th percentile
+    /// of its runs and their weighted mean ([`js_sizing::ClassCurve::stand_in_at`]), the job's own
+    /// class's at their weighted mean
     /// ([`js_sizing::ClassCurve::at`]). A CPU curve is the first of its own class's, its target
     /// class's, its target kind class's and (under [`KindCurves::On`]) its kind's that has kept a
     /// CPU run, read at `age_ms`: a job that
@@ -175,7 +177,7 @@ impl JobSizes {
             .filter(|_| self.kind_curves() == KindCurves::On);
         let ended0 = cache.ended0;
         // A class read for a job of another class stands in for it: its curve is read at the
-        // 90th percentile of its runs, not their mean.
+        // 90th percentile of its runs, never below their mean.
         let at = |curve: &ClassCurve, key: &Key| {
             if ended0 {
                 curve.at_ended0(age_ms)
@@ -333,7 +335,7 @@ impl JobSizes {
 
     /// What a job whose keys are `keys` is charged flat for its CPU on `day`, in millicores: the
     /// median of the means of the recent runs ([`js_sizing::Summary::curve_cpu_millis`]) of its
-    /// class, else the 90th percentile of them
+    /// class, else the larger of that median and their 90th percentile
     /// ([`js_sizing::Summary::stand_in_curve_cpu_millis`]) of the first of its target class, its
     /// target kind class, its fallback class and its client's whole history that has a CPU sample;
     /// else the cold CPU set for its operating system, else the server's, held at the cores of the

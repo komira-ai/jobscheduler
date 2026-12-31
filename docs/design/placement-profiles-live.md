@@ -544,18 +544,22 @@ class to its kind, the class its `size-fallback` label names (`sizing.md`, secti
     while the job runs, as a class's curve does. The prediction's basis is that curve, and `kind_curve` says it came from
     the kind.
   - Under `off`, no kind is taught and no kind curve is read.
-- **Read at the 90th percentile.** A curve of a class other than the job's own (its target class's, its target kind
-  class's or its kind's, read because the job's own class has kept no run) stands in for the job's, read unweighted at the
-  nearest-rank 90th percentile (the `ceil(0.9 x n)`-th smallest, `js_sizing::STAND_IN_PERMILLE`; `ClassCurve::stand_in_at`),
-  not at the recency-weighted mean. A CPU point is that percentile of what the kept runs still running there used. A memory
-  point is the largest, over the lengths the kept runs reach past it, of that percentile over the runs at least that long, as
-  a class's own memory curve takes the largest weighted mean. Which runs are kept, the survivor rule (a run counts only at the points it reached), the 128 points of one period
-  and the time-aligned sum of the packing rule are as for a class's own curve. Of ten runs of a target, eight at one core
-  and two that rise to 40 cores at 200 s, a new action of the target is predicted 40 cores from 200 s, where the mean is
-  8.8 (`crates/js-sched-placer/src/curve_stand_in_tests.rs`; the memory case is
+- **Read at the larger of the 90th percentile and the class's own reading.** A curve of a class other than the job's own
+  (its target class's, its target kind class's or its kind's, read because the job's own class has kept no run) stands in
+  for the job's (`ClassCurve::stand_in_at`). Each point is the larger of two figures (`js_sizing` `stand_in_figure`). One is
+  the unweighted nearest-rank 90th percentile (the `ceil(0.9 x n)`-th smallest, `js_sizing::STAND_IN_PERMILLE`). For a
+  CPU point it is taken over what the kept runs still running there used. For a memory point it is the largest, over the
+  lengths the kept runs reach past it, of that percentile over the runs at least that long. The other is the point
+  `ClassCurve::at` gives there, the class's own reading: the recency-weighted mean of the kept runs still running for CPU,
+  the largest weighted mean over the run-length cohorts for memory. The weighted mean is the larger where the heavy runs
+  are few (under a tenth) and recent, which weigh the most; the stand-in then books what the class books for a job of its own,
+  never below it. Which runs are kept, the survivor rule (a run counts only at the points it reached), the 128 points of
+  one period and the time-aligned sum of the packing rule are as for a class's own curve. Of ten runs of a target, eight at
+  one core and two that rise to 40 cores at 200 s, a new action of the target is predicted 40 cores from 200 s, where the
+  mean is 8.8 (`crates/js-sched-placer/src/curve_stand_in_tests.rs`; the memory case is
   `crates/js-sched-placer/src/memory_stand_in_tests.rs`). The flat CPU such a job is charged when it has no curve is the
-  90th percentile of the stand-in class's runs' means likewise (`sizing.md`, section 7.8); a job's own class is read at
-  the mean and the median as before.
+  larger of the median and the 90th percentile of the stand-in class's runs' means as sampled (`sizing.md`, section 7.8); a
+  job's own class is read at the mean and the median as before.
 - **Measured, and `on` by the owner's ruling.** The owner ruled that every job is booked by a curve from its first
   run, so `on` is the default: a job of a new class whose target has no curve books its kind's curve from the kind's
   first kept run, as a class books its own. `js-cpu-replay predicted` prints a "Kind curves" section. It gives the share of placements

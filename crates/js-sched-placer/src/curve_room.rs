@@ -5,8 +5,8 @@
 //! A host the settings book by curve ([`crate::curves::CurveHosts::books`]) has, for each walk, a
 //! table ([`HostTable`], over [`js_sizing::HostSum`]): the exact sum, to the millisecond, of its
 //! jobs' step functions. Each of its running jobs is a term: its class's curve, each point the
-//! recency-weighted mean of the kept runs still running there, or their 90th percentile when the
-//! curve is another class's, the job's own having kept no run ([`JobSizes::ahead_of`]), read from
+//! recency-weighted mean of the kept runs still running there, or the larger of that and their
+//! 90th percentile when the curve is another class's, the job's own having kept no run ([`JobSizes::ahead_of`]), read from
 //! the job's age on, so two jobs of a class at different ages are summed at their own ages and a
 //! job's charge at a moment of its age does not change as it ages; a term ends where the class's
 //! longest run ends. A job
