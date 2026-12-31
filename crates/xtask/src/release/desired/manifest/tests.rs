@@ -158,7 +158,7 @@ fn the_vm_payload_manifest_of_0_1_656_is_refused_for_no_command_and_no_unit() {
 #[test]
 fn each_rule_names_what_the_manifest_breaks() {
     let units = |n: usize| json!((0..n).map(|i| format!("u{i}.service")).collect::<Vec<_>>());
-    let cases: [(Value, Option<&str>); 18] = [
+    let cases = [
         (
             changed(|m| {
                 m.as_object_mut().expect("object").remove("hook");
