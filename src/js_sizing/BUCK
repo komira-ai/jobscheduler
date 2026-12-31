@@ -30,6 +30,7 @@ mojo_library(
         "tests/test_flat_cpu.mojo",
         "tests/test_host_sum.mojo",
         "tests/test_host_sum_fit.mojo",
+        "tests/test_host_sum_reading.mojo",
         "tests/test_job_curve.mojo",
         "tests/test_life.mojo",
         "tests/test_median.mojo",

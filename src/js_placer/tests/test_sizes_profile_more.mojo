@@ -133,7 +133,9 @@ def test_a_run_that_did_not_succeed_is_not_learned() raises:
     assert_equal(len(logged), 1)
     assert_equal(
         logged[0],
-        PREFIX + " job=f0 class=f cpu=\"not-a-success\" memory=\"not-a-success\"",
+        PREFIX
+        + " job=f0 class=f cpu=\"not-a-success\" memory=\"not-a-success\""
+        + " memory_peak_offset_ms=0",
     )
     assert_equal(sizes.profiles.value().classes.len(), 0)
 

@@ -279,7 +279,9 @@ learned less with every full host, the opposite of what the reading corrects.
 - **The check line** logs the run as learned: its mean, peak and errors are those of the series the curve learned.
   After its other fields it logs the mean of the series as the run recorded it (`cpu_recorded_mean_millicores`) and
   how far over its cores the host was over the run (`cpu_squeeze_permille`, the windows weighted by time; 1000 where
-  it was not, or where the server did not hear the host), so the learned mean reads beside the recorded one.
+  it was not, or where the server did not hear the host), so the learned mean reads beside the recorded one. Last,
+  for a run with a memory series, it logs where in the run its memory first reached its largest point
+  (`memory_peak_offset_ms`), to read beside the placement line's predicted peak offset.
 
 ### A class with no kept run: one flat number
 - **What it is.** For a curve host, `flat` is the class's sustained level: the median of its last 32 runs' mean CPU, as
@@ -368,7 +370,8 @@ figure at a point is the same whatever the job's age, so a job's term does not c
 jobs of different periods each change at their own offsets, and the sum changes at all of them: it is held as a list of
 steps, and a maximum over any interval, a fit and a search for a start are exact to the millisecond.
 ```text
-term_j(s) = max(0, curve_j(s) + fade(s) x c_j)               a job's curve, its own correction fading out
+term_j(s) = max(0, curve_j(s) + fade(s) x c_j)               CPU: a job's curve, its own correction fading out
+term_j(s) = max(curve_j(s), r_j) to the curve's end          memory: a job's curve, at least its own fresh report r_j
 total(s)  = max(0, sum_j term_j(s) + L + fade(s) x h)        the host's sum
 ```
 - A job with no curve (its class has no kept run, it named its CPU, or it has outlived every run it is read from, or its

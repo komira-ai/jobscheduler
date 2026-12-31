@@ -128,7 +128,8 @@ def _assert_view(view: SumView, now: UInt64, max: UInt64, offset: UInt64) raises
 # host leased 2000 m whose job holds 80 000 m for seconds 1 and 2 views as 2000 m now, 82 000 m
 # at most, first at 1000 ms; a host with nothing on it views as 0, 0 and 0; and a host whose
 # reading is 1000 m below a job reporting 16 000 m against a curve of 10 000 m views its total now
-# as the 15 000 m the sum has at 0. Catches a view whose now is the largest total, whose offset
+# as the 15 000 m the sum has at 0, its largest total the 16 000 m the report is held at once the
+# host term has faded (62 000 ms). Catches a view whose now is the largest total, whose offset
 # is the last one at which the largest total holds, and one that leaves the correction out.
 def test_the_view_is_the_total_now_the_largest_total_and_where_it_first_is() raises:
     var terms = List[JobTerm]()
@@ -143,8 +144,8 @@ def test_the_view_is_the_total_now_the_largest_total_and_where_it_first_is() rai
     var view = corrected.view()
     assert_equal(view.now, UInt64(15_000))
     assert_equal(view.now, corrected.total_at(0))
-    assert_equal(view.max, UInt64(15_000))
-    assert_equal(view.max_offset_ms, UInt64(0))
+    assert_equal(view.max, UInt64(16_000))
+    assert_equal(view.max_offset_ms, UInt64(62_000))
     assert_equal(view.max, corrected.peak().total)
     assert_equal(view.max_offset_ms, corrected.peak().at_ms)
 

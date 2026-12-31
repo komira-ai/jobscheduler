@@ -208,9 +208,10 @@
 //! outlived every kept run. A class with no series for a run (one stored before series were) is
 //! converted from its profile ([`RunCurves::completed`]).
 //!
-//! A [`HostSum`] adds the jobs' step functions exactly: each job's [`JobTerm`] (its curve and the
-//! correction of the live reading, which fades by [`FADE_PERMILLE`] to nothing at 62 s), the
-//! scheduler's other leases, and the host's own signed term. It answers the total at an offset, the
+//! A [`HostSum`] adds the jobs' step functions exactly: each job's [`JobTerm`] (its curve, a
+//! correction that fades by [`FADE_PERMILLE`] to nothing at 62 s, or the job's own report, which
+//! its term is never below while its curve runs), the scheduler's other leases, and the host's own
+//! signed term, which fades the same way. It answers the total at an offset, the
 //! largest total over an interval, whether a new job fits under a limit (testing each of its points
 //! above 0 against the largest total in it, [`HostSum::fit`]), how full the host gets with it
 //! ([`HostSum::fullest`]) and the earliest start at which it fits, from now or from a later offset
