@@ -25,14 +25,12 @@ the commands from the table and names no call.
 The same calls and the same command table are rendered as Mojo, for the Mojo client and `js`
 (design D12): `calls.mojo` (`calls()`, per call its name, its gRPC path, its request and
 response, whether it streams, its idempotency and its retry key) and `commands.mojo`
-(`commands()`, the table of `cli.rs` as values of the Mojo package `js_job_surface`). The Mojo
-build cannot run the generator, so these two are committed, in
-`src/js_job_surface/js_job_surface/`, and js-job-surface's test `mojo_tables_are_fresh` fails
-while either differs from what the generator renders from js-proto's descriptor set. After a
-change to the definition, regenerate them with
-`cargo xtask gen-job-surface --out target/job-surface` and copy `calls.mojo` and
-`commands.mojo` from there into that directory; the failing test also prints each file it
-expected, as one quoted Rust string.
+(`commands()`, the table of `cli.rs` as values of the Mojo package `js_job_surface`). They are
+build outputs too: the Buck2 target `//crates/js-job-surface:mojo_tables` runs js-job-surface's
+command `js-job-surface-mojo` over the descriptor set js-proto builds
+(`//crates/js-proto:proto_descriptors`), and the Mojo package `src/js_job_surface` is compiled
+from what it writes. Neither is in the source tree, so a change to the definition reaches the
+Mojo tables in the same build that renders the Rust files.
 
 Three commands are written by hand because each is a loop over several calls, not one call:
 `js job wait` (reads the job until it has ended and exits with a status that says how),

@@ -1,43 +1,165 @@
 //! The Mojo the gateway is generated as for the package `src/js_gateway` (design D12: the
-//! generators stay in Rust and write Mojo, the Mojo build only compiles what is committed).
+//! generators stay in Rust and write Mojo), and the command `js-api-gateway-mojo` that writes
+//! it.
 //!
-//! Two files are written from what [`crate::annotation::routes`] reads for the job service
+//! Two files are rendered from what [`crate::annotation::routes`] reads for the job service
 //! and from the descriptors of its request messages:
 //!
-//! - `routes.mojo`: `routes()`, the table of [`crate::ROUTES`]; `schema()`, the fields of every
-//!   message the 14 requests reach (proto name, JSON name, number, kind, shape, presence), which
-//!   the request decoder reads where the Rust crate asks a descriptor, as Mojo has no reflection;
-//!   and `decodes()`, which tries proto3 JSON text as one of those messages with the generated
-//!   Mojo type.
-//! - `calls.mojo`: `ServiceCalls`, which calls the method of `JobService` that a route names
+//! - [`ROUTES_FILE`]: `routes()`, the table of [`crate::ROUTES`]; `schema()`, the fields of
+//!   every message the 14 requests reach (proto name, JSON name, number, kind, shape,
+//!   presence), which the request decoder reads where the Rust crate asks a descriptor, as Mojo
+//!   has no reflection; and `decodes()`, which tries proto3 JSON text as one of those messages
+//!   with the generated Mojo type.
+//! - [`CALLS_FILE`]: `ServiceCalls`, which calls the method of `JobService` that a route names
 //!   with a request decoded from JSON, and writes the response as JSON.
 //!
-//! The committed files are held to what this module renders by the test
-//! `mojo_routes_are_current`. This module is test-only: the Rust library does not need it, and
-//! the build script does not read it.
+//! The command `js-api-gateway-mojo` ([`run`]) renders both from the encoded descriptor set
+//! in the file its first argument names, into the directory its second names, made when it is
+//! missing. The Buck2 target `mojo_routes` of this package (routes.bzl) runs it as a build
+//! action over the descriptor set js-proto's target `proto_descriptors` writes, the set the
+//! Rust builds read, and the Mojo package `src/js_gateway` is compiled from what it writes:
+//! the two files are build outputs, rendered by every build that needs them, and nothing of
+//! them is in the source tree. The command reads no environment variable and no other file, so
+//! the action runs with an empty environment.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use heck::ToSnakeCase;
 use prost_reflect::{DescriptorPool, FieldDescriptor, Kind, MessageDescriptor};
 
-use crate::annotation::{RouteSpec, Verb};
-use crate::codegen::method_name;
+use crate::annotation::{AnnotationError, RouteSpec, Verb};
+
+/// The service the gateway serves, whose routes the command renders.
+const SERVICE: &str = "jobscheduler.v1.JobService";
 
 /// The package whose messages the generated Mojo names: the job service's.
 const PACKAGE: &str = "jobscheduler.v1";
 
-/// The file of the route table, from the repository root.
-pub(crate) const ROUTES_FILE: &str = "src/js_gateway/js_gateway/routes.mojo";
+/// The route table, in the output directory: a module of the Mojo package `js_gateway`.
+pub const ROUTES_FILE: &str = "routes.mojo";
 
-/// The file of the call glue, from the repository root.
-pub(crate) const CALLS_FILE: &str = "src/js_gateway/js_gateway/calls.mojo";
+/// The call glue, in the output directory: a module of the Mojo package `js_gateway`.
+pub const CALLS_FILE: &str = "calls.mojo";
+
+/// The command line the command takes, printed when it is given another.
+pub const USAGE: &str = "usage: js-api-gateway-mojo <descriptors.binpb> <out-dir>";
+
+/// Why the command wrote no Mojo.
+#[derive(Debug, thiserror::Error)]
+pub enum MojoError {
+    /// The command line did not name exactly a descriptor set and a directory.
+    #[error("{}", USAGE)]
+    Usage,
+    /// The descriptor set file could not be read.
+    #[error("cannot read {}: {source}", path.display())]
+    Read {
+        /// The file the command line named.
+        path: PathBuf,
+        /// What reading it answered.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The bytes are not an encoded descriptor set that resolves.
+    #[error("the descriptor set does not decode: {0}")]
+    Decode(#[from] prost_reflect::DescriptorError),
+    /// The job service's `google.api.http` options do not give the gateway's routes.
+    #[error(transparent)]
+    Routes(#[from] AnnotationError),
+    /// A route reaches a message the generated Mojo cannot name: one that is not a top-level
+    /// message of the job service's package, or one the set lacks.
+    #[error("the routes do not render as Mojo: {0}")]
+    Render(String),
+    /// The directory or a file could not be written.
+    #[error("cannot write {}: {source}", path.display())]
+    Write {
+        /// The directory or the file.
+        path: PathBuf,
+        /// What writing it answered.
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+/// Renders the route table and the call glue from the descriptor set in the first path of
+/// `args` (the command line without the program's name) and writes them into the directory of
+/// the second, making it when it is missing and replacing a file already there. Answers the
+/// paths written, the route table first.
+///
+/// # Errors
+///
+/// [`MojoError::Usage`] when `args` holds other than two paths, [`MojoError::Read`] when the
+/// set cannot be read, [`MojoError::Decode`] when it does not decode, [`MojoError::Routes`]
+/// when the job service's options do not give its routes, [`MojoError::Render`] when a route
+/// reaches a message the Mojo cannot name, and [`MojoError::Write`] for the directory or a
+/// file; nothing is written but for the last.
+pub fn run(args: impl IntoIterator<Item = OsString>) -> Result<Vec<PathBuf>, MojoError> {
+    let mut args = args.into_iter();
+    let (Some(descriptor), Some(out), None) = (args.next(), args.next(), args.next()) else {
+        return Err(MojoError::Usage);
+    };
+    let descriptor = PathBuf::from(descriptor);
+    let out = PathBuf::from(out);
+    let bytes = std::fs::read(&descriptor).map_err(|source| MojoError::Read {
+        path: descriptor,
+        source,
+    })?;
+    let pool = DescriptorPool::decode(bytes.as_slice())?;
+    let routes = crate::annotation::routes(&pool, SERVICE)?;
+    let rendered = [
+        (
+            ROUTES_FILE,
+            render_routes(&pool, SERVICE, &routes).map_err(MojoError::Render)?,
+        ),
+        (
+            CALLS_FILE,
+            render_calls(&pool, SERVICE, &routes).map_err(MojoError::Render)?,
+        ),
+    ];
+    std::fs::create_dir_all(&out).map_err(write_failed(&out))?;
+    let mut written = Vec::with_capacity(rendered.len());
+    for (name, text) in rendered {
+        let path = out.join(name);
+        std::fs::write(&path, text).map_err(write_failed(&path))?;
+        written.push(path);
+    }
+    Ok(written)
+}
+
+/// Runs the command line: nothing on success, a failure to standard error with exit status 1.
+#[must_use]
+pub fn main() -> ExitCode {
+    match run(std::env::args_os().skip(1)) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("js-api-gateway-mojo: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The [`MojoError::Write`] of `path`.
+fn write_failed(path: &Path) -> impl FnOnce(std::io::Error) -> MojoError + '_ {
+    move |source| MojoError::Write {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// The name the generated server trait gives the method `rpc`, in snake case by `heck` as
+/// tonic writes it (`GetJob` is `get_job`), as `src/codegen.rs` names it for the Rust
+/// gateway.
+fn method_name(rpc: &str) -> String {
+    rpc.to_snake_case()
+}
 
 /// The header both files open with.
 fn header(service: &str) -> String {
     format!(
         "# @generated by js-api-gateway from the descriptor set of `{service}`.\n\
-         # Do not edit: change the `.proto` files and regenerate (src/js_gateway/README.md says how).\n\n"
+         # Do not edit: the build renders this file from the `.proto` files (src/js_gateway/README.md).\n\n"
     )
 }
 
@@ -344,101 +466,56 @@ fn last(full_name: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::annotation::routes;
-
-    /// The service the gateway serves.
-    const SERVICE: &str = "jobscheduler.v1.JobService";
-
-    /// The repository root.
-    const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    use crate::codegen;
 
     /// The pool of the job service.
     fn pool() -> DescriptorPool {
         DescriptorPool::decode(js_proto::FILE_DESCRIPTOR_SET).expect("the descriptor set decodes")
     }
 
-    /// What is wrong with the committed text `found` of the file `name` (`None`: it is
-    /// missing) against the `expected` text: nothing when they are equal, else a message that
-    /// names the file, says how to regenerate and holds the whole expected text.
-    fn stale(name: &str, expected: &str, found: Option<&str>) -> Option<String> {
-        if found == Some(expected) {
-            return None;
-        }
-        let state = if found.is_some() {
-            "differs from"
-        } else {
-            "is missing; it should be"
-        };
-        Some(format!(
-            "{name} {state} what src/mojo.rs renders from the google.api.http options of {SERVICE}: \
-             replace the file with exactly the text between the two lines of dashes (change the \
-             .proto files or src/mojo.rs first when the change is meant), then run this test \
-             again.\n---------- begin {name}\n{expected}---------- end {name}\n"
-        ))
-    }
-
-    /// Asserts that the committed `routes.mojo` and `calls.mojo` of `src/js_gateway` are
-    /// exactly what the generator renders now for the job service, and that the route table
-    /// they hold is the table of `ROUTES`: a method, a path, a field or a comment of the
-    /// `.proto` files changed without regenerating fails here, as the Mojo build compiles the
-    /// committed files and would not notice. On a difference it prints the whole expected
-    /// text and says how to regenerate.
+    /// Asserts that the command, given the job service's descriptor set and a directory that
+    /// does not exist yet, writes into it exactly the two files, `routes.mojo` the text
+    /// `render_routes` gives and `calls.mojo` the text `render_calls` gives, byte for byte, and
+    /// answers their paths, the route table first. Catches a command that swaps the two, writes
+    /// another rendering or leaves a file out: the Mojo package is compiled from what it writes.
     #[test]
-    fn mojo_routes_are_current() {
+    fn the_command_writes_what_the_generator_renders() {
+        let dir = js_testkit::dir::TestDir::under(std::env::temp_dir(), "js-api-gateway-mojo");
+        let set = dir.path().join("descriptors.binpb");
+        std::fs::write(&set, js_proto::FILE_DESCRIPTOR_SET).expect("the descriptor set");
+        let out = dir.path().join("js_gateway");
+        let written = run([OsString::from(&set), OsString::from(&out)]).expect("written");
+        assert_eq!(written, [out.join(ROUTES_FILE), out.join(CALLS_FILE)]);
         let pool = pool();
         let routes = routes(&pool, SERVICE).expect("the options pass");
-        let rendered = [
+        let read = |name: &str| std::fs::read_to_string(out.join(name)).expect("a file");
+        assert_eq!(
+            (read(ROUTES_FILE), read(CALLS_FILE)),
             (
-                ROUTES_FILE,
                 render_routes(&pool, SERVICE, &routes).expect("the routes render"),
-            ),
-            (
-                CALLS_FILE,
-                render_calls(&pool, SERVICE, &routes).expect("the calls render"),
-            ),
-        ];
-        let mut stale_files = Vec::new();
-        for (name, expected) in &rendered {
-            let found = std::fs::read_to_string(Path::new(ROOT).join(name)).ok();
-            stale_files.extend(stale(name, expected, found.as_deref()));
-        }
-        assert!(stale_files.is_empty(), "\n{}", stale_files.join("\n"));
+                render_calls(&pool, SERVICE, &routes).expect("the calls render")
+            )
+        );
+    }
+
+    /// Asserts that the route table renders a row of each route of `ROUTES`, the table the Rust
+    /// gateway serves, with its template and its method: the Mojo serves the routes the Rust
+    /// crate does. Catches a generator that drops, reorders the fields of or misnames a route.
+    #[test]
+    fn the_route_table_holds_every_route_of_the_rust_gateway() {
+        let pool = pool();
+        let routes = routes(&pool, SERVICE).expect("the options pass");
+        let text = render_routes(&pool, SERVICE, &routes).expect("the routes render");
         for route in crate::ROUTES {
             let row = format!(
                 "template={},\n            rpc={},",
                 quoted(route.template),
                 quoted(route.rpc.name())
             );
-            assert!(rendered[0].1.contains(&row), "{row}");
+            assert!(text.contains(&row), "{row}");
         }
-    }
-
-    /// Asserts that the check names a file whose text differs by one byte, and one that is
-    /// missing, each with the text it should hold, and names nothing for an equal text.
-    #[test]
-    fn a_stale_or_missing_file_is_named() {
-        assert_eq!(stale("a.mojo", "x = 1\n", Some("x = 1\n")), None);
-        let differs = stale("a.mojo", "x = 1\n", Some("x = 2\n")).expect("a difference is named");
-        assert!(
-            differs.contains("a.mojo differs from what src/mojo.rs renders"),
-            "{differs}"
-        );
-        assert!(
-            differs.contains("---------- begin a.mojo\nx = 1\n---------- end a.mojo"),
-            "{differs}"
-        );
-        let missing = stale("b.mojo", "y = 2\n", None).expect("a missing file is named");
-        assert!(
-            missing.contains("b.mojo is missing; it should be"),
-            "{missing}"
-        );
-        assert!(
-            missing.contains("y = 2\n---------- end b.mojo"),
-            "{missing}"
-        );
     }
 
     /// Asserts what the schema holds of the requests: each route's request first and in the
@@ -621,7 +698,7 @@ mod tests {
                 "        if rpc == \"{}\":\n            var message = _decode[{}](request)\n            var reply = self.service[].{}(caller, message)\n",
                 route.rpc,
                 last(&route.input),
-                method_name(&route.rpc)
+                codegen::method_name(&route.rpc)
             );
             assert!(text.contains(&arm), "{arm}");
         }

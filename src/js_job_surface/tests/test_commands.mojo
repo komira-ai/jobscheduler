@@ -1,6 +1,6 @@
 # =============================================================================
 # test_commands.mojo: `commands()`, the command table of `js` the Rust
-# generator js-job-surface wrote as a Mojo table (commands.mojo).
+# generator js-job-surface writes as a Mojo table (commands.mojo).
 #
 # The ported cases of `the_job_service_requires_eight_flags_and_keys_submit_on_its_id`
 # (crates/xtask/tests/job_surface.rs), the commands each call becomes, and

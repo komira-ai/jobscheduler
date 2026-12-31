@@ -61,6 +61,7 @@ use super::host_cert::{self, CertifiedHost};
 use super::{Refused, decode, read};
 use crate::agents::{Agents, CordonFault};
 use crate::cordon::{self, CORDON_UNSAVED, INVALID_CORDON, UNKNOWN_HOST};
+use crate::host_lane::on_host_lane;
 use crate::hosts::{mark_text, state_text};
 
 const NOT_FOUND: &str = "not-found";
@@ -253,7 +254,10 @@ pub(super) async fn show(
     match verb {
         Some(_) => Err(not_found()),
         None => {
-            agents.take_from_rows(&host).await.map_err(refused)?;
+            // The rows are read on the host lane, so a host's read of itself waits for no thread
+            // and no connection the rest of the server's store work holds.
+            let taken = on_host_lane(agents.take_from_rows(&host)).await;
+            taken.map_err(refused)?;
             let own = agents.registry.own_host(&host);
             let own = own.ok_or(NotHeld).map_err(unknown)?;
             Ok(Json(Reading::of(own, Did::default())).into_response())
