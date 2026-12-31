@@ -750,3 +750,33 @@ fn a_launching_provider_may_offer_a_vm_job_no_host_holds_the_image_for() {
         Admission::Refuse
     );
 }
+
+/// Asserts the image a refusal names: the job's guest image while no host that stays reports a
+/// VM slot and its digest (none at all, one without a slot, one of another image, one that
+/// reports it but is draining), and none once a host does, nor for a job that runs in no VM.
+/// Catches a refusal that names an image a host of the pool holds, or names one for a job that
+/// is not a VM job.
+#[test]
+fn the_unheld_image_is_named_only_while_no_host_that_stays_offers_it() {
+    let guest = image("hello-vm", DIGEST);
+    let job = vm_job(guest.clone());
+    let held = guest.to_string();
+    let other = image("hello-vm", OTHER_DIGEST).to_string();
+    let holding = advertising("h1", &[("vm.slots", "2"), ("vm.image", &held)]);
+    let leaving = HostView {
+        draining: true,
+        ..holding.clone()
+    };
+    let lacking = [
+        host("h2"),
+        advertising("h3", &[("vm.image", &held)]),
+        advertising("h4", &[("vm.slots", "2"), ("vm.image", &other)]),
+        leaving,
+    ];
+    assert_eq!(unheld_vm_image(&job, &[]), Some(&guest));
+    assert_eq!(unheld_vm_image(&job, &lacking), Some(&guest));
+    let mut pool = lacking.to_vec();
+    pool.push(holding);
+    assert_eq!(unheld_vm_image(&job, &pool), None);
+    assert_eq!(unheld_vm_image(&wanted(), &lacking), None);
+}

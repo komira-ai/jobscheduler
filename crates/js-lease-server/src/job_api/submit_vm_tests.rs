@@ -3,6 +3,7 @@
 //! what a resubmit with another image is.
 
 use super::*;
+use crate::job_api::submit::Refused;
 
 /// The guest image reference of the digest made of `digit`.
 fn guest(digit: &str) -> String {
@@ -159,7 +160,8 @@ fn mounted_vm_job(id: &str) -> v1::JobSpec {
     }
 }
 
-/// Asserts admission of a VM job with mounts over the registry's hosts: while no host reports
+/// Asserts admission of a VM job with mounts over the registry's hosts, each of which reports
+/// two VM slots and the job's guest image: while no host reports
 /// `vm-mounts` as `true` (one reports nothing, one `false`, one only `layered-rootfs` and the
 /// provider) it is refused `no-capable-host` over both transports and nothing is recorded,
 /// while the same VM job without mounts is admitted; once a host reports `vm-mounts` and the
@@ -179,6 +181,8 @@ async fn a_vm_job_with_mounts_is_admitted_only_when_a_host_reports_vm_mounts() {
             "per-job": "true",
             "arch": "x86_64",
             "mount-provider.tierstore": "true",
+            "vm.slots": "2",
+            "vm.image": guest("c"),
         });
         if let Some(value) = value {
             capabilities["vm-mounts"] = json!(value);
@@ -216,4 +220,87 @@ async fn a_vm_job_with_mounts_is_admitted_only_when_a_host_reports_vm_mounts() {
         assert!(!capabilities.contains_key("layered-rootfs"), "{via:?}");
     }
     assert_eq!(rows(&rig.jobs), 3);
+}
+
+/// Asserts admission of a VM job over the registry's hosts by its guest image: while no host
+/// reports an image of its digest (one reports another image, one the image with no VM slot)
+/// it is refused `no-capable-host` over both transports, the gRPC detail naming the digest and
+/// not the image's name, and nothing is recorded; a job of the host's own runtime is admitted
+/// meanwhile; once a host reports a VM slot and an image of that digest under another name, the
+/// job is recorded as queued. Catches a VM job queued where no host holds its image, which
+/// would wait until its queue wait ends it, and a refusal that does not say which image is
+/// missing.
+#[tokio::test]
+async fn a_vm_job_is_admitted_only_when_a_host_reports_a_vm_slot_and_its_image() {
+    let mut rig = clocked_rig("submit_vm_image", false, NEVER);
+    let writes = served(&rig).await;
+    let refused = (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({ "error": "no-capable-host" }),
+    );
+    let host = |image: &str, slots: Option<&str>| {
+        let mut capabilities = json!({
+            "per-job": "true",
+            "arch": "x86_64",
+            "vm.image": image,
+        });
+        if let Some(slots) = slots {
+            capabilities["vm.slots"] = json!(slots);
+        }
+        capabilities
+    };
+    rig.register_with("host-a", host(&guest("d"), Some("2")));
+    rig.register_with("host-b", host(&guest("c"), None));
+    let job = vm_job("vm-i", &guest("c"));
+    for via in Via::BOTH {
+        let answer = writes.submit(via, &job).await;
+        assert_eq!(answer.unwrap_err(), refused, "{via:?}");
+    }
+    let status = writes.submit_grpc(&job).await.unwrap_err();
+    assert_eq!(status.code(), Code::FailedPrecondition);
+    assert_eq!(
+        status.message(),
+        format!(
+            "no host and no catalog could ever serve the job: no host reports a VM slot and the \
+             guest image sha256:{}",
+            "c".repeat(64)
+        )
+    );
+    assert_eq!(rows(&rig.jobs), 0);
+    let plain = writes.submit(Via::Json, &wire("plain")).await.unwrap();
+    assert_eq!(plain.state(), v1::JobState::Queued);
+    let renamed = format!("base@sha256:{}", "c".repeat(64));
+    rig.register_with("host-c", host(&renamed, Some("1")));
+    for (at, via) in Via::BOTH.into_iter().enumerate() {
+        let named = format!("vm-i{at}");
+        let made = writes
+            .submit(via, &vm_job(&named, &guest("c")))
+            .await
+            .unwrap();
+        assert_eq!(made.state(), v1::JobState::Queued, "{via:?}");
+    }
+    assert_eq!(rows(&rig.jobs), 3);
+}
+
+/// Asserts that a refusal for the reason [`Refused::NoCapableHost`] keeps the detail it always
+/// had, over gRPC and as the gateway's body, so only a VM job's missing image changes what a
+/// refusal says. Catches the image's sentence added to every refusal.
+#[tokio::test]
+async fn a_refusal_for_no_capable_host_keeps_its_detail() {
+    let (_, writes) = over_fake(Fixed::refusing(Refused::NoCapableHost)).await;
+    let status = writes.submit_grpc(&wire("any")).await.unwrap_err();
+    assert_eq!(status.code(), Code::FailedPrecondition);
+    assert_eq!(
+        status.message(),
+        "no host and no catalog could ever serve the job"
+    );
+    let (http, body) = writes.submit(Via::Json, &wire("any")).await.unwrap_err();
+    assert_eq!(
+        (http, body),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "error": "no-capable-host" })
+        )
+    );
+    assert_eq!(rows(&writes.jobs), 0);
 }

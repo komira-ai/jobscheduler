@@ -544,7 +544,7 @@ answer from what the commit returned; neither holds anything of its own outside 
    (else `spec.mounts[<i>].mode`), and there are at most eight `READ_ONLY` mounts (else `spec.mounts`). A refusal
    never repeats the image or a path. The job is placed only on a host that reports `vm.slots` of at least 1 and the image's
    digest in `vm.image`, and, when it names mounts, `vm-mounts=true`, which it records among its capabilities in place of
-   `layered-rootfs=true`; a read echoes `runtime` and `vm` back; a job of any other runtime echoes neither. The layers,
+   `layered-rootfs=true`; admission (step 3 below) counts only such a host; a read echoes `runtime` and `vm` back; a job of any other runtime echoes neither. The layers,
    mounts and host ports (`docs/design/job-rootfs.md`, section 2.5) are at most 16, 64 and
    16; each layer and mount has one source this server knows (else refused naming
    `spec.layers[<i>]` or `spec.mounts[<i>]`, "no source this server knows"); a host path is
@@ -585,7 +585,11 @@ answer from what the commit returned; neither holds anything of its own outside 
 3. **Admission**, only for a job that would be made: a job that no registered host (busy and
    silent hosts count, tainted and departing hosts do not) and no catalog of the pool's
    launching provider could ever serve is refused `no-capable-host`, and nothing is
-   recorded. The catalogs are read from the server's catalog cache, so a
+   recorded. A VM job counts only a host that reports `vm.slots` of at least 1 and its
+   image's digest in `vm.image`; when no host that is not departing does, the refusal's
+   gRPC detail names that digest (`no host and no catalog could ever serve the job: no host
+   reports a VM slot and the guest image sha256:<hex>`), and the JSON body is the code
+   alone, as for every refusal. The catalogs are read from the server's catalog cache, so a
    submit calls no provider; a catalog the cache has not read (never fetched, or its fetch
    failed) may offer, so the job is admitted.
 4. **Commit, then answer.** The job is inserted as queued in one transaction; the answer is

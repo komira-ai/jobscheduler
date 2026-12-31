@@ -75,7 +75,10 @@ Mac today (`crates/js-agent/src/lifecycle/machine/vm.rs`, `admit_vm`).
 end state a VM job names `spec.image` instead. The field stays in `job.proto` with its number (B8: never renumbered
 or reused) and is marked deprecated. The server takes exactly one of the two on a VM job: both refused naming
 `spec.vm.image`, neither refused naming `spec.image`. A job that names `spec.vm.image` is placed only where a host
-still reports that guest image, as today, until step I10 (section 5) retires the fixed guest image.
+still reports that guest image, as today, until step I10 (section 5) retires the fixed guest image. **Built:** such a
+job is refused `no-capable-host` at submit when no host that is not leaving reports a VM slot and an image of its
+digest (`can_ever_serve`, `crates/js-sched/src/admission_ever.rs`), and the refusal's detail names the digest; a job
+already queued when the last such host goes away waits until its pool's `max_queue_wait` ends it `no-capacity`.
 After I10 the server refuses such a job at submit, naming `spec.vm.image` (section 6).
 
 ### 1.2 What the client gets back
