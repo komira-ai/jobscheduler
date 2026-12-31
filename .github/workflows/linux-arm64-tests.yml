@@ -13,8 +13,10 @@
 # `cargo metadata --filter-platform aarch64-unknown-linux-musl` puts in js-agent's normal and
 # build dependencies (the arm64 leg of artifacts.yml's `build` builds it for that target), and
 # js-lease-server and js-registry, the server and the registry the agent's tests start it against
-# (dev-dependencies of js-agent). crates/xtask/tests/release_workflow/arm64.rs derives the same
-# list from Cargo.lock and refuses a run line that leaves one out.
+# (dev-dependencies of js-agent). `cargo metadata` resolves features over the whole workspace, so
+# the closure also holds what other crates' features add to js-agent's dependencies (js-client's
+# `jobs`: js-proto, js-job-surface). crates/xtask/tests/release_workflow/arm64.rs
+# derives the same list with `cargo metadata --locked` and refuses a run line that leaves one out.
 #
 # The tests are the ones release.yml's `unit-tests` runs on x86_64 for these crates: every test
 # but the `#[ignore]`d ones, with a Postgres server as a service container, as there
@@ -64,4 +66,4 @@ jobs:
       - run: rustup toolchain install
       # --no-fail-fast: a red run names every failing test of every crate, not only the first.
       - name: Run the Linux tests of the arm64 package's crates
-        run: cargo test --locked --no-fail-fast -p js-agent -p js-agent-usage -p js-agent-wire -p js-bundle -p js-caps -p js-client -p js-contain -p js-elastic -p js-lease-server -p js-logstore -p js-mac-pool -p js-mac-provision -p js-mac-session -p js-oci -p js-registry -p js-supervise -p js-treestore -p js-types -p js-update-hook -p js-vm-lease
+        run: cargo test --locked --no-fail-fast -p js-agent -p js-agent-usage -p js-agent-wire -p js-bundle -p js-caps -p js-client -p js-contain -p js-elastic -p js-job-surface -p js-lease-server -p js-logstore -p js-mac-pool -p js-mac-provision -p js-mac-session -p js-oci -p js-proto -p js-registry -p js-supervise -p js-treestore -p js-types -p js-update-hook -p js-vm-lease

@@ -4,7 +4,7 @@
 //! adds it only after those tests passed. What GitHub then does when they fail (the package is
 //! not promoted and the apt repository is not written) is run as a scenario by `skip_rule`.
 //!
-//! The crates are read from Cargo.lock, not written here: every workspace crate in js-agent's
+//! The crates are read with `cargo metadata --locked`, not written here: every workspace crate in js-agent's
 //! normal and build dependencies for `aarch64-unknown-linux-musl` (the target of artifacts.yml's
 //! arm64 leg, which builds the one program the package holds), and the two crates the agent's own
 //! tests run it against, [`PEERS`].
@@ -163,7 +163,7 @@ fn crate_problems(
 }
 
 /// Asserts that the arm64 job tests every crate the arm64 package is built from and the agent's
-/// peers, on the hosted arm64 runner, within an hour; that the list read from Cargo.lock holds the
+/// peers, on the hosted arm64 runner, within an hour; that the list read with `cargo metadata` holds the
 /// crates the package cannot ship without; and that dropping any one crate from the run line, or
 /// naming one that does not exist, is refused by name.
 #[test]

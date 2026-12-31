@@ -124,7 +124,7 @@ next push that ships code. Nothing runs on a timer.
    `js-agent`'s normal and build dependencies for `aarch64-unknown-linux-musl` (the one program the
    package holds), and of `js-lease-server` and `js-registry`, which the agent's tests start it
    against, with a Postgres service container as in the unit tests. `cargo test -p xtask --test
-   release_workflow` derives that list from `Cargo.lock` and refuses a run line that leaves a crate
+   release_workflow` derives that list with `cargo metadata --locked` and refuses a run line that leaves a crate
    out. The `#[ignore]`d tests (root and a prepared host: crun, XFS quotas, FUSE, KVM, podman, the
    egress namespaces; the S3-compatible store; macOS) do not run there, as they do not in the unit
    tests. When it and `publish` passed, `promote-arm64` (`contents: write` alone, no repository

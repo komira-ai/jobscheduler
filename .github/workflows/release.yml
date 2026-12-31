@@ -103,10 +103,11 @@
 # package), where hostkeeper-desired.yml finds it, once `beta-macos-pkg` and `publish` succeeded:
 # a package job that failed uploads nothing, and a package that was built but not signed (the
 # `pkg-signing` environment is not set up) is left out while the deploy goes on (hosts on macOS
-# then keep their version). The deploy waits for the beta stage only through `blackbox`, which
+# then keep their version). The deploy waits for the macOS jobs only through `blackbox`, which
 # needs `beta-macos-first-install` (and so `beta-macos-pkg`): a package job or a first install
-# that failed tells the farm nothing, Linux hosts and the control plane included. `publish` leaves
-# the archives out, and nothing else waits for the macOS jobs: not the Linux assets, the .debs, the
+# that failed tells the farm nothing, Linux hosts and the control plane included (and for
+# `beta-linux-arm64` through the apt repository, above). `publish` leaves the macOS archives out
+# (and the arm64 package, above), and nothing else waits for the macOS jobs: not the Linux assets, the .debs, the
 # apt repository or gamma; `beta-macos`, `beta-macos-probe` and `beta-macos-isolation` hold back
 # no deploy. A pull request runs none of it. The tag is made first of
 # those: `publish` makes a draft release, uploads the files built, attested and verified, and
@@ -591,6 +592,20 @@ jobs:
             exit 1
           fi
 
+  # The native arm64 tests of js-agent's arm64 package (linux-arm64-tests.yml: the Linux tests
+  # of the crates the package is built from, on a hosted arm64 runner). It needs `plan` alone, so
+  # it runs beside the build and the unit tests, which `publish` waits for. Its pass is what
+  # the arm64 package waits for: `promote-arm64` adds the package to the release only then, and
+  # `testing-apt-read`, the first job of the apt repository, needs it, so a failing arm64 test
+  # puts the package neither on the release nor in the apt repository, and the farm is told
+  # nothing. Nothing else waits for it: not `publish`, gamma, `pkg-upload` or the macOS jobs.
+  beta-linux-arm64:
+    needs: [plan]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-arm64-tests.yml
+
   # The beta stage: the platforms other than Linux x86_64, on the hosted macOS runners, after
   # `artifacts` and in parallel with `publish` and everything after it (none of those needs
   # these jobs, but `pkg-upload` and so `desired` wait for `beta-macos-pkg` to end, pass or
@@ -606,20 +621,6 @@ jobs:
   # push to main), names them, in the environment `pkg-signing`, and it skips itself with a
   # notice when they are not set. crates/xtask/tests/release_workflow/secrets.rs checks each
   # call against this rule.
-  # The native arm64 tests of js-agent's arm64 package (linux-arm64-tests.yml: the Linux tests
-  # of the crates the package is built from, on a hosted arm64 runner). It needs `plan` alone, so
-  # it runs beside the build and the unit tests and ends long before `publish`. Its pass is what
-  # the arm64 package waits for: `promote-arm64` adds the package to the release only then, and
-  # `testing-apt-read`, the first job of the apt repository, needs it, so a failing arm64 test
-  # puts the package neither on the release nor in the apt repository, and the farm is told
-  # nothing. Nothing else waits for it: not `publish`, gamma, `pkg-upload` or the macOS jobs.
-  beta-linux-arm64:
-    needs: [plan]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/linux-arm64-tests.yml
-
   beta-macos:
     needs: [plan, artifacts]
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.release == 'true' }}
@@ -1068,7 +1069,9 @@ jobs:
 
   # PUBLICATION, the apt repository of the organisation's products (packages.komira.ai/apt), suite
   # `testing`: the release's two .debs, signed into the pool apt/pool/jobscheduler/ and the index
-  # of the suite. The same three jobs, and up to three attempts, for each suite, and no job holds
+  # of the suite. Its first job, `testing-apt-read`, needs `beta-linux-arm64`, so nothing is
+  # written (for either architecture: one index holds both) until the arm64 package's native
+  # tests passed. The same three jobs, and up to three attempts, for each suite, and no job holds
   # both the signing key and the cloud role. No job checks out the repository or compiles: each
   # downloads the `xtask` that `deploy-tool` built, in a job with no token and no secret, and runs
   # `tool/xtask channels ...`:
