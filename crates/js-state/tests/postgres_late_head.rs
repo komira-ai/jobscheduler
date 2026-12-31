@@ -7,11 +7,12 @@
 //! claim, and a transaction run again after a deadlock, take the head when they open; the run
 //! again then holds no key while it waits, so it cannot meet the same holder of the head again.
 //!
-//! The tests need a server (`KBF_TEST_POSTGRES_URL` names it) and fail without one. They wait
-//! on conditions (a count of threads, a count of connections waiting on a lock), never on
-//! elapsed time. Where the code before this design would have waited for ever, the server's
-//! `lock_timeout` ends the wait with an error (3 s: the bound of a failure, which a passing
-//! test never reaches).
+//! The tests need a server (`KBF_TEST_POSTGRES_URL` names it, as a superuser: one test sets a
+//! connection's `deadlock_timeout`) and fail without one. They wait on conditions (a count of
+//! threads, a count of connections waiting on a lock), never on elapsed time. Where the code
+//! before this design would have waited for ever, the server's `lock_timeout` ends the wait
+//! with an error (3 s, or 30 s for the test whose passing run waits on locks through several
+//! steps: the bound of a failure, which a passing test never reaches).
 #![cfg(feature = "postgres")]
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,9 +33,18 @@ fn url() -> String {
 
 /// The server URL with `lock_timeout` set, so a wait the old design made endless fails.
 fn bounded_url() -> String {
+    url_with_lock_timeout(3_000)
+}
+
+/// A `lock_timeout`, in milliseconds, for a test whose passing run waits on locks through
+/// several steps of its own: still the bound of a failure, with room for a slow runner.
+const LONG_LOCK_TIMEOUT_MS: u32 = 30_000;
+
+/// The server URL with `lock_timeout` set to `ms` milliseconds.
+fn url_with_lock_timeout(ms: u32) -> String {
     let base = url();
     let sep = if base.contains('?') { '&' } else { '?' };
-    format!("{base}{sep}options=-c%20lock_timeout%3D3000")
+    format!("{base}{sep}options=-c%20lock_timeout%3D{ms}")
 }
 
 /// A backend on `url` and a configuration for a fresh schema of it; the schema is dropped with
@@ -549,18 +559,34 @@ fn a_decided_claim_and_a_batch_that_wait_on_each_other_both_commit() {
 // `shared`. The server rolls the batch back; while the batch runs again and waits, it holds no
 // key (`free` can be locked without a wait), and once the holder ends the batch commits, run
 // again once.
+//
+// The server checks a wait for a deadlock once, `deadlock_timeout` after the wait began, and
+// rolls back the transaction whose check finds the cycle. So the batch's wait for the head must
+// be the one that closes the cycle, and the holder's own check must never run: the batch also
+// writes `turnstile` (after `shared` in key order), which a gate holds, so its body locks
+// `free` and `shared` and then waits on the gate; the holder, with a `deadlock_timeout` longer
+// than the test, writes `shared` and waits on the batch; only then does the gate let the batch
+// through to its tail, where its wait for the head closes the cycle and its check finds it.
 #[test]
 fn a_batch_run_again_after_a_deadlock_holds_no_key_while_it_waits_for_the_head() {
-    let (_backend, config) = fresh(&bounded_url());
+    let (_backend, config) = fresh(&url_with_lock_timeout(LONG_LOCK_TIMEOUT_MS));
     let app = config.schema().to_owned();
     let schema = config.schema().to_owned();
+    let holder_app = format!("{app}_holder");
     let store = PostgresStore::open(&config).expect("opens");
-    put(&store, "free", "0");
-    put(&store, "shared", "0");
+    for key in ["free", "shared", "turnstile"] {
+        put(&store, key, "0");
+    }
+    let mut gate = monitor();
+    gate.batch_execute(&format!(
+        "BEGIN; SELECT 1 FROM {schema}.kv WHERE key = 'turnstile' FOR UPDATE"
+    ))
+    .expect("the gate holds the turnstile");
     let mut holder = monitor();
     holder
         .batch_execute(&format!(
-            "BEGIN; SET LOCAL search_path TO {schema}; \
+            "BEGIN; SET LOCAL search_path TO {schema}; SET LOCAL deadlock_timeout = '1h'; \
+             SET LOCAL application_name = '{holder_app}'; \
              LOCK TABLE head IN SHARE UPDATE EXCLUSIVE MODE"
         ))
         .expect("the holder takes the head");
@@ -570,10 +596,11 @@ fn a_batch_run_again_after_a_deadlock_holds_no_key_while_it_waits_for_the_head()
             store.txn(
                 Txn::new()
                     .put("free", "batch", Cond::Any)
-                    .put("shared", "batch", Cond::Any),
+                    .put("shared", "batch", Cond::Any)
+                    .put("turnstile", "batch", Cond::Any),
             )
         });
-        until("the batch waits for the head at its tail", || {
+        until("the batch's body waits on the gate", || {
             waiting(&mut watch, &app) == 1
         });
         let holder = scope.spawn(move || {
@@ -581,6 +608,10 @@ fn a_batch_run_again_after_a_deadlock_holds_no_key_while_it_waits_for_the_head()
                 .execute("UPDATE kv SET value = 'h' WHERE key = 'shared'", &[])
                 .map(|_| holder)
         });
+        until("the holder waits on the batch's key", || {
+            waiting(&mut watch, &holder_app) == 1
+        });
+        gate.batch_execute("ROLLBACK").expect("the gate opens");
         // The server's count first: each poll is then a round trip, as in every other wait of
         // this file, so the bound of polls outlasts the server's `deadlock_timeout`.
         until("the batch is run again and waits", || {
@@ -606,7 +637,7 @@ fn a_batch_run_again_after_a_deadlock_holds_no_key_while_it_waits_for_the_head()
             .expect("no precondition");
     });
     assert_eq!(store.retries(), 1, "the batch was run again, once");
-    for key in ["free", "shared"] {
+    for key in ["free", "shared", "turnstile"] {
         assert_eq!(
             store.get(key).expect("reads").expect("a row").value,
             b"batch"
