@@ -33,9 +33,13 @@ pub(crate) async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send 
     let spent = crate::cost::handing_off();
     let (answer, answered) = oneshot::channel();
     let job = move || {
-        let _open = crate::cost::open(spent);
+        let open = crate::cost::open(spent);
+        let done = catch_unwind(AssertUnwindSafe(work));
+        // Closed first, so the statements the work sent are on the request's count before the
+        // caller has its answer and may read the count.
+        drop(open);
         // The caller may have gone (its request was dropped): the answer is then for no one.
-        let _ = answer.send(catch_unwind(AssertUnwindSafe(work)));
+        let _ = answer.send(done);
     };
     // Both hand the job off and return at once; the one wait is the answer's, below.
     match crate::host_lane::on_lane() {
