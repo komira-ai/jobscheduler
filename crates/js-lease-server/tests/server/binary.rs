@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::support::{Scratch, TOKEN, base_args, request};
+use crate::support::{Scratch, TOKEN, base_args, forget_addrs, request, trust_program, trusted};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_js-lease-server");
 
@@ -86,8 +86,26 @@ pub(crate) fn spawn(args: &[OsString], stderr: Stdio) -> (Guard, Lines) {
 }
 
 /// The address a line of the form `<prefix><address>` names.
-pub(crate) fn address_in(line: &str, prefix: &str) -> SocketAddr {
+fn address_in(line: &str, prefix: &str) -> SocketAddr {
     line.trim().strip_prefix(prefix).unwrap().parse().unwrap()
+}
+
+/// The address of the readiness route that a line `ready on <address>` of a program names.
+/// The route is plain HTTP, so the address is forgotten as a TLS server's: the system can give
+/// the route a port an earlier TLS server of this test binary had.
+pub(crate) fn ready_address(line: &str) -> SocketAddr {
+    let addr = address_in(line, "ready on ");
+    forget_addrs(&[addr]);
+    addr
+}
+
+/// The address that a line `listening on <address>` of the program started on `args` names,
+/// recorded as a TLS server's when `args` name its certificate and forgotten as one otherwise
+/// ([`trust_program`]), so that [`request`] speaks to it as it serves.
+pub(crate) fn listen_address(args: &[OsString], line: &str) -> SocketAddr {
+    let addr = address_in(line, "listening on ");
+    trust_program(args, addr);
+    addr
 }
 
 /// [`launch`], and the address of the readiness route as well when the program has one
@@ -98,13 +116,11 @@ pub(crate) fn launch_with_ready(
 ) -> (Guard, SocketAddr, Option<SocketAddr>) {
     let (child, lines) = spawn(args, stderr);
     let mut line = lines.next();
-    let ready = line
-        .starts_with("ready on ")
-        .then(|| address_in(&line, "ready on "));
+    let ready = line.starts_with("ready on ").then(|| ready_address(&line));
     if ready.is_some() {
         line = lines.next();
     }
-    (child, address_in(&line, "listening on "), ready)
+    (child, listen_address(args, &line), ready)
 }
 
 /// Starts the program on `args` (the program name first) with a timer that never fires
@@ -147,4 +163,44 @@ fn the_program_refuses_a_loose_token_file() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("--token-file"), "{err}");
     assert!(out.stdout.is_empty());
+}
+
+/// The certificate the agent TLS flags in `scratch` name, and those flags after the program
+/// name, as a program on TLS is started.
+fn tls_program(scratch: &Scratch) -> (String, Vec<OsString>) {
+    let mut args = vec![OsString::from(PROGRAM)];
+    args.extend(crate::agents_support::agent_tls_flags(scratch));
+    let cert = std::fs::read_to_string(scratch.path("test-only-cert.pem")).unwrap();
+    (cert, args)
+}
+
+/// Asserts that the address a plain program prints that it listens on is no TLS server's,
+/// even where an earlier TLS server of this test binary was recorded at that port, and that
+/// the program's TLS certificate is recorded for it when the program is on TLS. It catches a
+/// port the system gives the program again after a TLS server of the tests let it go staying
+/// a TLS one, so that a request opens TLS to a plain server and fails its handshake.
+#[test]
+fn a_listening_address_is_a_tls_server_exactly_when_the_program_names_a_certificate() {
+    let addr: SocketAddr = "192.0.2.1:0".parse().unwrap();
+    let scratch = Scratch::new("binary_listen_tls");
+    let (cert, tls) = tls_program(&scratch);
+    assert_eq!(listen_address(&tls, "listening on 192.0.2.1:0\n"), addr);
+    assert_eq!(trusted(addr), Some(cert));
+    let plain = base_args(&Scratch::new("binary_listen_plain"));
+    assert_eq!(listen_address(&plain, "listening on 192.0.2.1:0"), addr);
+    assert_eq!(trusted(addr), None);
+}
+
+/// Asserts that the readiness route's address is no TLS server's, even where an earlier TLS
+/// server of this test binary was recorded at that port: the route is plain HTTP whatever
+/// the program's flags. It catches that port staying a TLS one.
+#[test]
+fn a_ready_address_is_never_a_tls_server() {
+    let addr: SocketAddr = "192.0.2.2:0".parse().unwrap();
+    let scratch = Scratch::new("binary_ready_tls");
+    let (cert, tls) = tls_program(&scratch);
+    trust_program(&tls, addr);
+    assert_eq!(trusted(addr), Some(cert));
+    assert_eq!(ready_address("ready on 192.0.2.2:0"), addr);
+    assert_eq!(trusted(addr), None);
 }

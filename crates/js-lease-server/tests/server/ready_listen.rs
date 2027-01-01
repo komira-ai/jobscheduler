@@ -19,7 +19,9 @@ use rustix::process::{Pid, Signal, kill_process};
 use tokio::net::TcpStream;
 
 use crate::agents_support::agent_args;
-use crate::binary::{Guard, Lines, address_in, launch, launch_with_ready, spawn};
+use crate::binary::{
+    Guard, Lines, launch, launch_with_ready, listen_address, ready_address, spawn,
+};
 use crate::config_support::{PoolText, file, load, refusal, server};
 use crate::limits::stall_in_body;
 use crate::store_support::{sqlite_args_over, sqlite_db, sqlite_line, store_args, taken_address};
@@ -51,6 +53,15 @@ fn waiting_args(scratch: &Scratch) -> Vec<OsString> {
 async fn readyz(addr: SocketAddr) -> (u16, String) {
     let reply = request(addr, "GET", "/readyz", None, None).await;
     (reply.status, reply.body)
+}
+
+/// The readiness route's address that `config` binds. The route is plain HTTP, so the address
+/// is forgotten as a TLS server's: the system can give it a port an earlier TLS server of this
+/// test binary had.
+fn bound_ready(config: &mut Config) -> SocketAddr {
+    let ready = config.bind_ready().unwrap().unwrap();
+    crate::support::forget_addrs(&[ready]);
+    ready
 }
 
 /// The status and body `/readyz/sizes` answers.
@@ -183,7 +194,7 @@ fn refused_text(flag: &str, busy: &std::net::TcpListener) -> String {
 async fn bind_ready_names_the_port_the_start_serves() {
     let scratch = Scratch::new("ready_listen_bind");
     let mut with = config(with_ready(base_args(&scratch), "127.0.0.1:0")).unwrap();
-    let ready = with.bind_ready().unwrap().unwrap();
+    let ready = bound_ready(&mut with);
     assert_ne!(ready.port(), 0);
     let running = started(with).await.unwrap();
     assert_eq!(running.ready_addr(), Some(ready));
@@ -213,7 +224,7 @@ async fn bind_ready_names_the_port_the_start_serves() {
 async fn the_route_is_ready_while_serving_and_draining_from_the_stop_until_it_closes() {
     let scratch = Scratch::new("ready_listen_run");
     let mut config = config(with_ready(agent_args(&scratch), "127.0.0.1:0")).unwrap();
-    let ready = config.bind_ready().unwrap().unwrap();
+    let ready = bound_ready(&mut config);
     let h = crate::support::Harness::over(scratch, config).await;
     assert_eq!(readyz(ready).await, (200, "ready".to_owned()));
     for path in ["/", "/healthz", "/metrics", "/readyz/extra"] {
@@ -256,7 +267,7 @@ async fn a_route_over_a_free_store_lock_serves_at_once_and_holds_the_lock() {
     let scratch = Scratch::new("ready_listen_free_lock");
     let target = sqlite_db(&scratch);
     let mut config = config(waiting_args(&scratch)).unwrap();
-    let ready = config.bind_ready().unwrap().unwrap();
+    let ready = bound_ready(&mut config);
     let h = crate::support::Harness::over(scratch, config).await;
     assert_eq!(readyz(ready).await, (200, "ready".to_owned()));
     assert!(
@@ -282,9 +293,7 @@ async fn a_server_waits_for_a_held_lock_and_serves_when_it_is_released() {
     let target = sqlite_db(&scratch);
     let held = WriterLock::acquire(&target).unwrap();
     let mut config = config(waiting_args(&scratch)).unwrap();
-    let ready = config.bind_ready().unwrap().unwrap();
-    // Both servers are plain: a port an earlier TLS server of this binary had is not TLS now.
-    crate::support::trust_addrs(&scratch, &[ready]);
+    let ready = bound_ready(&mut config);
     let (_ticks, ticker) = channel_ticker();
     let (_checks, check_ticker) = channel_ticker();
     let (retry, retries) = channel_ticker();
@@ -327,7 +336,7 @@ async fn a_waiting_server_binds_no_other_listener_until_it_has_the_lock() {
     let listen = taken_address();
     let at = listen.local_addr().unwrap().to_string();
     let mut config = config(replace(waiting_args(&scratch), "--listen", at)).unwrap();
-    let ready = config.bind_ready().unwrap().unwrap();
+    let ready = bound_ready(&mut config);
     let (_ticks, ticker) = channel_ticker();
     let (_checks, check_ticker) = channel_ticker();
     let (retry, retries) = channel_ticker();
@@ -415,13 +424,13 @@ async fn a_second_server_with_a_route_waits_for_the_first_and_takes_over() {
     let second = Scratch::new("ready_proc_second");
     let args = with_ready(sqlite_args_over(&second, &first), "127.0.0.1:0");
     let (mut waiting, lines) = spawn(&args, Stdio::null());
-    let ready = address_in(&lines.next(), "ready on ");
+    let ready = ready_address(&lines.next());
     assert_eq!(readyz(ready).await, (503, WAITING.to_owned()));
     assert!(!second.state().exists());
 
     sigterm(&holder);
     assert!(holder.0.wait().unwrap().success());
-    let listen = address_in(&lines.next(), "listening on ");
+    let listen = listen_address(&args, &lines.next());
     assert_eq!(readyz(ready).await, (200, "ready".to_owned()));
     let health = request(listen, "GET", "/healthz", None, None).await;
     assert_eq!(health.status, 200);
@@ -440,7 +449,7 @@ async fn sigterm_to_a_waiting_server_exits_0_without_the_lock() {
     let target = sqlite_db(&scratch);
     let held = WriterLock::acquire(&target).unwrap();
     let (mut child, lines) = spawn(&waiting_args(&scratch), Stdio::null());
-    let ready = address_in(&lines.next(), "ready on ");
+    let ready = ready_address(&lines.next());
     assert_eq!(readyz(ready).await, (503, WAITING.to_owned()));
     sigterm(&child);
     assert_eq!(child.0.wait().unwrap().code(), Some(0));
@@ -462,8 +471,7 @@ async fn sigterm_to_a_serving_server_makes_the_route_say_draining_until_it_exits
     let ready = ready.expect("the program printed the route's address");
     let logged = Lines::of(child.0.stderr.take().unwrap());
     assert_eq!(readyz(ready).await, (200, "ready".to_owned()));
-    // The program serves TLS (the agent flags), which the stall's client trusts.
-    crate::support::trust_addrs(&scratch, &[listen]);
+    // The program serves TLS (the agent flags): `launch_with_ready` trusted its certificate.
     let stalled = stall_in_body(listen).await;
     sigterm(&child);
     logged.until("the readiness route answers 503");
