@@ -122,7 +122,7 @@ struct UsageRoutes[S: UsageSink](Movable):
         when `target` is no usage route."""
         var query = Optional[String]()
         var path = target.copy()
-        var mark = target.find("?")
+        var mark = target.find("?").or_else(-1)
         if mark >= 0:
             path = String(target[byte=0:mark])
             query = Optional[String](String(target[byte = mark + 1 :]))

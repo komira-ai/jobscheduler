@@ -5,11 +5,22 @@
 # size the store's retention keeps. Each pass teaches the jobs it sees freed.
 #
 # The port of crates/js-lease-server/src/job_sizes.rs: `Taught`, `Sizes`,
-# `begin`, `Sizes::teach`, `Sizes::stop` and `Taught::classes`.
+# `begin`, `load`, `busy`, `LOAD_TRIES`, `FIRST_PAUSE`, `Sizes::teach`,
+# `Sizes::stop` and `Taught::classes`.
 #
 # A start that finds the sizes the last server kept in the store loads them
 # instead (`begin`, `load_sizes`) and teaches nothing: its first pass sizes
-# every job as that server did. Otherwise it begins the teaching (`begin`,
+# every job as that server did. A store too busy to answer the load (a
+# statement it ended at its `statement_timeout`, no connection of its pool free
+# in time) or whose connection was lost (`StoreError` unavailable or
+# disconnected) does not cost the start its history: the load is read again, at
+# most `LOAD_TRIES` times in all, after a pause that doubles from `FIRST_PAUSE`
+# (1, 2, 4 and 8 s), before the server listens. Only once the last try failed,
+# or at once on any other failure, are the sizes taught from the ended jobs.
+# The start waits rather than listens with the sizes unread because its first
+# pass must size every job as the last server did, and in a start-first update
+# the server it replaces still serves while it waits. Otherwise it begins the
+# teaching (`begin`,
 # `begin_teaching`), which reads the live allocations and the runs of the
 # newest freed allocations, at most `BRIDGE_PAGES` pages of them, so what it
 # reads is set by the jobs running and that bound, not by the history the store
@@ -35,6 +46,11 @@
 #   is the server's. The caller calls `teach` and tells the gate the `Taught`.
 # - Lines go to the `PlaceLog` of the `JobSizes` (js_placer.log), with the
 #   target `js_lease_server::job_sizes`, in the order of the fields Rust gives.
+# - Rust's pause is a `&dyn Fn(Duration)`; here it is a `Pause` (`wait` takes
+#   nanoseconds) that `begin` is given; a pause that records keeps its list
+#   behind a shared handle, as `Stopper` does. No pause that sleeps is ported:
+#   the start's own (Rust's `std::thread::sleep` in `JobSources::default`)
+#   belongs to the server's wiring, and the tests' pauses record.
 # - Public here: Mojo has no crate privacy.
 # =============================================================================
 
@@ -45,6 +61,7 @@ from js_jobs import IdSource, JobStore, JobStoreError
 from js_placer import BRIDGE_PAGES, JobSizes, Teaching, begin_teaching, load_sizes
 from js_placer import teach as teach_sizes
 from js_placer.log import LogField, LogLevel
+from js_placer.sizes_stored import LoadedSizes
 from js_placer.sizes_teach_on import read_page
 from js_state import Store
 from js_types.sched import FarmTime
@@ -53,6 +70,22 @@ from js_types.sched import FarmTime
 comptime _TARGET: String = "js_lease_server::job_sizes"
 
 comptime _SECOND_NS: UInt64 = 1_000_000_000
+
+comptime LOAD_TRIES: Int = 5
+"""How many times a start reads the job sizes the store keeps when the store
+is busy or its connection was lost (`begin`): the first read and four more."""
+
+comptime FIRST_PAUSE: UInt64 = _SECOND_NS
+"""The pause, in nanoseconds, before the second read of the job sizes; each
+later pause doubles it."""
+
+
+trait Pause:
+    """How a start waits between its reads of a busy store."""
+
+    def wait(self, duration_ns: UInt64):
+        """Waits `duration_ns` nanoseconds."""
+        ...
 
 
 @fieldwise_init
@@ -228,13 +261,60 @@ struct Sizes(Movable):
         return Taught.read(taught)
 
 
+def _busy(error: JobStoreError) -> Bool:
+    """Whether `error` is the store's that a later call can get past: too busy
+    to answer now, or its connection lost (`busy`)."""
+    return error.is_store() and (
+        error.store_error.is_unavailable() or error.store_error.is_disconnected()
+    )
+
+
+def _load[
+    S: Store, I: IdSource, P: Pause
+](
+    jobs: JobStore[S, I], mut sizes: JobSizes, pause: P
+) raises JobStoreError -> Optional[LoadedSizes]:
+    """The job sizes the store keeps, loaded (`load_sizes`), read again after a
+    pause while the store is busy or lost its connection, `LOAD_TRIES` reads at
+    most; raises the last read's error when none succeeded, or the first error
+    that is neither (`load`)."""
+    var wait = FIRST_PAUSE
+    var tries = 1
+    while True:
+        var failure = Optional[JobStoreError]()
+        try:
+            return load_sizes(jobs, sizes)
+        except e:
+            failure = Optional[JobStoreError](e^)
+        if tries >= LOAD_TRIES or not _busy(failure.value()):
+            raise failure.take()
+        var fields = List[LogField]()
+        fields.append(LogField("error", String(failure.value())))
+        fields.append(LogField("tries", String(tries)))
+        fields.append(LogField("wait_secs", String(wait // _SECOND_NS)))
+        sizes.log.say(
+            LogLevel.Warn,
+            _TARGET,
+            "the job sizes kept in the store were not read: the store is busy, they are read again",
+            fields,
+        )
+        pause.wait(wait)
+        wait = wait * 2
+        tries += 1
+
+
 def begin[
-    S: Store, I: IdSource
-](jobs: JobStore[S, I], mut sizes: JobSizes, now: FarmTime) -> Sizes:
+    S: Store, I: IdSource, P: Pause
+](
+    jobs: JobStore[S, I], mut sizes: JobSizes, now: FarmTime, pause: P
+) -> Sizes:
     """Loads the job sizes the last server kept in the store (`load_sizes`), so
-    the first pass sizes every job as that server did, and begins no teaching;
-    with none to load (or a load that fails, which is logged), begins the
-    teaching of the ended jobs of `jobs` to `sizes` (`begin_teaching`, at
+    the first pass sizes every job as that server did, and begins no teaching.
+    A load the store was too busy for, or lost its connection under
+    (`StoreError` unavailable, disconnected), is logged and read again after
+    `pause` waited `FIRST_PAUSE`, then twice as long each time, `LOAD_TRIES`
+    reads in all. With none to load, or a load that fails otherwise or on its
+    last try (which is logged), begins the teaching of the ended jobs of `jobs` to `sizes` (`begin_teaching`, at
     `now`): reads the live allocations, and the runs of the newest
     `BRIDGE_PAGES` pages of freed allocations at most, which the jobs placed
     before the ended jobs are taught are sized from. A read of the live
@@ -243,7 +323,7 @@ def begin[
     server with an empty store does, so the start is not refused for it."""
     var loaded = Optional[JobStoreError]()
     try:
-        var found = load_sizes(jobs, sizes)
+        var found = _load(jobs, sizes, pause)
         if found:
             var fields = List[LogField]()
             fields.append(LogField("summaries", String(found.value().summaries)))

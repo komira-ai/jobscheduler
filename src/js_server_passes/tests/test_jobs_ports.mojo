@@ -354,15 +354,15 @@ def _whole_host_granted(placer: SchedPlacer[ManualClock], template: JobRecord, h
     var charge = Prediction(cpu_millis=1000, memory_bytes=GIB, cold=False, life_minutes=1)
     var only = List[WorkerId]()
     only.append(worker(host(host_name)))
-    var guard = placer.engine()
-    var operation = next_operation(guard.cell[].engine.sched)
-    recover(guard.cell[].engine.sched, JOB_TERM, operation, operation.value, List[Recovered]())
-    var granted = place_one(guard.cell[].engine, operation, request^, 60 * 1_000_000_000, charge, only^, now)
+    var `guard` = placer.engine()
+    var operation = next_operation(`guard`.cell[].engine.sched)
+    recover(`guard`.cell[].engine.sched, JOB_TERM, operation, operation.value, List[Recovered]())
+    var granted = place_one(`guard`.cell[].engine, operation, request^, 60 * 1_000_000_000, charge, only^, now)
     var ok = Bool(granted)
     if granted:
-        release(guard.cell[].engine, Placed(granted.value().lease, operation))
-    _ = forget_queued(guard.cell[].engine.sched, operation)
-    guard.release()
+        release(`guard`.cell[].engine, Placed(granted.value().lease, operation))
+    _ = forget_queued(`guard`.cell[].engine.sched, operation)
+    `guard`.release()
     return ok
 
 

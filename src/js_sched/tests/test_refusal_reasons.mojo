@@ -178,7 +178,8 @@ def _host_name(n: Int) -> String:
     """`h` and `n` in four digits."""
     var digits = String(n)
     while digits.byte_length() < 4:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     return "h" + digits
 
 

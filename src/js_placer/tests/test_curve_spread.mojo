@@ -261,7 +261,8 @@ def _stream(big_every_s: UInt64, small_per_pass: Int) raises -> _Shown:
             for class_ in arrivals:
                 var number = String(arrived)
                 while number.byte_length() < 5:
-                    number = "0" + number
+                    var joined = "0" + number
+                    number = joined^
                 var id = classes[class_].name + "-" + number
                 arrived += 1
                 var job = queued_of(tables, id, classes[class_].name)

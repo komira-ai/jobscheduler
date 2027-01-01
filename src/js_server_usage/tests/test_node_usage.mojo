@@ -105,7 +105,7 @@ def test_a_failed_write_keeps_the_minute_for_the_next_flush() raises:
         _ = r.sink.flush(101)
     except e:
         failed = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(failed)
     assert_equal(len(_range(r.sink, 0, 200)), 0)
     r.flaky.set_fail_batch(False)
@@ -240,7 +240,7 @@ def test_a_store_that_cannot_be_opened_or_read_refuses_the_start() raises:
     except e:
         unread = True
         assert_equal(e.flag, "--usage-db")
-        assert_true(e.reason.find("boom") >= 0)
+        assert_true(e.reason.find("boom").or_else(-1) >= 0)
     assert_true(unread)
 
 

@@ -20,7 +20,7 @@
 from js_caps import NodeCaps
 from js_sched.admission.profile import HORIZON_MINUTES
 from js_sched.admission.counters import LoadCounters, Prediction
-from js_sched.admission.guard import RunsLeft
+from js_sched.admission.`guard` import RunsLeft
 from js_sched.admission.state import LoadView
 from js_sched.cordon import Cordon
 from js_sched.input import Request

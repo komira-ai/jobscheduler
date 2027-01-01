@@ -458,13 +458,13 @@ def _placer_in(curves: Curves) -> SchedPlacer[ManualClock]:
 
 def _told(placer: SchedPlacer[ManualClock]) -> List[String]:
     # What the placer's engine holds of the jobs' reports, as `job@host=bytes`, in job order.
-    var guard = placer.engine()
+    var `guard` = placer.engine()
     var out = List[String]()
-    ref held = guard.cell[].engine.remaining.held_now
+    ref held = `guard`.cell[].engine.remaining.held_now
     for i in range(len(held)):
         var one = held.value_at(i)
         out.append(String(held.key_at(i).as_str()) + "@" + String(one.host.as_str()) + "=" + String(one.bytes))
-    guard.release()
+    `guard`.release()
     return out^
 
 

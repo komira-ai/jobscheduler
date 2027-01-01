@@ -18,7 +18,7 @@ from std.testing import assert_equal
 
 from js_sched.admission.config import LoadConfig
 from js_sched.admission.counters import Prediction
-from js_sched.admission.guard import RunsLeft
+from js_sched.admission.`guard` import RunsLeft
 from js_sched.scheduler.memory import set_size_key
 from js_sched.scheduler.view import next_operation, shape_demoted_runs
 from js_sched.testing_load import GIB, LeaseAge, Rig, cluster, flat_ws, minute, place, warm

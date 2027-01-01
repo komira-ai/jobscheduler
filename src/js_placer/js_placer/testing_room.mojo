@@ -91,13 +91,13 @@ struct RoomRig(Movable):
         self.clock = ManualClock()
         self.placer = SchedPlacer[ManualClock](Settings(), self.clock.copy())
         self.tables = Tables()
-        var guard = self.placer.engine()
+        var `guard` = self.placer.engine()
         for name in ["a", "b"]:
             var caps = TextMap()
             _ = caps.insert("arch", "x86_64")
             var resources = Resources.new(cpu_millis, 16 * GIB, 0, Optional[String]())
-            host_up(guard.cell[].engine, host(name), Shape.new(resources^, caps^), at(0))
-        guard.release()
+            host_up(`guard`.cell[].engine, host(name), Shape.new(resources^, caps^), at(0))
+        `guard`.release()
         self.set(5_000)
 
     @staticmethod
@@ -119,9 +119,9 @@ struct RoomRig(Movable):
     def measure(self, name: String, busy: UInt64) raises:
         """Two load readings of `name` that show `busy` millicores in use, as its agent sends them, after the engine holds the live allocations of the tables, leaving both clocks at 10 s."""
         var live = self.tables.jobs.live_allocations()
-        var guard = self.placer.engine()
-        sync_jobs(guard.cell[].engine, live, List[JobId]())
-        guard.release()
+        var `guard` = self.placer.engine()
+        sync_jobs(`guard`.cell[].engine, live, List[JobId]())
+        `guard`.release()
         self.set(5_000)
         self.placer.heard(host(name), Optional[NodeLoad](_reading(1, 0)))
         self.set(10_000)

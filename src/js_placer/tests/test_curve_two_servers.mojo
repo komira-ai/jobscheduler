@@ -101,11 +101,11 @@ def _server(runs: List[JobRecord]) raises -> SchedPlacer[ManualClock]:
     var clock = ManualClock()
     clock.advance_ns(NOW_MS * 1_000_000)
     var placer = SchedPlacer[ManualClock](mode(Curves.On), clock.copy()).with_curve_settings(naming(names_of("a")))
-    var guard = placer.engine()
-    host_up(guard.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
+    var `guard` = placer.engine()
+    host_up(`guard`.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
     for run in runs:
-        assert_true(observe(guard.cell[].engine.sizes, run, run_booking()), String(run.id.as_str()))
-    guard.release()
+        assert_true(observe(`guard`.cell[].engine.sizes, run, run_booking()), String(run.id.as_str()))
+    `guard`.release()
     return placer^
 
 

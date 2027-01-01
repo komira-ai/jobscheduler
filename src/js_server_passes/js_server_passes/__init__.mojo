@@ -174,7 +174,7 @@ from .retry import (
     next,
     retry,
 )
-from .sizes import Sizes, Stopper, Taught, begin
+from .sizes import FIRST_PAUSE, LOAD_TRIES, Pause, Sizes, Stopper, Taught, begin
 from .rows import (
     HostSeen,
     Offered,

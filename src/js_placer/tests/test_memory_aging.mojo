@@ -100,9 +100,9 @@ struct _Rig(Movable):
         )
         self.tables = Tables()
         self.tables.set_ms(NOW_MS)
-        var guard = self.placer.engine()
-        host_up(guard.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
-        guard.release()
+        var `guard` = self.placer.engine()
+        host_up(`guard`.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
+        `guard`.release()
 
     def teach_mixed(mut self, series: List[List[UInt32]]) raises:
         # Teaches the runs of `mixed`, one second a point, the `n`th of `series` ending `len(series) - n` seconds before `NOW_MS` (each made in a store of its own, so that it ends exactly there).
@@ -113,9 +113,9 @@ struct _Rig(Movable):
             var own = Tables()
             own.set_ms(end_ms - secs * 1_000)
             var job = memory_run_at(own, "mixed-" + String(n), "mixed", 1, series[n])
-            var guard = self.placer.engine()
-            var taught = observe(guard.cell[].engine.sizes, job, run_booking())
-            guard.release()
+            var `guard` = self.placer.engine()
+            var taught = observe(`guard`.cell[].engine.sizes, job, run_booking())
+            `guard`.release()
             assert_true(taught, String(n))
 
     def pass_(mut self, told: _Told) raises -> List[JobId]:
@@ -133,9 +133,9 @@ struct _Rig(Movable):
 
     def peak_of_a(self) raises -> Tuple[UInt64, UInt64]:
         # The largest total of host `a`'s memory sum the last pass read, over every offset ahead, and where it is first reached, in milliseconds.
-        var guard = self.placer.engine()
-        var found = guard.cell[].engine.remaining.charges.get(host("a"))
-        guard.release()
+        var `guard` = self.placer.engine()
+        var found = `guard`.cell[].engine.remaining.charges.get(host("a"))
+        `guard`.release()
         var peak = found.value().peak()
         return (peak.total, peak.at_ms)
 

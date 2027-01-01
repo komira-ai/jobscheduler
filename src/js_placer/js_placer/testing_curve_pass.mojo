@@ -58,15 +58,15 @@ struct PassRig(Movable):
         settings.curves = curves
         self.placer = SchedPlacer[ManualClock](settings^, self.clock.copy()).with_curve_settings(curve^)
         self.tables = Tables()
-        var guard = self.placer.engine()
-        host_up(guard.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
-        guard.release()
+        var `guard` = self.placer.engine()
+        host_up(`guard`.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
+        `guard`.release()
 
     def teach(mut self, class_: String, runs: Int, points: List[UInt16]) raises:
         """Teaches the engine's history `runs` runs of `class_` whose CPU series is `points`."""
-        var guard = self.placer.engine()
-        teach(guard.cell[].engine.sizes, self.tables, class_, runs, points)
-        guard.release()
+        var `guard` = self.placer.engine()
+        teach(`guard`.cell[].engine.sizes, self.tables, class_, runs, points)
+        `guard`.release()
 
     def running(mut self, id: String, class_: String, cpu: UInt64, started: Bool) raises -> AllocationRecord:
         """The job `id` of `class_`, which leaves its CPU to its class's history, booked `cpu` millicores and 64 MiB, placed on `a`, and started at the store's time now when `started` says so (else it is only starting): its allocation."""

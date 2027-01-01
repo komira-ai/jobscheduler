@@ -438,12 +438,12 @@ def test_a_host_known_by_its_row_is_told_to_the_engine_at_its_whole_memory() rai
     )
     var offered = w.offered()
     assert_true(offered.open.contains(host("far-capped")), "the host is offered")
-    var guard = w.rig.agents.placer.engine()
-    assert_true(guard.cell[].engine.knows(host("far-capped"), _capped_claim()), "told at its whole memory")
-    assert_true(not guard.cell[].engine.knows(host("far-capped"), booked), "not at the cut share")
-    var capacity = sched_capacity(guard.cell[].engine.sched, worker(host("far-capped")))
+    var `guard` = w.rig.agents.placer.engine()
+    assert_true(`guard`.cell[].engine.knows(host("far-capped"), _capped_claim()), "told at its whole memory")
+    assert_true(not `guard`.cell[].engine.knows(host("far-capped"), booked), "not at the cut share")
+    var capacity = sched_capacity(`guard`.cell[].engine.sched, worker(host("far-capped")))
     assert_equal(capacity.value().memory_bytes, CUT)
-    guard.release()
+    `guard`.release()
 
 
 def test_a_lost_host_offered_by_its_row_keeps_the_shape_its_hello_told_the_engine() raises:
@@ -483,11 +483,11 @@ def test_a_lost_host_offered_by_its_row_keeps_the_shape_its_hello_told_the_engin
     assert_true(lost, "the host has gone lost")
     var offered = w.offered()
     assert_true(offered.open.contains(host("near-capped")), "the host is offered by its row")
-    var guard = w.rig.agents.placer.engine()
-    assert_true(guard.cell[].engine.knows(host("near-capped"), told), "the engine keeps the hello's shape")
-    var capacity = sched_capacity(guard.cell[].engine.sched, worker(host("near-capped")))
+    var `guard` = w.rig.agents.placer.engine()
+    assert_true(`guard`.cell[].engine.knows(host("near-capped"), told), "the engine keeps the hello's shape")
+    var capacity = sched_capacity(`guard`.cell[].engine.sched, worker(host("near-capped")))
     assert_equal(capacity.value().memory_bytes, CUT)
-    guard.release()
+    `guard`.release()
 
 
 def main() raises:

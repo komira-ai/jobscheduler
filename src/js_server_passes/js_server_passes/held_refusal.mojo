@@ -88,13 +88,13 @@ def provider_wait(detail: String) -> Bool:
     `provider-wait`, alone or followed by `:` and the provider's reason. The
     bare code, and `input-unavailable` with any other text after it, is an
     input that is not there, which is the job's own and is not sent back."""
-    var first = detail.find(":")
+    var first = detail.find(":").or_else(-1)
     if first < 0 or String(detail[byte=:first]) != String(
         refusal.INPUT_UNAVAILABLE
     ):
         return False
     var rest = String(detail[byte = first + 1 :])
-    var second = rest.find(":")
+    var second = rest.find(":").or_else(-1)
     var word = rest.copy()
     if second >= 0:
         word = String(rest[byte=:second])
@@ -107,7 +107,7 @@ def requeues_by_design(detail: String) -> Bool:
     `input-unavailable: provider-wait`), as the agent lists it or as the end of
     a job such refusals sent back too often names it (`named`): the host's word
     that it cannot take the job now, never a sign that it cannot start one."""
-    var at = detail.find(":")
+    var at = detail.find(":").or_else(-1)
     var code = detail.copy()
     if at >= 0:
         code = String(detail[byte=:at])

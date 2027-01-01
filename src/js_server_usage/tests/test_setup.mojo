@@ -58,7 +58,7 @@ def test_two_usage_sides_of_one_process_are_two_instances() raises:
     assert_true(first != second)
     assert_true(first.startswith("5-"))
     assert_true(second.startswith("5-"))
-    assert_true(first.find("-" + String(process_id()) + "-") >= 0)
+    assert_true(first.find("-" + String(process_id()) + "-").or_else(-1) >= 0)
 
 
 def test_the_sink_the_server_opens_over_the_state_store_is_in_it() raises:

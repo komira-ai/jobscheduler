@@ -68,9 +68,9 @@ def _names(ids: List[JobId]) -> List[String]:
 # away, under which the first pass places all three retries on the one host and their bursts ask 120 000 m of its 88 000 m together.
 def test_the_retries_of_jobs_a_restart_stopped_are_placed_only_while_their_summed_burst_fits() raises:
     var rig = PassRig(Curves.On, CurveSettings())
-    var guard = rig.placer.engine()
-    teach_brief_burst(guard.cell[].engine.sizes, rig.tables, "compile")
-    guard.release()
+    var `guard` = rig.placer.engine()
+    teach_brief_burst(`guard`.cell[].engine.sizes, rig.tables, "compile")
+    `guard`.release()
     var stopped_ms = NOW_MS - 60_000
     rig.tables.set_ms(stopped_ms)
     var ids = names_of("compile-job-0", "compile-job-1", "compile-job-2")

@@ -39,8 +39,8 @@ from .seen import Kept, Seen, Tables, _queue_point, cordons_from
 
 def seen_now[C: Clock & Copyable](placer: SchedPlacer[C], tables: UInt64, hosts: JobHosts) -> Seen:
     """What a pass reads now of `hosts` and the tables numbered `tables` (`seen_now`): the engine is told of the calls kept for it first, so the count of its changes holds them."""
-    var guard = placer.engine()
-    guard.release()
+    var `guard` = placer.engine()
+    `guard`.release()
     ref cell = placer.cell[]
     cell.leaf.lock()
     var reshaped = cell.tables_reshaped

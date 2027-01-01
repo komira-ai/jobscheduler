@@ -12,7 +12,9 @@
 # a_start_whose_kept_sizes_are_not_read_teaches_them_from_the_ended_jobs and
 # no_teaching_begun_teaches_nothing.
 #
-# Differences from the Rust tests: the placer is a `JobSizes` and its clock is
+# Differences from the Rust tests: a start is given a `NoPause` where Rust
+# gives `&|_| {}`, and a `RecordedPause` where Rust's closure pushes the wait
+# onto a list; the placer is a `JobSizes` and its clock is
 # the farm time each call is given. The two tests that place a job through the
 # placer's engine (`place_jobs`) place it through `sizes_pass`
 # (testing_sizes.mojo), which books the queued job as `sized` says on host `a`
@@ -48,6 +50,8 @@ from js_server_passes.sizes import Sizes, Taught, begin
 from js_server_passes.testing import Tables, tables
 from js_server_passes.testing_sizes import (
     measured,
+    NoPause,
+    RecordedPause,
     naming_nothing,
     on_host_a,
     ran,
@@ -103,7 +107,8 @@ def _numbered(n: Int) -> String:
     """`n` as four digits."""
     var text = String(n)
     while text.byte_length() < 4:
-        text = String("0") + text
+        var joined = String("0") + text
+        text = joined^
     return text^
 
 
@@ -117,11 +122,11 @@ def test_a_teaching_counts_the_ended_jobs_and_a_failed_read_teaches_none() raise
     var r = tables()
     ran(r, "unmeasured", _unmeasured())
     var first = _fresh()
-    var sizes = begin(r.jobs, first, _at(0))
+    var sizes = begin(r.jobs, first, _at(0), NoPause())
     assert_equal(sizes.teach(r.jobs, first, _at(0)), Taught.read(0))
     ran(r, "measured", _usage())
     var placer = _fresh()
-    var sizes2 = begin(r.jobs, placer, _at(0))
+    var sizes2 = begin(r.jobs, placer, _at(0), NoPause())
     _ = placer.log.taken()
     assert_equal(sizes2.teach(r.jobs, placer, _at(7000)), Taught.read(1))
     assert_equal(
@@ -134,7 +139,7 @@ def test_a_teaching_counts_the_ended_jobs_and_a_failed_read_teaches_none() raise
     # first read of these.
     _ = r.store[].take_reads()
     var probe_sizes = _fresh()
-    _ = begin(r.jobs, probe_sizes, _at(0))
+    _ = begin(r.jobs, probe_sizes, _at(0), NoPause())
     var reads = r.store[].take_reads()
     var newest = -1
     for i in range(len(reads)):
@@ -144,11 +149,11 @@ def test_a_teaching_counts_the_ended_jobs_and_a_failed_read_teaches_none() raise
     assert_true(newest >= 0)
     r.store[].fail_read_after(newest)
     var unread = _fresh()
-    var none_begun = begin(r.jobs, unread, _at(0))
+    var none_begun = begin(r.jobs, unread, _at(0), NoPause())
     assert_equal(none_begun.teach(r.jobs, unread, _at(0)), Taught.AllocationsUnread)
     assert_equal(none_begun.teach(r.jobs, unread, _at(0)), Taught.AllocationsUnread)
     var again = _fresh()
-    var last = begin(r.jobs, again, _at(0))
+    var last = begin(r.jobs, again, _at(0), NoPause())
     r.store[].fail_read_after(1)
     _ = again.log.taken()
     assert_equal(last.teach(r.jobs, again, _at(0)), Taught.EndedUnread)
@@ -167,7 +172,7 @@ def test_a_start_reads_the_newest_runs_alone_and_the_teaching_reads_every_page()
     ran(r, "measured", _usage())
     _ = r.store[].take_reads()
     var placer = _fresh()
-    var sizes = begin(r.jobs, placer, _at(0))
+    var sizes = begin(r.jobs, placer, _at(0), NoPause())
     var begun = r.store[].take_reads()
     assert_equal(_scans(begun, "job/"), 0)
     assert_equal(_scans(begun, "idx/alloc/freed/"), 2)
@@ -183,11 +188,11 @@ def test_a_start_after_a_read_stopped_before_its_last_page_books_a_class_with_ru
         ran(r, "unmeasured-" + _numbered(at), _unmeasured())
     ran(r, "measured", _usage())
     var first = _fresh()
-    var stopped = begin(r.jobs, first, _at(0))
+    var stopped = begin(r.jobs, first, _at(0), NoPause())
     stopped.stop()
     assert_equal(stopped.teach(r.jobs, first, _at(0)), Taught.Stopped)
     var placer = on_host_a()
-    var _sizes = begin(r.jobs, placer, _at(0))
+    var _sizes = begin(r.jobs, placer, _at(0), NoPause())
     var id = naming_nothing(r.jobs, "next")
     var placed = sizes_pass(r.jobs, placer, _at(0))
     assert_equal(len(placed), 1)
@@ -200,7 +205,7 @@ def test_a_stop_ends_the_read_before_its_next_page() raises:
     var r = tables()
     ran(r, "measured", _usage())
     var placer = _fresh()
-    var sizes = begin(r.jobs, placer, _at(0))
+    var sizes = begin(r.jobs, placer, _at(0), NoPause())
     sizes.stop()
     _ = r.store[].take_reads()
     _ = placer.log.taken()
@@ -220,7 +225,7 @@ def test_a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it(
     for at in range(3):
         ran(r, "measured-" + String(at), _usage())
     var first = on_host_a()
-    var taught = begin(r.jobs, first, _at(0))
+    var taught = begin(r.jobs, first, _at(0), NoPause())
     var before = naming_nothing(r.jobs, "before")
     var placed = sizes_pass(r.jobs, first, _at(0))
     assert_equal(len(placed), 1)
@@ -230,7 +235,7 @@ def test_a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it(
     r.clock.advance_ns(60_000_000_000)
     var second = on_host_a()
     _ = r.store[].take_reads()
-    var sizes = begin(r.jobs, second, _at(0))
+    var sizes = begin(r.jobs, second, _at(0), NoPause())
     var reads = r.store[].take_reads()
     assert_equal(_scans(reads, "idx/alloc/freed/"), 0)
     assert_equal(sizes.teach(r.jobs, second, _at(0)), Taught.Nothing)
@@ -258,7 +263,11 @@ def test_a_start_whose_kept_sizes_are_not_read_teaches_them_from_the_ended_jobs(
     var placer = _fresh()
     _ = placer.log.taken()
     r.store[].fail_read_after(0)
-    var sizes = begin(r.jobs, placer, _at(0))
+    var paused = RecordedPause()
+    var sizes = begin(r.jobs, placer, _at(0), paused.copy())
+    assert_equal(
+        len(paused.waits()), 0, "a failure that is not busy is not read again"
+    )
     assert_equal(
         said(placer.log.taken(), "were not read"),
         " WARN the job sizes kept in the store were not read: they are taught"
@@ -281,7 +290,7 @@ def test_a_stop_handle_ends_the_read_as_the_sizes_stop_does() raises:
     var r = tables()
     ran(r, "measured", _usage())
     var placer = _fresh()
-    var sizes = begin(r.jobs, placer, _at(0))
+    var sizes = begin(r.jobs, placer, _at(0), NoPause())
     var stopper = sizes.stopper()
     var copy = stopper.copy()
     copy.stop()

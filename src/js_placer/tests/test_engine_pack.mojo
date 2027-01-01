@@ -39,7 +39,8 @@ def _burst(mut e: Engine, names: List[String], count: Int) raises -> List[HostId
         var needs = Needs.shape(Resources.new(JOB_CPU, UInt64(1) << 20, 0, Optional[String]()))
         var id = String(n)
         while id.byte_length() < 3:
-            id = "0" + id
+            var joined = "0" + id
+            id = joined^
         queued.append(tables.submit_with("new-" + id, spec_of(needs^, 600)))
     var open = OrderedMap[HostId, OpenHost]()
     for name in names:

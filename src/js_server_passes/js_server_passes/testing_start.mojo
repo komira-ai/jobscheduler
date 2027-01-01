@@ -227,7 +227,7 @@ def host_ports_text(ports: List[HostPort]) -> String:
 
 def has_key(start: JobStartSpec, key: String) -> Bool:
     """Whether the start's JSON has the member `key`."""
-    return start.encode().find('"' + key + '":') >= 0
+    return start.encode().find('"' + key + '":').or_else(-1) >= 0
 
 
 def provided(job: JobRecord, names: List[String]) -> JobRecord:

@@ -174,9 +174,9 @@ struct _World(Movable):
         settings.curves = Curves.On
         self.placer = SchedPlacer[ManualClock](settings^, clock.copy())
         self.log = PlaceLog.capturing()
-        var guard = self.placer.engine()
-        guard.cell[].engine.sizes.log = self.log.copy()
-        guard.release()
+        var `guard` = self.placer.engine()
+        `guard`.cell[].engine.sizes.log = self.log.copy()
+        `guard`.release()
         self.registry = Registry[SchedPlacer[ManualClock], SequentialSessions, ManualClock](
             _pool(), clock.copy(), SequentialSessions(), self.placer.copy()
         )
@@ -359,9 +359,9 @@ def test_a_reshape_the_scheduler_cannot_take_is_kept_for_the_walks() raises:
     _ = caps.insert(String(SWAP_BYTES), String(BIG))
     var shape = Shape.new(Resources.new(8_000, 16 * GIB, 0, Optional[String]()), caps^)
     world.placer.host_reshaped(host("a"), shape)
-    var guard = world.placer.engine()
-    var kept = guard.cell[].engine.hosts.get(host("a"))
-    guard.release()
+    var `guard` = world.placer.engine()
+    var kept = `guard`.cell[].engine.hosts.get(host("a"))
+    `guard`.release()
     assert_true(Bool(kept))
     assert_true(kept.value() == shape)
 

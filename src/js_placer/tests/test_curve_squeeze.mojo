@@ -366,9 +366,11 @@ def _burst(how: UInt8) raises -> _Burst:
     for n in range(BURST):
         var number = String(n)
         if n < 10:
-            number = "00" + number
+            var joined = "00" + number
+            number = joined^
         elif n < 100:
-            number = "0" + number
+            var joined = "0" + number
+            number = joined^
         var record = queued_of(tables, "burst-" + number, "elastic")
         records.insert(record.id.copy(), record.copy())
         queue.append(record^)

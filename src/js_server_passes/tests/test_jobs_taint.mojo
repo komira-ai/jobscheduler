@@ -508,7 +508,7 @@ def _said(mut r: Rig, message: String) -> List[String]:
     call."""
     var out = List[String]()
     for line in r.agents.log.taken():
-        var at = line.find(message)
+        var at = line.find(message).or_else(-1)
         if at >= 0:
             out.append(String(line[byte = at + message.byte_length() :]))
     return out^

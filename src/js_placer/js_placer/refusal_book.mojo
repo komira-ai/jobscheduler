@@ -738,7 +738,8 @@ def figures(refusal: Refusal) -> String:
         var millis = terms.offset_ms % 1_000
         var padded = String(millis)
         while padded.byte_length() < 3:
-            padded = "0" + padded
+            var joined = "0" + padded
+            padded = joined^
         var negative = terms.correction < 0
         var magnitude = UInt128(terms.correction) if not negative else UInt128(-terms.correction)
         var shown = magnitude // UInt128(scale)

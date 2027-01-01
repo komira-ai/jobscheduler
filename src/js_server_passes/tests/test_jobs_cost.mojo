@@ -409,7 +409,8 @@ def _farm_job(n: Int) -> String:
     the rest wait."""
     var text = String(n)
     while text.byte_length() < 5:
-        text = "0" + text
+        var joined = "0" + text
+        text = joined^
     return "job-" + text
 
 

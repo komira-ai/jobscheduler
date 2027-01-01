@@ -146,7 +146,8 @@ struct _Placers[ao: Origin[mut=True], bo: Origin[mut=True]](ForkJoinBody):
 def _id(n: Int) -> String:
     var text = String(n)
     if text.byte_length() < 2:
-        text = "0" + text
+        var joined = "0" + text
+        text = joined^
     return "job-" + text
 
 

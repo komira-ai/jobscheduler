@@ -34,7 +34,7 @@ def test_a_job_that_asked_for_the_device_alone_starts_with_fuse_device_and_never
     assert_false(start.fuse)
     assert_true(start.isolation == Isolation.Contained)
     start.validate()
-    assert_true(start.encode().find('"fuse_device":true') >= 0)
+    assert_true(start.encode().find('"fuse_device":true').or_else(-1) >= 0)
     assert_false(has_key(start, "fuse"))
 
     var plain = records()

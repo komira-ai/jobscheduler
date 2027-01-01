@@ -69,15 +69,15 @@ def sized_from_of[C: Clock & Copyable](placer: SchedPlacer[C], queued: List[JobR
         ids.append(entry.job.copy())
     ids = set_of(ids)
     var day = day_of(now)
-    var guard = placer.engine()
+    var `guard` = placer.engine()
     var sized = OrderedMap[JobId, SizedFrom]()
     for record in queued:
         if not set_contains(ids, record.id):
             continue
-        var from_ = sized_from(guard.cell[].engine.sizes, record, day)
+        var from_ = sized_from(`guard`.cell[].engine.sizes, record, day)
         if from_:
             sized.insert(record.id.copy(), from_.value())
-    guard.release()
+    `guard`.release()
     var out = List[Decided]()
     for entry in decided:
         var placement = entry.placement.copy()
@@ -88,10 +88,10 @@ def sized_from_of[C: Clock & Copyable](placer: SchedPlacer[C], queued: List[JobR
 
 def read_live_curves[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[C], mut jobs: JobStore[S, I], live: List[AllocationRecord]):
     """Reads from `jobs` the class, the start and the end of each live job of `live` the engine has to read, under the curve mode: a read that fails is logged, and the job is charged as the last read left it, its flat number before the first (`read_live_curves`)."""
-    var guard = placer.engine()
-    var unread = sync_live_curves(guard.cell[].engine, live)
-    var log = guard.cell[].engine.sizes.log.copy()
-    guard.release()
+    var `guard` = placer.engine()
+    var unread = sync_live_curves(`guard`.cell[].engine, live)
+    var log = `guard`.cell[].engine.sizes.log.copy()
+    `guard`.release()
     for id in unread:
         var found = Optional[JobRecord]()
         try:
@@ -114,19 +114,19 @@ def commit_capacity_of[C: Clock & Copyable](placer: SchedPlacer[C], hosts: JobHo
     var capacity = Optional[Capacity]()
     if offer:
         capacity = offer.value().capacity.copy()
-    var guard = placer.engine()
-    var out = commit_capacity(guard.cell[].engine, host, capacity)
-    guard.release()
+    var `guard` = placer.engine()
+    var out = commit_capacity(`guard`.cell[].engine, host, capacity)
+    `guard`.release()
     return out^
 
 
 def log_sized[C: Clock & Copyable](placer: SchedPlacer[C], job: JobRecord, host: HostId, now: FarmTime):
     """Logs the placement of `job` on `host` at `now` with what sized it (`SizedFrom`), when the history sized it: the record of which history books the farm's jobs. When the walk that placed it held the host's memory sum, the line also says what the placement did to it (`PlacedMemory.log`) (`log_sized`)."""
-    var guard = placer.engine()
-    var from_ = sized_from(guard.cell[].engine.sizes, job, day_of(now))
-    var memory = placed_memory(guard.cell[].engine, job.id)
-    var log = guard.cell[].engine.sizes.log.copy()
-    guard.release()
+    var `guard` = placer.engine()
+    var from_ = sized_from(`guard`.cell[].engine.sizes, job, day_of(now))
+    var memory = placed_memory(`guard`.cell[].engine, job.id)
+    var log = `guard`.cell[].engine.sizes.log.copy()
+    `guard`.release()
     if not from_:
         return
     var class_ = class_name(job)
@@ -144,10 +144,10 @@ def log_sized[C: Clock & Copyable](placer: SchedPlacer[C], job: JobRecord, host:
 
 def learn_freed[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[C], mut jobs: JobStore[S, I], live: List[AllocationRecord]):
     """Teaches the history the jobs whose allocations `live` (the live allocations a pass read) no longer holds since the last pass: each is read from `jobs` once, and taught what it ran, or held until the teaching of the ended jobs begun is taught. A job the store no longer holds teaches nothing; a read that fails is logged and the job's run is let go (the history is a guide, not a record). The CPU time a freed job's result reports is also handed to the scheduler for the plausibility check of its host's readings, before the pass lets the allocation go (`learn_freed`)."""
-    var guard = placer.engine()
-    var gone = freed(guard.cell[].engine.sizes, live)
-    var log = guard.cell[].engine.sizes.log.copy()
-    guard.release()
+    var `guard` = placer.engine()
+    var gone = freed(`guard`.cell[].engine.sizes, live)
+    var log = `guard`.cell[].engine.sizes.log.copy()
+    `guard`.release()
     for entry in gone:
         var found = Optional[JobRecord]()
         try:
@@ -170,22 +170,22 @@ def learn_freed[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[
 
 def load_sizes[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[C], mut jobs: JobStore[S, I]) raises JobStoreError -> Optional[LoadedSizes]:
     """Loads the learned sizes `jobs` holds as this placer's history, before the server listens: takes the head over at the version read (again, at most `TAKE_TRIES` times, when another server wrote it in between), then reads every row. Answers what it loaded; none when the store holds no head, or one this build cannot read, and the server teaches its sizes from the ended jobs instead. Raises the `JobStoreError` of a read or of the take-over: nothing is loaded, and this placer writes nothing (`load_sizes`)."""
-    var guard = placer.engine()
+    var `guard` = placer.engine()
     try:
-        var out = sizes_load(jobs, guard.cell[].engine.sizes)
-        guard.release()
+        var out = sizes_load(jobs, `guard`.cell[].engine.sizes)
+        `guard`.release()
         return out^
     except error:
-        guard.release()
+        `guard`.release()
         raise error.copy()
 
 
 def write_sizes[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[C], mut jobs: JobStore[S, I]):
     """Writes what changed in the sizes since the last write to `jobs`, after a pass. A write that does not commit writes nothing, and the next one writes it; one that finds the head written by a server that started later ends this placer's writes. Neither, nor a store that fails, changes the pass: the write is logged and let go (`write_sizes`)."""
-    var guard = placer.engine()
-    var taken = take_write(guard.cell[].engine.sizes)
-    var log = guard.cell[].engine.sizes.log.copy()
-    guard.release()
+    var `guard` = placer.engine()
+    var taken = take_write(`guard`.cell[].engine.sizes)
+    var log = `guard`.cell[].engine.sizes.log.copy()
+    `guard`.release()
     if not taken:
         return
     var attempt = taken.take()
@@ -229,31 +229,31 @@ def write_sizes[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[
 
 def begin_teaching[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[C], mut jobs: JobStore[S, I], bridge: Int) raises JobStoreError -> Teaching:
     """Begins a teaching of the ended jobs `jobs` holds: reads the live allocations, takes them as those of the last pass, and holds from now on every run a pass frees, until the teaching is taught (`teach`). It reads the runs of the newest `bridge` pages of freed allocations at most and teaches them the interim history the passes size from. Raises the `JobStoreError` of the read of the live allocations: nothing is begun (`begin_teaching`)."""
-    var guard = placer.engine()
+    var `guard` = placer.engine()
     try:
-        var out = sizes_begin_teaching(jobs, guard.cell[].engine.sizes, placer.now(), bridge)
-        guard.release()
+        var out = sizes_begin_teaching(jobs, `guard`.cell[].engine.sizes, placer.now(), bridge)
+        `guard`.release()
         return out^
     except error:
-        guard.release()
+        `guard`.release()
         raise error.copy()
 
 
 def teach[C: Clock & Copyable](placer: SchedPlacer[C], var teaching: Teaching) -> Int:
     """Teaches the history `teaching`: from then on each pass teaches what it frees. Answers how many of the ended jobs read taught a class a memory sample (`teach`)."""
-    var guard = placer.engine()
-    var out = sizes_teach(guard.cell[].engine.sizes, teaching^, placer.now())
-    guard.release()
+    var `guard` = placer.engine()
+    var out = sizes_teach(`guard`.cell[].engine.sizes, teaching^, placer.now())
+    `guard`.release()
     return out
 
 
 def learn_ended[C: Clock & Copyable, S: Store, I: IdSource](placer: SchedPlacer[C], mut jobs: JobStore[S, I]) raises JobStoreError -> Int:
     """Teaches the history every ended job `jobs` holds whose allocation is freed, oldest free first: a teaching begun, read through and taught. Answers how many runs taught a class a memory sample. Raises the first `JobStoreError` of a read, after the teaching it began is taught (`learn_ended`)."""
-    var guard = placer.engine()
+    var `guard` = placer.engine()
     try:
-        var out = sizes_learn_ended(jobs, guard.cell[].engine.sizes, placer.now())
-        guard.release()
+        var out = sizes_learn_ended(jobs, `guard`.cell[].engine.sizes, placer.now())
+        `guard`.release()
         return out
     except error:
-        guard.release()
+        `guard`.release()
         raise error.copy()

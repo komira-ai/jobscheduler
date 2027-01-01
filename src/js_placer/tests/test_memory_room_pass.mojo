@@ -192,13 +192,13 @@ def _crowded(var curve: CurveSettings, queued: Int) raises -> _Crowd:
     var settings = Settings()
     settings.curves = Curves.On
     var placer = SchedPlacer[ManualClock](settings^, clock.copy()).with_curve_settings(curve^)
-    var guard = placer.engine()
-    host_up(guard.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
+    var `guard` = placer.engine()
+    host_up(`guard`.cell[].engine, host("a"), capped_shape(88_000, 256 * GIB), at(NOW_MS))
     var points = held_mib(60, 500)
     for i in range(20):
         points[i] = 2_000
-    teach_memory(guard.cell[].engine.sizes, tables, "fall", 24, points)
-    guard.release()
+    teach_memory(`guard`.cell[].engine.sizes, tables, "fall", 24, points)
+    `guard`.release()
     var ids = List[String]()
     ids.append("run-1")
     ids.append("run-2")
@@ -251,16 +251,16 @@ def _pass[
 
 def _handed(crowd: _Crowd, offered_mib: UInt64) raises -> Capacity:
     # The capacity a commit on `a` is held to after the last pass, the store offering `offered_mib` MiB of memory.
-    var guard = crowd.placer.engine()
-    var out = commit_capacity(guard.cell[].engine, host("a"), Optional[Capacity](_bookable(offered_mib)))
-    guard.release()
+    var `guard` = crowd.placer.engine()
+    var out = commit_capacity(`guard`.cell[].engine, host("a"), Optional[Capacity](_bookable(offered_mib)))
+    `guard`.release()
     return out.take()
 
 
 def _install(crowd: _Crowd, log: PlaceLog):
-    var guard = crowd.placer.engine()
-    guard.cell[].engine.sizes.log = log.copy()
-    guard.release()
+    var `guard` = crowd.placer.engine()
+    `guard`.cell[].engine.sizes.log = log.copy()
+    `guard`.release()
 
 
 def _jobs(*ids: String) raises -> List[String]:
@@ -323,9 +323,9 @@ def test_the_class_of_these_tests_is_summed_by_its_curve() raises:
     var done = _pass(crowd, _offering(6_000), Optional[UInt64](2_000), NoStarts(), told)
     assert_equal(len(done), 0)
     var probe = queued_of(crowd.tables, "probe", "fall")
-    var guard = crowd.placer.engine()
-    var curve = queued_memory(guard.cell[].engine, probe, FLAT, at(NOW_MS))
-    guard.release()
+    var `guard` = crowd.placer.engine()
+    var curve = queued_memory(`guard`.cell[].engine, probe, FLAT, at(NOW_MS))
+    `guard`.release()
     assert_equal(curve.value_at(0), TOP)
     assert_equal(curve.value_at(19_999), TOP)
     assert_equal(curve.value_at(20_000), TAIL)

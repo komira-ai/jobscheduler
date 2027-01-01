@@ -438,11 +438,11 @@ def _bundle_program(spec: JobSpec, image_name: String) -> Tuple[String, List[Str
             return (first^, rest^)
         return (String(BUNDLE_PROGRAM_PREFIX) + first, rest^)
     var base = image_name.copy()
-    var slash = image_name.rfind("/")
+    var slash = image_name.rfind("/").or_else(-1)
     if slash >= 0:
         base = _slice(image_name, slash + 1, image_name.byte_length())
     var bundle = base.copy()
-    var colon = base.find(":")
+    var colon = base.find(":").or_else(-1)
     if colon >= 0:
         bundle = _slice(base, 0, colon)
     return (String(BUNDLE_PROGRAM_PREFIX) + bundle, rest^)

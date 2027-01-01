@@ -152,19 +152,19 @@ def test_a_job_that_asks_for_more_than_one_job_may_hold_has_no_capable_host() ra
     rig.measure("a", 0)
     var over = submit_needs(rig.tables, "over", _asking(PER_JOB + 1), 600)
     var most = submit_needs(rig.tables, "most", _asking(PER_JOB), 600)
-    var guard = rig.placer.engine()
+    var `guard` = rig.placer.engine()
     var first = List[JobRecord]()
     first.append(over^)
-    var walked = walk_jobs(guard.cell[].engine, first, _open(), at(10_000))
+    var walked = walk_jobs(`guard`.cell[].engine, first, _open(), at(10_000))
     assert_equal(len(walked[0]), 0)
     assert_equal(len(walked[1]), 1)
     assert_equal(walked[1][0].job, JobId.parse("over"))
     assert_false(walked[1][0].capable)
     var second = List[JobRecord]()
     second.append(most^)
-    var again = walk_jobs(guard.cell[].engine, second, _open(), at(10_000))
+    var again = walk_jobs(`guard`.cell[].engine, second, _open(), at(10_000))
     assert_equal(len(again[0]), 1)
-    guard.release()
+    `guard`.release()
 
 
 # Asserts that over passes of jobs of many asks (none, small, large, the most one job may

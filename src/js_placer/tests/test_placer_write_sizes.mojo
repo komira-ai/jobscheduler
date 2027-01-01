@@ -45,9 +45,9 @@ def _learn(placer: SchedPlacer[ManualClock], mut tables: Tables, id: String) rai
     # The placer's sizes learn a run of the class `build` that held 2 GiB.
     var end = exited(0, 2 * GIB, 30 * SECOND_NS)
     var job = runs(tables, id, 1, "build", booked(2000, 4 * GIB), end)[0].copy()
-    var guard = placer.engine()
-    _ = observe(guard.cell[].engine.sizes, job, booked(2000, 4 * GIB))
-    guard.release()
+    var `guard` = placer.engine()
+    _ = observe(`guard`.cell[].engine.sizes, job, booked(2000, 4 * GIB))
+    `guard`.release()
 
 
 # Behaviour: a pass writes the sizes it learned to the store; a write that did not commit is
@@ -81,9 +81,9 @@ def test_a_write_the_head_moved_under_reads_it_again_and_then_writes_over_it() r
     assert_equal(writer_secs(tables), 1, "a conflict, the rows read again")
     assert_equal(len(pass_of(placer, tables)), 0)
     assert_equal(writer_secs(tables), 10)
-    var guard = placer.engine()
-    var held = held_rows(guard.cell[].engine.sizes)
-    guard.release()
+    var `guard` = placer.engine()
+    var held = held_rows(`guard`.cell[].engine.sizes)
+    `guard`.release()
     assert_true(row_names(tables) == held)
 
 

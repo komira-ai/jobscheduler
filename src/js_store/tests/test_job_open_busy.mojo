@@ -145,7 +145,8 @@ def _padded(n: Int) -> String:
     """`n` as five digits."""
     var text = String(n)
     while text.byte_length() < 5:
-        text = String("0") + text
+        var joined = String("0") + text
+        text = joined^
     return text^
 
 

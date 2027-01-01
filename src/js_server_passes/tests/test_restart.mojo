@@ -201,7 +201,8 @@ def _number(n: Int) -> String:
     """`n` as three digits."""
     var text = String(n)
     while text.byte_length() < 3:
-        text = "0" + text
+        var joined = "0" + text
+        text = joined^
     return text^
 
 
@@ -333,7 +334,7 @@ def _share_logged(pool: String) raises -> List[String]:
     var server = _Server(pool, over)
     var found = List[String]()
     for line in server.rig.agents.server.log.lines():
-        var at = line.find(_SHARE)
+        var at = line.find(_SHARE).or_else(-1)
         if at >= 0:
             found.append(String(line[byte=at:]))
     return found^

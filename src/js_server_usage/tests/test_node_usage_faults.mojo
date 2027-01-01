@@ -30,7 +30,7 @@ def test_a_run_whose_write_fails_is_raised_and_not_taught() raises:
         finished(r.sink, key, 10)
     except e:
         failed = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(failed)
     r.flaky.set_fail_batch(False)
     assert_true(not r.sink.key_profile(key))
@@ -47,7 +47,7 @@ def test_a_prune_whose_profile_half_fails_raises_that_failure() raises:
         r.sink.prune(20)
     except e:
         failed = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(failed)
     r.flaky.set_fail_batch(False)
     r.sink.prune(20)
@@ -62,7 +62,7 @@ def test_a_history_read_that_fails_is_raised() raises:
         _ = r.sink.ended_rows(0, UInt64.MAX, 10)
     except e:
         range_failed = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(range_failed)
     var page_failed = False
     try:
@@ -78,7 +78,7 @@ def test_a_history_read_that_fails_is_raised() raises:
         )
     except e:
         page_failed = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(page_failed)
 
 

@@ -81,7 +81,7 @@ def _host_stops() -> List[String]:
 
 def _before_colon(text: String) -> String:
     """The part of `text` before its first `:`, all of it when it has none."""
-    var at = text.find(":")
+    var at = text.find(":").or_else(-1)
     if at < 0:
         return text.copy()
     return String(text[byte=:at])

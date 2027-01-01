@@ -69,7 +69,7 @@ def _host(name: String) raises -> HostId:
 def _end(code: String) -> JobEnd:
     """The end `per_job::refused` makes of the agent's `code`."""
     var failure = StartFailure.AgentRefused
-    var at = code.find(":")
+    var at = code.find(":").or_else(-1)
     var head = code.copy()
     if at >= 0:
         head = String(code[byte=:at])

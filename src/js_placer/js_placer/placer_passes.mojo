@@ -61,9 +61,9 @@ comptime TARGET: String = "js_placer::jobs"
 
 def _say[C: Clock & Copyable](placer: SchedPlacer[C], message: String, var fields: List[LogField]):
     """Says a warning to the engine's log."""
-    var guard = placer.engine()
-    var log = guard.cell[].engine.sizes.log.copy()
-    guard.release()
+    var `guard` = placer.engine()
+    var log = `guard`.cell[].engine.sizes.log.copy()
+    `guard`.release()
     log.say(LogLevel.Warn, TARGET, message, fields)
 
 
@@ -79,10 +79,10 @@ def place_jobs_with[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M:
     placer: SchedPlacer[C], mut jobs: JobStore[S, I], hosts: JobHosts, starts: T, metrics: M
 ) raises JobStoreError -> List[JobId]:
     """One pass over the queued jobs of `jobs`, on `hosts`, handing each committed placement to `starts`: the jobs it placed, in queue order, those that need the whole host first. A write that fails is logged and let go, and a placement whose commit fails leaves its job queued for the next pass. The tables are taken again only when the job store wrote since the last pass read them, and then brought up to date from the store's feed; what the pass found is kept for the next `place_jobs_if_changed` (`SchedPlacer::place_jobs_with`). Raises the error of a failed read of the tables: nothing is placed."""
-    var guard = placer.pass_lock()
+    var `guard` = placer.pass_lock()
     var read = taken(placer, jobs, hosts, metrics)
     var out = pass_seen(placer, jobs, hosts, starts, metrics, read[0].copy(), read[1].copy(), Optional[Resume[Walker]]())
-    guard.release()
+    `guard`.release()
     return out^
 
 
@@ -90,7 +90,7 @@ def place_jobs_if_changed[C: Clock & Copyable, S: Store, I: IdSource, T: JobStar
     placer: SchedPlacer[C], mut jobs: JobStore[S, I], hosts: JobHosts, starts: T, metrics: M
 ) raises JobStoreError -> Optional[List[JobId]]:
     """`place_jobs_with`, unless nothing the pass depends on changed since the last pass that ran: then nothing is placed, and the answer is none. When the only changes were jobs newly queued, the pass walks those alone, from where the last pass's walk ended, when it can (`SchedPlacer::place_jobs_if_changed`)."""
-    var guard = placer.pass_lock()
+    var `guard` = placer.pass_lock()
     var read = taken(placer, jobs, hosts, metrics)
     ref cell = placer.cell[]
     cell.leaf.lock()
@@ -99,7 +99,7 @@ def place_jobs_if_changed[C: Clock & Copyable, S: Store, I: IdSource, T: JobStar
     cell.leaf.unlock()
     if not told_ and last and last.value() == read[1]:
         placer.count_skipped()
-        guard.release()
+        `guard`.release()
         return Optional[List[JobId]]()
     # Only jobs newly queued since the last pass: its walk goes on behind them.
     var added = not told_ and last and last.value().but_added(read[1])
@@ -111,7 +111,7 @@ def place_jobs_if_changed[C: Clock & Copyable, S: Store, I: IdSource, T: JobStar
     if added:
         resume = kept^
     var out = pass_seen(placer, jobs, hosts, starts, metrics, read[0].copy(), read[1].copy(), resume^)
-    guard.release()
+    `guard`.release()
     return Optional[List[JobId]](out^)
 
 
@@ -146,9 +146,9 @@ def pass_seen[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M: PassM
     # The class profiles idle past the history retention are released before the
     # write, so it deletes their rows.
     var at = placer.now()
-    var guard = placer.engine()
-    release_profiles(guard.cell[].engine.sizes, at)
-    guard.release()
+    var `guard` = placer.engine()
+    release_profiles(`guard`.cell[].engine.sizes, at)
+    `guard`.release()
     # What the pass taught and placed is kept for the next server.
     write_sizes(placer, jobs)
     if not watched.failed():
@@ -177,9 +177,9 @@ def place_queued[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M: Pa
     var read = oldest_read(jobs, tables.queued)
     # The classes of every job queued or live are in use, whether this pass walks
     # it or not, before the jobs freed teach their classes.
-    var guard = placer.engine()
-    retain_in_use(guard.cell[].engine.sizes, tables.queued, tables.live)
-    guard.release()
+    var `guard` = placer.engine()
+    retain_in_use(`guard`.cell[].engine.sizes, tables.queued, tables.live)
+    `guard`.release()
     learn_freed(placer, jobs, tables.live)
     var now = placer.now()
     var ready = placeable(tables.queued, tables.live, open, now).jobs.copy()
@@ -212,16 +212,16 @@ def place_queued[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M: Pa
             whole.append(job.copy())
     var input = WholeJobs(whole.copy(), tables.marks.copy(), hosts.hello.copy(), open.keys(), hosts.tainted.copy(), hosts.whole.copy(), read.now.copy())
     var steps = List[WholeJobStep]()
-    guard = placer.engine()
+    `guard` = placer.engine()
     # The job of an allocation the engine does not hold is read from the store,
     # once, after a restart; a read that fails takes it up as an action, which
     # books no VM slot, and the host's agent still refuses a VM it has no slot for.
-    sync_jobs(guard.cell[].engine, tables.live, _vm_jobs(guard.cell[].engine, jobs, tables.live))
-    rank_hosts(guard.cell[].engine, open)
-    guard.cell[].engine.set_room(Room.of(open, tables.live))
+    sync_jobs(`guard`.cell[].engine, tables.live, _vm_jobs(`guard`.cell[].engine, jobs, tables.live))
+    rank_hosts(`guard`.cell[].engine, open)
+    `guard`.cell[].engine.set_room(Room.of(open, tables.live))
     if not resumed:
-        steps = whole_jobs(guard.cell[].engine, input, now)
-    guard.release()
+        steps = whole_jobs(`guard`.cell[].engine, input, now)
+    `guard`.release()
     read_live_curves(placer, jobs, tables.live)
     var noted = Noted()
     for job in tables.queued:
@@ -246,20 +246,20 @@ def place_queued[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M: Pa
             fields.append(LogField("error", String(error)))
             _say(placer, "a write for a whole-host job was not committed; the job stays queued", fields^)
             metrics.store_write_failed()
-    guard = placer.engine()
-    watch_oldest(guard.cell[].engine, read.oldest.value().job() if read.oldest else Optional[JobId]())
-    var walked = walk_from(guard.cell[].engine, ready, behind, seed^, open, now, True)
-    var curved = take_oldest_room(guard.cell[].engine)
-    guard.release()
+    `guard` = placer.engine()
+    watch_oldest(`guard`.cell[].engine, read.oldest.value().job() if read.oldest else Optional[JobId]())
+    var walked = walk_from(`guard`.cell[].engine, ready, behind, seed^, open, now, True)
+    var curved = take_oldest_room(`guard`.cell[].engine)
+    `guard`.release()
     if read.oldest:
         metrics.oldest_queued(read.oldest.value().told(open, tables.live, curved))
     var next = Optional[Resume[Walker]]()
     if len(walked[0]) == 0:
         next = Optional[Resume[Walker]](Resume[Walker](ready, open, walked[2].copy()))
-    guard = placer.engine()
-    var refused = take_refused(guard.cell[].engine)
-    refused.announce(guard.cell[].engine.sizes.log, metrics)
-    guard.release()
+    `guard` = placer.engine()
+    var refused = take_refused(`guard`.cell[].engine)
+    refused.announce(`guard`.cell[].engine.sizes.log, metrics)
+    `guard`.release()
     var pictured = Pictured.of(tables.live)
     var sized = sized_from_of(placer, ready, walked[0], now)
     for entry in sized:
@@ -278,9 +278,9 @@ def place_queued[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M: Pa
             told(committed[0], entry.host, starts, metrics)
             placed.append(entry.job.copy())
         except error:
-            guard = placer.engine()
-            job_failed(guard.cell[].engine, entry.job)
-            guard.release()
+            `guard` = placer.engine()
+            job_failed(`guard`.cell[].engine, entry.job)
+            `guard`.release()
             noted.unwritten(entry.job)
             var fields = List[LogField]()
             fields.append(LogField("job", String(entry.job.as_str())))
@@ -368,15 +368,15 @@ def write_step[C: Clock & Copyable, S: Store, I: IdSource, T: JobStarts, M: Pass
     try:
         committed = jobs.place_claimed(job, host, Booked.whole_host(), placement, capacity)
     except error:
-        var guard = placer.engine()
-        whole_job_failed(guard.cell[].engine, job)
-        guard.release()
+        var `guard` = placer.engine()
+        whole_job_failed(`guard`.cell[].engine, job)
+        `guard`.release()
         noted.unwritten(job)
         raise error.copy()
-    var guard = placer.engine()
-    whole_job_placed(guard.cell[].engine, job, host, committed[1].host_ports.copy())
-    guard.cell[].engine.room.add(host, Booked.whole_host())
-    guard.release()
+    var `guard` = placer.engine()
+    whole_job_placed(`guard`.cell[].engine, job, host, committed[1].host_ports.copy())
+    `guard`.cell[].engine.room.add(host, Booked.whole_host())
+    `guard`.release()
     told(committed[0], host, starts, metrics)
     return Optional[JobId](job^)
 
@@ -407,9 +407,9 @@ def open_to_jobs(view: HostView, now: Timestamp) -> Bool:
 
 def placer_booked_on[C: Clock & Copyable](placer: SchedPlacer[C], host: String) -> Optional[SchedResources]:
     """What the engine's scheduler books on `host`: its leases and job allocations (`SchedPlacer::booked_on`)."""
-    var guard = placer.engine()
-    var out = sched_booked(guard.cell[].engine.sched, WorkerId.new(host))
-    guard.release()
+    var `guard` = placer.engine()
+    var out = sched_booked(`guard`.cell[].engine.sched, WorkerId.new(host))
+    `guard`.release()
     return out^
 
 
@@ -422,40 +422,40 @@ def outcomes_noted[C: Clock & Copyable](placer: SchedPlacer[C]) -> OrderedMap[Jo
 
 def job_rounds[C: Clock & Copyable](placer: SchedPlacer[C]) -> UInt64:
     """How many placement rounds the walks over the queued jobs have run in the engine built last: a job with no host left to try runs none (`SchedPlacer::job_rounds`)."""
-    var guard = placer.engine()
-    var out = guard.cell[].engine.job_rounds
-    guard.release()
+    var `guard` = placer.engine()
+    var out = `guard`.cell[].engine.job_rounds
+    `guard`.release()
     return out
 
 
 def waiting[C: Clock & Copyable](placer: SchedPlacer[C]) -> Int:
     """How many operations wait in the engine's scheduler: a job a pass did not place leaves none behind, so none holds or marks a host (`SchedPlacer::waiting`)."""
-    var guard = placer.engine()
-    var out = queued_len(guard.cell[].engine.sched)
-    guard.release()
+    var `guard` = placer.engine()
+    var out = queued_len(`guard`.cell[].engine.sched)
+    `guard`.release()
     return out
 
 
 def last_walk[C: Clock & Copyable](placer: SchedPlacer[C]) -> LastWalk:
     """What the last walk of the queued jobs held and backfilled (`SchedPlacer::last_walk`)."""
-    var guard = placer.engine()
-    var out = guard.cell[].engine.walk_notes.last_walk()
-    guard.release()
+    var `guard` = placer.engine()
+    var out = `guard`.cell[].engine.walk_notes.last_walk()
+    `guard`.release()
     return out^
 
 
 def memory_terms[C: Clock & Copyable](placer: SchedPlacer[C], host: HostId) -> Optional[List[Tuple[JobId, JobCurve]]]:
     """Each job of `host`'s memory sum as the last walk ended, in the sum's order (its live jobs, then the walk's placements), with what the sum charges it from the walk on: its term's curve, the readings' correction left out. None when the last walk had no memory sum of `host` (`SchedPlacer::memory_terms`)."""
-    var guard = placer.engine()
+    var `guard` = placer.engine()
     var out = Optional[List[Tuple[JobId, JobCurve]]]()
-    var at = guard.cell[].engine.remaining.charges.index_of(host)
+    var at = `guard`.cell[].engine.remaining.charges.index_of(host)
     if at >= 0:
-        ref charge = guard.cell[].engine.remaining.charges.value_ref(at)
+        ref charge = `guard`.cell[].engine.remaining.charges.value_ref(at)
         var ids = charge.job_ids()
         var curves = charge.curves()
         var terms = List[Tuple[JobId, JobCurve]]()
         for i in range(len(ids)):
             terms.append((ids[i].copy(), curves[i].copy()))
         out = Optional[List[Tuple[JobId, JobCurve]]](terms^)
-    guard.release()
+    `guard`.release()
     return out^

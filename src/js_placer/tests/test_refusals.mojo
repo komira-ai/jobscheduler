@@ -90,9 +90,9 @@ def _refusal(kind: RefusalKind, counted: UInt64, new: UInt64, limit: UInt64) -> 
 # A placer over the host `a` of 8 cores and `memory` bytes that says its lines to `log`, with `a` heard.
 def _placer(memory: UInt64, log: PlaceLog) raises -> SchedPlacer[ManualClock]:
     var placer = SchedPlacer[ManualClock](Settings(), ManualClock())
-    var guard = placer.engine()
-    guard.cell[].engine.sizes.log = log.copy()
-    guard.release()
+    var `guard` = placer.engine()
+    `guard`.cell[].engine.sizes.log = log.copy()
+    `guard`.release()
     var caps = TextMap()
     _ = caps.insert("arch", "x86_64")
     placer.host_up(host("a"), Shape.new(Resources.new(8_000, memory, 0, Optional[String]()), caps^))
@@ -240,7 +240,7 @@ def test_a_host_full_by_memory_bookings_is_refused_for_memory_and_says_so() rais
     var logged = log.taken()
     var summary = _with(logged, "a host refused queued jobs in this pass")
     assert_equal(len(summary), 1, String("\n").join(logged))
-    var at_refusals = summary[0].find("refusals=")
+    var at_refusals = summary[0].find("refusals=").or_else(-1)
     assert_true(at_refusals >= 0, summary[0])
     assert_equal(
         String(summary[0][byte = at_refusals + 9 :]),

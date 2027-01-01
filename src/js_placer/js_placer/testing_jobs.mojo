@@ -135,11 +135,11 @@ struct Rig(Movable):
         self.placer = SchedPlacer[ManualClock](Settings(), self.clock.copy())
         self.tables = Tables()
         var candidates = every(held)
-        var guard = self.placer.engine()
+        var `guard` = self.placer.engine()
         for candidate in candidates:
-            host_up(guard.cell[].engine, candidate.host, candidate.shape, at(0))
-        sync_jobs(guard.cell[].engine, occupy(self.tables, candidates), List[JobId]())
-        guard.release()
+            host_up(`guard`.cell[].engine, candidate.host, candidate.shape, at(0))
+        sync_jobs(`guard`.cell[].engine, occupy(self.tables, candidates), List[JobId]())
+        `guard`.release()
 
     def __init__(out self, *, var clock: ManualClock, var placer: SchedPlacer[ManualClock], var tables: Tables):
         """A rig of the parts given."""
@@ -154,7 +154,7 @@ struct Rig(Movable):
         var cfg = Settings()
         cfg.backfill = Backfill.enforced(UInt64(86_400) * 1_000_000_000)
         var placer = SchedPlacer[ManualClock](cfg^, clock.copy())
-        var guard = placer.engine()
+        var `guard` = placer.engine()
         for name in ["a", "b"]:
             var caps = TextMap()
             if name == "a":
@@ -163,8 +163,8 @@ struct Rig(Movable):
             _ = caps.insert("arch", "x86_64")
             var cores = UInt64(8) if name == "a" else UInt64(32)
             var resources = Resources.new(cores * 1000, cores * (UInt64(2) << 30), 0, Optional[String]())
-            host_up(guard.cell[].engine, host(name), Shape.new(resources^, caps^), at(0))
-        guard.release()
+            host_up(`guard`.cell[].engine, host(name), Shape.new(resources^, caps^), at(0))
+        `guard`.release()
         return Self(clock=clock^, placer=placer^, tables=Tables())
 
     @staticmethod
@@ -174,15 +174,15 @@ struct Rig(Movable):
         var names = List[String]()
         names.append("a")
         names.append("b")
-        var guard = rig.placer.engine()
+        var `guard` = rig.placer.engine()
         for i in range(len(names)):
             var caps = TextMap()
             for entry in reports[i]:
                 _ = caps.insert(entry[0], entry[1])
             _ = caps.insert("arch", "x86_64")
             var resources = Resources.new(8000, UInt64(16) << 30, 0, Optional[String]())
-            host_up(guard.cell[].engine, host(names[i]), Shape.new(resources^, caps^), at(0))
-        guard.release()
+            host_up(`guard`.cell[].engine, host(names[i]), Shape.new(resources^, caps^), at(0))
+        `guard`.release()
         return rig^
 
     @staticmethod

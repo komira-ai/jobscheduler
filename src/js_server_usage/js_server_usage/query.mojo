@@ -248,7 +248,7 @@ def parse_query(query: Optional[String]) raises ApiError -> QueryRange:
         return QueryRange(from_minute, to_minute)
     var pairs = _pairs(query.value())
     for i in range(len(pairs)):
-        var eq = pairs[i].find("=")
+        var eq = pairs[i].find("=").or_else(-1)
         if eq < 0:
             raise ApiError.bad_request(String(BAD_QUERY))
         var name = String(pairs[i][byte=0:eq])

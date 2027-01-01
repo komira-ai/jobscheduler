@@ -183,7 +183,7 @@ def test_a_prune_whose_claim_fails_deletes_nothing_and_says_so() raises:
         sink.prune(late)
     except e:
         failed = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(failed)
     flaky.set_fail_batch(False)
     assert_equal(len(sink.node_rows(host("h1"), 0, 200, 100)), 1)

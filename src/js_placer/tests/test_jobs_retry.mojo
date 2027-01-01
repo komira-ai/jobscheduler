@@ -405,10 +405,10 @@ struct Farm(Movable):
         self.clock = ManualClock()
         self.placer = SchedPlacer[ManualClock](Settings(), self.clock.copy())
         self.tables = Tables()
-        var guard = self.placer.engine()
+        var `guard` = self.placer.engine()
         for name in ["a", "b"]:
-            host_up(guard.cell[].engine, host(name), candidate(name, List[UInt64]()).shape, at(0))
-        guard.release()
+            host_up(`guard`.cell[].engine, host(name), candidate(name, List[UInt64]()).shape, at(0))
+        `guard`.release()
 
     # A pass at `now_ms` on both clocks, over the hosts `open` (each of `fenced` reporting `start-fence`): the jobs it placed.
     def pass_(mut self, now_ms: UInt64, open: List[String], fenced: List[String]) raises -> List[JobId]:

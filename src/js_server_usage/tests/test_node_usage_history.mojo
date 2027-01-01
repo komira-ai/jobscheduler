@@ -78,7 +78,7 @@ def test_a_store_that_refuses_writes_fails_the_history_write_and_prune() raises:
         r.sink.allocation_ended(ended_row(2, 5))
     except e:
         refused = True
-        assert_true(e.text.find("boom") >= 0)
+        assert_true(e.text.find("boom").or_else(-1) >= 0)
     assert_true(refused)
     var day_90 = 90 * MINUTES_PER_DAY
     var failed = False

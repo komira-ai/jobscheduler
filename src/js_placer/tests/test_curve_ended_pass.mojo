@@ -58,9 +58,9 @@ def _placer() raises -> PassRig:
     # longer than the store's clock may run before `NOW_MS`.
     var rig = PassRig(Curves.On, CurveSettings())
     var scratch = Tables()
-    var guard = rig.placer.engine()
-    teach(guard.cell[].engine.sizes, scratch, "compile", 24, busy_until(200, 64, 240))
-    guard.release()
+    var `guard` = rig.placer.engine()
+    teach(`guard`.cell[].engine.sizes, scratch, "compile", 24, busy_until(200, 64, 240))
+    `guard`.release()
     return rig^
 
 
@@ -108,18 +108,18 @@ def _queue(rig: PassRig, id: String, cpu: UInt64) raises:
 
 def _sum(rig: PassRig) raises -> List[String]:
     # The sum of `a` as the last walk began: now, and 60 s ahead.
-    var guard = rig.placer.engine()
-    var table = guard.cell[].engine.book.tables.get(host("a")).value().copy()
-    guard.release()
+    var `guard` = rig.placer.engine()
+    var table = `guard`.cell[].engine.book.tables.get(host("a")).value().copy()
+    `guard`.release()
     return figures(Int(table.total_at(0)), Int(table.total_at(60_000)))
 
 
 def _read(rig: PassRig, used: UInt64) raises:
     # `a` is read twice, the newest window 5 s long and closed at `NOW_MS`, with `used` millicores busy over it.
-    var guard = rig.placer.engine()
-    heard(guard.cell[].engine, host("a"), Optional[NodeLoad](reading(1, 0)), at(NOW_MS - 5_000))
-    heard(guard.cell[].engine, host("a"), Optional[NodeLoad](reading(2, used)), at(NOW_MS))
-    guard.release()
+    var `guard` = rig.placer.engine()
+    heard(`guard`.cell[].engine, host("a"), Optional[NodeLoad](reading(1, 0)), at(NOW_MS - 5_000))
+    heard(`guard`.cell[].engine, host("a"), Optional[NodeLoad](reading(2, used)), at(NOW_MS))
+    `guard`.release()
 
 
 @fieldwise_init
@@ -288,9 +288,9 @@ def test_a_releasing_job_its_host_has_not_reported_ended_stays_charged() raises:
 
 
 def _charged(rig: PassRig) raises -> List[String]:
-    var guard = rig.placer.engine()
-    var table = table_of(guard.cell[].engine, host("a"), at(NOW_MS))
-    guard.release()
+    var `guard` = rig.placer.engine()
+    var table = table_of(`guard`.cell[].engine, host("a"), at(NOW_MS))
+    `guard`.release()
     return figures(Int(table.total_at(0)), Int(table.total_at(60_000)))
 
 
@@ -329,9 +329,9 @@ def test_an_ended_jobs_record_is_read_again_until_its_end_is_found() raises:
     assert_texts(_charged(rig), figures(0, 0))
     assert_equal(_reads(rig, releasing), 0)
     assert_texts(_charged(rig), figures(0, 0))
-    var guard = rig.placer.engine()
-    assert_equal(guard.cell[].engine.book.live.get(JobId.parse("ends")).value().memory_bytes, 64 * MIB)
-    guard.release()
+    var `guard` = rig.placer.engine()
+    assert_equal(`guard`.cell[].engine.book.live.get(JobId.parse("ends")).value().memory_bytes, 64 * MIB)
+    `guard`.release()
     _ = rig.tables.jobs.free(JobId.parse("ends"), EndReason.Exited)
     var row = rig.tables.jobs.get_allocation(JobId.parse("ends")).value().copy()
     assert_equal(_reads(rig, row), 0)

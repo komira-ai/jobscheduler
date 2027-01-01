@@ -101,8 +101,8 @@ def test_a_container_start_names_its_platform_only_in_the_spellings_agents_decod
     job.spec.constraints.os = Optional[String]("linux")
     job.spec.constraints.arch = Optional[String]("x86_64")
     var start = build(job, made[1], allow_list())
-    assert_true(start.encode().find('"os":"linux"') >= 0)
-    assert_true(start.encode().find('"arch":"x86_64"') >= 0)
+    assert_true(start.encode().find('"os":"linux"').or_else(-1) >= 0)
+    assert_true(start.encode().find('"arch":"x86_64"').or_else(-1) >= 0)
 
     job.spec.constraints.os = Optional[String]("Linux")
     job.spec.constraints.arch = Optional[String]("amd64")
@@ -116,7 +116,7 @@ def test_a_container_start_names_its_platform_only_in_the_spellings_agents_decod
     var alias = build(job, made[1], allow_list())
     assert_true(alias.os.value() == Os.Linux, msg="linux aarch64")
     assert_true(alias.arch.value() == Arch.Arm64, msg="linux aarch64")
-    assert_true(alias.encode().find('"arch":"arm64"') >= 0, msg="linux aarch64")
+    assert_true(alias.encode().find('"arch":"arm64"').or_else(-1) >= 0, msg="linux aarch64")
 
 
 def main() raises:

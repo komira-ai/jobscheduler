@@ -254,46 +254,46 @@ struct SchedPlacer[C: Clock & Copyable](Placer, Copyable, Movable):
 
     def with_profile_budget(var self, budget: ProfileBudget) -> Self:
         """The placer with the profile budget `budget` (`with_profile_budget`)."""
-        var guard = self.engine()
-        set_profile_budget(guard.cell[].engine.sizes, budget)
-        guard.release()
+        var `guard` = self.engine()
+        set_profile_budget(`guard`.cell[].engine.sizes, budget)
+        `guard`.release()
         return self^
 
     def curve_view(self) -> Optional[CurveView]:
         """What `/metrics` reads of the curve mode (`curve_view`)."""
-        var guard = self.engine()
-        var out = engine_curve_view(guard.cell[].engine)
-        guard.release()
+        var `guard` = self.engine()
+        var out = engine_curve_view(`guard`.cell[].engine)
+        `guard`.release()
         return out^
 
     def telemetry(self) -> Telemetry:
         """What `/metrics` reads of the placement (`telemetry`)."""
-        var guard = self.engine()
-        var out = engine_telemetry(guard.cell[].engine)
-        guard.release()
+        var `guard` = self.engine()
+        var out = engine_telemetry(`guard`.cell[].engine)
+        `guard`.release()
         return out^
 
     def memory_shadow_view(self) -> Optional[MemoryShadowView]:
         """What `/metrics` reads of the memory shadow (`memory_shadow_view`)."""
-        var guard = self.engine()
-        var out = engine_memory_shadow_view(guard.cell[].engine)
-        guard.release()
+        var `guard` = self.engine()
+        var out = engine_memory_shadow_view(`guard`.cell[].engine)
+        `guard`.release()
         return out^
 
     def engine(self) -> EngineGuard:
         """The engine, under its lock, told first of the registry's calls that found it held (`engine`). The lock is let go when the guard is dropped."""
         self.cell[].engine_lock.lock()
-        var guard = EngineGuard(self.cell.copy())
+        var `guard` = EngineGuard(self.cell.copy())
         self._caught_up()
-        return guard^
+        return `guard`^
 
     def free_engine(self) -> Optional[EngineGuard]:
         """The engine, under its lock and told of the kept calls, when no one holds it; none, without waiting, while a pass does (`free_engine`)."""
         if not self.cell[].engine_lock.try_lock():
             return Optional[EngineGuard]()
-        var guard = EngineGuard(self.cell.copy())
+        var `guard` = EngineGuard(self.cell.copy())
         self._caught_up()
-        return Optional[EngineGuard](guard^)
+        return Optional[EngineGuard](`guard`^)
 
     def _caught_up(self):
         """The engine, which the caller holds, told of the calls kept for it, in the order they came, each counted as it is told when it answers that it changed something (`caught_up`). A pass reads the count after the engine is caught up (`seen_now`), so a kept call is counted before it or after it, never missed."""
@@ -342,11 +342,11 @@ struct SchedPlacer[C: Clock & Copyable](Placer, Copyable, Movable):
     def host_seen(self, host: HostId, shape: Shape):
         """`host`, booked as `shape`, is one a pass may offer jobs although its hello may have been taken by another server: the engine is told of it as at a hello when it does not know the host booked as `shape`, and the change is counted then only (`host_seen`)."""
         var now = self.now()
-        var guard = self.engine()
-        var known = guard.cell[].engine.knows(host, shape)
+        var `guard` = self.engine()
+        var known = `guard`.cell[].engine.knows(host, shape)
         if not known:
-            engine_host_up(guard.cell[].engine, host, shape, now)
-        guard.release()
+            engine_host_up(`guard`.cell[].engine, host, shape, now)
+        `guard`.release()
         if not known:
             self._count_change()
 
@@ -416,16 +416,16 @@ struct SchedPlacer[C: Clock & Copyable](Placer, Copyable, Movable):
 
     def load_of(self, host: String) -> Optional[LoadView]:
         """The scheduler's load view of the host named `host` (`load_of`): what the engine charges it by its load; none for a host that is no worker of the engine."""
-        var guard = self.engine()
-        var out = engine_load_of(guard.cell[].engine, host)
-        guard.release()
+        var `guard` = self.engine()
+        var out = engine_load_of(`guard`.cell[].engine, host)
+        `guard`.release()
         return out^
 
     def hosts_kept(self) -> Int:
         """How many hosts the engine keeps (`hosts_kept`)."""
-        var guard = self.engine()
-        var out = engine_hosts_kept(guard.cell[].engine)
-        guard.release()
+        var `guard` = self.engine()
+        var out = engine_hosts_kept(`guard`.cell[].engine)
+        `guard`.release()
         return out
 
     # Each call is made under the registry's lock and never waits for the

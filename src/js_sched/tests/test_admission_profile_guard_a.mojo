@@ -25,7 +25,7 @@
 from std.testing import assert_equal, assert_true
 
 from js_sched.admission.config import LoadConfig
-from js_sched.admission.guard import RunsLeft
+from js_sched.admission.`guard` import RunsLeft
 from js_sched.scheduler.ids import unplace
 from js_sched.scheduler.view import load_counters, shape_demoted_runs
 from js_sched.testing_load import (

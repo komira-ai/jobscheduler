@@ -95,6 +95,15 @@ mojo_library(
         "komira//src/zlib:zlib",
         "komira//third_party/s2n-tls:s2n",
     ],
+    # The Postgres test of test_job_sizes_busy.mojo stages the PostgreSQL build its server runs as `postgres`
+    # (src/js_state_testdb).
+    test_data = {
+        "tests/test_job_sizes_busy.mojo": {"postgres": "//src/js_state_testdb:postgres"},
+    },
+    # The test server of that test, with what it builds on beyond `deps`.
+    test_deps = [
+        "//src/js_state_testdb:js_state_testdb",
+    ],
     test_srcs = [
         "tests/test_admission.mojo",
         "tests/test_alloc.mojo",
@@ -122,6 +131,7 @@ mojo_library(
         "tests/test_history_trim.mojo",
         "tests/test_host_starts.mojo",
         "tests/test_job_sizes.mojo",
+        "tests/test_job_sizes_busy.mojo",
         "tests/test_job_sizes_placed.mojo",
         "tests/test_jobs_cost.mojo",
         "tests/test_jobs_place.mojo",

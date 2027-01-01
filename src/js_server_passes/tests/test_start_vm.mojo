@@ -59,8 +59,8 @@ def test_a_vm_job_starts_as_kind_vm_with_its_guest_image_and_its_booking() raise
     assert_equal(start.booked.memory_bytes, UInt64(1) << 30)
     start.validate()
     start.require_pinned()
-    assert_true(start.encode().find('"kind":"vm"') >= 0)
-    assert_true(start.encode().find('"image":"' + guest().as_str() + '"') >= 0)
+    assert_true(start.encode().find('"kind":"vm"').or_else(-1) >= 0)
+    assert_true(start.encode().find('"image":"' + guest().as_str() + '"').or_else(-1) >= 0)
 
 
 def test_a_vm_jobs_outputs_are_sent_in_its_start() raises:
