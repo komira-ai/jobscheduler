@@ -78,6 +78,7 @@ mod conn;
 #[cfg(feature = "test-database")]
 mod database;
 mod extension;
+mod hold;
 mod listen;
 mod not_up;
 mod pending;
@@ -108,6 +109,7 @@ pub use conn::{Conn, sent_on_this_thread};
 #[cfg(feature = "test-database")]
 pub use database::{TestDatabase, test_database, test_database_with};
 pub use extension::{ExtensionPool, Loan, store_error};
+pub use hold::{HOLD_BOUNDS, HeadHolds, SLOW_HOLD};
 pub use listen::{Heard, Listener};
 pub use not_up::OpenError;
 pub use pending::Pending;
