@@ -10,16 +10,18 @@ use js_types::{Capabilities, HostId, Shape};
 use super::*;
 
 /// Jobs that between them record every kind of capability a job can ask a host for but an
-/// accelerator's (a host's accelerator is its shape's, not a report key) and a guest image's
-/// (the VM tests walk it): a Linux job with the FUSE device, a provider's layer (so
-/// `layered-rootfs`, a `mount-provider.<name>` and `exec=container`), an ISA level, a least OS
-/// version and an Xcode build; and a native macOS job with Unix sockets and mounts.
+/// accelerator's (a host's accelerator is its shape's, not a report key), a guest image's (the
+/// VM tests walk it) and an ISA level's (placement reads a host's level from its
+/// `cpu.features` alone, which a shape, one value per key, does not list, so no host of a
+/// shape meets an `isaLevel` at placement, nor, asking as placement does, at admission): a
+/// Linux job with the FUSE device, a provider's layer (so `layered-rootfs`, a
+/// `mount-provider.<name>` and `exec=container`), a least OS version and an Xcode build; and a
+/// native macOS job with Unix sockets and mounts.
 fn asking_all() -> Vec<v1::JobSpec> {
     let linux = v1::JobSpec {
         constraints: Some(v1::Constraints {
             os: "linux".to_owned(),
             arch: "x86_64".to_owned(),
-            isa_level: "x86-64-v3".to_owned(),
             os_version: "26".to_owned(),
             xcode: "16C5032a".to_owned(),
             fuse_device: true,
@@ -70,7 +72,6 @@ fn admission_asks_a_host_for_every_capability_placement_asks() {
                 "arch",
                 "exec",
                 "fuse-device",
-                "isa_level",
                 "layered-rootfs",
                 "mount-provider.cache",
                 "os",

@@ -132,16 +132,6 @@ async fn assert_refused(h: &Harness, id: &str, body: &Value, why: &str) {
     assert_eq!(job_of(h, id).await.status, 404, "{why}");
 }
 
-/// Asserts that submitting `body` is admitted (queued) and that the tick leaves the job `id`
-/// queued, placed on no host.
-async fn assert_unplaced(h: &Harness, id: &str, body: &Value, why: &str) {
-    let reply = submit(h, body).await;
-    assert_eq!(reply.status, 201, "{why}: {}", reply.body);
-    let read = job_of(h, id).await.json();
-    assert_eq!(read["job"]["state"], "JOB_STATE_QUEUED", "{why}: {read}");
-    assert_eq!(read["job"].get("hostId"), None, "{why}");
-}
-
 /// Asserts that a job asking for `gpus` and `gpuClass` only (the body of today) is placed
 /// on a host of eight `nvidia-a100-sxm4-80gb` when its class is that full spelling and when
 /// it is the family `nvidia-a100`, and is refused when it names another family, the 40 GiB
@@ -224,9 +214,10 @@ async fn gpus_counted_with_no_class_are_a_400_naming_the_field() {
 
 /// Asserts that a host of an old agent whose class the alias table does not know
 /// (`nvidia-zz9000`, eight devices of 40 GiB) is placed for a `constraints.accelerator` of
-/// that model with 40 GiB per device and left queued, placed on no host, for 41 GiB, and that a
-/// `nvidia-zz9000` job through `gpus` and `gpuClass` is placed too. Catches the measured
-/// memory of the devices being lost between the hello and placement.
+/// that model with 40 GiB per device and refused `no-capable-host` for 41 GiB, which placement
+/// would never place there (and no provider offers the model), and that a `nvidia-zz9000` job
+/// through `gpus` and `gpuClass` is placed too. Catches the measured memory of the devices
+/// being lost between the hello and placement, and a job admitted that then waits for ever.
 #[tokio::test]
 async fn the_measured_memory_of_an_unknown_model_decides_placement() {
     let hello = old_hello("nvidia-zz9000", 40);
@@ -238,7 +229,7 @@ async fn the_measured_memory_of_an_unknown_model_decides_placement() {
     let h = serve("accel_zz_fits", "nvidia-zz9000", &hello).await;
     assert_placed(&h, "zz-40", &ask("zz-40", 40), "40 GiB").await;
     let h = serve("accel_zz_over", "nvidia-zz9000", &hello).await;
-    assert_unplaced(&h, "zz-41", &ask("zz-41", 41), "41 GiB").await;
+    assert_refused(&h, "zz-41", &ask("zz-41", 41), "41 GiB").await;
     let h = serve("accel_zz_class", "nvidia-zz9000", &hello).await;
     let body = job("zz-class", Some((4, "nvidia-zz9000")), None);
     assert_placed(&h, "zz-class", &body, "class only").await;

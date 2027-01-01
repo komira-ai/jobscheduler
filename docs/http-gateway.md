@@ -585,11 +585,17 @@ answer from what the commit returned; neither holds anything of its own outside 
 3. **Admission**, only for a job that would be made: a job that no registered host (busy and
    silent hosts count, tainted and departing hosts do not) and no catalog of the pool's
    launching provider could ever serve is refused `no-capable-host`, and nothing is
-   recorded. A host counts only when its report has every capability the job records, as
-   placement matches them: `fuse-device` for `constraints.fuseDevice`, `unix-sockets` and
-   `local-mounts` for a native job's `native`, its `xcode` build, `layered-rootfs` for layers,
-   mounts or host ports, and the rest; a job one of them rules out on every host would wait
-   for ever, so it is refused. A VM job counts only a host that reports `vm.slots` of at least 1 and its
+   recorded. A host counts only when the shape it is placed on has every capability the job
+   records, as placement matches them: `fuse-device` for `constraints.fuseDevice`,
+   `unix-sockets` and `local-mounts` for a native job's `native`, its `xcode` build,
+   `layered-rootfs` for layers, mounts or host ports, its accelerator's model and memory per
+   device, and the rest; a job one of them rules out on every host would wait for ever, so it
+   is refused. A host of a pool that does not place by hello is placed on the pool's
+   capabilities with only the keys the registry takes from every hello (its accelerator,
+   `os_version`, memory cap, swap and memory compression, Unix sockets, mounts, VM mounts, VM
+   slots and guest images), so such a pool names `fuse-device = "true"` in its capabilities for
+   its hosts to take FUSE jobs. A job that names `isaLevel` is refused too: placement reads a
+   host's level from its CPU features, which no host's shape lists. A VM job counts only a host that reports `vm.slots` of at least 1 and its
    image's digest in `vm.image`; when no host that is not departing does, the refusal's
    gRPC detail names that digest, as in
    `no host and no catalog could ever serve the job: no host reports a VM slot and the guest image sha256:<hex>`,
