@@ -1,0 +1,84 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_test")
+
+# The crun lease of //src/js_agent_crun on a real host: a lease made in a scratch cgroup below the process's own, started
+# under a real `crun` and supervisor, read, stopped and removed, with the ledger and the cgroup empty at the end
+# (docs/design/mojo-jobscheduler.md, section 2.3, step J17). It needs root, `crun`, a writable cgroup v2 and three
+# programs a Mojo build cannot make yet (the Rust init has no musl target, komira-ai/buildrules#179): the init, the
+# agent binary the supervisor runs, and a static program for the image. A run that is not given them, or whose host
+# lacks one of the rest, prints why and passes without making anything.
+#
+# It is a named target the farm runs on a release commit and no pull request runs it: it is in no filegroup of the root
+# BUCK file (`:mojo` and `:ci` name libraries and their own tests only), and no workflow names it.
+#   buck2 test //src/js_agent_crun/integration:crun_lease_integration -- --test-arg --init=<init> \
+#       --test-arg --daemon=<agent binary> --test-arg --program=<static program>
+mojo_test(
+    name = "crun_lease_integration",
+    srcs = ["test_crun_lease.mojo"],
+    # cgroup v2 and crun are Linux's.
+    target_compatible_with = ["prelude//os/constraints:linux"],
+    # The library and the full transitive closure below it.
+    deps = [
+        "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_crun:js_agent_crun",
+        "//src/js_client:js_client",
+        "//src/js_contain:js_contain",
+        "//src/js_job_surface:js_job_surface",
+        "//src/js_proto:js_proto",
+        "//src/js_supervise:js_supervise",
+        "//src/js_types:js_types",
+        "//src/js_wire:js_wire",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/cgroup:cgroup",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/connect:connect",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
+        "komira//src/fs:fs",
+        "komira//src/grpc:grpc",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/hostkeeper_hook:hostkeeper_hook",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/http_server:http_server",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/macos_sys:macos_sys",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/oci_runtime:oci_runtime",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/retry:retry",
+        "komira//src/runtime_paths:runtime_paths",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/supervisor:supervisor",
+        "komira//src/sync:sync",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+        "komira//third_party/s2n-tls:s2n",
+    ],
+)

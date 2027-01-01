@@ -1,3 +1,48 @@
 load("//:buildrules.bzl", "cargo_package")
 
 cargo_package(path = ".")
+
+# The seccomp profile of the crun containers, which the Mojo package src/js_contain compares its embedded copy to (its
+# `test_data`); exported by reference, so it stays at its path.
+export_file(
+    name = "src/oci/seccomp.json",
+    src = "src/oci/seccomp.json",
+    mode = "reference",
+    visibility = ["//src/js_contain:"],
+)
+
+# The golden `config.json` of a contained job given `/dev/fuse` alone, which the Mojo package src/js_contain writes the
+# same bytes as (its `test_data`); exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/oci-action-config-fuse-device.golden.json",
+    src = "tests/fixtures/oci-action-config-fuse-device.golden.json",
+    mode = "reference",
+    visibility = ["//src/js_contain:"],
+)
+
+# The golden `config.json` of a contained job given `/dev/fuse` and `CAP_SYS_ADMIN`, which the Mojo package src/js_contain
+# writes the same bytes as (its `test_data`); exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/oci-action-config-fuse.golden.json",
+    src = "tests/fixtures/oci-action-config-fuse.golden.json",
+    mode = "reference",
+    visibility = ["//src/js_contain:"],
+)
+
+# The golden `config.json` of a contained job, which the Mojo package src/js_contain writes the same bytes as (its
+# `test_data`); exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/oci-action-config.golden.json",
+    src = "tests/fixtures/oci-action-config.golden.json",
+    mode = "reference",
+    visibility = ["//src/js_contain:"],
+)
+
+# The golden `config.json` of a host job, which the Mojo package src/js_contain writes the same bytes as (its
+# `test_data`); exported by reference, so it stays at its path.
+export_file(
+    name = "tests/fixtures/oci-host-config.golden.json",
+    src = "tests/fixtures/oci-host-config.golden.json",
+    mode = "reference",
+    visibility = ["//src/js_contain:"],
+)

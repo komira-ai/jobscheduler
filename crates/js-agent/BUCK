@@ -11,6 +11,16 @@ export_file(
     visibility = ["//images/vm-guest:"],
 )
 
+# The sidecars of the crun ledger (each file a sidecar in the bytes one of the two agents writes, and the README that
+# says which and how the `@ROOT@` placeholder in their paths is replaced), which src/crun/ledger_fixture_tests.rs and the
+# Mojo tests of src/js_agent_crun (test_data there) both read; exported by reference, so the directory stays at its path.
+export_file(
+    name = "tests/fixtures/crun_ledger",
+    src = "tests/fixtures/crun_ledger",
+    mode = "reference",
+    visibility = ["//src/js_agent_crun:"],
+)
+
 # The hellos of fixture hosts (each host, its command line, and the hello the agent makes of them), which
 # tests/agent/hello_fixtures.rs and the Mojo tests of src/js_agent_host both read (test_data there); exported by
 # reference, so the directory stays at its path.
