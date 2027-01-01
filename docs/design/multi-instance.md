@@ -240,7 +240,7 @@ depend on which instance runs it or how many run it at once. Pulling from the qu
 2. **Three tools, and nothing else.** Every coordination is one of:
    - a **row lock** taken inside the deciding transaction (a `Txn` locks every key it names, in key order, and holds the lock to
      its commit: `js-state/src/postgres/tx.rs:1-25`; `Store::claim_decide` takes the commit head first and then locks the claimed
-     row `FOR UPDATE SKIP LOCKED`, deciding under both: `js-state/src/postgres/claim.rs:98`, `session.rs:155-157`);
+     row `FOR UPDATE SKIP LOCKED`, deciding under both: `js-state/src/postgres/claim.rs` (`claim_decide_in`), `session.rs:155-157`);
    - a **conditional write**: `Cond::Version` (a compare-and-set on the version read) or `Cond::Absent` (a unique key); the
      `Conflict` says who lost;
    - a **claim by advancing a due time** for periodic work (`JobStore::claim_duty`, `js-jobs/src/store/duties.rs:46`): the
@@ -299,14 +299,14 @@ and decides nothing shared). Paths are under `crates/`.
 
 | Decision | Where | How it holds | Tag |
 |---|---|---|---|
-| A transaction's preconditions hold at its commit | `js-state/src/postgres/tx.rs:1-25`, `:269`, `:420` | every key it names is locked in key order (a missing key reserved by a placeholder row), and `Cond` is judged on the locked rows | Built |
-| Revisions are minted in commit order, with no gap in the change feed | `js-state/src/postgres/tx.rs:191` (a tail), `:156` (`hold_head`) | `LOCK TABLE head` in a plain transaction's tail, so bodies run at once and tails queue; a claimed decision holds it from its start | Built |
-| A claimed row is decided by one transaction | `js-state/src/postgres/claim.rs:98`, `js-state/src/postgres/session.rs:155-157` | the commit head taken first (`hold_head`), then the claimed row `FOR UPDATE SKIP LOCKED` (a held row is skipped, never waited for); the decision's reads are what its commit finds. This serializes the decisions of every instance on the head; their bodies are short (one job, one host's rows) | Built |
+| A transaction's preconditions hold at its commit | `js-state/src/postgres/tx.rs:1-25`, `Tx::load`, `Tx::apply` | every key it names is locked in key order (a missing key reserved by a placeholder row), and `Cond` is judged on the locked rows | Built |
+| Revisions are minted in commit order, with no gap in the change feed | `js-state/src/postgres/tx.rs` `Tx::flush` (a tail), `Tx::hold_head` | `LOCK TABLE head` in a plain transaction's tail, so bodies run at once and tails queue; a claimed decision holds it from its start | Built |
+| A claimed row is decided by one transaction | `js-state/src/postgres/claim.rs` (`claim_decide_in`), `js-state/src/postgres/session.rs:155-157` | the commit head taken first (`hold_head`), then the claimed row `FOR UPDATE SKIP LOCKED` (a held row is skipped, never waited for); the decision's reads are what its commit finds. This serializes the decisions of every instance on the head; their bodies are short (one job, one host's rows) | Built |
 | A schema migration is applied once by racing installers | `js-state/src/postgres/schema.rs:80` | `pg_advisory_xact_lock` inside the applying transaction, version re-read under it; the server itself only judges the schema | Built |
 | The job store's schema row is written once | `js-jobs/src/store.rs:227-235` | `Cond::Absent`; a conflict re-reads the row | Built |
 | The index backfill and the boot raise of deadlines at open | `js-lease-server/src/job_store.rs` (`booted`), `js-jobs/src/store/index.rs` (`backfill_indexes`), `js-jobs/src/store/ending.rs` (`raise_at_boot`) | each row in a transaction of its own at `Cond::Version`, many to a store batch; a row another instance beat is read again and decided again alone, so the open is one pass whatever the other instance writes; a raise is a max, so a second start only delays deadlines | Built |
 | The first start imports the files beside the state file once | `js-lease-server/src/store/import.rs:99-123` | marker and rows `Cond::Absent` in one transaction, so one import wins; the loser's `Conflict` reads the marker again and starts (the files named stale), and refuses its start only while the marker is still absent | Built (G11) |
-| Row expiry (TTL) | `js-state/src/postgres/tx.rs:146`, `:289` | judged on the database clock inside each transaction | Built |
+| Row expiry (TTL) | `js-state/src/postgres/tx.rs` `Tx::begin`, `Tx::load` | judged on the database clock inside each transaction | Built |
 | Feed trim | `js-lease-server/src/job_pass.rs:242`, `js-lease-server/src/job_store/feed_trim.rs:44` | a duty claimed per period; a trim by absolute revision is idempotent | Built |
 | An unreachable database | `js-lease-server/src/job_pass.rs:190`, `:225`, `js-lease-server/src/store_health.rs` | every store call fails and nothing is decided; a hello's binding read or write or a taint's write answers `503`, a listing's commit `500` `state-write-failed` (`js-lease-server/src/agent_api.rs:366`, `:396`, `:666-669`), both retried by the agent | Built |
 | `Store::now` when the database cannot be read | `js-state/src/postgres/mod.rs:920-931` | fails with the read's error (`Store::now` returns `Result<StoreTime, StoreError>`, `js-state/src/store.rs:121`); the `js-jobs` writes that stamp rows from it (`js-jobs/src/store.rs:343`, `:491`, `ending.rs:62`, `:147`) fail with it and write nothing | Built (#938) |

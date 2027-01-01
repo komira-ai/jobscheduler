@@ -22,15 +22,18 @@ use crate::clock::{Clock, StoreTime};
 use crate::named::TxnName;
 
 /// The longest a transaction holds the commit head before its end logs a WARN line. A healthy
-/// tail holds it for a few statements and the commit's flush, a few milliseconds; the pool's
-/// eight connections are all taken by writers queued behind a holder within about a second of
-/// it, and callers then fail with "state store busy" after their checkout wait. A hold past a
-/// second is therefore one that can start such a burst, and there are few enough of them that
-/// each can be logged.
+/// tail holds it for a few statements and the commit's flush, a few milliseconds. While one
+/// transaction holds it every other writer queues behind it, each on a connection of the pool
+/// (eight by default, [`super::PostgresConfig::DEFAULT_MAX_CONNECTIONS`]); at the job server's
+/// write rate a hold of a second is enough to take them all, and the callers that find none
+/// free fail with "state store busy" after their checkout wait. A hold past a second is chosen
+/// as the one worth naming, and there are few enough of them that each can be logged. The log
+/// line's words ("longer than a second"), the help of `js_store_head_hold_seconds` and its row
+/// in `docs/design/configuration.md` say this value, and change with it.
 pub const SLOW_HOLD: Duration = Duration::from_secs(1);
 
 /// The upper bounds, inclusive, of the buckets [`PostgresStore::head_holds`] counts holds in:
-/// from 5 ms, a healthy tail, to 10 s, the checkout wait of the pool.
+/// from 5 ms, a healthy tail, to 10 s, the pool's default checkout wait ([`super::Timeouts`]).
 pub const HOLD_BOUNDS: [Duration; 11] = [
     Duration::from_millis(5),
     Duration::from_millis(10),
