@@ -193,8 +193,9 @@ placer and the replay optimised), on main at the merge of komira-ai/jobscheduler
 farm for (the `execution_time_us` of its action in the `--event-log` of `buck2 build //crates/js-cpu-replay:test`; measured
 on three runs): the evening 295, 335 and 270 s, the night 905, 929 and 867 s, the cancelled coverage compiles 286, 315
 and 255 s, the engine compiles 253, 315 and 257 s, the coverage compiles' incident 2,709 and 3,442 s (it did not run on the second); the
-made-up cases take a few seconds. Every part but the coverage compiles' incident stays under half the farm's limit of 3,000 s on an
-action; that incident does not, and on one run took longer than the limit itself. Of that incident's time, reading its file takes 9 s; teaching the placer from 02:00Z to the opening 784 s,
+made-up cases take a few seconds. The CPU incident's part, added after those runs, ran for 2,373 s on one run of the same
+build on this branch's merge of main at komira-ai/jobscheduler#1621 (the coverage compiles' incident ran 3,408 s on that run). Every part but the two incidents stays under half the farm's limit of 3,000 s on an
+action; those two do not, and the coverage compiles' incident took longer than the limit itself on two runs. Of that incident's time, reading its file takes 9 s; teaching the placer from 02:00Z to the opening 784 s,
 most of it the placer's pass; the hour from the opening at 20:00Z to the window, where each pass walks the runs the
 farm had waiting, 1,652 s; the window and its drain the rest. The part cut by time does not run faster: cut at
 21:45Z, its first half (opening at 20:00Z) ran 2,975 s and its second (opening at 20:45Z) 2,668 s, each teaching
