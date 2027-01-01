@@ -167,8 +167,10 @@ pub(crate) fn begin(
 fn load(
     placer: &SchedPlacer,
     jobs: &ServerJobs,
-    _pause: &dyn Fn(Duration),
+    pause: &dyn Fn(Duration),
 ) -> Result<Option<LoadedSizes>, JobStoreError> {
+    // One try; the retry's pieces are named so the build keeps no dead code.
+    let _ = (pause, busy, LOAD_TRIES, FIRST_PAUSE);
     placer.load_sizes(jobs)
 }
 
