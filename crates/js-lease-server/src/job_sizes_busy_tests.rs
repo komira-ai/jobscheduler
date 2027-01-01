@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use js_jobs::{Booked, JobId};
-use js_registry::Placer as _;
 use js_sched_placer::engine::jobs::NoStarts;
 use js_state::postgres::{PostgresConfig, PostgresStore, Timeouts, test_database};
 use js_state::{ManualClock, Store, StoreError};

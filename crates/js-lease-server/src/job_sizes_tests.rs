@@ -371,7 +371,7 @@ fn a_start_whose_kept_sizes_are_not_read_teaches_them_from_the_ended_jobs() {
     let sizes = begin(&placer, &jobs, &|wait| paused.lock().unwrap().push(wait));
     assert_eq!(
         *paused.lock().unwrap(),
-        Vec::new(),
+        Vec::<Duration>::new(),
         "a failure that is not busy is not read again"
     );
     assert_eq!(
