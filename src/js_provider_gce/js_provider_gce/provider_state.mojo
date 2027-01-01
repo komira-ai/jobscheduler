@@ -136,15 +136,15 @@ def _launchable_of(
         model = ProvisioningModel.Spot
     elif offer.purchase.value() != Purchase.OnDemand():
         return None
-    var slash = offer.id.find("/")
+    var slash = offer.id.find("/").or_else(-1)
     var head = offer.id if slash < 0 else String(offer.id[byte=:slash])
     var machine_type = head
     var accelerators = Optional[AttachedAccelerator]()
-    var plus = head.find("+")
+    var plus = head.find("+").or_else(-1)
     if plus >= 0:
         machine_type = String(head[byte=:plus])
         var attached = String(head[byte = plus + 1 :])
-        var x = attached.rfind("x")
+        var x = attached.rfind("x").or_else(-1)
         if x < 0:
             return None
         var count = _parse_count(String(attached[byte = x + 1 :]))

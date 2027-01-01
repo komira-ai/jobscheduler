@@ -97,10 +97,10 @@ def test_a_client_submits_reads_and_cancels_its_job() raises:
         _request(HttpMethod.post(), "/v1/jobs", body=SPEC),
     )
     assert_equal(Int(submitted.status), 201)
-    assert_true(_text(submitted).find('"id":"j1"') >= 0)
+    assert_true(_text(submitted).find('"id":"j1"').or_else(-1) >= 0)
     var read = _call(gateway, String(TOKEN_CI), _request(HttpMethod.get(), "/v1/jobs/j1"))
     assert_equal(Int(read.status), 200)
-    assert_true(_text(read).find('"state":"JOB_STATE_QUEUED"') >= 0)
+    assert_true(_text(read).find('"state":"JOB_STATE_QUEUED"').or_else(-1) >= 0)
     var cancelled = _call(gateway, String(TOKEN_CI), _request(HttpMethod.post(), "/v1/jobs/j1:cancel"))
     assert_equal(Int(cancelled.status), 200)
     var again = _call(gateway, String(TOKEN_CI), _request(HttpMethod.post(), "/v1/jobs/j1:cancel"))

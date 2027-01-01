@@ -127,7 +127,7 @@ def _count(text: String, part: String) -> Int:
     var n = 0
     var at = 0
     while True:
-        var found = text.find(part, at)
+        var found = text.find(part, at).or_else(-1)
         if found < 0:
             return n
         n += 1

@@ -86,7 +86,7 @@ except e:
     failed = e^
 assert_true(failed.value() == ApiError.answered("RequestLimitExceeded"))
 assert_true(failed.value().is_throttled())
-assert_true(String(failed.value()).find("private text") < 0)
+assert_true(String(failed.value()).find("private text").or_else(-1) < 0)
 assert_equal(len(c.script.sent()), 1)
 ```
 

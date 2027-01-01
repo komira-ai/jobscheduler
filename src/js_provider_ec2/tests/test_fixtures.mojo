@@ -102,16 +102,16 @@ def _mentions(text: String, name: String) -> Bool:
     """Whether `text` names the file `name` as a whole name, not as the end of a
     longer one."""
     var bytes = text.as_bytes()
-    var at = text.find(name)
+    var at = text.find(name).or_else(-1)
     while at >= 0:
         if at == 0 or not _is_name_byte(bytes[at - 1]):
             return True
-        at = text.find(name, at + 1)
+        at = text.find(name, at + 1).or_else(-1)
     return False
 
 
 def _bare(path: String) -> String:
-    var at = path.rfind("/")
+    var at = path.rfind("/").or_else(-1)
     if at < 0:
         return path
     return String(path[byte = at + 1 :])
@@ -166,16 +166,16 @@ def test_the_readme_rows_name_staged_files() raises:
     var readme = _read("README.md")
     var staged = _names()
     var named = 0
-    var at = readme.find("`api/")
+    var at = readme.find("`api/").or_else(-1)
     while at >= 0:
         var start = at + 1
-        var end = readme.find("`", start)
+        var end = readme.find("`", start).or_else(-1)
         assert_true(end > start)
         var path = String(readme[byte=start:end])
         if path != "api/":
             named += 1
             assert_true(path in staged, "the README names " + path + ", which is not staged")
-        at = readme.find("`api/", end)
+        at = readme.find("`api/", end).or_else(-1)
     assert_equal(named, len(staged))
 
 
@@ -279,7 +279,7 @@ def _placeholder_faults(text: String) -> List[String]:
         start = end
     var prefixes: List[String] = ["AKIA", "ASIA"]
     for prefix in prefixes:
-        var at = text.find(prefix)
+        var at = text.find(prefix).or_else(-1)
         while at >= 0:
             var key_end = at
             while (
@@ -291,7 +291,7 @@ def _placeholder_faults(text: String) -> List[String]:
             var key = String(unsafe_from_utf8=bytes[at:key_end])
             if key.byte_length() == 20 and key != _ACCESS_KEY_ID:
                 faults.append(key + " looks like an access key id")
-            at = text.find(prefix, at + 1)
+            at = text.find(prefix, at + 1).or_else(-1)
     return faults^
 
 

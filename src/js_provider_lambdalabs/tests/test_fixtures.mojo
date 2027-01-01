@@ -86,11 +86,11 @@ def _mentions(text: String, name: String) -> Bool:
     """Whether `text` names the file `name` as a whole name, not as the tail of
     a longer one."""
     var bytes = text.as_bytes()
-    var at = text.find(name)
+    var at = text.find(name).or_else(-1)
     while at >= 0:
         if at == 0 or not _is_word_byte(bytes[at - 1]):
             return True
-        at = text.find(name, at + 1)
+        at = text.find(name, at + 1).or_else(-1)
     return False
 
 
@@ -226,7 +226,7 @@ def _placeholder_faults(text: String) -> List[String]:
         start = end
     var prefixes: List[String] = ["AKIA", "ASIA"]
     for prefix in prefixes:
-        var at = text.find(prefix)
+        var at = text.find(prefix).or_else(-1)
         while at >= 0:
             var key_end = at
             while (
@@ -238,7 +238,7 @@ def _placeholder_faults(text: String) -> List[String]:
             var key = String(unsafe_from_utf8=bytes[at:key_end])
             if key.byte_length() == 20 and key != _ACCESS_KEY_ID:
                 faults.append(key + " looks like an access key id")
-            at = text.find(prefix, at + 1)
+            at = text.find(prefix, at + 1).or_else(-1)
     return faults^
 
 
@@ -348,8 +348,8 @@ def test_error_fixtures_carry_code_and_message() raises:
             continue
         var error = _json(name).get("error")
         _require(error, ["code", "message"], name)
-        assert_true(_read(name).find("CANARY-MESSAGE-TEXT") >= 0, name)
-        assert_true(_read(name).find("CANARY-SUGGESTION-TEXT") >= 0, name)
+        assert_true(_read(name).find("CANARY-MESSAGE-TEXT").or_else(-1) >= 0, name)
+        assert_true(_read(name).find("CANARY-SUGGESTION-TEXT").or_else(-1) >= 0, name)
 
 
 def main() raises:

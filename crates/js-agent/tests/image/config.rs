@@ -16,6 +16,21 @@ pub fn config_json(process: &str, layers: usize) -> String {
     )
 }
 
+/// [`config_json`] for the architecture of the host the tests run on, which the agent's verbs
+/// pull for (`x86_64` is `amd64`, `aarch64` is `arm64`).
+pub fn host_config_json(process: &str, layers: usize) -> String {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => panic!("no image architecture for a host on {other}"),
+    };
+    config_json(process, layers).replacen(
+        r#""architecture":"amd64""#,
+        &format!(r#""architecture":"{arch}""#),
+        1,
+    )
+}
+
 fn parse(process: &str) -> ImageConfig {
     ImageConfig::parse(config_json(process, 1).as_bytes()).expect("a config")
 }

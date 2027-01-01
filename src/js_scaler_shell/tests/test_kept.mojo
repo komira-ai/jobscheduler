@@ -141,14 +141,14 @@ def test_a_commit_that_fails_is_a_failed_save() raises:
         kept.save(Records())
     except e:
         failed = e.text.copy()
-    assert_true(failed.find(INJECTED) >= 0)
+    assert_true(failed.find(INJECTED).or_else(-1) >= 0)
     store[].fail_next()
     failed = String()
     try:
         kept.save_unremoved(_hosts())
     except e:
         failed = e.text.copy()
-    assert_true(failed.find(INJECTED) >= 0)
+    assert_true(failed.find(INJECTED).or_else(-1) >= 0)
     assert_false(Bool(_stored(store, RECORDS)))
     assert_false(Bool(_stored(store, UNREMOVED)))
 
@@ -163,7 +163,7 @@ def test_a_store_that_cannot_be_read_as_written_is_refused() raises:
     var refused = _refusal(store, True)
     assert_equal(refused, _missing())
     assert_true(refused.startswith("acquires/scaler/records is missing from the store"))
-    assert_true(refused.find("--boot initialise") >= 0)
+    assert_true(refused.find("--boot initialise").or_else(-1) >= 0)
     assert_equal(_refusal(store, False), "")
 
     var odd = List[UInt8]()
@@ -188,11 +188,11 @@ def test_a_store_that_cannot_be_read_as_written_is_refused() raises:
     store[].fail_read_after(1)
     var second = _refusal(store, False)
     assert_true(second.startswith("acquires/scaler/unremoved could not be read: "))
-    assert_true(second.find(INJECTED) >= 0)
+    assert_true(second.find(INJECTED).or_else(-1) >= 0)
     store[].fail_read_after(0)
     var first = _refusal(store, False)
     assert_true(first.startswith("acquires/scaler/records could not be read: "))
-    assert_true(first.find(INJECTED) >= 0)
+    assert_true(first.find(INJECTED).or_else(-1) >= 0)
 
 
 def test_the_files_keeper_writes_its_two_files() raises:
@@ -266,7 +266,7 @@ def test_commit_put_puts_one_key_whole_whatever_the_row_holds() raises:
         commit_put(store[], "acquires/scaler/x", "third")
     except e:
         failed = e.text.copy()
-    assert_true(failed.find(INJECTED) >= 0)
+    assert_true(failed.find(INJECTED).or_else(-1) >= 0)
     assert_equal(_stored(store, "acquires/scaler/x").value(), "second")
 
 

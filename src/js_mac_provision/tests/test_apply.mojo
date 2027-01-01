@@ -108,7 +108,7 @@ def test_a_flags_file_loads_the_agents_anchor_and_then_reloads_nothing() raises:
     var load = "-a com.apple/com.komira.js.pool -f " + dir + "/pool.pf"
     assert_equal(_count(pf.fake.calls, load), 1)
     var rules = Path(dir + "/pool.pf").read_text()
-    assert_true(rules.find("to 192.0.2.10 port 443 user { 600, 601, ") >= 0, rules)
+    assert_true(rules.find("to 192.0.2.10 port 443 user { 600, 601, ").or_else(-1) >= 0, rules)
     applied = _run(dir, file, pf)
     assert_equal(applied.kind, Applied.IN_FORCE)
     assert_equal(
@@ -129,8 +129,8 @@ def test_a_flags_file_whose_endpoints_changed_loads_the_new_rules() raises:
     var applied = _run(dir, file, pf)
     assert_equal(String(applied), "installed com.apple/com.komira.js.pool for uids 600-699")
     var rules = Path(dir + "/pool.pf").read_text()
-    assert_true(rules.find("to 198.51.100.7 port 8443 user") >= 0, rules)
-    assert_equal(rules.find("192.0.2.10"), -1)
+    assert_true(rules.find("to 198.51.100.7 port 8443 user").or_else(-1) >= 0, rules)
+    assert_equal(rules.find("192.0.2.10").or_else(-1), -1)
 
 
 def test_a_flags_file_that_is_absent_or_not_on_runs_no_pfctl() raises:
@@ -174,7 +174,7 @@ def test_a_flags_file_names_the_anchor_and_the_pfctl() raises:
     var err = _run_error(dir, file, pf)
     assert_true(Bool(err))
     assert_equal(err.value().kind, ApplyError.PROVISION)
-    assert_true(String(err.value()).find("could not run pfctl") >= 0, String(err.value()))
+    assert_true(String(err.value()).find("could not run pfctl").or_else(-1) >= 0, String(err.value()))
     assert_equal(pf.asked[asked], "/nonexistent/pfctl")
     assert_equal(len(pf.fake.calls), calls)
 
@@ -205,7 +205,7 @@ def test_a_failed_step_is_a_provision_error() raises:
     var err = _run_error(dir, file, pf)
     assert_true(Bool(err))
     assert_equal(err.value().kind, ApplyError.PROVISION)
-    assert_true(String(err.value()).find("exited with 1") >= 0, String(err.value()))
+    assert_true(String(err.value()).find("exited with 1").or_else(-1) >= 0, String(err.value()))
 
 
 def test_a_flags_file_with_no_uids_is_refused_with_the_flag_named() raises:
@@ -217,7 +217,7 @@ def test_a_flags_file_with_no_uids_is_refused_with_the_flag_named() raises:
     var err = _run_error(dir, file, pf)
     assert_true(Bool(err))
     assert_true(
-        String(err.value()).find("--native-pf-uid-start: required with --native-network on") >= 0,
+        String(err.value()).find("--native-pf-uid-start: required with --native-network on").or_else(-1) >= 0,
         String(err.value()),
     )
 

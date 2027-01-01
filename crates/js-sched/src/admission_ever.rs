@@ -7,7 +7,8 @@
 //! once, before anything is recorded. Its answer is [`Admission::Refuse`] only when no
 //! path exists, and that refusal is the plain constant `no-capable-host`. A host whose
 //! advertised network ceiling is below the request's level, or lacks one of its host ports,
-//! is not capable ([`crate::ceiling`]).
+//! is not capable ([`crate::ceiling`]); nor, for a request that runs in a VM, is a host that
+//! does not report a VM slot and its guest image ([`HostView::offers_vm_image`]).
 //!
 //! [`can_ever_serve`] takes everything as values: the pool's hosts ([`HostView`]) and its
 //! machine providers ([`ProviderView`]), each with its catalog as the caller read it
@@ -18,12 +19,20 @@ use js_caps::{FLAG_SET, LAYERED_ROOTFS, VM_MOUNTS, mount_provider_key};
 use js_elastic::{Offer, ProviderCaps};
 use js_types::{
     Capabilities, DISK_GIB_KEY, EXEC_KEY, HostId, OS_VERSION_KEY, Requirements, Resources, Shape,
+    VmImage,
 };
 
 use crate::ceiling::{ceiling_of, within_ceiling};
 
 /// One GiB, the unit of the `disk-gib` capability.
 const GIB: u64 = 1 << 30;
+
+/// The capability a host's agent counts its VM slots under: one per VM it runs at once.
+const VM_SLOTS: &str = "vm.slots";
+
+/// The capability a host's agent names the guest image its VM store holds under, as
+/// `<name>@sha256:<64 hex>`.
+const VM_IMAGE: &str = "vm.image";
 
 /// Whether a request is admitted, and by which path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +83,26 @@ pub struct HostView {
     pub total: Resources,
     /// The capabilities it reports.
     pub facts: Capabilities,
+}
+
+impl HostView {
+    /// Whether the host could boot a VM of `image`: its facts report at least one VM slot
+    /// (`vm.slots`, a whole number) and, under `vm.image`, a reference ([`VmImage`]) of the same
+    /// digest, whatever its name ([`VmImage::same_image`]). The scheduler places a VM lease by
+    /// the same two facts: a host with no slot serves no VM lease, and one whose `vm.image` is
+    /// not one reference (a list, a name with no digest) is not placed on at all.
+    #[must_use]
+    pub fn offers_vm_image(&self, image: &VmImage) -> bool {
+        let slots = self
+            .facts
+            .get(VM_SLOTS)
+            .and_then(|slots| slots.parse::<u64>().ok());
+        let held = self
+            .facts
+            .get(VM_IMAGE)
+            .and_then(|held| VmImage::parse(held).ok());
+        slots.is_some_and(|slots| slots >= 1) & held.is_some_and(|held| held.same_image(image))
+    }
 }
 
 /// A machine provider's catalog, as the caller could read it.
@@ -159,7 +188,8 @@ impl ProviderView {
 /// host in `hosts` admits it ([`Path::CapableHost`]); otherwise a provider of `providers`
 /// that may offer a machine for it ([`Path::MayOffer`]); otherwise it is refused.
 ///
-/// A host is capable when it is not draining, what the pool books of it holds
+/// A host is capable when it is not draining, offers `req`'s guest image when `req` runs in a VM
+/// ([`HostView::offers_vm_image`]), what the pool books of it holds
 /// `req`'s resources, and its facts satisfy `req`'s `os`, `arch`, `isa_level`,
 /// `os_version`, `disk-gib`, `exec`, `layered-rootfs`, `vm-mounts` and each `mount-provider.<name>` (as [`Shape::satisfies`] compares
 /// them), and the network ceiling its facts advertise ([`ceiling_of`]) covers `req`'s network
@@ -167,7 +197,8 @@ impl ProviderView {
 /// and no port). Whether it is busy, lost, cordoned or tainted does not matter: each ends
 /// (placement alone skips a tainted host until its taint is cleared). A provider may offer
 /// only if it forwards host ports when `req` declares any; its level is not checked, and it is
-/// not asked for `layered-rootfs`, `vm-mounts` or a `mount-provider.<name>` key. A pool with no provider
+/// not asked for `layered-rootfs`, `vm-mounts`, a `mount-provider.<name>` key or a guest image (a
+/// machine it launches reports its own image once it says hello). A pool with no provider
 /// that launches admits only through a capable host.
 pub fn can_ever_serve(
     req: &Requirements,
@@ -179,7 +210,11 @@ pub fn can_ever_serve(
         let shape = Shape::new(host.total.clone(), host.facts.clone());
         let ceiling = ceiling_of(&host.facts);
         let within = within_ceiling(&ceiling, req.network, &req.host_ports).is_ok();
-        !host.draining & shape.satisfies(&req.resources, &required) & within
+        let booted = req
+            .vm_image
+            .as_ref()
+            .is_none_or(|image| host.offers_vm_image(image));
+        !host.draining & booted & shape.satisfies(&req.resources, &required) & within
     });
     let offered = providers.iter().any(|provider| provider.may_offer(req));
     match (capable, offered) {
@@ -187,6 +222,19 @@ pub fn can_ever_serve(
         (false, true) => Admission::Accept(Path::MayOffer),
         (false, false) => Admission::Refuse,
     }
+}
+
+/// The guest image of `req` when it runs in a VM and no host of `hosts` that is not draining
+/// offers it ([`HostView::offers_vm_image`]): the image to name when [`can_ever_serve`] refuses
+/// `req`, as no host of the pool could boot it whatever else the request asks. `None` for a
+/// request that runs in no VM, and while a host that stays offers the image.
+#[must_use]
+pub fn unheld_vm_image<'r>(req: &'r Requirements, hosts: &[HostView]) -> Option<&'r VmImage> {
+    let image = req.vm_image.as_ref()?;
+    let held = hosts
+        .iter()
+        .any(|host| !host.draining & host.offers_vm_image(image));
+    (!held).then_some(image)
 }
 
 /// Whether `req` is inside `caps`: its operating system and architecture, when it names

@@ -8,7 +8,10 @@ not (section 4, run time).
 
 Code: `crates/js-cpu-replay/src/runs.rs` (the file of runs), `src/runs_rows.rs` and the `runs` command (an export of the
 job store's rows into a file of runs), `tests/placement/` (the replay, the measure and the gate),
-`tests/placement_replay.rs` (the gate's tests), `tests/fixtures/placement.runs.gz`,
+`tests/placement/recorded.rs` (the parts' windows, settings and baselines), `tests/placement_replay_evening.rs`,
+`tests/placement_replay_night.rs`, `tests/placement_replay_cancelled.rs`, `tests/placement_replay_incident.rs`,
+`tests/placement_replay_cpu_incident.rs` and `tests/placement_replay_engine.rs` (the gate's tests, one test binary for
+each part), `tests/placement_replay.rs` (the tests on made-up runs), `tests/fixtures/placement.runs.gz`,
 `tests/fixtures/placement.cpu-incident.runs.gz`, `tests/fixtures/placement.engine.runs.gz` and
 `tests/fixtures/placement.incident.runs.gz` (the recorded runs), and `tests/fixtures/placement.cancelled.baseline`,
 `tests/fixtures/placement.cpu-incident.baseline`, `tests/fixtures/placement.engine.baseline`,
@@ -133,7 +136,7 @@ by its age), a sample where none held above it counted apart. The rows are what 
 taught by its placement (finished runs that taught a memory series) and whether the sample fell within its booked
 curve or after its end; then the runs with the most of it, with the class, how the run was sized, its placement, the
 peak of its booked curve, what it held and how long. The table is the build action's output of
-`//crates/js-cpu-replay:test`'s `placement_replay` test.
+`//crates/js-cpu-replay:test`'s test of that part (`placement_replay_<part>`).
 
 Measured at the placer before komira-ai/jobscheduler#1593 (the day's two parts of section 6; main's row of section 5): in the evening 6 of the 93 held runs with runs placed
 behind them were delayed by a run behind that over-ran, 20 s in all and at most 8 s; at night 42 of 689, 112 s in all and
@@ -184,17 +187,24 @@ placer does not plan on.
 A pull request that knowingly changes the figures writes the report's figures into the part's baseline (the test
 prints them, in that file's format, when it fails) and says in its body why they moved.
 
-**Run time.** On the build farm, built with Cargo's `test` profile (the placer and the replay optimised), the two parts
-of the day run in parallel in about 19 minutes (1,121 s for the test binary at the first baseline's commit); the made-up
-cases take a few seconds. With all six parts in parallel the test binary took 3,299 s at this page's commit, the CPU
-incident's hours on its ten hosts the longest; the coverage compiles' incident takes about 12 minutes on its own, on one
-core of a build host, and the PR check of the commit that added it waited on the test alone for 48 minutes (the build's
-log, from its first wait line on the test to its last). Most of it is the placer's own pass, which costs more the more
-runs wait: at most 859 waited at once in the night part at this page's commit (112 in the evening, 2,180 in the CPU
-incident's hours), where the farm had 1,238 waiting for the day's three hosts at 02:00Z. A placer that
+**Run time.** Each part is a test binary of its own, so each is a Buck2 test action of its own and the parts run in
+parallel on the build farm. Built with Cargo's `test` profile (the
+placer and the replay optimised), on main at the merge of komira-ai/jobscheduler#1617 each part's action ran on the
+farm for (the `execution_time_us` of its action in the `--event-log` of `buck2 build //crates/js-cpu-replay:test`; measured
+on three runs): the evening 295, 335 and 270 s, the night 905, 929 and 867 s, the cancelled coverage compiles 286, 315
+and 255 s, the engine compiles 253, 315 and 257 s, the coverage compiles' incident 2,709 and 3,442 s (it did not run on the second); the
+made-up cases take a few seconds. Every part but the coverage compiles' incident stays under half the farm's limit of 3,000 s on an
+action; that incident does not, and on one run took longer than the limit itself. Of that incident's time, reading its file takes 9 s; teaching the placer from 02:00Z to the opening 784 s,
+most of it the placer's pass; the hour from the opening at 20:00Z to the window, where each pass walks the runs the
+farm had waiting, 1,652 s; the window and its drain the rest. The part cut by time does not run faster: cut at
+21:45Z, its first half (opening at 20:00Z) ran 2,975 s and its second (opening at 20:45Z) 2,668 s, each teaching
+and opening as a part does (the second taught for 913 s, and its hour before its window took 922 s), so no cut by
+time brings a piece of it under half the farm's limit (those figures are from runs with timings printed, not
+committed). Most of it is the placer's own pass, which costs more the more runs wait: at most 849 waited at once in the
+night part at the baseline's commit (100 in the evening), where the farm had 1,238 waiting at 02:00Z. A placer that
 keeps runs waiting takes longer, until the queue's bound stops it. Unoptimised, as `ci.yml`'s test and coverage jobs
-build, it would take hours, so their nextest runs leave the recorded parts out (`.config/nextest.toml`'s default filter,
-by the `the_recorded_farm_` names of their tests)
+build, it would take hours, so their nextest runs leave the parts out (`.config/nextest.toml`'s default filter, by the
+`placement_replay_` names of their test binaries)
 and the farm's Buck2 test runs them. A pull request that touches neither the placer, `js-sizing` nor this crate takes the test's result from the
 farm's cache.
 
@@ -288,8 +298,8 @@ same row, since those compiles' own classes and target had no finished run, so t
 to charge. No curve read from recent runs foresees them; whether such jobs are spread across hosts, limited per pass
 before a reading, or charged otherwise is the owner's choice that section 9 of `curve-sum.md` names (a job whose own
 class has no run is read by its kin). The table is printed by `buck2 build //crates/js-cpu-replay:test`, as the
-output of the `placement_replay` test's action, under `the night:`. To keep that output, build the action
-`//crates/js-cpu-replay:js-cpu-replay-0.1.0_6546e6b628` with `--out` and a file name (the action that
+output of the `placement_replay_night` test's action, under `the night:`. To keep that output, build the action
+`//crates/js-cpu-replay:js-cpu-replay-0.1.0_0ded396824` with `--out` and a file name (the action that
 `buck2 uquery 'deps(//crates/js-cpu-replay:test, 1)'` names). Over its cores a host stands
 1,345 host-seconds in the evening (1,245 before) and 4,675 at night (4,645). Read the same way for CPU as well, the replay
 keeps hosts above capacity 10 host-seconds in each part and over their cores 880 and 1,550 host-seconds, but runs wait
@@ -443,8 +453,8 @@ curve over 62 s, so its walk went on placing onto the memory the compiles alread
   out, so the part's drain is lighter than the farm's was.
 - The jobs' own memory never stood above a host's memory: what sent the compiles' host to swap was its jobs' memory
   and what it held outside its jobs. So the part's hosts hold 26 GiB outside their jobs (`ENGINE_NONJOB` in
-  `placement_replay.rs`), which the placer hears with every beat and charges, and the measure adds to each host's real
-  memory. That figure is a stand-in, as no record keeps the reading of 20:52Z: the reading of a host of 250.5 GiB in
+  `tests/placement/recorded.rs`), which the placer hears with every beat and charges, and the measure adds to each
+  host's real memory. That figure is a stand-in, as no record keeps the reading of 20:52Z: the reading of a host of 250.5 GiB in
   swap, taken on 2026-12-30 at 23:15Z as the agent measures it (the host's non-file memory less what its jobs' group
   holds of it). That evening the hosts of 250.5 GiB read 18.0 to 20.4 GiB with nothing in swap and 25.3 to 35.1 GiB
   in swap.
@@ -469,8 +479,8 @@ To refresh it:
    ```
 
    The file it writes holds numbers and the words of its format only; check it with `zcat` before committing it.
-3. Set the parts (`EVENING`, `NIGHT` in `placement_replay.rs`) to windows that open where the farm had next to no run
-   waiting, run the test, and write the figures it prints into each part's baseline.
+3. Set the parts (`EVENING`, `NIGHT` in `tests/placement/recorded.rs`) to windows that open where the farm had next
+   to no run waiting, run the test, and write the figures it prints into each part's baseline.
 4. Check the hosts' capacities in its report against the server's `js_host_memory_capacity_bytes` and
    `js_host_cpu_capacity_millicores`.
 

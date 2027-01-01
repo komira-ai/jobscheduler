@@ -198,7 +198,7 @@ def test_push_refuses_bad_flags_before_it_sends_anything() raises:
         words("push", made.layout, "--to", "127.0.0.1:1/team/bundle:1", "--user", "u"), services
     )
     assert_equal(usage.status, 2, usage.err)
-    assert_true(usage.err.find("--password-file") >= 0, usage.err)
+    assert_true(usage.err.find("--password-file").or_else(-1) >= 0, usage.err)
     assert_equal(_calls(services), 0)
     work.remove()
 

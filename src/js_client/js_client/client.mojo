@@ -63,7 +63,7 @@ def _ca_reason(path: String, text: String) -> String:
     (`TlsTrust: <path> cannot be read: <why>` or `TlsTrust: <path>: no
     certificate found`), as `<path>: <why>`."""
     var read = String(" cannot be read: ")
-    var at = text.find(read)
+    var at = text.find(read).or_else(-1)
     if at >= 0:
         return path + ": " + String(text[byte=at + read.byte_length() : text.byte_length()])
     if text.endswith(": no certificate found"):

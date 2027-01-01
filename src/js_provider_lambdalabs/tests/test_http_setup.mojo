@@ -165,8 +165,8 @@ def test_the_client_prints_its_address_and_never_the_key() raises:
     nothing of the key in the text."""
     var api = HttpApi.connect("http://127.0.0.1:8080/", _key(), Optional[String](), 30000)
     var shown = String(api)
-    assert_true(shown.find("http://127.0.0.1:8080") >= 0, shown)
-    assert_true(shown.find("canary") < 0 and shown.find("Bearer") < 0, shown)
+    assert_true(shown.find("http://127.0.0.1:8080").or_else(-1) >= 0, shown)
+    assert_true(shown.find("canary").or_else(-1) < 0 and shown.find("Bearer").or_else(-1) < 0, shown)
     assert_equal(api.base(), "http://127.0.0.1:8080")
 
 

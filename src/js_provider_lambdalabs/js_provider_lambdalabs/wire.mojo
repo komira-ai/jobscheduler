@@ -65,7 +65,7 @@ def _line_column(text: String) -> String:
 
 def _number_after(text: String, marker: String) -> Int:
     """The number that follows `marker` in `text`, or 1."""
-    var at = text.find(marker)
+    var at = text.find(marker).or_else(-1)
     if at < 0:
         return 1
     var bytes = text.as_bytes()

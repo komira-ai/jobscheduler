@@ -29,7 +29,7 @@ comptime DNS = "mdm.example.com"
 
 def _edited(replaced: String, by: String) raises -> String:
     var text = golden("example/ade_profile.json")
-    assert_true(text.find(replaced) >= 0, "the profile holds " + replaced)
+    assert_true(text.find(replaced).or_else(-1) >= 0, "the profile holds " + replaced)
     return text.replace(replaced, by)
 
 
@@ -54,11 +54,11 @@ def test_an_ade_profile_a_device_could_leave_is_refused() raises:
     var by: List[String] = ['"is_mdm_removeable"', '"is_supervised": "yes"', "["]
     for i in range(len(replaced)):
         assert_true(_refusal(_edited(replaced[i], by[i])).is_json(), replaced[i])
-    assert_true(String(_refusal(_edited("{", "["))).find("not the JSON this kit reads") >= 0)
-    assert_true(String(_refusal(removable)).find("is_mdm_removable") >= 0)
-    assert_true(String(_refusal(unsupervised)).find("is_supervised") >= 0)
-    assert_true(String(_refusal(optional)).find("is_mandatory") >= 0)
-    assert_true(String(_refusal(_edited("https://mdm.example.com/enroll", "https://x/enroll"))).find("sends devices to") >= 0)
+    assert_true(String(_refusal(_edited("{", "["))).find("not the JSON this kit reads").or_else(-1) >= 0)
+    assert_true(String(_refusal(removable)).find("is_mdm_removable").or_else(-1) >= 0)
+    assert_true(String(_refusal(unsupervised)).find("is_supervised").or_else(-1) >= 0)
+    assert_true(String(_refusal(optional)).find("is_mandatory").or_else(-1) >= 0)
+    assert_true(String(_refusal(_edited("https://mdm.example.com/enroll", "https://x/enroll"))).find("sends devices to").or_else(-1) >= 0)
 
 
 def test_the_ade_profile_is_built_from_the_settings_and_passes_its_own_checks() raises:
@@ -84,7 +84,7 @@ def test_the_ade_profile_is_built_from_the_settings_and_passes_its_own_checks() 
     assert_equal(q.region, "CA")
     assert_true(q.is_supervised and q.is_mandatory and not q.is_mdm_removable)
     var text = q.to_json()
-    assert_true(text.find('"profile_name": "Site \\"A\\""') >= 0, text)
+    assert_true(text.find('"profile_name": "Site \\"A\\""').or_else(-1) >= 0, text)
     assert_true(AdeProfile.parse(text, c2.dns_name) == q)
 
 
@@ -107,7 +107,7 @@ def test_a_string_is_written_as_serde_json_writes_it() raises:
     p.profile_name = 'q"b\\s/ n\nt\tr\rbs' + chr(8) + "ff" + chr(12) + "nul" + chr(0) + "us" + chr(0x1F) + "del" + chr(0x7F) + "\u00e9\u2028"
     var text = p.to_json()
     var line = '  "profile_name": "q\\"b\\\\s/ n\\nt\\tr\\rbs\\bff\\fnul\\u0000us\\u001fdel' + chr(0x7F) + '\u00e9\u2028",\n'
-    assert_true(text.find(line) >= 0, text)
+    assert_true(text.find(line).or_else(-1) >= 0, text)
     assert_true(AdeProfile.parse(text, DNS) == p)
 
 
@@ -129,12 +129,12 @@ def test_the_profile_is_pretty_json_in_field_order() raises:
     ]
     var last = -1
     for i in range(len(names)):
-        var at = text.find('\n  "' + names[i] + '": ')
+        var at = text.find('\n  "' + names[i] + '": ').or_else(-1)
         assert_true(at > last, names[i])
         last = at
     assert_true(text.startswith('{\n  "profile_name"'))
-    assert_true(text.find('"anchor_certs": [],\n') >= 0)
-    assert_true(text.find('"skip_setup_items": [\n    "Accessibility",\n') >= 0)
+    assert_true(text.find('"anchor_certs": [],\n').or_else(-1) >= 0)
+    assert_true(text.find('"skip_setup_items": [\n    "Accessibility",\n').or_else(-1) >= 0)
     assert_true(text.endswith('    "Wallpaper"\n  ]\n}\n'))
     var empty = AdeProfile.from_config(config())
     empty.skip_setup_items = List[String]()
@@ -144,7 +144,7 @@ def test_the_profile_is_pretty_json_in_field_order() raises:
 def test_a_profile_may_be_written_compact_or_spaced() raises:
     var p = AdeProfile.from_config(config())
     var compact = golden("example/ade_profile.json").replace("\n  ", "").replace(": ", ":").replace("\n", "")
-    assert_false(compact.find("\n") >= 0)
+    assert_false(compact.find("\n").or_else(-1) >= 0)
     assert_true(AdeProfile.parse(compact, DNS) == p)
     var spaced = golden("example/ade_profile.json").replace(",\n", " ,\n\t\t")
     assert_true(AdeProfile.parse(spaced, DNS) == p)

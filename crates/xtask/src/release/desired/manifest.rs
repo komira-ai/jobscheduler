@@ -303,3 +303,6 @@ pub fn with_mac(mut targets: Value, entry: Value) -> Value {
     targets[MAC_PLATFORM] = json!({ "entries": [entry] });
     targets
 }
+
+#[cfg(test)]
+mod tests;

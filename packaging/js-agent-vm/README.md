@@ -35,7 +35,10 @@ Every file is owned by `root`. The store's files can be read by every user, whic
 `js-vm-payload`, the separate package these files shipped in before. hostkeeper installs only a
 package that has a unit to run or a hook command, so it refused that package, and no host has it;
 should one ever have it, dpkg removes it when js-agent's package comes, and the files it held
-belong to js-agent's.
+belong to js-agent's. A host group that still lists `js-vm-payload` keeps the version last set for
+it, which its hosts refused, and the coordinator raises `failed_update` (`manifest_invalid`) for
+each of them; the remedy is in
+[docs/release.md](../../docs/release.md), Recovery.
 
 ## Checks
 

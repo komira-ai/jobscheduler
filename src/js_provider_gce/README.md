@@ -138,7 +138,7 @@ assert_equal(got.machine_types[0].vcpus, UInt32(8))
 A table is checked before anything is built, each refusal naming its field:
 
 <!-- mojo-hidden from std.testing import assert_equal, assert_true -->
-```mojo
+```mojo module
 from clock import ManualClock
 from toml import parse_toml
 

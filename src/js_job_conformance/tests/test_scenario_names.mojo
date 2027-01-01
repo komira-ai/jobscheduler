@@ -18,7 +18,7 @@ def _rust_names() raises -> List[String]:
     """The names `Scenario::ALL` holds, in its order: one `Scenario::<Name>,`
     a line, up to the line that closes the array."""
     var text = Path("scenarios.rs").read_text()
-    var start = text.find("pub const ALL: [Scenario;")
+    var start = text.find("pub const ALL: [Scenario;").or_else(-1)
     if start < 0:
         raise Error("scenarios.rs: no `pub const ALL` list")
     var names = List[String]()

@@ -65,7 +65,7 @@ struct MatchPath(Copyable, Movable):
 
 def _split_line(line: String) raises -> MatchPath:
     """A table line (`literal /usr`, `subpath /bin`) as the base set spells it."""
-    var at = line.find(" ")
+    var at = line.find(" ").or_else(-1)
     assert_true(at > 0, line)
     var how = String(line[byte=:at])
     var path = String(line[byte = at + 1 :])

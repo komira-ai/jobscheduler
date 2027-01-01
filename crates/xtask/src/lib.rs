@@ -79,8 +79,9 @@
 //!   left out by name and counted, and a merge llvm-profdata refuses names each profile it
 //!   refuses alone.
 //! - `coverage-shard --plan <file> --shard <k> --of <n> -- <program> <args>...`
-//!   ([`coverage_shard`]): one coverage shard of `ci.yml`: the program run once for the named
-//!   long tests the plan (`.config/coverage-shards.toml`) gives shard `k`, and once for each
+//!   ([`coverage_shard`]): one coverage shard of `ci.yml` (the plan `.config/coverage-shards.toml`)
+//!   or one unit-test shard of `release.yml` (`.config/release-shards.toml`): the program run
+//!   once for the named long tests the plan gives shard `k`, and once for each
 //!   light slice it gives it, with the filterset and partition of the run appended to its
 //!   arguments; every run is started even when an earlier one failed.
 //! - `postgres-for-tests --bin-dir <dir> --data-dir <dir> --socket-dir <dir> --github-env <file>`
@@ -235,6 +236,9 @@ pub enum Error {
     /// `release image-digest` gave no digest.
     #[error(transparent)]
     ImageDigest(#[from] release::image_digest::Error),
+    /// `release promote` did not add the files to the release.
+    #[error(transparent)]
+    Promote(#[from] release::promote::Error),
     /// `release smoke-bundle` failed.
     #[error(transparent)]
     SmokeBundle(#[from] release::smoke_bundle::Error),
@@ -576,6 +580,8 @@ enum ReleaseVerb {
     /// The manifest digest of the release's linux-x86_64 image of js-lease-server, and the
     /// release's addresses of it and its bundle.
     ImageDigest(release::image_digest::DigestArgs),
+    /// Add files to a published release: upload the ones it lacks, compare or keep the others.
+    Promote(release::promote::PromoteArgs),
     /// Wait for this run's turn to publish and deploy, or skip it when a newer one has it.
     Turn(release::turn::TurnArgs),
     /// Pack, push or check the smoke bundle (`packaging/js-smoke-bundle/`).
@@ -765,6 +771,7 @@ fn run(cli: Cli) -> Result<String, Error> {
                 release::blackbox_package::run(&args).map_err(Error::BlackboxPackage)?
             }
             ReleaseVerb::ImageDigest(args) => release::image_digest::run(&args)?,
+            ReleaseVerb::Promote(args) => release::promote::run(&args)?,
             ReleaseVerb::Turn(args) => release::turn::run(&args).map_err(|e| match e {
                 release::turn::Error::Usage(why) => Error::Usage(why),
                 other => Error::Turn(other),

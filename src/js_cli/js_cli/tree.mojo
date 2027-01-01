@@ -165,7 +165,7 @@ def _translate(e: CliError, nodes: List[NodeSpec], scan: Scan) -> CliError:
     if len(nodes[scan.node].words) == 1 and nodes[scan.node].words[0] == "call":
         var text = e.text.replace(_CALL_USAGE, "Usage: js call [OPTIONS] --request <PATH> <METHOD>\n")
         if e.kind == CliErrorKind.MISSING_REQUIRED and not Bool(scan.method):
-            var at = text.find("\n\nUsage:")
+            var at = text.find("\n\nUsage:").or_else(-1)
             var head = String(text[byte=0:at])
             var tail = String(text[byte=at : text.byte_length()])
             text = String(head, "\n  <METHOD>", tail)

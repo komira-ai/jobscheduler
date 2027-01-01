@@ -247,7 +247,7 @@ def _handshake(mut conn: TlsConnection) -> Bool:
 def _read_request_head(mut conn: TlsConnection) raises -> String:
     var got = String()
     for _ in range(_SPIN_CAP):
-        if got.find("\r\n\r\n") >= 0:
+        if got.find("\r\n\r\n").or_else(-1) >= 0:
             return got
         var buf = List[UInt8](capacity=4096)
         var r = conn.recv(buf, 4096)

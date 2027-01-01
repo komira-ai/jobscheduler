@@ -52,15 +52,15 @@ def _mint_through[M: Minter](mut minter: M, request: MintRequest) raises -> Cred
 def _pattern_of_policy(text: String) raises -> String:
     """The prefix pattern a policy's resource names: what follows `arn:aws:s3:::logs/`, without its last `*`."""
     var mark = String('"Resource":"arn:aws:s3:::logs/')
-    var start = text.find(mark) + mark.byte_length()
-    var end = text.find('*"', start)
+    var start = text.find(mark).or_else(-1) + mark.byte_length()
+    var end = text.find('*"', start).or_else(-1)
     assert_true(end > start - 1, text)
     return String(text[byte=start:end])
 
 
 def _form_policy(body: String) raises -> String:
     """The decoded `Policy` field of an STS request body (its last field)."""
-    var encoded = String(body[byte = body.find("&Policy=") + 8 : body.byte_length()])
+    var encoded = String(body[byte = body.find("&Policy=").or_else(-1) + 8 : body.byte_length()])
     var bytes = encoded.as_bytes()
     var out = List[UInt8]()
     var i = 0

@@ -361,7 +361,7 @@ struct _Core[S: Store, I: IdSource](Copyable, Movable):
     var shared: ArcPointer[_Shared]
     # The node row every write is conditional on; empty when not a guarded
     # view.
-    var guard: Optional[Guard]
+    var `guard`: Optional[Guard]
     # How long an ended job is kept: applied when a job ends.
     var retention: Retention
     # How long a freed allocation's row is kept after its free.
@@ -428,11 +428,11 @@ struct _Core[S: Store, I: IdSource](Copyable, Movable):
         operation, or `txn` itself for a core that is not guarded."""
         if not self.guard:
             return txn^
-        ref guard = self.guard.value()
+        ref `guard` = self.guard.value()
         var cond = Cond.absent()
-        if guard.at:
-            cond = Cond.version(guard.at.value())
-        return txn^.check(node_key(guard.host), cond)
+        if `guard`.at:
+            cond = Cond.version(`guard`.at.value())
+        return txn^.check(node_key(`guard`.host), cond)
 
     # -- the shared counters ---------------------------------------------------
 

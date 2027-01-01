@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::digest::{DigestRef, DigestRefError};
 use crate::{
-    AccelError, AcceleratorNeed, Arch, IsaLevel, JobNetwork, PortMap, Request, Resources,
+    AccelError, AcceleratorNeed, Arch, IsaLevel, JobNetwork, PortMap, Request, Resources, VmImage,
     normalise_arch,
 };
 
@@ -257,6 +257,10 @@ pub struct Requirements {
     /// its host must report `vm-mounts=true`; such a job is not [`Self::layered_rootfs`] for its
     /// mounts, which its guest makes. A lease request names none.
     pub vm_mounts: bool,
+    /// The guest image of a job that runs in a VM (`docs/design/vm-leases-linux.md`): its host
+    /// must report a VM slot (`vm.slots` of at least 1) and an image of the same digest under
+    /// `vm.image`, whatever its name. `None`: the job runs in no VM; a lease request names none.
+    pub vm_image: Option<VmImage>,
     /// The names of the node-local mount providers the job's layers and mounts name
     /// (`docs/design/mount-providers.md`), sorted, each once: its host must report
     /// `mount-provider.<name>=true` for each. A lease request names none.
@@ -330,6 +334,7 @@ impl Requirements {
             host_ports: Vec::new(),
             layered_rootfs: false,
             vm_mounts: false,
+            vm_image: None,
             mount_providers: Vec::new(),
         })
     }
@@ -391,6 +396,7 @@ impl Requirements {
             host_ports: Vec::new(),
             layered_rootfs: false,
             vm_mounts: false,
+            vm_image: None,
             mount_providers: Vec::new(),
         })
     }
@@ -578,6 +584,7 @@ mod tests {
             host_ports: Vec::new(),
             layered_rootfs: false,
             vm_mounts: false,
+            vm_image: None,
             mount_providers: Vec::new(),
         };
         assert_eq!(read(&[]), Ok(none.clone()));
@@ -652,6 +659,7 @@ mod tests {
                 host_ports: Vec::new(),
                 layered_rootfs: false,
                 vm_mounts: false,
+                vm_image: None,
                 mount_providers: Vec::new(),
             };
             assert_eq!(lenient, want, "{refusal}");

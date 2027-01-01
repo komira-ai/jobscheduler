@@ -240,11 +240,11 @@ struct _Lines(Movable):
                 continue
             if body.as_bytes()[0] == 91:
                 var inner = body.lstrip("[")
-                var close = inner.find("]")
+                var close = inner.find("]").or_else(-1)
                 table = _unquoted(String(inner[byte=0:close])) if close >= 0 else String()
                 self.spots.append(_Spot(table, String(), number, True))
                 continue
-            var equals = line.find("=")
+            var equals = line.find("=").or_else(-1)
             if equals < 0:
                 continue
             self.spots.append(_Spot(table, _unquoted(String(line[byte=0:equals])), number, False))

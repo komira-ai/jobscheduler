@@ -130,7 +130,7 @@ def test_the_program_help_names_the_program_and_ends_in_a_line_feed() raises:
     """The program's help starts with its one-line description, its `Usage:` names `js-bundle`, and it ends in a line feed."""
     var ran = run(words("--help"))
     assert_true(ran.out.startswith("`js-bundle`: pack a directory into a darwin bundle"), ran.out)
-    assert_true(ran.out.find("Usage: js-bundle <COMMAND>") >= 0, ran.out)
+    assert_true(ran.out.find("Usage: js-bundle <COMMAND>").or_else(-1) >= 0, ran.out)
     assert_true(ran.out.endswith("\n"))
     assert_equal(ran.status, 0)
 
@@ -145,8 +145,8 @@ def test_help_of_a_verb_is_the_same_whichever_way_it_is_asked() raises:
     var long = run(words("--help")).out
     var short = run(words("-h")).out
     assert_true(long.byte_length() > short.byte_length())
-    assert_true(long.find("A bundle lives in an OCI image-layout directory") >= 0, long)
-    assert_true(short.find("A bundle lives in an OCI image-layout directory") < 0, short)
+    assert_true(long.find("A bundle lives in an OCI image-layout directory").or_else(-1) >= 0, long)
+    assert_true(short.find("A bundle lives in an OCI image-layout directory").or_else(-1) < 0, short)
     assert_equal(run(words("inspect", "-h")).out, run(words("inspect", "--help")).out)
     assert_equal(run(words("pack", "-h")).out, _read(_DIR + "help/js-bundle-pack.short.txt"))
 

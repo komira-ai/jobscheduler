@@ -71,7 +71,7 @@ def _launch[V: IdentityVerifier](r: Rig[V], acquire: String) raises -> Held:
 def _bare(held: Held) -> String:
     """The instance id inside the scheduler's reference `<zone>/<id>`."""
     var text = held.id.as_str()
-    return String(text[byte = text.rfind("/") + 1 :])
+    return String(text[byte = text.rfind("/").or_else(-1) + 1 :])
 
 
 def _document(project: String, zone: String, instance: String, name: String) -> String:

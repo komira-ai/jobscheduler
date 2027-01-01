@@ -276,7 +276,7 @@ def _status_code(text: String) -> Int:
 
 
 def _holds(text: String, part: String) -> Bool:
-    return text.find(part) >= 0
+    return text.find(part).or_else(-1) >= 0
 
 
 def _before_the_write(text: String) -> Bool:

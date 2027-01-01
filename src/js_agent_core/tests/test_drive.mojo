@@ -208,7 +208,7 @@ def test_a_second_stop_ends_a_drain() raises:
     var twice = ScriptedSleeper([Wake.Stop, Wake.Stop])
     var log = String()
     assert_true(drive(session, twice, log).is_stopped())
-    assert_true(log.find("js-agent: heartbeat failed: status 503 (overloaded)\n") >= 0, log)
+    assert_true(log.find("js-agent: heartbeat failed: status 503 (overloaded)\n").or_else(-1) >= 0, log)
     assert_true(log.endswith("the next start adopts what still exists\n"))
     assert_true(fake.running("j1"), "a second stop leaves the runs to the next start")
 

@@ -104,7 +104,8 @@ def _padded(n: Int) -> String:
     """`n` in decimal, zero-padded to four digits."""
     var text = String(n)
     while text.byte_length() < 4:
-        text = "0" + text
+        var joined = "0" + text
+        text = joined^
     return text^
 
 

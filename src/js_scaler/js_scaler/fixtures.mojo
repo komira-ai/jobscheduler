@@ -244,14 +244,14 @@ def draw_text(n: UInt64) -> String:
 
 def has(text: String, part: String) -> Bool:
     """Whether `text` holds `part`."""
-    return text.find(part) >= 0
+    return text.find(part).or_else(-1) >= 0
 
 
 def replace_once(text: String, old: String, new: String) -> String:
     """`text` with the first `old` in it replaced by `new` (Rust's `replacen`
     with a count of 1). `old` must be in `text`: a test that edits a text names
     a part of it."""
-    var at = text.find(old)
+    var at = text.find(old).or_else(-1)
     if at < 0:
         abort(String("replace_once: not found: ", old))
     return String(text[byte=0:at]) + new + String(text[byte = at + old.byte_length() :])

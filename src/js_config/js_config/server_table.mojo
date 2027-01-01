@@ -266,9 +266,9 @@ def rust_float_text(value: Float64) -> String:
         if text.startswith("-"):
             return String("-inf")
         return String("inf")
-    var at = text.find("e")
+    var at = text.find("e").or_else(-1)
     if at < 0:
-        at = text.find("E")
+        at = text.find("E").or_else(-1)
     if at >= 0:
         text = _expanded(String(text[byte=0:at]), String(text[byte = at + 1 :]))
     if text.endswith(".0"):

@@ -12,6 +12,8 @@
 
 from std.testing import assert_equal
 
+from async_rt.ops.waker_sink import NoopSink
+from async_rt.runtime.blocking_runtime import BlockingRuntime
 from http_core.codec.types import HTTP_METHOD_GET
 from oci.oci_transport import OciRequest, OciTransport
 
@@ -38,7 +40,9 @@ struct _Dial(ReceiverLeg):
         var services = SystemServices()
         var allow = Allow.parse(self.registry + "/team")
         var transport = services.open_registry(self.registry, self.plain, allow)
-        var answer = transport.send(OciRequest(HTTP_METHOD_GET, self.registry, "/v2/"))
+        var rt = BlockingRuntime[NoopSink].new(NoopSink(_placeholder=UInt8(0)))
+        ref reactor = rt.reactor()
+        var answer = transport.send[BlockingRuntime[NoopSink]](OciRequest(HTTP_METHOD_GET, self.registry, "/v2/"), reactor)
         self.status = answer.status
         self.body = String(from_utf8_lossy=Span(answer.body))
         services.release_registry(transport)

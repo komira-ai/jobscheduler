@@ -375,7 +375,7 @@ def _chmod(path: String, mode: Int) raises:
     # call; chmod reads it and keeps no pointer.
     # FFI-BOUNDARY: libc `chmod`; the path pointer is borrowed from `p`, which
     # this function owns and frees on return; chmod allocates nothing.
-    var rc = external_call["chmod", Int32](p.as_c_string_slice().unsafe_ptr(), Int32(mode))
+    var rc = external_call["chmod", Int32](p.as_c_string_span().ptr(), Int32(mode))
     if rc != 0:
         raise Error("test: chmod failed for '" + path + "'")
 

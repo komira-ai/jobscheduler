@@ -399,7 +399,7 @@ struct FlagSealer[O: SealOps](Sealer):
         var kind = _fstat(source.raw()).kind
         if kind != FileKind.DIRECTORY and kind != FileKind.REGULAR:
             raise _refuse(src, "is neither a directory nor a regular file")
-        var cut = dst.rfind("/")
+        var cut = dst.rfind("/").or_else(-1)
         if cut < 0 or cut == dst.byte_length() - 1:
             raise _refuse(dst, "has no parent directory and name")
         var name = String(dst[byte = cut + 1 :])

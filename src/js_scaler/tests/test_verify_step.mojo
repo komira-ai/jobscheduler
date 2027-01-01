@@ -201,7 +201,7 @@ def test_the_cooldown_survives_a_restart_and_expires_on_the_clock() raises:
     booting.rig.input.hosts = _hosts(_hello(booting.name, short^))
     _ = booting.rig.tick(at(0))
     var text = encode_records(booting.rig.state.records)
-    assert_true(text.find("\"cooled_offers\"") >= 0, text)
+    assert_true(text.find("\"cooled_offers\"").or_else(-1) >= 0, text)
     var read = decode_records(text)
     assert_true(read == booting.rig.state.records)
     assert_equal(len(read.cooled_offers[0].failed), 1)

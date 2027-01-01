@@ -151,7 +151,7 @@ def test_the_only_lines_that_differ_are_comments_and_one_description() raises:
                 assert_equal(unit.name, "kbf-mdm.slice")
                 assert_equal(mine[i], "Description=kbf-mdm services (capped)")
                 assert_equal(theirs[i], "Description=kbf-mdm services on the dev box (capped)")
-        assert_false(unit.text.find("kbf-deploy") >= 0, unit.name + " names the old tool")
+        assert_false(unit.text.find("kbf-deploy").or_else(-1) >= 0, unit.name + " names the old tool")
 
 
 def test_the_manifest_equals_the_committed_hashes_of_kbfs_installed_files() raises:
@@ -163,7 +163,7 @@ def test_the_manifest_equals_the_committed_hashes_of_kbfs_installed_files() rais
     var expanded = List[Unit]()
     for i in range(len(committed_lines)):
         var line = committed_lines[i]
-        var at = line.find("  ")
+        var at = line.find("  ").or_else(-1)
         assert_true(at > 0, line)
         var name = String(line[byte = at + 2 :])
         expanded.append(Unit(name, _expand(name)))
@@ -201,7 +201,7 @@ def test_a_template_of_the_old_installer_has_every_placeholder_in_the_list() rai
     for i in range(len(names)):
         var text = kbf("templates/" + names[i])
         for k in range(len(keys)):
-            if text.find("@" + keys[k] + "@") >= 0:
+            if text.find("@" + keys[k] + "@").or_else(-1) >= 0:
                 used[k] = True
     for k in range(len(keys)):
         assert_true(used[k], keys[k] + " is in no template")

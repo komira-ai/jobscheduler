@@ -142,7 +142,7 @@ def _count(text: String, part: String) -> Int:
     var n = 0
     var at = 0
     while True:
-        var found = text.find(part, at)
+        var found = text.find(part, at).or_else(-1)
         if found < 0:
             return n
         n += 1
@@ -625,7 +625,7 @@ def test_clear_a_stale_pin_file_is_kept_aside_without_touching_the_agent() raise
         ran.out.find(
             "\"detail\":\"cleared the taint (no marker) at 1700000000 by ops.lead: kept taint.pinned as taint.pinned."
             + TAIL
-        )
+        ).or_else(-1)
         >= 0
     )
     assert_true(ran.err.startswith("js-agent clear-taint: cleared the taint (no marker)"))

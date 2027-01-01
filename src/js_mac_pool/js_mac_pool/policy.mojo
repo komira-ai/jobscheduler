@@ -428,7 +428,7 @@ struct Policy(Copyable, Equatable, Movable):
         if holder < 0:
             return run
         var rest = String(run[byte = holder + 1 :])
-        var at = rest.find("/")
+        var at = rest.find("/").or_else(-1)
         if at < 0:
             return run
         return String(run[byte=: holder + 1 + at])

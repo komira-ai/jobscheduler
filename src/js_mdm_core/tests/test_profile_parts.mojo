@@ -74,18 +74,18 @@ def test_a_topic_is_an_mdm_topic() raises:
     ]
     for i in range(len(bad)):
         assert_true(_topic_refusal(bad[i]) == ProfileError.topic(bad[i]), bad[i])
-    assert_true(String(ProfileError.topic("x")).find("com.apple.mgmt.External") >= 0)
+    assert_true(String(ProfileError.topic("x")).find("com.apple.mgmt.External").or_else(-1) >= 0)
 
 
 def test_a_challenge_is_a_word_and_hides_itself_from_debug() raises:
     var s = Challenge.parse(CHALLENGE)
     assert_equal(s.expose(), CHALLENGE)
     assert_equal(String(s), "Challenge(..)")
-    assert_false(String(s).find(CHALLENGE) >= 0)
+    assert_false(String(s).find(CHALLENGE).or_else(-1) >= 0)
     var bad: List[String] = ["", "a b", "a</string>", 'a"b', "a'b", "a\nb", "\u00e9"]
     for i in range(len(bad)):
         assert_true(_challenge_refusal(bad[i]) == ProfileError.challenge(), bad[i])
-    assert_true(String(ProfileError.challenge()).find("challenge") >= 0)
+    assert_true(String(ProfileError.challenge()).find("challenge").or_else(-1) >= 0)
 
 
 def test_payload_uuids_are_derived_from_the_profile_identifier() raises:
@@ -100,9 +100,9 @@ def test_payload_uuids_are_derived_from_the_profile_identifier() raises:
     assert_equal(b.mdm, "FE1BDA4B-D1B6-5616-AD82-16090768F47E")
     assert_false(a == b)
     var text = enrollment(config(), Topic.parse(TOPIC), Challenge.parse(CHALLENGE))
-    assert_true(text.find("<string>" + a.profile + "</string>") >= 0, a.profile)
-    assert_true(text.find("<string>" + a.scep + "</string>") >= 0, a.scep)
-    assert_true(text.find("<string>" + a.mdm + "</string>") >= 0, a.mdm)
+    assert_true(text.find("<string>" + a.profile + "</string>").or_else(-1) >= 0, a.profile)
+    assert_true(text.find("<string>" + a.scep + "</string>").or_else(-1) >= 0, a.scep)
+    assert_true(text.find("<string>" + a.mdm + "</string>").or_else(-1) >= 0, a.mdm)
 
 
 def test_uuid_v5_matches_the_reference_for_every_padding_length() raises:
@@ -132,7 +132,7 @@ def test_a_control_character_in_the_organisation_is_a_write_error_not_a_crash() 
     except e:
         said = String(e)
     assert_true(said.startswith("cannot write the enrollment profile: "), said)
-    assert_true(said.find("control character") >= 0, said)
+    assert_true(said.find("control character").or_else(-1) >= 0, said)
     c.org = "Example"
     assert_true(enrollment(c, Topic.parse(TOPIC), Challenge.parse(CHALLENGE)).byte_length() > 0)
 
@@ -146,7 +146,7 @@ def test_a_control_character_in_the_display_name_is_a_write_error_not_a_crash() 
     except e:
         said = String(e)
     assert_true(said.startswith("cannot write the enrollment profile: "), said)
-    assert_true(said.find("control character") >= 0, said)
+    assert_true(said.find("control character").or_else(-1) >= 0, said)
 
 
 def test_every_profile_error_says_what_is_wrong() raises:

@@ -32,7 +32,7 @@ def test_a_launch_with_no_firewall_ruleset_is_refused_before_it_is_sent() raises
     assert_true(Bool(none))
     assert_true(none.value().is_refused())
     assert_equal(none.value().refusal.value().code, RefusalCode.Shape)
-    assert_true(String(none.value()).find("a launch needs a firewall ruleset") >= 0, String(none.value()))
+    assert_true(String(none.value()).find("a launch needs a firewall ruleset").or_else(-1) >= 0, String(none.value()))
     assert_false(Bool(unprotected(_launch(["fw-1"]))))
 
 

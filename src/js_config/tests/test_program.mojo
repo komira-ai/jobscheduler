@@ -379,11 +379,11 @@ def test_help_and_version_print_on_standard_output_with_status_zero() raises:
     var version = _outcome("--version", MemoryFiles())
     assert_equal(version.exit_status, 0)
     assert_true(version.to_stdout)
-    assert_true(version.text.find("1.2.3") >= 0)
+    assert_true(version.text.find("1.2.3").or_else(-1) >= 0)
     var help = _outcome("--help", MemoryFiles())
     assert_equal(help.exit_status, 0)
     assert_true(help.to_stdout)
-    assert_true(help.text.find("Usage: js-lease-server") >= 0)
+    assert_true(help.text.find("Usage: js-lease-server").or_else(-1) >= 0)
 
 
 def test_the_flags_are_required_unless_a_file_is_given() raises:
@@ -395,9 +395,9 @@ def test_the_flags_are_required_unless_a_file_is_given() raises:
             "error: the following required arguments were not provided:\n"
         )
     )
-    assert_true(refused.text.find("--state-file <STATE_FILE>") >= 0)
-    assert_true(refused.text.find("--boot <BOOT>") >= 0)
-    assert_true(refused.text.find("--token-file <TOKEN_FILE>") >= 0)
+    assert_true(refused.text.find("--state-file <STATE_FILE>").or_else(-1) >= 0)
+    assert_true(refused.text.find("--boot <BOOT>").or_else(-1) >= 0)
+    assert_true(refused.text.find("--token-file <TOKEN_FILE>").or_else(-1) >= 0)
 
 
 def test_a_value_the_flag_does_not_take_is_refused_before_the_file_is_read() raises:

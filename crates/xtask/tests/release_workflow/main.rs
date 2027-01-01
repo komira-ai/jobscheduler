@@ -15,6 +15,7 @@
 use std::path::Path;
 
 mod apt;
+mod arm64;
 mod artifacts;
 mod blackbox;
 mod calls;
@@ -204,6 +205,8 @@ fn a_push_to_main_is_the_only_releasing_trigger() {
         "beta-macos-probe",
         "beta-macos-isolation",
         "promote-macos",
+        "beta-linux-arm64",
+        "promote-arm64",
         "pkg-upload",
         "blackbox-package",
         "blackbox",
@@ -275,17 +278,18 @@ fn the_release_jobs_need_the_plans_release_and_no_status_function() {
     }
 }
 
-/// Asserts that only `publish` and `promote-macos` hold `contents: write`, and that `publish`
-/// checks the latest release tag is a proper ancestor of the commit before the publishing call.
+/// Asserts that only `publish`, `promote-arm64` and `promote-macos` hold `contents: write`, and
+/// that `publish` checks the latest release tag is a proper ancestor of the commit before the
+/// publishing call.
 #[test]
-fn only_publish_and_the_macos_promotion_hold_contents_write_and_publish_checks_the_tag_order() {
+fn only_publish_and_the_two_promotions_hold_contents_write_and_publish_checks_the_tag_order() {
     let text = workflow();
     let holders: Vec<String> = jobs(&text)
         .into_iter()
         .filter(|(_, lines)| lines.iter().any(|l| l.trim() == "contents: write"))
         .map(|(name, _)| name)
         .collect();
-    assert_eq!(holders, ["publish", "promote-macos"]);
+    assert_eq!(holders, ["publish", "promote-macos", "promote-arm64"]);
     let jobs = jobs(&text);
     let publish = job(&jobs, "publish").join("\n");
     let compare = publish

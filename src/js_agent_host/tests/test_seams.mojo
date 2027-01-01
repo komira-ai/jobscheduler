@@ -155,7 +155,7 @@ def test_the_facts_of_a_missing_file_are_refused() raises:
         _ = read_file_facts(path, 16)
     except e:
         said = e.message.copy()
-    assert_true(said.find("ENOENT") >= 0, said)
+    assert_true(said.find("ENOENT").or_else(-1) >= 0, said)
 
 
 def main() raises:

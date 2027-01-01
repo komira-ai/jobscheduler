@@ -173,9 +173,9 @@ def test_check_reports_the_drift_when_the_anchor_no_longer_reads_back_as_install
     assert_true(Bool(err))
     assert_equal(err.value().kind, ProvisionError.DRIFT)
     var shown = String(err.value())
-    assert_true(shown.find("\nloaded:\npass out quick all") >= 0, shown)
-    assert_true(shown.find("\nexpected:\n# js-mac-provision") >= 0, shown)
-    assert_true(shown.find("block return out quick") >= 0, shown)
+    assert_true(shown.find("\nloaded:\npass out quick all").or_else(-1) >= 0, shown)
+    assert_true(shown.find("\nexpected:\n# js-mac-provision").or_else(-1) >= 0, shown)
+    assert_true(shown.find("block return out quick").or_else(-1) >= 0, shown)
     assert_true(shown.startswith("the loaded rules differ from the rendered ones\nexpected:\n"))
 
 
@@ -215,7 +215,7 @@ def test_a_changed_policy_is_drift_until_install_runs() raises:
     var err = _check_error(p, pf, _uids(), _other())
     assert_true(Bool(err))
     assert_equal(err.value().kind, ProvisionError.DRIFT)
-    assert_true(String(err.value()).find("192.0.2.11") >= 0)
+    assert_true(String(err.value()).find("192.0.2.11").or_else(-1) >= 0)
     # The anchor was not even read: the stored rules already differ.
     assert_equal(pf.calls[len(pf.calls) - 1], "-sr")
     p.install(pf, _uids(), _other())
@@ -233,12 +233,12 @@ def test_a_missing_readback_or_rules_file_is_a_could_not_tell_error() raises:
     var err = _check_error(p, pf, _uids(), _eps())
     assert_true(Bool(err))
     assert_equal(err.value().kind, ProvisionError.STATE)
-    assert_true(String(err.value()).find(READBACK_FILE) >= 0)
+    assert_true(String(err.value()).find(READBACK_FILE).or_else(-1) >= 0)
     remove(dir + "/" + RULES_FILE)
     err = _check_error(p, pf, _uids(), _eps())
     assert_true(Bool(err))
     assert_equal(err.value().kind, ProvisionError.STATE)
-    assert_true(String(err.value()).find(RULES_FILE) >= 0)
+    assert_true(String(err.value()).find(RULES_FILE).or_else(-1) >= 0)
 
 
 def test_enforced_is_ok_when_enabled_referenced_and_loaded_and_names_each_way_it_is_not() raises:
@@ -288,8 +288,8 @@ def test_a_check_whose_stored_rules_differ_from_the_policy_says_what_it_expected
     var text = render(_uids(), _other(), _anchor())
     var expected = String(text[byte=0 : text.byte_length() - 1])
     assert_equal(err.value().expected, expected)
-    assert_true(err.value().loaded.find("192.0.2.10") >= 0)
-    assert_equal(err.value().loaded.find("192.0.2.11"), -1)
+    assert_true(err.value().loaded.find("192.0.2.10").or_else(-1) >= 0)
+    assert_equal(err.value().loaded.find("192.0.2.11").or_else(-1), -1)
 
 
 def main() raises:

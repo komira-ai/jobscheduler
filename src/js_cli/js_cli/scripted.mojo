@@ -141,7 +141,7 @@ struct ScriptedClient(Copyable, JobWire):
         """The next scripted reply of the call named by the last word of
         `path`."""
         var rpc = String(path)
-        var at = path.rfind("/")
+        var at = path.rfind("/").or_else(-1)
         if at >= 0:
             rpc = String(path[byte = at + 1 : path.byte_length()])
         return self._book[].answer(rpc, request)

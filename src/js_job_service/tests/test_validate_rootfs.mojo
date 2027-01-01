@@ -433,7 +433,7 @@ def test_fuse_device_is_refused_on_the_host_and_for_a_native_job() raises:
             Fault.field("spec.constraints.fuseDevice"),
         )
         assert_false(
-            caps_text(valid(constraints_spec(without[i]))).find("fuse-device") >= 0
+            caps_text(valid(constraints_spec(without[i]))).find("fuse-device").or_else(-1) >= 0
         )
 
 

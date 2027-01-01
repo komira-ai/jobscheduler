@@ -269,7 +269,10 @@ its start. What it reads is bounded by what the history keeps (a row per key and
 safety state, and the classes the profiles' budget holds, a quarter of the server's memory limit, to which the classes it reads are
 held once read), never by the store's history. A row that does not decode leaves its key or class cold and is deleted
 by the next write; a head this build cannot read (a later build's) is taken over and its rows deleted, and the start teaches the
-history as below.
+history as below. A store too busy for the load (a statement it ended at its `statement_timeout`, no connection of its pool free in
+time) or whose connection was lost does not cost the start the history: the load is read again whole, five times at most, after waits
+of 1, 2, 4 and 8 s, before the server listens, while the server it replaces still serves (`crates/js-lease-server/src/job_sizes.rs`).
+Only a load that fails otherwise, or on its fifth try, is logged and the history taught as below.
 
 A start that finds no head (the first start of a release that keeps the history, or a store no such server wrote to) teaches the
 estimator every ended job its job store still holds (seven days by default), oldest free first and each page in the order its jobs

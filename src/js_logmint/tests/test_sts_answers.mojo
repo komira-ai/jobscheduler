@@ -245,8 +245,8 @@ def test_a_successful_answer_is_read_strictly() raises:
     for name in ["AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"]:
         var open = "<" + name + ">"
         var close = "</" + name + ">"
-        var start = fields.find(open)
-        var end = fields.find(close) + close.byte_length()
+        var start = fields.find(open).or_else(-1)
+        var end = fields.find(close).or_else(-1) + close.byte_length()
         var element = String(fields[byte=start:end])
         bad.append(_credentials(fields.replace(element, "")))
         bad.append(_credentials(fields + element))

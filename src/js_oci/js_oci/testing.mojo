@@ -17,6 +17,8 @@
 #     is looked up.
 # =============================================================================
 
+from async_rt.reactor.reactor import Reactor
+from async_rt.runtime.runtime_trait import Runtime
 from http_core.codec.types import (
     HTTP_METHOD_GET,
     HTTP_METHOD_HEAD,
@@ -380,7 +382,7 @@ struct Fixture(OciTransport, Movable):
             out += ',scope="repository:' + REPO + ':pull"'
         return out^
 
-    def send(mut self, var request: OciRequest) raises -> OciResponse:
+    def send[RT: Runtime](mut self, var request: OciRequest, mut reactor: Reactor[RT.Sink]) raises -> OciResponse:
         var auth = request.header_value("authorization")
         self._log.append(request.registry + " " + _method_name(request.method) + " " + request.path + " [" + auth + "]")
         self._content_types.append(request.header_value("content-type"))
@@ -388,7 +390,7 @@ struct Fixture(OciTransport, Movable):
         if self.status != 0:
             return OciResponse(self.status)
         var path = request.path.copy()
-        var query = path.find("?")
+        var query = path.find("?").or_else(-1)
         if query >= 0:
             var _cut = String(path[byte=0:query])
             path = _cut^
@@ -408,11 +410,11 @@ struct Fixture(OciTransport, Movable):
             return denied^
         if self.write_status != 0 and (request.method == HTTP_METHOD_POST or request.method == HTTP_METHOD_PUT):
             return OciResponse(self.write_status)
-        var is_manifest_put = request.method == HTTP_METHOD_PUT and path.find("/manifests/") >= 0
+        var is_manifest_put = request.method == HTTP_METHOD_PUT and path.find("/manifests/").or_else(-1) >= 0
         var is_start = request.method == HTTP_METHOD_POST
         var body = request.body.copy()
         self.fake.host = request.registry.copy()
-        var response = self.fake.send(request^)
+        var response = self.fake.send[RT](request^, reactor)
         if is_manifest_put and response.status >= 200 and response.status <= 299:
             self._manifest_digests.append(Digest.of(body).as_str())
             self._manifest_bodies.append(body^)

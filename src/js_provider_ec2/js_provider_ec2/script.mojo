@@ -277,7 +277,7 @@ def form(request: CredentialHttpRequest) -> List[Tag]:
     var out = List[Tag]()
     for pair in body_text(request).split("&"):
         var text = String(pair)
-        var eq = text.find("=")
+        var eq = text.find("=").or_else(-1)
         if eq < 0:
             continue
         out.append(Tag(_unescape(String(text[byte=:eq])), _unescape(String(text[byte = eq + 1 :]))))
@@ -310,11 +310,11 @@ def signed_headers(request: CredentialHttpRequest) -> List[String]:
     if not authorization:
         return out^
     var text = authorization.value()
-    var at = text.find("SignedHeaders=")
+    var at = text.find("SignedHeaders=").or_else(-1)
     if at < 0:
         return out^
     var rest = String(text[byte = at + 14 :])
-    var end = rest.find(",")
+    var end = rest.find(",").or_else(-1)
     if end >= 0:
         var head = String(rest[byte=:end])
         rest = head^
