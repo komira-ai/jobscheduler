@@ -44,6 +44,7 @@ mojo_library(
         "tests/test_from_flags.mojo",
         "tests/test_from_flags_agents.mojo",
         "tests/test_from_flags_clients.mojo",
+        "tests/test_job_expiry_silence.mojo",
         "tests/test_joined.mojo",
         "tests/test_joined_fields.mojo",
         "tests/test_listeners.mojo",
