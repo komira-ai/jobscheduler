@@ -103,7 +103,7 @@ def test_pf_user_lists_each_uid_of_a_range_and_never_uses_a_colon() raises:
     var counts: List[UInt32] = [1, 2, 10, 100]
     for i in range(len(counts)):
         var user = UidRange.new(4100, counts[i]).pf_user()
-        assert_equal(user.find(":"), -1)
+        assert_equal(user.find(":").or_else(-1), -1)
         var listed = 1
         for k in range(user.byte_length()):
             if user.as_bytes()[k] == 44:
@@ -177,7 +177,7 @@ def test_an_endpoint_on_an_address_the_anchor_must_not_open_is_refused() raises:
         var refused = _endpoint_refusal(texts[i])
         assert_true(Bool(refused), texts[i])
         assert_equal(refused.value().kind, PolicyError.UNREACHABLE)
-        assert_true(String(refused.value()).find(whys[i]) >= 0, texts[i] + ": " + String(refused.value()))
+        assert_true(String(refused.value()).find(whys[i]).or_else(-1) >= 0, texts[i] + ": " + String(refused.value()))
     # The neighbours of 169.254.0.0/16 are ordinary addresses.
     assert_false(Bool(_endpoint_refusal("169.253.255.255:80")))
     assert_false(Bool(_endpoint_refusal("169.255.0.0:80")))
@@ -257,8 +257,8 @@ def test_an_anchor_name_that_could_mean_more_than_one_anchor_is_refused() raises
 def test_every_error_says_what_to_change() raises:
     """The system-uid message names the bound, and the empty-range message says the range is empty."""
     var e = PolicyError.system_uids(10)
-    assert_true(String(e).find("below 500") >= 0)
-    assert_true(String(PolicyError.empty_range()).find("empty") >= 0)
+    assert_true(String(e).find("below 500").or_else(-1) >= 0)
+    assert_true(String(PolicyError.empty_range()).find("empty").or_else(-1) >= 0)
 
 
 def test_every_policy_error_writes_its_whole_message() raises:

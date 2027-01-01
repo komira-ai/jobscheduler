@@ -844,9 +844,9 @@ struct WorkerLoad(Copyable, Movable):
                         mem_limit,
                     )
                 )
-        var guard = self.flat_memory_refusal(cost, capacity, cfg)
-        if Bool(guard) and not memory_judged:
-            return guard
+        var `guard` = self.flat_memory_refusal(cost, capacity, cfg)
+        if Bool(`guard`) and not memory_judged:
+            return `guard`
         var admitted = self.cold_admitted(now, cfg)
         var cap = cfg.cold_cap(capacity)
         if cost.cold and admitted >= cap:

@@ -66,7 +66,8 @@ def _two(n: Int) -> String:
     """`n` in decimal, zero-padded to two digits."""
     var text = String(n)
     if text.byte_length() < 2:
-        text = "0" + text
+        var joined = "0" + text
+        text = joined^
     return text^
 
 

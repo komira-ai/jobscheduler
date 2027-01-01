@@ -208,7 +208,7 @@ def test_a_refused_launch_is_the_cloud_code_without_its_message() raises:
     var launch = _request(LaunchPurchase.OnDemand(), "", List[Tag]())
     var found = _run_error(_answers(Answer.status(500, body)), launch)
     assert_true(found.value() == ApiError.answered("InsufficientInstanceCapacity"))
-    assert_false(String(found.value()).find("secret-join-token") >= 0)
+    assert_false(String(found.value()).find("secret-join-token").or_else(-1) >= 0)
 
 
 def _instance_xml(id: String, state: String, tags: String) -> String:
@@ -371,7 +371,7 @@ def test_an_instance_with_a_missing_or_bad_field_is_unreadable() raises:
         "imageId is not an image id",
     ]
     for i in range(len(what)):
-        assert_true(good.find(from_text[i]) >= 0, from_text[i])
+        assert_true(good.find(from_text[i]).or_else(-1) >= 0, from_text[i])
         var broken = good.replace(from_text[i], to_text[i])
         var c = client(_answers(Answer.ok(_described([broken], ""))))
         var filter = List[Tag]()

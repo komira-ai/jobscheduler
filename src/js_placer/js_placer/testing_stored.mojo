@@ -708,7 +708,8 @@ def cancelled(mut tables: Tables, n: Int) raises:
             floor = _trim_feed(tables, floor)
         var digits = String(at_)
         while digits.byte_length() < 4:
-            digits = "0" + digits
+            var joined = "0" + digits
+            digits = joined^
         var id = JobId.parse("zz-" + digits)
         _ = tables.jobs.insert_queued(
             NewJob(

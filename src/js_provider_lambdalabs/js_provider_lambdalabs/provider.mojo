@@ -57,7 +57,7 @@ from .api import LambdaApi
 from .checks import live_checks
 from .config import ElasticConfig, Mode
 from .error import ApiError
-from .guard import (
+from .`guard` import (
     Answered,
     Launching,
     Probe,

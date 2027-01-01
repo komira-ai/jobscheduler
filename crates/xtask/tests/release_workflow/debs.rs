@@ -241,7 +241,18 @@ fn publish_compares_every_file_but_the_bundles() {
     let publish = job(&jobs, "publish").join("\n");
     let skip = "            [ \"$state\" = uploaded ] || continue\n            case \"$name\" in\n              *.sigstore.json) continue ;;\n            esac\n            gh api -H \"Accept: application/octet-stream\"";
     assert!(publish.contains(skip), "{publish}");
-    // The other `continue` is the macOS archives, which `promote-macos` adds.
-    assert_eq!(publish.matches("continue").count(), 3, "{publish}");
-    assert!(publish.contains("              *-aarch64-apple-darwin.tar.gz) continue ;;\n"));
+    // The other `continue`s leave files to the two promotions: the macOS archives to
+    // `promote-macos`, the arm64 package and its bundle to `promote-arm64`.
+    let left = [
+        "              *-aarch64-apple-darwin.tar.gz) continue ;;\n",
+        "              js-agent_*_arm64.deb | js-agent_*_arm64.deb.sigstore.json) continue ;;\n",
+    ];
+    for line in left {
+        assert!(publish.contains(line), "{line}");
+    }
+    assert_eq!(
+        publish.matches("continue").count(),
+        2 + left.len(),
+        "{publish}"
+    );
 }

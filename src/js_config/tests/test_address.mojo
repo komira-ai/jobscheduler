@@ -39,7 +39,7 @@ def _addr(text: String) raises -> SocketAddr:
 
 def _private(ip: String) raises -> Bool:
     """Whether the address `ip` (no port, no brackets) is private."""
-    if ip.find(":") >= 0:
+    if ip.find(":").or_else(-1) >= 0:
         return is_private_address(SocketAddr.parse("[" + ip + "]:80"))
     return is_private_address(SocketAddr.parse(ip + ":80"))
 

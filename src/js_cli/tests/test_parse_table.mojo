@@ -209,10 +209,10 @@ def test_a_one_word_command_is_its_own_group() raises:
 
 def test_the_summary_of_a_doc_is_its_first_sentence_or_all_of_it() raises:
     var root = help_text_of(_table(), List[String]())
-    assert_true(root.find("  thing  The thing calls of the job service\n") >= 0)
-    assert_true(root.find("  solo   Does one thing\n") >= 0)
+    assert_true(root.find("  thing  The thing calls of the job service\n").or_else(-1) >= 0)
+    assert_true(root.find("  solo   Does one thing\n").or_else(-1) >= 0)
     var group = help_text_of(_table(), ["thing"])
-    assert_true(group.find("  set   Sets a thing.\n") >= 0)
+    assert_true(group.find("  set   Sets a thing.\n").or_else(-1) >= 0)
     var command = help_text_of(_table(), ["thing", "set"])
     assert_true(command.startswith("Sets a thing. Changes it for good.\n\nUsage: js thing set [OPTIONS] --must <TEXT>\n"))
 
@@ -261,13 +261,13 @@ def test_flags_are_listed_after_the_globals_and_request_by_name() raises:
 
 def test_how_a_flag_is_written_follows_its_kind_and_repeat() raises:
     var text = help_text_of(_table(), ["thing", "set"])
-    assert_true(text.find("      --wait <DURATION>\n          The wait. A duration: 90, 90s, 15m or 2h.\n") >= 0)
-    assert_true(text.find("      --names <TEXT>\n          The names. Repeat for more.\n") >= 0)
-    assert_true(text.find("      --pairs <KEY=VALUE>\n          The pairs. KEY=VALUE; repeat for more.\n") >= 0)
-    assert_true(text.find("      --file <PATH>\n          The file. Read from a file holding the field's value in proto3 JSON.\n") >= 0)
-    assert_true(text.find("      --mode <NAME>\n          The mode. Repeat for more.\n          \n          [possible values: off, on]\n") >= 0)
-    assert_true(text.find("      --key <TEXT>\n          The key.\n\n") >= 0)
-    assert_true(text.find("      --request <PATH>\n          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id\n") >= 0)
+    assert_true(text.find("      --wait <DURATION>\n          The wait. A duration: 90, 90s, 15m or 2h.\n").or_else(-1) >= 0)
+    assert_true(text.find("      --names <TEXT>\n          The names. Repeat for more.\n").or_else(-1) >= 0)
+    assert_true(text.find("      --pairs <KEY=VALUE>\n          The pairs. KEY=VALUE; repeat for more.\n").or_else(-1) >= 0)
+    assert_true(text.find("      --file <PATH>\n          The file. Read from a file holding the field's value in proto3 JSON.\n").or_else(-1) >= 0)
+    assert_true(text.find("      --mode <NAME>\n          The mode. Repeat for more.\n          \n          [possible values: off, on]\n").or_else(-1) >= 0)
+    assert_true(text.find("      --key <TEXT>\n          The key.\n\n").or_else(-1) >= 0)
+    assert_true(text.find("      --request <PATH>\n          The whole request, one JSON object in proto3 JSON, read from this file, or from standard input when it is `-`. No other flag of the command may be given with it but --id, whose value replaces the request's id\n").or_else(-1) >= 0)
 
 
 def main() raises:

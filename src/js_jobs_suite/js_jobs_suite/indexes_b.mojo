@@ -313,7 +313,8 @@ def an_indexed_read_reads_every_page_of_entries[B: Backend](backend: B) raises:
     for n in range(count):
         var digits = String(n)
         while digits.byte_length() < 4:
-            digits = String("0") + digits
+            var joined = String("0") + digits
+            digits = joined^
         var record = template.copy()
         record.id = job_id("pg-" + digits)
         bulk = bulk^.put(job_key(record.id), job_bytes(name, record), Cond.any())

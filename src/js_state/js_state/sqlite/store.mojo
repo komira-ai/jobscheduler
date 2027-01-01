@@ -65,7 +65,7 @@ from ..writer_lock import WriterLock
 from . import schema
 from ._sql import Connection
 from .error import SqliteError
-from .guard import (
+from .`guard` import (
     LockFile,
     canonical_lock,
     refuse_hard_link,

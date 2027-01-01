@@ -295,7 +295,7 @@ def _after_project(text: String) -> Optional[String]:
     if not text.startswith("projects/"):
         return Optional[String](text)
     var rest = String(text[byte=9:])
-    var slash = rest.find("/")
+    var slash = rest.find("/").or_else(-1)
     if slash < 0:
         return None
     try:
@@ -321,7 +321,7 @@ def _subnetwork(text: String, zones: List[Zone]) raises Refused -> String:
     if not rest or not rest.value().startswith("regions/"):
         raise Refused("subnetwork", _SUBNETWORK_FORM)
     var tail = String(rest.value()[byte=8:])
-    var at = tail.find("/subnetworks/")
+    var at = tail.find("/subnetworks/").or_else(-1)
     if at < 0:
         raise Refused("subnetwork", _SUBNETWORK_FORM)
     var region = String(tail[byte=:at])
@@ -340,7 +340,7 @@ def _settings_refusal(error: SettingsError) -> Refused:
     """The refusal of a catalog setting: the error's text starts with the key
     it names."""
     var text = String(error)
-    var at = text.find(": ")
+    var at = text.find(": ").or_else(-1)
     if at < 0:
         return Refused(String(), String())
     return Refused(String(text[byte=:at]), String(text[byte = at + 2 :]))

@@ -80,16 +80,16 @@ def _script() raises -> String:
 def _count(text: String, needle: String) -> Int:
     """How many times `needle` occurs in `text`, not overlapping."""
     var n = 0
-    var at = text.find(needle)
+    var at = text.find(needle).or_else(-1)
     while at >= 0:
         n += 1
-        at = text.find(needle, at + needle.byte_length())
+        at = text.find(needle, at + needle.byte_length()).or_else(-1)
     return n
 
 
 def _at(script: String, needle: String) raises -> Int:
     """Where `needle` is in `script`; raises when it is not."""
-    var at = script.find(needle)
+    var at = script.find(needle).or_else(-1)
     if at < 0:
         raise Error("not in the script: " + needle)
     return at

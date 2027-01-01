@@ -337,7 +337,7 @@ def test_a_type_listing_that_is_not_the_documented_shape_is_malformed() raises:
     for body in bodies:
         var why = _malformed(body)
         assert_true(why.startswith("unexpected answer shape (line "), why)
-    assert_true(_malformed('{"data": "' + _rep("y", 5000) + '"}').find("y") < 0)
+    assert_true(_malformed('{"data": "' + _rep("y", 5000) + '"}').find("y").or_else(-1) < 0)
 
 
 def main() raises:

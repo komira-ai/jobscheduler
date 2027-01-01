@@ -224,7 +224,7 @@ def _parse(head: String, body: List[UInt8]) -> Seen:
         seen.target = String(first[1])
     for i in range(1, len(lines)):
         var line = String(lines[i])
-        var colon = line.find(":")
+        var colon = line.find(":").or_else(-1)
         if colon < 0:
             continue
         seen.names.append(String(line[byte=0:colon]).lower())

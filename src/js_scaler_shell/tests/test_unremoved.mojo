@@ -161,8 +161,8 @@ def test_a_file_that_cannot_be_read_stops_the_start() raises:
 
     _put(path, _bytes('{"version":1,"hosts":["js-a"]}'), 0o644)
     var readable = _load_refusal(file)
-    assert_true(readable.find(path) >= 0)
-    assert_true(readable.find("0600") >= 0)
+    assert_true(readable.find(path).or_else(-1) >= 0)
+    assert_true(readable.find("0600").or_else(-1) >= 0)
     assert_true(readable.startswith("--state-file: "))
 
     var not_text = List[UInt8]()
@@ -186,12 +186,12 @@ def test_a_file_that_cannot_be_read_stops_the_start() raises:
     _put(path, _bytes('{"version":1,"hosts":"js-a"}'), 0o600)
     var scalar = _load_refusal(file)
     assert_true(scalar.startswith(named))
-    assert_true(scalar.find("hosts") >= 0)
+    assert_true(scalar.find("hosts").or_else(-1) >= 0)
 
     _put(path, _bytes('{"version":1}'), 0o600)
     var absent = _load_refusal(file)
     assert_true(absent.startswith(named))
-    assert_true(absent.find("hosts") >= 0)
+    assert_true(absent.find("hosts").or_else(-1) >= 0)
 
     remove(path)
     mkdir(path)

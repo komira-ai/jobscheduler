@@ -175,7 +175,7 @@ def test_request_ids_are_checked_and_the_error_keeps_no_input() raises:
         assert_true(Bool(err), bad[i])
         assert_true(err.value() == RequestIdError())
         var shown = String(err.value())
-        assert_equal(shown.find(bad[i]), -1, shown)
+        assert_equal(shown.find(bad[i]).or_else(-1), -1, shown)
 
 
 def test_lease_ids_order_and_print() raises:

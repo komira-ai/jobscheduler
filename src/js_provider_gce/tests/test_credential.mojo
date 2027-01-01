@@ -459,7 +459,7 @@ def _key_for(server: CannedServer, drop_key_id: Bool) raises -> String:
 def _form_value(body: String, name: String) -> Optional[String]:
     for pair in body.split("&"):
         var text = String(pair)
-        var at = text.find("=")
+        var at = text.find("=").or_else(-1)
         if at >= 0 and String(text[byte=0:at]) == name:
             return Optional[String](String(text[byte = at + 1 : text.byte_length()]))
     return Optional[String]()

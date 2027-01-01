@@ -183,7 +183,7 @@ def allowed_cpus(status: String) -> Optional[UInt64]:
 def cpus_in(entry: String) -> Optional[UInt64]:
     """The CPUs in one entry of the list: `5` is one, `2-4` is three, `4-2`
     is none. None when a side is not a number."""
-    var dash = entry.find("-")
+    var dash = entry.find("-").or_else(-1)
     var low_text = entry.copy()
     var high_text = entry.copy()
     if dash >= 0:

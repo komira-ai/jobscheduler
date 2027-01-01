@@ -6,7 +6,7 @@ differences from the Rust code)."""
 
 from .backup import Summary, backup, check_backup
 from .error import SqliteError
-from .guard import StoreLock
+from .`guard` import StoreLock
 from .restore import StagePrepare, restore, restore_locked
 from .schema import SCHEMA_VERSION
 from .store import CommitMetrics, Options, SqliteStore

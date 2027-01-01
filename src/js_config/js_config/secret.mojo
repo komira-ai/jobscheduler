@@ -101,10 +101,12 @@ def _octal4(mode: UInt32) -> String:
     var digits = String()
     var rest = mode
     while rest > 0:
-        digits = String(rest % 8) + digits
+        var joined = String(rest % 8) + digits
+        digits = joined^
         rest = rest // 8
     while digits.byte_length() < 4:
-        digits = String("0") + digits
+        var joined = String("0") + digits
+        digits = joined^
     return digits^
 
 
@@ -128,7 +130,7 @@ def _can_read(path: String) -> Bool:
     # SAFETY: `p` is a local that outlives the synchronous call, and the
     # pointer does not escape this function.
     var rc = external_call["faccessat", Int32](
-        cwd, p.as_c_string_slice().unsafe_ptr(), _R_OK, eaccess
+        cwd, p.as_c_string_span().ptr(), _R_OK, eaccess
     )
     return rc == 0
 

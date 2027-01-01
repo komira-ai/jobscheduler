@@ -42,6 +42,7 @@ fn floor() -> Demand {
         host_ports: Vec::new(),
         layered_rootfs: false,
         vm_mounts: false,
+        vm_image: None,
         mount_providers: Vec::new(),
     }
 }
@@ -123,6 +124,7 @@ fn a_share_job_asks_for_what_admission_asked() {
         host_ports: vec![8000, 9000],
         layered_rootfs: false,
         vm_mounts: false,
+        vm_image: None,
         mount_providers: Vec::new(),
     };
     assert_eq!(wanted, expected);

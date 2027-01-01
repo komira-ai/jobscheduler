@@ -61,7 +61,7 @@ def test_a_flag_that_names_a_tree_twice_is_refused() raises:
     """A second `--license` for `main` is refused: `--license names "main" twice`."""
     var ran = _pack_with(words("--license", "main=Apache-2.0"))
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find('--license names "main" twice') >= 0, ran.err)
+    assert_true(ran.err.find('--license names "main" twice').or_else(-1) >= 0, ran.err)
 
 
 def test_a_licence_or_source_url_for_no_tree_is_refused() raises:
@@ -69,10 +69,10 @@ def test_a_licence_or_source_url_for_no_tree_is_refused() raises:
     refused, naming the flag and the name."""
     var licence = _pack_with(words("--license", "ghost=MIT"))
     assert_equal(licence.status, 1)
-    assert_true(licence.err.find('--license names "ghost", which is no --tree') >= 0, licence.err)
+    assert_true(licence.err.find('--license names "ghost", which is no --tree').or_else(-1) >= 0, licence.err)
     var source = _pack_with(words("--source-url", "ghost=https://example.invalid/g"))
     assert_equal(source.status, 1)
-    assert_true(source.err.find('--source-url names "ghost", which is no --tree') >= 0, source.err)
+    assert_true(source.err.find('--source-url names "ghost", which is no --tree').or_else(-1) >= 0, source.err)
 
 
 def test_a_failure_while_writing_leaves_no_out_directory_and_no_staging_directory() raises:
@@ -99,7 +99,7 @@ def test_a_tree_without_a_licence_is_refused() raises:
     args.extend(words("--tree", "main=" + tree, "--source-url", "main=https://example.invalid/main"))
     var ran = run(args)
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find('tree "main" has no --license') >= 0, ran.err)
+    assert_true(ran.err.find('tree "main" has no --license').or_else(-1) >= 0, ran.err)
     work.remove()
 
 
@@ -111,7 +111,7 @@ def test_a_tree_without_a_source_url_is_refused() raises:
     args.extend(words("--tree", "main=" + tree, "--license", "main=MIT"))
     var ran = run(args)
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find('tree "main" has no --source-url') >= 0, ran.err)
+    assert_true(ran.err.find('tree "main" has no --source-url').or_else(-1) >= 0, ran.err)
     work.remove()
 
 
@@ -120,7 +120,7 @@ def test_a_bundle_with_no_tree_is_refused() raises:
     var work = Scratch()
     var ran = run(_base(work))
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find("layers") >= 0, ran.err)
+    assert_true(ran.err.find("layers").or_else(-1) >= 0, ran.err)
     work.remove()
 
 
@@ -133,7 +133,7 @@ def test_a_malformed_field_is_refused_with_its_name() raises:
     trees.append(TreeFlag("Main", tree))
     var ran = run(pack_args(work.join("out"), trees))
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find("invalid tree name") >= 0, ran.err)
+    assert_true(ran.err.find("invalid tree name").or_else(-1) >= 0, ran.err)
     work.remove()
 
 
@@ -142,13 +142,13 @@ def test_a_config_the_format_refuses_is_refused() raises:
     entrypoint into a tree that is not there are each refused by the config rules."""
     var loader = _pack_with(words("--env", "set:DYLD_LIBRARY_PATH=/x"))
     assert_equal(loader.status, 1)
-    assert_true(loader.err.find("env[0].name") >= 0, loader.err)
+    assert_true(loader.err.find("env[0].name").or_else(-1) >= 0, loader.err)
     var undeclared = _pack_with(words("--writable-tree", "nowhere"))
     assert_equal(undeclared.status, 1)
-    assert_true(undeclared.err.find("nowhere") >= 0, undeclared.err)
+    assert_true(undeclared.err.find("nowhere").or_else(-1) >= 0, undeclared.err)
     var entry = _pack_with(words("--entrypoint", "tool=${tree:other}/bin/tool"))
     assert_equal(entry.status, 1)
-    assert_true(entry.err.find("other") >= 0, entry.err)
+    assert_true(entry.err.find("other").or_else(-1) >= 0, entry.err)
 
 
 def test_a_malformed_placeholder_is_refused() raises:
@@ -162,7 +162,7 @@ def test_locking_a_variable_no_rule_sets_is_refused() raises:
     """`--lock-env HOME` with no `--env` for it: `--lock-env "HOME" names no variable`."""
     var ran = _pack_with(words("--lock-env", "HOME"))
     assert_equal(ran.status, 1)
-    assert_true(ran.err.find('--lock-env "HOME" names no variable') >= 0, ran.err)
+    assert_true(ran.err.find('--lock-env "HOME" names no variable').or_else(-1) >= 0, ran.err)
 
 
 def test_a_flag_with_a_value_outside_its_vocabulary_is_a_usage_error() raises:
@@ -186,7 +186,7 @@ def test_a_flag_with_a_value_outside_its_vocabulary_is_a_usage_error() raises:
     for k in range(len(flags)):
         var ran = _pack_with(flags[k])
         assert_equal(ran.status, 2, flags[k][0] + ": " + ran.err)
-        assert_true(ran.err.find(reasons[k]) >= 0, flags[k][0] + ": " + ran.err)
+        assert_true(ran.err.find(reasons[k]).or_else(-1) >= 0, flags[k][0] + ": " + ran.err)
 
 
 def test_a_staging_directory_that_already_exists_is_left_alone() raises:
@@ -200,7 +200,7 @@ def test_a_staging_directory_that_already_exists_is_left_alone() raises:
     var out = work.join("out")
     var ran = run(pack_args(out, _one_tree(tree)))
     assert_equal(ran.status, 1, ran.err)
-    assert_true(ran.err.find(".out.partial") >= 0, ran.err)
+    assert_true(ran.err.find(".out.partial").or_else(-1) >= 0, ran.err)
     assert_equal(fs_read_text(staging + "/keep"), "mine")
     assert_false(fs_exists(out), "a refused pack left its out directory")
     work.remove()

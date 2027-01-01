@@ -405,8 +405,8 @@ def test_the_flat_path_judges_memory_and_then_the_flat_memory_guard() raises:
     assert_false(Bool(_admits(load, _cost(1_000, 2 * GIB + 1), _none(), capacity, 0, False, True, cfg)))
     var slack = LoadConfig()
     slack.s_mem_permille = 500
-    var guard = _admits(load, _cost(1_000, 2 * GIB + 1), _none(), capacity, 0, False, False, slack)
-    _refused(guard, RefusalKind.BookedMemory, 6 * GIB, 2 * GIB + 1, 8 * GIB)
+    var `guard` = _admits(load, _cost(1_000, 2 * GIB + 1), _none(), capacity, 0, False, False, slack)
+    _refused(`guard`, RefusalKind.BookedMemory, 6 * GIB, 2 * GIB + 1, 8 * GIB)
     assert_false(Bool(_admits(load, _cost(1_000, 2 * GIB + 1), _none(), capacity, 0, False, True, slack)))
     slack.flat_memory_slack_permille = Optional[UInt32]()
     assert_false(Bool(_admits(load, _cost(1_000, 2 * GIB + 1), _none(), capacity, 0, False, False, slack)))
@@ -433,8 +433,8 @@ def test_a_new_lease_with_a_profile_is_judged_over_the_horizon() raises:
     var slack = LoadConfig()
     slack.s_mem_permille = 500
     var lived = _lived(_cost(1_000, 2 * GIB + 1), 100)
-    var guard = _admits(memory, _cost(1_000, 2 * GIB + 1), lived, roomy, 10_000, False, False, slack)
-    _refused(guard, RefusalKind.BookedMemory, 6 * GIB, 2 * GIB + 1, 8 * GIB)
+    var `guard` = _admits(memory, _cost(1_000, 2 * GIB + 1), lived, roomy, 10_000, False, False, slack)
+    _refused(`guard`, RefusalKind.BookedMemory, 6 * GIB, 2 * GIB + 1, 8 * GIB)
     assert_false(Bool(_admits(memory, _cost(1_000, 2 * GIB + 1), lived, roomy, 10_000, False, True, slack)))
 
 

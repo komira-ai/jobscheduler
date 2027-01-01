@@ -94,8 +94,8 @@ def test_remove_flushes_only_this_anchor_gives_the_token_back_and_deletes_the_st
     for i in range(len(files)):
         assert_false(Path(dir + "/" + files[i]).exists(), files[i])
     for i in range(len(pf.calls)):
-        assert_equal(pf.calls[i].find("-F all"), -1)
-        assert_equal(pf.calls[i].find("-F state"), -1)
+        assert_equal(pf.calls[i].find("-F all").or_else(-1), -1)
+        assert_equal(pf.calls[i].find("-F state").or_else(-1), -1)
 
 
 def test_remove_twice_is_fine_and_gives_back_no_token_it_does_not_hold() raises:

@@ -13,6 +13,8 @@
 //!   farm are run on in place of their pins.
 //! - [`image_digest`]: the manifest digest of the release's linux-x86_64 image and the release's
 //!   addresses of it and its bundle, which the control plane's deploy of `js-server` is given.
+//! - [`promote`]: adds files to a published release once their tests passed (js-agent's arm64
+//!   package and its bundle): one the release lacks is uploaded, one it has is compared or kept.
 //! - [`turn`]: serializes the publish and deploy of the runs of `release.yml`: waits while an older
 //!   run holds the turn, and skips a run that a newer release or run has overtaken.
 //! - [`stage`]: lays down the files of one release archive, the binary, `LICENSE` and, in the
@@ -65,6 +67,7 @@ pub mod macos_leg;
 pub mod next_version;
 pub mod pack;
 pub mod plan;
+pub mod promote;
 pub mod server_image;
 pub mod smoke_bundle;
 pub mod stage;

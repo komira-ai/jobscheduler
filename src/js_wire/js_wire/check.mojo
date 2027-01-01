@@ -256,7 +256,7 @@ def _label_key(at: At, key: String) raises ValidationError:
         raise ValidationError(at.field, Rule.Reserved, RESERVED_LABEL)
     if key.byte_length() > MAX_LABEL_KEY_LEN:
         raise at.fail(Rule.TooLong)
-    var slash = key.find("/")
+    var slash = key.find("/").or_else(-1)
     var name = key.copy()
     var prefix = Optional[String](None)
     if slash >= 0:

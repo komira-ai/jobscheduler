@@ -109,7 +109,7 @@ def _publish[
 def run_push[Sv: Services, O: Output](args: PushArgs, mut services: Sv, mut stdout: O) raises BundleError:
     """Publishes the bundle `args` names to the registry `--to` names and prints `pushed` or `unchanged` with the
     reference by digest."""
-    var split = args.to.rfind(":")
+    var split = args.to.rfind(":").or_else(-1)
     if split < 0 or "/" in String(args.to[byte = split + 1 : args.to.byte_length()]):
         raise BundleError.target(args.to)
     var name = String(args.to[byte=0:split])

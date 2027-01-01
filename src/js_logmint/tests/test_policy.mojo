@@ -72,8 +72,8 @@ def test_the_resources_only_wildcard_is_its_last_byte() raises:
     `/`. Catches a pattern that widens to a sibling prefix."""
     for prefix in ["a/b", "", "js", "A.z_0-9/y.Z-1_"]:
         var text = _text("logs", prefix)
-        var resource_at = text.find('"Resource":"') + 12
-        var resource = String(text[byte=resource_at : text.find('"}]', resource_at)])
+        var resource_at = text.find('"Resource":"').or_else(-1) + 12
+        var resource = String(text[byte=resource_at : text.find('"}]', resource_at).or_else(-1)])
         assert_true(resource.endswith("*"))
         var stars = 0
         for byte in resource.as_bytes():

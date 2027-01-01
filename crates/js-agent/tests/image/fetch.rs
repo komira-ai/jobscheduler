@@ -19,7 +19,7 @@ use js_oci::{Allow, Client, Credentials, Digest};
 use js_testkit::dir::TestDir;
 use js_testkit::oci_registry::{Artifact, Fixture, REGISTRY};
 
-use crate::config::config_json;
+use crate::config::{config_json, host_config_json};
 
 /// A digest no registry is asked for: the stand-ins never fetch.
 const DIGEST: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -610,7 +610,7 @@ fn request(fx: &Fixture, digest: &str, blobs: &Path) -> Vec<u8> {
 async fn the_verb_pulls_into_the_blobs_directory_and_prints_the_layer_names() {
     let fx = Fixture::start().await;
     let layers = vec![b"layer zero ".repeat(30), b"layer one ".repeat(30)];
-    let config = config_json("{}", layers.len());
+    let config = host_config_json("{}", layers.len());
     let artifact = Artifact::image(layers.clone(), &config);
     fx.publish(&artifact);
     let blobs = TestDir::under(env!("CARGO_TARGET_TMPDIR"), "verb-pull");

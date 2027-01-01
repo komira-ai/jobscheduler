@@ -45,8 +45,8 @@ def test_an_absolute_path_has_clean_components() raises:
     var with_nul = "/a/b" + chr(0) + "c"
     assert_true(_path_refusal(with_nul) == PathError.component(with_nul))
     assert_equal(String(_path_refusal("a")), '"a" is not absolute')
-    assert_true(String(_path_refusal("/")).find("names no file") >= 0)
-    assert_true(String(_path_refusal("/a/../b")).find("component") >= 0)
+    assert_true(String(_path_refusal("/")).find("names no file").or_else(-1) >= 0)
+    assert_true(String(_path_refusal("/a/../b")).find("component").or_else(-1) >= 0)
 
 
 def test_an_https_url_is_parsed_into_host_port_and_path() raises:
@@ -82,9 +82,9 @@ def test_an_https_url_is_parsed_into_host_port_and_path() raises:
         elif kinds[i] == "host":
             want = HttpsUrlError.host(texts[i])
         assert_true(_url_refusal(texts[i]) == want, texts[i])
-    assert_true(String(_url_refusal("http://a/")).find("is not an https:// URL") >= 0)
-    assert_true(String(_url_refusal("https://a@b/")).find("names no host") >= 0)
-    assert_true(String(_url_refusal("https://a:0/")).find("port") >= 0)
+    assert_true(String(_url_refusal("http://a/")).find("is not an https:// URL").or_else(-1) >= 0)
+    assert_true(String(_url_refusal("https://a@b/")).find("names no host").or_else(-1) >= 0)
+    assert_true(String(_url_refusal("https://a:0/")).find("port").or_else(-1) >= 0)
 
 
 def test_a_path_may_hold_non_ascii_text() raises:

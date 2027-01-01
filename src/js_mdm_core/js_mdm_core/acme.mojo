@@ -148,7 +148,7 @@ struct Acme(Copyable, Equatable, Movable):
         for i in range(len(words)):
             # A scope id (`fe80::1%2`) prints a `%`, which systemd reads as a specifier.
             var addr = SocketAddr.parse(words[i])
-            if not addr or addr.value().port() == 0 or String(addr.value()).find("%") >= 0:
+            if not addr or addr.value().port() == 0 or String(addr.value()).find("%").or_else(-1) >= 0:
                 raise bad("ACME_RESOLVERS", resolver_text, "not nameservers as IP:PORT words, like 192.0.2.53:53")
             resolvers.append(addr.value().copy())
         check("ACME_RESOLVERS", resolver_text, len(resolvers) > 0, "no nameserver")

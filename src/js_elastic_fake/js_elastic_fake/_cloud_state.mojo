@@ -487,7 +487,8 @@ struct _State(Movable):
         """The id of the next machine the cloud makes."""
         var digits = String(len(self.machines) + 1)
         while digits.byte_length() < 4:
-            digits = "0" + digits
+            var joined = "0" + digits
+            digits = joined^
         return HostRef("fake-" + digits)
 
     def running_counts(self) -> Tuple[Int, Int]:

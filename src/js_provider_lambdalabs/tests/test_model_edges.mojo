@@ -100,10 +100,10 @@ def test_a_request_prints_every_tag_and_every_ruleset_id() raises:
     request.firewall_ruleset_ids.append("fw-1")
     request.firewall_ruleset_ids.append("fw-2")
     var shown = String(request)
-    assert_equal(shown.find("TOKEN-CANARY"), -1, shown)
-    assert_true(shown.find('firewall_ruleset_ids: ["fw-1", "fw-2"]') >= 0, shown)
-    assert_true(shown.find(", ") >= 0, shown)
-    assert_true(shown.find(String(Tag("k1", "v1")) + ", " + String(Tag("k2", "v2"))) >= 0, shown)
+    assert_equal(shown.find("TOKEN-CANARY").or_else(-1), -1, shown)
+    assert_true(shown.find('firewall_ruleset_ids: ["fw-1", "fw-2"]').or_else(-1) >= 0, shown)
+    assert_true(shown.find(", ").or_else(-1) >= 0, shown)
+    assert_true(shown.find(String(Tag("k1", "v1")) + ", " + String(Tag("k2", "v2"))).or_else(-1) >= 0, shown)
 
 
 def test_a_launch_record_prints_every_ruleset_id() raises:
@@ -128,7 +128,7 @@ def test_a_launch_record_prints_every_ruleset_id() raises:
     )
     _ = fake.launch(request)
     var shown = String(fake.launches()[0])
-    assert_true(shown.find('firewall_ruleset_ids: ["' + first + '", "' + second + '"]') >= 0, shown)
+    assert_true(shown.find('firewall_ruleset_ids: ["' + first + '", "' + second + '"]').or_else(-1) >= 0, shown)
 
 
 def main() raises:

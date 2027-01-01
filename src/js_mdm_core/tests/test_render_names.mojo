@@ -82,16 +82,16 @@ def test_names_follow_the_prefix_and_the_slice_and_units_refer_to_each_other_by_
         names.append(all[i].name)
     for i in range(len(all)):
         var live = strip_comments(all[i].text)
-        assert_false(live.find("js-mdm-") >= 0, all[i].name)
-        assert_false(live.find("js-mdm.slice") >= 0, all[i].name)
+        assert_false(live.find("js-mdm-").or_else(-1) >= 0, all[i].name)
+        assert_false(live.find("js-mdm.slice").or_else(-1) >= 0, all[i].name)
         var words = live.split()
         for j in range(len(words)):
             var named = _named(String(words[j]))
             if named.startswith("site-a-") or named.endswith(".slice"):
                 assert_true(_has(names, named), all[i].name + ": " + named)
-    assert_true(_unit(r.units, "site-a-cap.slice").find("Description=site-a services (capped)") >= 0)
+    assert_true(_unit(r.units, "site-a-cap.slice").find("Description=site-a services (capped)").or_else(-1) >= 0)
     for i in range(1, len(r.units)):
-        assert_true(r.units[i].text.find("Slice=site-a-cap.slice\n") >= 0, r.units[i].name)
+        assert_true(r.units[i].text.find("Slice=site-a-cap.slice\n").or_else(-1) >= 0, r.units[i].name)
 
 
 def test_the_unit_names_are_the_prefix_and_the_slice() raises:
@@ -116,11 +116,11 @@ def test_settings_reach_the_units() raises:
         .replace("MDM_USER=js-mdm", "MDM_USER=svc")
     )
     var r = render(MdmConfig.parse(text))
-    assert_true(_unit(r.units, "js-mdm-nanohub.service").find("-listen 127.0.0.1:9104 ") >= 0)
-    assert_true(_unit(r.units, "js-mdm.slice").find("MemoryMax=2G\n") >= 0)
-    assert_true(_unit(r.units, "js-mdm-scep.service").find("User=svc\nGroup=svc\n") >= 0)
-    assert_true(r.caddyfile.find("\tdefault_bind 10.0.0.11\n") >= 0)
-    assert_true(r.caddyfile.find("reverse_proxy 127.0.0.1:9104\n") >= 0)
+    assert_true(_unit(r.units, "js-mdm-nanohub.service").find("-listen 127.0.0.1:9104 ").or_else(-1) >= 0)
+    assert_true(_unit(r.units, "js-mdm.slice").find("MemoryMax=2G\n").or_else(-1) >= 0)
+    assert_true(_unit(r.units, "js-mdm-scep.service").find("User=svc\nGroup=svc\n").or_else(-1) >= 0)
+    assert_true(r.caddyfile.find("\tdefault_bind 10.0.0.11\n").or_else(-1) >= 0)
+    assert_true(r.caddyfile.find("reverse_proxy 127.0.0.1:9104\n").or_else(-1) >= 0)
 
 
 def test_the_files_of_a_host_that_match_the_render_differ_in_no_line() raises:

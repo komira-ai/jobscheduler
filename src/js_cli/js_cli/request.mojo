@@ -249,7 +249,7 @@ def flag_value(kind: Kind, text: String) raises -> JsonValue:
     read by `given_value`)."""
     if kind.code != Kind.PAIR:
         return _scalar(kind.code, kind.choices, text)
-    var at = text.find("=")
+    var at = text.find("=").or_else(-1)
     if at < 0:
         raise _bad(text, "KEY=VALUE")
     var no_choices = List[Choice]()

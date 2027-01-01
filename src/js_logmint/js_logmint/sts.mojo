@@ -101,11 +101,11 @@ def _utf8(body: List[UInt8]) -> Optional[String]:
 def _error_code(body: List[UInt8]) -> String:
     """The `<Code>` of an STS error body when it is 1 to 64 ASCII letters and digits, and otherwise empty."""
     var text = String(from_utf8_lossy=Span(body))
-    var open = text.find("<Code>")
+    var open = text.find("<Code>").or_else(-1)
     if open < 0:
         return String("")
     var start = open + 6
-    var end = text.find("</Code>", start)
+    var end = text.find("</Code>", start).or_else(-1)
     if end < 0:
         return String("")
     var code = String(text[byte=start:end])
@@ -131,15 +131,15 @@ def _element(text: String, name: String) -> Optional[String]:
     """What the one element `name` of `text` holds; none when `text` has none or more than one."""
     var open = "<" + name + ">"
     var close = "</" + name + ">"
-    var at = text.find(open)
+    var at = text.find(open).or_else(-1)
     if at < 0:
         return Optional[String]()
     var rest = String(text[byte = at + open.byte_length() : text.byte_length()])
-    var end = rest.find(close)
+    var end = rest.find(close).or_else(-1)
     if end < 0:
         return Optional[String]()
     var after = String(rest[byte = end + close.byte_length() : rest.byte_length()])
-    if after.find(open) >= 0:
+    if after.find(open).or_else(-1) >= 0:
         return Optional[String]()
     return Optional[String](String(rest[byte=0:end]))
 

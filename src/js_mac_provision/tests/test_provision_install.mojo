@@ -283,7 +283,7 @@ def test_the_pending_marker_stays_when_the_enable_itself_fails() raises:
     pf.fail_at = 2
     var err = _install_error(Provisioner(_anchor(), dir), pf, _uids(), _eps())
     assert_true(Bool(err))
-    assert_true(String(err.value()).find("-E") >= 0)
+    assert_true(String(err.value()).find("-E").or_else(-1) >= 0)
     assert_true(Path(dir + "/" + PENDING_FILE).exists())
 
 
@@ -311,13 +311,13 @@ def test_every_pfctl_call_of_install_that_fails_stops_it_and_says_which() raises
             assert_true(Bool(err), want[n])
             assert_equal(len(pf.calls), n + 1)
             var shown = String(err.value())
-            assert_true(shown.find(want[n]) >= 0, shown)
+            assert_true(shown.find(want[n]).or_else(-1) >= 0, shown)
             if not_started == 1:
                 assert_equal(err.value().kind, ProvisionError.RUN)
-                assert_true(shown.find("no pfctl") >= 0, shown)
+                assert_true(shown.find("no pfctl").or_else(-1) >= 0, shown)
             else:
                 assert_equal(err.value().kind, ProvisionError.FAILED)
-                assert_true(shown.find("exited with 1: pfctl: nope") >= 0, shown)
+                assert_true(shown.find("exited with 1: pfctl: nope").or_else(-1) >= 0, shown)
 
 
 def test_a_pfctl_a_signal_ended_is_a_failure_naming_the_signal() raises:
@@ -406,7 +406,7 @@ def test_install_refuses_an_empty_or_short_readback_and_stores_none() raises:
         var err = _install_error(Provisioner(_anchor(), dir), pf, _uids(), _eps())
         assert_true(Bool(err), texts[i])
         assert_equal(err.value().kind, ProvisionError.BAD_READBACK)
-        assert_true(String(err.value()).find("fewer than the 5") >= 0, String(err.value()))
+        assert_true(String(err.value()).find("fewer than the 5").or_else(-1) >= 0, String(err.value()))
         assert_false(Path(dir + "/" + READBACK_FILE).exists())
 
 

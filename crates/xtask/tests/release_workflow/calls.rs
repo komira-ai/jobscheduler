@@ -1,11 +1,16 @@
 //! The jobs of the release that call a workflow instead of running steps of their own.
 
 /// The jobs of the release that call a workflow, and the workflow each calls: artifacts.yml, the
-/// five workflows of the beta stage (the platforms other than Linux x86_64),
+/// workflows of the beta stage (the platforms other than Linux x86_64: the arm64 package's tests
+/// and the five macOS workflows),
 /// docker-swarm-updater's deploy workflow at the full commit its allow-list names, and the build
 /// farm lane, which `blackbox` calls to build the black-box tests' target.
-pub const CALLERS: [(&str, &str); 8] = [
+pub const CALLERS: [(&str, &str); 9] = [
     ("artifacts", "./.github/workflows/artifacts.yml"),
+    (
+        "beta-linux-arm64",
+        "./.github/workflows/linux-arm64-tests.yml",
+    ),
     ("beta-macos", "./.github/workflows/beta.yml"),
     (
         "beta-macos-pkg",

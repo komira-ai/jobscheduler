@@ -1,0 +1,69 @@
+# The tests of js-agent's Linux arm64 package, run natively on arm64: the job `tests` runs, on
+# GitHub's hosted arm64 Linux runner, the Linux tests of every crate the package's program is
+# built from and of the two crates the agent's own tests run it against. release.yml calls this
+# file (`workflow_call`) as its job `beta-linux-arm64` in a run of a push to main, right after
+# `plan`, and the arm64 package is published only when it passed: `promote-arm64` adds
+# `js-agent_<version>_arm64.deb` (and its bundle) to the release, which `publish` leaves out, and
+# the apt repository's first job, `testing-apt-read`, needs it, so a failing test here puts the
+# arm64 package neither on the release nor in the apt repository (whose index carries both
+# architectures in one signed write, so the amd64 package waits for it there too).
+#
+# The crates. The package holds one program, js-agent (crates/xtask/src/release/deb.rs; the
+# rest are units and configuration files), so the list is every crate of this workspace that
+# `cargo metadata --filter-platform aarch64-unknown-linux-musl` puts in js-agent's normal and
+# build dependencies (the arm64 leg of artifacts.yml's `build` builds it for that target), and
+# js-lease-server and js-registry, the server and the registry the agent's tests start it against
+# (dev-dependencies of js-agent). `cargo metadata` resolves features over the whole workspace, so
+# the closure also holds what other crates' features add to js-agent's dependencies (js-client's
+# `jobs`: js-proto, js-job-surface). crates/xtask/tests/release_workflow/arm64.rs
+# derives the same list with `cargo metadata --locked` and refuses a run line that leaves one out.
+#
+# The tests are the ones release.yml's `unit-tests` runs on x86_64 for these crates: every test
+# but the `#[ignore]`d ones, with a Postgres server as a service container, as there
+# (js-lease-server's tests fail without one). Like those shards it builds the `test` profile and
+# keeps no Cargo cache. The `#[ignore]`d tests need what a hosted runner does not give a test
+# run: root and a prepared host (crun and its runtime, XFS project quotas, FUSE, KVM, podman,
+# nftables, a second network namespace), an S3-compatible store, or macOS. ci.yml's privileged
+# jobs and the manual workflows run them on x86_64; none runs on arm64 yet.
+#
+# Pull requests are Linux x86_64 (crates/xtask/tests/pr_linux_only), with one exception: a pull
+# request that changes this file runs it, so a change to the list or the steps is seen to pass
+# on arm64 before it merges. A pull request that changes only the crates' code does not.
+name: linux-arm64-tests
+
+on:
+  workflow_call:
+  pull_request:
+    paths: ['.github/workflows/linux-arm64-tests.yml']
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres@sha256:2a0d0fe14825b0939f78a8cad5cd4e6aa68bf94d0e5dd96e24b6d23af4315545
+        env:
+          POSTGRES_PASSWORD: js-ci-throwaway
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      KBF_TEST_POSTGRES_URL: postgres://postgres:js-ci-throwaway@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      # --no-fail-fast: a red run names every failing test of every crate, not only the first.
+      - name: Run the Linux tests of the arm64 package's crates
+        run: cargo test --locked --no-fail-fast -p js-agent -p js-agent-usage -p js-agent-wire -p js-bundle -p js-caps -p js-client -p js-contain -p js-elastic -p js-job-surface -p js-lease-server -p js-logstore -p js-mac-pool -p js-mac-provision -p js-mac-session -p js-oci -p js-proto -p js-registry -p js-supervise -p js-treestore -p js-types -p js-update-hook -p js-vm-lease

@@ -46,7 +46,8 @@ def limit_text(limit_ms: Int) -> String:
     var whole = limit_ms // 1000
     var fraction = String(limit_ms % 1000)
     while fraction.byte_length() < 3:
-        fraction = "0" + fraction
+        var joined = "0" + fraction
+        fraction = joined^
     while fraction.endswith("0"):
         var shorter = String(fraction[byte = 0 : fraction.byte_length() - 1])
         fraction = shorter^

@@ -31,7 +31,7 @@ def _rust_names() raises -> List[String]:
     order: one identifier a line, each followed by a comma, up to the line
     that closes the call."""
     var text = Path("suite_mod.rs").read_text()
-    var start = text.find("@each $backend;\n")
+    var start = text.find("@each $backend;\n").or_else(-1)
     if start < 0:
         raise Error("suite_mod.rs: no `@each $backend;` list")
     var names = List[String]()

@@ -54,7 +54,8 @@ def duration_text(ms: Int) -> String:
         return String(ms // 1000) + "s"
     var digits = String(fraction)
     while digits.byte_length() < 3:
-        digits = "0" + digits
+        var joined = "0" + digits
+        digits = joined^
     var keep = digits.byte_length()
     while keep > 0 and digits.as_bytes()[keep - 1] == 48:
         keep -= 1

@@ -164,7 +164,7 @@ def test_a_payload_over_the_limit_is_refused_before_any_call_and_one_at_the_limi
     assert_true(size > limit)
     var answer = r.provider.acquire(request)
     assert_equal(answer, _refused(RefusalCode.Shape, Reason.PayloadTooLarge(size, limit)))
-    assert_equal(String(answer).find("MARKER"), -1)
+    assert_equal(String(answer).find("MARKER").or_else(-1), -1)
     assert_equal(len(r.fake.calls()), 0)
     request.payload = BootPayload(_repeat("x", limit))
     assert_equal(_held_id(r.provider.acquire(request)), "fake0001")

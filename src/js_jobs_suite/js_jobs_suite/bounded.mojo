@@ -71,7 +71,8 @@ def _five(n: Int) -> String:
     """`n` in decimal, padded with zeros to five digits (Rust's `{n:05}`)."""
     var text = String(n)
     while text.byte_length() < 5:
-        text = String("0") + text
+        var joined = String("0") + text
+        text = joined^
     return text^
 
 

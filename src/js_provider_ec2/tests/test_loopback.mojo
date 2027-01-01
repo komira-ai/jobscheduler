@@ -97,7 +97,7 @@ def test_the_real_client_talks_to_a_port_zero_server() raises:
     assert_equal(seen[0].header("host").value(), "127.0.0.1:" + String(Int(server.port())))
     assert_true(Bool(seen[0].header("authorization")))
     assert_true(seen[0].header("authorization").value().startswith("AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE/"))
-    assert_true(seen[0].body_text().find("Action=DescribeInstanceTypes") >= 0)
+    assert_true(seen[0].body_text().find("Action=DescribeInstanceTypes").or_else(-1) >= 0)
 
 
 def test_a_server_that_hangs_up_is_a_transport_failure() raises:

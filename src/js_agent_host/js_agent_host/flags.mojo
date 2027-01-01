@@ -65,7 +65,7 @@ struct KeyValue(Copyable, Movable, Equatable):
 def key_value(text: String) raises BadValue -> KeyValue:
     """`key=value` split at the first `=`; a text with none is refused as
     `"<text>" is not key=value`, the text quoted as Rust's `{:?}` quotes it."""
-    var eq = text.find("=")
+    var eq = text.find("=").or_else(-1)
     if eq < 0:
         raise BadValue(debug_quoted(text) + " is not key=value")
     return KeyValue(String(text[byte=0:eq]), String(text[byte = eq + 1 :]))

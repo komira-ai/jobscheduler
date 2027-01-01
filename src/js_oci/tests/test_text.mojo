@@ -55,8 +55,8 @@ def test_control_characters_and_quotes_are_escaped() raises:
     var hostile = "a" + chr(0x1B) + "[31m" + chr(0x0D) + chr(0x0A) + "b" + chr(0x09) + '"c" \\ d'
     var out = escape(hostile)
     assert_true(_has_none_of(out, _controls()), out)
-    assert_true(out.find("\\u{1b}") >= 0, out)
-    assert_true(out.find("\\r\\n") >= 0, out)
+    assert_true(out.find("\\u{1b}").or_else(-1) >= 0, out)
+    assert_true(out.find("\\r\\n").or_else(-1) >= 0, out)
     assert_equal(shown("x" + chr(0x0A) + "y"), '"x\\ny"')
     assert_true(shown(_repeat(chr(0x1B), 10000)).byte_length() < 1024)
 

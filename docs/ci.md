@@ -2,8 +2,10 @@
 
 `.github/workflows/ci.yml` checks every pull request, every merge group of the merge queue and
 every push to `main`; its header and the comment above each job say what the job runs. Every job
-a pull request or a merge group starts runs on GitHub's hosted Linux x86_64 runners. macOS and
-arm64 are the beta stage of the release, on the push to `main` (`docs/release.md`).
+a pull request or a merge group starts runs on GitHub's hosted Linux x86_64 runners, but one: a
+pull request that changes `.github/workflows/linux-arm64-tests.yml` runs that file's arm64 tests
+on `ubuntu-24.04-arm`. macOS and arm64 are the beta stage of the release, on the push to `main`
+(`docs/release.md`).
 
 A push to `main` does not test again a tree the merge queue already tested. Its first job,
 `queue-run` (`cargo xtask queue-run`), looks the pushed commit's tree up among the runs of

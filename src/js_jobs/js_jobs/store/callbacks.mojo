@@ -166,7 +166,7 @@ def row_of(entry: String) -> Optional[String]:
     if not entry.startswith(String(keys_CALLBACK_DUE)):
         return Optional[String]()
     var rest = String(entry[byte = keys_CALLBACK_DUE.byte_length() :])
-    var slash = rest.find("/")
+    var slash = rest.find("/").or_else(-1)
     if slash < 0:
         return Optional[String]()
     try:

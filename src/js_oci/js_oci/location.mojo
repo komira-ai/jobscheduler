@@ -72,7 +72,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
         var host = String()
         var port = HTTPS_PORT
         if text.startswith("["):
-            var close = text.find("]")
+            var close = text.find("]").or_else(-1)
             if close < 0:
                 return None
             host = String(text[byte = 1 : close])
@@ -88,7 +88,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
                     return None
                 port = p.value()
         else:
-            var colon = text.find(":")
+            var colon = text.find(":").or_else(-1)
             if colon >= 0:
                 host = String(text[byte=0:colon])
                 var p = parse_port(String(text[byte = colon + 1 : text.byte_length()]))
@@ -106,7 +106,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
         """The authority of the URL `url` (`scheme://[userinfo@]host[:port]/...`),
         `default_port` filled in when it names no port; none when it has no
         authority."""
-        var at = url.find("://")
+        var at = url.find("://").or_else(-1)
         if at <= 0:
             return None
         var bytes = url.as_bytes()
@@ -125,7 +125,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
         var host = String()
         var port = default_port
         if text.startswith("["):
-            var close = text.find("]")
+            var close = text.find("]").or_else(-1)
             if close < 0:
                 return None
             host = String(text[byte = 1 : close])
@@ -138,7 +138,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
                     return None
                 port = p.value()
         else:
-            var colon = text.rfind(":")
+            var colon = text.rfind(":").or_else(-1)
             if colon >= 0:
                 host = String(text[byte=0:colon])
                 var p = parse_port(String(text[byte = colon + 1 : text.byte_length()]))
@@ -163,7 +163,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
         """The `host[:port]` of a URL whose scheme reaches `default` when no
         port is named."""
         var host = self._host.copy()
-        if self._host.find(":") >= 0:
+        if self._host.find(":").or_else(-1) >= 0:
             host = "[" + self._host + "]"
         if self._port == default:
             return host^
@@ -176,7 +176,7 @@ struct Authority(Copyable, Equatable, Movable, Writable):
         return not (self == other)
 
     def write_to(self, mut writer: Some[Writer]):
-        if self._host.find(":") >= 0:
+        if self._host.find(":").or_else(-1) >= 0:
             writer.write("[", self._host, "]:", Int(self._port))
         else:
             writer.write(self._host, ":", Int(self._port))
@@ -237,12 +237,12 @@ struct Location(Copyable, Equatable, Movable):
         """
         var first = name.copy()
         var rest = String()
-        var slash = name.find("/")
+        var slash = name.find("/").or_else(-1)
         if slash >= 0:
             first = String(name[byte=0:slash])
             rest = String(name[byte = slash + 1 : name.byte_length()])
         var names_registry = rest.byte_length() > 0 and (
-            first.find(".") >= 0 or first.find(":") >= 0 or first == "localhost"
+            first.find(".").or_else(-1) >= 0 or first.find(":").or_else(-1) >= 0 or first == "localhost"
         )
         var registry_text = String(_DOCKER_HUB)
         var path = name.copy()
@@ -257,7 +257,7 @@ struct Location(Copyable, Equatable, Movable):
         var authority = registry.take()
         var hub = authority.host() == _DOCKER_HUB or authority.host() == _DOCKER_HUB_INDEX
         var repository = path.copy()
-        if hub and path.find("/") < 0:
+        if hub and path.find("/").or_else(-1) < 0:
             repository = "library/" + path
         var endpoint = authority.copy()
         if hub:

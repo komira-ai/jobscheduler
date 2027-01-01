@@ -128,7 +128,7 @@ def test_a_launch_notes_the_kind_of_its_pool() raises:
     bare.input.waiting = _waiting("r1")
     _ = bare.tick(at(0))
     assert_equal(len(bare.state.records.pool_kinds), 0)
-    assert_false(encode_records(bare.state.records).find("pool_kinds") >= 0)
+    assert_false(encode_records(bare.state.records).find("pool_kinds").or_else(-1) >= 0)
 
 
 # (ported)

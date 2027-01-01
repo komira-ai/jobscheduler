@@ -215,7 +215,8 @@ def _run_id(class_: String, at: Int) -> String:
     two digits."""
     var number = String(at)
     if at < 10:
-        number = "0" + number
+        var joined = "0" + number
+        number = joined^
     return class_ + "-" + number
 
 

@@ -113,20 +113,20 @@ comptime SEAL_VANISHES = 2
 
 def _last_name(path: String) -> String:
     """The last component of `path`."""
-    var cut = path.rfind("/")
+    var cut = path.rfind("/").or_else(-1)
     return String(path[byte = cut + 1 :])
 
 
 def _parent_name(path: String) -> String:
     """The name of the directory `path` is in."""
-    var cut = path.rfind("/")
+    var cut = path.rfind("/").or_else(-1)
     return _last_name(String(path[byte=0:cut]))
 
 
 def _parent_of_parent(path: String) -> String:
     """The directory above the directory `path` is in."""
-    var up = String(path[byte=0 : path.rfind("/")])
-    return String(up[byte=0 : up.rfind("/")])
+    var up = String(path[byte=0 : path.rfind("/").or_else(-1)])
+    return String(up[byte=0 : up.rfind("/").or_else(-1)])
 
 
 def size_of(path: String) raises -> UInt64:

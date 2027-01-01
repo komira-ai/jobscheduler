@@ -47,7 +47,7 @@ def _verify(layout: String, work: Scratch) -> _Verified:
 def _refused(verified: _Verified, reason: String) raises:
     """Exit 1, `reason` on stderr, nothing on stdout, no scratch directory left."""
     assert_equal(verified.ran.status, 1, verified.ran.err)
-    assert_true(verified.ran.err.find(reason) >= 0, reason + ": " + verified.ran.err)
+    assert_true(verified.ran.err.find(reason).or_else(-1) >= 0, reason + ": " + verified.ran.err)
     assert_equal(verified.ran.out, "")
     assert_false(fs_exists(verified.scratch), "a refused verify left its scratch directory")
 

@@ -464,7 +464,7 @@ def _parse(addr: String) -> Optional[_Parsed]:
     var host: String
     var port_text: String
     var bracket = addr.startswith("[")
-    var split = addr.find("]:") if bracket else addr.rfind(":")
+    var split = addr.find("]:").or_else(-1) if bracket else addr.rfind(":").or_else(-1)
     if split < 0:
         return None
     var skip = 2 if bracket else 1
@@ -476,7 +476,7 @@ def _parse(addr: String) -> Optional[_Parsed]:
     if port > 65535:
         return None
     if bracket:
-        if host.find(":") < 0:
+        if host.find(":").or_else(-1) < 0:
             return None
         var v6: List[Int] = [127, 0, 0, 1]
         return Optional[_Parsed](_Parsed(v6^, port, host == "::1"))

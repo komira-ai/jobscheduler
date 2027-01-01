@@ -30,6 +30,7 @@ fn wanted() -> Requirements {
         host_ports: Vec::new(),
         layered_rootfs: false,
         vm_mounts: false,
+        vm_image: None,
         mount_providers: Vec::new(),
     }
 }
@@ -111,10 +112,16 @@ async fn a_job_is_admitted_over_the_hosts_the_rows_hold() {
     let at = admission(&second);
     let want = wanted();
     let ever = |isolation| at.can_ever_serve(&want, isolation);
-    assert!(!ever(Isolation::Contained).await);
+    assert_eq!(
+        ever(Isolation::Contained).await,
+        Err(Refused::NoCapableHost)
+    );
 
     write_row(jobs, &row("host-u", "elsewhere", None), Phase::Serving);
-    assert!(!ever(Isolation::Contained).await);
+    assert_eq!(
+        ever(Isolation::Contained).await,
+        Err(Refused::NoCapableHost)
+    );
 
     write_row(jobs, &row("host-r", "burst", Some(true)), Phase::Serving);
     let released = HostId::new("host-r").unwrap();
@@ -122,26 +129,30 @@ async fn a_job_is_admitted_over_the_hosts_the_rows_hold() {
         jobs.mark_host(&released, ScaleMark::Releasing, None)
             .unwrap()
     );
-    assert!(!ever(Isolation::Contained).await);
+    assert_eq!(
+        ever(Isolation::Contained).await,
+        Err(Refused::NoCapableHost)
+    );
 
     write_row(jobs, &row("host-d", "burst", Some(false)), Phase::Serving);
     let drained = HostId::new("host-d").unwrap();
     assert!(jobs.mark_host(&drained, ScaleMark::Draining, None).unwrap());
-    assert!(ever(Isolation::Contained).await);
-    assert!(!ever(Isolation::Host).await);
+    assert_eq!(ever(Isolation::Contained).await, Ok(()));
+    assert_eq!(ever(Isolation::Host).await, Err(Refused::NoCapableHost));
 
     write_row(jobs, &row("host-h", "burst", Some(true)), Phase::Serving);
-    assert!(ever(Isolation::Host).await);
+    assert_eq!(ever(Isolation::Host).await, Ok(()));
 
     second.advance(second.agents.registry.longest_grace() + Duration::from_millis(1));
-    assert!(ever(Isolation::Contained).await);
-    assert!(ever(Isolation::Host).await);
+    assert_eq!(ever(Isolation::Contained).await, Ok(()));
+    assert_eq!(ever(Isolation::Host).await, Ok(()));
 
     first.join("host-a", false).await;
-    assert!(
+    assert_eq!(
         admission(&first)
             .can_ever_serve(&wanted(), Isolation::Contained)
-            .await
+            .await,
+        Ok(())
     );
 }
 
@@ -160,10 +171,16 @@ async fn a_job_is_admitted_unjudged_when_the_rows_cannot_be_read() {
     let rig = clocked_rig("admit_unread", false, NEVER);
     let at = admission(&rig);
     rig.store.fail_clock(true);
-    assert!(at.can_ever_serve(&wanted(), Isolation::Contained).await);
+    assert_eq!(
+        at.can_ever_serve(&wanted(), Isolation::Contained).await,
+        Ok(())
+    );
     let text = lines.take();
     let said = "the hosts' rows could not be read: the job is admitted unjudged";
     assert!(text.contains(said), "{text}");
     rig.store.fail_clock(false);
-    assert!(!at.can_ever_serve(&wanted(), Isolation::Contained).await);
+    assert_eq!(
+        at.can_ever_serve(&wanted(), Isolation::Contained).await,
+        Err(Refused::NoCapableHost)
+    );
 }

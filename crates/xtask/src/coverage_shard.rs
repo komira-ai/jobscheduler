@@ -1,9 +1,11 @@
 //! `coverage-shard --plan <file> --shard <k> --of <n> -- <program> <args>...`: one coverage shard
-//! of `.github/workflows/ci.yml`, the tests the checked-in plan (`.config/coverage-shards.toml`)
-//! gives shard `k`, run by the given command.
+//! of `.github/workflows/ci.yml` (the checked-in plan `.config/coverage-shards.toml`) or one
+//! unit-test shard of `.github/workflows/release.yml` (`.config/release-shards.toml`): the tests
+//! the plan gives shard `k`, run by the given command.
 //!
-//! The plan names the longest tests with the seconds each took under coverage, and says how
-//! many seconds all the others took together (`light-seconds`). [`assign`] deals out the named
+//! The plan names the longest tests with the seconds each weighs (each plan's header says how
+//! they were measured: under coverage, or in the release's runs), and says how many seconds all
+//! the others weigh together (`light-seconds`). [`assign`] deals out the named
 //! tests and `slices` equal slices of the others to the `shards` shards, longest processing time
 //! first: the items sorted by weight, heaviest first (a named test weighs its seconds, a slice
 //! weighs `light-seconds / slices`; on a tie a named test goes first, named tests in order of
@@ -93,7 +95,7 @@ pub enum Error {
     },
 }
 
-/// A test the plan names, with the seconds it took under coverage.
+/// A test the plan names, with the seconds it weighs (its plan says how they were measured).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Heavy {
@@ -101,7 +103,7 @@ pub struct Heavy {
     pub binary_id: String,
     /// The test's name.
     pub test: String,
-    /// The seconds it took under coverage; not zero.
+    /// The seconds it weighs; not zero.
     pub seconds: u64,
 }
 

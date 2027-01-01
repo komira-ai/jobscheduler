@@ -257,17 +257,17 @@ def refuse_moved[
     read only when the conflict is on another key."""
     if not core.guard:
         return conflict.copy()
-    ref guard = core.guard.value()
-    var key = node_key(guard.host)
+    ref `guard` = core.guard.value()
+    var key = node_key(`guard`.host)
     var moved = conflict.key == key
     if not moved:
         var row = get_row(core, key)
         var seen = Optional[Version]()
         if row:
             seen = Optional[Version](row.value().version)
-        moved = not _opt_eq(seen, guard.at)
+        moved = not _opt_eq(seen, `guard`.at)
     if moved:
-        raise JobStoreError.node_moved(guard.host)
+        raise JobStoreError.node_moved(`guard`.host)
     return conflict.copy()
 
 
@@ -440,7 +440,7 @@ struct Stamped[B: StampedBuild](TxnBuilder):
     var built: Bool
     var _guard: Optional[Guard]
 
-    def __init__(out self, var inner: Self.B, var guard: Optional[Guard]):
+    def __init__(out self, var inner: Self.B, var `guard`: Optional[Guard]):
         """An adapter over `inner` for a core whose guard is `guard`: build
         one with `stamped`."""
         self.inner = inner^
@@ -448,17 +448,17 @@ struct Stamped[B: StampedBuild](TxnBuilder):
         self.rows = None
         self.wakes = OrderedSet[Wake]()
         self.built = False
-        self._guard = guard^
+        self._guard = `guard`^
 
     def build(mut self, now: StoreTime) -> Optional[Txn]:
         try:
             var txn = self.inner.build(now)
             if self._guard:
-                ref guard = self._guard.value()
+                ref `guard` = self._guard.value()
                 var cond = Cond.absent()
-                if guard.at:
-                    cond = Cond.version(guard.at.value())
-                txn = txn^.check(node_key(guard.host), cond)
+                if `guard`.at:
+                    cond = Cond.version(`guard`.at.value())
+                txn = txn^.check(node_key(`guard`.host), cond)
             self.rows = txn_row_count(txn)
             self.wakes = wakes_of(txn)
             self.built = True

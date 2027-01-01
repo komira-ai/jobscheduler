@@ -117,10 +117,10 @@ def _none() raises RenderError -> BootSecrets:
 def _count(text: String, needle: String) -> Int:
     """How many times `needle` occurs in `text`, not overlapping."""
     var n = 0
-    var at = text.find(needle)
+    var at = text.find(needle).or_else(-1)
     while at >= 0:
         n += 1
-        at = text.find(needle, at + needle.byte_length())
+        at = text.find(needle, at + needle.byte_length()).or_else(-1)
     return n
 
 
@@ -272,7 +272,7 @@ def test_the_script_is_hardened() raises:
         var line = lines[at]
         if line.startswith("printf '%s' "):
             var rest = String(line[byte = String("printf '%s' ").byte_length() :])
-            var cut = rest.rfind("> ")
+            var cut = rest.rfind("> ").or_else(-1)
             assert_true(cut >= 0, line)
             var path = String(rest[byte = cut + 2 :])
             assert_equal(lines[at + 1], "chmod 0600 -- " + path)

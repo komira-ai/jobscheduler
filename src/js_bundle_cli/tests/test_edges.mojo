@@ -51,7 +51,7 @@ def _refused(args: List[String], text: String) raises:
     var ran = run(args)
     assert_equal(ran.status, 2, ran.err)
     assert_equal(ran.out, "")
-    assert_true(ran.err.find(text) >= 0, text + ": " + ran.err)
+    assert_true(ran.err.find(text).or_else(-1) >= 0, text + ": " + ran.err)
 
 
 def _failed(args: List[String], text: String) raises:
@@ -60,7 +60,7 @@ def _failed(args: List[String], text: String) raises:
     assert_equal(ran.status, 1, ran.err)
     assert_equal(ran.out, "")
     assert_true(ran.err.startswith("js-bundle: "), ran.err)
-    assert_true(ran.err.find(text) >= 0, text + ": " + ran.err)
+    assert_true(ran.err.find(text).or_else(-1) >= 0, text + ": " + ran.err)
 
 
 def test_a_command_line_clap_refuses_exits_2_with_its_reason() raises:
@@ -297,7 +297,7 @@ def test_the_test_helpers_report_what_they_find() raises:
     fs_write(work.join("a"), "one")
     var snapshot = fs_snapshot(work.path())
     assert_true(snapshot.startswith("a "), snapshot)
-    assert_true(snapshot.find("\nb ") > 0, snapshot)
+    assert_true(snapshot.find("\nb ").or_else(-1) > 0, snapshot)
 
     var doc = work.join("doc.json")
     fs_write(doc, '{"list": [1, 2], "text": "x"}')

@@ -185,7 +185,7 @@ def attempt_end(end: JobEnd) -> AttemptEnd:
 
 def _code_of(detail: String) -> String:
     """The part of `detail` before its first `:`."""
-    var at = detail.find(":")
+    var at = detail.find(":").or_else(-1)
     if at < 0:
         return detail.copy()
     return String(detail[byte=:at])
