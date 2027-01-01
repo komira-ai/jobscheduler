@@ -378,8 +378,9 @@ total(s)  = max(0, sum_j term_j(s) + L + fade(s) x h)        the host's sum
   start is not known) is its flat number for the first 62 s of every walk and nothing after.
 - `L` is what the scheduler books beyond the jobs: the host's leases and VMs, less the jobs' flat numbers, never below 0,
   constant in `s`.
-- `h` is the host term, signed, one per host: the newest reading window's mean demand, less the sum of the terms at 0 of
-  the jobs that were in the reading, less `L`. A job placed and not started, or started after the window closed, is not
+- `h` is the host term, signed, one per host: the newest reading window's busy cores plus what its tasks waited for a CPU
+  beyond the cores that stood idle ([curve-sum.md](curve-sum.md)), less the sum of the terms at 0 of the jobs that were in
+  the reading, less `L`. A job placed and not started, or started after the window closed, is not
   in the reading and is not subtracted; one that started inside the window is subtracted by the share of the window it
   ran. With no usable reading `h` is 0. The reading is the newest window alone, not the larger of the last two, so a fall
   lowers the sum at once. A reading no job ran in is the host's own use and no job's: `h` is then at most 0

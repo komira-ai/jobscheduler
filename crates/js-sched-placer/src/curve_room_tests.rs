@@ -25,6 +25,8 @@ use crate::sizes::curve_rig::{
     burst_at, busy_until, queued_of, run_booking, teach, without_series,
 };
 
+#[path = "curve_idle_cores_tests.rs"]
+mod idle_cores;
 #[path = "curve_oldest_tests.rs"]
 mod oldest;
 #[path = "curve_own_short_tests.rs"]

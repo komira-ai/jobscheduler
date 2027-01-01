@@ -596,6 +596,11 @@ pub struct LoadView {
     /// `measured_cpu_millis` is the larger of with the window before it), for a caller that
     /// believes a fall at once. `None` before the first window.
     pub measured_newest_cpu_millis: Option<u32>,
+    /// Of `measured_newest_cpu_millis`, the cores busy over the newest window, in millicores; the
+    /// rest of it is those busy cores times the share of the window in which some task waited
+    /// for a CPU. `None` exactly when `measured_newest_cpu_millis` is. The scheduler's own
+    /// admission charges nothing by it; a caller that judges a worker's CPU itself may.
+    pub measured_newest_busy_cpu_millis: Option<u32>,
     /// Of `measured_cpu_millis`, the cores busy over the window it was read from, in millicores;
     /// the rest of it is those busy cores times the share of that window in which some task
     /// waited for a CPU. `None` exactly when `measured_cpu_millis` is. Nothing is charged by it.
@@ -645,6 +650,7 @@ impl LoadView {
             fallback: left.fallback,
             measured_cpu_millis: load.measured(),
             measured_newest_cpu_millis: load.measured_newest(),
+            measured_newest_busy_cpu_millis: load.measured_newest_busy(),
             measured_busy_cpu_millis: load.measured_busy(),
             working_set_bytes: load.working_set(),
             left_cpu_millis: left.cpu,

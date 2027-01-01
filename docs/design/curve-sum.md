@@ -122,9 +122,12 @@ total(s)  = max(0, sum_n term_n(s) + L + N + fade(s) * h)   the host's sum
   term is 0, as without a report. CPU has no per-job report: its term is its curve.
 - **`h`**, the host term, is signed and one per host: the newest reading less `L` and less what each job the reading saw is
   predicted to hold now (its report when it has a fresh one, else its curve at 0). A job's report is taken off the reading at
-  the report, so what the job holds is counted once, in its own term, however far the report raises that term. The reading for CPU is the **newest window's**
-  mean demand (busy cores plus busy cores times the share of the window some task waited for a CPU), not the larger of the last
-  two, so a fall lowers the sum at once; for memory it is what the actions group held (`NodeLoad.jobs_memory_bytes`, swap and
+  the report, so what the job holds is counted once, in its own term, however far the report raises that term. The reading
+  for CPU is the **newest window's** busy cores, plus what its tasks waited for a CPU (the busy cores times the share of the
+  window some task waited) beyond the cores that stood idle (the host's cores less the busy ones): a task that waited while a
+  core was idle was not short of a core, so a host with idle cores reads what it used, and one with every core busy and work
+  queued reads above its cores and is full. It is the newest window, not the larger of the last two, so a fall lowers the
+  sum at once; for memory it is what the actions group held (`NodeLoad.jobs_memory_bytes`, swap and
   zswap counted once, [agent-wire.md](agent-wire.md)), or, from an agent that does not send it, the host's non-file memory with
   its swap in use (which holds the non-job memory, so that host has no `N`). The actions group holds nothing outside the jobs,
   so `h` never holds `N`: each is counted once. A job in the reading is subtracted once, not also left in `h`. A job placed and not started, or started

@@ -26,6 +26,11 @@ pub(crate) const SERVER_MEMORY: u64 = 304 * GIB / 10;
 pub(crate) const CANCELLED_BASELINE: &str =
     include_str!("../fixtures/placement.cancelled.baseline");
 
+/// The figures the replay of the CPU incident's hours gives with the placer that charges a host's
+/// waiting only beyond its idle cores, which the gate holds it to.
+pub(crate) const CPU_INCIDENT_BASELINE: &str =
+    include_str!("../fixtures/placement.cpu-incident.baseline");
+
 /// The figures the replay of the incident gives at the placer that also charges a running job at
 /// least its own fresh memory report until its predicted end (no host above capacity), which the
 /// gate holds it to. The placer before it, which faded the report to the curve over 62 s, gave 110
@@ -57,10 +62,17 @@ pub(crate) const ENGINE: (u64, u64) = (1_798_660_800_000, 1_798_666_200_000);
 /// hours, a guard that no change does worse there.
 pub(crate) const INCIDENT: (u64, u64) = (1_798_578_000_000, 1_798_583_400_000);
 
-/// The figures the replay of the evening gives on main, which the gate holds it to.
+/// The CPU incident's hours the gate measures, in milliseconds since the Unix epoch: 2026-12-29
+/// 14:00Z to 16:00Z, in which the placer refused jobs for CPU on hosts about half busy, their
+/// tasks having waited for a CPU while cores stood idle.
+pub(crate) const CPU_INCIDENT: (u64, u64) = (1_798_552_800_000, 1_798_560_000_000);
+
+/// The figures the replay of the evening gives with the placer that charges a host's waiting only
+/// beyond its idle cores, which the gate holds it to.
 pub(crate) const EVENING_BASELINE: &str = include_str!("../fixtures/placement.evening.baseline");
 
-/// The figures the replay of the night gives on main, which the gate holds it to.
+/// The figures the replay of the night gives with the placer that charges a host's waiting only
+/// beyond its idle cores, which the gate holds it to.
 pub(crate) const NIGHT_BASELINE: &str = include_str!("../fixtures/placement.night.baseline");
 
 /// The evening the gate measures, in milliseconds since the Unix epoch: 2026-12-28 17:00Z to

@@ -17,7 +17,8 @@
 //!    as it placed them;
 //! 3. the placed runs whose recorded start delay is over start;
 //! 4. each host reports what its running runs really hold now, from their recorded series: the
-//!    sum and each run's figure, as an agent's beat does;
+//!    sum and each run's figure, as an agent's beat does; and the CPU they used and the time some
+//!    task of the host waited for a CPU since the last ([`waited_share`]);
 //! 5. the placer's pass places what it will; each placed run starts after its recorded start delay
 //!    and runs its recorded wall time, using its recorded series;
 //! 6. the measure ([`crate::placement::measure`]) reads each host's real sums.
@@ -427,13 +428,14 @@ impl<'a> Farm<'a> {
         }
     }
 
-    /// A beat of host `index` at `ms`, the `seq`-th: what its running runs hold now and the CPU
-    /// they used since the last, from their recorded series.
+    /// A beat of host `index` at `ms`, the `seq`-th: what its running runs hold now, and the CPU
+    /// they used and the time some task waited for a CPU, both cumulative (`cpu_usec`,
+    /// `waited_usec`), from their recorded series and waiting.
     fn beat(
         &self,
         index: usize,
         seq: u64,
-        (ms, cpu_usec): (u64, u64),
+        (ms, cpu_usec, waited_usec): (u64, u64, u64),
         running: &[(usize, Placed)],
     ) {
         let mut held = BTreeMap::new();
@@ -453,6 +455,7 @@ impl<'a> Farm<'a> {
             host_swap_used_bytes: swapped,
             jobs_memory_bytes: Some(sum),
             nonjob_memory_bytes: Some(self.settings.nonjob_bytes),
+            cpu_pressure_some_total_usec: waited_usec,
             ..NodeLoad::default()
         };
         let host = &self.hosts[index];
@@ -512,6 +515,25 @@ impl<'a> Farm<'a> {
     }
 }
 
+/// The share of a step, in millionths, in which some task of a host running `running` waited for
+/// a CPU: the most of its running runs' recorded shares, each run's waited time
+/// ([`Run::waited_usec`]) over its wall time, at most the whole step. A host's `some` counter
+/// counts a moment in which any task of the host waited, so it is at least each of its runs' own
+/// counter at every moment; with each run's waiting spread evenly over its run, the most of them
+/// is a lower bound on the host's. A run with no recorded waiting adds nothing.
+pub(crate) fn waited_share(runs: &[Run], running: &[(usize, Placed)]) -> u64 {
+    running
+        .iter()
+        .filter_map(|(run, _)| {
+            let run = &runs[*run];
+            let waited = u128::from(run.waited_usec?);
+            let wall = u128::from(run.wall_ms).max(1) * 1000;
+            Some(u64::try_from((waited * 1_000_000 / wall).min(1_000_000)).unwrap())
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// Replays `runs` as `settings` say: what the measure found.
 pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     let farm = Farm::new(runs, settings);
@@ -536,6 +558,8 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     let mut placed: BTreeMap<usize, Placed> = BTreeMap::new();
     let mut started: BTreeSet<usize> = BTreeSet::new();
     let mut cpu_used = vec![0u64; runs.hosts.len()];
+    // Each host's pressure counter starts at 1: a reading of 0 is an agent that measures none.
+    let mut waited = vec![1u64; runs.hosts.len()];
     let stop_ms = window_to + settings.drain_ms;
     let mut ms = 0;
     // The ticks from the opening; the beats count every tick.
@@ -607,7 +631,8 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
                 .map(|(run, at)| at_age(&runs.runs[*run], ms - at.started_ms).1)
                 .sum();
             cpu_used[host] += cpu_now * step;
-            farm.beat(host, beat + 1, (ms, cpu_used[host]), running);
+            waited[host] += waited_share(&runs.runs, running) * step / 1000;
+            farm.beat(host, beat + 1, (ms, cpu_used[host], waited[host]), running);
         }
         beat += 1;
         // 5. The pass, as the server's tick runs it.
@@ -663,3 +688,7 @@ pub(crate) fn replay(runs: &Runs, settings: Settings) -> Report {
     report.profiles = farm.placer.telemetry().profiles;
     report
 }
+
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod tests;

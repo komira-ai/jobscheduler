@@ -7,7 +7,9 @@
 //! a kind) is a dense index in order of first appearance, and times are milliseconds since the
 //! file's origin. It is header lines, each opening with `#`, then one line per run in arrival
 //! order, its fields separated by tabs in the order of the fields of [`Run`]: a number in
-//! decimal, an absent value as `-`. The header lines are, in this order:
+//! decimal, an absent value as `-`. A line of one field fewer, without the last (`waited_usec`),
+//! is a run written before that field was: its waiting is not known. The header lines are, in
+//! this order:
 //!
 //! - [`HEADER`];
 //! - `# origin-ms <n>`: the origin, in milliseconds since the Unix epoch (the placer's days are
@@ -135,6 +137,9 @@ pub struct Run {
     pub cpu_series: Option<CpuSeries>,
     /// Its memory over its run, as its host recorded it.
     pub memory_series: Option<MemorySeries>,
+    /// How long some task of it waited for a CPU over its run, in microseconds (the `some` total
+    /// of its group's `cpu.pressure`, as its usage recorded it), when recorded.
+    pub waited_usec: Option<u64>,
 }
 
 /// A file of runs.
@@ -257,8 +262,11 @@ pub enum RunsError {
     },
 }
 
-/// The fields of a run's line.
-const FIELDS: usize = 21;
+/// The fields of a run's line; a line of the first version has one fewer, without `waited_usec`.
+const FIELDS: usize = 22;
+
+/// What a line that is no run is refused as.
+const NOT_A_RUN: &str = "not a run of 21 or 22 fields";
 
 /// The runs of `text`.
 ///
@@ -315,7 +323,7 @@ pub fn parse(text: &str) -> Result<Runs, RunsError> {
                 .ok_or(bad(line_no, "not a name"))?;
             runs.names.insert(class, name);
         } else {
-            let run = run_of(line).ok_or(bad(line_no, "not a run of 21 fields"))?;
+            let run = run_of(line).ok_or(bad(line_no, NOT_A_RUN))?;
             run.checked_end_ms().map_err(|what| bad(line_no, what))?;
             if runs
                 .runs
@@ -344,9 +352,13 @@ fn host_of(fields: &str) -> Option<Host> {
     })
 }
 
-/// The run of one line, or `None` when it is not one.
+/// The run of one line, or `None` when it is not one: a line of [`FIELDS`] fields, or of one fewer
+/// without the last, whose waiting is not known.
 fn run_of(line: &str) -> Option<Run> {
-    let fields: Vec<&str> = line.split('\t').collect();
+    let mut fields: Vec<&str> = line.split('\t').collect();
+    if fields.len() == FIELDS - 1 {
+        fields.push("-");
+    }
     let fields: [&str; FIELDS] = fields.try_into().ok()?;
     let [
         arrive,
@@ -370,6 +382,7 @@ fn run_of(line: &str) -> Option<Run> {
         peak_swap,
         cpu_series,
         memory_series,
+        waited,
     ] = fields;
     Some(Run {
         arrive_ms: number(arrive)?,
@@ -393,6 +406,7 @@ fn run_of(line: &str) -> Option<Run> {
         peak_swap_mib: absent_or(peak_swap)?,
         cpu_series: series_of(cpu_series)?,
         memory_series: memory_series_of(memory_series)?,
+        waited_usec: absent_or(waited)?,
     })
 }
 
@@ -489,6 +503,7 @@ pub fn write(runs: &Runs) -> String {
             shown(run.peak_swap_mib),
             series_text(run.cpu_series.as_ref()),
             memory_series_text(run.memory_series.as_ref()),
+            shown(run.waited_usec),
         ];
         let _ = writeln!(text, "{}", fields.join("\t"));
     }

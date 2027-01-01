@@ -13,7 +13,10 @@
 //! together, to `fixtures/placement.cancelled.baseline`. The fourth is an incident's
 //! (`fixtures/placement.incident.runs.gz`): `placement_replay_incident.rs` holds the replay of
 //! 2026-12-29 21:00Z to 22:30Z, when a build host took coverage compiles charged another class's
-//! curve, to `fixtures/placement.incident.baseline`. The fifth is the engine compiles'
+//! curve, to `fixtures/placement.incident.baseline`. The fifth is another incident's
+//! (`fixtures/placement.cpu-incident.runs.gz`): `placement_replay_cpu_incident.rs` holds the replay
+//! of 2026-12-29 14:00Z to 16:00Z, when the placer refused jobs for CPU on hosts with idle cores,
+//! to `fixtures/placement.cpu-incident.baseline`. The sixth is the engine compiles'
 //! (`fixtures/placement.engine.runs.gz`): `placement_replay_engine.rs` holds the replay of
 //! 2026-12-30 20:00Z to 21:30Z, when a build host took compiles that held far more than their
 //! curves and went to swap, to `fixtures/placement.engine.baseline`; its hosts hold what a host of
@@ -37,8 +40,8 @@ use js_types::{CpuSeries, MemorySeries};
 use placement::gate::{self, HELD, OVER_MEMORY, Tolerance};
 use placement::measure::{Report, at_age, utc};
 use placement::recorded::{
-    CANCELLED_BASELINE, ENGINE_BASELINE, EVENING_BASELINE, GIB, INCIDENT_BASELINE, NIGHT_BASELINE,
-    SERVER_MEMORY,
+    CANCELLED_BASELINE, CPU_INCIDENT_BASELINE, ENGINE_BASELINE, EVENING_BASELINE, GIB,
+    INCIDENT_BASELINE, NIGHT_BASELINE, SERVER_MEMORY,
 };
 use placement::replay::{MIB, Settings, replay};
 
@@ -46,6 +49,7 @@ use placement::replay::{MIB, Settings, replay};
 fn each_baseline_names_every_figure_the_gate_holds() {
     for baseline in [
         CANCELLED_BASELINE,
+        CPU_INCIDENT_BASELINE,
         ENGINE_BASELINE,
         EVENING_BASELINE,
         INCIDENT_BASELINE,
@@ -115,6 +119,7 @@ fn run(arrive_ms: u64, class: u32, (wall_secs, memory_mib): (u64, u32)) -> Run {
         peak_swap_mib: None,
         cpu_series: CpuSeries::new(8, vec![8; points], wall_secs * 1_000_000, false),
         memory_series: MemorySeries::new(8, vec![memory_mib; points], wall_secs * 1_000_000, false),
+        waited_usec: None,
     }
 }
 
@@ -301,6 +306,53 @@ fn runs_that_ask_for_what_they_hold_and_fit_neither_wait_nor_overfill() {
     // The last arrives 9 minutes in and runs 5.
     assert_eq!(report.makespan_secs, 9 * 60 + 300);
     assert!(gate::judge(&report, &baseline_of(0, 0)).is_empty());
+}
+
+/// `count` runs on one small host, one every 30 s from the window's start, each asking for and
+/// using one core and 1 GiB for ten minutes, a task of each waiting for a CPU `waited_permille`
+/// thousandths of its run (none recorded for `None`).
+fn one_core_runs(count: u64, waited_permille: Option<u64>) -> Runs {
+    let window = (0..count)
+        .map(|at| {
+            let wall_secs = 600;
+            let points = usize::try_from(wall_secs / 8 + 1).unwrap();
+            Run {
+                asked_milli: 1000,
+                asked_mib: 1024,
+                cpu_usec: wall_secs * 1_000_000,
+                cpu_series: CpuSeries::new(8, vec![16; points], wall_secs * 1_000_000, false),
+                waited_usec: waited_permille.map(|permille| wall_secs * 1000 * permille),
+                ..run(WINDOW.0 + at * 30_000, 4, (wall_secs, 1024))
+            }
+        })
+        .collect();
+    Runs {
+        hosts: vec![small_host()],
+        ..runs_of(Vec::new(), window)
+    }
+}
+
+#[test]
+fn runs_that_waited_for_a_cpu_while_their_host_had_idle_cores_are_placed_as_if_they_had_not() {
+    // Nine runs of a core on 16 cores, each with a task waiting all its run: when the ninth
+    // comes, the host reads 8 busy cores and 8 waiting, which its 8 idle cores hold, so it is
+    // charged its busy cores and takes the ninth at once, as it would had no task waited.
+    let waited = replay(&one_core_runs(9, Some(1000)), MADE_UP);
+    assert_eq!((waited.placed, waited.never_placed), (9, 0), "{waited}");
+    assert_eq!(waited.wait_job_secs, 0, "{waited}");
+    assert_eq!(waited, replay(&one_core_runs(9, None), MADE_UP));
+}
+
+#[test]
+fn runs_that_waited_for_a_cpu_on_a_host_short_of_cores_hold_back_the_runs_after_them() {
+    // Sixteen runs of a core on 16 cores: with no task waiting, all sixteen run at once; with a
+    // task of each waiting all its run, the waiting beyond the idle cores is charged, the host is
+    // full before its cores are, and the last runs wait for the first to end.
+    let unwaited = replay(&one_core_runs(16, None), MADE_UP);
+    let waited = replay(&one_core_runs(16, Some(1000)), MADE_UP);
+    assert_eq!((unwaited.placed, waited.placed), (16, 16));
+    assert_eq!(unwaited.wait_job_secs, 0, "{unwaited}");
+    assert!(waited.wait_job_secs > 0, "{waited}");
 }
 
 /// The made-up replay of one run at the window's start that asks for 1 GiB and holds it for a

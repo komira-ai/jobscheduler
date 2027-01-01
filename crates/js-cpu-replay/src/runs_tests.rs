@@ -25,6 +25,7 @@ pub(crate) fn run(arrive_ms: u64, wall_ms: u64, class: u32) -> Run {
         peak_swap_mib: None,
         cpu_series: None,
         memory_series: None,
+        waited_usec: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn full_run() -> Run {
         peak_swap_mib: Some(12),
         cpu_series: CpuSeries::new(1, vec![16, 32, 8], 3_000_000, false),
         memory_series: Some(memory),
+        waited_usec: Some(700_000),
         ..run(10, 5500, 0)
     }
 }
@@ -100,8 +102,24 @@ fn a_file_of_runs_is_written_as_its_header_and_its_lines_say() {
                     # host 112000 412316860416 0 -\n\
                     # name 2 mojo_compile\n\
                     10\t1500\t250\t5500\thost-memory\t0\t1\t2\t3\t-2\t4000\t8192\t600\t4000\t8192\t1\t\
-                    9000000\t4096\t12\t1:3000000:whole:16,32,8\t2:5500000:partial:swap:100,2048,4096\n";
+                    9000000\t4096\t12\t1:3000000:whole:16,32,8\t2:5500000:partial:swap:100,2048,4096\t700000\n";
     assert_eq!(text, expected);
+}
+
+#[test]
+fn a_run_line_of_the_first_version_without_its_waiting_reads_as_waiting_not_known() {
+    let text = write(&runs_of(vec![full_run()]));
+    let first = text.replace("\t700000\n", "\n");
+    assert_eq!(
+        first.lines().last().unwrap().split('\t').count(),
+        FIELDS - 1
+    );
+    let runs = parse(&first).unwrap();
+    let expected = Run {
+        waited_usec: None,
+        ..full_run()
+    };
+    assert_eq!(runs.runs, [expected]);
 }
 
 #[test]
@@ -226,14 +244,13 @@ fn a_run_with_a_field_that_does_not_read_is_refused() {
         let mut changed = fields.clone();
         changed[field] = "x";
         let text = format!("{OPENING}{}\n", changed.join("\t"));
-        assert_eq!(
-            error(&text),
-            at(4, "not a run of 21 fields"),
-            "field {field}"
-        );
+        assert_eq!(error(&text), at(4, NOT_A_RUN), "field {field}");
     }
-    let short = format!("{OPENING}{}\n", fields[..FIELDS - 1].join("\t"));
-    assert_eq!(error(&short), at(4, "not a run of 21 fields"));
+    // One field fewer is a line of the first version; two fewer, or one more, is no run.
+    let short = format!("{OPENING}{}\n", fields[..FIELDS - 2].join("\t"));
+    assert_eq!(error(&short), at(4, NOT_A_RUN));
+    let long = format!("{OPENING}{}\t0\n", fields.join("\t"));
+    assert_eq!(error(&long), at(4, NOT_A_RUN));
 }
 
 #[test]
@@ -334,8 +351,8 @@ fn a_run_made_in_code_whose_end_passes_the_largest_time_ends_after_every_other_r
 fn a_run_whose_cpu_or_memory_series_has_a_granularity_of_zero_is_refused() {
     let line = full_line();
     let fields: Vec<&str> = line.split('\t').collect();
-    // The CPU series and the memory series, the last two fields.
-    let (cpu, memory) = (FIELDS - 2, FIELDS - 1);
+    // The CPU series and the memory series, the two fields before the last.
+    let (cpu, memory) = (FIELDS - 3, FIELDS - 2);
     assert_eq!(fields[cpu], "1:3000000:whole:16,32,8");
     assert_eq!(fields[memory], "2:5500000:partial:swap:100,2048,4096");
     for (field, zero) in [
@@ -345,11 +362,7 @@ fn a_run_whose_cpu_or_memory_series_has_a_granularity_of_zero_is_refused() {
         let mut changed = fields.clone();
         changed[field] = zero;
         let text = format!("{OPENING}{}\n", changed.join("\t"));
-        assert_eq!(
-            error(&text),
-            at(4, "not a run of 21 fields"),
-            "field {field}"
-        );
+        assert_eq!(error(&text), at(4, NOT_A_RUN), "field {field}");
     }
 }
 

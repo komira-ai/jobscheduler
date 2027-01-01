@@ -21,19 +21,19 @@
 //! The first reading of a host at or after a prediction's moment takes it: when the reading is at
 //! most [`FRESH_MS`] after the moment, the pair is recorded ([`Errors`]) for both definitions, what
 //! the reading showed less what was predicted; later, it is dropped unrecorded. A CPU reading is
-//! the newest window's mean, a memory reading the memory the host's jobs held
-//! ([`Engine::memory_heard`]), so a memory prediction is the sum's total less what it charges for
-//! the memory outside the jobs (`N`, [`super::memory_sum`]), which that reading does not hold. A
-//! job the walk places on the host since the prediction joins each memory prediction the host
-//! keeps by what the walk charged it there: its memory curve from age 0 ([`Walker`]'s), read at
-//! the prediction's moment less the placement's time (at age 0 for a moment already past), the same
-//! figure for both definitions; it drops every CPU prediction the host keeps. A whole-host job
-//! committed there outside the walk drops every prediction, as does a job the walks find on the
-//! host that its predictions did not know (one another server placed); a walk that does not offer
-//! the host (cordoned, draining, held) drops what it kept. So a recorded reading holds no job its
-//! prediction did not charge, and a busy host's memory predictions 60, 300 and 900 s ahead live to
-//! meet their readings. The records are counted since the server started, for `/metrics`
-//! ([`crate::curves::Predictions`]); a host the engine no longer knows leaves them.
+//! the newest window's, as the table charges it ([`Engine::cpu_reading`]), a memory reading the
+//! memory the host's jobs held ([`Engine::memory_heard`]), so a memory prediction is the sum's
+//! total less what it charges for the memory outside the jobs (`N`, [`super::memory_sum`]), which
+//! that reading does not hold. A job the walk places on the host since the prediction joins each
+//! memory prediction the host keeps by what the walk charged it there: its memory curve from age 0
+//! ([`Walker`]'s), read at the prediction's moment less the placement's time (at age 0 for a moment
+//! already past), the same figure for both definitions; it drops every CPU prediction the host
+//! keeps. A whole-host job committed there outside the walk drops every prediction, as does a job
+//! the walks find on the host that its predictions did not know (one another server placed); a walk
+//! that does not offer the host (cordoned, draining, held) drops what it kept. So a recorded
+//! reading holds no job its prediction did not charge, and a busy host's memory predictions 60, 300
+//! and 900 s ahead live to meet their readings. The records are counted since the server started,
+//! for `/metrics` ([`crate::curves::Predictions`]); a host the engine no longer knows leaves them.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -43,11 +43,9 @@ use js_types::HostId;
 use js_types::sched::FarmTime;
 
 use super::Engine;
-use super::curve_room::reading_of;
 use super::jobs_walker::Walker;
 use super::memory_shadow::FRESH_MS;
 use crate::curves::{HostErrors, Predictions, RECORD_OFFSETS_MS, RecordDefinition, RecordResource};
-use crate::map;
 use crate::sizes::Curves;
 
 /// The offsets a prediction is kept at.
@@ -217,8 +215,7 @@ impl Engine {
             .map(|(host, table)| (host.clone(), row(|offset| table.total_at(offset))))
             .collect();
         for (host, survivor) in tables {
-            let view = self.sched.load_view(&map::worker(&host));
-            if view.as_ref().and_then(reading_of).is_none() {
+            if self.cpu_reading(&host).is_none() {
                 continue;
             }
             let (knew, mut waiting) = self.waiting_of(&host, on);
@@ -299,14 +296,13 @@ impl Engine {
     }
 
     /// Takes the newest window of `host`, which the scheduler has just accepted at `now`, into the
-    /// recorder as the host's CPU reading ([`reading_of`]); nothing for a window that is not
-    /// usable.
+    /// recorder as the host's CPU reading ([`Engine::cpu_reading`]); nothing for a window that is
+    /// not usable.
     pub(super) fn cpu_heard(&mut self, host: &HostId, now: FarmTime) {
         if self.curves == Curves::Off {
             return;
         }
-        let view = self.sched.load_view(&map::worker(host));
-        if let Some(read) = view.as_ref().and_then(reading_of) {
+        if let Some(read) = self.cpu_reading(host) {
             self.record_heard(host, RecordResource::Cpu, read, now);
         }
     }

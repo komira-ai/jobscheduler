@@ -295,7 +295,7 @@ Per job `j` on a host at age `t`, its term at offset `s` ms ahead is the point `
 (each point the recency-weighted mean of the kept runs still running there, a run that ended left out, so the point's figure
 is the same whatever the job's age), held to the host's cores. The host's total is
 `max(0, sum_j term_j(s) + L + fade(s) · g)`, with `L` what the scheduler books beyond the jobs and `g` the host term: the newest
-window's mean demand less what the jobs it saw are predicted to use and `L`, signed, `fade` 1 now and 0 from 62 s. A job fits the host when
+window's busy cores plus its waiting beyond the idle cores ([curve-sum.md](curve-sum.md)) less what the jobs it saw are predicted to use and `L`, signed, `fade` 1 now and 0 from 62 s. A job fits the host when
 at each point of its curve above 0, the largest total over the point plus the point is at most the host's cores. Among the
 hosts where the job fits, the walk offers first the one whose fullest point with the job is lowest.
 

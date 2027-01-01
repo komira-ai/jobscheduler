@@ -5,6 +5,8 @@
 //! and a window met after it is the reading the prediction is compared with, as the memory's is
 //! ([`super::super::super::recorder`]).
 
+use js_types::sched::usage::NodeLoad;
+
 use super::super::HostTable;
 use super::{CurveSettings, Curves, NOW_MS, engine_in, live, mode, reading, teach_bursts, walk};
 use crate::curves::{Errors, HostErrors, RecordDefinition, RecordResource};
@@ -25,10 +27,25 @@ const NOW_SUM: u64 = READ + 200;
 /// which its class holds at the quarter core (250 m) the rest of its 140 s.
 const AT_60: u64 = 849;
 
+/// The host's pressure counter (the `some` total of `/proc/pressure/cpu`, counting from boot) at
+/// the readings of [`walked_pressed`]: what it held at boot.
+const SINCE_BOOT_USEC: u64 = 7_000_000_000;
+
 /// An engine over host `a` with a job of `early` a second old (a quarter core, bursting to 22 000
 /// m from its 20th second for 4 s), whose newest window (the 5 s closing at [`NOW_MS`]) shows
 /// [`READ`] millicores busy if `read`, and that has walked at [`NOW_MS`].
 fn walked(read: bool) -> Engine {
+    walked_with(read, 0)
+}
+
+/// [`walked`], read with the host's pressure counter at [`SINCE_BOOT_USEC`] at both readings: no
+/// task waited over the newest window, so the sum is the same.
+fn walked_pressed() -> Engine {
+    walked_with(true, SINCE_BOOT_USEC)
+}
+
+/// [`walked`], its readings carrying the pressure counter `pressure` (0: not measured).
+fn walked_with(read: bool, pressure: u64) -> Engine {
     let tables = Tables::new();
     let mut engine = engine_in(mode(Curves::On), CurveSettings::default(), &["a"]);
     teach_bursts(&mut engine, &tables);
@@ -40,8 +57,12 @@ fn walked(read: bool) -> Engine {
         (Some(&early), Some(1_000)),
     );
     if read {
-        engine.heard(&host("a"), Some(&reading(1, 0)), at(NOW_MS - 5_000));
-        engine.heard(&host("a"), Some(&reading(2, READ)), at(NOW_MS));
+        let pressed = |seq, used| NodeLoad {
+            cpu_pressure_some_total_usec: pressure,
+            ..reading(seq, used)
+        };
+        engine.heard(&host("a"), Some(&pressed(1, 0)), at(NOW_MS - 5_000));
+        engine.heard(&host("a"), Some(&pressed(2, READ)), at(NOW_MS));
     }
     walk(&mut engine, &[], (&["a"], NOW_MS));
     engine
@@ -113,6 +134,41 @@ fn a_curve_hosts_cpu_prediction_is_its_table_and_the_newest_window_meets_it() {
     assert_eq!(cpu_of(&engine, 1), (ahead, ahead));
     assert_eq!(ahead.signed, 19_151);
     assert_eq!(cpu_of(&engine, 2), (Errors::default(), Errors::default()));
+}
+
+/// Asserts the window that meets a CPU prediction is read as the host's table charges it: its busy
+/// cores, and of what its tasks waited for a CPU only what is beyond the cores that stood idle. The
+/// prediction for now is [`NOW_SUM`] (30 200 m, no task having waited over the walk's window). A
+/// window 5 s later of 50 000 m busy on the 88 cores, some task waiting 900 thousandths of it
+/// (45 000 m waiting, 38 000 m idle), meets it as 57 000 m: one pair, 26 800 m above, 26 800 m
+/// apart. A window of 87 000 m busy with some task waiting 950 thousandths of it (82 650 m, 1000 m
+/// idle) meets it as 168 650 m: one pair, 138 450 m above. Catches a recorder that compares the
+/// prediction with the window's whole demand (95 000 m and 169 650 m), so its error disagrees with
+/// what the sum charges, and one that drops the waiting beyond the idle cores.
+#[test]
+fn a_cpu_prediction_is_met_by_the_busy_cores_and_the_waiting_beyond_the_idle_ones() {
+    for ((busy, waited_usec), read, above) in [
+        ((50_000, 4_500_000), 57_000, 26_800_i128),
+        ((87_000, 4_750_000), 168_650, 138_450),
+    ] {
+        let mut engine = walked_pressed();
+        assert_eq!(
+            engine.curve_view().unwrap().host_sums[&host("a")].now,
+            NOW_SUM
+        );
+        let load = NodeLoad {
+            cpu_pressure_some_total_usec: SINCE_BOOT_USEC + waited_usec,
+            ..reading(3, READ + busy)
+        };
+        engine.heard(&host("a"), Some(&load), at(NOW_MS + 5_000));
+        let mut met = Errors::default();
+        met.add(read, NOW_SUM);
+        assert_eq!(cpu_of(&engine, 0), (met, met), "{busy} m busy");
+        assert_eq!(
+            (met.pairs, met.signed, met.absolute),
+            (1, above, above.unsigned_abs())
+        );
+    }
 }
 
 /// Asserts a host whose newest window is not read keeps no CPU prediction: a walk over a host

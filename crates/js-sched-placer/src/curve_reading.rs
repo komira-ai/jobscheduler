@@ -1,9 +1,16 @@
 //! What a host's reading says of its CPU, in the terms of the host sum ([`js_sizing::HostSum`]).
 //!
-//! The reading is the cores the host's newest window demanded (busy, plus the busy cores times
-//! the share of the window in which some task waited for a CPU, [`LoadView::measured_newest_cpu_millis`]),
-//! with the VMs' CPU. It is the newest window alone: a fall in what the host uses lowers the sum
-//! as soon as it is read, as a rise raises it.
+//! The reading is the cores the host's newest window was busy
+//! ([`LoadView::measured_newest_busy_cpu_millis`]), plus what its tasks waited for a CPU beyond the
+//! cores that stood idle, with the VMs' CPU. The waiting is the busy cores times the share of the
+//! window in which some task waited ([`LoadView::measured_newest_cpu_millis`] less the busy
+//! cores), a lower bound on the tasks that waited; the idle cores are the host's cores less the
+//! busy ones. A task that waited while a core stood idle was not short of a core: the kernel's
+//! queues on a host of many cores make some task wait at moments while others idle. Only the
+//! waiting no idle core could have taken is demand beyond the cores, so a host with every core
+//! busy and work queued reads above its cores and is full, and a host with idle cores reads what
+//! it used. It is the newest window alone: a fall in what the host uses lowers the sum as soon as
+//! it is read, as a rise raises it.
 //!
 //! The host term `h` is the reading less what the jobs it holds are predicted to be using and
 //! less `L`, what the scheduler holds on the host beyond its jobs:
@@ -46,11 +53,23 @@ pub(super) fn leases_of(view: &LoadView, flat_sum: u64) -> u64 {
     bookings.saturating_sub(flat_sum)
 }
 
-/// What the host's newest window read, in millicores, with the VMs' CPU; `None` for a host with
-/// no usable reading.
-pub(in crate::engine) fn reading_of(view: &LoadView) -> Option<u64> {
-    let newest = view.measured_newest_cpu_millis.filter(|_| !view.fallback)?;
-    Some(u64::from(newest).saturating_add(view.vm_cpu_millis))
+/// What the newest window of a host of `cores` millicores read, in millicores, with the VMs' CPU
+/// ([`charged`]); `None` for a host with no usable reading. A view that gives the window's demand
+/// without its busy cores is read as busy throughout, its demand charged whole.
+pub(super) fn reading_of(view: &LoadView, cores: u64) -> Option<u64> {
+    let demand = view.measured_newest_cpu_millis.filter(|_| !view.fallback)?;
+    let busy = view.measured_newest_busy_cpu_millis.unwrap_or(demand);
+    let read = charged(u64::from(busy), u64::from(demand), cores);
+    Some(read.saturating_add(view.vm_cpu_millis))
+}
+
+/// The cores a window charges a host of `cores` millicores, in millicores: the `busy` cores, and of
+/// what it waited (`demand` less `busy`) the part beyond the cores that stood idle (`cores` less
+/// `busy`, none when the busy cores are the host's or more, or its cores are not known).
+fn charged(busy: u64, demand: u64, cores: u64) -> u64 {
+    let waiting = demand.saturating_sub(busy);
+    let idle = cores.saturating_sub(busy);
+    busy.saturating_add(waiting.saturating_sub(idle))
 }
 
 /// The part of `predicted`, what a job that started at `started` (milliseconds of farm time) is
