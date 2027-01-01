@@ -26,7 +26,8 @@ owner-only (0600, an existing file too) and opened under that lock. A Postgres s
 cannot be opened refuses the start with `the store could not be opened: <why>`, which never holds the connection URL.
 The job store is opened in the state store when there is one, else in the SQLite file `<state file>.jobs`; either way
 the open then raises the deadlines for the boot (`JobStore.raise_at_boot`), sets the retention windows, and says one
-line, `the job store is open home=... raised=<n>`; any error of the open refuses the start naming `--job-listen`.
+line, `the job store is open home=... raised=<n>`; a raise or a backfill that another server's write beats reads its
+rows again in the same open; any error of the open refuses the start naming `--job-listen`.
 
 Not ported here:
 
@@ -39,9 +40,7 @@ Not ported here:
   database a listener would read.
 * The login check Rust makes before opening a Postgres store (`reach`): js_state has none, so a refused login is told
   by the open's own error.
-* `history_trim` (the usage history's trim), which comes with J29.
-* The Rust tests of the job store's open that make another server write the tables while it runs: they check
-  `raise_at_boot` and `JobStore.new`, which `src/js_jobs_suite` runs against the Mojo job store.
+* `history_trim` (the usage history's trim): it is `HistoryTrim` of `src/js_server_passes`.
 
 The examples below are built and run as tests with the package.
 

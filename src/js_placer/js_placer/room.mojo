@@ -3,8 +3,7 @@
 # store holds a placement to (`JobStore.place_claimed`): the engine never
 # chooses a host whose capacity the store would find full.
 #
-# The port of crates/js-sched-placer/src/room.rs, and of `ProviderRank` of
-# crates/js-sched/src/provider_rank.rs.
+# The port of crates/js-sched-placer/src/room.rs.
 #
 # A host's capacity is the bound its agent enforces (the summed bookings of its
 # jobs against what its hello offers) or, for a host that reports load
@@ -26,8 +25,7 @@
 #
 # Differences from Rust:
 #
-#   - `ProviderRank` is defined here: the Mojo `js_sched` has no
-#     `provider_rank` module. When it gains one, its struct replaces this one.
+#   - `ProviderRank` is `js_sched.provider_rank.ProviderRank`, imported here.
 #   - `BTreeMap`/`BTreeSet` are `js_sched.ordered.OrderedMap` and sorted
 #     `List`s (`set_insert`, `set_contains`); the map has no `get_mut`, so a
 #     line is read, changed and put back.
@@ -49,57 +47,10 @@ from js_jobs import (
     Needs,
 )
 from js_sched import Refusal, RefusalKind
+from js_sched.provider_rank import ProviderRank
 from js_sched.ordered import OrderedMap, set_contains, set_insert
-from js_types import HostId, ProviderId
+from js_types import HostId
 from js_wire import NetworkCeiling
-
-
-struct ProviderRank(Comparable, Copyable, Equatable, Movable):
-    """A machine provider and its position in the order its platform lists the
-    providers, 0 first. Ranks order by position, then by provider."""
-
-    # Where the platform lists the provider, 0 first.
-    var _position: UInt32
-    # The provider.
-    var _provider: ProviderId
-
-    def __init__(out self, var provider: ProviderId, position: UInt32):
-        """The rank of `provider`, listed at `position` (0 first)."""
-        self._position = position
-        self._provider = provider^
-
-    @staticmethod
-    def new(var provider: ProviderId, position: UInt32) -> Self:
-        """The rank of `provider`, listed at `position` (0 first)."""
-        return Self(provider^, position)
-
-    def position(self) -> UInt32:
-        """Where the platform lists the provider, 0 first."""
-        return self._position
-
-    def provider(self) -> ProviderId:
-        """The provider."""
-        return self._provider.copy()
-
-    def __eq__(self, other: Self) -> Bool:
-        return self._position == other._position and self._provider == other._provider
-
-    def __ne__(self, other: Self) -> Bool:
-        return not self == other
-
-    def __lt__(self, other: Self) -> Bool:
-        if self._position != other._position:
-            return self._position < other._position
-        return self._provider < other._provider
-
-    def __le__(self, other: Self) -> Bool:
-        return not other < self
-
-    def __gt__(self, other: Self) -> Bool:
-        return other < self
-
-    def __ge__(self, other: Self) -> Bool:
-        return not self < other
 
 
 struct OpenHost(Copyable, Movable):

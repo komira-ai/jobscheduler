@@ -30,7 +30,7 @@ def _names(a: String, b: String) raises -> List[HostId]:
 def test_an_empty_curve_selection_books_every_host() raises:
     assert_true(CurveHosts().books(host("a")))
     assert_true(CurveHosts().books(host("zz")))
-    assert_true(CurveHosts.new(List[HostId]()).books(host("a")))
+    assert_true(CurveHosts(List[HostId]()).books(host("a")))
 
 
 # Asserts that a named selection books its members and refuses every other host, however
@@ -51,7 +51,7 @@ def test_a_named_curve_selection_books_only_its_members() raises:
 def test_an_empty_memory_selection_books_every_host() raises:
     assert_true(MemoryCurveHosts().books(host("a")))
     assert_true(MemoryCurveHosts().books(host("zz")))
-    assert_true(MemoryCurveHosts.new(List[HostId]()).books(host("a")))
+    assert_true(MemoryCurveHosts(List[HostId]()).books(host("a")))
 
 
 # Asserts that a named memory selection books its members and refuses other hosts. Catches
@@ -74,7 +74,7 @@ def test_the_named_memory_hosts_are_sorted_and_each_once() raises:
     assert_true(named[0] == host("m1"))
     assert_true(named[1] == host("m2"))
     assert_equal(len(MemoryCurveHosts().named()), 0)
-    assert_equal(len(MemoryCurveHosts.new(List[HostId]()).named()), 0)
+    assert_equal(len(MemoryCurveHosts(List[HostId]()).named()), 0)
 
 
 # Asserts that the record resources are cpu then memory, with their labels. Catches a list

@@ -5,7 +5,8 @@
 #
 # The port of the first way of crates/js-lease-server/src/job_loss.rs:
 # `Seen`, `RowRead`, the observer trait (`Observe`), `AbsentPass`, `brakes`,
-# `lose_absent` and its private `lose_each`.
+# `lose_absent` and `lose_each`, which `settle_absent` (loss_more.mojo) calls
+# too.
 #
 # The provider's word is read from the store's rows, so every server that
 # claims the pass reads it alike: a host that holds a live allocation and has
@@ -21,12 +22,13 @@
 # When `brakes` holds for the hosts read absent, nothing is settled.
 #
 # Differences from the Rust code:
-# - Not ported (the passes that call them come with step J29): `lose_unlisted`
-#   (the second way), `lose_silent` (the third) and `settle_absent` (an
-#   operator's settlement of one host).
-# - The `MetricsSink` parameter is dropped (J32 ports the metrics), and so is
-#   the `tracing` error line of the brake: the hosts it held are returned in
-#   `AbsentPass.braked`.
+# - `lose_unlisted` (the second way), `lose_silent` (the third) and
+#   `settle_absent` (an operator's settlement of one host) are in
+#   loss_more.mojo.
+# - The `MetricsSink` is a `PassMetrics` (metrics.mojo), the last argument of
+#   `lose_absent`: it is told how many hosts the brake held (0 when it did not)
+#   and each job lost or retried. The `tracing` error line of the brake is not
+#   written: the hosts it held are returned in `AbsentPass.braked`.
 # - `Observe` is the trait `HostObserver`; its `observe` raises where Rust's
 #   returns `Err(String)`: an error counts as `Seen.Unknown`. `RowRead` is a
 #   struct (`row`, `failed`) where Rust's is a `Result<Option<NodeRow>, ..>`.
@@ -44,11 +46,13 @@ from js_jobs import (
     JobStoreError,
     NodeRow,
 )
+from js_jobs._log import LogField, LogLevel, LogSink
 from js_jobs._ordered import OrderedSet
 from js_state import Store, Version
 from js_types import HostId
 
 from .alloc import Freed, free_allocation, lose_on_absent
+from .metrics import PassMetrics
 from .retry import next, retry
 
 
@@ -190,34 +194,52 @@ def _view_of[
     return jobs.guarded_absent(absent.host.copy())
 
 
-def _lose_each[
+def lose_each[
     S: Store, I: IdSource
 ](
     jobs: JobStore[S, I],
     allocations: List[AllocationRecord],
+    metrics: PassMetrics,
     mut lost: List[JobId],
 ) raises JobStoreError:
     """Loses or retries the job of each of `allocations`, all on one host,
     through `jobs` (the host's guarded view), adding each job it made lost to
-    `lost`. Raises the first error of a read or a commit, `node_moved`
+    `lost` and telling `metrics` each job lost or retried (a loss whose retry
+    policy had no attempt left too). Raises the first error of a read or a commit, `node_moved`
     included."""
     for i in range(len(allocations)):
         ref allocation = allocations[i]
         var job = jobs.get_job(allocation.job)
+        var exhausted = False
         if job:
             var following = next(job.value(), JobEnd.lost())
             if following.is_retry:
-                _ = retry(jobs, job.value(), JobEnd.lost(), following.wait_ns)
+                _ = retry(
+                    jobs,
+                    job.value(),
+                    JobEnd.lost(),
+                    following.wait_ns,
+                    metrics,
+                )
                 _ = free_allocation(jobs, allocation.job, Freed.ProviderAbsent)
                 continue
+            exhausted = following.exhausted
         var ended = lose_on_absent(jobs, allocation.job)
         if ended:
+            metrics.job_lost()
+            if exhausted:
+                metrics.attempts_exhausted()
             lost.append(ended.value().id.copy())
 
 
 def lose_absent[
     S: Store, I: IdSource, O: HostObserver
-](jobs: JobStore[S, I], observer: O) raises JobStoreError -> AbsentPass:
+](
+    jobs: JobStore[S, I],
+    observer: O,
+    metrics: PassMetrics,
+    log: LogSink = LogSink(),
+) raises JobStoreError -> AbsentPass:
     """Settles the live allocations of each host `observer` reads absent, one
     commit per allocation (two for a job it retries: the retry, then the free),
     unless the brake holds, and returns what it did. Each host that holds a
@@ -227,7 +249,11 @@ def lose_absent[
     its version, or absent). A commit that finds the row moved ends the host's
     settlement for this pass and loses nothing more of it; the other hosts are
     settled as usual. When `brakes` holds for the hosts read absent, nothing is
-    settled: the hosts are returned in `AbsentPass.braked`.
+    settled: the hosts are returned in `AbsentPass.braked`. `metrics` is told
+    how many hosts the brake held (0 when it did not), and each job lost or
+    retried as its commit lands, with a loss whose retry policy had no attempt
+    left. A pass the brake holds says so to `log` at error level, naming the
+    hosts.
 
     Raises the first error of a read or a commit, other than the moved row;
     what was committed before it stays, and the next pass reads the host
@@ -247,7 +273,24 @@ def lose_absent[
         var braked = List[HostId]()
         for i in range(len(absent)):
             braked.append(absent[i].host.copy())
+        var named = String("[")
+        for i in range(len(braked)):
+            if i > 0:
+                named += ", "
+            named += '"' + braked[i].as_str() + '"'
+        named += "]"
+        var fields = List[LogField]()
+        fields.append(LogField(String("absent"), String(len(braked))))
+        fields.append(LogField(String("holding"), String(holding)))
+        fields.append(LogField(String("hosts"), named^))
+        log.say_fields(
+            LogLevel.Error,
+            "most hosts that hold allocations have no node row: the store's rows are wrong, not the hosts, so no job is ended for absence; settle a host that is gone with POST /v1/hosts/{host}/absent/settle",
+            fields,
+        )
+        metrics.absent_brake(len(braked))
         return AbsentPass(List[JobId](), braked^)
+    metrics.absent_brake(0)
     var lost = List[JobId]()
     for i in range(len(absent)):
         ref settling = absent[i]
@@ -257,7 +300,7 @@ def lose_absent[
             if live[j].host == settling.host:
                 on_host.append(live[j].copy())
         try:
-            _lose_each(view, on_host, lost)
+            lose_each(view, on_host, metrics, lost)
         except e:
             # The host's row came back while its jobs were settled; the rest
             # are kept.

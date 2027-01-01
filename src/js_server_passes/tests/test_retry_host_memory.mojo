@@ -9,8 +9,7 @@
 #
 # The port of crates/js-lease-server/src/job_retry_host_memory_tests.rs.
 #
-# Differences from the Rust tests: nothing counts retries (the metrics are not
-# ported), so the assertions on the counters are not made.
+# Differences from the Rust tests: the sink is a `PassMetrics`.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -34,7 +33,9 @@ from js_state import Flaw
 from js_state_conformance import FakeBackend
 from js_types import Resources, RetryPolicy
 
+from js_server_passes.metrics import PassMetrics, RetryOutcome
 from js_server_passes.retry import end_or_retry
+from js_server_passes.testing import outcomes
 
 comptime _GIB: UInt64 = UInt64(1) << 30
 
@@ -165,6 +166,7 @@ def test_a_host_memory_kill_of_a_history_sized_job_runs_it_again_elsewhere_with_
     the queue note names both bookings. Catches a host-memory kill run again
     at its old booking, one that keeps its host, and one that waits."""
     var r = _new()
+    var metrics = PassMetrics()
     var policies = List[Optional[RetryPolicy]]()
     policies.append(Optional[RetryPolicy]())
     policies.append(Optional[RetryPolicy](_policy(1)))
@@ -175,7 +177,7 @@ def test_a_host_memory_kill_of_a_history_sized_job_runs_it_again_elsewhere_with_
         )
         var now = r.jobs.now()
         var settled = end_or_retry(
-            r.jobs, job, _ended_for_host(Optional[UInt64](3 * _GIB))
+            r.jobs, job, _ended_for_host(Optional[UInt64](3 * _GIB)), metrics
         )
         assert_true(settled.is_retried(), "the job ended")
         ref queued = settled.record
@@ -197,6 +199,8 @@ def test_a_host_memory_kill_of_a_history_sized_job_runs_it_again_elsewhere_with_
             + " memory, booked 2048 MiB; attempt 2 books at least 6144 MiB and"
             + " may be placed now",
         )
+    assert_true(metrics.retried() == outcomes(RetryOutcome.HostMemory, 3))
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_a_victim_of_host_memory_runs_again_however_often_and_its_job_then_succeeds() raises:
@@ -209,6 +213,7 @@ def test_a_victim_of_host_memory_runs_again_however_often_and_its_job_then_succe
     victim whose booking can no longer grow, and one that lowers what an
     earlier retry asked for."""
     var r = _new()
+    var metrics = PassMetrics()
     var largest = 4 * _GIB
     var job = _running_at(r, "victim", _sized(Optional[RetryPolicy]()), _GIB)
     # What each attempt held, and the least the attempts after it book.
@@ -227,7 +232,9 @@ def test_a_victim_of_host_memory_runs_again_however_often_and_its_job_then_succe
     helds.append(Optional[UInt64](largest - 1))
     asks.append(8 * _GIB)
     for round in range(len(helds)):
-        var settled = end_or_retry(r.jobs, job, _ended_for_host(helds[round]))
+        var settled = end_or_retry(
+            r.jobs, job, _ended_for_host(helds[round]), metrics
+        )
         assert_true(settled.is_retried(), "round " + String(round))
         assert_equal(settled.record.retry_memory_bytes.value(), asks[round])
         # The placement books the least asked for, held at the largest host's
@@ -237,10 +244,12 @@ def test_a_victim_of_host_memory_runs_again_however_often_and_its_job_then_succe
             booking = largest
         job = _again_at(r, job.id, "h" + String(round + 2), booking)
     assert_equal(Int(job.attempt.host_memory()), 6)
-    var settled = end_or_retry(r.jobs, job, _exited(0))
+    var settled = end_or_retry(r.jobs, job, _exited(0), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Succeeded)
     assert_equal(Int(settled.record.attempt.number()), 7)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.HostMemory, 6))
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_a_host_memory_kill_that_held_all_a_booking_that_cannot_grow_ends_the_job_for_memory() raises:
@@ -252,8 +261,11 @@ def test_a_host_memory_kill_that_held_all_a_booking_that_cannot_grow_ends_the_jo
     a job that fills the largest host and loops for ever, and one that ends for
     its host's memory."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running_at(r, "held-back", _sized(Optional[RetryPolicy]()), 4 * _GIB)
-    var first = end_or_retry(r.jobs, job, _ended_for_host(Optional[UInt64]()))
+    var first = end_or_retry(
+        r.jobs, job, _ended_for_host(Optional[UInt64]()), metrics
+    )
     assert_true(first.is_retried())
     var held_back = _again_at(r, job.id, "h2", 4 * _GIB)
     assert_equal(held_back.retry_memory_bytes.value(), 8 * _GIB)
@@ -266,7 +278,10 @@ def test_a_host_memory_kill_that_held_all_a_booking_that_cannot_grow_ends_the_jo
     helds.append(_GIB)
     for i in range(len(jobs)):
         var settled = end_or_retry(
-            r.jobs, jobs[i], _ended_for_host(Optional[UInt64](helds[i]))
+            r.jobs,
+            jobs[i],
+            _ended_for_host(Optional[UInt64](helds[i])),
+            metrics,
         )
         assert_true(settled.is_ended(), String(jobs[i].id.as_str()) + ": retried")
         ref ended = settled.record
@@ -275,6 +290,8 @@ def test_a_host_memory_kill_that_held_all_a_booking_that_cannot_grow_ends_the_jo
         ref result = ended.result.value()
         assert_true(result.reason == ResultReason.Memory)
         assert_equal(result.exit_code.value(), 137)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.HostMemory, 1))
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_a_cancel_wins_over_a_host_memory_retry() raises:
@@ -282,15 +299,17 @@ def test_a_cancel_wins_over_a_host_memory_retry() raises:
     job as before, for its host's memory. Catches a host-memory retry that wins
     over a cancel."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running_at(r, "asked", _sized(Optional[RetryPolicy]()), 2 * _GIB)
     var asked = r.jobs.request_cancel(job.id)
     var settled = end_or_retry(
-        r.jobs, asked, _ended_for_host(Optional[UInt64](_GIB))
+        r.jobs, asked, _ended_for_host(Optional[UInt64](_GIB)), metrics
     )
     assert_true(settled.is_ended(), "retried")
     assert_true(
         settled.record.result.value().reason == ResultReason.HostMemory
     )
+    assert_equal(len(metrics.retried()), 0)
 
 
 def main() raises:

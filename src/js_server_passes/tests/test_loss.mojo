@@ -5,15 +5,19 @@
 # The port of the tests of crates/js-lease-server/src/job_loss_tests.rs and
 # job_loss_brake_tests.rs that run `lose_absent` and `brakes`:
 # `only_an_absent_host_loses_its_jobs_and_frees_its_allocations`,
-# `a_row_that_comes_back_between_the_read_and_the_write_ends_nothing`, the
-# absent half of `a_job_with_no_policy_the_farm_loses_is_requeued_as_the_same_
-# job`, and the five tests of the brake. The tests of `lose_unlisted`,
-# `lose_silent` and `settle_absent` are not ported with those functions.
+# `a_row_that_comes_back_between_the_read_and_the_write_ends_nothing`,
+# `a_job_with_no_policy_the_farm_loses_is_requeued_as_the_same_job` (both
+# halves), and the five tests of the brake. The tests of `lose_unlisted`,
+# `lose_silent` and `settle_absent` are in test_loss_unlisted.mojo,
+# test_loss_silent.mojo and test_loss_settle.mojo.
+# `a_pass_tells_the_metrics_each_job_it_loses_or_retries` is new: Rust's tests
+# read the loss counters through the agent routes.
 #
 # Differences from the Rust tests: a provider is a value built with the
 # readings of the test (a pass that needs other readings is given another);
-# nothing counts the brake (the metrics are not ported), so the assertions on
-# the counters are not made; a clock moves by nanoseconds.
+# the sink is a `PassMetrics`, whose `brake_passes` and `brake_hosts` are the
+# two numbers of Rust's `Recorder::absent_brakes`; a clock moves by
+# nanoseconds.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -52,6 +56,9 @@ from js_server_passes.loss import (
     brakes,
     lose_absent,
 )
+from js_server_passes.loss_more import lose_unlisted
+from js_server_passes.metrics import PassMetrics, RetryOutcome
+from js_server_passes.testing import outcomes
 
 comptime _Rig = Rig[FakeBackend]
 
@@ -305,14 +312,14 @@ def test_only_an_absent_host_loses_its_jobs_and_frees_its_allocations() raises:
             provider.read("host-a", Seen.Unknown)
         else:
             provider.fail("host-a")
-        var pass_ = lose_absent(r.jobs, provider)
+        var pass_ = lose_absent(r.jobs, provider, PassMetrics())
         assert_equal(len(pass_.lost), 0)
         assert_equal(len(pass_.braked), 0)
         assert_equal(_step(r, running), AllocationStep.Booked)
 
     var provider = _Provider(Seen.Unknown)
     provider.read("host-a", Seen.Absent)
-    var lost = lose_absent(r.jobs, provider).lost.copy()
+    var lost = lose_absent(r.jobs, provider, PassMetrics()).lost.copy()
     var want = List[JobId]()
     want.append(cancelled.copy())
     want.append(running.copy())
@@ -337,7 +344,7 @@ def test_only_an_absent_host_loses_its_jobs_and_frees_its_allocations() raises:
         AllocationStep.Booked,
         Optional[EndReason](),
     )
-    assert_equal(len(lose_absent(r.jobs, provider).lost), 0)
+    assert_equal(len(lose_absent(r.jobs, provider, PassMetrics()).lost), 0)
 
 
 def test_a_row_that_comes_back_between_the_read_and_the_write_ends_nothing() raises:
@@ -357,7 +364,7 @@ def test_a_row_that_comes_back_between_the_read_and_the_write_ends_nothing() rai
     var alloc_placed = r.jobs.get_allocation(placed).value().copy()
 
     var returning = _Returning(r.other())
-    var lost = lose_absent(r.jobs, returning).lost.copy()
+    var lost = lose_absent(r.jobs, returning, PassMetrics()).lost.copy()
     assert_equal(len(lost), 0)
     assert_true(_reread(r, running) == before_running, "a job was written")
     assert_true(_reread(r, placed) == before_placed, "a job was written")
@@ -378,7 +385,7 @@ def test_a_row_that_comes_back_between_the_read_and_the_write_ends_nothing() rai
 
     var provider = _Provider(Seen.Unknown)
     provider.read("host-a", Seen.Absent)
-    var again = lose_absent(r.jobs, provider).lost.copy()
+    var again = lose_absent(r.jobs, provider, PassMetrics()).lost.copy()
     var want = List[JobId]()
     want.append(placed.copy())
     want.append(running.copy())
@@ -395,13 +402,45 @@ def test_a_job_with_no_policy_the_farm_loses_is_requeued_as_the_same_job() raise
     var absent = _at(r, "job-absent", "host-a", JobState.Running, Optional[RetryPolicy]())
     var provider = _Provider(Seen.Unknown)
     provider.read("host-a", Seen.Absent)
-    assert_equal(len(lose_absent(r.jobs, provider).lost), 0)
-    var job = _reread(r, absent)
-    assert_equal(job.state, JobState.Queued)
-    var history = job.attempt.history()
-    assert_equal(len(history), 1)
-    assert_true(history[0].retried)
-    assert_true(_step(r, absent) != AllocationStep.Booked)
+    assert_equal(len(lose_absent(r.jobs, provider, PassMetrics()).lost), 0)
+    var unlisted = _at(r, "job-unlisted", "host-b", JobState.Running, Optional[RetryPolicy]())
+    var lost = lose_unlisted(r.jobs, host("host-b"), List[String](), PassMetrics())
+    assert_equal(len(lost), 0)
+    var ids = List[JobId]()
+    ids.append(absent.copy())
+    ids.append(unlisted.copy())
+    for i in range(len(ids)):
+        var job = _reread(r, ids[i])
+        assert_equal(job.state, JobState.Queued, String(ids[i].as_str()))
+        var history = job.attempt.history()
+        assert_equal(len(history), 1, String(ids[i].as_str()))
+        assert_true(history[0].retried, String(ids[i].as_str()))
+        assert_true(_step(r, ids[i]) != AllocationStep.Booked, String(ids[i].as_str()))
+
+
+def test_a_pass_tells_the_metrics_each_job_it_loses_or_retries() raises:
+    """Of the two jobs of an absent host, the one whose policy leaves no
+    attempt is lost and told as lost and as exhausted, and the one the farm
+    requeues is told as a retry for a lost host and not as lost. Catches a loss
+    left uncounted, a retry counted as a loss, and an exhausted policy left
+    uncounted."""
+    var r = _new()
+    r.clock.advance_ns(_secs(3600))
+    var spent = _at(r, "job-spent", "host-a", JobState.Running, _one())
+    var requeued = _at(
+        r, "job-requeued", "host-a", JobState.Running, Optional[RetryPolicy]()
+    )
+    var provider = _Provider(Seen.Unknown)
+    provider.read("host-a", Seen.Absent)
+    var metrics = PassMetrics()
+    var settled = lose_absent(r.jobs, provider, metrics)
+    assert_equal(len(settled.lost), 1)
+    assert_true(settled.lost[0] == spent)
+    assert_equal(_state(r, requeued), JobState.Queued)
+    assert_equal(metrics.lost(), 1)
+    assert_equal(metrics.exhausted(), 1)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.HostLost, 1))
+    assert_equal(metrics.brake_passes(), 0)
 
 
 def _expect_brakes(absent: Int, holding: Int, held: Bool) raises:
@@ -481,20 +520,27 @@ def _hosts_are(found: List[HostId], hosts: List[HostId], count: Int) raises:
         assert_true(found[i] == hosts[i], String(found[i].as_str()))
 
 
-def test_ten_of_ten_absent_ends_nothing() raises:
+def test_ten_of_ten_absent_ends_nothing_and_counts_the_pass() raises:
     """Ten hosts hold allocations and every row reads absent: nothing is ended
-    or freed, the ten hosts are named as held; a second pass holds them again.
-    Catches a brake that ends some hosts before it holds, and one that holds
-    only the first pass."""
+    or freed, the ten hosts are named as held, the pass is counted and the
+    gauge is ten; a second pass holds them again and is counted again. Catches
+    a brake that ends some hosts before it counts, one that counts nothing,
+    and one that holds only the first pass."""
     var r = _new()
     var farm = _farm(r, 10)
     var provider = _Provider(Seen.Absent)
-    var held = lose_absent(r.jobs, provider)
+    var metrics = PassMetrics()
+    var held = lose_absent(r.jobs, provider, metrics)
     assert_equal(len(held.lost), 0)
     _hosts_are(held.braked, farm.hosts, 10)
     assert_equal(len(_lost_of(r, farm.ids)), 0)
-    var again = lose_absent(r.jobs, provider)
+    assert_equal(metrics.brake_passes(), 1)
+    assert_equal(metrics.brake_hosts(), 10)
+    var again = lose_absent(r.jobs, provider, metrics)
     assert_true(again == held)
+    assert_equal(metrics.brake_passes(), 2)
+    assert_equal(metrics.brake_hosts(), 10)
+    assert_equal(metrics.lost(), 0)
     assert_equal(len(_lost_of(r, farm.ids)), 0)
 
 
@@ -508,41 +554,51 @@ def test_one_of_ten_absent_is_ended_once() raises:
     var farm = _farm(r, 10)
     var provider = _Provider(Seen.Present)
     provider.read("host-3", Seen.Absent)
-    var settled = lose_absent(r.jobs, provider)
+    var metrics = PassMetrics()
+    var settled = lose_absent(r.jobs, provider, metrics)
     assert_equal(len(settled.lost), 1)
     assert_true(settled.lost[0] == farm.ids[3])
     assert_equal(len(settled.braked), 0)
     var lost = _lost_of(r, farm.ids)
     assert_equal(len(lost), 1)
     assert_true(lost[0] == farm.ids[3])
-    assert_true(lose_absent(r.jobs, provider) == AbsentPass())
+    assert_equal(metrics.brake_passes(), 0)
+    assert_equal(metrics.brake_hosts(), 0)
+    assert_true(lose_absent(r.jobs, provider, metrics) == AbsentPass())
     assert_equal(len(_lost_of(r, farm.ids)), 1)
 
 
 def test_six_of_ten_absent_are_held_until_five_rows_come_back() raises:
     """Six of ten hosts read absent: nothing is ended and the six are held.
     Then the rows of five of them come back: one of ten is absent, so the next
-    pass ends that host's job. Catches a brake that does not release when rows
-    come back, and a release that ends the hosts whose rows came back."""
+    pass ends that host's job, and the gauge goes back to 0 while the counter
+    keeps the one held pass. Catches a brake that does not release when rows
+    come back, one whose gauge stays set after it released, and a release that
+    ends the hosts whose rows came back."""
     var r = _new()
     var farm = _farm(r, 10)
     var provider = _Provider(Seen.Present)
     for i in range(6):
         provider.read("host-" + String(i), Seen.Absent)
-    var settled = lose_absent(r.jobs, provider)
+    var metrics = PassMetrics()
+    var settled = lose_absent(r.jobs, provider, metrics)
     assert_equal(len(settled.lost), 0)
     _hosts_are(settled.braked, farm.hosts, 6)
     assert_equal(len(_lost_of(r, farm.ids)), 0)
+    assert_equal(metrics.brake_passes(), 1)
+    assert_equal(metrics.brake_hosts(), 6)
 
     for i in range(5):
         provider.read("host-" + String(i), Seen.Present)
-    settled = lose_absent(r.jobs, provider)
+    settled = lose_absent(r.jobs, provider, metrics)
     assert_equal(len(settled.lost), 1)
     assert_true(settled.lost[0] == farm.ids[5])
     assert_equal(len(settled.braked), 0)
     var lost = _lost_of(r, farm.ids)
     assert_equal(len(lost), 1)
     assert_true(lost[0] == farm.ids[5])
+    assert_equal(metrics.brake_passes(), 1)
+    assert_equal(metrics.brake_hosts(), 0)
 
 
 def test_hosts_read_unknown_count_among_the_hosts_but_not_the_absent() raises:
@@ -558,7 +614,7 @@ def test_hosts_read_unknown_count_among_the_hosts_but_not_the_absent() raises:
     provider.read("host-1", Seen.Absent)
     provider.read("host-2", Seen.Unknown)
     provider.fail("host-3")
-    var settled = lose_absent(r.jobs, provider)
+    var settled = lose_absent(r.jobs, provider, PassMetrics())
     assert_equal(len(settled.lost), 2)
     assert_true(settled.lost[0] == farm.ids[0])
     assert_true(settled.lost[1] == farm.ids[1])
@@ -569,7 +625,7 @@ def test_hosts_read_unknown_count_among_the_hosts_but_not_the_absent() raises:
     provider.read("host-0", Seen.Absent)
     provider.read("host-1", Seen.Absent)
     provider.read("host-2", Seen.Absent)
-    var held = lose_absent(second.jobs, provider)
+    var held = lose_absent(second.jobs, provider, PassMetrics())
     _hosts_are(held.braked, again.hosts, 3)
     assert_equal(len(_lost_of(second, again.ids)), 0)
 
@@ -587,12 +643,12 @@ def test_a_failed_commit_ends_the_pass_with_its_error_and_the_next_pass_settles(
     r.store[].fail_after(0)
     var failed = False
     try:
-        _ = lose_absent(r.jobs, provider)
+        _ = lose_absent(r.jobs, provider, PassMetrics())
     except e:
         failed = not e.is_node_moved()
     assert_true(failed, "the failed commit was not raised")
     assert_equal(_state(r, running), JobState.Running)
-    var lost = lose_absent(r.jobs, provider).lost.copy()
+    var lost = lose_absent(r.jobs, provider, PassMetrics()).lost.copy()
     var want = List[JobId]()
     want.append(running.copy())
     _same(lost, want)
@@ -611,8 +667,9 @@ def main() raises:
     test_only_an_absent_host_loses_its_jobs_and_frees_its_allocations()
     test_a_row_that_comes_back_between_the_read_and_the_write_ends_nothing()
     test_a_job_with_no_policy_the_farm_loses_is_requeued_as_the_same_job()
+    test_a_pass_tells_the_metrics_each_job_it_loses_or_retries()
     test_the_brake_holds_more_than_one_host_and_more_than_half()
-    test_ten_of_ten_absent_ends_nothing()
+    test_ten_of_ten_absent_ends_nothing_and_counts_the_pass()
     test_one_of_ten_absent_is_ended_once()
     test_six_of_ten_absent_are_held_until_five_rows_come_back()
     test_hosts_read_unknown_count_among_the_hosts_but_not_the_absent()

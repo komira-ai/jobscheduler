@@ -199,7 +199,16 @@ struct JobStore[S: Store, I: IdSource](Movable):
         """The job store over `store`, minting ids from `ids`: reads the schema
         row (writing this build's with the first-open layout when there is none,
         or reading the row another store wrote first), then opens the indexes."""
+        return Self.new_logged(store, ids^, LogSink())
+
+    @staticmethod
+    def new_logged(
+        store: ArcPointer[Self.S], var ids: Self.I, log: LogSink
+    ) raises JobStoreError -> Self:
+        """`new`, with the line the opening of the indexes says (that the
+        backfill read rows again) said to `log`, which the store keeps."""
         var core = _Core[Self.S, Self.I](store.copy(), ids^, SCHEMA_VERSION)
+        core.set_log(log)
         var found = get_row(core, String(SCHEMA))
         if found:
             core.schema = schema_of(found)

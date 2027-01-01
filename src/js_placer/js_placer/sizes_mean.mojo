@@ -2,7 +2,9 @@
 # sizes_mean.mojo: the keys a job's flat memory term is read under
 # (`docs/design/memory-host-charge.md`, section 3.4): what a host's memory sum
 # charges, for as long as the job runs, a job none of whose class, target class,
-# target kind class and kind has a memory curve with a point at its age.
+# target kind class and kind has a memory curve with a point at its age, or
+# whose chain of those classes ends, before any curve, at a class whose runs
+# measured a memory figure and whose profile keeps no run (`measured_memory`).
 #
 # The port of crates/js-sched-placer/src/sizes_mean.rs: `MeanKeys` and
 # `JobSizes::mean_keys_of`. The functions that read a `JobSizes` are in
@@ -37,11 +39,12 @@ struct MeanKeys(Copyable, Equatable, Movable):
     """The job's own class."""
     var target: Optional[Key]
     """Its target class, if it has one: the class whose rows charge it while
-    its own class has kept no memory run."""
+    its own class has kept no memory run and measured no memory figure (for
+    memory)."""
     var target_kind: Optional[Key]
     """Its target kind class (`target_kind_key_of`), if it has one: the class
     whose rows charge it while neither its own class nor its target class has
-    kept a memory run."""
+    kept a memory run or measured a memory figure (for memory)."""
     var fallback: Optional[Key]
     """Its fallback class, if it names one."""
     var client: Key

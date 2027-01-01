@@ -10,6 +10,13 @@
 # its means. The same summary always encodes to the same bytes; anything that is
 # not exactly such a record decodes to None and the key starts cold.
 #
+# A summary's lower bounds (`LowerBounds`) are a record of their own, so that a
+# summary record stays the version 3 record a build before them reads: one
+# version byte (1), the bounds' run count, the 32 slots of their ring and an
+# FNV-1a checksum, all little-endian. A summary with no bound in its ring has no
+# such record (`encode_bounds` is None); one that does not decode, or holds no
+# bound, gives the summary none (`with_bounds` is None).
+#
 # What the port does differently from Rust: `Summary.encode` and
 # `Summary.decode` are the free functions `encode_summary` and `decode_summary`
 # (a Mojo struct cannot take methods from another module, and the record format
@@ -19,7 +26,7 @@
 from hashing import fnv1a_64
 
 from .key import Basis, Day
-from .summary import MAX_DAY, MAX_SAMPLES, RAISE_ONLY_DAYS, Summary
+from .summary import LowerBounds, MAX_DAY, MAX_SAMPLES, RAISE_ONLY_DAYS, Summary
 
 comptime VERSION: UInt8 = 3
 comptime SLOTS: Int = 9
@@ -38,6 +45,10 @@ comptime SUMMARY_LEN_V2: Int = SUMMARY_LEN_V1 + RING
 # chunk_held, ring, day_stamp, day_max, cpu_ring, minute_ring, cpu_peak_ring,
 # checksum.
 comptime SUMMARY_LEN: Int = SUMMARY_LEN_V2 + 4 * RING
+# The version of a lower bounds record.
+comptime BOUNDS_VERSION: UInt8 = 1
+# The length of a lower bounds record: version, runs, ring, checksum.
+comptime BOUNDS_LEN: Int = 1 + 8 + 8 * RING + 8
 
 
 def checksum(bytes: List[UInt8], length: Int) -> UInt64:
@@ -202,3 +213,50 @@ def decode_summary(bytes: List[UInt8]) -> Optional[Summary]:
         summary.last_kill_n = last_kill
     summary.raise_only_until = raise_only_until
     return summary^
+
+
+def encode_bounds(summary: Summary) -> Optional[List[UInt8]]:
+    """The stored form of the summary's lower bounds
+    (`Summary.memory_lower_bound`), apart from its own (`encode_summary`):
+    `BOUNDS_LEN` bytes, deterministic; None when no run of its ring gave a
+    bound, which has no record."""
+    if not summary.bounds:
+        return None
+    var out = List[UInt8](capacity=BOUNDS_LEN)
+    out.append(BOUNDS_VERSION)
+    _put(out, summary.bounds.value().runs, 8)
+    for i in range(RING):
+        _put(out, summary.bounds.value().ring[i], 8)
+    _put(out, checksum(out, len(out)), 8)
+    return Optional[List[UInt8]](out^)
+
+
+def with_bounds(summary: Summary, bytes: List[UInt8]) -> Optional[Summary]:
+    """The summary with the lower bounds stored in `bytes` (`encode_bounds`) in
+    place of its own, or None if they are not exactly one valid record: wrong
+    length, unknown version, bad checksum, more runs than a summary may count
+    or no bound."""
+    if len(bytes) != BOUNDS_LEN:
+        return None
+    var reader = _Cursor(bytes)
+    var version = reader.u8()
+    var runs = reader.u64()
+    var ring = List[UInt64](capacity=RING)
+    var any_bound = False
+    for _ in range(RING):
+        var bound = reader.u64()
+        if bound > 0:
+            any_bound = True
+        ring.append(bound)
+    var stored = reader.u64()
+    var sound = (
+        version == BOUNDS_VERSION
+        and runs <= MAX_SAMPLES
+        and any_bound
+        and stored == checksum(bytes, BOUNDS_LEN - 8)
+    )
+    if not sound:
+        return None
+    var out = summary.copy()
+    out.bounds = Optional[LowerBounds](LowerBounds(ring^, runs))
+    return Optional[Summary](out^)

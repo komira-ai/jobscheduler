@@ -73,17 +73,23 @@ mojo_library(
     ],
     # The Postgres test stages the PostgreSQL build its server runs as `postgres` (src/js_state_testdb).
     test_data = {
+        "tests/test_job_open_busy.mojo": {"postgres": "//src/js_state_testdb:postgres"},
         "tests/test_open_postgres.mojo": {"postgres": "//src/js_state_testdb:postgres"},
     },
     # The test server of the Postgres test, with what it builds on beyond `deps`: supervisor (initdb and the server
     # are its children).
     test_deps = [
+        "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_state_conformance:js_state_conformance",
         "//src/js_state_testdb:js_state_testdb",
+        "komira//src/fork_join:fork_join",
         "komira//src/supervisor:supervisor",
     ],
     test_srcs = [
         "tests/test_feed_trim.mojo",
         "tests/test_job_open.mojo",
+        "tests/test_job_open_busy.mojo",
+        "tests/test_job_open_races.mojo",
         "tests/test_open_postgres.mojo",
         "tests/test_server_store.mojo",
         "tests/test_store_lane.mojo",

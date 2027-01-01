@@ -1,13 +1,8 @@
 # js_placer
 
-The placer of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3, step J13): the port of the Rust
-crate `js-sched-placer` as main has it with komira-ai/jobscheduler#1593 (a young job's memory is booked at the runs of
-its class that go on), after komira-ai/jobscheduler#1597 (the class profiles held to a budget, never letting go a class
-a job names) and komira-ai/jobscheduler#1598 (a class with measured runs and no kept curve charged its own largest
-peak), for the part of the crate that reads no scheduler. `js_sched` has no `Scheduler` yet, so
-the engine that drives one (`engine.rs`, `place.rs`, the passes of `jobs*.rs` and `whole*.rs`, the memory and curve
-rooms of `memory_room.rs` and `curve_room.rs`, `refusals.rs`, `recorder.rs`) and the tests that place through it wait
-for the step that ports the scheduler. What is here, one module for each Rust file or part of one:
+The placer of jobscheduler, in Mojo (`docs/design/mojo-jobscheduler.md`, section 2.3, steps J13 and J29): the port of
+the Rust crate `js-sched-placer` as main has it, the learned sizes and the engine that drives a `js_sched` `Scheduler`.
+What is here, one module for each Rust file or part of one:
 
 - the learned sizes of the jobs that book nothing: `sizes` (the struct `JobSizes`), `sizes_base` (the cold size, the
   key and name of a job's class, the run a finished job teaches, the bounds of the hosts), `sizes_target` (a job's
@@ -30,10 +25,21 @@ for the step that ports the scheduler. What is here, one module for each Rust fi
   (`room`: `OpenHost`, `Room`, `Pictured`), the queue a retried job
   waits in (`jobs_retry`: `placeable`), the times of the store and the farm (`whole_jobs`: `farm_of`, `store_of`)
   and the open files learned per class (`open_files_learned`);
+- the engine (`engine`: `Engine`, `Settings`, the books it keeps beside the scheduler) with the functions over it, one
+  module for each part of Rust's `impl Engine`: `engine_hosts` (hosts, heartbeats, placing one operation),
+  `engine_whole` and `engine_whole_jobs` (the whole-host jobs), `engine_jobs` (the job table's holds),
+  `engine_open_files`, `engine_memory_shadow`, `engine_memory` and `memory_charge` (the memory room and the shadow
+  of it), `engine_curve`, `engine_curve_walk` and `curve_room_book` (the CPU-curve booking of a walk),
+  `engine_predict` and `engine_record` (the predictions and their record), `engine_try`, `engine_walk` and
+  `job_walk` (a placement round and a walk over the queue), `walker`, `walk_end` and `walk_notes`, `oldest`,
+  `refusal_book` and `record_book`;
+- the placer (`placer`: `SchedPlacer`, with the passes of `placer_passes`, the feed of `placer_seen`, `seen` and the
+  sizes' wrappers of `placer_sizes`) and the sinks a pass tells (`pass_sinks`);
 - `log` (`PlaceLog`): where the sizes say what they did, a sink a test reads back.
 
-`js_placer.testing`, `testing_store`, `testing_sizes`, `testing_curves`, `testing_profile` and `testing_stored` are
-test support: the job tables on the in-memory store, behind a wrapper that fails a read or a commit when told to, and
+`js_placer.testing`, `testing_store`, `testing_sizes`, `testing_curves`, `testing_profile`, `testing_stored`,
+`testing_engine`, `testing_jobs`, `testing_memory`, `testing_curve_room`, `testing_curve_pass`, `testing_curve_scene`,
+`testing_recorder`, `testing_seen` and `testing_placer` are test support: the job tables on the in-memory store, behind a wrapper that fails a read or a commit when told to, and
 the helpers of the Rust tests.
 
 What the port does differently from Rust, in every module:

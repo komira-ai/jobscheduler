@@ -5,10 +5,9 @@
 # The port of the `end_or_retry_*`, `retry_*` and host-memory tests of
 # crates/js-lease-server/src/job_retry_tests.rs.
 #
-# Differences from the Rust tests: nothing counts retries or exhausted
-# attempts (the metrics are not ported), so the assertions on the counters are
-# not made; the job tables are a `js_jobs_suite` rig, jobs are placed on `h1`
-# booking 1 GiB, and a `Duration` is nanoseconds.
+# Differences from the Rust tests: the sink is a `PassMetrics`; the job tables
+# are a `js_jobs_suite` rig, jobs are placed on `h1` booking 1 GiB, and a
+# `Duration` is nanoseconds.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -36,6 +35,7 @@ from js_state import Flaw
 from js_state_conformance import FakeBackend
 from js_types import AttemptEnd, Resources, RetryPolicy, decide
 
+from js_server_passes.metrics import PassMetrics, RetryOutcome
 from js_server_passes.retry import (
     Next,
     Settled,
@@ -43,6 +43,8 @@ from js_server_passes.retry import (
     next,
     retry,
 )
+
+from js_server_passes.testing import outcomes
 
 comptime _Rig = Rig[FakeBackend]
 
@@ -143,11 +145,12 @@ def test_end_or_retry_retries_a_lost_host() raises:
     host, makes the next attempt placeable the wait after the store's now,
     moves the allocation to releasing. Catches a retry that does not queue."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "job-lost", Optional[RetryPolicy](_policy(3)))
     var now = r.jobs.now()
     var decision = decide(_policy(3), AttemptEnd.HostLost(), 1, job.id)
     assert_true(decision.is_retry())
-    var settled = end_or_retry(r.jobs, job, JobEnd.lost())
+    var settled = end_or_retry(r.jobs, job, JobEnd.lost(), metrics)
     assert_true(settled.is_retried())
     ref queued = settled.record
     assert_equal(queued.state, JobState.Queued)
@@ -166,6 +169,8 @@ def test_end_or_retry_retries_a_lost_host() raises:
     assert_equal(_reread(r, job.id).state, JobState.Queued)
     var allocation = r.jobs.get_allocation(job.id).value().copy()
     assert_equal(allocation.step, AllocationStep.Releasing)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.HostLost, 1))
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_end_or_retry_retries_a_start_failure() raises:
@@ -173,9 +178,10 @@ def test_end_or_retry_retries_a_start_failure() raises:
     of a placed job and a refusal of a running one, each attempt kept in the
     history as it ended."""
     var r = _new()
+    var metrics = PassMetrics()
     var timed_out = _on_h1(r, "job-timeout", Optional[RetryPolicy](_policy(2)))
     var end = JobEnd.failed_to_start(StartFailure.StartTimeout)
-    var settled = end_or_retry(r.jobs, timed_out, end)
+    var settled = end_or_retry(r.jobs, timed_out, end, metrics)
     assert_true(settled.is_retried())
     assert_true(
         _reread(r, timed_out.id).attempt.history()[0].end
@@ -186,7 +192,7 @@ def test_end_or_retry_retries_a_start_failure() raises:
     var refusal = JobEnd.refused(
         StartFailure.AgentRefused, String("host-held: h1, h2")
     )
-    settled = end_or_retry(r.jobs, held, refusal)
+    settled = end_or_retry(r.jobs, held, refusal, metrics)
     assert_true(settled.is_retried())
     assert_equal(
         _reread(r, held.id)
@@ -194,16 +200,23 @@ def test_end_or_retry_retries_a_start_failure() raises:
         .end.start_failure_detail.value(),
         "host-held: h1, h2",
     )
+    assert_true(metrics.retried() == outcomes(RetryOutcome.StartFailed, 2))
+    assert_equal(metrics.exhausted(), 0)
 
 
-def test_end_or_retry_ends_an_exhausted_job() raises:
-    """A retrying end on the last attempt ends the job as the end says."""
+def test_end_or_retry_ends_and_counts_an_exhausted_job() raises:
+    """A retrying end on the last attempt ends the job as the end says, counts
+    the exhausted attempts once and no retry. Catches an exhausted job left
+    uncounted, or counted twice."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "job-spent", Optional[RetryPolicy](_policy(1)))
-    var settled = end_or_retry(r.jobs, job, JobEnd.lost())
+    var settled = end_or_retry(r.jobs, job, JobEnd.lost(), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Lost)
     assert_equal(_reread(r, job.id).state, JobState.Lost)
+    assert_equal(metrics.exhausted(), 1)
+    assert_equal(len(metrics.retried()), 0)
 
 
 def test_end_or_retry_requeues_a_job_with_no_policy_until_its_fourth_attempt_then_ends_it_lost() raises:
@@ -213,10 +226,11 @@ def test_end_or_retry_requeues_a_job_with_no_policy_until_its_fourth_attempt_the
     attempt is refused and writes nothing. Catches a job with no policy ended
     by its first loss, requeued without bound, or requeued after its bound."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "job-bare-lost", Optional[RetryPolicy]())
     for round in range(1, Int(FARM_REQUEUES) + 1):
         var now = r.jobs.now()
-        var settled = end_or_retry(r.jobs, job, JobEnd.lost())
+        var settled = end_or_retry(r.jobs, job, JobEnd.lost(), metrics)
         assert_true(settled.is_retried(), "round " + String(round))
         ref queued = settled.record
         assert_true(queued.id == job.id)
@@ -227,51 +241,64 @@ def test_end_or_retry_requeues_a_job_with_no_policy_until_its_fourth_attempt_the
         assert_equal(Int(job.attempt.number()), round + 1)
     var refused = False
     try:
-        _ = retry(r.jobs, job, JobEnd.lost(), 0)
+        _ = retry(r.jobs, job, JobEnd.lost(), 0, metrics)
     except e:
         refused = e.is_illegal_transition()
     assert_true(refused)
     assert_equal(_reread(r, job.id).state, JobState.Running)
-    var settled = end_or_retry(r.jobs, job, JobEnd.lost())
+    var settled = end_or_retry(r.jobs, job, JobEnd.lost(), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Lost)
+    assert_true(
+        metrics.retried() == outcomes(RetryOutcome.HostLost, Int(FARM_REQUEUES))
+    )
+    assert_equal(metrics.exhausted(), 1)
 
 
-def test_end_or_retry_ends_an_end_that_is_not_exhaustion() raises:
-    """An end that never retries ends the job, and so does a job's own failure
-    under no policy."""
+def test_end_or_retry_counts_nothing_for_an_end_that_is_not_exhaustion() raises:
+    """An end that never retries ends the job with nothing counted, and so
+    does a job's own failure under no policy. Catches an exit counted as
+    exhaustion."""
     var r = _new()
+    var metrics = PassMetrics()
     var exits = _running(r, "job-exit", Optional[RetryPolicy](_policy(3)))
-    var settled = end_or_retry(r.jobs, exits, _exited(1))
+    var settled = end_or_retry(r.jobs, exits, _exited(1), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Failed)
 
     var bare = _running(r, "job-bare", Optional[RetryPolicy]())
-    settled = end_or_retry(r.jobs, bare, _exited(1))
+    settled = end_or_retry(r.jobs, bare, _exited(1), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Failed)
+    assert_equal(metrics.exhausted(), 0)
+    assert_equal(len(metrics.retried()), 0)
 
 
-def test_end_or_retry_keeps_an_end_another_writer_made() raises:
-    """An end another writer made first is kept: the answer is that end."""
+def test_end_or_retry_does_not_count_an_end_another_writer_made() raises:
+    """An end another writer made first is kept, and is not counted as
+    exhaustion by this one. Catches a double count of one job's end."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "job-raced", Optional[RetryPolicy](_policy(1)))
     _ = r.jobs.end_job(job.id, _exited(1))
-    var settled = end_or_retry(r.jobs, job, JobEnd.lost())
+    var settled = end_or_retry(r.jobs, job, JobEnd.lost(), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Failed)
+    assert_equal(metrics.exhausted(), 0)
+    assert_equal(len(metrics.retried()), 0)
 
 
 def test_retry_of_a_job_that_cannot_retry_is_refused() raises:
     """A retry of a job that is not live, or has no attempt left, is refused as
-    an illegal move to queued and writes nothing. Catches a retry of a job that
-    ended, which would resurrect it."""
+    an illegal move to queued, writes nothing and counts nothing. Catches a
+    retry of a job that ended, which would resurrect it."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "job-done", Optional[RetryPolicy](_policy(3)))
     var over = r.jobs.end_job(job.id, _exited(1))
     var refused = False
     try:
-        _ = retry(r.jobs, over, JobEnd.lost(), 10_000_000_000)
+        _ = retry(r.jobs, over, JobEnd.lost(), 10_000_000_000, metrics)
     except e:
         refused = e.is_illegal_transition()
     assert_true(refused)
@@ -280,22 +307,25 @@ def test_retry_of_a_job_that_cannot_retry_is_refused() raises:
     var spent = _running(r, "job-spent", Optional[RetryPolicy](_policy(1)))
     refused = False
     try:
-        _ = retry(r.jobs, spent, JobEnd.lost(), 10_000_000_000)
+        _ = retry(r.jobs, spent, JobEnd.lost(), 10_000_000_000, metrics)
     except e:
         refused = e.is_illegal_transition()
     assert_true(refused)
     assert_equal(_reread(r, spent.id).state, JobState.Running)
+    assert_equal(len(metrics.retried()), 0)
 
 
-def test_end_or_retry_passes_on_a_store_failure() raises:
-    """A commit that fails is the caller's error, for a retry and for an end
-    that would be exhausted."""
+def test_end_or_retry_passes_on_a_store_failure_uncounted() raises:
+    """A commit that fails is the caller's error and counts nothing, for a
+    retry and for an end that would be counted exhausted. Catches a count made
+    before the commit."""
     var r = _new()
+    var metrics = PassMetrics()
     var retrying = _running(r, "job-fail-retry", Optional[RetryPolicy](_policy(3)))
     r.store[].fail_next()
     var failed = False
     try:
-        _ = end_or_retry(r.jobs, retrying, JobEnd.lost())
+        _ = end_or_retry(r.jobs, retrying, JobEnd.lost(), metrics)
     except e:
         failed = e.is_store()
     assert_true(failed)
@@ -305,27 +335,31 @@ def test_end_or_retry_passes_on_a_store_failure() raises:
     r.store[].fail_next()
     failed = False
     try:
-        _ = end_or_retry(r.jobs, spent, JobEnd.lost())
+        _ = end_or_retry(r.jobs, spent, JobEnd.lost(), metrics)
     except e:
         failed = e.is_store()
     assert_true(failed)
     assert_equal(_reread(r, spent.id).state, JobState.Running)
+    assert_equal(len(metrics.retried()), 0)
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_retry_passes_on_a_clock_that_cannot_be_read() raises:
     """A store whose clock cannot be read fails a retry with the store's error
     before anything is written. Catches a retry made with a made-up time."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "job-clock", Optional[RetryPolicy](_policy(3)))
     r.store[].fail_clock(True)
     var failed = False
     try:
-        _ = end_or_retry(r.jobs, job, JobEnd.lost())
+        _ = end_or_retry(r.jobs, job, JobEnd.lost(), metrics)
     except e:
         failed = e.is_store()
     r.store[].fail_clock(False)
     assert_true(failed)
     assert_equal(_reread(r, job.id).state, JobState.Running)
+    assert_equal(len(metrics.retried()), 0)
 
 
 def test_end_or_retry_retries_a_host_memory_end_however_often_and_never_fails_the_job() raises:
@@ -338,12 +372,13 @@ def test_end_or_retry_retries_a_host_memory_end_however_often_and_never_fails_th
     that runs again on the host that ran short, and one that raises a booking
     its client gave."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "hm-unbounded", Optional[RetryPolicy]())
     var rounds = 6
     for round in range(1, rounds + 1):
         var now = r.jobs.now()
         var held_by = job.host.value().copy()
-        var settled = end_or_retry(r.jobs, job, _host_memory_end())
+        var settled = end_or_retry(r.jobs, job, _host_memory_end(), metrics)
         assert_true(settled.is_retried(), "round " + String(round))
         ref queued = settled.record
         assert_true(queued.attempt.retry_not_before().value() == now)
@@ -358,10 +393,12 @@ def test_end_or_retry_retries_a_host_memory_end_however_often_and_never_fails_th
         assert_true(bar is not None)
         assert_true(bar.value().is_until())
         job = _again(r, job.id, "h" + String(round + 1))
-    var settled = end_or_retry(r.jobs, job, _exited(0))
+    var settled = end_or_retry(r.jobs, job, _exited(0), metrics)
     assert_true(settled.is_ended())
     assert_equal(settled.record.state, JobState.Succeeded)
     assert_equal(Int(settled.record.attempt.number()), rounds + 1)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.HostMemory, rounds))
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_a_host_memory_attempt_leaves_the_policy_its_whole_budget() raises:
@@ -372,29 +409,34 @@ def test_a_host_memory_attempt_leaves_the_policy_its_whole_budget() raises:
     host-memory attempt that eats the policy's budget, and a backoff computed
     from the attempt's own number."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running(r, "hm-budget", Optional[RetryPolicy](_policy(2)))
-    var settled = end_or_retry(r.jobs, job, _host_memory_end())
+    var settled = end_or_retry(r.jobs, job, _host_memory_end(), metrics)
     assert_true(settled.is_retried())
     var second = _again(r, job.id, "h2")
     assert_equal(Int(second.attempt.number()), 2)
     var decision = decide(_policy(2), AttemptEnd.HostLost(), 1, job.id)
     assert_true(decision.is_retry())
     assert_equal(next(second, JobEnd.lost()), Next.retry(decision.wait_ns))
-    settled = end_or_retry(r.jobs, second, JobEnd.lost())
+    settled = end_or_retry(r.jobs, second, JobEnd.lost(), metrics)
     assert_true(settled.is_retried())
     var third = _again(r, job.id, "h3")
     assert_equal(next(third, JobEnd.lost()), Next.end(True))
+    var want = List[RetryOutcome]()
+    want.append(RetryOutcome.HostMemory)
+    want.append(RetryOutcome.HostLost)
+    assert_true(metrics.retried() == want)
 
 
 def main() raises:
     test_end_or_retry_retries_a_lost_host()
     test_end_or_retry_retries_a_start_failure()
-    test_end_or_retry_ends_an_exhausted_job()
+    test_end_or_retry_ends_and_counts_an_exhausted_job()
     test_end_or_retry_requeues_a_job_with_no_policy_until_its_fourth_attempt_then_ends_it_lost()
-    test_end_or_retry_ends_an_end_that_is_not_exhaustion()
-    test_end_or_retry_keeps_an_end_another_writer_made()
+    test_end_or_retry_counts_nothing_for_an_end_that_is_not_exhaustion()
+    test_end_or_retry_does_not_count_an_end_another_writer_made()
     test_retry_of_a_job_that_cannot_retry_is_refused()
-    test_end_or_retry_passes_on_a_store_failure()
+    test_end_or_retry_passes_on_a_store_failure_uncounted()
     test_retry_passes_on_a_clock_that_cannot_be_read()
     test_end_or_retry_retries_a_host_memory_end_however_often_and_never_fails_the_job()
     test_a_host_memory_attempt_leaves_the_policy_its_whole_budget()

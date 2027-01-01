@@ -8,8 +8,7 @@
 #
 # The port of crates/js-lease-server/src/job_retry_memory_tests.rs.
 #
-# Differences from the Rust tests: nothing counts retries (the metrics are not
-# ported), so the assertions on the counters are not made.
+# Differences from the Rust tests: the sink is a `PassMetrics`.
 # =============================================================================
 
 from std.testing import assert_equal, assert_false, assert_true
@@ -33,7 +32,9 @@ from js_state import Flaw
 from js_state_conformance import FakeBackend
 from js_types import Resources, RetryPolicy
 
+from js_server_passes.metrics import PassMetrics, RetryOutcome
 from js_server_passes.retry import end_or_retry
+from js_server_passes.testing import outcomes
 
 comptime _GIB: UInt64 = UInt64(1) << 30
 
@@ -166,6 +167,7 @@ def test_a_kill_of_a_history_sized_job_runs_it_again_at_once_with_more_memory_wh
     that still ends the job, one run again only under a policy, a wait before
     it, and a next booking of the booking alone."""
     var r = _new()
+    var metrics = PassMetrics()
     var policies = List[Optional[RetryPolicy]]()
     policies.append(Optional[RetryPolicy]())
     policies.append(Optional[RetryPolicy](_policy(1)))
@@ -174,7 +176,7 @@ def test_a_kill_of_a_history_sized_job_runs_it_again_at_once_with_more_memory_wh
         var job = _running_at(
             r, "job-" + String(index), _sized(policies[index].copy()), 2 * _GIB
         )
-        var settled = end_or_retry(r.jobs, job, _killed(3 * _GIB))
+        var settled = end_or_retry(r.jobs, job, _killed(3 * _GIB), metrics)
         assert_true(settled.is_retried(), "the job ended")
         ref queued = settled.record
         assert_true(_reread(r, job.id) == queued)
@@ -188,6 +190,8 @@ def test_a_kill_of_a_history_sized_job_runs_it_again_at_once_with_more_memory_wh
         )
         assert_true(attempt.end.reason.value() == ResultReason.Memory)
         assert_true(attempt.retried)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.Memory, 3))
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_a_kill_the_rule_does_not_run_again_ends_the_job_failed_for_memory() raises:
@@ -198,6 +202,7 @@ def test_a_kill_the_rule_does_not_run_again_ends_the_job_failed_for_memory() rai
     job-set limit doubled up to the largest host, and a retry that outlives a
     cancel."""
     var r = _new()
+    var metrics = PassMetrics()
     var named = _running_at(r, "job-named", _spec(Optional[RetryPolicy]()), _GIB)
     var named_policy = _running_at(
         r, "job-named-policy", _spec(Optional[RetryPolicy](_policy(3))), _GIB
@@ -219,12 +224,14 @@ def test_a_kill_the_rule_does_not_run_again_ends_the_job_failed_for_memory() rai
     jobs.append(asked^)
     helds.append(_GIB)
     for i in range(len(jobs)):
-        var settled = end_or_retry(r.jobs, jobs[i], _killed(helds[i]))
+        var settled = end_or_retry(r.jobs, jobs[i], _killed(helds[i]), metrics)
         assert_true(settled.is_ended(), String(jobs[i].id.as_str()) + ": run again")
         ref ended = settled.record
         assert_equal(ended.state, JobState.Failed)
         assert_true(ended.result.value().reason == ResultReason.Memory)
         assert_true(ended.retry_memory_bytes is None)
+    assert_equal(len(metrics.retried()), 0)
+    assert_equal(metrics.exhausted(), 0)
 
 
 def test_a_job_killed_at_every_booking_ends_once_its_booking_stops_growing() raises:
@@ -236,6 +243,7 @@ def test_a_job_killed_at_every_booking_ends_once_its_booking_stops_growing() rai
     fits retried forever, one stopped before its booking reached the largest
     host, and the retries charged to its policy."""
     var r = _new()
+    var metrics = PassMetrics()
     var host_memory = 8 * _GIB
     var job = _running_at(
         r, "job-grows", _sized(Optional[RetryPolicy](_policy(2))), _GIB
@@ -245,7 +253,7 @@ def test_a_job_killed_at_every_booking_ends_once_its_booking_stops_growing() rai
     while not ended:
         var booked = _booked_memory(r, job.id)
         bookings.append(booked // _GIB)
-        var settled = end_or_retry(r.jobs, job, _killed(booked))
+        var settled = end_or_retry(r.jobs, job, _killed(booked), metrics)
         if settled.is_retried():
             var next_booking = settled.record.retry_memory_bytes.value()
             if next_booking > host_memory:
@@ -273,23 +281,26 @@ def test_a_job_killed_at_every_booking_ends_once_its_booking_stops_growing() rai
         assert_true(kills[i].end.reason.value() == ResultReason.Memory)
         assert_equal(kills[i].retried, i < 4)
     assert_equal(Int(done.attempt.policy_number()), 1)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.Memory, 4))
+    assert_equal(metrics.exhausted(), 0)
 
 
-def test_a_late_report_and_a_failing_store_change_nothing() raises:
+def test_a_late_report_and_a_failing_store_change_and_count_nothing() raises:
     """A kill reported again after the job was run again (its record now
     queued), and a kill of a record that holds no allocation, are refused as
     the job's state taking no end, changing nothing, and a read of the
     allocation and a commit that fail are the caller's errors, the job left
-    running. Catches a late report that queues a second attempt or ends the
-    queued job."""
+    running; nothing is counted but the first kill's retry. Catches a late
+    report that queues a second attempt or ends the queued job."""
     var r = _new()
+    var metrics = PassMetrics()
     var job = _running_at(r, "job-late", _sized(Optional[RetryPolicy]()), _GIB)
-    var first = end_or_retry(r.jobs, job, _killed(_GIB))
+    var first = end_or_retry(r.jobs, job, _killed(_GIB), metrics)
     assert_true(first.is_retried(), "the first kill was not run again")
     var queued = first.record.copy()
     var refused = False
     try:
-        _ = end_or_retry(r.jobs, queued, _killed(_GIB))
+        _ = end_or_retry(r.jobs, queued, _killed(_GIB), metrics)
     except e:
         refused = e.is_illegal_transition()
     assert_true(refused)
@@ -302,7 +313,7 @@ def test_a_late_report_and_a_failing_store_change_nothing() raises:
     unplaced.state = JobState.Running
     refused = False
     try:
-        _ = end_or_retry(r.jobs, unplaced, _killed(_GIB))
+        _ = end_or_retry(r.jobs, unplaced, _killed(_GIB), metrics)
     except e:
         refused = e.is_illegal_transition()
     assert_true(refused)
@@ -318,16 +329,17 @@ def test_a_late_report_and_a_failing_store_change_nothing() raises:
             r.store[].fail_next()
         var failed = False
         try:
-            _ = end_or_retry(r.jobs, live, _killed(_GIB))
+            _ = end_or_retry(r.jobs, live, _killed(_GIB), metrics)
         except e:
             failed = e.is_store()
         assert_true(failed, String(index))
         assert_equal(_reread(r, live.id).state, JobState.Running)
+    assert_true(metrics.retried() == outcomes(RetryOutcome.Memory, 1))
 
 
 def main() raises:
     test_a_kill_of_a_history_sized_job_runs_it_again_at_once_with_more_memory_whatever_its_policy()
     test_a_kill_the_rule_does_not_run_again_ends_the_job_failed_for_memory()
     test_a_job_killed_at_every_booking_ends_once_its_booking_stops_growing()
-    test_a_late_report_and_a_failing_store_change_nothing()
+    test_a_late_report_and_a_failing_store_change_and_count_nothing()
     print("test_retry_memory: PASS")

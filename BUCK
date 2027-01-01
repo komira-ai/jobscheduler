@@ -190,6 +190,7 @@ filegroup(
         "//src/js_sched:js_sched",
         "//src/js_server:js_server",
         "//src/js_server_passes:js_server_passes",
+        "//src/js_server_usage:js_server_usage",
         "//src/js_sizing:js_sizing",
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",

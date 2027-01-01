@@ -6,7 +6,8 @@
 # for each lease kind and flag, `demand` (a request that owns its worker
 # leaves out CPUs and memory, and keeps every other field), `joinable` for
 # each of its three conditions, `new`'s defaults, and the equality, field by
-# field. `runnable_on` comes with the `servable` step.
+# field. `runnable_on` and `serves` are tested in test_input_runnable.mojo, `Event`,
+# `Input` and `DaemonInstance` in test_input_event.mojo.
 #
 # Catches: a hermetic request that self-fences or a networked one that runs
 # on; `whole_worker` honoured for a lease kind other than an action; a demand

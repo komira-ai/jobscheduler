@@ -9,8 +9,34 @@
 # iterates. Keys are compared with `<` only: two keys are the same key when
 # neither is less than the other, as a `BTreeMap` decides by `Ord`.
 #
-# The public API takes and returns owned values only; no pointers.
+# Besides the copying `get` and `value_at`, the map reads and changes a value
+# in place: `index_of` finds a key's index, `value_ref` and `value_mut` borrow
+# the value there (a `ref` result, no pointer in the signature), and
+# `replace_at` swaps a value in and hands the old one back without a copy.
+# `pop_first`, `remove_at`, `first_key` and `lower_bound` serve the walks that
+# take the least key or start at a key, as `BTreeMap::pop_first`,
+# `first_key_value` and `range` do. The borrowed value is only good until the
+# next insert or remove: the indexes shift.
+#
+# The public API takes and returns owned values or borrows of values the map
+# owns; no pointers.
 # =============================================================================
+
+
+struct MapEntry[
+    K: Copyable & Movable & Deinitable, V: Copyable & Movable & Deinitable
+](Copyable, Movable):
+    """A key and its value, taken out of an `OrderedMap`."""
+
+    # The key.
+    var key: Self.K
+    # The value it had.
+    var value: Self.V
+
+    def __init__(out self, var key: Self.K, var value: Self.V):
+        """The entry of `key` and `value`."""
+        self.key = key^
+        self.value = value^
 
 
 struct OrderedMap[
@@ -69,6 +95,57 @@ struct OrderedMap[
             return Optional[Self.V]()
         _ = self._keys.pop(at)
         return Optional[Self.V](self._values.pop(at))
+
+    def is_empty(self) -> Bool:
+        """Whether the map holds no key."""
+        return len(self._keys) == 0
+
+    def index_of(self, key: Self.K) -> Int:
+        """The index of `key` in key order, or -1 when the map does not hold
+        it."""
+        return self._find(key)
+
+    def lower_bound(self, key: Self.K) -> Int:
+        """The index of the first key that is not less than `key`: `len(map)`
+        when every key is less. The walk of `BTreeMap::range(key..)` starts
+        there."""
+        return _lower(self._keys, key)
+
+    def first_key(self) -> Optional[Self.K]:
+        """The least key, or None for an empty map."""
+        if len(self._keys) == 0:
+            return Optional[Self.K]()
+        return Optional[Self.K](self._keys[0].copy())
+
+    def value_ref(self, i: Int) -> ref [origin_of(self._values[i])] Self.V:
+        """The value of the `i`-th key, borrowed: no copy. Good until the next
+        `insert` or `remove`."""
+        return self._values[i]
+
+    def value_mut(mut self, i: Int) -> ref [origin_of(self._values[i])] Self.V:
+        """The value of the `i`-th key, borrowed to change in place. Good
+        until the next `insert` or `remove`."""
+        return self._values[i]
+
+    def replace_at(mut self, i: Int, var value: Self.V) -> Self.V:
+        """Puts `value` in place of the value of the `i`-th key and answers the
+        one that was there; neither is copied (both are moved)."""
+        var old = self._values.pop(i)
+        self._values.insert(i, value^)
+        return old^
+
+    def remove_at(mut self, i: Int) -> MapEntry[Self.K, Self.V]:
+        """Takes the `i`-th key and its value out of the map."""
+        var key = self._keys.pop(i)
+        var value = self._values.pop(i)
+        return MapEntry[Self.K, Self.V](key^, value^)
+
+    def pop_first(mut self) -> Optional[MapEntry[Self.K, Self.V]]:
+        """Takes the least key and its value out of the map, or answers None
+        for an empty map (`BTreeMap::pop_first`)."""
+        if len(self._keys) == 0:
+            return Optional[MapEntry[Self.K, Self.V]]()
+        return Optional[MapEntry[Self.K, Self.V]](self.remove_at(0))
 
     def key_at(self, i: Int) -> Self.K:
         """The `i`-th key in order."""

@@ -753,7 +753,12 @@ struct WorkerLoad(Copyable, Movable):
         from the horizon on), as cores in millicores and memory in bytes,
         before a new lease. A worker charged by prediction alone is charged
         the same at every slot."""
-        var left = self.left(now, capacity, cfg)
+        return self.left_at_of(self.left(now, capacity, cfg), slot, cfg)
+
+    def left_at_of(self, left: Left, slot: Int, cfg: LoadConfig) -> Charge:
+        """What the worker is charged `slot` minutes ahead, as `left_at` gives
+        it, where `left` is the worker's left side already read
+        (`left(now, capacity, cfg)`)."""
         if left.fallback:
             return Charge(cpu_millis=left.cpu, memory_bytes=left.mem)
         return Charge(

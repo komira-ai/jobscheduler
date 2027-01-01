@@ -22,14 +22,16 @@
 #   one entry per worker, as the length of Rust's map says.
 # - `Scorer.key` reads the fields of `ScoreConfig` that have no accessor
 #   (balance, tolerance, key share), as Rust reads them in the same module.
-# - `Admission::scorer` of src/admission.rs, `Scorer.new(ScoreConfig.of(cfg))`,
-#   is not a method of `Admission` here: `ScoreConfig.of` reads `LoadConfig`,
-#   so `admission` importing the score would import itself. The scheduler
-#   builds the scorer from its settings in that one expression.
+# - `Admission::scorer` of src/admission.rs is not a method of `Admission`
+#   here: `ScoreConfig.of` reads `LoadConfig`, so `admission` importing the
+#   score would import itself. `scorer_of(cfg)` is the same expression,
+#   `Scorer.new(ScoreConfig.of(cfg))`; the scheduler calls it with the
+#   admission's `cfg`.
 # =============================================================================
 
 from std.os import abort
 
+from js_sched.admission.config import LoadConfig
 from js_sched.load import Charge, Choice, HORIZON, SLOTS
 from js_sched.score import (
     COLD_MEMORY_MISS_DEN,
@@ -374,3 +376,9 @@ struct SlotLoad(Copyable, Movable, PredictedLoad, Sized):
     def host(self, worker: WorkerId) -> HostFacts:
         """The scalars of `worker`."""
         return self._hosts[self._at(worker)].host.facts
+
+
+def scorer_of(cfg: LoadConfig) -> Scorer:
+    """The scorer for the settings `cfg`: `Admission::scorer` of the Rust
+    crate, which reads the admission's settings."""
+    return Scorer.new(ScoreConfig.of(cfg))

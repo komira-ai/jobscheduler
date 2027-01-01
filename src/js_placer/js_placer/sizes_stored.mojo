@@ -6,12 +6,17 @@
 # loaded (`LoadedSizes`), the names of the rows, and what the rows hold read page
 # by page (`Rows`).
 #
-# A row is named by its kind, `s` for a summary, `c` for a class's profiles, `m`
-# for what its memory checks measured, `t` for what its memory runs held span by
-# span after 128 s and `r` for the series its CPU runs and its memory runs
-# recorded, and the hex of its key's stored form (`Key.encode`). A row that does
-# not decode is left out of the history (its key is cold) and deleted by the next
-# write, and so is a memory checks, spans or series row of a class with no row. A
+# A row is named by its kind, `s` for a summary, `b` for the lower bounds beside
+# it (a key whose recent runs were cancelled or lost after their memory was
+# measured, `encode_bounds`; written with the summary, and deleted once it has
+# none), `c` for a class's profiles, `m` for what its memory checks measured, `t`
+# for what its memory runs held span by span after 128 s and `r` for the series
+# its CPU runs and its memory runs recorded, and the hex of its key's stored form
+# (`Key.encode`). A `b` row is given to its key's summary once every row is read;
+# one whose key has no summary, or that does not decode, is left out and deleted
+# by the next write. A row that does not decode is left out of the history (its
+# key is cold) and deleted by the next write, and so is a memory checks, spans or
+# series row of a class with no row. A
 # class with no memory checks row starts its memory checks' windows empty, and one
 # with no spans row reads each of its memory runs at its peak after 128 s in
 # every span it reached, until its runs are learned again. A class with no `r`
@@ -66,6 +71,9 @@ comptime TAKE_TRIES: Int = 8
 # The first letter of a summary's row name.
 comptime SUMMARY: String = "s"
 
+# The first letter of the row name of a summary's lower bounds.
+comptime BOUNDS: String = "b"
+
 # The first letter of a class's row name.
 comptime CLASS: String = "c"
 
@@ -102,6 +110,8 @@ struct Stored(Copyable, Movable):
     var writer: Optional[Writer]
     # The keys whose summary has a row.
     var summaries: List[Key]
+    # The keys whose summary's lower bounds have a row.
+    var bounds: List[Key]
     # The keys whose class has a row of its profiles.
     var classes: List[Key]
     # The keys whose class has a row of what its memory checks measured.
@@ -127,6 +137,7 @@ struct Stored(Copyable, Movable):
         """Nothing written, read or changed."""
         self.writer = Optional[Writer]()
         self.summaries = List[Key]()
+        self.bounds = List[Key]()
         self.classes = List[Key]()
         self.memory = List[Key]()
         self.spans = List[Key]()
@@ -159,6 +170,9 @@ struct Taken(Copyable, Movable):
     var write: SizesWrite
     # The keys whose summary rows the write names.
     var summaries: List[Key]
+    # The keys whose lower bounds row it deletes, counted stored again if it
+    # does not commit.
+    var bounds: List[Key]
     # The keys whose class rows (of any kind) the write names.
     var classes: List[Key]
     # The unread rows the write deletes.
@@ -169,6 +183,7 @@ struct Taken(Copyable, Movable):
         started: StoreTime,
         var write: SizesWrite,
         var summaries: List[Key],
+        var bounds: List[Key],
         var classes: List[Key],
         var unread: List[String],
     ):
@@ -176,6 +191,7 @@ struct Taken(Copyable, Movable):
         self.started = started
         self.write = write^
         self.summaries = summaries^
+        self.bounds = bounds^
         self.classes = classes^
         self.unread = unread^
 
@@ -266,6 +282,9 @@ struct Rows(Movable):
     var profiles: Profiles
     var summary_keys: List[Key]
     var class_keys: List[Key]
+    # What the lower bounds rows held, until every row is read (`settle`).
+    var bounds: OrderedMap[Key, List[UInt8]]
+    var bounds_keys: List[Key]
     # What the memory checks rows held, until every row is read (`settle`).
     var memory: OrderedMap[Key, StoredMemoryChecks]
     var memory_keys: List[Key]
@@ -286,6 +305,8 @@ struct Rows(Movable):
         self.profiles = Profiles()
         self.summary_keys = List[Key]()
         self.class_keys = List[Key]()
+        self.bounds = OrderedMap[Key, List[UInt8]]()
+        self.bounds_keys = List[Key]()
         self.memory = OrderedMap[Key, StoredMemoryChecks]()
         self.memory_keys = List[Key]()
         self.spans = OrderedMap[Key, StoredTailSpans]()
@@ -296,9 +317,9 @@ struct Rows(Movable):
         self.unread = List[String]()
 
     def take(mut self, name: String, bytes: List[UInt8]):
-        """Takes the row `name` holding `bytes`: a summary, a class's profiles,
-        its memory checks, its spans or its series, or a row that does not
-        decode."""
+        """Takes the row `name` holding `bytes`: a summary, its lower bounds, a
+        class's profiles, its memory checks, its spans or its series, or a row
+        that does not decode."""
         var parsed = parse_name(name)
         var taken = False
         if parsed:
@@ -311,6 +332,9 @@ struct Rows(Movable):
                     taken = True
                 except:
                     pass
+            elif kind == BOUNDS:
+                self.bounds.insert(key^, bytes.copy())
+                taken = True
             elif kind == CLASS:
                 var class_ = StoredClass.decode(bytes)
                 if class_:
@@ -342,7 +366,22 @@ struct Rows(Movable):
         rows held, once every row is read, the series completed from its
         profiles and spans (a class with no series row has them converted); a
         memory checks, spans or series row of a class with no row is left out,
-        and deleted by the next write."""
+        and deleted by the next write. Gives each summary read the lower bounds
+        its row held; a lower bounds row of a key with no summary, or that does
+        not decode, is left out, and deleted by the next write."""
+        var bounds = OrderedMap[Key, List[UInt8]]()
+        swap(bounds, self.bounds)
+        for i in range(len(bounds)):
+            var key = bounds.key_at(i)
+            var given = True
+            try:
+                self.summaries.insert_encoded_bounds(key, bounds.value_at(i))
+            except:
+                given = False
+            if given:
+                _ = set_insert(self.bounds_keys, key^)
+            else:
+                _ = set_insert(self.unread, row_name(BOUNDS, key))
         var memory = OrderedMap[Key, StoredMemoryChecks]()
         swap(memory, self.memory)
         for i in range(len(memory)):

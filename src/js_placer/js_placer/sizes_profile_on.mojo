@@ -6,7 +6,9 @@
 # kill (`profile_kill`).
 #
 # The port of `crates/js-sched-placer/src/sizes_profile.rs`: the
-# `impl JobSizes` block (lines 605-790) and `class_changed` (lines 794-802).
+# `impl JobSizes` block (lines 605-790, `drop_profiles_ended_by` excepted: it is
+# `js_placer.testing_profile.drop_profiles_ended_by`) and
+# `class_changed` (lines 794-802).
 #
 # Differences from Rust:
 # - The methods of `impl JobSizes` are free functions that take the history as

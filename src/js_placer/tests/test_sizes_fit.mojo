@@ -1,7 +1,7 @@
 # Ported from crates/js-sched-placer/src/sizes_fit_tests.rs
 #
-# Not ported: the_placer_telemetry_carries_the_fit_and_the_checks_of_the_runs_freed (it builds a
-# `SchedPlacer` and reads `Engine::telemetry`, which the Mojo port has no Scheduler for).
+# the_placer_telemetry_carries_the_fit_and_the_checks_of_the_runs_freed, which builds a
+# `SchedPlacer`, is in test_sizes_fit_placer.mojo.
 # `sizes.fit()` is `run_fit(sizes)` and `sizes.curve_checks()` is `curve_checks(sizes)`;
 # `sizes.freed_run(job, booked)` and `sizes.observe(job, booked)` are the free functions of
 # `js_placer.sizes_observe_on`. The Rust `tweak` closures of `exit_with_peak` and `series_run`

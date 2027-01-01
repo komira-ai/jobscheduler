@@ -4,9 +4,10 @@ load("@komira//tools/build/mojo:defs.bzl", "mojo_library")
 # J27, J28 and J31): the workers of komira's work-stealing runtime (the CPUs the process may use, from host_probe), the
 # store lane of js_store, a Listen lane and a Pass lane of one thread each, the start line that names their sizes, the
 # drain that waits for the requests running when it begins and then for the ones it cut, the shape of a host
-# certificate, and the job port: komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it
+# certificate, the job port: komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it
 # (crates/js-lease-server/src/program.rs, drain.rs, host_cert.rs and listener.rs); step J31 adds the delivery of jobs'
-# completion callbacks (callbacks.rs) and the webhook sink of the alerts (alerts.rs).
+# completion callbacks (callbacks.rs) and the webhook sink of the alerts (alerts.rs), and step J29 the placement
+# poller, which runs the pass one at a time on the Pass lane (poller.rs).
 #
 # `buck2 build //src/js_server:js_server` runs every test of `test_srcs` and the examples of README.md, and makes
 # the package only once they all pass.
@@ -103,6 +104,8 @@ mojo_library(
         "tests/test_callbacks_start.mojo",
         "tests/test_drain.mojo",
         "tests/test_host_cert.mojo",
+        "tests/test_poller.mojo",
+        "tests/test_poller_lane.mojo",
         "tests/test_port.mojo",
         "tests/test_port_wire.mojo",
         "tests/test_start.mojo",

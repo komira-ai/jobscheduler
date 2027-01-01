@@ -21,6 +21,11 @@
 #   (before each of the next `commits` commits another writer puts `value` under
 #   `key`, straight to the wrapped store) and `fail_reads_before_next_commit`
 #   (before the next commit, the read after `reads` more reads is failed).
+# - The scan hook is one arm, `submit_before_next_scan`: before the next scan of
+#   a prefix another job store over the wrapped store records a queued job (a
+#   value the test gives, not a closure), and `take_submitted` answers what that
+#   store answered. The pass whose read the hook interrupts goes on to read the
+#   rows with the job in them.
 # - Every mutable field lives in one record behind an `ArcPointer` and a komira
 #   `SpinMutex`, because `Store` methods take `self` immutably. The lock is never
 #   held while the wrapped store runs.
@@ -38,6 +43,8 @@ from sync import SpinMutex
 
 from clock import ManualClock
 
+from js_jobs import JobStore, NewJob, RandomIds
+from js_jobs.store.jobs import Inserted
 from js_state import (
     Changes,
     Claim,
@@ -129,6 +136,11 @@ struct _State(Movable):
     var put_value: List[UInt8]
     # Before the next commit, fail the read after this many more reads.
     var read_arm: Optional[Int]
+    # The prefix whose next scan records `scan_job` first, when armed.
+    var scan_prefix_armed: Optional[String]
+    var scan_job: Optional[NewJob]
+    # What the store answered for the job `scan_job` recorded.
+    var submitted: Optional[Inserted]
 
     def __init__(out self):
         self.mutex = SpinMutex()
@@ -140,6 +152,9 @@ struct _State(Movable):
         self.put_key = String()
         self.put_value = List[UInt8]()
         self.read_arm = Optional[Int]()
+        self.scan_prefix_armed = Optional[String]()
+        self.scan_job = Optional[NewJob]()
+        self.submitted = Optional[Inserted]()
 
 
 struct TestStore(Store):
@@ -204,7 +219,27 @@ struct TestStore(Store):
         s.read_arm = Optional[Int](reads)
         s.mutex.unlock()
 
+    def submit_before_next_scan(self, prefix: String, var job: NewJob):
+        """Before the next scan of `prefix` reaches the wrapped store, records
+        the queued `job` through another job store over it, as another server's
+        submit that lands while a pass reads the tables."""
+        ref s = self._state[]
+        s.mutex.lock()
+        s.scan_prefix_armed = Optional[String](prefix.copy())
+        s.scan_job = Optional[NewJob](job^)
+        s.mutex.unlock()
+
     # ---- what was seen -----------------------------------------------------
+
+    def take_submitted(self) -> Optional[Inserted]:
+        """What the store answered for the job `submit_before_next_scan` recorded,
+        taken; none until the scan came."""
+        ref s = self._state[]
+        s.mutex.lock()
+        var out = s.submitted.copy()
+        s.submitted = Optional[Inserted]()
+        s.mutex.unlock()
+        return out^
 
     def take_reads(self) -> List[Read]:
         """The reads that reached the wrapped store since the last call, in the
@@ -275,8 +310,22 @@ struct TestStore(Store):
             raise error.value().copy()
         ref s = self._state[]
         s.mutex.lock()
+        var job = Optional[NewJob]()
+        if read_.is_scan() and s.scan_prefix_armed and s.scan_prefix_armed.value() == read_.key:
+            job = s.scan_job.copy()
+            s.scan_prefix_armed = Optional[String]()
+            s.scan_job = Optional[NewJob]()
         s.reads.append(read_^)
         s.mutex.unlock()
+        if job:
+            try:
+                var jobs = JobStore[Fake, RandomIds].new(self._inner.copy(), RandomIds())
+                var inserted = jobs.insert_queued(job.value())
+                s.mutex.lock()
+                s.submitted = Optional[Inserted](inserted^)
+                s.mutex.unlock()
+            except e:
+                raise StoreError.failed(String(e))
 
     # ---- Store -------------------------------------------------------------
 

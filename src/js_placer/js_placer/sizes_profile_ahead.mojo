@@ -169,22 +169,58 @@ struct CurveKey(Comparable, Copyable, Equatable, Movable):
         return not self < other
 
 
+@fieldwise_init
+struct _ReadKey(Comparable, Copyable, Equatable, Movable):
+    """The key of a curve read from a cached class curve: the class and resource, the age it is read at and how it is read."""
+
+    var curve: CurveKey
+    var age_ms: UInt64
+    var ended0: Bool
+
+    def __eq__(self, other: Self) -> Bool:
+        return self.curve == other.curve and self.age_ms == other.age_ms and self.ended0 == other.ended0
+
+    def __ne__(self, other: Self) -> Bool:
+        return not self == other
+
+    def __lt__(self, other: Self) -> Bool:
+        if self.curve != other.curve:
+            return self.curve < other.curve
+        if self.age_ms != other.age_ms:
+            return self.age_ms < other.age_ms
+        return (not self.ended0) and other.ended0
+
+    def __le__(self, other: Self) -> Bool:
+        return not other < self
+
+    def __gt__(self, other: Self) -> Bool:
+        return other < self
+
+    def __ge__(self, other: Self) -> Bool:
+        return not self < other
+
+
 struct CurveCache(Copyable, Movable):
     """The curves a walk has read, so that a class's runs are weighed once for
     all of its jobs at one farm time; a cache is emptied when the history or
     the farm time changes (a walk starts one)."""
 
     var _curves: OrderedMap[CurveKey, Optional[ClassCurve]]
+    # The curves `read_at` has worked out from the cached ones, by class, resource, age and way of reading: a curve is read
+    # from the same class curve alike each time, so the walk's jobs of one class share one reading.
+    var _reads: OrderedMap[_ReadKey, Optional[JobCurve]]
     var _ended0: Bool
 
     def __init__(out self):
         """An empty cache that reads curves by the runs still running."""
         self._curves = OrderedMap[CurveKey, Optional[ClassCurve]]()
+        self._reads = OrderedMap[_ReadKey, Optional[JobCurve]]()
         self._ended0 = False
 
     def clear(mut self):
         """Forgets every curve."""
         self._curves = OrderedMap[CurveKey, Optional[ClassCurve]]()
+        self._reads = OrderedMap[_ReadKey, Optional[JobCurve]]()
 
     def ended0(mut self, on: Bool):
         """Reads the curves from now on as placement once read them when `on`,
@@ -206,15 +242,38 @@ struct CurveCache(Copyable, Movable):
     def put(mut self, key: Key, resource: Resource, var curve: Optional[ClassCurve]):
         """Keeps what was read for the class `key` and `resource`: its curve,
         or none when it has none."""
+        # A curve put may replace one a reading was made from.
+        self._reads = OrderedMap[_ReadKey, Optional[JobCurve]]()
         self._curves.insert(CurveKey(key.copy(), resource), curve^)
 
-    def get(self, key: Key, resource: Resource) -> Optional[ClassCurve]:
-        """A copy of the curve of `resource` read for the class `key`, when
-        one was read and the class has it."""
-        var found = self._curves.get(CurveKey(key.copy(), resource))
-        if not found:
-            return Optional[ClassCurve]()
-        return found.value().copy()
+    def has_curve(self, key: Key, resource: Resource) -> Bool:
+        """Whether a curve of `resource` was read for the class `key` and the
+        class has it."""
+        var at = self._curves.index_of(CurveKey(key.copy(), resource))
+        return at >= 0 and Bool(self._curves.value_ref(at))
+
+    def read_at(mut self, key: Key, resource: Resource, age_ms: UInt64, ended0: Bool) -> Optional[JobCurve]:
+        """The curve of a job `age_ms` old that the class `key`'s curve of
+        `resource` gives (`ClassCurve.at_ended0` when `ended0`, `ClassCurve.at`
+        otherwise); none when no curve was read for the class or it holds none
+        that long. The cached curve is read where it is, not copied, and each reading is kept, so a class's jobs of one age share it."""
+        var curve = CurveKey(key.copy(), resource)
+        var read = _ReadKey(curve.copy(), age_ms, ended0)
+        var seen = self._reads.index_of(read)
+        if seen >= 0:
+            return self._reads.value_ref(seen).copy()
+        var at = self._curves.index_of(curve)
+        if at < 0:
+            return Optional[JobCurve]()
+        ref found = self._curves.value_ref(at)
+        var out = Optional[JobCurve]()
+        if found:
+            if ended0:
+                out = found.value().at_ended0(age_ms)
+            else:
+                out = found.value().at(age_ms)
+        self._reads.insert(read^, out.copy())
+        return out^
 
 
 def followed_by(near: JobCurve, far: JobCurve, age_ms: UInt64) -> JobCurve:

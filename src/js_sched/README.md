@@ -6,8 +6,7 @@ crate `js-sched`, in several steps. So far it holds, one module for each Rust fi
 - its leases and fencing: `fence` (`src/fence.rs`), `state` (`src/scheduler/state.rs`), `requeue` (`src/requeue.rs`)
   and `cordon` (`src/cordon.rs`);
 - its admission by load with time profiles: the package `admission` (`src/admission.rs` and `src/admission/`, its
-  `__init__` lists the modules), with `refusal` (`src/refusal.rs`) and the struct `Request` of `input`
-  (`src/input.rs`);
+  `__init__` lists the modules), with `refusal` (`src/refusal.rs`) and `input` (`src/input.rs`: `Request`, `Event`, `Input` and `DaemonInstance`);
 - its load and scoring (`src/load.rs`): `load` (the slot constants, `Charge`, the previous ranking `Load` and
   `least_loaded`, and `Choice`), `score` (the facts the score reads through `PredictedLoad`, `ScoreConfig`,
   `ScoreKey`, the pack limit and the tie-break hash) and `scorer` (`Scorer`, and `SlotLoad`, the model placement
@@ -20,9 +19,18 @@ crate `js-sched`, in several steps. So far it holds, one module for each Rust fi
   the decision) and `failover` (`src/failover.rs`: `AcquireMemory`, what the walk asks next after a refusal). Like the
   Rust crate's root they are not re-exported at the package root: import `js_sched.acquire` and `js_sched.failover`.
 
-The scheduler itself (`src/scheduler.rs` and `src/scheduler/`, with its own methods of whole-host placement: the
-drain order, the round and its caps, the hold, the restore) and the modules only it uses (servable work, probes,
-reservation records, the queue status) are not ported yet.
+- the small modules the scheduler reads: `headroom` (`src/headroom.rs`: `MemoryPercent`), `provider_rank` (the struct
+  `ProviderRank` of `src/provider_rank.rs`), `devices` (`src/devices.rs`: `free_device`) and `curve_book` (`CurveBook`,
+  which holds the curves where Rust's scheduler holds a shared `CurveSource`; it has no Rust file).
+
+- the package `scheduler`, the whole Scheduler (step J29): `Scheduler` and its structs in `core`, one module of free
+  functions for each Rust file, and `harness.feed`. It also holds the part of `src/scheduler/memory.rs` that reads no scheduler: `memory_ladder`
+  (`MemoryLadder`, `LadderError` and the constants of the memory kills) and `memory_state` (`MemoryState`, its floors
+  and each operation's memory runs). Import `js_sched.scheduler`; it is not re-exported at the package root.
+
+The scheduler itself is ported in `scheduler` (`src/scheduler.rs` and `src/scheduler/`, with its own methods of
+whole-host placement: the drain order, the round and its caps, the hold, the restore), and so are the modules only it
+uses: `servable` (servable work), `probe`, `reservation` (reservation records) and `queue_status`.
 
 It is pure: it reads no clock, sleeps nowhere and opens no socket. Every time is a `FarmTime` the caller passes in,
 and every duration is `UInt64` nanoseconds, as in `js_types.sched`. A Rust `Option` is an `Optional`. The public

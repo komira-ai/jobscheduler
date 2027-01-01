@@ -26,8 +26,9 @@
 #     `conformance-deliverer`) and answered delivered.
 #
 # Differences from the Rust `Real`: a hook's own failed write or read raises (the
-# Rust hooks panic); no metrics (step J32); the free of a retried attempt writes no
-# usage history row (js_server_passes says why).
+# Rust hooks panic); the passes count into a `PassMetrics` nobody reads; the
+# free of a retried attempt writes no usage history row (js_server_passes says
+# why).
 # =============================================================================
 
 from std.memory import ArcPointer
@@ -50,6 +51,7 @@ from js_jobs import (
 from js_server_passes import (
     Freed,
     HostObserver,
+    PassMetrics,
     RowRead,
     Seen,
     end_or_retry,
@@ -215,7 +217,7 @@ struct ServiceHarness(JobHarness):
         )
         if not live:
             return False
-        _ = lose_absent(self.jobs[], Gone())
+        _ = lose_absent(self.jobs[], Gone(), PassMetrics())
         return True
 
     def _start_failed(self, record: JobRecord, state: JobState) raises -> Bool:
@@ -226,7 +228,7 @@ struct ServiceHarness(JobHarness):
             return False
         var end = JobEnd.failed_to_start(StartFailure.StartTimeout)
         var id = record.id.copy()
-        var settled = end_or_retry(self.jobs[], record, end^)
+        var settled = end_or_retry(self.jobs[], record, end^, PassMetrics())
         if settled.is_retried():
             _ = free_allocation(self.jobs[], id, Freed.HostConfirmed)
         return True

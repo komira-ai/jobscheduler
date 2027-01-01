@@ -22,6 +22,8 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 | `js_server.alerts` | `alert_sink`: the webhook sink the configuration file names for the scaler's alerts |
 | `js_server.host_cert` | `host_of` and `CertFault`: the host a host certificate names, or the rule it breaks |
 | `js_server.testing` | `HostCa` and `HostLeaf`: for tests, a CA and the host certificates of each shape it issues in memory (`shapes`), so none is kept in the repository |
+| `js_server.poller` | `Poller`, `Placing`, `PollerLoop`, `run`, `run_put_off`, `poked_pass`, `poll`, `PassWork`, `place_on_lane`: the placement poller (`crates/js-lease-server/src/poller.rs`) and the part of its pass that runs on the Pass lane |
+| `js_server.testing_poller` | `FakePlacing`: for tests, agents that queue jobs, place them in a pass and keep taints, on a clock the test moves |
 | `js_server.port` | `JobPort`: the job port, komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it; `connection_limits`, `Counted` |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
@@ -96,8 +98,8 @@ with `SEND_LIMIT_NS` (10 s, on the request and its TLS handshake; the lookup is 
 Not ported here, of the job port and the callbacks: the agent routes and listener (`js_agent_service`), the TLS acceptor
 of the job port, the peer address of a connection and of each host's heartbeat, the client listener, the log lines and
 metrics of the callbacks (a `CallbackCounts` stands in for the meter), the alerts of the store's health and of the
-scaler (the loader still refuses `server.alert_webhook_url`, because nothing sends them yet), the tick loop, the poller
-and the rest of the Rust stop (the hold, the final tick), which come with the steps that serve them; this release adds
+scaler (the loader still refuses `server.alert_webhook_url`, because nothing sends them yet), the tick loop, the implementation of
+`Placing` over the agents' pass (`js_server_passes`) and the rest of the Rust stop (the hold, the final tick), which come with the steps that serve them; this release adds
 no configuration key or flag.
 
 The examples below are built and run as tests with the package.
@@ -200,6 +202,39 @@ try:
     _ = host_of(Span(nothing))
 except fault:
     assert_true(fault == CertFault.Unreadable)
+```
+
+## The placement poller
+
+A submit pokes the poller (`poke`) and its pass runs at once; a heartbeat's poke (`poke_after_beat`) brings a pass at
+least 250 ms after the last one a heartbeat brought began, and `run` answers how many milliseconds a poke that comes
+sooner must wait. Pokes are one permit. `PollerLoop.turn` is the select of the Rust poller one step at a time: stop is
+heeded between passes, then a poke, then the put-off pass once its wait is over. The pass itself is the server's
+`Placing` (`place_jobs_if_changed`, then `keep_taints`); `PassWork` and `place_on_lane` run it on the Pass lane, whose
+one thread makes the passes run one at a time. Where Rust's poller waits on a tokio `Notify` and a tokio sleep, `poll`
+parks on a `Condvar`, and the put-off wait is read on the server's clock.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_server.poller import Poller, PollerLoop, Turn
+from js_server.testing_poller import FakePlacing
+
+var agents = FakePlacing()
+agents.host_came()
+agents.queue("job-a")
+var poller = Poller()
+var loop = PollerLoop()
+poller.poke_after_beat()
+assert_equal(loop.turn(poller, agents), Turn.RAN)
+assert_equal(agents.state_of("job-a"), "placed")
+# A second heartbeat's poke at once is put off by the gap, then run.
+agents.queue("job-b")
+poller.poke_after_beat()
+assert_equal(loop.turn(poller, agents), Turn.RAN)
+assert_equal(agents.state_of("job-b"), "queued")
+agents.advance_ms(250)
+assert_equal(loop.turn(poller, agents), Turn.RAN_PUT_OFF)
+assert_equal(agents.state_of("job-b"), "placed")
 ```
 
 ## The limits of the job port

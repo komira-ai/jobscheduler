@@ -68,6 +68,11 @@ assert_true(summaries.key_floor(key, bounds) > 4 * GIB)
 back. It returns nothing for a record of the wrong length, version or checksum, and for one whose counters or days
 no run could have produced.
 
+A cancelled or lost run with a measured peak is no sample: it gives its key a lower bound, its peak plus its swap
+peak kept below the host (`Summaries.memory_lower_bound`), which the caller charges at least. The bounds are a record
+of their own, `encode_bounds` and `with_bounds` (`Summaries.insert_encoded_bounds` takes one back), so a summary's
+record stays the version 3 record a build before them reads.
+
 <!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
 ```mojo
 from js_sizing import Basis, Day, SUMMARY_LEN, Summary, decode_summary, encode_summary

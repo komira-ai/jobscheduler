@@ -1,12 +1,6 @@
 # Ported from crates/js-sched-placer/src/room_open_files_tests.rs.
 #
-# Not ported, because each needs a pass of the placer (`pass_told`, `walk_jobs`: `Engine` and
-# `SchedPlacer`) and the Mojo `js_sched` has no `Scheduler`:
-# a_job_that_asks_for_more_than_a_share_is_placed_and_charged_its_ask,
-# a_job_that_asks_for_twenty_thousand_open_files_is_charged_them,
-# asks_past_the_budget_wait_with_the_open_files_named,
-# a_job_that_asks_for_more_than_one_job_may_hold_has_no_capable_host and
-# the_charges_on_a_host_never_pass_its_budget.
+# The tests that run a pass of the placer are in test_room_open_files_pass.mojo.
 # The Rust `Rig::with_cores(16_000)` is reduced to what this test uses of it: job tables (`Tables`)
 # on a clock at 5 s, and `hold`.
 
