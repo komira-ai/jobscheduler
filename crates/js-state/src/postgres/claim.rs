@@ -19,9 +19,20 @@
 //! for a deadlock is run again from the start, closures included.
 
 use super::tx::{HeadFirst, Revs, Tx};
-use super::{Claimed, Fail, Flaw, PostgresStore, describe, versioned};
+use super::{Fail, Flaw, PostgresStore, describe, versioned};
 use crate::store::{Claim, TxnRead};
-use crate::{StoreError, Txn, Versioned};
+use crate::{Commit, StoreError, Txn, Versioned};
+
+/// A row claimed by [`PostgresStore::claim`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Claimed {
+    /// The key.
+    pub key: String,
+    /// The value as it was when claimed.
+    pub was: Versioned,
+    /// The commit of the transaction the caller built for it.
+    pub commit: Commit,
+}
 
 impl PostgresStore {
     /// Claims up to `limit` live rows under `prefix`, in key order, skipping rows another

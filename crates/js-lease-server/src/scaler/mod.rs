@@ -116,6 +116,7 @@ use tracing::{debug, info, warn};
 use crate::clock::SharedClock;
 use crate::metrics::Meter;
 use crate::sched::engine::jobs::open_to_jobs;
+use crate::store::names::SCALER;
 use crate::util::blocking;
 
 /// The most alerts waiting for the sink; beyond it the oldest is dropped and counted.
@@ -372,7 +373,7 @@ impl Scaler {
         let core = Arc::clone(&self.core);
         blocking(move || {
             core.listen();
-            core.tick();
+            js_state::named(SCALER, || core.tick());
         })
         .await;
     }

@@ -44,6 +44,7 @@ use tracing::{info, warn};
 use crate::agents::Agents;
 use crate::api::{Shared, authenticate};
 use crate::job_store::ServerJobs;
+use crate::store::names::ORPHAN_END;
 use crate::util::blocking;
 use crate::wire::ApiError;
 
@@ -177,7 +178,8 @@ async fn end(
 ) -> Result<Response, ApiError> {
     let (jobs, host) = (jobs_of(&agents)?, host_of(&host)?);
     let (named, job) = (host.clone(), job_id.clone());
-    let ended = blocking(move || ask_end(&jobs, &named, &job)).await;
+    let ended =
+        blocking(move || js_state::named(ORPHAN_END, || ask_end(&jobs, &named, &job))).await;
     match ended.map_err(|error| unavailable(&host, &error))? {
         Ended::NoHost => Err(ApiError::coded(StatusCode::NOT_FOUND, "unknown-host")),
         Ended::NoOrphan => Err(ApiError::coded(StatusCode::NOT_FOUND, "unknown-orphan")),

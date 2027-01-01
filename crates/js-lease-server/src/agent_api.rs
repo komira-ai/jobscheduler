@@ -157,6 +157,7 @@ pub(crate) mod rows;
 
 use self::held::{HostFacts, Inputs};
 pub(crate) use self::refused::Refused;
+use crate::store::names::HEARTBEAT_LISTING;
 
 /// The watch of a heartbeat whose reply may be held, and what building it again needs.
 type Watched = (crate::held_beat::Watch, Arc<held::Inputs>);
@@ -487,7 +488,7 @@ async fn serve_jobs(
     let sequenced = heartbeat.seq.is_some();
     let placing = Arc::clone(agents);
     let kept = Arc::clone(&inputs);
-    let served = blocking(move || {
+    let commit_listing = move || {
         let metrics = placing.meter().sink();
         let context = inputs.context(metrics);
         let (listed, retired) = (&inputs.listed, &inputs.retired);
@@ -558,8 +559,8 @@ async fn serve_jobs(
             }
             served => served,
         }
-    })
-    .await;
+    };
+    let served = blocking(move || js_state::named(HEARTBEAT_LISTING, commit_listing)).await;
     // What the listing ended or freed can make room for a queued job: the beat pokes the
     // placement poller, whose pass places it when something the pass depends on changed since
     // the last one ([`crate::poller::Poller::poke_after_beat`]), and its start rides on the

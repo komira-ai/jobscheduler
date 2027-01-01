@@ -28,6 +28,9 @@
 //!
 //! With the `postgres` feature, [`postgres`] is the Postgres backend.
 //!
+//! **Naming**: [`named()`] gives the transactions of a caller's store calls a [`TxnName`], by
+//! which the Postgres backend counts and logs how long each held its commit head.
+//!
 //! With the `test-support` feature (and in this crate's own unit tests) `conformance`
 //! states each clause as a function generic over a `conformance::Backend` factory, and
 //! `fake` is the in-memory backend, with a deliberately broken variant per clause that
@@ -43,6 +46,7 @@ pub mod clock;
 pub mod conformance;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+mod named;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 #[cfg(any(test, feature = "test-support"))]
@@ -56,6 +60,7 @@ mod writer;
 use std::time::Duration;
 
 pub use clock::{Clock, ManualClock, StoreTime, SystemClock};
+pub use named::{TxnName, named};
 pub use shared::{GENERATION, SHARED_WRITERS, share};
 pub use store::{Claim, Store, TxnRead};
 pub use types::{

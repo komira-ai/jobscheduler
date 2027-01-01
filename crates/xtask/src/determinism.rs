@@ -927,6 +927,13 @@ pub const ALLOWED: &[Allowed] = &[
         reason: "the state store's default wall clock; the cell gives the job store its own clock (StoreClock), turns usage off and sets no --store",
     },
     Allowed {
+        file: "crates/js-state/src/postgres/hold.rs",
+        item: "Holds::default",
+        token: Token::InstantNow,
+        sites: 1,
+        reason: "the Postgres store's hold clock, read only for its commit-head hold histogram and the slow-hold log line, which decide nothing; the cell sets no --store, so it opens no Postgres store",
+    },
+    Allowed {
         file: "crates/js-state/src/sqlite/mod.rs",
         item: "SqliteStore::call",
         token: Token::InstantNow,

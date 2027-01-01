@@ -42,6 +42,7 @@ use super::JobApi;
 use super::read::view;
 use super::roles::{Caller, hidden};
 use super::submit::not_written;
+use crate::store::names::CANCEL;
 
 /// The state of the cancel group. The call needs none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -83,7 +84,9 @@ pub(super) async fn cancel_job(
     let job = match read.state.is_ended() {
         true => read,
         false => api
-            .on_tables(move |jobs| until_landed(|| jobs.request_cancel(&id)))
+            .on_tables(move |jobs| {
+                js_state::named(CANCEL, || until_landed(|| jobs.request_cancel(&id)))
+            })
             .await
             .map_err(not_written())?,
     };

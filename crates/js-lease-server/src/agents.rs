@@ -54,6 +54,7 @@ use crate::sched::place::SchedPlacer;
 use crate::sched::rank::static_then;
 use crate::sched::taint_skips::TaintSkips;
 use crate::store::ServerStore;
+use crate::store::names::HOST_BINDINGS;
 use crate::usage_hub::Usage;
 use crate::usage_map::limits_of;
 use crate::usage_setup::UsageSetup;
@@ -608,7 +609,7 @@ impl Agents {
         writes: Writes,
     ) -> io::Result<Option<Revision>> {
         let this = Arc::clone(self);
-        blocking(move || this.store.commit(writes)).await
+        blocking(move || js_state::named(HOST_BINDINGS, || this.store.commit(writes))).await
     }
 
     /// Holds the binding of `change` as committed at `revision`.
@@ -716,7 +717,8 @@ impl Agents {
         let this = Arc::clone(self);
         let reason = cleared.reason.clone();
         let (named, cleared) = (host.clone(), cleared.clone());
-        let ended = blocking(move || this.store.end_taint(&named, &cleared)).await?;
+        let ending = move || this.store.end_taint(&named, &cleared);
+        let ended = blocking(move || js_state::named(HOST_BINDINGS, ending)).await?;
         if ended.is_some() {
             info!(%host, reason, "the agent's clear ended the taint another server stored");
         }
@@ -734,7 +736,8 @@ impl Agents {
         let this = Arc::clone(self);
         let (change, revision) = blocking(move || {
             let commit = |change| this.store.commit_taint(change, expected.as_ref());
-            let revision = change.as_ref().map_or(Ok(None), commit)?;
+            let write = || change.as_ref().map_or(Ok(None), commit);
+            let revision = js_state::named(HOST_BINDINGS, write)?;
             Ok::<_, io::Error>((change, revision))
         })
         .await?;
@@ -841,7 +844,8 @@ impl Agents {
         // On the host lane, as everything under the gate ([`crate::host_lane`]).
         let saved = on_host_lane(blocking(move || {
             let served = |host: &HostId| this.served(host);
-            this.store.save(|| this.registry.bindings(), &served)
+            let save = || this.store.save(|| this.registry.bindings(), &served);
+            js_state::named(HOST_BINDINGS, save)
         }))
         .await;
         // A row another server wrote since this one read it was left as it is: the taint it

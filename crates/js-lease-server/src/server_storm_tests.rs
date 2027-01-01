@@ -203,7 +203,9 @@ async fn cost(running: &Running, window: impl std::future::Future<Output = ()>) 
 /// once the queue's statuses stand, a tick sends fewer statements than there are queued jobs.
 /// And catches a request not counted under its route, or counted twice: `/metrics` counts each
 /// hello and each heartbeat once by route, each billed some of the statements its window sent
-/// and never more (the rest are the placement passes their pokes ran).
+/// and never more (the rest are the placement passes their pokes ran). And catches a hello's or
+/// a heartbeat's row write not held under its name: `js_store_head_hold_seconds` counts at least
+/// one hold of `hello-row` for each hello and of `heartbeat-row` for each heartbeat.
 #[test]
 fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
     let (_database, url) = database();
@@ -287,6 +289,16 @@ fn a_farm_shaped_server_starts_no_thread_for_a_store_call() {
         // its window's statements and never more.
         assert_eq!(hellos_counted, u64::try_from(HOSTS).unwrap());
         assert_eq!(beats_counted, beats_sent);
+        // Each hello and each heartbeat writes its host's row, a transaction that takes the
+        // commit head, under the name the server gives it (a deadlock's run again counts again).
+        let held = |txn: &str| {
+            served(
+                &text,
+                &format!("js_store_head_hold_seconds_count{{txn=\"{txn}\"}}"),
+            )
+        };
+        assert!(held("hello-row") >= u64::try_from(HOSTS).unwrap(), "{text}");
+        assert!(held("heartbeat-row") >= beats_sent, "{text}");
         assert!(hello_statements > 0 && hello_statements <= hellos.statements);
         assert!(beat_statements > 0 && beat_statements <= beaten.statements);
         assert!(hello_tasks > 0 && beat_tasks > 0);

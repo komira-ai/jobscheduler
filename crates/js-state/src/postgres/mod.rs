@@ -49,6 +49,9 @@
 //! `statement_timeout` or `lock_timeout` is [`StoreError::Unavailable`] too. A caller that
 //! wants to know how long its calls spent getting connections runs them under
 //! [`checkout_waits`].
+//! How long each transaction held the commit head is counted by the name its caller opened it
+//! under ([`crate::named()`], [`PostgresStore::head_holds`]), and a hold past [`SLOW_HOLD`] logs a
+//! WARN line as the transaction ends (`hold`).
 //!
 //! **Connections.** Every connection is made with the configuration's TLS mode
 //! ([`TlsMode`]: `sslmode`, with the root certificate `sslrootcert` names) and its limits
@@ -78,6 +81,7 @@ mod conn;
 #[cfg(feature = "test-database")]
 mod database;
 mod extension;
+mod hold;
 mod listen;
 mod not_up;
 mod pending;
@@ -104,10 +108,13 @@ use postgres::types::ToSql;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::PostgresBackend;
+pub use claim::Claimed;
 pub use conn::{Conn, sent_on_this_thread};
 #[cfg(feature = "test-database")]
 pub use database::{TestDatabase, test_database, test_database_with};
 pub use extension::{ExtensionPool, Loan, store_error};
+use hold::Holds;
+pub use hold::{HOLD_BOUNDS, HeadHolds, SLOW_HOLD};
 pub use listen::{Heard, Listener};
 pub use not_up::OpenError;
 pub use pending::Pending;
@@ -494,17 +501,6 @@ impl Fail {
     }
 }
 
-/// A row claimed by [`PostgresStore::claim`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Claimed {
-    /// The key.
-    pub key: String,
-    /// The value as it was when claimed.
-    pub was: Versioned,
-    /// The commit of the transaction the caller built for it.
-    pub commit: Commit,
-}
-
 /// A failed client call, as an extension's call reports it.
 fn failed(err: postgres::Error) -> StoreError {
     Fail::Pg(err).into_failed()
@@ -558,6 +554,8 @@ pub struct PostgresStore {
     clock: Option<Arc<dyn Clock>>,
     flaw: Flaw,
     reconnected: Option<Hook>,
+    /// How long transactions held the commit head ([`PostgresStore::head_holds`]).
+    holds: Holds,
     txns: AtomicU64,
     syncs: AtomicU64,
     retries: AtomicU64,
@@ -596,6 +594,7 @@ impl PostgresStore {
             clock: None,
             flaw: Flaw::None,
             reconnected: None,
+            holds: Holds::default(),
             txns: AtomicU64::new(0),
             syncs: AtomicU64::new(0),
             retries: AtomicU64::new(0),
@@ -741,7 +740,7 @@ impl PostgresStore {
     /// nothing was written on the old one.
     fn start(&self, head_first: HeadFirst) -> Result<Tx<'_>, Fail> {
         let over = self.over();
-        self.twice(|session| Tx::begin(session, over, self.flaw, head_first))
+        self.twice(|session| Tx::begin(session, (over, &self.holds), self.flaw, head_first))
     }
 
     /// Runs `batch` to the point of commit: its keys locked, its transactions applied, and its

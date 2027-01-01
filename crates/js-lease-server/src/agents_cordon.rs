@@ -46,6 +46,7 @@ use super::{Agents, CordonFault};
 use crate::error::StartupError;
 use crate::host_lane::on_host_lane;
 use crate::job_store::ServerJobs;
+use crate::store::names::CORDON;
 use crate::util::blocking;
 
 /// The fault of a job store's cordon write that failed (the store's, or another request of the
@@ -194,7 +195,8 @@ impl Agents {
         let gate = self.host_writes.lock().await;
         self.take_from_rows(host).await?;
         let (this, id) = (Arc::clone(self), host.clone());
-        let decided = blocking(move || this.decide_cordon(&id, lease, &by)).await?;
+        let decide = move || this.decide_cordon(&id, lease, &by);
+        let decided = blocking(move || js_state::named(CORDON, decide)).await?;
         if !decided.held_by_other {
             self.keep_cordon(host, Some(&decided.cordon)).await?;
         }
@@ -234,7 +236,8 @@ impl Agents {
         let gate = self.host_writes.lock().await;
         self.take_from_rows(host).await?;
         let (this, id) = (Arc::clone(self), host.clone());
-        let decided = blocking(move || this.decide_uncordon(&id, holder.as_ref())).await;
+        let decide = move || this.decide_uncordon(&id, holder.as_ref());
+        let decided = blocking(move || js_state::named(CORDON, decide)).await;
         let (done, after) = decided?;
         if done.lifted {
             self.keep_cordon(host, None).await?;

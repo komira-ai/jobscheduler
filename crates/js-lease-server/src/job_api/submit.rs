@@ -113,6 +113,7 @@ use super::validate::{self, Fault};
 use crate::agents::Agents;
 use crate::config::Role;
 use crate::metrics::{Meter, SubmitPhase};
+use crate::store::names::SUBMIT;
 use crate::util::blocking;
 
 /// The ceiling on a job's wall limit when `--max-job-wall` (or `server.max_job_wall`) is not
@@ -381,8 +382,9 @@ pub(super) async fn submit_job(
     let inserting = meter.clone();
     let (inserted, statuses) = api
         .on_tables(move |jobs| {
-            let (inserted, took, checkout) =
-                inserting.timed_checkouts(|| jobs.insert_queued_classed(new, class, stored));
+            let (inserted, took, checkout) = inserting.timed_checkouts(|| {
+                js_state::named(SUBMIT, || jobs.insert_queued_classed(new, class, stored))
+            });
             let sink = inserting.sink();
             sink.submit_phase(SubmitPhase::InsertCheckout, checkout);
             sink.submit_phase(
