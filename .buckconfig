@@ -66,13 +66,14 @@
 # and the timed receive of its bounded multi-producer queue (step K29 of docs/design/mojo-jobscheduler.md),
 # which src/js_agent_core's worker runs on. It has `http_client`'s `HttpClientConfig.default_user_agent`, whose `None`
 # sends a request with no User-Agent line, which src/js_callback's sender uses. It is the first that builds with
-# Mojo 1.3.0 (mojo-compiler 1.3.0 on every platform; toolchains/mojo_pins.bzl). Only the pin above is read
+# Mojo 1.3.0 (mojo-compiler 1.3.0 on every platform; toolchains/mojo_pins.bzl). It is the first with `cgroup`
+# (step K39), the cgroup v2 package src/js_contain holds a lease's cgroup with. Only the pin above is read
 # (buildrules is one cell, and the root's pin wins). A bump is one change: this
 # line, and toolchains/mojo_pins.bzl and mopm_pins.bzl from komira's tools/build/cells/toolchains/
 # at the new commit.
 [external_cell_komira]
   git_origin = https://github.com/komira-ai/komira.git
-  commit_hash = 7d109b80d9ea96b5ca3bb1c41e2e57e9313abac3
+  commit_hash = fdc8425e3759bd2e3a75e969621999ddbf4676d0
 
 # The farm's linux x86_64 worker property set, for buildrules, which reads it from this (the root)
 # cell. In CI, komira's farm-connect action (.github/workflows/farm.yml) writes it under

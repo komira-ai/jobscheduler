@@ -212,6 +212,8 @@ pub mod fs;
 mod gpu;
 mod ledger;
 #[cfg(test)]
+mod ledger_fixture_tests;
+#[cfg(test)]
 mod ledger_tests;
 mod make;
 mod memory_series;

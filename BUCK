@@ -143,6 +143,7 @@ filegroup(
     srcs = [
         "//src/js_agent_admin:js_agent_admin",
         "//src/js_agent_core:js_agent_core",
+        "//src/js_agent_crun:js_agent_crun",
         "//src/js_agent_engine:js_agent_engine",
         "//src/js_agent_host:js_agent_host",
         "//src/js_agent_service:js_agent_service",
@@ -159,6 +160,7 @@ filegroup(
         "//src/js_cli:js_release",
         "//src/js_client:js_client",
         "//src/js_config:js_config",
+        "//src/js_contain:js_contain",
         "//src/js_elastic:js_elastic",
         "//src/js_elastic_conformance:js_elastic_conformance",
         "//src/js_elastic_fake:js_elastic_fake",
