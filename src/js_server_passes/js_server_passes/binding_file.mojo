@@ -48,25 +48,39 @@ comptime VERSION: UInt64 = 1
 
 
 
+def _escape_of(byte: UInt8) -> Optional[String]:
+    """The escape a TOML basic string writes for `byte`, or none for a byte
+    it holds as it is (every byte of 0x80 and above among them)."""
+    if byte == 0x22:
+        return String('\\"')
+    if byte == 0x5C:
+        return String("\\\\")
+    if byte == 0x0A:
+        return String("\\n")
+    if byte == 0x0D:
+        return String("\\r")
+    if byte == 0x09:
+        return String("\\t")
+    if byte < 0x20 or byte == 0x7F:
+        var hex = "0123456789abcdef"
+        return "\\u00" + String(hex[byte = Int(byte >> 4)]) + String(hex[byte = Int(byte & 0xF)])
+    return None
+
+
 def _escaped(text: String) -> String:
-    """`text` as a TOML basic string."""
+    """`text` as a TOML basic string. Each run of bytes that needs no escape is
+    copied as it is, so a character of several UTF-8 bytes is written as the
+    same bytes; every byte escaped is ASCII, so no cut falls inside one."""
     var out = String('"')
-    for byte in text.as_bytes():
-        if byte == 0x22:
-            out += '\\"'
-        elif byte == 0x5C:
-            out += "\\\\"
-        elif byte == 0x0A:
-            out += "\\n"
-        elif byte == 0x0D:
-            out += "\\r"
-        elif byte == 0x09:
-            out += "\\t"
-        elif byte < 0x20 or byte == 0x7F:
-            var hex = "0123456789abcdef"
-            out += "\\u00" + String(hex[byte = Int(byte >> 4)]) + String(hex[byte = Int(byte & 0xF)])
-        else:
-            out += chr(Int(byte))
+    var bytes = text.as_bytes()
+    var start = 0
+    for i in range(len(bytes)):
+        var escape = _escape_of(bytes[i])
+        if escape:
+            out += String(text[byte=start:i])
+            out += escape.value()
+            start = i + 1
+    out += String(text[byte=start:])
     out += '"'
     return out^
 
