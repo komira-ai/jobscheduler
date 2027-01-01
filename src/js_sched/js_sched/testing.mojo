@@ -20,7 +20,7 @@ from js_sched.admission.config import LoadConfig, PlacementLoad
 from js_sched.input import Event, Input, Request
 from js_sched.scheduler.core import Scheduler
 from js_sched.scheduler.machine import apply
-from js_sched.state import OpState
+from js_sched.state import Holding, OpState
 from js_types.sched import (
     Effect,
     FarmTime,
@@ -188,24 +188,20 @@ def is_lease_commit(effect: Effect) -> Bool:
 
 def is_running(state: Optional[OpState]) -> Bool:
     """Whether `state` is `Running`."""
-    if not state:
-        return False
-    var holding = state.value().holding()
-    if not holding:
-        return False
-    return state.value() == OpState.Running(
+    var holding = Optional[Holding]()
+    if state:
+        holding = state.value().holding()
+    return Bool(holding) and state.value() == OpState.Running(
         holding.value().lease, holding.value().worker.copy()
     )
 
 
 def is_leased(state: Optional[OpState], committed: Bool) -> Bool:
     """Whether `state` is `Leased` with `committed` as given."""
-    if not state:
-        return False
-    var holding = state.value().holding()
-    if not holding:
-        return False
-    return state.value() == OpState.Leased(
+    var holding = Optional[Holding]()
+    if state:
+        holding = state.value().holding()
+    return Bool(holding) and state.value() == OpState.Leased(
         holding.value().lease, holding.value().worker.copy(), committed=committed
     )
 
@@ -230,12 +226,11 @@ def lease_list(*leases: LeaseId) -> List[LeaseId]:
 
 def same_leases(got: List[LeaseId], want: List[LeaseId]) -> Bool:
     """Whether `got` and `want` hold the same leases in the same order."""
-    if len(got) != len(want):
-        return False
-    for i in range(len(got)):
-        if got[i] != want[i]:
-            return False
-    return True
+    var same = len(got) == len(want)
+    if same:
+        for i in range(len(got)):
+            same = same and got[i] == want[i]
+    return same
 
 
 def booked_config() -> LoadConfig:

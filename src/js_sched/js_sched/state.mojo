@@ -128,6 +128,13 @@ struct OpState(Copyable, Movable, Equatable):
             return Optional[Holding]()
         return Optional[Holding](Holding(lease=self._lease, worker=self._worker.value().copy()))
 
+    def held_on(self, worker: WorkerId) -> Bool:
+        """Whether the operation holds a lease on `worker` (`holding` names it),
+        without making a copy of the holding."""
+        return (
+            self._tag == _LEASED or self._tag == _RUNNING
+        ) and self._worker.value() == worker
+
     def is_done(self) -> Bool:
         """Whether the operation is finished."""
         return self._tag == _COMPLETED or self._tag == _FAILED or self._tag == _REFUSED

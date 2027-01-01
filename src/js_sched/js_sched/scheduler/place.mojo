@@ -144,41 +144,45 @@ def place(mut s: Scheduler, mut effects: List[Effect]):
         # The lease it gets if it is placed now: leases are numbered in the
         # order of `placed` below.
         var lease = LeaseId.new(s.term, s.next_seq + UInt64(len(placed)))
-        var charged = charging(s, id, request)
-        var cost = charged.cost
-        var fit_minutes = s.admission.fit_minutes(id, charged.profile)
-        # A whole-machine request avoids the workers in a back-off for it, and
-        # is never granted one barred to it.
-        var kept_off = s.drain.kept_off(id, now)
-        var barred = kept_off.hard.copy()
-        var avoid = Drain.avoiding(op_avoid, kept_off.soft)
-        var backfill = backfill_ask(s, id)
-        # A whole-machine request is not placed on a worker another request's
-        # mark is on.
-        var takes_whole = request.kind == LeaseKind.WholeMachine and not request.pin
-        var unmarked = Optional[List[WorkerId]]()
-        if takes_whole:
-            unmarked = off_marks(s, reserved, id)
         servable.for_wall(s.max_walls.get(id))
-        var round_reserved = reserved.copy()
-        if unmarked:
-            round_reserved = unmarked.value().copy()
-        var attempt = Attempt(
-            request.copy(),
-            round_reserved^,
-            holds.starts.copy(),
-            backfill.copy(),
-            barred.copy(),
-            avoid^,
-            key_raised,
-            s.backfill.only_of(id),
-            s.backfill.judged_of(id),
-            s.backfill.memory_judged_of(id),
-            cost,
-            charged.profile.copy(),
-            lease,
-            fit_minutes,
-        )
+        # Only an operation that can still be fitted this round (the round is not
+        # full) is judged against the workers; the figures of an attempt are read
+        # for nothing else.
+        var attempt = Optional[Attempt]()
+        if len(placed) < round:
+            var charged = charging(s, id, request)
+            var fit_minutes = s.admission.fit_minutes(id, charged.profile)
+            # A whole-machine request avoids the workers in a back-off for it,
+            # and is never granted one barred to it.
+            var kept_off = s.drain.kept_off(id, now)
+            var avoid = Drain.avoiding(op_avoid, kept_off.soft)
+            # A whole-machine request is not placed on a worker another
+            # request's mark is on.
+            var takes_whole = request.kind == LeaseKind.WholeMachine and not request.pin
+            var unmarked = Optional[List[WorkerId]]()
+            if takes_whole:
+                unmarked = off_marks(s, reserved, id)
+            var round_reserved = reserved.copy()
+            if unmarked:
+                round_reserved = unmarked.value().copy()
+            attempt = Optional[Attempt](
+                Attempt(
+                    request.copy(),
+                    round_reserved^,
+                    holds.starts.copy(),
+                    backfill_ask(s, id),
+                    kept_off.hard.copy(),
+                    avoid^,
+                    key_raised,
+                    s.backfill.only_of(id),
+                    s.backfill.judged_of(id),
+                    s.backfill.memory_judged_of(id),
+                    charged.cost,
+                    charged.profile.copy(),
+                    lease,
+                    fit_minutes,
+                )
+            )
         # A probe is placed by the probe rule and its worker's room alone: it
         # never looks at another worker and holds none. A whole-machine probe is
         # held to the whole-node caps and counts as a whole worker, as any
@@ -192,11 +196,11 @@ def place(mut s: Scheduler, mut effects: List[Effect]):
             elif len(placed) < round and (
                 not whole_kind or quiet_take(s, whole, id)
             ):
-                var f = fit(servable, s.workers, s.admission, s.curves, attempt)
+                var f = fit(servable, s.workers, s.admission, s.curves, attempt.value())
                 if f.placed:
                     if whole_kind:
                         whole.placed_whole()
-                    placed.append(PlacedOp(id, noted(f.placed.take(), attempt, holds)))
+                    placed.append(PlacedOp(id, noted(f.placed.take(), attempt.value(), holds)))
             continue
         var blocked = Optional[Blocked]()
         var fitted = False
@@ -205,10 +209,10 @@ def place(mut s: Scheduler, mut effects: List[Effect]):
         if len(placed) < round and (
             request.kind != LeaseKind.WholeMachine or quiet_take(s, whole, id)
         ):
-            var f = fit(servable, s.workers, s.admission, s.curves, attempt)
+            var f = fit(servable, s.workers, s.admission, s.curves, attempt.value())
             blocked = f.blocked
             if f.placed:
-                placed.append(PlacedOp(id, noted(f.placed.take(), attempt, holds)))
+                placed.append(PlacedOp(id, noted(f.placed.take(), attempt.value(), holds)))
                 fitted = True
         var found = Verdict.Servable()
         if not fitted:
@@ -299,22 +303,10 @@ def place(mut s: Scheduler, mut effects: List[Effect]):
             var head_reserved = reserved.copy()
             if off:
                 head_reserved = off.value().copy()
-            var head_attempt = Attempt(
-                request.copy(),
-                head_reserved^,
-                holds.starts.copy(),
-                backfill.copy(),
-                barred.copy(),
-                op_avoid.copy(),
-                key_raised,
-                s.backfill.only_of(id),
-                s.backfill.judged_of(id),
-                s.backfill.memory_judged_of(id),
-                cost,
-                charged.profile.copy(),
-                lease,
-                fit_minutes,
-            )
+            var head_attempt = attempt.value().copy()
+            head_attempt.reserved = head_reserved^
+            head_attempt.starts = holds.starts.copy()
+            head_attempt.avoid = op_avoid.copy()
             var kept = s.head_holds.get(id)
             # By the start time, whether or not whole-node settings are on.
             var ends = lease_ends(s, placed)

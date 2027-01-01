@@ -196,8 +196,7 @@ def leases_on(s: Scheduler, worker: WorkerId) -> List[LeaseId]:
     var out = List[LeaseId]()
     for i in range(len(s.held)):
         var at = s.ops.index_of(s.held.value_ref(i).operation)
-        var holding = s.ops.value_ref(at).state.holding()
-        if holding and holding.value().worker == worker:
+        if s.ops.value_ref(at).state.held_on(worker):
             out.append(s.held.key_at(i))
     return out^
 

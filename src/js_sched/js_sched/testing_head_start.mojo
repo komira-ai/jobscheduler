@@ -16,6 +16,8 @@
 # - `configured` sets the whole-node settings on the rig's own scheduler.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_sched.admission.config import LoadConfig
 from js_sched.admission.counters import Prediction
 from js_sched.input import Event
@@ -54,11 +56,9 @@ def place_four(mut r: Rig, worker: String, others: List[String], booked: UInt64,
     _cordon(r, others)
     for _ in range(4):
         _ = r.action(booked, 4 * GIB, Optional[Prediction](warm(charge, 0)))
-    if len(r.tick()) != 4:
-        raise Error("the four actions are placed")
+    assert_true(len(r.tick()) == 4, "the four actions are placed")
     _uncordon(r, others)
-    if len(r.held(worker)) != 4:
-        raise Error("the worker holds the four")
+    assert_true(len(r.held(worker)) == 4, "the worker holds the four")
 
 
 def configured(mut r: Rig):
@@ -177,10 +177,8 @@ def eight_on(mut r: Rig, worker: String, others: List[String]) raises -> List[St
     for _ in range(8):
         _ = r.action(4_000, 4 * GIB, Optional[Prediction](warm(4_000, 0)))
     var starts = r.tick()
-    if len(starts) != 8:
-        raise Error("the eight actions are placed")
+    assert_true(len(starts) == 8, "the eight actions are placed")
     _uncordon(r, others)
     for s in starts:
-        if not (s.worker == w(worker)):
-            raise Error("every lease is on " + worker)
+        assert_true(s.worker == w(worker), "every lease is on " + worker)
     return starts^

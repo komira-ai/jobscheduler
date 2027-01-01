@@ -17,6 +17,8 @@
 #   result of the digest (32 bytes 200, size 200) as `testing.ok(100)`.
 # =============================================================================
 
+from std.testing import assert_equal, assert_true
+
 from js_caps import NodeCaps
 from js_sched.input import DaemonInstance, Event, Input
 from js_sched.scheduler.core import Scheduler, with_unservable_wait
@@ -128,20 +130,22 @@ struct CordonHarness(Movable):
     def finish(mut self, grant: LeaseGrant) raises:
         """Reports `grant` done and commits the result."""
         var proposed = self.feed(Event.Report(grant.operation, grant.lease, ok(100)))
-        if len(proposed) != 1 or not proposed[0].is_commit():
-            raise Error(String("report proposed ") + String(len(proposed)) + " effects")
+        assert_true(
+            len(proposed) == 1 and proposed[0].is_commit(),
+            String("report proposed ") + String(len(proposed)) + " effects",
+        )
         var record = proposed[0].record.value().copy()
         _ = self.feed(Event.Committed(record^))
 
     def cordon(mut self, name: String) raises:
         """Cordons `name`; the cordon takes no effect."""
-        if len(self.feed(Event.Cordon(WorkerId.new(name)))) != 0:
-            raise Error("a cordon proposed an effect")
+        assert_equal(len(self.feed(Event.Cordon(WorkerId.new(name)))), 0, "a cordon proposed an effect")
 
     def drain(mut self, name: String, deadline: UInt64) raises:
         """Drains `name` until `deadline` seconds; the drain takes no effect."""
-        if len(self.feed(Event.Drain(WorkerId.new(name), secs(deadline)))) != 0:
-            raise Error("a drain proposed an effect")
+        assert_equal(
+            len(self.feed(Event.Drain(WorkerId.new(name), secs(deadline)))), 0, "a drain proposed an effect"
+        )
 
     def uncordon(mut self, name: String) raises -> List[LeaseGrant]:
         """Uncordons `name`; the grants placed at once (waiting reasons cleared
@@ -150,17 +154,17 @@ struct CordonHarness(Movable):
         for e in self.feed(Event.Uncordon(WorkerId.new(name))):
             if e.is_commit() and e.record.value().is_lease():
                 grants.append(e.record.value().lease.value().copy())
-            elif e.is_waiting() and not e.waiting.value().reason:
-                pass
             else:
-                raise Error(String("an uncordon proposed ") + String(e))
+                assert_true(
+                    e.is_waiting() and not e.waiting.value().reason,
+                    String("an uncordon proposed ") + String(e),
+                )
         return grants^
 
     def state(self, op: OperationId) raises -> OpState:
         """Where the operation `op` is; raises when the scheduler holds none."""
         var got = state(self.s, op)
-        if not got:
-            raise Error("the operation exists")
+        assert_true(Bool(got), "the operation exists")
         return got.take()
 
     def heartbeat(mut self, name: String) raises:

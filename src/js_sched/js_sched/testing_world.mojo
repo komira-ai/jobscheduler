@@ -32,7 +32,7 @@
 #   it, so the old scheduler is never held beside the new one.
 # =============================================================================
 
-from std.os import abort
+from std.testing import assert_true
 
 from js_caps import CapEntry, NodeCaps, node_caps_from_report
 from js_caps import Request as Needs
@@ -163,9 +163,10 @@ def at(profile: List[Phase], pos_milli_ticks: UInt64) -> UInt64:
         from_ += p.ticks * 1000
         if pos_milli_ticks < from_:
             return p.value
-    if len(profile) == 0:
-        return 0
-    return profile[len(profile) - 1].value
+    var last = UInt64(0)
+    if len(profile) > 0:
+        last = profile[len(profile) - 1].value
+    return last
 
 
 def _demand_of(spec: Spec, pos: UInt64, node_millis: UInt64) -> UInt64:
@@ -242,6 +243,8 @@ struct Running(Copyable, Movable):
     var spec_index: Int
     var node: String
     var start: UInt64
+    # The operation the lease was granted to.
+    var operation: OperationId
     # Progress, in thousandths of a tick.
     var pos: UInt64
     var cpu_milli_ticks: UInt64
@@ -253,10 +256,11 @@ struct Running(Copyable, Movable):
     var minute_peak: UInt64
     var minute_ws: UInt64
 
-    def __init__(out self, spec_index: Int, var node: String, start: UInt64):
+    def __init__(out self, spec_index: Int, var node: String, start: UInt64, operation: OperationId):
         self.spec_index = spec_index
         self.node = node^
         self.start = start
+        self.operation = operation
         self.pos = 0
         self.cpu_milli_ticks = 0
         self.minute = 0
@@ -310,10 +314,10 @@ def _now(tick: UInt64) -> FarmTime:
 
 
 def _contains(items: List[LeaseId], lease: LeaseId) -> Bool:
+    var found = False
     for item in items:
-        if item == lease:
-            return True
-    return False
+        found = found or item == lease
+    return found
 
 
 def _ones() -> List[UInt8]:
@@ -532,8 +536,7 @@ struct World(Movable):
         """The statistics of `class_`; it raises for a class nothing was
         submitted of."""
         var at_ = self.stats.index_of(class_)
-        if at_ < 0:
-            raise Error("no action of the class " + class_ + " was submitted")
+        assert_true(at_ >= 0, "no action of the class " + class_ + " was submitted")
         return self.stats.value_at(at_)
 
     def all_finished(self) -> Bool:
@@ -611,29 +614,28 @@ struct World(Movable):
             for q in waiting:
                 if q == op:
                     in_queue = True
-            if not lease_ops.contains(op) and not in_queue:
-                continue
-            var found = request(self.s, op)
-            if not found:
-                continue
-            var lease = Optional[RecoveredLease]()
-            var leased = lease_ops.get(op)
-            if leased:
-                var l = leased.value()
-                var node = self.running.value_ref(self.running.index_of(l)).node.copy()
-                lease = Optional[RecoveredLease](
-                    RecoveredLease(l, _w(node), lease_cost(self.s, l))
+            var found = Optional[Request]()
+            if lease_ops.contains(op) or in_queue:
+                found = request(self.s, op)
+            if found:
+                var lease = Optional[RecoveredLease]()
+                var leased = lease_ops.get(op)
+                if leased:
+                    var l = leased.value()
+                    var node = self.running.value_ref(self.running.index_of(l)).node.copy()
+                    lease = Optional[RecoveredLease](
+                        RecoveredLease(l, _w(node), lease_cost(self.s, l))
+                    )
+                operations.append(
+                    Recovered(
+                        op,
+                        found.take(),
+                        WaiterId(value=op.value),
+                        lease^,
+                        0,
+                        Optional[Fate](),
+                    )
                 )
-            operations.append(
-                Recovered(
-                    op,
-                    found.take(),
-                    WaiterId(value=op.value),
-                    lease^,
-                    0,
-                    Optional[Fate](),
-                )
-            )
         var next_op = UInt64(0)
         for i in range(len(self.spec_of)):
             next_op = max(next_op, self.spec_of.key_at(i).value + 1)
@@ -686,17 +688,20 @@ struct World(Movable):
         )
         _ = feed(self.s, _now(t), Event.Started(op, start.lease))
         self.running.insert(
-            start.lease, Running(index, start.worker.as_str(), t)
+            start.lease, Running(index, start.worker.as_str(), t, op)
         )
 
     def _used_of(self, lease: LeaseId) -> UInt64:
         """The working set a lease holds now, cut to the limit its cgroup
         enforces."""
-        var r_at = self.running.index_of(lease)
+        return self._used_at(self.running.index_of(lease))
+
+    def _used_at(self, r_at: Int) -> UInt64:
+        """`_used_of` for the lease at index `r_at` of `running`."""
         var spec_index = self.running.value_ref(r_at).spec_index
         var pos = self.running.value_ref(r_at).pos
         var limit = self.specs[spec_index].limit
-        var cost = lease_cost(self.s, lease)
+        var cost = lease_cost(self.s, self.running.key_at(r_at))
         if cost:
             limit = cost.value().limit_bytes
         var ws = at(self.specs[spec_index].mem, pos)
@@ -707,14 +712,13 @@ struct World(Movable):
     def _share_and_advance(mut self):
         for ni in range(len(self.nodes)):
             var name = self.nodes.key_at(ni)
-            var here = List[LeaseId]()
+            var here = List[Int]()
             for i in range(len(self.running)):
                 if self.running.value_ref(i).node == name:
-                    here.append(self.running.key_at(i))
+                    here.append(i)
             var node_millis = self.nodes.value_ref(ni).capacity.cpu_millis
             var demands = List[UInt64]()
-            for l in here:
-                var r_at = self.running.index_of(l)
+            for r_at in here:
                 demands.append(
                     _demand_of(
                         self.specs[self.running.value_ref(r_at).spec_index],
@@ -726,8 +730,8 @@ struct World(Movable):
             # killed when it asks for more (`_finish_and_kill`).
             var used = List[UInt64]()
             var memory = UInt64(0)
-            for l in here:
-                var u = self._used_of(l)
+            for r_at in here:
+                var u = self._used_at(r_at)
                 used.append(u)
                 memory += u
             var total = UInt64(0)
@@ -752,11 +756,11 @@ struct World(Movable):
                     granted + self.nodes.value_ref(ni).counter_extra_millis
                 ) * 1000
             for j in range(len(here)):
-                var lease = here[j]
+                var ri = here[j]
+                var lease = self.running.key_at(ri)
                 var demand = demands[j]
                 var grant = grants[j]
                 var ws = used[j]
-                var ri = self.running.index_of(lease)
                 self.running.value_mut(ri).cpu_milli_ticks += grant
                 self.running.value_mut(ri).minute_cpu += grant
                 self.running.value_mut(ri).minute_peak = max(
@@ -798,13 +802,13 @@ struct World(Movable):
                     self.running.value_mut(ri).pos += 1000 * grant // demand
 
     def _operation_of(self, lease: LeaseId) -> OperationId:
-        var i = len(self.starts) - 1
-        while i >= 0:
+        # The operation of the newest start of `lease`; a lease running was
+        # started.
+        var found = OperationId(0)
+        for i in range(len(self.starts)):
             if self.starts[i].lease == lease:
-                return self.starts[i].operation
-            i -= 1
-        abort("testing_world: a started lease")
-        return OperationId(0)
+                found = self.starts[i].operation
+        return found
 
     def _finish_and_kill(mut self) raises:
         var t = self.tick
@@ -840,7 +844,7 @@ struct World(Movable):
         for e in ended:
             var taken = self.running.remove(e.lease)
             var removed = taken.take()
-            var op = self._operation_of(e.lease)
+            var op = removed.operation
             var class_ = self.specs[removed.spec_index].class_.copy()
             var si = self._stats_at(class_)
             var outcome: Outcome
@@ -895,12 +899,11 @@ struct World(Movable):
                 # first).
                 var pending = self.nodes.value_ref(ni).pending_minutes.copy()
                 var take = min(len(pending), 64)
+                for k in range(take):
+                    l.minutes.append(pending[k])
                 var rest = List[LeaseMinute]()
                 for k in range(len(pending)):
-                    if k < take:
-                        l.minutes.append(pending[k])
-                    else:
-                        rest.append(pending[k])
+                    if k >= take: rest.append(pending[k])
                 self.nodes.value_mut(ni).pending_minutes = rest^
                 if self.nodes.value_ref(ni).reporting != Reporting.NoCovered:
                     # Ran the whole window: started before the previous reading.

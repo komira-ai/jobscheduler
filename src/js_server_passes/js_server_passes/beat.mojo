@@ -598,9 +598,6 @@ def heartbeat[
         reply.job_acks = jobs.job_acks.copy()
         reply.retired_acks = jobs.retired_acks.copy()
         reply.unknown_jobs = jobs.unknown_jobs.copy()
-        var registry_exclusive = reply.exclusive.copy()
-        if registry_exclusive:
-            reply.exclusive = registry_exclusive^
-        else:
+        if not reply.exclusive:
             reply.exclusive = jobs.exclusive.copy()
     return reply^

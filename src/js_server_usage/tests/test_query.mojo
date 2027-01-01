@@ -275,6 +275,28 @@ def test_a_json_string_escapes_what_must_be_escaped() raises:
     assert_equal(quote("é"), '"é"')
 
 
+def test_a_range_equals_another_only_when_both_ends_agree() raises:
+    var from_only = QueryRange(Optional[UInt64](5), Optional[UInt64]())
+    var both = QueryRange(Optional[UInt64](5), Optional[UInt64](9))
+    assert_true(from_only == QueryRange(Optional[UInt64](5), Optional[UInt64]()))
+    assert_true(both == QueryRange(Optional[UInt64](5), Optional[UInt64](9)))
+    assert_false(from_only == both)
+    assert_false(both == QueryRange(Optional[UInt64](6), Optional[UInt64](9)))
+    assert_false(both == QueryRange(Optional[UInt64](5), Optional[UInt64](8)))
+    assert_false(from_only == QueryRange(Optional[UInt64](), Optional[UInt64]()))
+
+
+def test_an_error_equals_another_only_when_status_code_and_reason_agree() raises:
+    var bad = ApiError.bad_request("why")
+    assert_true(bad == ApiError.bad_request("why"))
+    assert_false(bad == ApiError.bad_request("other"))
+    assert_false(bad == ApiError.coded(400, "bad-request"))
+    assert_false(ApiError.coded(400, "bad-request") == bad)
+    assert_false(bad == ApiError.coded(404, "bad-request"))
+    assert_false(bad == ApiError(400, "other", Optional[String]("why")))
+    assert_true(ApiError.coded(404, "x") == ApiError.coded(404, "x"))
+
+
 def main() raises:
     test_a_host_segment_is_an_id_and_not_a_path_trick()
     test_a_minute_is_plain_digits_that_fit()
@@ -288,4 +310,6 @@ def main() raises:
     test_a_bad_request_renders_its_reason()
     test_a_coded_error_renders_its_status_and_code_alone()
     test_a_json_string_escapes_what_must_be_escaped()
+    test_a_range_equals_another_only_when_both_ends_agree()
+    test_an_error_equals_another_only_when_status_code_and_reason_agree()
     print("test_query: PASS")

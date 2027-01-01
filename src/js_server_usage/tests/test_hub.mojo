@@ -79,6 +79,16 @@ def test_a_bad_load_is_counted_and_a_load_with_dropped_records_is_still_read() r
     assert_equal(counts.loads_rejected, UInt64(1))
 
 
+def test_a_heartbeat_with_no_load_is_not_a_rejected_load() raises:
+    var fake = FakeSink()
+    var seen = fake.state()
+    var usage = _usage(fake)
+    usage.on_beat("h1", 3, Optional[NodeLoad](), T0)
+    assert_equal(len(seen[].observed), 0)
+    assert_equal(usage.counters().loads_rejected, UInt64(0))
+    assert_equal(usage.counters().records_dropped, UInt64(0))
+
+
 def test_a_heartbeat_with_no_valid_host_records_nothing() raises:
     var fake = FakeSink()
     var seen = fake.state()
@@ -204,6 +214,7 @@ def test_a_wall_minute_is_a_clock_reading_over_sixty_seconds() raises:
 
 def main() raises:
     test_a_bad_load_is_counted_and_a_load_with_dropped_records_is_still_read()
+    test_a_heartbeat_with_no_load_is_not_a_rejected_load()
     test_a_heartbeat_with_no_valid_host_records_nothing()
     test_a_result_a_heartbeat_carries_teaches_the_usage_side_nothing()
     test_ticks_call_the_sink_on_the_schedule()

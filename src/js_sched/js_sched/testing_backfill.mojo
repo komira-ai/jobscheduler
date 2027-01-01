@@ -292,12 +292,11 @@ def marked_record(
 
 def events_equal(got: List[ReservationEvent], want: List[ReservationEvent]) -> Bool:
     """Whether `got` and `want` hold the same events in order."""
-    if len(got) != len(want):
-        return False
-    for i in range(len(got)):
-        if got[i] != want[i]:
-            return False
-    return True
+    var same = len(got) == len(want)
+    if same:
+        for i in range(len(got)):
+            same = same and got[i] == want[i]
+    return same
 
 
 def events_of(var a: ReservationEvent) -> List[ReservationEvent]:

@@ -22,6 +22,8 @@
 #   (`placed`) and writes the sizes (`write_sizes`). It answers the ids placed.
 # =============================================================================
 
+from std.testing import assert_equal
+
 from js_jobs import (
     Booked,
     CpuPeak,
@@ -157,6 +159,9 @@ def said(lines: List[String], message: String) raises -> String:
     for i in range(len(lines)):
         if lines[i].find(message) >= 0:
             found.append(lines[i].replace(_PREFIX, ""))
-    if len(found) != 1:
-        raise Error("expected one line holding '" + message + "', found " + String(len(found)))
+    assert_equal(
+        len(found),
+        1,
+        "expected one line holding '" + message + "', found " + String(len(found)),
+    )
     return found[0].copy()

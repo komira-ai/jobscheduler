@@ -47,9 +47,8 @@ from js_types.sched.usage import NodeLoad
 
 def serves(caps: NodeCaps, kind: LeaseKind) -> Bool:
     """Whether a node that offers `caps` runs a driver serving `kind`."""
-    var drivers = caps.drivers.to_list()
-    for driver in drivers:
-        if kind.served_by(driver):
+    for driver in kind.drivers():
+        if caps.drivers.contains(driver):
             return True
     return False
 

@@ -297,7 +297,7 @@ def avoided(
     granted) could run the request once its bookings end, else none. (Rust
     `Servable::avoided`.)"""
     var demand = request.demand()
-    var listed = servable.memo.listed(at)
+    ref listed = servable.memo.listed(at)
     for i in listed:
         ref name = servable.live[i]
         if set_contains(avoid, name) or set_contains(barred, name):

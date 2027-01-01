@@ -11,6 +11,8 @@
 # and its committed flag.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_caps import CapEntry, node_caps_from_report
 from js_sched.input import DaemonInstance, Event, Input, Request
 from js_sched.scheduler.core import Scheduler, recording_requeues
@@ -71,8 +73,7 @@ def _register(mut s: Scheduler, secs: UInt64, name: String, var capacity: Resour
     var event = Event.WorkerUp(
         node(name), DaemonInstance.new("daemon"), False, capacity^, caps^
     )
-    if len(feed(s, secs, event^)) != 0:
-        raise Error("a worker coming up emits nothing")
+    assert_true(len(feed(s, secs, event^)) == 0, "a worker coming up emits nothing")
 
 
 def up(mut s: Scheduler, secs: UInt64, name: String) raises:
@@ -88,8 +89,7 @@ def up_with_disk(mut s: Scheduler, secs: UInt64, name: String) raises:
 def heartbeat(mut s: Scheduler, secs: UInt64, name: String, var running: List[LeaseId]) raises:
     """A heartbeat of `name` at `secs` listing `running`; it emits nothing."""
     var event = Event.Heartbeat(node(name), running^, Optional[NodeLoad]())
-    if len(feed(s, secs, event^)) != 0:
-        raise Error("a heartbeat emits nothing")
+    assert_true(len(feed(s, secs, event^)) == 0, "a heartbeat emits nothing")
 
 
 def queued(operation: UInt64, var request: Request) -> Recovered:
@@ -124,11 +124,10 @@ def recovered(var operations: List[Recovered]) -> Scheduler:
 
 def committed_lease(state: Optional[OpState]) -> Optional[LeaseId]:
     """The lease of a leased operation whose grant is committed."""
-    if not state:
-        return Optional[LeaseId]()
-    if not state.value()._committed:
-        return Optional[LeaseId]()
-    return Optional[LeaseId](state.value().holding().value().lease)
+    var lease = Optional[LeaseId]()
+    if Bool(state) and state.value()._committed:
+        lease = Optional[LeaseId](state.value().holding().value().lease)
+    return lease
 
 
 def with_disk(var request: Request, disk: UInt64) -> Request:

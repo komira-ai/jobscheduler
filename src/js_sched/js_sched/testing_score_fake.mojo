@@ -19,6 +19,8 @@
 #   and `key_1_constant` raises where `expect("balance in range")` panics.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_sched.load import Charge, SLOTS
 from js_sched.ordered import OrderedMap
 from js_sched.score import HostFacts, LeaseFacts, PredictedLoad, ScoreConfig
@@ -162,14 +164,13 @@ struct Fake(PredictedLoad, Copyable, Movable):
         slot, the load plus the lease's charge is within 110% of the CPU
         capacity and within the memory capacity."""
         ref host = self.hosts.value_ref(self.hosts.index_of(worker(name)))
+        var fits = True
         for slot in range(SLOTS):
             var l = host.load[slot]
             var n = host.new[slot]
-            if l.cpu_millis + n.cpu_millis > cpu_cap(host.facts.cpu_capacity_millis):
-                return False
-            if l.memory_bytes + n.memory_bytes > host.facts.memory_capacity_bytes:
-                return False
-        return True
+            fits = fits and l.cpu_millis + n.cpu_millis <= cpu_cap(host.facts.cpu_capacity_millis)
+            fits = fits and l.memory_bytes + n.memory_bytes <= host.facts.memory_capacity_bytes
+        return fits
 
     def admitted(self, order: List[String]) -> List[WorkerId]:
         """The hosts that pass the predicate, in the given order."""
@@ -191,9 +192,10 @@ struct Fake(PredictedLoad, Copyable, Movable):
             var b = self.load(candidates[best], 0).cpu_millis
             if a < b or (a == b and candidates[i] < candidates[best]):
                 best = i
-        if best < 0:
-            return String()
-        return candidates[best].as_str()
+        var name = String()
+        if best >= 0:
+            name = candidates[best].as_str()
+        return name^
 
 
 struct AtSlotZero(PredictedLoad, Copyable, Movable):
@@ -226,8 +228,7 @@ struct AtSlotZero(PredictedLoad, Copyable, Movable):
 def pick_with[M: PredictedLoad](mut scorer: Scorer, model: M, candidates: List[WorkerId]) raises -> String:
     """The worker `scorer` chooses among `candidates`."""
     var chosen = scorer.choose(model, candidates)
-    if not chosen:
-        raise Error("a candidate")
+    assert_true(Bool(chosen), "a candidate")
     return chosen.value().as_str()
 
 
@@ -241,6 +242,5 @@ def key_1_constant() raises -> Scorer:
     """A score whose slack tolerance is the whole capacity range, so key 1 is
     the constant 0."""
     var config = ScoreConfig.new(1, 1_000_000_000, 250_000)
-    if not config:
-        raise Error("balance in range")
+    assert_true(Bool(config), "balance in range")
     return Scorer.new(config.value())

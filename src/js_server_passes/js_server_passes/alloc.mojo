@@ -256,6 +256,7 @@ def lose_on_absent[
     )
     # A job another writer ended between the read and the commit keeps that
     # end.
+    var lost = Optional[JobRecord]()
     if done[0].state == JobState.Lost:
-        return Optional[JobRecord](done[0].copy())
-    return Optional[JobRecord]()
+        lost = Optional[JobRecord](done[0].copy())
+    return lost^

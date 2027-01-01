@@ -24,7 +24,7 @@
 #   indices) where Rust has a list of `((Request, LeaseKind), Vec<usize>)`.
 # - `Matches.for_round` takes `self` by value and answers the memo, as Rust
 #   does; `Matches.evaluations` is not limited to tests.
-# - `Memo.listed` answers a copy of the indices.
+# - `Memo.listed` borrows the indices.
 # =============================================================================
 
 from js_caps import Request as Needs
@@ -92,10 +92,10 @@ struct Memo(Copyable, Movable):
         self.found.append(Found(request.needs.copy(), request.kind, matching^))
         return len(self.found) - 1
 
-    def listed(self, at: Int) -> List[Int]:
+    def listed(self, at: Int) -> ref [origin_of(self.found[at].matching)] List[Int]:
         """The indices into the live workers listed at `at`, a place
-        `Memo.find` gave."""
-        return self.found[at].matching.copy()
+        `Memo.find` gave, borrowed: no copy. Good until the next `Memo.find`."""
+        return self.found[at].matching
 
 
 struct Matches(Copyable, Movable):

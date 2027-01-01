@@ -26,6 +26,8 @@
 #   with the same condition's message.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_caps import CapEntry, NodeCaps, node_caps_from_report
 from js_caps import Request as Needs
 from js_sched.admission.config import LoadConfig, PlacementLoad
@@ -168,8 +170,7 @@ def up(mut s: Scheduler, at_ms: UInt64, name: String) raises:
 
 
 def _check(ok: Bool, what: String) raises:
-    if not ok:
-        raise Error(what)
+    assert_true(ok, what)
 
 
 struct Running(Copyable, Movable):

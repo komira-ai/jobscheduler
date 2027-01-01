@@ -198,7 +198,7 @@ def reservation(mut engine: Engine, walker: Walker, hosts: List[HostId], behind:
     """The hosts the waiting `walker` holds among `hosts` and its start on each (`Engine::reservation`): of the hosts with the earliest start, and of the curve hosts when none has a start it can tell, the one it would fill least, the first of `hosts` on a tie. A job behind another with a curve host among `hosts` holds nothing, so none is searched for."""
     if behind:
         for host in hosts:
-            if engine.curves == Curves.On and engine.cpu_table(host):
+            if engine.curves == Curves.On and engine.has_cpu_table(host):
                 return List[Tuple[HostId, UInt64]]()
     var starts = List[_Searched]()
     for host in hosts:

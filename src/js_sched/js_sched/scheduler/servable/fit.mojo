@@ -20,6 +20,7 @@
 # =============================================================================
 
 from js_sched.admission.counters import Blocked
+from js_sched.admission.horizon import new_charge
 from js_sched.admission.ledger import clamped
 from js_sched.admission.profile import Profile
 from js_sched.admission.state import Admission
@@ -39,7 +40,6 @@ from js_sched.scheduler.servable.servable import (
     Placed,
     Servable,
     avoided,
-    charge_on,
     profile_on,
 )
 from js_sched.scheduler.worker import Worker, first_provider_indices
@@ -399,11 +399,14 @@ def scored(
         # admitted the lease with (`p.left`, `p.cost`).
         var left = List[Charge]()
         var new = List[Charge]()
+        # What the worker is charged now, read once for every slot, and the new
+        # lease as `charge_on` charges it on the worker.
+        var charged_now = w.load_state.left(now, w.capacity, adm.cfg)
+        var clamp = clamped(attempt.cost, w.capacity)
+        var flat = profile_on(w, attempt.profile, attempt.request)
         for slot in range(SLOTS):
-            left.append(w.load_state.left_at(slot, now, w.capacity, adm.cfg))
-            new.append(
-                charge_on(w, attempt.request, attempt.cost, attempt.profile, p.left, slot)
-            )
+            left.append(w.load_state.left_at_of(charged_now, slot, adm.cfg))
+            new.append(new_charge(clamp, flat, p.left, w.capacity, slot))
         model.insert(
             p.name,
             SlotHost.of(w.capacity, left, new, p.cost.cpu_millis, facts),

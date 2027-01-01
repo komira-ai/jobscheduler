@@ -399,6 +399,11 @@ struct Engine(Movable):
             return self.room.fits_without_cpu(host, booked)
         return self.room.fits(host, booked)
 
+    def has_cpu_table(self, host: HostId) -> Bool:
+        """Whether `host` has a CPU sum in this walk (`cpu_table` answers one),
+        without copying it."""
+        return self.book.held.contains(host) or self.book.tables.contains(host)
+
     def cpu_table(self, host: HostId) -> Optional[HostTable]:
         """The CPU sum `host` is judged by in this walk: its table with the job
         it is held for in it (`hold_for`), else its table."""

@@ -232,8 +232,19 @@ def test_a_trim_logs_the_records_it_deleted_and_warns_when_the_store_fails() rai
     assert_equal(len(log.lines()), 2, "a trim with nothing past the window")
 
 
+def test_a_window_too_long_to_count_in_milliseconds_deletes_nothing() raises:
+    """A window of more days than a count of milliseconds holds keeps every
+    row, whatever its age."""
+    var r = _store_with(3)
+    var trim = _Trim(r.store.copy(), UInt64.MAX, LogSink())
+    assert_equal(trim.pass_once(_at(_NOW_MS)), UInt64(0))
+    assert_equal(len(_kept(r)), 5)
+    assert_equal(_entries(r), 5)
+
+
 def main() raises:
     test_a_pass_deletes_the_oldest_pages_past_the_window_and_no_more()
     test_a_pass_that_fails_part_way_keeps_its_first_pages()
     test_a_trim_logs_the_records_it_deleted_and_warns_when_the_store_fails()
+    test_a_window_too_long_to_count_in_milliseconds_deletes_nothing()
     print("test_history_trim: PASS")

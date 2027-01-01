@@ -107,8 +107,7 @@ def refused[
     """The verdict on the one result a heartbeat of the host of `allocation`
     lists, refused with `code`."""
     var reply = beat(jobs, allocation, refusal(allocation, code), metrics)
-    if len(reply.job_acks) != 1:
-        raise Error("one verdict: " + String(len(reply.job_acks)))
+    assert_equal(len(reply.job_acks), 1, "one verdict")
     return reply.job_acks[0].ack
 
 
@@ -145,10 +144,14 @@ def refused_then_placed[
     """Sends the job of `allocation` back to the queue with a refusal `code` of
     its start on the allocation's host and places it again on `next`, as the
     placement pass does; the new allocation."""
-    if refused(jobs, allocation, code, metrics) != Ack.Accepted:
-        raise Error(code + ": the refusal was not accepted")
-    if job_of(jobs, allocation.job).state != JobState.Queued:
-        raise Error(code + ": the job did not go back to the queue")
+    assert_true(
+        refused(jobs, allocation, code, metrics) == Ack.Accepted,
+        code + ": the refusal was not accepted",
+    )
+    assert_true(
+        job_of(jobs, allocation.job).state == JobState.Queued,
+        code + ": the job did not go back to the queue",
+    )
     return jobs.place(allocation.job, host_of(next), booked_share())[1].copy()
 
 

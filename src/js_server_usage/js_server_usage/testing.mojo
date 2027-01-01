@@ -17,7 +17,6 @@
 # =============================================================================
 
 from std.memory import ArcPointer
-from std.os import abort
 
 from js_jobs import IdSource, RandomIds
 from js_state import Fake, Store
@@ -118,12 +117,9 @@ def work() -> WorkKey:
     return WorkKey.new("Build/Pool-1", "ab12/34")
 
 
-def profile(name: String) -> ProfileKey:
-    """The key `name`; aborts the test run when it is not a key."""
-    try:
-        return ProfileKey.parse(name)
-    except:
-        abort("testing: a valid profile key")  # cov: unreachable every caller passes a valid key
+def profile(name: String) raises -> ProfileKey:
+    """The key `name`; raises when it is not a key."""
+    return ProfileKey.parse(name)
 
 
 struct ByClass(KeyMap, Copyable):
@@ -131,32 +127,32 @@ struct ByClass(KeyMap, Copyable):
     caller who supplied that name for the runs of the work would."""
 
     var class_: String
-    var name: String
+    var key: ProfileKey
 
-    def __init__(out self, class_: String, name: String):
+    def __init__(out self, class_: String, name: String) raises:
         """The map of the class `class_` to the profile `name`."""
         self.class_ = class_.copy()
-        self.name = name.copy()
+        self.key = profile(name)
 
     def map(self, key: WorkKey) -> Optional[ProfileKey]:
         """The profile of a work key of the class, else none."""
         if key.class_ != self.class_:
             return None
-        return Optional[ProfileKey](profile(self.name))
+        return Optional[ProfileKey](self.key.copy())
 
 
 struct Named(KeyMap, Copyable):
     """A map that gives every work key the profile `name`."""
 
-    var name: String
+    var key: ProfileKey
 
-    def __init__(out self, name: String):
+    def __init__(out self, name: String) raises:
         """The map of every key to the profile `name`."""
-        self.name = name.copy()
+        self.key = profile(name)
 
     def map(self, key: WorkKey) -> Optional[ProfileKey]:
         """The one profile."""
-        return Optional[ProfileKey](profile(self.name))
+        return Optional[ProfileKey](self.key.copy())
 
 
 @fieldwise_init

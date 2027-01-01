@@ -89,26 +89,20 @@ def bytes_of(text: String) -> List[UInt8]:
     return out^
 
 
-def allow_list() -> NetworkCeiling:
+def allow_list() raises -> NetworkCeiling:
     """A host whose agent gives allow-list network and forwards host port
     8080."""
     var capabilities = TextMap()
     _ = capabilities.insert(String(EGRESS_CAPABILITY), "allow-list")
     _ = capabilities.insert(String(EGRESS_PORTS_CAPABILITY), "8080")
-    try:
-        return NetworkCeiling.from_capabilities(capabilities)
-    except:
-        return NetworkCeiling()
+    return NetworkCeiling.from_capabilities(capabilities)
 
 
-def open_ceiling() -> NetworkCeiling:
+def open_ceiling() raises -> NetworkCeiling:
     """A host whose agent gives every network level and forwards no port."""
     var capabilities = TextMap()
     _ = capabilities.insert(String(EGRESS_CAPABILITY), "open")
-    try:
-        return NetworkCeiling.from_capabilities(capabilities)
-    except:
-        return NetworkCeiling()
+    return NetworkCeiling.from_capabilities(capabilities)
 
 
 def context(var ceiling: NetworkCeiling) raises -> BeatContext:

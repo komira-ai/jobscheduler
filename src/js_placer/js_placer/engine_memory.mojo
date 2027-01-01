@@ -9,6 +9,7 @@
 #   - `live_memory` and `last_reading`, private methods of Rust's `impl Engine`, are free functions here (`live_memory` is public so a test can read a live job's term).
 #   - `book_refusal` and `book_no_swap` are called on the engine's refusal book (`engine.refused`) with the engine's log, as `engine_predict` is a layer above this module.
 #   - A set (`BTreeSet`) is a sorted `List`; `BTreeMap` is `OrderedMap`.
+#   - Rust's `memory_charge`, which hands the charge a walk holds for a host out by reference, has no function: `memory_start` and `memory_fill` read the charge (the held one, else the host's own) where it is kept, so a walk copies no sum.
 #   - The lines of `remaining_decided` are said under the target `js_sched_placer::sizes::profile` and those of `say_no_swap` under `js_sched_placer::engine::memory_no_swap`, the targets of the Rust lines.
 # =============================================================================
 
@@ -23,7 +24,7 @@ from js_types.accel_vocab import parse_unsigned
 from js_types.sched import FarmTime, WorkerId
 
 from ._arith import sat_add, sat_sub
-from .curve_room_book import LiveJob, leaves_memory
+from .curve_room_book import Fill, LiveJob, leaves_memory
 from .engine import Engine
 from .engine_memory_shadow import memory_reading, nonjob_reading, shadows_memory
 from .curves import HostMemoryShadow, SumView
@@ -216,12 +217,17 @@ def within_memory(mut engine: Engine, walker: Walker, free: List[HostId]) -> Lis
     return kept^
 
 
-def memory_charge(engine: Engine, host: HostId) -> Optional[HostCharge]:
-    """The charge the walk holds for `host`, if it judges its memory (`Engine::memory_charge`)."""
-    var held = engine.remaining.held.get(host)
-    if held:
-        return held^
-    return engine.remaining.charges.get(host)
+def _fill_of(charge: HostCharge, term: JobCurve) -> Fill:
+    # How full `charge` would be with `term` added.
+    return Fill(charge.fullest(term), charge.limit())
+
+
+def memory_fill(engine: Engine, host: HostId, term: JobCurve) -> Fill:
+    """How full the memory charge of a host whose memory the walk judges would be with `term` added: the charge the walk holds for it, else its own, read where it is kept (`Engine::memory_charge`)."""
+    var held = engine.remaining.held.index_of(host)
+    if held >= 0:
+        return _fill_of(engine.remaining.held.value_ref(held), term)
+    return _fill_of(engine.remaining.charges.value_ref(engine.remaining.charges.index_of(host)), term)
 
 
 def judges_memory(engine: Engine, host: HostId) -> Bool:
@@ -381,10 +387,10 @@ def memory_start(engine: Engine, host: HostId, walker: Walker, from_ms: UInt64) 
         return Optional[UInt64]()
     if not judges_memory(engine, host):
         return Optional[UInt64](from_ms)
-    var charge = memory_charge(engine, host)
-    if not charge:
-        return Optional[UInt64](from_ms)
-    return charge.value().earliest(walker.memory, from_ms)
+    var held = engine.remaining.held.index_of(host)
+    if held >= 0:
+        return engine.remaining.held.value_ref(held).earliest(walker.memory, from_ms)
+    return engine.remaining.charges.value_ref(engine.remaining.charges.index_of(host)).earliest(walker.memory, from_ms)
 
 
 def begin_memory_walk(mut engine: Engine, hosts: List[HostId], queued: List[JobRecord], now: FarmTime):

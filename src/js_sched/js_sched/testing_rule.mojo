@@ -32,8 +32,7 @@ def cost_of(r: Rig, start: StartLease) raises -> Optional[LeaseCost]:
     """The cost `start`'s lease is charged, with its key hash checked against its
     request's key and then zeroed, so a test compares the other figures."""
     var found = lease_cost(r.s, start.lease)
-    if not found:
-        return Optional[LeaseCost]()
+    assert_true(Bool(found), "the lease has a cost")
     var cost = found.value()
     var held = request(r.s, start.operation)
     assert_true(Bool(held))

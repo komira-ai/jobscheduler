@@ -94,7 +94,7 @@ def uncordoned_verdict(
     if serving == 0:
         return Verdict.Unservable(Unservable.NoDriver(len(servable.live), kind))
     var at = servable.matching(workers, request)
-    var matching = servable.memo.listed(at)
+    ref matching = servable.memo.listed(at)
     if len(matching) == 0:
         var closest = Optional[WorkerId]()
         var fewest = 0

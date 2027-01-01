@@ -327,7 +327,22 @@ def test_the_room_does_not_read_a_hold_set_outside() raises:
     assert_false(Bool(whole_mark(f.s, op)))
 
 
+def test_cancelled_values_differ_by_kind_callers_and_lease() raises:
+    var one = _waiters(WaiterId(1))
+    var two = _waiters(WaiterId(2))
+    var both = _waiters(WaiterId(1))
+    both.append(WaiterId(2))
+    var lease = LeaseId.new(1, 5)
+    assert_true(Cancelled.Nothing() == Cancelled.Nothing())
+    assert_true(Cancelled.Nothing() != Cancelled.Queued(one.copy(), Optional[WorkerId]()))
+    assert_true(Cancelled.Held(lease, w("x"), one.copy()) == Cancelled.Held(lease, w("x"), one.copy()))
+    assert_true(Cancelled.Held(lease, w("x"), one.copy()) != Cancelled.Held(lease, w("x"), two.copy()))
+    assert_true(Cancelled.Held(lease, w("x"), one.copy()) != Cancelled.Held(lease, w("x"), both.copy()))
+    assert_true(Cancelled.Held(lease, w("x"), one.copy()) != Cancelled.Held(lease, w("y"), one.copy()))
+
+
 def main() raises:
+    test_cancelled_values_differ_by_kind_callers_and_lease()
     test_a_cancel_before_the_grant_is_committed_survives_the_late_records()
     test_a_recovered_lease_cancelled_before_its_worker_registers_is_not_booked()
     test_a_cancel_returns_every_caller_and_clears_what_the_operation_held()

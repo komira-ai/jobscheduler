@@ -371,8 +371,20 @@ def history(job: Optional[JobRecord], freed: AllocationRecord) -> List[Row]:
         except:
             pass
     var rows = List[Row]()
-    if not id:
-        return rows^
+    if id:
+        rows = _history_rows(job, freed, id.take(), end)
+    return rows^
+
+
+def _history_rows(
+    job: Optional[JobRecord],
+    freed: AllocationRecord,
+    var id: AllocationId,
+    end: StoreTime,
+) -> List[Row]:
+    """The rows of `history` for the allocation `freed` of `job`, named `id`
+    and freed at `end`."""
+    var rows = List[Row]()
     var queued_ms = Optional[UInt64]()
     var run_ms = Optional[UInt64]()
     var profile = Optional[ProfileKey]()
@@ -405,7 +417,7 @@ def history(job: Optional[JobRecord], freed: AllocationRecord) -> List[Row]:
         if times.started_at:
             started_ms = Optional[UInt64](millis(times.started_at.value().ns))
     var row = EndedRow(
-        id=id.take(),
+        id=id^,
         profile=profile^,
         host=Optional[HostId](freed.host.copy()),
         booked=Optional[UsageBooked](booked_of(freed.booked)),

@@ -23,6 +23,7 @@
 #   - `walker` takes the engine's log (`engine.sizes.log`) for the warning of a job whose constraints are no platform requirements.
 #   - The line of `judge_in_shadow` is said to `engine.sizes.log` (INFO, target `js_sched_placer::sizes::profile`) with the fields
 #     `job`, `class`, `flat_host`, `curve_host` and `offset_ms`, each of the last three left out when it is none.
+#   - `by_curve`, `cpu_start` and `fill_of` read a host's table (the held one, else its own) where it is kept (`_fit_on`), as Rust borrows it; `Engine.cpu_table` is the copy.
 #   - `sync_live_curves` and `table_of` keep the sets of Rust (`BTreeSet`, `BTreeMap`) as sorted lists and `OrderedMap`s.
 # =============================================================================
 
@@ -50,7 +51,7 @@ from .curve_room_book import CpuStart, Curved, Ended, Fill, KindCurve, LiveJob, 
 from .curve_table import HostTable
 from .curves import CurveView, TermSource, TermTotals, term_offsets_ms
 from .engine import Engine
-from .engine_memory import judges_memory, memory_charge, memory_start, queued_memory
+from .engine_memory import judges_memory, memory_fill, memory_start, queued_memory
 from .engine_open_files import open_bounds, sized_job
 from .engine_predict import book_refusal
 from .log import LogField, LogLevel
@@ -369,6 +370,23 @@ def shaped(mut engine: Engine, walker: Walker, job: JobRecord, now: FarmTime) ->
     return out^
 
 
+def _fit(table: HostTable, term: JobCurve) -> Tuple[Optional[Refusal], UInt64]:
+    # Why `term` does not fit `table`, or, when it fits, the fullest the table's sum gets with it added.
+    var over = table.first_over(term)
+    var fullest = UInt64(0)
+    if not over:
+        fullest = table.fullest(term)
+    return Tuple[Optional[Refusal], UInt64](over^, fullest)
+
+
+def _fit_on(engine: Engine, host: HostId, term: JobCurve) -> Tuple[Optional[Refusal], UInt64]:
+    # `_fit` of the table a curve host is judged by in this walk (`Engine.cpu_table`), read where it is held: the held one, else the host's own.
+    var held = engine.book.held.index_of(host)
+    if held >= 0:
+        return _fit(engine.book.held.value_ref(held), term)
+    return _fit(engine.book.tables.value_ref(engine.book.tables.index_of(host)), term)
+
+
 def by_curve(mut engine: Engine, walker: Walker, free: List[HostId]) -> Curved:
     """The hosts of `free` the curve rule leaves `walker`; under `Curves.On`: those that are no curve host of the walk, and the curve hosts it fits at every point of its curve above 0, its curve held to each host's cores. A curve host it does not fit is refused as `cpu-curve`, with the first point over the cores. A walker with a curve that fits none of the curve hosts is placed on none of them, however long it has waited. Of the curve hosts it fits, it is offered first the one whose sum is lowest at its fullest with it added (the first of them in the walk's order on a tie): the best fit. The other curve hosts it fits are held back with `Curved.rest` (`Engine::by_curve`)."""
     var on = engine.curves == Curves.On
@@ -389,16 +407,14 @@ def by_curve(mut engine: Engine, walker: Walker, free: List[HostId]) -> Curved:
     var refused_hosts = List[HostId]()
     var refused = List[Refusal]()
     for host in curved:
-        var table = engine.cpu_table(host)
-        if not table:
-            continue
-        var over = table.value().first_over(term)
+        var judged = _fit_on(engine, host, term)
+        var over = judged[0].copy()
         if over:
             refused_hosts.append(host.copy())
             refused.append(over.take())
         else:
             fit_hosts.append(host.copy())
-            fit_fullest.append(table.value().fullest(term))
+            fit_fullest.append(judged[1])
     var by_own_curve = Bool(walker.curve) and len(fit_hosts) > 0
     for i in range(len(refused)):
         book_refusal(engine, walker.job, worker_of(refused_hosts[i]), refused[i])
@@ -431,10 +447,15 @@ def cpu_start(engine: Engine, walker: Walker, host: HostId, from_ms: UInt64) -> 
     """Where, at or after `from_ms` from now, `walker`'s CPU fits `host` (`HostTable.earliest`), held to the host's cores, when `host` books by curve in this walk under `Curves.On`; `CpuStart.NotCurved` on any other host, whose CPU the walk cannot tell ahead (`Engine::cpu_start`)."""
     if engine.curves != Curves.On:
         return CpuStart.NotCurved()
-    var table = engine.cpu_table(host)
-    if not table:
-        return CpuStart.NotCurved()
-    var start = table.value().earliest(walker.cpu_term(), from_ms)
+    var start = Optional[UInt64]()
+    var held = engine.book.held.index_of(host)
+    if held >= 0:
+        start = engine.book.held.value_ref(held).earliest(walker.cpu_term(), from_ms)
+    else:
+        var at = engine.book.tables.index_of(host)
+        if at < 0:
+            return CpuStart.NotCurved()
+        start = engine.book.tables.value_ref(at).earliest(walker.cpu_term(), from_ms)
     if start:
         return CpuStart.At(start.value())
     return CpuStart.Never()
@@ -466,15 +487,17 @@ def start_on(engine: Engine, walker: Walker, host: HostId) -> Tuple[Bool, Option
 def fill_of(engine: Engine, walker: Walker, host: HostId) -> Fill:
     """How full `host` would be with `walker` added: the larger of its CPU fill, on a host with a CPU table in this walk, and its memory fill, on a host whose memory the walk judges; empty on a host with neither (`Engine::fill_of`)."""
     var best = Fill(0, 1)
-    var table = engine.cpu_table(host)
-    if table:
-        best = fill_of_table(table.value(), walker.cpu_term())
+    var has_table = engine.has_cpu_table(host)
+    if has_table:
+        var held = engine.book.held.index_of(host)
+        if held >= 0:
+            best = fill_of_table(engine.book.held.value_ref(held), walker.cpu_term())
+        else:
+            best = fill_of_table(engine.book.tables.value_ref(engine.book.tables.index_of(host)), walker.cpu_term())
     if judges_memory(engine, host):
-        var charge = memory_charge(engine, host)
-        if charge:
-            var memory = Fill(charge.value().fullest(walker.memory), charge.value().limit())
-            if not table or memory >= best:
-                best = memory
+        var memory = memory_fill(engine, host, walker.memory)
+        if not has_table or memory >= best:
+            best = memory
     return best
 
 

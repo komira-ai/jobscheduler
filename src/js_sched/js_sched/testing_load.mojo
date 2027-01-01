@@ -19,7 +19,6 @@
 # - the per-worker gauges are two parallel lists.
 # =============================================================================
 
-from std.os import abort
 from std.testing import assert_equal, assert_true
 
 from js_caps import CapEntry, NodeCaps, node_caps_from_report
@@ -199,11 +198,12 @@ struct Rig(Movable):
         return Self(LoadConfig())
 
     def _gauge(self, name: String) -> Int:
+        # A name not registered leaves the end of the list, which no gauge has.
+        var at = len(self.gauge_names)
         for i in range(len(self.gauge_names)):
             if self.gauge_names[i] == name:
-                return i
-        abort("testing_load: the worker is not registered")
-        return 0
+                at = i
+        return at
 
     def set_clock(mut self, name: String, mono_usec: UInt64):
         """Sets `name`'s monotonic clock to `mono_usec`, so that a lease can be

@@ -84,6 +84,7 @@ mojo_library(
         "tests/test_hub_report.mojo",
         "tests/test_map.mojo",
         "tests/test_node_usage.mojo",
+        "tests/test_node_usage_faults.mojo",
         "tests/test_node_usage_history.mojo",
         "tests/test_node_usage_prune.mojo",
         "tests/test_query.mojo",

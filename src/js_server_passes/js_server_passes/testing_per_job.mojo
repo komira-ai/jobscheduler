@@ -16,6 +16,8 @@
 # - A `Duration` is a `UInt64` of nanoseconds.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_jobs import IdSource, JobEnd, JobRecord, JobSpec, JobStore, JobStoreError, Output
 from js_state import Store
 from js_types import HostId, Resources, RetryPolicy, VmImage
@@ -197,11 +199,12 @@ def output_of(job: JobRecord, reported: JobResult) raises -> Output:
     """The output of the end `reported` records for `job`, which must be an
     exit or an input failure."""
     var found = end_of(job, reported)
-    if not found:
-        raise Error("an end, not nothing")
+    assert_true(Bool(found), "an end, not nothing")
     var end = found.take()
-    if end.tag() != JobEnd.EXITED and end.tag() != JobEnd.INPUT_FAILED:
-        raise Error("an exit or an input failure, not " + end.name())
+    assert_true(
+        end.tag() == JobEnd.EXITED or end.tag() == JobEnd.INPUT_FAILED,
+        "an exit or an input failure, not " + end.name(),
+    )
     return end.output().value().copy()
 
 

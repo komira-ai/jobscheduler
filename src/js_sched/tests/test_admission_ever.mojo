@@ -586,7 +586,20 @@ def test_a_host_is_capable_only_at_the_least_os_version() raises:
     assert_equal(_ever_hosts(_wanted(), _hosts(_with_version(Optional[String]()))), HOST)
 
 
+def test_an_admission_and_its_path_compare_and_print() raises:
+    assert_true(Path.CapableHost != Path.MayOffer)
+    assert_false(Path.CapableHost != Path.CapableHost)
+    assert_equal(String(Path.CapableHost), "CapableHost")
+    assert_equal(String(Path.MayOffer), "MayOffer")
+    assert_true(Admitted.Refuse != Admitted.Accept(Path.MayOffer))
+    assert_false(Admitted.Refuse != Admitted.Refuse)
+    assert_true(Admitted.Accept(Path.MayOffer) != Admitted.Accept(Path.CapableHost))
+    assert_equal(String(Admitted.Refuse), "Refuse")
+    assert_equal(String(Admitted.Accept(Path.MayOffer)), "Accept(MayOffer)")
+
+
 def main() raises:
+    test_an_admission_and_its_path_compare_and_print()
     test_a_busy_capable_host_is_not_a_refusal()
     test_a_draining_only_pool_refuses()
     test_an_unreadable_catalog_counts_as_may_offer()

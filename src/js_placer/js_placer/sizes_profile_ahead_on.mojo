@@ -18,8 +18,8 @@
 # - Methods of `JobSizes` are free functions taking `sizes` first; the tuple
 #   `(age_ms, now)` is two arguments, and the tuple `(resource, now)` of the
 #   private readers is two arguments.
-# - Rust holds borrowed keys and curves (`&Key`, `&ClassCurve`); here each is a
-#   copy, a curve read from the cache once per call that needs it.
+# - Rust holds borrowed keys and curves (`&Key`, `&ClassCurve`); here a key is a
+#   copy, and a curve is read in the cache (`CurveCache.read_at`), not copied.
 # - `flat_cpu_of` has no underscore (Rust `fn` private to the module); only
 #   `ahead_of` calls it.
 # =============================================================================
@@ -46,22 +46,6 @@ from js_placer.sizes_profile_ahead import (
     source_of,
 )
 from js_placer.curves import TermSource
-
-
-@fieldwise_init
-struct _Kept(Copyable, Movable):
-    """A class of a job's chain and the curve it holds."""
-
-    var key: Key
-    var curve: ClassCurve
-
-
-def _read_at(curve: ClassCurve, age_ms: UInt64, ended0: Bool) -> Optional[JobCurve]:
-    """The curve of a job `age_ms` old: with a run that ended counting 0 when
-    `ended0`, by the runs still running otherwise."""
-    if ended0:
-        return curve.at_ended0(age_ms)
-    return curve.at(age_ms)
 
 
 def ahead_of(
@@ -112,9 +96,9 @@ def ahead_of(
         var held = _curve_key(sizes, keys, chain, resource, now, cache)
         has_run = Bool(held)
         if held:
-            curve = _read_at(held.value().curve, age_ms, ended0)
+            curve = cache.read_at(held.value(), resource, age_ms, ended0)
             if curve:
-                by = held.value().key.copy()
+                by = held.value().copy()
         flat = flat_cpu_of(sizes, keys, day_of(now), bounds)
     else:
         var chain = List[Key]()
@@ -132,25 +116,24 @@ def ahead_of(
         # measured, with no margin.
         var day = day_of(now)
         var ends = Optional[Int]()
-        var kept = List[_Kept]()
+        var kept = List[Key]()
         for i in range(len(chain)):
             _load(sizes, chain[i], resource, now, cache)
-            var found = cache.get(chain[i], resource)
-            if found:
-                kept.append(_Kept(chain[i].copy(), found.value().copy()))
+            if cache.has_curve(chain[i], resource):
+                kept.append(chain[i].copy())
             elif Bool(measured_memory(sizes, keys, chain[i], day, bounds)):
                 ends = Optional[Int](i)
                 break
-        if len(kept) > 0 and kept[0].key == keys.own:
+        if len(kept) > 0 and kept[0] == keys.own:
             # A job whose own class has kept a run is read by that class alone:
             # its curve to its end, nothing past it, and, once it has outlived
             # every run, no curve (its flat figure). The curves of its target
             # and kind past that are the target's longest compiles, not this
             # action's.
-            var own = _read_at(kept[0].curve, age_ms, ended0)
+            var own = cache.read_at(kept[0], resource, age_ms, ended0)
             if Bool(own) and not own.value().is_empty():
                 curve = own^
-                by = kept[0].key.copy()
+                by = kept[0].copy()
         else:
             # A job of a class that has kept no run is read by the first of its
             # target class's, its target kind class's and its kind's with a point
@@ -158,14 +141,14 @@ def ahead_of(
             # longer.
             var whole = Optional[JobCurve]()
             for i in range(len(kept)):
-                var read = _read_at(kept[i].curve, age_ms, ended0)
+                var read = cache.read_at(kept[i], resource, age_ms, ended0)
                 if not read or read.value().is_empty():
                     continue
                 if whole:
                     whole = followed_by(whole.value(), read.value(), age_ms)
                 else:
                     whole = read^
-                    by = kept[i].key.copy()
+                    by = kept[i].copy()
             curve = whole^
         has_run = len(kept) > 0
         flat = mean_memory_under(sizes, keys, day, bounds)
@@ -218,10 +201,7 @@ def kind_curve_of(
     if Bool(_curve_key(sizes, keys, chain, Resource.Cpu, now, cache)):
         return Optional[JobCurve]()
     _load(sizes, kind, Resource.Cpu, now, cache)
-    var found = cache.get(kind, Resource.Cpu)
-    if not found:
-        return Optional[JobCurve]()
-    return found.value().at(0)
+    return cache.read_at(kind, Resource.Cpu, 0, False)
 
 
 def flat_cpu_of(sizes: JobSizes, keys: MeanKeys, day: Day, bounds: Bounds) -> UInt64:
@@ -278,20 +258,18 @@ def _curve_key(
     resource: Resource,
     now: FarmTime,
     mut cache: CurveCache,
-) -> Optional[_Kept]:
-    """The class whose curve a job of `keys` is read by, with the curve: its own
+) -> Optional[Key]:
+    """The class whose curve a job of `keys` is read by: its own
     class's when that has a curve of `resource`, else the first of `stand_ins`
     (in order) that has one; every curve it looked at is in `cache`."""
     _load(sizes, keys.own, resource, now, cache)
-    var own = cache.get(keys.own, resource)
-    if own:
-        return Optional[_Kept](_Kept(keys.own.copy(), own.value().copy()))
+    if cache.has_curve(keys.own, resource):
+        return Optional[Key](keys.own.copy())
     for key in stand_ins:
         _load(sizes, key, resource, now, cache)
-        var found = cache.get(key, resource)
-        if found:
-            return Optional[_Kept](_Kept(key.copy(), found.value().copy()))
-    return Optional[_Kept]()
+        if cache.has_curve(key, resource):
+            return Optional[Key](key.copy())
+    return Optional[Key]()
 
 
 def _load(sizes: JobSizes, key: Key, resource: Resource, now: FarmTime, mut cache: CurveCache):

@@ -36,6 +36,8 @@
 #   `hold_count` counts the heads that hold.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_sched.ordered import OrderedMap, set_contains, set_insert
 from js_types.sched import OperationId, Resources, WorkKey, WorkerId
 
@@ -135,8 +137,7 @@ struct Host(Copyable, Movable):
         whole: Bool,
         var leases: List[HostLease],
     ) raises:
-        if capacity.leases:
-            raise Error("the reference does not model a lease cap")
+        assert_true(not Bool(capacity.leases), "the reference does not model a lease cap")
         self.name = name^
         self.capacity = capacity^
         self.booked_gpus = booked_gpus
@@ -307,28 +308,28 @@ struct Rank(Copyable, Movable):
     var name: WorkerId
 
 
+def _then(decided: Int, differs: Bool, less: Bool) -> Int:
+    """The verdict of a comparison so far (0 undecided, 1 before, 2 not before),
+    after the field whose figures `differs` and, if they do, whether `a`'s is
+    `less`: the first field that differs decides."""
+    if decided != 0:
+        return decided
+    return Int(differs) * (2 - Int(less))
+
+
 def _rank_less(a: Rank, b: Rank) -> Bool:
     """Whether `a` ranks before `b`: the fields in order, the first that differs
     decides."""
-    if a.slack != b.slack:
-        return a.slack < b.slack
-    if a.memory_unsafe != b.memory_unsafe:
-        return not a.memory_unsafe
-    if not a.pack.same(b.pack):
-        return a.pack.less(b.pack)
-    if a.concentrated != b.concentrated:
-        return not a.concentrated
-    if a.fit != b.fit:
-        return a.fit < b.fit
-    if a.uncovered != b.uncovered:
-        return a.uncovered < b.uncovered
-    if a.larger != b.larger:
-        return a.larger > b.larger
-    if a.headroom != b.headroom:
-        return a.headroom > b.headroom
-    if a.hash != b.hash:
-        return a.hash < b.hash
-    return a.name < b.name
+    var d = _then(0, a.slack != b.slack, a.slack < b.slack)
+    d = _then(d, a.memory_unsafe != b.memory_unsafe, not a.memory_unsafe)
+    d = _then(d, not a.pack.same(b.pack), a.pack.less(b.pack))
+    d = _then(d, a.concentrated != b.concentrated, not a.concentrated)
+    d = _then(d, a.fit != b.fit, a.fit < b.fit)
+    d = _then(d, a.uncovered != b.uncovered, a.uncovered < b.uncovered)
+    d = _then(d, a.larger != b.larger, a.larger > b.larger)
+    d = _then(d, a.headroom != b.headroom, a.headroom > b.headroom)
+    d = _then(d, a.hash != b.hash, a.hash < b.hash)
+    return d == 1 or (d == 0 and a.name < b.name)
 
 
 @fieldwise_init
@@ -421,8 +422,7 @@ struct Placer(Movable):
         numbers from `next_seq` of `term`. Nothing is carried from the round
         before: a hold is picked again every round."""
         for i in range(1, len(hosts)):
-            if not (hosts[i - 1].name < hosts[i].name):
-                raise Error("hosts are in name order")
+            assert_true(hosts[i - 1].name < hosts[i].name, "hosts are in name order")
         self.hosts = hosts^
         self.term = term
         self.next_seq = next_seq
@@ -567,21 +567,19 @@ struct Placer(Movable):
         var pick_den = UInt64(1)
         var roomy = self._roomy(ask)
         for i in roomy:
-            if self.hosts[i].owns_whole(ask.resources):
-                continue
-            var num = self.hosts[i].left() + self.hosts[i].new_charge(ask.resources)
-            var den = self.hosts[i].capacity.cpu_millis
-            # The ratio of a worker with no cores is 0, as is the memory side's.
-            if den == 0:
-                num = 0
-                den = 1
-            # The first of equals is kept, and the candidates are in name order.
-            if pick < 0 or _share_less(num, den, pick_num, pick_den):
-                pick = i
-                pick_num = num
-                pick_den = den
-        if pick < 0:
-            return
-        _ = set_insert(self.reserved, pick)
-        _ = set_insert(self.held_pools, ask.pool)
-        self.holds.insert(ask.operation, self.hosts[pick].name.copy())
+            if not self.hosts[i].owns_whole(ask.resources):
+                var num = self.hosts[i].left() + self.hosts[i].new_charge(ask.resources)
+                var den = self.hosts[i].capacity.cpu_millis
+                # The ratio of a worker with no cores is 0, as is the memory side's.
+                if den == 0:
+                    num = 0
+                    den = 1
+                # The first of equals is kept, and the candidates are in name order.
+                if pick < 0 or _share_less(num, den, pick_num, pick_den):
+                    pick = i
+                    pick_num = num
+                    pick_den = den
+        if pick >= 0:
+            _ = set_insert(self.reserved, pick)
+            _ = set_insert(self.held_pools, ask.pool)
+            self.holds.insert(ask.operation, self.hosts[pick].name.copy())

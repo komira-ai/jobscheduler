@@ -128,32 +128,25 @@ def oom_reason(booked_gib: UInt64, raised_gib: UInt64) -> RequeueReason:
 
 def same_reasons(got: List[RequeueReason], want: List[RequeueReason]) -> Bool:
     """Whether the two lists hold equal reasons in order."""
-    if len(got) != len(want):
-        return False
-    for i in range(len(got)):
-        if not (got[i] == want[i]):
-            return False
-    return True
+    var same = len(got) == len(want)
+    if same:
+        for i in range(len(got)):
+            same = same and got[i] == want[i]
+    return same
 
 
 def same_runs(got: Optional[List[MemoryRun]], want: List[MemoryRun]) -> Bool:
     """Whether `got` is a list equal to `want`."""
-    if not got:
-        return False
-    var runs = got.value().copy()
-    if len(runs) != len(want):
-        return False
-    for i in range(len(runs)):
-        if not (runs[i] == want[i]):
-            return False
-    return True
+    var same = Bool(got) and len(got.value()) == len(want)
+    if same:
+        for i in range(len(want)):
+            same = same and got.value()[i] == want[i]
+    return same
 
 
 def is_floor(got: Optional[UInt64], want: Optional[UInt64]) -> Bool:
     """Whether the two optional asks are equal."""
-    if Bool(got) != Bool(want):
-        return False
-    return not Bool(got) or got.value() == want.value()
+    return Bool(got) == Bool(want) and (not Bool(got) or got.value() == want.value())
 
 
 struct Farm(Movable):

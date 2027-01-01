@@ -140,12 +140,11 @@ struct Harness(Movable):
         for effect in self.feed(Event.Tick()):
             if effect.is_commit() and effect.record.value().is_lease():
                 out.grants.append(effect.record.value().lease.value().copy())
-            elif effect.is_waiting():
+            else:
+                assert_true(effect.is_waiting(), String("a tick proposed ") + String(effect))
                 var reason = effect.waiting.value().reason
                 if reason:
                     out.reasons.append(reason.value())
-            else:
-                raise Error(String("a tick proposed ") + String(effect))
         return out^
 
     def tick(mut self) raises -> List[LeaseGrant]:
@@ -157,8 +156,7 @@ struct Harness(Movable):
     def one_grant(mut self) raises -> LeaseGrant:
         """Ticks and answers the one grant it proposes."""
         var grants = self.tick()
-        if len(grants) != 1:
-            raise Error(String("expected one grant, got ") + String(len(grants)))
+        assert_equal(len(grants), 1, "expected one grant")
         return grants[0].copy()
 
     def commit(mut self, var record: ControlRecord) -> List[Effect]:
@@ -168,8 +166,10 @@ struct Harness(Movable):
     def commit_and_start(mut self, grant: LeaseGrant) raises -> StartLease:
         """Commits `grant`, expects exactly its `Start`, and reports it started."""
         var effects = self.commit(ControlRecord.Lease(grant.copy()))
-        if len(effects) != 1 or not effects[0].is_start():
-            raise Error(String("committing a grant gave ") + String(len(effects)) + " effects")
+        assert_true(
+            len(effects) == 1 and effects[0].is_start(),
+            String("committing a grant gave ") + String(len(effects)) + " effects",
+        )
         var start = effects[0].start.value().copy()
         _ = self.feed(Event.Started(grant.operation, grant.lease))
         return start^
@@ -181,8 +181,10 @@ struct Harness(Movable):
     def propose(mut self, grant: LeaseGrant, var outcome: Outcome) raises -> ControlRecord:
         """Reports and expects the result proposed for commit."""
         var proposed = self.report(grant, outcome^)
-        if len(proposed) != 1 or not proposed[0].is_commit():
-            raise Error(String("a report proposed ") + String(len(proposed)) + " effects")
+        assert_true(
+            len(proposed) == 1 and proposed[0].is_commit(),
+            String("a report proposed ") + String(len(proposed)) + " effects",
+        )
         return proposed[0].record.value().copy()
 
     def running(self, grant: LeaseGrant) -> Bool:
@@ -193,6 +195,8 @@ struct Harness(Movable):
         """Reports, commits the proposed result, and answers it."""
         var record = self.propose(grant, outcome^)
         var answered = self.commit(record^)
-        if len(answered) != 1 or not answered[0].is_answer():
-            raise Error(String("committing a result gave ") + String(len(answered)) + " effects")
+        assert_true(
+            len(answered) == 1 and answered[0].is_answer(),
+            String("committing a result gave ") + String(len(answered)) + " effects",
+        )
         return answered[0].answer.value().copy()

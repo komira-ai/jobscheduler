@@ -90,15 +90,17 @@ def test_a_cpu_value_too_large_for_millicores_is_held() raises:
     assert_equal(millicores(UInt64.MAX), UInt64.MAX // 16)
 
 
-# Asserts that a cache holds nothing for a class it was never given a curve of: its `get` of a
-# class and resource answers none, and `holds` says so too. Catches a lookup that raises or
+# Asserts that a cache holds nothing for a class it was never given a curve of: its `has_curve`
+# and its `read_at` of a class and resource answer none, and `holds` says so too. Catches a lookup that raises or
 # answers a curve for a key never put.
 def test_an_empty_cache_has_no_curve_of_a_class() raises:
     var cache = CurveCache()
     var key = key_of(queued("probe", of_class("none", needs(0, 0))))
     assert_false(cache.holds(key, Resource.Cpu))
-    assert_false(Bool(cache.get(key, Resource.Cpu)))
-    assert_false(Bool(cache.get(key, Resource.Memory)))
+    assert_false(cache.has_curve(key, Resource.Cpu))
+    assert_false(cache.has_curve(key, Resource.Memory))
+    assert_false(Bool(cache.read_at(key, Resource.Cpu, 0, False)))
+    assert_false(Bool(cache.read_at(key, Resource.Memory, 0, True)))
 
 
 # Asserts that a job of a new action whose target class's runs it has outlived is read by its

@@ -17,6 +17,8 @@
 # - A `Duration` is a `UInt64` of nanoseconds.
 # =============================================================================
 
+from std.testing import assert_true
+
 from js_job_service.testing import ops
 from js_jobs import AllocationStep, JobEnd, JobId, JobSpec, JobState, Needs, Output
 from js_jobs._ordered import OrderedMap
@@ -162,8 +164,10 @@ def delete_row(rig: PassRig, host: HostId) raises:
     """Deletes the `node/` row of `host` at the version it stands at, as the
     scaler's removal of a host whose machine the cloud confirmed gone does."""
     var row = rig.jobs[].read_node(host).value().copy()
-    if not rig.jobs[].forget_node(host, row.version):
-        raise Error("the row of " + String(host.as_str()) + " was not forgotten")
+    assert_true(
+        rig.jobs[].forget_node(host, row.version),
+        "the row of " + String(host.as_str()) + " was not forgotten",
+    )
 
 
 def api_get_job(rig: PassRig, id: JobId) raises -> Job:
