@@ -23,7 +23,7 @@ use serde_json::json;
 use tokio::runtime::Runtime;
 
 use crate::agents_support::{agent_args, hello_as, job_host_args, post, session};
-use crate::binary::{address_in, launch, spawn};
+use crate::binary::{launch, listen_address, ready_address, spawn};
 use crate::jobs_support::{job_agent, job_of, per_job_hello, submit};
 use crate::ready_listen::with_ready;
 use crate::store_support::{
@@ -74,8 +74,8 @@ fn a_second_process_with_a_route_does_not_wait() {
     let second = Scratch::new("store_pg_route_second");
     let args = with_ready(store_args(&second, &url, &[]), "127.0.0.1:0");
     let (mut serving, lines) = spawn(&args, Stdio::null());
-    let ready = address_in(&lines.next(), "ready on ");
-    let _listen = address_in(&lines.next(), "listening on ");
+    let ready = ready_address(&lines.next());
+    let _listen = listen_address(&args, &lines.next());
     let runtime = Runtime::new().unwrap();
     let reply = runtime.block_on(request(ready, "GET", "/readyz", None, None));
     assert_eq!((reply.status, reply.body.as_str()), (200, "ready"));

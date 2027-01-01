@@ -325,8 +325,9 @@ impl Harness {
 static TRUSTED: std::sync::Mutex<BTreeMap<std::net::SocketAddr, String>> =
     std::sync::Mutex::new(BTreeMap::new());
 
-/// Records the server certificate of `running` for every address it serves, when the files
-/// `scratch` holds say that the server was started with the agent TLS flags.
+/// Records the server certificate of `running` for every address it serves over TLS, when the
+/// files `scratch` holds say that the server was started with the agent TLS flags, and forgets
+/// as TLS servers the addresses it serves plain (a port an earlier TLS server had).
 fn trust_server_of(scratch: &Scratch, running: &Running, tls: bool) {
     let addrs = [
         Some(running.addr()),
@@ -338,6 +339,9 @@ fn trust_server_of(scratch: &Scratch, running: &Running, tls: bool) {
         true => trust_addrs(scratch, &addrs),
         false => forget_addrs(&addrs),
     }
+    // The readiness route and the metrics are plain HTTP whatever the other ports speak.
+    let plain = [running.ready_addr(), running.metrics_addr()];
+    forget_addrs(&plain.into_iter().flatten().collect::<Vec<_>>());
 }
 
 /// Whether `args` name the TLS files of a server (`--tls-cert`).
@@ -345,8 +349,25 @@ fn names_tls(args: &[OsString]) -> bool {
     args.iter().any(|arg| arg == "--tls-cert")
 }
 
+/// Records `addr`, which a program started on `args` (the program in a child process)
+/// listens on, as a TLS server whose certificate is the file `--tls-cert` names in `args`,
+/// and forgets it as one when `args` name no certificate. The system can give the program a
+/// port an earlier TLS server of this test binary had, which must not stay a TLS one.
+pub fn trust_program(args: &[OsString], addr: std::net::SocketAddr) {
+    let cert = args
+        .iter()
+        .position(|arg| arg == "--tls-cert")
+        .and_then(|at| args.get(at + 1))
+        .map(|path| fs::read_to_string(path).unwrap());
+    let mut trusted = TRUSTED.lock().unwrap();
+    match cert {
+        Some(cert) => trusted.insert(addr, cert),
+        None => trusted.remove(&addr),
+    };
+}
+
 /// Forgets each of `addrs` as a TLS server: a plain server is there now.
-fn forget_addrs(addrs: &[std::net::SocketAddr]) {
+pub fn forget_addrs(addrs: &[std::net::SocketAddr]) {
     let mut trusted = TRUSTED.lock().unwrap();
     for addr in addrs {
         trusted.remove(addr);

@@ -14,7 +14,7 @@ use js_state::{Revision, Store, SystemClock, WriterLock};
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::agents_support::agent_args;
-use crate::binary::{address_in, launch, spawn};
+use crate::binary::{launch, listen_address, ready_address, spawn};
 use crate::config_support::{PoolText, clock, file, kinds, quoted, server};
 use crate::ready_listen::{WAITING, with_ready};
 use crate::scaler_support::{account, records_path, start, text};
@@ -348,14 +348,14 @@ fn a_second_program_with_a_route_waits_for_the_sqlite_file_lock() {
     let second = Scratch::new("store_sqlite_program_wait_second");
     let args = with_ready(sqlite_args_over(&second, &first), "127.0.0.1:0");
     let (mut waiting, lines) = spawn(&args, Stdio::null());
-    let ready = address_in(&lines.next(), "ready on ");
+    let ready = ready_address(&lines.next());
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let reply = runtime.block_on(request(ready, "GET", "/readyz", None, None));
     assert_eq!((reply.status, reply.body.as_str()), (503, WAITING));
 
     kill_process(Pid::from_child(&holder_child.0), Signal::TERM).unwrap();
     assert!(holder_child.0.wait().unwrap().success());
-    let listen = address_in(&lines.next(), "listening on ");
+    let listen = listen_address(&args, &lines.next());
     let reply = runtime.block_on(request(ready, "GET", "/readyz", None, None));
     assert_eq!((reply.status, reply.body.as_str()), (200, "ready"));
     let health = runtime.block_on(request(listen, "GET", "/healthz", None, None));
