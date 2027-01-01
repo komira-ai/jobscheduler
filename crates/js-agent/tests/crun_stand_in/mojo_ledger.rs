@@ -59,9 +59,8 @@ fn the_rust_agent_adopts_a_lease_the_mojo_agent_wrote() {
     settings.host_id = "agent-a".to_owned();
     settings.oci.leases_in = Some(node.dir.join("runs"));
     settings.cgroups.actions = "/js.slice/actions".to_owned();
-    let mut runtime =
-        CrunRuntime::open_with(settings, Arc::new(NoImages), Node::hooks(LONG, LONG))
-            .expect("opens");
+    let mut runtime = CrunRuntime::open_with(settings, Arc::new(NoImages), Node::hooks(LONG, LONG))
+        .expect("opens");
 
     assert_eq!(runtime.swept().adopted, ["m1"], "{:?}", runtime.swept());
     assert!(runtime.swept().removed.is_empty(), "{:?}", runtime.swept());
