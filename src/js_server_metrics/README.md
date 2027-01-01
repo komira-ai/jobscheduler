@@ -27,6 +27,7 @@ seconds figure is written as Rust's `Duration::as_secs_f64` writes it.
 | `js_server_metrics.work` | `Work`, `write_work`: the server's own work and the store's |
 | `js_server_metrics.build` | `Build`, `write_build`: `js_build_info` |
 | `js_server_metrics.help` | the HELP text of each family, as constants |
+| `js_server_metrics.help_check` | `check_help_lines`: each HELP line of a scrape against the Rust text of the family of the same name (the goldens and the Rust sources), as a list of named problems |
 | `js_server_metrics.testing` | the events of the known fixture and the procfs the tests write |
 
 The examples below are built and run as tests with the package.

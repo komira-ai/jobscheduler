@@ -108,13 +108,31 @@ mojo_library(
         "//src/js_state_conformance:js_state_conformance",
     ],
     # The goldens of the text a scrape answers, which the tests read from crates/js-lease-server (not copies): the whole text of a
-    # known state, and the placement families of a known telemetry.
+    # known state, and the placement families of a known telemetry; and, with the Rust sources of the metrics directory, the text each
+    # HELP line of a scrape is checked against.
     test_data = {
-        "tests/test_metrics_scrape.mojo": {
+        "tests/test_metrics_help_lines.mojo": {
             "golden/golden.prom": "//crates/js-lease-server:src/metrics/golden.prom",
+            "golden/placement.prom": "//crates/js-lease-server:src/metrics/placement.prom",
+            "rust/absent.rs": "//crates/js-lease-server:src/metrics/absent.rs",
+            "rust/build.rs": "//crates/js-lease-server:src/metrics/build.rs",
+            "rust/class.rs": "//crates/js-lease-server:src/metrics/class.rs",
+            "rust/ends.rs": "//crates/js-lease-server:src/metrics/ends.rs",
+            "rust/histogram.rs": "//crates/js-lease-server:src/metrics/histogram.rs",
+            "rust/placement.rs": "//crates/js-lease-server:src/metrics/placement.rs",
+            "rust/process.rs": "//crates/js-lease-server:src/metrics/process.rs",
+            "rust/render.rs": "//crates/js-lease-server:src/metrics/render.rs",
+            "rust/requests.rs": "//crates/js-lease-server:src/metrics/requests.rs",
+            "rust/scrape.rs": "//crates/js-lease-server:src/metrics/scrape.rs",
+            "rust/start.rs": "//crates/js-lease-server:src/metrics/start.rs",
+            "rust/streak.rs": "//crates/js-lease-server:src/metrics/streak.rs",
+            "rust/work.rs": "//crates/js-lease-server:src/metrics/work.rs",
         },
         "tests/test_metrics_placement.mojo": {
             "golden/placement.prom": "//crates/js-lease-server:src/metrics/placement.prom",
+        },
+        "tests/test_metrics_scrape.mojo": {
+            "golden/golden.prom": "//crates/js-lease-server:src/metrics/golden.prom",
         },
     },
     test_srcs = [
@@ -126,6 +144,7 @@ mojo_library(
         "tests/test_drain.mojo",
         "tests/test_host_cert.mojo",
         "tests/test_metrics_curves.mojo",
+        "tests/test_metrics_help_lines.mojo",
         "tests/test_metrics_oldest.mojo",
         "tests/test_metrics_placement.mojo",
         "tests/test_metrics_placer.mojo",

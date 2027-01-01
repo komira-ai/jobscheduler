@@ -52,6 +52,100 @@ export_file(
     visibility = ["//src/js_server:"],
 )
 
+# The Rust sources of the text `GET /metrics` answers (the files of src/metrics/ that are not tests), which the Mojo packages
+# src/js_server and src/js_server_metrics read in their tests of the HELP lines (their `test_data`): each HELP line the Mojo
+# writes is the text the Rust code writes for the family of that name. Exported by reference, so each stays at its path.
+export_file(
+    name = "src/metrics/absent.rs",
+    src = "src/metrics/absent.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/build.rs",
+    src = "src/metrics/build.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/class.rs",
+    src = "src/metrics/class.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/ends.rs",
+    src = "src/metrics/ends.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/histogram.rs",
+    src = "src/metrics/histogram.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/placement.rs",
+    src = "src/metrics/placement.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/process.rs",
+    src = "src/metrics/process.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/render.rs",
+    src = "src/metrics/render.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/requests.rs",
+    src = "src/metrics/requests.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/scrape.rs",
+    src = "src/metrics/scrape.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/start.rs",
+    src = "src/metrics/start.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/streak.rs",
+    src = "src/metrics/streak.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/work.rs",
+    src = "src/metrics/work.rs",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
 # The golden of the update hook's exit codes, `tests/update_hook/golden/exit_codes.txt`, which the Mojo package
 # src/js_server_update_hook reads in its test (its `test_data`): exported by reference, so it stays at its path.
 export_file(

@@ -5,9 +5,13 @@
 # The text of each constant is the `help` the Rust code writes
 # (crates/js-lease-server/src/metrics/{requests,ends,start,streak,absent,render,
 # process,work,build}.rs), copied byte for byte: the golden
-# (crates/js-lease-server/src/metrics/golden.prom) holds each family's line. A
-# HELP line is written as it is, with no escape (no text holds a backslash or a
-# line feed). The constant of a family is its name in capitals, with `_HELP`.
+# (crates/js-lease-server/src/metrics/golden.prom) holds the line of the families
+# it writes, and tests/test_help_lines.mojo checks every HELP line of the
+# recorder, the process, the work and the build against the Rust text of the
+# family of the same name (the golden's line, else the help the Rust source pairs
+# with the name). A HELP line is written as it is, with no escape (no text holds
+# a backslash or a line feed). The constant of a family is its name in capitals,
+# with `_HELP`.
 # =============================================================================
 
 comptime JS_JOB_PLACEMENTS_TOTAL_HELP: StaticString = "Queued jobs placed on a host."

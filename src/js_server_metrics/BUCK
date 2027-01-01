@@ -30,14 +30,32 @@ mojo_library(
         "komira//src/sync:sync",
     ],
     # The recorder's part of the Rust golden: the text of the events of the known fixture is the part of golden.prom between the
-    # snapshot's jobs and its hosts.
+    # snapshot's jobs and its hosts. The HELP lines are checked against the golden and the Rust sources of the metrics directory.
     test_data = {
         "tests/test_golden_events.mojo": {
             "golden/golden.prom": "//crates/js-lease-server:src/metrics/golden.prom",
         },
+        "tests/test_help_lines.mojo": {
+            "golden/golden.prom": "//crates/js-lease-server:src/metrics/golden.prom",
+            "rust/absent.rs": "//crates/js-lease-server:src/metrics/absent.rs",
+            "rust/build.rs": "//crates/js-lease-server:src/metrics/build.rs",
+            "rust/class.rs": "//crates/js-lease-server:src/metrics/class.rs",
+            "rust/ends.rs": "//crates/js-lease-server:src/metrics/ends.rs",
+            "rust/histogram.rs": "//crates/js-lease-server:src/metrics/histogram.rs",
+            "rust/placement.rs": "//crates/js-lease-server:src/metrics/placement.rs",
+            "rust/process.rs": "//crates/js-lease-server:src/metrics/process.rs",
+            "rust/render.rs": "//crates/js-lease-server:src/metrics/render.rs",
+            "rust/requests.rs": "//crates/js-lease-server:src/metrics/requests.rs",
+            "rust/scrape.rs": "//crates/js-lease-server:src/metrics/scrape.rs",
+            "rust/start.rs": "//crates/js-lease-server:src/metrics/start.rs",
+            "rust/streak.rs": "//crates/js-lease-server:src/metrics/streak.rs",
+            "rust/work.rs": "//crates/js-lease-server:src/metrics/work.rs",
+        },
     },
     test_srcs = [
         "tests/test_golden_events.mojo",
+        "tests/test_help_check.mojo",
+        "tests/test_help_lines.mojo",
         "tests/test_histogram.mojo",
         "tests/test_kinds.mojo",
         "tests/test_process.mojo",

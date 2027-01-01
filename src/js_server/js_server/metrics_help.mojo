@@ -5,9 +5,13 @@
 #
 # The text of each constant is the `help` the Rust code writes
 # (crates/js-lease-server/src/metrics/{render,placement}.rs), copied byte for
-# byte: the goldens (golden.prom and placement.prom of that directory) hold
-# each family's line. A HELP line is written as it is, with no escape. The
-# constant of a family is its name in capitals, with `_HELP`.
+# byte. The goldens (golden.prom and placement.prom of that directory) hold the
+# line of the families they write; the curve and memory-shadow families are not
+# in them, so tests/test_metrics_help_lines.mojo checks every HELP line of a
+# scrape, at each curve mode, against the Rust text of the family of the same
+# name (the golden's line, else the help the Rust source pairs with the name).
+# A HELP line is written as it is, with no escape. The constant of a family is
+# its name in capitals, with `_HELP`.
 # =============================================================================
 
 comptime JS_JOBS_HELP: StaticString = "Jobs in the job tables that have not ended, by state: queued, placed, starting or running."
@@ -120,7 +124,7 @@ comptime JS_PROFILE_OVER_BUDGET_TOTAL_HELP: StaticString = "How many times the c
 
 comptime JS_MEMORY_REMAINING_MAX_PLACEMENTS_TOTAL_HELP: StaticString = "Placements of queued jobs by how the memory sum (each job its class's curve read at its own age, corrected by what its host reads, no margin) would have placed them (nothing is booked by this count): same, sooner (an earlier walk fitted a host the flat memory booking refused) or later (the job's curve did not fit the sum of the host it was placed on)."
 
-comptime JS_MEMORY_REMAINING_MAX_SOONER_MILLISECONDS_TOTAL_HELP: StaticString = "The memory each host's last reading showed in use (the whole host's non-file memory when its agent reports it), in bytes."
+comptime JS_MEMORY_REMAINING_MAX_SOONER_MILLISECONDS_TOTAL_HELP: StaticString = "The time, summed over the placements counted sooner by the memory sum, from the first walk at which it fitted a host the flat memory booking refused to the placement, in milliseconds."
 
 comptime JS_HOST_MEMORY_MEASURED_BYTES_HELP: StaticString = "The memory each host's last reading showed in use (the whole host's non-file memory when its agent reports it), in bytes."
 
