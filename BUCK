@@ -138,6 +138,7 @@ filegroup(
 # and the package exists only when they all pass. With them, the release's archive of the Mojo `js`
 # (`//src/js_cli:js_release`, written only once its checks passed) and the job service's client cases run by
 # that program against the Rust server (`//src/js_cli:client_cases`). One line per target, sorted.
+# The image of the Mojo `js-lease-server` (`//src/js_lease_server:js_lease_server_image`) exists only once its check passed.
 filegroup(
     name = "mojo",
     srcs = [
@@ -170,6 +171,9 @@ filegroup(
         "//src/js_job_surface:js_job_surface",
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
+        "//src/js_lease_server:js-lease-server",
+        "//src/js_lease_server:js_lease_server",
+        "//src/js_lease_server:js_lease_server_image",
         "//src/js_logmint:js_logmint",
         "//src/js_mac_pool:js_mac_pool",
         "//src/js_mac_provision:js_mac_provision",

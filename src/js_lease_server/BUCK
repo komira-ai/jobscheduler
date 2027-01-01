@@ -1,0 +1,159 @@
+load("@komira//tools/build/mojo:defs.bzl", "mojo_binary", "mojo_library")
+load("@komira//tools/build/package:defs.bzl", "bundle_tarball", "mojo_bundle", "oci_image")
+load("@komira//tools/build/package:oci_check.bzl", "oci_image_check")
+load("//:buildrules.lock.bzl", "PACKAGES")
+
+# The `js-lease-server` program, in Mojo (docs/design/mojo-jobscheduler.md, step J32): the command line and its
+# refusals by name (js_config and refuse.mojo), the verb `update-hook` (js_server_update_hook), the readiness route
+# (`--ready-listen`), `GET /healthz` on `--listen` and `GET /metrics` (`--metrics-listen`) over plain HTTP, the
+# signals and the drain. The library `js_lease_server` holds all of it; the binary `js-lease-server` only forwards
+# `main` to it. What it does not serve yet (the agents' routes, the job service, TLS, a store) is refused by name.
+#
+# `buck2 build //src/js_lease_server:js_lease_server` runs every test of `test_srcs` and the examples of README.md,
+# and makes the package only once they all pass; `buck2 build //src/js_lease_server:js-lease-server` makes the program,
+# `:js_lease_server_tarball` its tarball and `:js_lease_server_image` its image (nothing is published).
+mojo_library(
+    name = "js_lease_server",
+    srcs = glob(["js_lease_server/**/*.mojo"]),
+    # Nothing publishes this package: it is built into the programs of this repository.
+    conda = False,
+    # The full transitive closure of the Mojo libraries this package builds on.
+    deps = [
+        "//src/js_alert:js_alert",
+        "//src/js_callback:js_callback",
+        "//src/js_caps:js_caps",
+        "//src/js_config:js_config",
+        "//src/js_elastic:js_elastic",
+        "//src/js_gateway:js_gateway",
+        "//src/js_hostbook:js_hostbook",
+        "//src/js_job_service:js_job_service",
+        "//src/js_jobs:js_jobs",
+        "//src/js_placer:js_placer",
+        "//src/js_proto:js_proto",
+        "//src/js_provider_lambdalabs:js_provider_lambdalabs",
+        "//src/js_registry:js_registry",
+        "//src/js_sched:js_sched",
+        "//src/js_server:js_server",
+        "//src/js_server_metrics:js_server_metrics",
+        "//src/js_server_update_hook:js_server_update_hook",
+        "//src/js_sizing:js_sizing",
+        "//src/js_state:js_state",
+        "//src/js_store:js_store",
+        "//src/js_types:js_types",
+        "//src/js_usage:js_usage",
+        "//src/js_whole:js_whole",
+        "//src/js_wire:js_wire",
+        "komira//src/arrow:arrow",
+        "komira//src/arrow_ipc:arrow_ipc",
+        "komira//src/async_api:async_api",
+        "komira//src/async_rt:async_rt",
+        "komira//src/atomic_alias:atomic_alias",
+        "komira//src/awslc:awslc",
+        "komira//src/byte_buffer:byte_buffer",
+        "komira//src/cli_flags:cli_flags",
+        "komira//src/clock:clock",
+        "komira//src/column_kernels:column_kernels",
+        "komira//src/compression:compression",
+        "komira//src/connect:connect",
+        "komira//src/containers:containers",
+        "komira//src/counters:counters",
+        "komira//src/crypto:crypto",
+        "komira//src/datetime:datetime",
+        "komira//src/db:db",
+        "komira//src/db_postgres:db_postgres",
+        "komira//src/db_sqlite:db_sqlite",
+        "komira//src/dynamic_filter:dynamic_filter",
+        "komira//src/encoding:encoding",
+        "komira//src/fork_join:fork_join",
+        "komira//src/fs:fs",
+        "komira//src/grpc:grpc",
+        "komira//src/hashing:hashing",
+        "komira//src/host_probe:host_probe",
+        "komira//src/hostkeeper_hook:hostkeeper_hook",
+        "komira//src/http_client:http_client",
+        "komira//src/http_core:http_core",
+        "komira//src/http_server:http_server",
+        "komira//src/join_assembly:join_assembly",
+        "komira//src/json:json",
+        "komira//src/libc:libc",
+        "komira//src/log:log",
+        "komira//src/lz4:lz4",
+        "komira//src/metrics:metrics",
+        "komira//src/name_registry:name_registry",
+        "komira//src/net:net",
+        "komira//src/plan_expr:plan_expr",
+        "komira//src/plan_ir:plan_ir",
+        "komira//src/plan_stats:plan_stats",
+        "komira//src/proto_codec:proto_codec",
+        "komira//src/protobuf:protobuf",
+        "komira//src/retry:retry",
+        "komira//src/runtime_paths:runtime_paths",
+        "komira//src/scalar_arithmetic:scalar_arithmetic",
+        "komira//src/scan_source:scan_source",
+        "komira//src/simd_ops:simd_ops",
+        "komira//src/spsc_ring:spsc_ring",
+        "komira//src/supervisor:supervisor",
+        "komira//src/sync:sync",
+        "komira//src/toml:toml",
+        "komira//src/trace:trace",
+        "komira//src/uuid:uuid",
+        "komira//src/zlib:zlib",
+        "komira//third_party/s2n-tls:s2n",
+    ],
+    test_srcs = [
+        "tests/test_gate.mojo",
+        "tests/test_program.mojo",
+        "tests/test_refuse.mojo",
+        "tests/test_routes.mojo",
+    ],
+    visibility = ["PUBLIC"],
+)
+
+# The version `js-lease-server --version` prints (js_lease_server/version.mojo reads it as the define JS_VERSION): the
+# release's, which the release's build gives as `-c js.release_version=X.Y.Z`, and otherwise the workspace version of
+# Cargo.toml, read from the generated table.
+JS_VERSION = read_config("js", "release_version", PACKAGES["js-lease-server"]["version"])
+
+# The program: `main.mojo` forwards to `js_lease_server` and holds nothing else.
+mojo_binary(
+    name = "js-lease-server",
+    srcs = ["main.mojo"],
+    defines = ["JS_VERSION=" + JS_VERSION],
+    deps = [":js_lease_server"],
+    visibility = ["PUBLIC"],
+)
+
+# The release's shape of the program (as src/js_cli/BUCK): komira's bundle, the launcher bin/js-lease-server, the
+# program as lib/glibc-hwcaps/x86-64-v3/libjs-lease-server.so and the libraries it needs under lib/.
+mojo_bundle(
+    name = "js_lease_server_bundle",
+    binary = ":js-lease-server",
+    version = JS_VERSION,
+)
+
+# js-lease-server-<version>-linux-x86_64.tar.gz: the bundle under js-lease-server-<version>/, so the program is
+# js-lease-server-<version>/bin/js-lease-server.
+bundle_tarball(
+    name = "js_lease_server_tarball",
+    bundle = ":js_lease_server_bundle",
+)
+
+# The image: komira's distroless base plus the bundle at /opt/js-lease-server/, entrypoint
+# /opt/js-lease-server/bin/js-lease-server. Linux x86_64 only. Nothing is pushed by the build.
+oci_image(
+    name = "js_lease_server_image_unchecked",
+    bundle = ":js_lease_server_bundle",
+    repository = "js/js-lease-server",
+)
+
+# The image read back by its check (komira's oci_image_check): the config's entrypoint is the program, the program
+# and its launcher are executable regular files of the image, and the base's certificates are there. Building the
+# image, or any of its sub-targets, runs the check: this is the image's test.
+oci_image_check(
+    name = "js_lease_server_image",
+    image = ":js_lease_server_image_unchecked",
+    entrypoint = "/opt/js-lease-server/bin/js-lease-server",
+    executables = ["opt/js-lease-server/bin/js-lease-server"],
+    files = ["etc/ssl/certs/ca-certificates.crt"],
+    visibility = ["PUBLIC"],
+)
