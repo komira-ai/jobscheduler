@@ -322,7 +322,7 @@ fn placed_in(
         Some(setup) => {
             let opened = job_store::open((state_file, kept_store.clone()), setup, &job_sources)?;
             restore_job_taints(&opened.jobs, &store, &mut bindings, setup.flag)?;
-            let sizes = crate::job_sizes::begin(&placer, &opened.jobs);
+            let sizes = crate::job_sizes::begin(&placer, &opened.jobs, job_sources.pause.as_ref());
             let history = HistoryTrim::new(Arc::clone(&opened.store), history_days);
             let (jobs, feed, state) = (opened.jobs, opened.feed, opened.store);
             (Some(jobs), Some(feed), Some(history), Some(state), sizes)
