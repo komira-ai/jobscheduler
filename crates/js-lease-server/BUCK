@@ -34,3 +34,29 @@ export_file(
     mode = "reference",
     visibility = ["//src/js_scaler_shell:"],
 )
+
+# The goldens of the text `GET /metrics` answers, which the Mojo packages src/js_server (the whole text of a known state and the
+# placement families) and src/js_server_metrics (the part the recorder writes) read in their tests (their `test_data`): exported
+# by reference, so each stays at its path.
+export_file(
+    name = "src/metrics/golden.prom",
+    src = "src/metrics/golden.prom",
+    mode = "reference",
+    visibility = ["//src/js_server:", "//src/js_server_metrics:"],
+)
+
+export_file(
+    name = "src/metrics/placement.prom",
+    src = "src/metrics/placement.prom",
+    mode = "reference",
+    visibility = ["//src/js_server:"],
+)
+
+# The golden of the update hook's exit codes, `tests/update_hook/golden/exit_codes.txt`, which the Mojo package
+# src/js_server_update_hook reads in its test (its `test_data`): exported by reference, so it stays at its path.
+export_file(
+    name = "tests/update_hook/golden/exit_codes.txt",
+    src = "tests/update_hook/golden/exit_codes.txt",
+    mode = "reference",
+    visibility = ["//src/js_server_update_hook:"],
+)
