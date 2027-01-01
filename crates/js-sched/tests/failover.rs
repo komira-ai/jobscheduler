@@ -33,6 +33,7 @@ fn demand() -> Demand {
         vm_mounts: false,
         vm_image: None,
         mount_providers: Vec::new(),
+        capabilities: Default::default(),
     }
 }
 

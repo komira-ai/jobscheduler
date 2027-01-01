@@ -159,6 +159,7 @@ mod tests {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: Default::default(),
         };
         let none = offer_of(&shape(0, &[]), &shape(0, &[]), ExecMode::Container);
         let some = offer_of(&shape(0, &[]), &shape(10 << 30, &[]), ExecMode::Container);

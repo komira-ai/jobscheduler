@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::digest::{DigestRef, DigestRefError};
 use crate::{
-    AccelError, AcceleratorNeed, Arch, IsaLevel, JobNetwork, PortMap, Request, Resources, VmImage,
-    normalise_arch,
+    AccelError, AcceleratorNeed, Arch, Capabilities, IsaLevel, JobNetwork, PortMap, Request,
+    Resources, VmImage, normalise_arch,
 };
 
 /// The capability key a request names its operating system by.
@@ -265,6 +265,12 @@ pub struct Requirements {
     /// (`docs/design/mount-providers.md`), sorted, each once: its host must report
     /// `mount-provider.<name>=true` for each. A lease request names none.
     pub mount_providers: Vec<String>,
+    /// The capabilities placement asks a host's report for, as the request records them: a
+    /// lease request's `capabilities`, or a job's recorded capabilities with its `os`, `arch`,
+    /// `exec` and guest image (`vm.image`). Admission asks a host for them the way placement
+    /// does, so a request that asks for one no host reports (a job's `fuse-device`) is refused
+    /// rather than queued where nothing can ever run it. Empty: none beyond the fields above.
+    pub capabilities: Capabilities,
 }
 
 /// Why a request's `disk-gib`, `exec`, `isa_level`, `os_version` or `accelerator.*` capabilities are not a
@@ -315,7 +321,7 @@ pub struct PlatformConflict {
 impl Requirements {
     /// The requirements of a lease request: its resources, and `os`, `arch` (through
     /// [`normalise_arch`]), `isa_level`, `os_version`, `disk-gib`, `exec` and the accelerator from the
-    /// capabilities it requires. A capability the request does not name is `None`: any. A
+    /// capabilities it requires, which it keeps whole as [`Self::capabilities`]. A capability the request does not name is `None`: any. A
     /// `disk-gib`, `exec`, `isa_level`, `os_version` or `accelerator.*` key that is not valid
     /// makes all five read as not asked here, the accelerator then as the booked GPU count and class;
     /// [`Request::validate`] refuses such a request, so none that was admitted has one
@@ -336,6 +342,7 @@ impl Requirements {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: request.capabilities.clone(),
         })
     }
 
@@ -398,6 +405,7 @@ impl Requirements {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: caps.clone(),
         })
     }
 
@@ -586,25 +594,27 @@ mod tests {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: Default::default(),
         };
         assert_eq!(read(&[]), Ok(none.clone()));
         for arch in ["x86_64", "arm64"] {
+            let caps = [("os", "linux"), ("arch", arch)];
             let want = Requirements {
                 os: Some("linux".to_owned()),
                 arch: Some(arch.to_owned()),
+                capabilities: request(&caps).capabilities,
                 ..none.clone()
             };
-            assert_eq!(read(&[("os", "linux"), ("arch", arch)]), Ok(want));
+            assert_eq!(read(&caps), Ok(want));
         }
+        let caps = [(DISK_GIB_KEY, "40"), (EXEC_KEY, "container")];
         let want = Requirements {
             disk_bytes: Some(40 << 30),
             exec: Some(ExecMode::Container),
+            capabilities: request(&caps).capabilities,
             ..none.clone()
         };
-        assert_eq!(
-            read(&[(DISK_GIB_KEY, "40"), (EXEC_KEY, "container")]),
-            Ok(want)
-        );
+        assert_eq!(read(&caps), Ok(want));
     }
 
     /// Asserts that one bad field among `disk-gib`, `exec` and `isa_level` is refused by
@@ -661,6 +671,7 @@ mod tests {
                 vm_mounts: false,
                 vm_image: None,
                 mount_providers: Vec::new(),
+                capabilities: asked.capabilities.clone(),
             };
             assert_eq!(lenient, want, "{refusal}");
         }

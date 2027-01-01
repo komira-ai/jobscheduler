@@ -145,6 +145,7 @@ fn a_launch_is_planned_for_the_floor() {
         vm_mounts: false,
         vm_image: None,
         mount_providers: Vec::new(),
+        capabilities: Default::default(),
     };
     let asked = wanted(&floor);
     assert_eq!(

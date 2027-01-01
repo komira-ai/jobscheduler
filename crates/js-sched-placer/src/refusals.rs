@@ -107,6 +107,9 @@ pub(crate) struct Book {
     /// ([`SAID_KINDS`]): kept across passes, so they are said at most once in
     /// [`TERMS_EVERY_MS`].
     said: BTreeMap<(WorkerId, RefusalKind), FarmTime>,
+    /// The queued jobs a walk warned of as having no open host, and found none for since
+    /// (`Engine::warn_no_host`): kept across passes, so a job is warned of once.
+    pub(crate) no_host: super::jobs::capable::Warned,
 }
 
 /// What the book held when the pass took it.
@@ -204,7 +207,8 @@ impl Engine {
         self.refused.said.retain(|(said, _), _| said != worker);
     }
 
-    /// The refusals the walks since the last call booked, emptying the book, with the hosts
+    /// The refusals the walks since the last call booked, emptying the book but for when each
+    /// host's terms were said and which jobs were warned of as having no open host, with the hosts
     /// refused as `memory-curve` or `cpu-curve` whose figures are due at info at the engine's time
     /// ([`TERMS_EVERY_MS`]).
     pub fn take_refused(&mut self) -> Refused {
@@ -227,6 +231,7 @@ impl Engine {
             said.insert(key.clone(), now);
         }
         self.refused.said = said;
+        self.refused.no_host = book.no_host;
         // Every worker of the engine is a host's (`map::worker`), so each name is a host id.
         let due = due.iter();
         let due =

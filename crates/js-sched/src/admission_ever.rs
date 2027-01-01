@@ -8,7 +8,12 @@
 //! path exists, and that refusal is the plain constant `no-capable-host`. A host whose
 //! advertised network ceiling is below the request's level, or lacks one of its host ports,
 //! is not capable ([`crate::ceiling`]); nor, for a request that runs in a VM, is a host that
-//! does not report a VM slot and its guest image ([`HostView::offers_vm_image`]).
+//! does not report a VM slot and its guest image ([`HostView::offers_vm_image`]). Nor is a host
+//! whose report placement would not match to the request: admission renders the host's report
+//! and the request's platform requirements with placement's own conversions ([`crate::map`]),
+//! so every capability placement asks a host for (a job's `fuse-device`, `unix-sockets`,
+//! `local-mounts` or `xcode` build among them) is asked here too, and a request no host could
+//! ever be placed on is refused rather than queued.
 //!
 //! [`can_ever_serve`] takes everything as values: the pool's hosts ([`HostView`]) and its
 //! machine providers ([`ProviderView`]), each with its catalog as the caller read it
@@ -23,6 +28,7 @@ use js_types::{
 };
 
 use crate::ceiling::{ceiling_of, within_ceiling};
+use crate::map;
 
 /// One GiB, the unit of the `disk-gib` capability.
 const GIB: u64 = 1 << 30;
@@ -192,13 +198,16 @@ impl ProviderView {
 /// ([`HostView::offers_vm_image`]), what the pool books of it holds
 /// `req`'s resources, and its facts satisfy `req`'s `os`, `arch`, `isa_level`,
 /// `os_version`, `disk-gib`, `exec`, `layered-rootfs`, `vm-mounts` and each `mount-provider.<name>` (as [`Shape::satisfies`] compares
-/// them), and the network ceiling its facts advertise ([`ceiling_of`]) covers `req`'s network
+/// them), placement would match its report to every capability of `req`'s
+/// [`Requirements::capabilities`] ([`placed_on`]), and the network ceiling its facts advertise ([`ceiling_of`]) covers `req`'s network
 /// level and host ports ([`within_ceiling`]; a host that advertises none has the level `none`
 /// and no port). Whether it is busy, lost, cordoned or tainted does not matter: each ends
 /// (placement alone skips a tainted host until its taint is cleared). A provider may offer
 /// only if it forwards host ports when `req` declares any; its level is not checked, and it is
-/// not asked for `layered-rootfs`, `vm-mounts`, a `mount-provider.<name>` key or a guest image (a
-/// machine it launches reports its own image once it says hello). A pool with no provider
+/// not asked for `layered-rootfs`, `vm-mounts`, a `mount-provider.<name>` key, a guest image (a
+/// machine it launches reports its own image once it says hello) or any other capability of
+/// [`Requirements::capabilities`] beyond its `os`, `arch` and accelerator, as its capabilities
+/// ([`ProviderCaps`]) say nothing of them. A pool with no provider
 /// that launches admits only through a capable host.
 pub fn can_ever_serve(
     req: &Requirements,
@@ -206,6 +215,7 @@ pub fn can_ever_serve(
     providers: &[ProviderView],
 ) -> Admission {
     let required = required(req);
+    let needs = map::needs_of(&req.capabilities, &req.resources).ok();
     let capable = hosts.iter().any(|host| {
         let shape = Shape::new(host.total.clone(), host.facts.clone());
         let ceiling = ceiling_of(&host.facts);
@@ -214,7 +224,8 @@ pub fn can_ever_serve(
             .vm_image
             .as_ref()
             .is_none_or(|image| host.offers_vm_image(image));
-        !host.draining & booted & shape.satisfies(&req.resources, &required) & within
+        let matched = placed_on(needs.as_ref(), &shape);
+        !host.draining & booted & shape.satisfies(&req.resources, &required) & within & matched
     });
     let offered = providers.iter().any(|provider| provider.may_offer(req));
     match (capable, offered) {
@@ -222,6 +233,19 @@ pub fn can_ever_serve(
         (false, true) => Admission::Accept(Path::MayOffer),
         (false, false) => Admission::Refuse,
     }
+}
+
+/// Whether placement would match a host of `shape` to `needs`, a request's platform
+/// requirements as placement reads them ([`map::needs_of`]): the host's report as placement
+/// renders it ([`map::host`]) meets each of them ([`js_caps::Request::matches`]), by the rule of
+/// its key (a flag by equality, an `xcode` build by membership, `isa_level` at least). No
+/// `needs` (capabilities that are no platform requirements, which placement places nowhere)
+/// match no host, nor does a shape that renders no report (one with no `arch`).
+fn placed_on(needs: Option<&js_caps::Request>, shape: &Shape) -> bool {
+    let node = map::host(shape).ok();
+    needs
+        .zip(node)
+        .is_some_and(|(needs, (_, caps))| needs.matches(&caps))
 }
 
 /// The guest image of `req` when it runs in a VM and no host of `hosts` that is not draining

@@ -68,8 +68,10 @@
 //!    none and no port. A job with host isolation (it runs on the machine itself) is capable
 //!    only on a host that reported it runs host jobs, and a host such a job is placed on is
 //!    open to no job behind it in the same walk, since the host is tainted from the job's
-//!    commit on. The engine's free capacity on a host is what its
-//!    shape leaves after the job allocations on it. A host port is a resource of the
+//!    commit on. The rules a host is held to are asked in one order (`capable::RULES`); a job
+//!    no open host may take waits, and the walk that first finds it so warns once, naming the
+//!    rule that left it none and what it asks that the hosts lack. The engine's free capacity
+//!    on a host is what its shape leaves after the job allocations on it. A host port is a resource of the
 //!    allocation too: a host where an allocation the engine holds already has a port the job
 //!    declares has no room for it, so one host never holds a port twice, and the job waits
 //!    as for room. Each placement is held in the engine at once, with its ports, so a job
@@ -119,7 +121,6 @@ use js_jobs::{
 };
 use js_registry::{HostState, HostView, WholeNodeConfig};
 use js_sched::Event;
-use js_sched::ceiling::within_ceiling;
 use js_sched::queue_status::Outcome;
 use js_types::Timestamp;
 use js_types::sched::{FarmTime, LeaseId as SchedLeaseId, LeaseKind, OperationId, WorkKey};
@@ -130,8 +131,7 @@ use super::curve_room::shadow::ShadowRound;
 use super::jobs_backfill::JobWalk;
 use super::jobs_noted::Noted;
 use super::jobs_request::booking;
-pub(crate) use super::jobs_request::job_capabilities;
-pub use super::jobs_request::job_request;
+pub use super::jobs_request::{job_capabilities, job_request};
 use super::jobs_resume::{Resume, WalkEnd};
 use super::jobs_retry::placeable;
 use super::jobs_walker::{Walker, walker};
@@ -141,6 +141,7 @@ use crate::map;
 use crate::place::SchedPlacer;
 use crate::room::{self, Room};
 use crate::sizes::{bounds_of, day_of};
+use capable::{NoHost, PROVIDER_DOWN, rule_hosts};
 
 /// The network level a job's policy asks for.
 pub fn job_network(policy: NetworkPolicy) -> JobNetwork {
@@ -174,6 +175,8 @@ pub struct JobHold {
 pub use crate::room::OpenHost;
 pub use pass_metrics::PassMetrics;
 
+#[path = "jobs_capable.rs"]
+pub(super) mod capable;
 #[path = "jobs_pass_metrics.rs"]
 mod pass_metrics;
 
@@ -427,39 +430,39 @@ impl Engine {
                 walkers.push(self.shaped(walker, job, now));
             }
         }
-        // Each host that could run a job but for a provider it names that is down there.
-        let mut down_for = Vec::new();
+        // Each host that could run a job but for a provider it names that is down there, and
+        // each job that no open host may take.
+        let (mut down_for, mut no_host) = (Vec::new(), Vec::new());
         let usable: Vec<BTreeSet<&HostId>> = walkers
             .iter()
             .map(|walker| {
-                let fits = |(host, ((_, caps), offer)): &(&HostId, &(super::Node, &OpenHost))| {
-                    let capacity = self.sched.capacity(&map::worker(host));
-                    let ports = &walker.host_ports;
-                    let covered = within_ceiling(&offer.ceiling, walker.network, ports);
-                    let allowed = (!walker.host_isolation | offer.host_jobs)
-                        & !walker.barred.contains(*host)
-                        & offer.takes_open_files(walker.booked);
-                    capacity.is_some_and(|capacity| {
-                        let runnable = walker.request.runnable_on(caps, &capacity);
-                        runnable & covered.is_ok() & allowed
-                    })
-                };
-                let open_to = nodes.iter().filter(fits).map(|(host, (_, offer))| {
-                    let named = offer.providers_down.intersection(&walker.providers);
-                    (host, named.cloned().collect::<BTreeSet<String>>())
-                });
-                let (served, down): (Vec<_>, Vec<_>) =
-                    open_to.partition(|(_, named)| named.is_empty());
-                let down = down
-                    .into_iter()
-                    .map(|(host, named)| (&walker.job, host, named));
-                down_for.extend(down);
-                served.into_iter().map(|(host, _)| host).collect()
+                let capacity = |host: &HostId| self.sched.capacity(&map::worker(host));
+                let ruled = rule_hosts(walker, &nodes, capacity);
+                let down = ruled
+                    .iter()
+                    .filter(|ruled| ruled.rule == Some(PROVIDER_DOWN));
+                down_for.extend(down.map(|ruled| {
+                    let named = ruled.offer.providers_down.intersection(&walker.providers);
+                    let named: BTreeSet<String> = named.cloned().collect();
+                    (&walker.job, ruled.host, named)
+                }));
+                let served = ruled.iter().filter(|ruled| ruled.rule.is_none());
+                let served: BTreeSet<&HostId> = served.map(|ruled| ruled.host).collect();
+                if served.is_empty() {
+                    no_host.push(NoHost::of(walker, &ruled));
+                }
+                served
             })
             .collect();
         for (job, host, named) in down_for {
             self.book_provider_down(job, host, named);
         }
+        let capable = walkers
+            .iter()
+            .zip(&usable)
+            .filter(|(_, hosts)| !hosts.is_empty());
+        let capable = capable.map(|(walker, _)| &walker.job);
+        self.warn_no_host(queued, capable, no_host, nodes.len());
         let hosts: BTreeSet<HostId> = nodes.keys().cloned().collect();
         let ends: Vec<Option<u64>> = walkers.iter().map(|w| self.job_end(w, now)).collect();
         let seed = seed.unwrap_or_else(|| WalkEnd::start(&hosts, now));

@@ -2,7 +2,7 @@
 //! capabilities ([`job_capabilities`]), and the scheduler's booking of a job allocation
 //! ([`booking`]): an `action` lease, or a `vm` lease with one VM slot for a job that runs in a VM.
 
-use js_jobs::{Booked, JobRecord};
+use js_jobs::{Booked, JobRecord, JobSpec};
 use js_sched::Request;
 use js_types::sched::{LeaseKind, Qos, WorkKey};
 use js_types::{EXEC_KEY, Resources};
@@ -19,12 +19,13 @@ const VM_IMAGE: &str = "vm.image";
 /// `gpu.kind`, and the booking of `resources`, as an `action` lease at `batch` urgency, named
 /// by its job id. A job that runs in a VM (`spec.vm`) is a `vm` lease instead: it books the
 /// same CPUs and memory in full and one VM slot, and requires a host that reports its image.
-/// Admission asks a host for the same `exec`, so a job is placed only where it was admitted.
+/// Admission asks a host for the same capabilities ([`job_capabilities`]), so a job is placed
+/// only where it was admitted.
 ///
 /// # Errors
 /// As [`map::needs_of`].
 pub fn job_request(job: &JobRecord, resources: &Resources) -> Result<Request, MapError> {
-    let capabilities = job_capabilities(job);
+    let capabilities = job_capabilities(&job.spec);
     let (kind, booked) = match job.spec.vm {
         Some(_) => (LeaseKind::Vm, map::booking(resources).with_vms(1)),
         None => (LeaseKind::Action, map::booking(resources)),
@@ -42,13 +43,15 @@ pub fn job_request(job: &JobRecord, resources: &Resources) -> Result<Request, Ma
     })
 }
 
-/// What `job` requires of a host's capabilities: its constraints' capabilities, with its
-/// `os`, `arch` and `exec` when it names them, and `vm.image` (its guest image, matched by
+/// What a job of `spec` requires of a host's capabilities: its constraints' capabilities, with
+/// its `os`, `arch` and `exec` when it names them, and `vm.image` (its guest image, matched by
 /// digest) when it runs in a VM. The request of a queued job ([`job_request`])
 /// and of a whole-host job (`crate::engine::whole_jobs`) are made of it, so both are placed
-/// only on a host of the platform they name.
-pub(crate) fn job_capabilities(job: &JobRecord) -> js_types::Capabilities {
-    let constraints = &job.spec.constraints;
+/// only on a host of the platform they name, and so are the requirements admission asks a
+/// host for when the job is submitted (`js_types::Requirements::capabilities`), so a job is
+/// admitted only where it could be placed.
+pub fn job_capabilities(spec: &JobSpec) -> js_types::Capabilities {
+    let constraints = &spec.constraints;
     let mut capabilities = constraints.capabilities.clone();
     let exec = constraints.exec.map(|mode| mode.name().to_owned());
     let named = [
@@ -60,7 +63,7 @@ pub(crate) fn job_capabilities(job: &JobRecord) -> js_types::Capabilities {
         .into_iter()
         .filter_map(|(key, value)| value.map(|value| (key.to_owned(), value)));
     capabilities.extend(named);
-    if let Some(vm) = &job.spec.vm {
+    if let Some(vm) = &spec.vm {
         capabilities.insert(VM_IMAGE.to_owned(), vm.image.as_str().to_owned());
     }
     capabilities

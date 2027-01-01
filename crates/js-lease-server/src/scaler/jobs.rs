@@ -4,7 +4,8 @@
 //! - **Demand** ([`demand`]). Each queued job that holds no live allocation is one waiting
 //!   request, in queue order. A job that books a share of a host asks for its resources,
 //!   disk, accelerators, platform, ISA level, execution mode, network level and host ports,
-//!   as admission read them when it was submitted. A job that books the whole host asks for
+//!   as admission read them when it was submitted (not the recorded capabilities admission
+//!   also asks a host for, which a provider's catalog says nothing of). A job that books the whole host asks for
 //!   the pool's floor ([`Effects::whole_host`](super::Effects::whole_host), the least every
 //!   host of the pool brings) with its own accelerator keys, platform, ISA level, execution
 //!   mode, network level and ports, so one machine of the pool's shape is launched for it, and a host that holds
