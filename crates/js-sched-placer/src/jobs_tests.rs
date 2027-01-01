@@ -927,6 +927,9 @@ fn a_job_that_needs_a_mount_provider_is_placed_only_on_a_host_that_reports_it() 
     assert_eq!(read(&rig, &id).state, JobState::Queued);
 }
 
+#[path = "jobs_capable_tests.rs"]
+mod capable;
+
 #[path = "jobs_fuse_tests.rs"]
 mod fuse;
 

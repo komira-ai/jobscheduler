@@ -41,7 +41,8 @@ fn valid(change: impl FnOnce(&mut v1::JobSpec)) -> Valid {
 /// Asserts that every field of a job that sets all of them is recorded as given (the ISA
 /// level and the accelerator among the capabilities, under the keys a lease request uses;
 /// one command; the files' contents as bytes), with the priority beside the job, and that
-/// admission is asked for the same resources, constraints, network and host ports. It
+/// admission is asked for the same resources, constraints, network and host ports, and for the
+/// recorded capabilities with the `os`, `arch` and `exec` as placement asks a host for them. It
 /// catches a field dropped on the way to the tables, which would make two different jobs
 /// compare equal, and an admission that asks for less than the job.
 #[test]
@@ -154,6 +155,14 @@ fn a_valid_job_becomes_the_recorded_job_and_what_admission_asks() {
         vm_mounts: false,
         vm_image: None,
         mount_providers: Vec::new(),
+        capabilities: capabilities
+            .clone()
+            .into_iter()
+            .chain(
+                [("os", "linux"), ("arch", "x86_64"), ("exec", "container")]
+                    .map(|(key, value)| (key.to_owned(), value.to_owned())),
+            )
+            .collect(),
     };
     let expected = Valid {
         id: Some(JobId::parse("job-1").unwrap()),
@@ -956,6 +965,8 @@ fn a_provider_source_is_held_to_the_rules_of_any_rootfs_field() {
     }
 }
 
+#[path = "validate_admission_tests.rs"]
+mod admission;
 #[path = "validate_fuse_tests.rs"]
 mod fuse;
 #[path = "validate_open_files_tests.rs"]

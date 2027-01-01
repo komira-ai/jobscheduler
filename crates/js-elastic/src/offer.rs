@@ -300,6 +300,7 @@ mod tests {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: Default::default(),
         }
     }
 
@@ -323,6 +324,7 @@ mod tests {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: Default::default(),
         };
         assert_eq!(offer().fit(&nothing), Ok(()));
         let mut small = demand();

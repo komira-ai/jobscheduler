@@ -44,6 +44,7 @@ fn floor() -> Demand {
         vm_mounts: false,
         vm_image: None,
         mount_providers: Vec::new(),
+        capabilities: Default::default(),
     }
 }
 
@@ -66,7 +67,8 @@ fn a_job_is_its_own_request_unless_its_id_is_not_one() {
     assert_ne!(other, named);
 }
 
-/// Asserts that a share job asks for exactly what admission asks at submit: its resources,
+/// Asserts that a share job asks for what admission asks at submit but its recorded
+/// capabilities (no catalog states them): its resources,
 /// its disk, its accelerator from the booked GPUs narrowed by its `accelerator.*` keys, its
 /// platform, ISA level, execution mode, network level and host ports (sorted, each once),
 /// and nothing of the pool's floor; and that a job that names no disk asks for none. It
@@ -126,6 +128,7 @@ fn a_share_job_asks_for_what_admission_asked() {
         vm_mounts: false,
         vm_image: None,
         mount_providers: Vec::new(),
+        capabilities: Default::default(),
     };
     assert_eq!(wanted, expected);
 

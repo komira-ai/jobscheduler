@@ -115,8 +115,11 @@
 //!   through the log.
 //! - admission of a request to a pool before it is queued ([`admission_ever`]): whether a
 //!   capable host (one whose advertised network ceiling covers the job's level and host
-//!   ports, [`ceiling`]) or a machine provider's catalog could ever serve it, else the
+//!   ports, [`ceiling`], and whose report placement would match to every capability the
+//!   request records, [`map`]) or a machine provider's catalog could ever serve it, else the
 //!   refusal `no-capable-host`.
+//! - the conversions between the server's hosts and requests and the scheduler's ([`map`]),
+//!   which the placer and admission both render hosts and requests with.
 //! - the order of a queue of jobs, with backfill ([`walk_in_order`]): the first entry that
 //!   waits for a set of hosts holds the one where it is expected to start first (every one it
 //!   could use when it can tell no start), and an entry behind it takes any other host it fits
@@ -163,6 +166,7 @@ pub mod harness;
 mod headroom;
 mod input;
 mod load;
+pub mod map;
 mod probe;
 mod provider_rank;
 mod queue;

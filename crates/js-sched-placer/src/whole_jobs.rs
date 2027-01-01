@@ -220,7 +220,7 @@ impl Engine {
             // `exec` as a queued job does. One whose constraints are no platform requirements
             // is not queued, as a queued job of such constraints is not placed.
             let none = js_types::Resources::default();
-            let needs = match map::needs_of(&job_capabilities(job), &none) {
+            let needs = match map::needs_of(&job_capabilities(&job.spec), &none) {
                 Ok(needs) => needs,
                 Err(error) => {
                     warn!(job = %job.id, %error, "a whole-host job's constraints are no platform requirements; it is not placed");

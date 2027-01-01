@@ -16,7 +16,7 @@ use js_lease_server::{BuildCtx, Built, Config, ElasticBuilt, Floor, KindError, O
 use js_types::{ExecMode, Model, ProviderId, accelerator_of};
 use serde_json::{Value, json};
 
-use crate::agents_support::{agent_args, join};
+use crate::agents_support::{POOL, agent_args, hello_body, join, post, session};
 use crate::config_support::{PoolText, file, kinds, quote, quoted, server};
 use crate::jobs_support::{JobBody, job_of, left_the_queue, submit, submit_body};
 use crate::support::{Harness, Reply, Scratch, TOKEN, request};
@@ -295,6 +295,43 @@ async fn a_static_only_pool_without_a_capable_host_refuses() {
     let waiting = job_of(&h, "fits-too").await;
     assert_eq!(waiting.json()["job"]["state"], "JOB_STATE_QUEUED");
     assert_eq!(listed(&h).await, ["fits", "fits-too"]);
+}
+
+/// Asserts, through the job service, that a job asking for a FUSE device (`fuseDevice`, which
+/// records the `fuse-device` capability on it) is refused `no-capable-host`, recording nothing,
+/// by a server whose pool does not name `fuse-device`, though its one host has the room and
+/// everything else the job asks for; and that a server whose pool names `fuse-device=true` (so
+/// its host, which reports it, is placed with it) admits the same job and places it on that
+/// host. A pool that does not place by hello places its hosts on the pool's capabilities, so
+/// the pool's file is where a host's FUSE device counts. Catches an admission that does not
+/// ask a host for every capability the job records, which queues a job no host can ever run.
+#[tokio::test]
+async fn a_job_whose_capability_no_host_reports_is_refused() {
+    let fuse = JobBody::new("fuse")
+        .constraints(json!({ "fuseDevice": true }))
+        .json();
+    let scratch = Scratch::new("admission_fuse_device_none");
+    let args = jobs_without_static(&scratch);
+    let h = Harness::with(scratch, args).await;
+    join(&h, "h1").await;
+    refused(&submit_body(&h, &fuse).await);
+    assert_eq!(job_of(&h, "fuse").await.status, 404);
+    assert_eq!(listed(&h).await, Vec::<String>::new());
+    let scratch = Scratch::new("admission_fuse_device_named");
+    let args = jobs_without_static(&scratch);
+    scratch.write(
+        "agent-pool.toml",
+        &format!("{POOL}fuse-device = \"true\"\n"),
+        0o644,
+    );
+    let h = Harness::with(scratch, args).await;
+    let mut hello = hello_body("h2");
+    hello["capabilities"]["fuse-device"] = json!("true");
+    session(&post(&h, "/v1/agent/hello", None, &hello).await, "h2");
+    admitted(&submit_body(&h, &fuse).await);
+    let placed = left_the_queue(&h, "fuse").await;
+    assert_eq!(placed["state"], "JOB_STATE_PLACED");
+    assert_eq!(placed["hostId"], "h2");
 }
 
 /// Asserts that a refusal at admission records nothing: after a job nothing could ever

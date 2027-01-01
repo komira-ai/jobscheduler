@@ -28,6 +28,7 @@ fn wanted() -> Requirements {
         vm_mounts: false,
         vm_image: None,
         mount_providers: Vec::new(),
+        capabilities: Default::default(),
     }
 }
 
@@ -779,4 +780,63 @@ fn the_unheld_image_is_named_only_while_no_host_that_stays_offers_it() {
     pool.push(holding);
     assert_eq!(unheld_vm_image(&job, &pool), None);
     assert_eq!(unheld_vm_image(&wanted(), &lacking), None);
+}
+
+/// A lease request for one core and 1 GiB that requires `key=value` and nothing else.
+fn requiring(key: &str, value: &str) -> Requirements {
+    let request = js_types::Request {
+        class: js_types::ClassId::new("build").unwrap(),
+        resources: Resources::new(1000, GIB, 0, None).unwrap(),
+        capabilities: [(key.to_owned(), value.to_owned())].into(),
+        max_wall: std::time::Duration::from_secs(600),
+        labels: std::collections::BTreeMap::new(),
+        validation_run: None,
+        probe_host: None,
+    };
+    Requirements::from_request(&request)
+}
+
+/// Asserts that a request requiring a capability no host reports, in a pool with no provider,
+/// is refused, and admitted once a host reports it, judged as placement matches a host's report:
+/// a flag (`fuse-device=true`, the capability a job that asks for the FUSE device records) and
+/// one member of a set (`xcode=16C5032a`, admitted by a host that reports the builds
+/// `16A242d,16C5032a`). Catches an admission that asks a host only for the keys it names itself,
+/// which queues a request no host can ever run, and one that compares a set by equality.
+#[test]
+fn a_request_whose_capability_no_host_reports_is_refused() {
+    let cases: [(&str, &str, &str); 2] = [
+        ("fuse-device", "true", "true"),
+        ("xcode", "16C5032a", "16A242d,16C5032a"),
+    ];
+    for (key, value, reported) in cases {
+        let want = requiring(key, value);
+        assert_eq!(can_ever_serve(&want, &[host("h1")], &[]), Admission::Refuse);
+        let reporting = advertising("h2", &[(key, reported)]);
+        assert_eq!(
+            can_ever_serve(&want, &[host("h1"), reporting], &[]),
+            Admission::Accept(Path::CapableHost),
+            "{key}"
+        );
+    }
+}
+
+/// Asserts that a request whose capabilities are no platform requirements (a key placement does
+/// not know) is refused by a pool with no provider, as placement places it nowhere, and that a
+/// host whose shape renders no node report (no `arch`) is not capable, as placement never places
+/// on it. Catches an admission that admits what placement can never place.
+#[test]
+fn a_request_or_a_host_placement_cannot_read_is_not_capable() {
+    let unknown = requiring("no-such-key", "true");
+    assert_eq!(
+        can_ever_serve(&unknown, &[host("h1")], &[]),
+        Admission::Refuse
+    );
+    let mut archless = host("h2");
+    archless.facts.remove("arch");
+    let plain = requiring("os", "linux");
+    assert_eq!(can_ever_serve(&plain, &[archless], &[]), Admission::Refuse);
+    assert_eq!(
+        can_ever_serve(&plain, &[host("h1")], &[]),
+        Admission::Accept(Path::CapableHost)
+    );
 }

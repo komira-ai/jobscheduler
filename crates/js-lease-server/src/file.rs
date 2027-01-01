@@ -768,6 +768,7 @@ impl Elastic<'_> {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: Default::default(),
         };
         let shape = Shape::new(resources, BTreeMap::new());
         let max = usize::try_from(max_instances).unwrap_or(usize::MAX);

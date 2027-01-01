@@ -1,5 +1,8 @@
-//! Pure conversions between this server's vocabulary (`js_types`: [`Shape`], [`Resources`],
-//! [`HostId`]) and the scheduler's (`js_sched` and `js_types::sched`).
+//! Pure conversions between the server's vocabulary (`js_types`: [`Shape`], [`Resources`],
+//! [`HostId`]) and the scheduler's (this crate's and `js_types::sched`). The placer renders its
+//! hosts and its requests with them, and admission ([`crate::admission_ever`]) asks a host for a
+//! request's platform requirements through the same two, [`host`] and [`needs_of`], so what
+//! admits a request is what places it.
 //!
 //! The two vocabularies keep different types on purpose (`js_types::sched` says so), so
 //! each conversion here says what it keeps and what it drops. None reads a clock or does
@@ -213,7 +216,7 @@ pub fn lease_text(lease: SchedLeaseId) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use js_sched::Request as SchedRequest;
+    use crate::Request as SchedRequest;
     use js_types::sched::{LeaseKind, Qos, WorkKey};
     use js_types::{Capabilities, ClassId, Request};
     use std::time::Duration;

@@ -48,13 +48,18 @@
 //!
 //! A native job that asks for Unix sockets or for mounts records `unix-sockets=true` or
 //! `local-mounts=true` ([`js_caps::UNIX_SOCKETS`], [`js_caps::LOCAL_MOUNTS`]) among its
-//! capabilities, so it is placed and started only on a host whose agent reports each key, and
-//! a resubmit that leaves one out is another job.
+//! capabilities, so it is admitted, placed and started only where a host's agent reports each
+//! key, and a resubmit that leaves one out is another job.
 //!
 //! A job that asks for the FUSE device alone (`constraints.fuseDevice`) records
-//! `fuse-device=true` ([`js_caps::FUSE_DEVICE`]) among its capabilities, so it is placed only on
-//! a host whose agent reports the key and its start carries `fuse_device`
+//! `fuse-device=true` ([`js_caps::FUSE_DEVICE`]) among its capabilities, so it is admitted and
+//! placed only where a host's agent reports the key and its start carries `fuse_device`
 //! (`crate::job_start`); a resubmit that leaves it out is another job.
+//!
+//! Admission asks a host for every capability the job records, as placement reads them
+//! ([`Requirements::capabilities`], made by the placer's own `job_capabilities` from the spec
+//! the tables record), so a job that asks for a capability no host of the pool reports is
+//! refused `no-capable-host` at submit, not queued where nothing can ever run it.
 //!
 //! A job that names a provider for a layer or a mount (`docs/design/mount-providers.md`) also
 //! records `mount-provider.<name>=true` for each distinct provider name
@@ -86,6 +91,7 @@ use js_jobs::{
     Constraints, DeclaredPort, Isolation, JobFiles, JobId, JobSpec, Needs, NetworkPolicy, VmJob,
 };
 use js_proto::v1;
+use js_sched_placer::engine::jobs::job_capabilities;
 use js_types::{
     ACCEL_COUNT_KEY, ACCEL_FORM_FACTOR_KEY, ACCEL_INTERCONNECT_KEY, ACCEL_MEMORY_GIB_KEY,
     ACCEL_MODEL_KEY, ACCEL_VENDOR_KEY, AcceleratorNeed, ExecMode, HistoryKey, ImageDigestRef,
@@ -254,6 +260,7 @@ pub(crate) fn job(
         vm_mounts: vm_mounted,
         vm_image: vm.as_ref().map(|vm| vm.image.clone()),
         mount_providers,
+        capabilities: Default::default(),
     };
     let command = Some(spec.command.clone()).filter(|command| !command.is_empty());
     let job = JobSpec {
@@ -281,6 +288,12 @@ pub(crate) fn job(
         retry,
         callback,
         vm,
+    };
+    // What admission asks a host for is what placement will: the job's capabilities as the
+    // placer reads them from the spec it stores.
+    let wanted = Requirements {
+        capabilities: job_capabilities(&job),
+        ..wanted
     };
     Ok(Valid {
         id,

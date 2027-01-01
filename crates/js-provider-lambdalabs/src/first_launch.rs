@@ -299,6 +299,7 @@ impl Runner<'_, '_> {
             vm_mounts: false,
             vm_image: None,
             mount_providers: Vec::new(),
+            capabilities: Default::default(),
         };
         let options = match provider.launch_options(&want) {
             Ok(options) => options,
