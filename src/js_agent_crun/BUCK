@@ -83,6 +83,7 @@ mojo_library(
         "tests/test_adopt_fixtures.mojo",
         "tests/test_adopt_report.mojo",
         "tests/test_adopted_spec.mojo",
+        "tests/test_hosts.mojo",
         "tests/test_image.mojo",
         "tests/test_ledger.mojo",
         "tests/test_ledger_codec.mojo",

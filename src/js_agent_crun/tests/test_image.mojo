@@ -10,7 +10,7 @@ from std.os.path import isdir, islink, realpath
 from std.tempfile import mkdtemp
 from std.testing import assert_equal, assert_true
 
-from js_agent_crun.image import CONFIG_LIMIT_BYTES, config_path, kept_config
+from js_agent_crun.image import CONFIG_LIMIT_BYTES, config_path, kept_config, parse_config
 from libc.posix_io import RawWriteFd
 
 comptime DIGEST: StaticString = "sha256:abababababababababababababababababababababababababababababababab"
@@ -86,6 +86,82 @@ def test_a_kept_config_that_is_not_utf8_text_is_refused() raises:
     _remove_tree(dir)
 
 
+def _argv_of(config_text: String, run_args: List[String]) raises -> List[String]:
+    """The argument list the config in `config_text` gives a run that asks for `run_args`."""
+    return parse_config(config_text).argv(run_args)
+
+
+def _config_with(process: String) -> String:
+    return '{"config":{' + process + '},"rootfs":{"diff_ids":[]}}'
+
+
+def _words(*words: String) -> List[String]:
+    var out = List[String]()
+    for word in words:
+        out.append(word.copy())
+    return out^
+
+
+def _assert_words(got: List[String], want: List[String]) raises:
+    """Asserts that `got` is the whole list `want`, word by word."""
+    assert_equal(len(got), len(want), "the number of words")
+    for i in range(len(want)):
+        assert_equal(got[i], want[i])
+
+
+# Catches: an argument list that drops the image's Entrypoint, or uses its Cmd when the run gives arguments, or leaves
+# the Cmd out when the run gives none, or puts the run's arguments before the Entrypoint.
+def test_a_run_without_arguments_gets_the_entrypoint_and_cmd_and_one_with_arguments_replaces_the_cmd() raises:
+    var both = _config_with('"Entrypoint":["/bin/tool","--flag"],"Cmd":["default","args"]')
+    _assert_words(_argv_of(both, List[String]()), _words("/bin/tool", "--flag", "default", "args"))
+    _assert_words(_argv_of(both, _words("one", "two")), _words("/bin/tool", "--flag", "one", "two"))
+
+    var cmd_only = _config_with('"Cmd":["/bin/sh","-c","true"]')
+    _assert_words(_argv_of(cmd_only, List[String]()), _words("/bin/sh", "-c", "true"))
+    _assert_words(_argv_of(cmd_only, _words("/bin/other")), _words("/bin/other"))
+
+    var entrypoint_only = _config_with('"Entrypoint":["/bin/tool"]')
+    _assert_words(_argv_of(entrypoint_only, List[String]()), _words("/bin/tool"))
+    _assert_words(_argv_of(entrypoint_only, _words("-v")), _words("/bin/tool", "-v"))
+
+
+# Catches: a config with no Entrypoint and no Cmd that gives an empty command to a run that names none, and the
+# refusal applied when the run does name one.
+def test_a_run_with_no_command_anywhere_is_refused_and_one_that_names_a_command_is_not() raises:
+    var bare = parse_config(_config_with('"Env":["A=1"]'))
+    var refused = String()
+    try:
+        _ = bare.argv(List[String]())
+    except e:
+        refused = e.message.copy()
+    assert_equal(refused, "the image has no ENTRYPOINT or CMD and the run gives no command")
+    _assert_words(bare.argv(_words("/bin/true")), _words("/bin/true"))
+
+
+# Catches: a config whose rootfs.diff_ids is not a list (a string, an object, null) read as a config, where the Rust
+# refuses it, and a missing list taking the same text.
+def test_a_config_whose_diff_ids_is_not_a_list_is_refused() raises:
+    var prefix = "the image config is not a config: "
+    var kinds = _words('"sha256:aa"', '{"a":1}', "null", "7")
+    for i in range(len(kinds)):
+        var refused = String()
+        try:
+            _ = parse_config('{"rootfs":{"diff_ids":' + kinds[i] + "}}")
+        except e:
+            refused = e.message.copy()
+        assert_equal(refused, prefix + "rootfs.diff_ids is not a list")
+    var missing = String()
+    try:
+        _ = parse_config('{"rootfs":{}}')
+    except e:
+        missing = e.message.copy()
+    assert_equal(missing, prefix + "rootfs has no diff_ids")
+    assert_equal(len(parse_config('{"rootfs":{"diff_ids":["sha256:aa"]}}').entrypoint), 0)
+
+
 def main() raises:
+    test_a_run_without_arguments_gets_the_entrypoint_and_cmd_and_one_with_arguments_replaces_the_cmd()
+    test_a_run_with_no_command_anywhere_is_refused_and_one_that_names_a_command_is_not()
+    test_a_config_whose_diff_ids_is_not_a_list_is_refused()
     test_a_kept_config_that_is_not_utf8_text_is_refused()
     print("test_image: PASS")

@@ -29,3 +29,53 @@ var name = container_name("host-1", "run-7")
 assert_true(name.startswith(NAME_PREFIX))
 assert_equal(name, String(NAME_PREFIX) + agent_tag("host-1") + "-run-7")
 ```
+
+The ledger keeps one sidecar for each lease: written before the lease is made, read back, and forgotten once the lease
+is gone.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from std.os.path import realpath
+from std.tempfile import mkdtemp
+from js_agent_crun import Entry, Ledger, ReadKind, container_name
+from js_agent_crun.paths import removed
+from js_types import TextMap
+
+var scratch = realpath(mkdtemp())
+var ledger = Ledger.open(scratch, "host-1")
+var name = container_name("host-1", "run-7")
+ledger.record(Entry.new("host-1", "run-7", name, TextMap()))
+var read = ledger.read(name).value().copy()
+assert_true(read.kind == ReadKind.MINE)
+assert_equal(read.entry.value().run_id, "run-7")
+ledger.forget(name)
+assert_false(Bool(ledger.read(name)))
+_ = removed(scratch)
+```
+
+`CrunRuntime` is opened with `CrunRuntime.open` over a `CrunSettings` (the scratch directory, the cgroup layout, the
+daemon's ids and the `CrunDriver`) and the seams above. The fakes of `js_agent_crun.crun_fake` open one over plain
+directories, with no root and no `crun`: a run is made and started, runs until its exit record is written, and is removed.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_agent_crun.crun_fake import CrunWorld, Node, end_run
+from js_agent_crun.make import parse_u64
+from js_supervise import SupervisorId
+from libc.path_calls import readlink
+
+var me = SupervisorId.of(UInt32(parse_u64(readlink("/proc/self")).value())).value()
+var node = Node()
+var world = CrunWorld(me)
+var runtime = node.runtime(world)
+world.delete_clears(node.cgroup_dir("r1"))
+var id = runtime.create_and_start(node.spec("r1"))
+assert_true(runtime.poll(id).is_running())
+end_run(node.lease_dir("r1"), 3)
+var status = runtime.poll(id)
+assert_true(status.is_exited())
+assert_equal(status.exit.code, Int32(3))
+runtime.remove(id)
+assert_true(runtime.poll(id).is_gone())
+node.finish()
+```

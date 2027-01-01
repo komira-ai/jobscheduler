@@ -29,3 +29,74 @@ assert_equal(cpu_max(1500).value(), "150000 100000")
 assert_equal(cpu_max(1).value(), "1000 100000")
 assert_false(Bool(cpu_quota_us(0)))
 ```
+
+## The config of a container
+
+`config_text` gives the `config.json` of a container: the same bytes for the same `ContainerSpec` and `Placement`. A
+contained job has the hostname `localhost`, and its config never holds a memory limit.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_contain import (
+    ContainerLimits, ContainerSpec, DaemonIds, DeviceNode, EnvVar, HostMount, Isolation, Placement, SharedMount,
+    action_config, config_text,
+)
+
+var digest = "sha256:" + String("a") * 64
+var env: List[EnvVar] = [EnvVar(String("PATH"), String("/bin"))]
+var argv: List[String] = ["tool", "--flag"]
+var spec = ContainerSpec(
+    name=String("lease-1"),
+    image="docker.io/library/busybox@" + digest,
+    image_digest=digest.copy(),
+    dir=String("/scratch/lease-1"),
+    mounted_root=None,
+    cgroup_parent=String("/js.slice/actions/lease-1"),
+    isolation=Isolation.CONTAINED,
+    exec_root=String("/job/root"),
+    input_root=String("/scratch/lease-1/root"),
+    upper=String("/scratch/lease-1/upper"),
+    overlay_work=String("/scratch/lease-1/work"),
+    working_directory=String(),
+    env=env^,
+    argv=argv^,
+    limits=ContainerLimits(pids=101, shm_mib=102, nofile=103, nproc=104, run_mib=106),
+    shared=List[SharedMount](),
+    mounts=List[HostMount](),
+    devices=List[DeviceNode](),
+    fuse=False,
+    fuse_device=False,
+    listen_ports=List[UInt16](),
+)
+var placement = Placement(
+    rootfs=String("/scratch/oci-images/aaaa/rootfs"),
+    cgroup=String("/js.slice/actions/lease-1"),
+    ids=DaemonIds(990, 991, 100000, 200000),
+    arch=String("amd64"),
+    init=String("/scratch/oci-bin/js-init"),
+    init_dest=String("/dev/js-init"),
+    route_wait_secs=0,
+)
+assert_equal(action_config(spec, placement).hostname.value(), "localhost")
+var text = config_text(spec, placement)
+assert_equal(text, config_text(spec, placement))
+assert_false('"memory.max"' in text)
+```
+
+## The `crun` command of a lease
+
+`CrunDriver.run_arguments` is the argument list of the `crun` that runs a lease's container: the lease's own state
+directory and log, and its bundle.
+
+<!-- mojo-hidden from std.testing import assert_equal -->
+```mojo
+from js_contain import CrunDriver
+
+var args = CrunDriver("/usr/bin/crun").run_arguments("/scratch/lease-1", "js-0123456789abcdef-r1")
+assert_equal(len(args), 10)
+assert_equal(args[1], "/scratch/lease-1/crun")
+assert_equal(args[3], "/scratch/lease-1/crun.log")
+assert_equal(args[6], "run")
+assert_equal(args[8], "/scratch/lease-1/bundle")
+assert_equal(args[9], "js-0123456789abcdef-r1")
+```

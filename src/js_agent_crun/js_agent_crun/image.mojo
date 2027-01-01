@@ -233,7 +233,8 @@ def parse_config(text: String) raises ImageError -> ImageConfig:
     arguments and the environment.
 
     Raises:
-        `ImageError`: the text is not a config, an `Env` entry is not
+        `ImageError`: the text is not a config (`rootfs.diff_ids` is missing or
+        is not a list among the ways), an `Env` entry is not
         `NAME=value`, a value holds a NUL byte, or the working directory has a
         `..` part.
     """
@@ -258,6 +259,8 @@ def parse_config(text: String) raises ImageError -> ImageConfig:
                 why = "rootfs is missing"
             elif not doc.get("rootfs").has("diff_ids"):
                 why = "rootfs has no diff_ids"
+            elif not doc.get("rootfs").get("diff_ids").is_array():
+                why = "rootfs.diff_ids is not a list"
     except e:
         why = String(e)
     if why.byte_length() > 0:
