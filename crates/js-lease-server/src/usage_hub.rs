@@ -28,6 +28,7 @@ use js_usage::{Beat, BeatLoad, DroppedReadings, Flushed, NoKeys, UsageHub};
 use tracing::{error, info, warn};
 
 use crate::clock::SharedClock;
+use crate::store::names::USAGE;
 use crate::usage::{
     HostLimits, KeyProfile, NodeRow, ProfileCurves, ProfileKey, UsageFault, UsageSink,
 };
@@ -111,7 +112,7 @@ impl Usage {
     /// the first tick and when the day changes. A failure is counted and logged.
     pub(crate) async fn tick(&self) {
         let (hub, now) = (Arc::clone(&self.hub), self.now_minute());
-        let ticked = blocking(move || hub.tick(now)).await;
+        let ticked = blocking(move || js_state::named(USAGE, || hub.tick(now))).await;
         if let Some(flushed) = ticked.flush {
             report(flushed);
         }
@@ -123,7 +124,7 @@ impl Usage {
     /// The flush at shutdown, whatever the schedule says.
     pub(crate) async fn finish(&self) {
         let (hub, now) = (Arc::clone(&self.hub), self.now_minute());
-        let flushed = blocking(move || hub.finish(now)).await;
+        let flushed = blocking(move || js_state::named(USAGE, || hub.finish(now))).await;
         report(flushed);
     }
 

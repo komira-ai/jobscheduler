@@ -27,6 +27,7 @@ use crate::agent_state::BindingStore;
 use crate::error::StartupError;
 use crate::host_lane::on_host_lane;
 use crate::job_store::ServerJobs;
+use crate::store::names::TAINTS;
 use crate::util::blocking;
 
 impl Agents {
@@ -57,9 +58,12 @@ impl Agents {
             .collect();
         let this = Arc::clone(self);
         let dropped = blocking(move || {
-            this.jobs
-                .as_ref()
-                .map_or(Ok(()), |jobs| jobs.drop_taints(&kept))
+            let dropped = || {
+                this.jobs
+                    .as_ref()
+                    .map_or(Ok(()), |jobs| jobs.drop_taints(&kept))
+            };
+            js_state::named(TAINTS, dropped)
         })
         .await;
         if let Err(error) = dropped {

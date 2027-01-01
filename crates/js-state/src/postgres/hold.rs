@@ -13,11 +13,12 @@
 //! granted, and as the transaction ends; a decided claim, which takes the head when it opens and
 //! again (already holding it) at its tail, is timed from the first.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use super::PostgresStore;
-use crate::clock::Clock;
+use crate::clock::{Clock, StoreTime};
 use crate::named::TxnName;
 
 /// The longest a transaction holds the commit head before its end logs a WARN line. A healthy
@@ -58,13 +59,122 @@ pub struct HeadHolds {
     pub sum: Duration,
 }
 
+/// The process's monotonic clock, its origin when the store was opened.
+struct Steady(Instant);
+
+impl Clock for Steady {
+    fn now(&self) -> StoreTime {
+        StoreTime::from_duration(self.0.elapsed())
+    }
+}
+
+/// The holds of one name: how many fell in each bucket (the last above every bound) and their sum.
+#[derive(Default)]
+struct Tally {
+    counts: [u64; HOLD_BOUNDS.len() + 1],
+    sum: Duration,
+}
+
+/// When a transaction asked for the commit head and when it was granted, by the hold clock.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Held {
+    pub asked: StoreTime,
+    pub got: StoreTime,
+}
+
+/// What a transaction did, for the line of a slow hold.
+pub(super) struct Done {
+    /// The keys it locked or wrote.
+    pub keys: usize,
+    /// The puts it wrote.
+    pub writes: usize,
+    /// The deletes and expiries it wrote.
+    pub deletes: usize,
+    /// The rows its statements returned.
+    pub rows: u64,
+}
+
+/// The store's hold clock and its histograms.
+pub(super) struct Holds {
+    clock: Arc<dyn Clock>,
+    tallies: Mutex<BTreeMap<TxnName, Tally>>,
+}
+
+impl Default for Holds {
+    /// Nothing counted yet, timed by the process's monotonic clock.
+    fn default() -> Holds {
+        Holds {
+            clock: Arc::new(Steady(Instant::now())),
+            tallies: Mutex::default(),
+        }
+    }
+}
+
+impl Holds {
+    /// The hold clock now.
+    pub(super) fn now(&self) -> StoreTime {
+        self.clock.now()
+    }
+
+    /// The transaction `name` that held the head as `held` says ends now, having done what
+    /// `done` says (asked only for a slow hold): counts its hold and, past [`SLOW_HOLD`], logs it.
+    pub(super) fn ended(&self, name: TxnName, held: Held, done: impl FnOnce() -> Done) {
+        let hold = self.clock.now().since(held.got);
+        let slot = HOLD_BOUNDS.iter().position(|bound| hold <= *bound);
+        {
+            let mut tallies = self.tallies.lock().unwrap_or_else(PoisonError::into_inner);
+            let tally = tallies.entry(name).or_default();
+            tally.counts[slot.unwrap_or(HOLD_BOUNDS.len())] += 1;
+            tally.sum = tally.sum.saturating_add(hold);
+        }
+        if hold > SLOW_HOLD {
+            let done = done();
+            tracing::warn!(
+                txn = name.as_str(),
+                keys = done.keys,
+                writes = done.writes,
+                deletes = done.deletes,
+                rows = done.rows,
+                held_ms = millis(hold),
+                waited_ms = millis(held.got.since(held.asked)),
+                "a transaction held the state store's commit head for longer than a second; \
+                 every other writer waited for it"
+            );
+        }
+    }
+
+    /// Each name's holds, in name order.
+    fn read(&self) -> Vec<HeadHolds> {
+        let tallies = self.tallies.lock().unwrap_or_else(PoisonError::into_inner);
+        let read = tallies.iter().map(|(name, tally)| {
+            let mut seen = 0;
+            let buckets = HOLD_BOUNDS.iter().zip(&tally.counts).map(|(bound, count)| {
+                seen += count;
+                (*bound, seen)
+            });
+            HeadHolds {
+                name: *name,
+                buckets: buckets.collect(),
+                count: tally.counts.iter().sum(),
+                sum: tally.sum,
+            }
+        });
+        read.collect()
+    }
+}
+
+/// `d` in whole milliseconds, saturating.
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 impl PostgresStore {
     /// Times the holds of the commit head by `clock` instead of the process's monotonic clock.
     /// For tests: a clock the test moves makes a hold as long as it says.
     #[doc(hidden)]
     #[must_use]
-    pub fn with_hold_clock(self, clock: Arc<dyn Clock>) -> PostgresStore {
-        drop(clock);
+    pub fn with_hold_clock(mut self, clock: Arc<dyn Clock>) -> PostgresStore {
+        self.holds.clock = clock;
         self
     }
 
@@ -72,6 +182,6 @@ impl PostgresStore {
     /// one entry for each name a transaction that took the head was opened under, in name order.
     #[must_use]
     pub fn head_holds(&self) -> Vec<HeadHolds> {
-        Vec::new()
+        self.holds.read()
     }
 }

@@ -35,6 +35,7 @@ use js_scaler::Phase;
 use tracing::{debug, warn};
 
 use super::{Call, Core};
+use crate::store::names::SCALER;
 
 /// Where the scaler is with the provider's stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +160,6 @@ fn read(core: &Weak<Core>, mut stream: EventStream) {
         let Some(core) = core.upgrade() else {
             return;
         };
-        core.notice(notice);
+        js_state::named(SCALER, || core.notice(notice));
     }
 }

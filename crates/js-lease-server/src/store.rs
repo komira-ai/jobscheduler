@@ -32,7 +32,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 
-use js_state::postgres::{Listener, PostgresConfig, PostgresStore, reach};
+use js_state::postgres::{HeadHolds, Listener, PostgresConfig, PostgresStore, reach};
 use js_state::sqlite::{Options, SqliteStore};
 use js_state::{Clock, LockRefused, Store, SystemClock, WriterLock, WriterTarget};
 use tracing::info;
@@ -44,6 +44,7 @@ use crate::ticker::{Tick, Ticker};
 use crate::util::blocking;
 
 mod import;
+pub(crate) mod names;
 
 /// The store the server keeps its state in, open.
 pub(crate) struct ServerStore {
@@ -212,6 +213,14 @@ impl ServerStore {
             statements: store.statements(),
             threads: store.threads_started(),
         })
+    }
+
+    /// How long the store's transactions of each name held its commit head
+    /// ([`PostgresStore::head_holds`]); none for SQLite, which has no such head.
+    pub(crate) fn head_holds(&self) -> Vec<HeadHolds> {
+        self.postgres
+            .as_ref()
+            .map_or_else(Vec::new, |store| store.head_holds())
     }
 
     /// A listener of the notices the servers of a shared store (Postgres) send on the job

@@ -51,6 +51,7 @@ use crate::agents::Agents;
 use crate::api::{Shared, authenticate};
 use crate::job_loss::{self, Settlement};
 use crate::job_store::ServerJobs;
+use crate::store::names::ABSENT_SETTLE;
 use crate::wire::ApiError;
 
 /// The route, behind the client token, over the job tables and the meter of `agents`.
@@ -77,7 +78,8 @@ async fn settle(
     let host = HostId::new(&host).map_err(|_| unknown())?;
     let asked = host.clone();
     let settled = crate::util::blocking(move || {
-        job_loss::settle_absent(&jobs, &asked, agents.meter().sink())
+        let settle = || job_loss::settle_absent(&jobs, &asked, agents.meter().sink());
+        js_state::named(ABSENT_SETTLE, settle)
     })
     .await;
     let lost = match settled {

@@ -62,6 +62,7 @@ use crate::agents::{Agents, taints};
 use crate::host_starts::{self, StartSign};
 use crate::job_store::ServerJobs;
 use crate::metrics::MetricsSink;
+use crate::store::names::{HEARTBEAT_ROW, HELLO_ROW};
 use crate::util::blocking;
 
 /// Puts what the store holds of `host` into the registry before its hello is judged, its
@@ -191,8 +192,8 @@ pub(super) async fn hello_row(
     let this = Arc::clone(agents);
     let (named, said, mut answer) = (host.clone(), hello.clone(), welcome.clone());
     let written = blocking(move || {
-        let recorded = record_hello(&this, &named, &said, &mut answer);
-        recorded.map(|()| answer)
+        let hello = || record_hello(&this, &named, &said, &mut answer);
+        js_state::named(HELLO_ROW, hello).map(|()| answer)
     })
     .await;
     match written {
@@ -301,19 +302,21 @@ pub(super) async fn beat_row(
     // them over its own (`js_agent_wire::swap_claim`), so every server reads them from the row.
     let (swap_bytes, zswap) = (heartbeat.swap_bytes, heartbeat.zswap);
     let beat = blocking(move || {
-        jobs.beat_node_with(&named, epoch, seq, |record| {
-            let claim = record.claim.as_ref();
-            let after = claim.and_then(|claim| swap_claim(claim, swap_bytes, zswap));
-            let swapped = after.as_ref().and(swap_bytes);
-            NodeBeat {
-                state: NodeState {
-                    phase,
-                    load,
-                    ..record.state.clone()
-                },
-                claim: after.or_else(|| record.claim.clone()),
-                swap_bytes: swapped.or(record.swap_bytes),
-            }
+        js_state::named(HEARTBEAT_ROW, || {
+            jobs.beat_node_with(&named, epoch, seq, |record| {
+                let claim = record.claim.as_ref();
+                let after = claim.and_then(|claim| swap_claim(claim, swap_bytes, zswap));
+                let swapped = after.as_ref().and(swap_bytes);
+                NodeBeat {
+                    state: NodeState {
+                        phase,
+                        load,
+                        ..record.state.clone()
+                    },
+                    claim: after.or_else(|| record.claim.clone()),
+                    swap_bytes: swapped.or(record.swap_bytes),
+                }
+            })
         })
     })
     .await;

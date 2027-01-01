@@ -24,19 +24,27 @@
 //! Inside the transaction a written row's version is a provisional one, below zero, that no
 //! precondition can name; the revisions a transaction reports are settled by its tail
 //! ([`Revs`]).
+//!
+//! A transaction that took the head tells the store's [`Holds`] how long it held it as it ends,
+//! committed or rolled back, under the name its caller opened it with ([`crate::named()`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use postgres::Error;
 
+use super::hold::{Done, Held, Holds};
 use super::session::{Pooled, Session};
 use super::{Fail, Flaw};
+use crate::named::{self, TxnName};
 use crate::{Commit, Cond, Conflict, Op, Revision, Txn};
 
 const KIND_PUT: i16 = 0;
 const KIND_DELETE: i16 = 1;
 const KIND_EXPIRE: i16 = 2;
+
+/// The statement that takes the commit head.
+const LOCK_HEAD: &str = "LOCK TABLE head IN SHARE UPDATE EXCLUSIVE MODE";
 
 /// Whether a transaction takes the commit head when it opens, before it locks any key, rather
 /// than only at its tail: a decided claim always does, and any other transaction does on the
@@ -122,15 +130,24 @@ pub(super) struct Tx<'p> {
     /// trimmed.
     kept: bool,
     open: bool,
+    /// The name the caller opened the transaction under.
+    name: TxnName,
+    /// Where the transaction's hold of the commit head is told as it ends.
+    holds: &'p Holds,
+    /// When the transaction asked for the commit head and was granted it, once it holds it.
+    held: Option<Held>,
+    /// How many rows its statements returned.
+    rows: u64,
 }
 
 impl<'p> Tx<'p> {
     /// Opens a transaction, which takes the commit head at once ([`Tx::hold_head`]) when
     /// `head_first` says so. `over` is an injected clock reading, or `None` for the
-    /// database's own clock.
+    /// database's own clock. Its hold of the head is told to `holds` under the name set on this
+    /// thread ([`crate::named()`]).
     pub(super) fn begin(
         mut session: Pooled<'p>,
-        over: Option<i64>,
+        (over, holds): (Option<i64>, &'p Holds),
         flaw: Flaw,
         head_first: HeadFirst,
     ) -> Result<Tx<'p>, Fail> {
@@ -150,6 +167,10 @@ impl<'p> Tx<'p> {
             writes: Vec::new(),
             kept: false,
             open: true,
+            name: named::current(),
+            holds,
+            held: None,
+            rows: 0,
         };
         let s: &mut Session = &mut tx.session;
         tx.now = s.client.query_one(&s.st.now, &[&over])?.get(0);
@@ -176,13 +197,38 @@ impl<'p> Tx<'p> {
     /// the wait: until this transaction ends no other transaction's writes commit, so what it
     /// reads without a lock ([`Tx::peek`], [`Tx::read_prefix`]) is what its commit finds.
     pub(super) fn hold_head(&mut self) -> Result<(), Error> {
+        self.lock_head()?;
         let s: &mut Session = &mut self.session;
-        s.client
-            .batch_execute("LOCK TABLE head IN SHARE UPDATE EXCLUSIVE MODE")?;
         self.now = self
             .now
             .max(s.client.query_one(&s.st.now, &[&self.over])?.get(0));
         Ok(())
+    }
+
+    /// Takes the commit head, noting when it was asked for and granted; a transaction that holds
+    /// it already keeps the times of its first.
+    fn lock_head(&mut self) -> Result<(), Error> {
+        let asked = self.holds.now();
+        self.session.client.batch_execute(LOCK_HEAD)?;
+        let got = self.holds.now();
+        self.held = self.held.or(Some(Held { asked, got }));
+        Ok(())
+    }
+
+    /// What the transaction did, for the line of a slow hold.
+    fn done(&self) -> Done {
+        let writes = self.writes.iter().filter(|w| w.kind == KIND_PUT).count();
+        Done {
+            keys: self.cache.len(),
+            writes,
+            deletes: self.writes.len() - writes,
+            rows: self.rows,
+        }
+    }
+
+    /// Counts `n` rows a statement returned.
+    fn returned(&mut self, n: usize) {
+        self.rows = self.rows.saturating_add(n as u64);
     }
 
     /// Whether the commit makes anything durable.
@@ -212,8 +258,8 @@ impl<'p> Tx<'p> {
                 taken: Vec::new(),
             },
             _ => {
-                s.client
-                    .batch_execute("LOCK TABLE head IN SHARE UPDATE EXCLUSIVE MODE")?;
+                self.lock_head()?;
+                let s: &mut Session = &mut self.session;
                 let top: i64 = s.client.query_one(&s.st.head_move, &[&count])?.get(0);
                 let base = top - count;
                 Revs {
@@ -317,6 +363,7 @@ impl<'p> Tx<'p> {
                 true => Vec::new(),
                 false => s.client.query(&s.st.load, &[&wanted, &self.over])?,
             };
+            self.returned(reserved.len() + rows.len());
             for key in &wanted {
                 self.cache.insert((*key).to_owned(), None);
             }
@@ -366,6 +413,7 @@ impl<'p> Tx<'p> {
             .iter()
             .map(|row| row.get(0))
             .collect();
+        self.returned(keys.len());
         for key in &keys {
             self.expire(key);
         }
@@ -399,6 +447,7 @@ impl<'p> Tx<'p> {
             &s.st.claim_waiting
         };
         let rows = statement.query(&mut s.client, prefix, &[&now, &limit])?;
+        self.returned(rows.len());
         Ok(rows
             .iter()
             .map(|row| (row.get(0), Row::from_row(row, 1)))
@@ -411,6 +460,7 @@ impl<'p> Tx<'p> {
         let now = self.now;
         let s: &mut Session = &mut self.session;
         let rows = s.client.query(&s.st.claim_keys, &[&keys, &now])?;
+        self.returned(rows.len());
         let rows: Vec<(String, Row)> = rows
             .iter()
             .map(|row| (row.get(0), Row::from_row(row, 1)))
@@ -428,6 +478,7 @@ impl<'p> Tx<'p> {
         let now = Some(self.now);
         let s: &mut Session = &mut self.session;
         let row = s.client.query_opt(&s.st.get, &[&key, &now])?;
+        self.returned(usize::from(row.is_some()));
         Ok(row.map(|row| Row::from_row(&row, 0)))
     }
 
@@ -437,6 +488,7 @@ impl<'p> Tx<'p> {
         let now = Some(self.now);
         let s: &mut Session = &mut self.session;
         let rows = s.st.scan.query(&mut s.client, prefix, &[&now])?;
+        self.returned(rows.len());
         Ok(rows
             .iter()
             .map(|row| (row.get(0), Row::from_row(row, 1)))
@@ -524,9 +576,14 @@ pub(super) fn keys_of(batch: &[Txn]) -> Vec<&str> {
 }
 
 impl Drop for Tx<'_> {
+    /// Rolls back a transaction still open, then tells the store how long it held the head, if
+    /// it took it: a commit ([`Tx::commit`]) has ended by now, so its hold includes its flush.
     fn drop(&mut self) {
         if self.open && self.session.client.batch_execute("ROLLBACK").is_err() {
             self.session.broken = true;
+        }
+        if let Some(held) = self.held {
+            self.holds.ended(self.name, held, || self.done());
         }
     }
 }
