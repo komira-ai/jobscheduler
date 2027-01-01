@@ -143,6 +143,25 @@ assert_equal(metrics.brake_hosts(), 0)
 assert_equal(RetryOutcome.HostLost.label(), "host-lost")
 ```
 
+## A sink that serves `/metrics`
+
+`PassMetrics.serving` counts into a `js_server_metrics.Recorder`, the one a scrape writes, and keeps no list of the events (a
+default `PassMetrics()` keeps them for a test to read back).
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_server_metrics import Recorder
+from js_server_passes import PassMetrics, RetryOutcome
+
+var recorder = Recorder()
+var metrics = PassMetrics.serving(recorder)
+metrics.job_retried(RetryOutcome.Memory)
+assert_equal(metrics.retried_count(RetryOutcome.Memory), 0)
+var text = String()
+recorder.write(text)
+assert_true('\njs_job_retries_total{outcome="memory"} 1\n' in text)
+```
+
 ## How long a job may wait
 
 `JobLimits` holds the time rules of the job pass in nanoseconds: a queued job waits an hour, a placed job has fifteen

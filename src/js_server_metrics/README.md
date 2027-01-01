@@ -58,3 +58,52 @@ assert_equal(seconds_ns(90_064_000_000), "90.064")
 assert_equal(seconds_us(3_080_000), "3.08")
 assert_equal(decimal(2500), "2.5")
 ```
+
+## A histogram and a tally
+
+A `Histogram` takes durations in nanoseconds into its buckets and writes its family with the cumulative counts and the sum in
+seconds. A `Tally` counts by a key of one or two texts, sorted by the key's bytes.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_server_metrics import Histogram, Tally, queue_wait_bounds
+
+var histogram = Histogram(queue_wait_bounds())
+histogram.observe(2_000_000_000)
+histogram.observe(4_000_000_000)
+assert_equal(histogram.count(), 2)
+var text = String()
+histogram.write(text, "js_example_seconds", "An example.")
+assert_true('\njs_example_seconds_bucket{le="5"} 2\n' in text)
+assert_true("\njs_example_seconds_sum 6\n" in text)
+assert_true("\njs_example_seconds_count 2\n" in text)
+
+var tally = Tally()
+tally.add("b", "", 1)
+tally.add("a", "x", 2)
+tally.add("a", "x", 3)
+assert_equal(tally.get("a", "x"), 5)
+assert_equal(tally.get("c", ""), 0)
+assert_equal(len(tally), 2)
+```
+
+## The server's own work, the build and the process
+
+`write_work`, `write_build` and `write_process` append the families a scrape ends with. The process figures are read from a
+procfs root (`PROCFS` for the running process; the tests write a scratch one).
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_server_metrics import Build, HeadHolds, Process, Work, write_build, write_process, write_work
+from js_server_metrics.testing import known_procfs
+
+var work = Work(7, 2, None, List[HeadHolds]())
+var text = String()
+write_work(text, work)
+write_build(text, Build("1.2.3", "0123abc"))
+write_process(text, Process.start(known_procfs()).read())
+assert_true("\njs_blocking_tasks_total 7\n" in text)
+assert_true("\njs_queue_status_writes_total 2\n" in text)
+assert_true('\njs_build_info{version="1.2.3",commit="0123abc"} 1\n' in text)
+assert_true("\nprocess_open_fds 3\n" in text)
+```

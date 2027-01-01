@@ -32,6 +32,10 @@
 #   hold (`brake_passes`, `brake_hosts`).
 # - `job_ended` works out the labels of the end from the job's record
 #   (`end_labels`, `memory_labels` of ends.rs) and tells the recorder those.
+#   Rust's `counting_ends` makes the job store call it at each commit that ends
+#   a job; the Mojo job store keeps the ends in an `EndRecorder`
+#   (`JobStore.tell_ends`), and `count_ends` takes them from it into the
+#   recorder.
 # - The methods of the trait that the passes of this package never call are
 #   told to the recorder directly, by the code that makes them (the job
 #   service, the agent service, the scaler's shell and the delivery of
@@ -44,7 +48,7 @@ from std.memory import ArcPointer
 
 from sync import SpinMutex
 
-from js_jobs import JobRecord, JobState, ResultReason, StartFailure
+from js_jobs import EndRecorder, JobRecord, JobState, ResultReason, StartFailure
 from js_server_metrics import MemoryEnd, Recorder, RetryOutcome, StreakChange
 from js_server_metrics.recorder_cells import failure_codes
 from js_types import HostId, Os
@@ -281,6 +285,16 @@ struct PassMetrics(Copyable, Movable):
         self._recorder.job_ended(
             labels[0], labels[1], memory_end(job, ResultReason.HostMemory), memory_end(job, ResultReason.Memory)
         )
+
+    def count_ends(self, ends: EndRecorder):
+        """Counts, as `job_ended` does, each job the job store told `ends` it
+        ended (`JobStore.tell_ends`) since the last call, and forgets them: the
+        job store's own hook of Rust's `counting_ends`, which a scrape or a tick
+        of the server calls, so that the recorder of the job store holds only
+        the ends of one period."""
+        var told = ends.take_told()
+        for i in range(len(told)):
+            self.job_ended(told[i])
 
     def host_start_streak(self, host: HostId, change: StreakChange):
         """`host`'s start streak changed as `change` says."""

@@ -221,6 +221,32 @@ struct FakeAgent(Copyable, Movable):
         )
         _ = self.held.insert(id.copy(), job^)
 
+    def end_naming(
+        mut self,
+        id: String,
+        outcome: Outcome,
+        exit_code: Optional[Int32],
+        detail: Optional[String],
+    ):
+        """The held job `id` ends with `outcome` and `exit_code`, its result
+        giving the refusal code `detail`."""
+        self.end(id, outcome, exit_code)
+        var job = self.held.get(id).value().copy()
+        var ended = job.result.value().copy()
+        ended.detail = detail.copy()
+        job.result = Optional[JobResult](ended^)
+        _ = self.held.insert(id.copy(), job^)
+
+    def end_for_host_memory(mut self, id: String, outcome: Outcome, exit_code: Optional[Int32]):
+        """The held job `id` ends with `outcome` and `exit_code`, its result
+        saying the kernel ended it for its host's memory."""
+        self.end(id, outcome, exit_code)
+        var job = self.held.get(id).value().copy()
+        var ended = job.result.value().copy()
+        ended.host_memory = True
+        job.result = Optional[JobResult](ended^)
+        _ = self.held.insert(id.copy(), job^)
+
     def heartbeat(
         self, epoch: UInt64, session: String, seq: Optional[UInt64]
     ) -> Heartbeat:

@@ -71,3 +71,46 @@ assert_equal(String(StartupError.at("server.listen", "required")), "server.liste
 assert_equal(String(StartupError.new("--tick", "must be a positive duration")), "--tick: must be a positive duration")
 assert_equal(EXIT_REFUSED, 2)
 ```
+
+## The store file the update hook reads
+
+The hook runs as root and reads the server's store file as it is, not as the server's own start reads it.
+`read_hook_store_file` gives the bytes of an owner-only regular file (at most `HOOK_STORE_MAX` of them), or refuses with
+the system's words and never the content. `hook_store_target` reads the one line of those bytes into a `HookStore`: a
+`sqlite:` file (the hook only probes it) or a Postgres URL, left for the hook's own package to parse.
+
+```mojo module
+from std.testing import assert_equal, assert_true
+from std.tempfile import mkdtemp
+from js_config.secret import read_hook_store_file
+from js_config.store import HookStore, hook_store_target
+
+
+def why_refused(path: String) -> String:
+    try:
+        _ = read_hook_store_file(path)
+    except e:
+        return e.reason.copy()
+    return String("accepted")
+
+
+def main() raises:
+    assert_equal(why_refused(mkdtemp() + "/store"), "No such file or directory (os error 2)")
+
+    var sqlite = List[UInt8]()
+    sqlite.extend("sqlite:/var/lib/js/state.db\n".as_bytes())
+    var target = hook_store_target(sqlite, "/etc/js/store")
+    assert_true(target.is_sqlite)
+    assert_equal(target.value, "/var/lib/js/state.db")
+
+    var postgres = List[UInt8]()
+    postgres.extend("postgres://svc@db.example/state\n".as_bytes())
+    assert_true(hook_store_target(postgres, "/etc/js/store") == HookStore(False, "postgres://svc@db.example/state"))
+
+    var refused = False
+    try:
+        _ = hook_store_target(List[UInt8](), "/etc/js/store")
+    except e:
+        refused = e.flag == "--store"
+    assert_true(refused)
+```

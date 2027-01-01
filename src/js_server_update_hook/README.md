@@ -63,3 +63,44 @@ assert_equal(
     '{"class":"release","detail":"/healthz answered 503","promotion_pending":false,"reason":"not_serving","reversible":true}',
 )
 ```
+
+## The verb as the process runs it
+
+The program asks `is_verb` of its whole command line (its name first) before it reads a flag. `run` takes the steps from a
+`StepHost` and writes the last line to one output and the words for a person to another; `run_machine` is the same over this
+machine's ports, writing to standard output and standard error. A command line no step can be run from ends with status 1 and
+a `bad_args` line.
+
+```mojo module
+from std.testing import assert_equal, assert_false, assert_true
+from js_server_update_hook.args import Invocation
+from js_server_update_hook.done import Done
+from js_server_update_hook.params import Params
+from js_server_update_hook.verb import StepHost, StringOutput, is_verb, run
+
+
+struct NoSteps(StepHost):
+    def __init__(out self):
+        pass
+
+    def step(mut self, invocation: Invocation, params: Params) -> Done:
+        return Done.success()
+
+
+def main() raises:
+    var serve = List[String]()
+    serve.append("js-lease-server")
+    assert_false(is_verb(serve))
+
+    var args = List[String]()
+    args.append("js-lease-server")
+    args.append("update-hook")
+    args.append("--unit=js.service")
+    assert_true(is_verb(args))
+    var out = StringOutput()
+    var err = StringOutput()
+    var host = NoSteps()
+    assert_equal(run(args, out, err, host), 1)
+    assert_true('"reason":"bad_args"' in out.text)
+    assert_true(err.text.startswith("js-lease-server update-hook: "))
+```

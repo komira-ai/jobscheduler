@@ -4,7 +4,10 @@
 #
 # Ported from the test of crates/js-lease-server/src/metrics/work.rs
 # (`the_work_is_written_with_the_store_families_only_over_postgres`) and
-# build_tests.rs (`the_build_is_one_sample_of_1_with_its_version_and_commit`).
+# build_tests.rs (`the_build_is_one_sample_of_1_with_its_version_and_commit` and
+# `this_program_names_a_commit_that_is_never_empty`, the latter over the commit a
+# build that knows none names: Rust fixes the program's own commit when it is
+# compiled, and the Mojo program gives the text it was started with).
 # =============================================================================
 
 from std.testing import assert_equal, assert_true
@@ -97,7 +100,17 @@ def test_the_build_is_one_sample_of_1_with_its_version_and_commit() raises:
     assert_true(not (Build("1", "a") == Build("2", "a")))
 
 
+def test_this_program_names_a_commit_that_is_never_empty() raises:
+    """The commit a build that knows none names is not empty, so a sample of the
+    build never has an empty `commit` label."""
+    assert_true(len(UNKNOWN_COMMIT.as_bytes()) > 0)
+    var out = String()
+    write_build(out, Build("1.2.3", UNKNOWN_COMMIT))
+    assert_true(out.endswith('js_build_info{version="1.2.3",commit="unknown"} 1\n'))
+
+
 def main() raises:
     test_the_work_is_written_with_the_store_families_only_over_postgres()
     test_the_build_is_one_sample_of_1_with_its_version_and_commit()
+    test_this_program_names_a_commit_that_is_never_empty()
     print("test_work: PASS")
