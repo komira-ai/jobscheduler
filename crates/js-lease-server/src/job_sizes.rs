@@ -167,26 +167,9 @@ pub(crate) fn begin(
 fn load(
     placer: &SchedPlacer,
     jobs: &ServerJobs,
-    pause: &dyn Fn(Duration),
+    _pause: &dyn Fn(Duration),
 ) -> Result<Option<LoadedSizes>, JobStoreError> {
-    let mut wait = FIRST_PAUSE;
-    let mut tries = 1;
-    loop {
-        match placer.load_sizes(jobs) {
-            Err(error) if tries < LOAD_TRIES && busy(&error) => {
-                warn!(
-                    %error,
-                    tries,
-                    wait_secs = wait.as_secs(),
-                    "the job sizes kept in the store were not read: the store is busy, they are read again"
-                );
-                pause(wait);
-                wait = wait.saturating_mul(2);
-                tries += 1;
-            }
-            read => return read,
-        }
-    }
+    placer.load_sizes(jobs)
 }
 
 /// Whether `error` is the store's that a later call can get past: too busy to answer now, or
