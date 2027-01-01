@@ -23,6 +23,7 @@ mojo_library(
         "//src/js_jobs:js_jobs",
         "//src/js_jobs_suite:js_jobs_suite",
         "//src/js_proto:js_proto",
+        "//src/js_server_metrics:js_server_metrics",
         "//src/js_server_passes:js_server_passes",
         "//src/js_state:js_state",
         "//src/js_state_conformance:js_state_conformance",

@@ -311,6 +311,41 @@ struct HostFiles(SecretFiles, Copyable, Movable):
         return String(unsafe_from_utf8=Span(content))
 
 
+comptime HOOK_STORE_MAX: Int = 64 * 1024
+"""The most bytes of the store file the update hook reads: one line."""
+
+comptime HOOK_STORE_NOT_PRIVATE = "must be a regular file that only its owner can read or write"
+"""Why the update hook refuses a store file that is not owner-only."""
+
+
+def read_hook_store_file(path: String) raises BadValue -> List[UInt8]:
+    """The bytes of the store file at `path` as the update hook reads it (the
+    port of `read_store_file` of crates/js-lease-server/src/update_hook/
+    machine.rs): a regular file (a link is followed) that only its owner can
+    read or write (no group or other permission bit), of which at most
+    `HOOK_STORE_MAX` bytes are read. Unlike `SecretFiles.read_private`, the
+    owner may be any user: the hook runs as root and the server as its own
+    user. The reason is the system's words (`No such file or directory (os
+    error 2)`) or `HOOK_STORE_NOT_PRIVATE`; it never holds the content, and the
+    caller names the path."""
+    var facts = _facts(path)
+    if not facts.found:
+        raise BadValue(_os_error(facts.errno))
+    if not _can_read(path):
+        raise BadValue(_os_error(_EACCES))
+    if not facts.is_file or (facts.mode & 0o077) != 0:
+        raise BadValue(String(HOOK_STORE_NOT_PRIVATE))
+    var bytes = _read_bytes(path)
+    if not bytes:
+        raise BadValue(_os_error(_errno_of(path)))
+    var content = bytes.take()
+    if len(content) <= HOOK_STORE_MAX:
+        return content^
+    var kept = List[UInt8]()
+    kept.extend(Span(content)[0:HOOK_STORE_MAX])
+    return kept^
+
+
 struct Token(Copyable, Movable, Equatable, Writable):
     """The bearer token: printable ASCII, at least 32 bytes. It is never
     printed."""

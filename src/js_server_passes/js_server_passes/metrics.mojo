@@ -10,11 +10,14 @@
 # `unknown_listing_guarded`), `RetryOutcome` and `StreakChange`.
 #
 # Every pass takes a `PassMetrics` and tells it of each event as Rust tells its
-# `&dyn MetricsSink`. A `PassMetrics` records every event it is told of, in the
-# order told, and keeps them for the readers (`lost`, `retried`, `failures`,
-# ...): a test reads what a pass counted, and the `/metrics` rendering that
-# step J32 ports reads the same lists. A copy of a `PassMetrics` is a handle on
-# the same record, as a copy of `PlaceLog` is.
+# `&dyn MetricsSink`. A `PassMetrics` forwards every event to a `Recorder`
+# (js_server_metrics), which the `/metrics` text is written from. A
+# `PassMetrics()` also records each event it is told of, in the order told, and
+# keeps them for the readers (`lost`, `retried`, `failures`, ...): a test reads
+# what a pass counted. A `PassMetrics.serving(recorder)` forwards only and keeps
+# no list, so a server that runs for long holds counters and nothing that grows.
+# A copy of a `PassMetrics` is a handle on the same record, as a copy of
+# `PlaceLog` is.
 #
 # Differences from the Rust code:
 # - `MetricsSink` is a trait object in Rust, with a no-op default for most of
@@ -23,105 +26,28 @@
 #   concrete type: a pass that has nothing to tell its counts to is given a
 #   `PassMetrics()` that nobody reads, which is `NoMetrics`.
 # - Durations are nanoseconds (`took_ns`).
-# - The sink keeps the events themselves where the Rust `Recorder` keeps
-#   counters and histograms; the rendering of those is J32's. The brake keeps
+# - The sink forwards to the port's `Recorder` and, unless it was made with
+#   `serving`, also keeps the events themselves for the tests. The brake keeps
 #   the two numbers `js_absent_brake_passes_total` and `js_absent_brake_hosts`
 #   hold (`brake_passes`, `brake_hosts`).
-# - The methods of the trait that the passes of this package never call
-#   (`job_placed`, `job_tables`, `acquire_answered`, `placement_refused`,
-#   `queue_status_written`, `callback_answered`, `submit_phase`,
-#   `agent_body_too_large`, `request_served`, `placement_pass_took`,
-#   `oldest_queued`) are not ported.
+# - `job_ended` works out the labels of the end from the job's record
+#   (`end_labels`, `memory_labels` of ends.rs) and tells the recorder those.
+# - The methods of the trait that the passes of this package never call are
+#   told to the recorder directly, by the code that makes them (the job
+#   service, the agent service, the scaler's shell and the delivery of
+#   callbacks hold the `Recorder` the server's `PassMetrics` forwards to).
+# - `RetryOutcome` and `StreakChange` are in js_server_metrics and are
+#   re-exported here.
 # =============================================================================
 
 from std.memory import ArcPointer
 
 from sync import SpinMutex
 
-from js_jobs import JobRecord, StartFailure
+from js_jobs import JobRecord, JobState, ResultReason, StartFailure
+from js_server_metrics import MemoryEnd, Recorder, RetryOutcome, StreakChange
+from js_server_metrics.recorder_cells import failure_codes
 from js_types import HostId, Os
-
-
-@fieldwise_init
-struct RetryOutcome(
-    ImplicitlyCopyable, Copyable, Movable, Equatable, Writable
-):
-    """How an attempt that retries ended: the label of
-    `js_job_retries_total`."""
-
-    var _v: UInt8
-
-    # The attempt failed to start for a cause of its host.
-    comptime StartFailed = RetryOutcome(_v=0)
-    # The attempt's host was lost.
-    comptime HostLost = RetryOutcome(_v=1)
-    # The kernel killed the attempt at its own memory limit, and the service
-    # ran the job again with more memory, outside its retry policy.
-    comptime Memory = RetryOutcome(_v=2)
-    # The kernel ended the attempt for its host's memory, which retries outside
-    # the job's retry policy.
-    comptime HostMemory = RetryOutcome(_v=3)
-
-    def __eq__(self, other: Self) -> Bool:
-        return self._v == other._v
-
-    def label(self) -> String:
-        """The outcome as the metric spells it: `start-failed`, `host-lost`,
-        `memory` or `host-memory`."""
-        if self._v == 0:
-            return String("start-failed")
-        if self._v == 1:
-            return String("host-lost")
-        if self._v == 2:
-            return String("memory")
-        return String("host-memory")
-
-    def write_to(self, mut writer: Some[Writer]):
-        """Writes the name of the outcome, as Rust's `Debug` does."""
-        if self._v == 0:
-            writer.write("StartFailed")
-        elif self._v == 1:
-            writer.write("HostLost")
-        elif self._v == 2:
-            writer.write("Memory")
-        else:
-            writer.write("HostMemory")
-
-
-@fieldwise_init
-struct StreakChange(ImplicitlyCopyable, Copyable, Movable, Equatable, Writable):
-    """What changed of a host's start streak: the label `change` of
-    `js_host_start_streak_total`."""
-
-    var _v: UInt8
-
-    # The host is held back from placement.
-    comptime HeldBack = StreakChange(_v=0)
-    # The probe job sent to the held-back host was refused.
-    comptime ProbeRefused = StreakChange(_v=1)
-    # The held-back host started a job, and takes placements again.
-    comptime Recovered = StreakChange(_v=2)
-
-    def __eq__(self, other: Self) -> Bool:
-        return self._v == other._v
-
-    def label(self) -> String:
-        """The change as the metric spells it: `held-back`, `probe-refused`
-        or `recovered`."""
-        if self._v == 0:
-            return String("held-back")
-        if self._v == 1:
-            return String("probe-refused")
-        return String("recovered")
-
-    def write_to(self, mut writer: Some[Writer]):
-        """Writes the name of the change, as Rust's `Debug` does."""
-        if self._v == 0:
-            writer.write("HeldBack")
-        elif self._v == 1:
-            writer.write("ProbeRefused")
-        else:
-            writer.write("Recovered")
 
 
 @fieldwise_init
@@ -194,6 +120,7 @@ struct _Cells(Movable):
     """What a `PassMetrics` keeps, shared by its copies, and the lock over it."""
 
     var mutex: SpinMutex
+    var keep: Bool
     var lost: Int
     var exhausted: Int
     var retried: List[RetryOutcome]
@@ -208,8 +135,9 @@ struct _Cells(Movable):
     var streaks: List[StreakTold]
     var orphans: List[OrphanTold]
 
-    def __init__(out self):
+    def __init__(out self, keep: Bool):
         self.mutex = SpinMutex()
+        self.keep = keep
         self.lost = 0
         self.exhausted = 0
         self.retried = List[RetryOutcome]()
@@ -230,10 +158,27 @@ struct PassMetrics(Copyable, Movable):
     what they told. A copy is a handle on the same record."""
 
     var _cells: ArcPointer[_Cells]
+    var _recorder: Recorder
 
     def __init__(out self):
-        """A sink with nothing told: `NoMetrics` when nobody reads it."""
-        self._cells = ArcPointer[_Cells](_Cells())
+        """A sink with nothing told, that keeps what it is told for the tests
+        to read and counts it into a recorder of its own: `NoMetrics` when
+        nobody reads it."""
+        self._cells = ArcPointer[_Cells](_Cells(True))
+        self._recorder = Recorder()
+
+    @staticmethod
+    def serving(recorder: Recorder) -> PassMetrics:
+        """A sink that counts into `recorder` and keeps no list of what it is
+        told."""
+        var out = PassMetrics()
+        out._cells = ArcPointer[_Cells](_Cells(False))
+        out._recorder = recorder.copy()
+        return out^
+
+    def recorder(self) -> Recorder:
+        """The recorder this sink counts into (a handle on the same counters)."""
+        return self._recorder.copy()
 
     # --- what the passes tell ------------------------------------------------
 
@@ -243,6 +188,7 @@ struct PassMetrics(Copyable, Movable):
         cells.mutex.lock()
         cells.lost += 1
         cells.mutex.unlock()
+        self._recorder.job_lost()
 
     def attempts_exhausted(self):
         """A job ended in a way that retries while its retry policy had no
@@ -251,29 +197,36 @@ struct PassMetrics(Copyable, Movable):
         cells.mutex.lock()
         cells.exhausted += 1
         cells.mutex.unlock()
+        self._recorder.attempts_exhausted()
 
     def job_retried(self, outcome: RetryOutcome):
         """An attempt of a job ended as `outcome` says and the job's next
         attempt was queued."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.retried.append(outcome)
+        if cells.keep:
+            cells.retried.append(outcome)
         cells.mutex.unlock()
+        self._recorder.job_retried(outcome)
 
     def start_failed(self, failure: StartFailure):
         """A job failed to start, for `failure`."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.failures.append(failure)
+        if cells.keep:
+            cells.failures.append(failure)
         cells.mutex.unlock()
+        self._recorder.start_failed(failure_codes()[Int(failure.code())])
 
     def start_refused(self, host: HostId, code: String):
         """The agent of `host` refused a job's start with the refusal code
         `code`, or with none (`code` is then `none`)."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.refused.append(RefusedStart(host.copy(), code.copy()))
+        if cells.keep:
+            cells.refused.append(RefusedStart(host.copy(), code.copy()))
         cells.mutex.unlock()
+        self._recorder.start_refused(host.as_str(), code)
 
     def job_started(self, os: Optional[Os], took_ns: UInt64):
         """A job first reached running on a host that reported `os` (nothing
@@ -281,8 +234,10 @@ struct PassMetrics(Copyable, Movable):
         `took_ns` after its placement."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.started.append(StartedJob(os.copy(), took_ns))
+        if cells.keep:
+            cells.started.append(StartedJob(os.copy(), took_ns))
         cells.mutex.unlock()
+        self._recorder.job_started(os.copy(), took_ns)
 
     def absent_brake(self, held: Int):
         """A job pass's brake on mass absence held `held` hosts, 0 when it did
@@ -294,6 +249,7 @@ struct PassMetrics(Copyable, Movable):
             cells.brake_passes += 1
         cells.brake_hosts = held
         cells.mutex.unlock()
+        self._recorder.absent_brake(held)
 
     def store_write_failed(self):
         """A pass the server made over the job tables failed, so its write did
@@ -302,36 +258,48 @@ struct PassMetrics(Copyable, Movable):
         cells.mutex.lock()
         cells.store_write_failures += 1
         cells.mutex.unlock()
+        self._recorder.store_write_failed()
 
     def job_pass_took(self, took_ns: UInt64):
         """A job pass took `took_ns`."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.pass_took.append(took_ns)
+        if cells.keep:
+            cells.pass_took.append(took_ns)
         cells.mutex.unlock()
+        self._recorder.job_pass_took(took_ns)
 
     def job_ended(self, job: JobRecord):
         """A commit of the job store ended `job`, as the record it wrote
         says."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.ended.append(job.copy())
+        if cells.keep:
+            cells.ended.append(job.copy())
         cells.mutex.unlock()
+        var labels = end_labels(job)
+        self._recorder.job_ended(
+            labels[0], labels[1], memory_end(job, ResultReason.HostMemory), memory_end(job, ResultReason.Memory)
+        )
 
     def host_start_streak(self, host: HostId, change: StreakChange):
         """`host`'s start streak changed as `change` says."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.streaks.append(StreakTold(host.copy(), change))
+        if cells.keep:
+            cells.streaks.append(StreakTold(host.copy(), change))
         cells.mutex.unlock()
+        self._recorder.host_start_streak(host.as_str(), change)
 
     def unknown_jobs_found(self, host: HostId, count: Int):
         """A beat of `host` listed `count` jobs the store holds no record of
         that its row did not hold as orphans yet."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.orphans.append(OrphanTold(host.copy(), False, count))
+        if cells.keep:
+            cells.orphans.append(OrphanTold(host.copy(), False, count))
         cells.mutex.unlock()
+        self._recorder.unknown_jobs_found(host.as_str(), UInt64(count))
 
     def unknown_listing_guarded(self, host: HostId):
         """A beat of `host` listed more jobs the store holds no record of than
@@ -339,8 +307,10 @@ struct PassMetrics(Copyable, Movable):
         orphans."""
         ref cells = self._cells[]
         cells.mutex.lock()
-        cells.orphans.append(OrphanTold(host.copy(), True, 0))
+        if cells.keep:
+            cells.orphans.append(OrphanTold(host.copy(), True, 0))
         cells.mutex.unlock()
+        self._recorder.unknown_listing_guarded(host.as_str())
 
     # --- what was told -------------------------------------------------------
 
@@ -467,3 +437,62 @@ struct PassMetrics(Copyable, Movable):
         cells.orphans = List[OrphanTold]()
         cells.mutex.unlock()
         return out^
+
+
+# --- the labels of an end (ends.rs) ------------------------------------------
+
+
+def _reason_label(reason: ResultReason) -> String:
+    """The reason label of a result's `reason`."""
+    if reason == ResultReason.Exit:
+        return String("exit")
+    if reason == ResultReason.WallLimit:
+        return String("wall-limit")
+    if reason == ResultReason.Memory:
+        return String("memory")
+    if reason == ResultReason.Cancelled:
+        return String("cancelled")
+    if reason == ResultReason.InputFailed:
+        return String("input-failed")
+    return String("host-memory")
+
+
+def end_labels(job: JobRecord) -> Tuple[String, String]:
+    """The state and reason label `job`, which has ended, is counted under in
+    `js_jobs_ended_total`: a job that failed to start by its start failure
+    code, a lost job by whether its host was silent past the limit
+    (`host-silent`) or read gone (`host-lost`), every other end by its
+    result's reason."""
+    if job.state.is_failed_to_start():
+        return (String("failed-to-start"), failure_codes()[Int(job.state.failure().value().code())])
+    if job.result:
+        var state = String("failed")
+        if job.state == JobState.Succeeded:
+            state = String("succeeded")
+        elif job.state == JobState.Cancelled:
+            state = String("cancelled")
+        return (state^, _reason_label(job.result.value().reason))
+    if job.lost_cause:
+        return (String("lost"), String("host-silent"))
+    return (String("lost"), String("host-lost"))
+
+
+def memory_end(job: JobRecord, reason: ResultReason) -> MemoryEnd:
+    """How `job`, which has ended, came out of the kernel kills of the kind
+    that leaves `reason` on an attempt: `Final` when its result's reason is
+    that kill's, else, when an attempt that kill ended was run again,
+    `RetriedSucceeded` for a job that succeeded and `RetriedFailed` for any
+    other end; `Never` for a kind it did not meet."""
+    if job.result and job.result.value().reason == reason:
+        return MemoryEnd.Final
+    var history = job.attempt.history()
+    var retried = False
+    for i in range(len(history)):
+        if history[i].retried and history[i].end.reason and history[i].end.reason.value() == reason:
+            retried = True
+            break
+    if not retried:
+        return MemoryEnd.Never
+    if job.state == JobState.Succeeded:
+        return MemoryEnd.RetriedSucceeded
+    return MemoryEnd.RetriedFailed

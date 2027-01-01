@@ -47,7 +47,9 @@ does what the Rust function of the same name does.
 What is not ported, and why:
 
 - The `tracing` lines: the server's log comes with the passes' tick (a later step). The hosts the brake held are returned in
-  `AbsentPass.braked`. The metrics a pass tells are kept by `PassMetrics`; the `/metrics` rendering is step J32's.
+  `AbsentPass.braked`. The metrics a pass tells go through `PassMetrics` to a `js_server_metrics.Recorder`, which `/metrics`
+  writes (src/js_server); a default `PassMetrics()` also keeps the events for the tests to read back, and
+  `PassMetrics.serving(recorder)` keeps none.
 
 ## The farm requeues a job it lost
 

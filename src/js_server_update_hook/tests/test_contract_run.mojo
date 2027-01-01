@@ -11,8 +11,8 @@
 # - a closed standard output cannot be tested: an `Output` cannot fail
 #   (`a_closed_stdout_still_gives_the_exit_code` is not ported);
 # - `the_server_answers_the_verb_before_its_flags_are_parsed` runs
-#   `js_server_update_hook.verb.run`, the function the server program calls, as
-#   the server's Mojo program does not exist yet (step J33);
+#   `js_server_update_hook.verb.run`, the function the server's program calls
+#   with its command line, so the test needs no built program;
 # - a record is built in Mojo: the record's JSON is not compared with a fixture.
 # =============================================================================
 
