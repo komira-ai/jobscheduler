@@ -59,6 +59,7 @@ mojo_library(
         "tests/test_server_table.mojo",
         "tests/test_server_table_keys.mojo",
         "tests/test_store.mojo",
+        "tests/test_store_hook.mojo",
     ],
     visibility = ["PUBLIC"],
 )

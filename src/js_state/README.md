@@ -340,3 +340,24 @@ except e:
     no_root = e.is_no_root_cert()
 assert_true(no_root)
 ```
+
+## Who is serving, for the update hook
+
+The hook asks who holds a store without taking it. For a SQLite file, `recorded_holder` reads the token in the lock file
+beside it (none when there is no lock file), and `live_holder` drops a token that is empty or names a process that does not
+exist. For Postgres, `js_state.postgres.serving.probe` reads the oldest session under the server's application name from
+`pg_stat_activity`; it needs a database, so no example here runs it, and a failure of it is a `ProbeFailed` whose text carries
+neither the URL nor the password.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from std.tempfile import mkdtemp
+from js_state.postgres.serving import ProbeFailed
+from js_state.sqlite.`guard` import live_holder, recorded_holder
+
+assert_false(Bool(live_holder("")))
+assert_false(Bool(live_holder("4194305@1700000000000000")))
+assert_equal(live_holder("not-a-pid").value(), "not-a-pid")
+assert_false(Bool(recorded_holder(mkdtemp() + "/state.db")))
+assert_equal(String(ProbeFailed("the server refused (SQLSTATE 28P01)")), "the server refused (SQLSTATE 28P01)")
+```

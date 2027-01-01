@@ -47,7 +47,9 @@ does what the Rust function of the same name does.
 What is not ported, and why:
 
 - The `tracing` lines: the server's log comes with the passes' tick (a later step). The hosts the brake held are returned in
-  `AbsentPass.braked`. The metrics a pass tells are kept by `PassMetrics`; the `/metrics` rendering is step J32's.
+  `AbsentPass.braked`. The metrics a pass tells go through `PassMetrics` to a `js_server_metrics.Recorder`, which `/metrics`
+  writes (src/js_server); a default `PassMetrics()` also keeps the events for the tests to read back, and
+  `PassMetrics.serving(recorder)` keeps none.
 
 ## The farm requeues a job it lost
 
@@ -139,6 +141,25 @@ assert_equal(metrics.retried_count(RetryOutcome.Memory), 1)
 assert_equal(metrics.brake_passes(), 1)
 assert_equal(metrics.brake_hosts(), 0)
 assert_equal(RetryOutcome.HostLost.label(), "host-lost")
+```
+
+## A sink that serves `/metrics`
+
+`PassMetrics.serving` counts into a `js_server_metrics.Recorder`, the one a scrape writes, and keeps no list of the events (a
+default `PassMetrics()` keeps them for a test to read back).
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_true -->
+```mojo
+from js_server_metrics import Recorder
+from js_server_passes import PassMetrics, RetryOutcome
+
+var recorder = Recorder()
+var metrics = PassMetrics.serving(recorder)
+metrics.job_retried(RetryOutcome.Memory)
+assert_equal(metrics.retried_count(RetryOutcome.Memory), 0)
+var text = String()
+recorder.write(text)
+assert_true('\njs_job_retries_total{outcome="memory"} 1\n' in text)
 ```
 
 ## How long a job may wait

@@ -27,11 +27,16 @@
 #   metrics), the placer, the `Offerer` (the platform's providers, the CPU slack
 #   and the rows the last read kept), the taint log and whether the server
 #   drains. `pass_over_queue` and its callers are free functions that take it.
-# - The pass tells the metrics what `PassSink` tells them that exists in
-#   `PassMetrics`: a write that did not commit. The jobs it examined and placed
-#   are kept in `PlaceServer.last_pass` (`PassJobs`): the meter that Rust tells
-#   them to (`js_placement_pass_duration_seconds`) is step J32's. The time the
-#   pass took is not measured.
+# - The pass tells the metrics what Rust's `PassSink` tells them: `PassSink`
+#   forwards each placement (`job_placed`, `job_placed_as` with its class), each
+#   write that did not commit, where the pass took the job tables from, each
+#   refusal, each queue status written and the oldest queued job's wait to the
+#   recorder of the server's `PassMetrics`, and adds up the queued jobs the
+#   pass examined; the pass tells the recorder its kind, its time and the jobs it
+#   examined and placed (`placement_pass_took`), whether it ran, was skipped or
+#   failed. The jobs it examined and placed are kept in `PlaceServer.last_pass`
+#   (`PassJobs`) as well. The pass is timed by the server's clock, as the job
+#   pass is, where Rust's meter reads a monotonic clock of its own.
 # - `Tainted.placed` hands the start on to nobody: the held heartbeats and
 #   dispatch polls a placement wakes (`Wakes`) are not ported, so a start rides
 #   on the host's next heartbeat. `place_jobs` does not answer the poller's debt
@@ -48,16 +53,20 @@ from std.memory import ArcPointer
 
 from clock import Clock
 from js_config.numbers import CpuSlack
-from js_jobs import HOST_JOB_TAINT, IdSource, Inserted, JobId
+from js_jobs import HOST_JOB_TAINT, IdSource, Inserted, JobClass, JobId
 from js_jobs._ordered import OrderedMap as TaintMap
 from js_placer.log import LogField, LogLevel, PlaceLog
+from js_placer.oldest import OldestQueued
 from js_placer.pass_sinks import JobHosts, JobStarts
 from js_placer.pass_sinks import PassMetrics as PlacerMetrics
+from js_placer.pass_sinks import TablesFrom as PlacedFrom
 from js_placer.placer import SchedPlacer
 from js_placer.placer_passes import place_jobs_if_changed as placer_if_changed
 from js_placer.placer_passes import place_jobs_with
 from js_placer.placer_seen import note_inserted as placer_note_inserted
 from js_registry import Placer, Registry, SessionSource
+from js_server_metrics import PlacedClass, Recorder, TablesFrom
+from js_server_metrics import PlacementPass as PassKind
 from js_state import Store
 from js_types import HostId, HostState, ProviderId, Shape, Timestamp
 from js_whole import WholeNodeConfig
@@ -130,30 +139,87 @@ struct _Examined(Movable):
         self.count = 0
 
 
+def _placed_class(class_: JobClass) -> PlacedClass:
+    """The class family a placement of a job of `class_` is counted in: the
+    three classes that have one, and `Other` for the default class and the
+    class target, which have none."""
+    if class_ == JobClass.Release:
+        return PlacedClass.Release
+    if class_ == JobClass.PrCheck:
+        return PlacedClass.PrCheck
+    if class_ == JobClass.MergeQueue:
+        return PlacedClass.MergeQueue
+    return PlacedClass.Other
+
+
+def _tables_from(from_: PlacedFrom) -> TablesFrom:
+    """The source of the job tables the recorder counts for the source the
+    placer's pass names (the two name them in another order)."""
+    if from_ == PlacedFrom.Store:
+        return TablesFrom.Store
+    if from_ == PlacedFrom.Kept:
+        return TablesFrom.Kept
+    if from_ == PlacedFrom.Submitted:
+        return TablesFrom.Submitted
+    return TablesFrom.Changed
+
+
 struct PassSink(PlacerMetrics, Copyable, Movable):
-    """What the server's pass tells its metrics: a write that did not commit goes
-    to the server's `PassMetrics`; the jobs the pass examined are kept for
-    `examined` (`PassSink`). A copy tells the same record."""
+    """What the server's pass tells its metrics, as Rust's `PassSink` does: each
+    placement with its class, each write that did not commit, where the pass took
+    the job tables from, each refusal by host and reason, each queue status
+    written and the oldest queued job's wait go to the recorder of the server's
+    `PassMetrics`; the queued jobs the pass examined are added up for `examined`
+    (`PassSink`), which the server tells with the pass's time. A copy tells the
+    same record."""
 
     var _metrics: PassMetrics
+    var _recorder: Recorder
     var _cell: ArcPointer[_Examined]
 
     def __init__(out self, metrics: PassMetrics):
         """A sink that counts into `metrics`."""
         self._metrics = metrics.copy()
+        self._recorder = metrics.recorder()
         self._cell = ArcPointer[_Examined](_Examined())
 
     def job_placed(self, waited_ns: UInt64):
-        """A placement is counted by `PassJobs`, from the ids the pass answers."""
-        pass
+        """Counts a placement, `waited_ns` after its job was submitted."""
+        self._recorder.job_placed(waited_ns)
+
+    def job_placed_as(self, waited_ns: UInt64, class_: JobClass):
+        """Counts a placement of a job of `class_`, `waited_ns` after it was
+        submitted: in the queue-wait family, and in its class's."""
+        self._recorder.job_placed_as(waited_ns, _placed_class(class_))
 
     def store_write_failed(self):
         """Counts a write that did not commit."""
         self._metrics.store_write_failed()
 
     def jobs_examined(self, count: Int):
-        """Keeps how many queued jobs the pass examined."""
-        self._cell[].count = count
+        """Adds `count` to the queued jobs the pass examined."""
+        ref cell = self._cell[]
+        if count > Int.MAX - cell.count:
+            cell.count = Int.MAX
+        else:
+            cell.count += count
+
+    def job_tables(self, source: PlacedFrom):
+        """Counts that the pass took the job tables from `source`."""
+        self._recorder.job_tables(_tables_from(source))
+
+    def refused(self, host: HostId, reason: String):
+        """Counts that `host` refused a queued job for `reason`."""
+        self._recorder.placement_refused(String(host.as_str()), reason)
+
+    def queue_status_written(self):
+        """Counts a queue status the pass wrote for a job it did not place."""
+        self._recorder.queue_status_written()
+
+    def oldest_queued(self, oldest: OldestQueued):
+        """Keeps the wait of the oldest queued job the pass read, and whether an
+        open host had room on the CPU for it, for the next scrape."""
+        self._recorder.oldest_queued(oldest.waited_ns, oldest.cpu_room)
 
     def examined(self) -> Int:
         """How many queued jobs the pass examined."""
@@ -336,8 +402,12 @@ def _warn(log: PlaceLog, message: String, error: String):
 def _pass[
     S: Store, I: IdSource, Ss: SessionSource, C: Clock & Copyable
 ](mut server: PlaceServer[S, I, Ss, C], pass_: PlacementPass) -> List[Tuple[HostId, JobId]]:
-    """The pass of `pass_over_queue`, under the `placing` lock."""
-    var now = Timestamp.from_millis(server.server.clock.now_ns() // 1_000_000)
+    """The pass of `pass_over_queue`, under the `placing` lock, timed by the
+    server's clock from its read of the hosts to its end and told to the
+    metrics under its kind with the jobs it examined and placed, whether it ran,
+    was skipped or failed."""
+    var began = server.server.clock.now_ns()
+    var now = Timestamp.from_millis(began // 1_000_000)
     # The live hosts the registry holds tainted, which no pass offers, are noted
     # so that a job that stays queued has its cause in the log.
     var skipped = TaintMap[HostId, Taint]()
@@ -346,6 +416,7 @@ def _pass[
             _ = skipped.insert(view.id.copy(), view.taint.value().copy())
     server.taint_skips.note(skipped)
     server.last_pass = PassJobs(0, 0)
+    var out = List[Tuple[HostId, JobId]]()
     try:
         var offered = server.offerer.offered(server.server.jobs[], PlacerSeen(server.placer), now, None)
         var hello_keys = offered.hello.keys()
@@ -368,7 +439,26 @@ def _pass[
         except e:
             _warn(server.log, "the queued jobs could not be read; the next pass places them", String(e))
             server.last_pass = PassJobs(sink.examined(), 0)
-        return starts.hosts()
+        out = starts.hosts()
     except e:
         _warn(server.log, "the hosts could not be read; the next pass places the queued jobs", String(e))
-        return List[Tuple[HostId, JobId]]()
+    _took(server, pass_, began)
+    return out^
+
+
+def _took[
+    S: Store, I: IdSource, Ss: SessionSource, C: Clock & Copyable
+](server: PlaceServer[S, I, Ss, C], pass_: PlacementPass, began: UInt64):
+    """Tells the metrics that the pass of kind `pass_` that began at `began` on
+    the server's clock took until now, and examined and placed what
+    `PlaceServer.last_pass` holds."""
+    var ended = server.server.clock.now_ns()
+    var took = UInt64(0)
+    if ended > began:
+        took = ended - began
+    var kind = PassKind.Always
+    if pass_ == PlacementPass.IfChanged:
+        kind = PassKind.IfChanged
+    server.server.metrics.recorder().placement_pass_took(
+        kind, took, UInt64(server.last_pass.examined), UInt64(server.last_pass.placed)
+    )

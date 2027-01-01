@@ -10,10 +10,12 @@
 # `acquire` tries once and never waits: whether to refuse to start or to try
 # again later is the caller's decision.
 #
-# Not ported: `WriterLock.probe`, `LockState`, `LockHolder`, `ProbeFailed`,
-# `WriterTarget` and `recorded_holder` (they need `kill(pid, 0)`, which
-# komira's `libc` has not, and the Postgres target); the lock holds a
-# `StoreLock` only, as Rust's `Held` has one variant.
+# Not ported: `WriterLock.probe`, `LockState`, `LockHolder`, `ProbeFailed` and
+# `WriterTarget` (the root package builds on no Postgres client, and the
+# target has a Postgres arm). The two halves of the probe are
+# `js_state.sqlite.guard.recorded_holder` and `js_state.postgres.serving.probe`,
+# which the update hook calls; the lock holds a `StoreLock` only, as Rust's
+# `Held` has one variant.
 #
 # Differences from the Rust code: `WriterLock` has no public field; the store
 # takes the lock apart with `into_store_lock`.

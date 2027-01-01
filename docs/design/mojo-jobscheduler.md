@@ -624,9 +624,11 @@ time can switch and switch back), then the server, then the Mac agent and the to
 | J29 | The passes, placement, usage | J13, J27, J28 | ported pass tests on the manual clock |
 | J30 | The scaler shell and the providers | K42, K43, J12, J26 | the provider conformance cases on fakes; the catalogs of fixture answers |
 | J31 | Callbacks, alerts, live-log credentials, the network modes, bootstrap | K41, J26 | a callback to a refused address class is never dialled; the boot script of a fixture plan; the session policy text |
-| J32 | `/metrics`, the server's update hook, its image, and its beta gate | K10, K26, J26 to J31 | `/metrics` equals `golden.prom` and `placement.prom`; release: the gate of 5.3 |
+| J32 | `/metrics`, the server's update hook, its image, and the first part of its program (`/readyz`, `/healthz`, `/metrics`, the update-hook verb, signals) | K10, K26, J26 to J31 | `/metrics` equals `golden.prom` and `placement.prom`; the update hook's exit codes equal `exit_codes.txt` |
+| J32a | The `js-server` program: the composition root over J26 to J31 (`js_store` on the Postgres back end, the agent service, the job service and gateway, the tick loop and the passes with placement and usage, the scaler shell, callbacks, drain) | J32 | the agent suite and `js-conformance`'s job-service suite against the built Mojo binary, not the in-process library; the start line's lane sizes |
+| J32b | The server's beta gate: the release job of 5.3 (the black-box suite with stand-ins, the job-service suite, a Rust and Mojo pair on one Postgres) | J32a | release: the gate of 5.3 |
 | J33 | `js_bundle`, `js_bundle_cli`, `js_mdm_core`, `js_mdm`, `js_watch` | K36, K38, K25, J35 | the bundle fixtures (tar stream and diff ids equal); a layer packed by the Rust `js-bundle` and one packed by the Mojo one both unpack to the same tree, and no manifest fixture pins a compressed digest; the MDM kit renders the installed bytes |
-| J34 | The first Mojo server instance beside the Rust ones: an operator step | J32 | the gate of 5.3 |
+| J34 | The first Mojo server instance beside the Rust ones: an operator step | J32b | the gate of 5.3 |
 | J35 | `macos_sys` users: `js_treestore`, `js_mac_pool`, `js_mac_provision`, `js_supervise` | K34, K44, K45, J1 | the Seatbelt golden texts; the pf anchor text; the `exit.json` fixtures |
 | J36 | The Mac agent: native runtime, accounts, supervisor, sweep, put, bundle placer, `vm/` | K44, J14 to J22, J35 | the account ledger fixtures; beta: the first install and the isolation probe |
 | J37 | The macOS package and the first switch of one Mac: an operator step | J36 | the gate of 5.3 |

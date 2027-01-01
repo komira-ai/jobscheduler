@@ -11,8 +11,9 @@
 # Not ported (each is a Decision of the step that ports this package):
 # - the network filesystem refusal (`NETWORK_FILESYSTEMS`, `filesystem_type`,
 #   `refuse_network_filesystem`): komira's `libc` has no `statfs`;
-# - `recorded_holder` and `live_holder`, which `WriterLock.probe` uses: they
-#   need `kill(pid, 0)`, which `libc` has not either;
+# - `WriterLock.probe`, `LockState`, `LockHolder` and `WriterTarget`, which
+#   `recorded_holder` is the SQLite half of: the update hook (step J32) calls
+#   `recorded_holder` itself;
 # - the test seam `probe_lock(db, probing)`: `StoreLock.is_held` is its only
 #   caller.
 #
@@ -29,6 +30,11 @@
 #   closes. A new file is created with komira's fixed mode 0644 (less the
 #   umask), not 0600: komira's `libc` has no way to give a mode, and this port
 #   makes no FFI call of its own.
+# - `live_holder` finds a process by `/proc/<pid>` (Linux), where Rust sends
+#   signal 0, which komira's `libc` has not: a process that exists is one
+#   either way, a zombie included.
+# - `recorded_holder` opens the lock file with the standard library, and a
+#   failure to read it is that call's text, not the operating system's.
 # - `StoreLock.is_held` opens the existing lock file for append (komira has no
 #   read-only open), where Rust opens it for reading; it never creates it.
 # - The pid in the token is read from the link `/proc/self` (Linux; 0 when it
@@ -315,6 +321,83 @@ def take_lock(db: String) raises SqliteError -> LockFile:
             "could not record the holder in " + lock + ": " + String(e)
         )
     return file^
+
+
+# How much of a lock file `recorded_holder` reads: a token is a few dozen
+# bytes, and a lock file holding more is read no further.
+comptime _TOKEN_MAX: Int = 256
+
+
+def _process_id_of(holder: String) -> Int:
+    """The process id a holder token starts with (the text before its first
+    `@`), read as Rust's `i32` parse reads it (an optional `+`, then digits),
+    or 0 when it cannot be read or is not above 0."""
+    var at = holder.find("@").or_else(-1)
+    var text = holder.copy()
+    if at >= 0:
+        text = String(holder[byte=0:at])
+    var bytes = text.as_bytes()
+    var i = 0
+    if len(bytes) > 0 and bytes[0] == UInt8(ord("+")):
+        i = 1
+    if i >= len(bytes):
+        return 0
+    var value = 0
+    while i < len(bytes):
+        var b = bytes[i]
+        if b < UInt8(ord("0")) or b > UInt8(ord("9")):
+            return 0
+        value = value * 10 + Int(b - UInt8(ord("0")))
+        if value > 2147483647:
+            return 0
+        i += 1
+    return value
+
+
+def live_holder(token: String) -> Optional[String]:
+    """The holder `token` names, unless it names nobody: none for an empty
+    token and for one whose process id (the text before the first `@`) is a
+    process that does not exist. A token whose process id cannot be read (not a
+    number, or not above 0) is kept as it is: it cannot be shown to be stale, so
+    it is not reported free. Process ids are those of the probing process's pid
+    namespace, so the probe runs in the holder's; and a holder that ended
+    without its drop, whose id another process has since taken (after a reboot,
+    say), reads as held until that process ends or the next holder overwrites
+    the token."""
+    var holder = String(token.strip())
+    if holder.byte_length() == 0:
+        return None
+    var pid = _process_id_of(holder)
+    if pid > 0 and not exists("/proc/" + String(pid)):
+        return None
+    return Optional[String](holder^)
+
+
+def recorded_holder(db: String) raises SqliteError -> Optional[String]:
+    """Who holds the writer lock of the state file `db`, read from the token in
+    its lock file without taking the lock or changing anything: none when
+    there is no lock file (or its directory is missing: a host where the server
+    never ran), when it is empty, or when the process it names does not exist
+    (`live_holder`). The answer can be stale the moment it is given.
+
+    Raises `SqliteError.io` (`the lock of <db>: ...`) when the file's name
+    cannot be resolved or the lock file cannot be read."""
+    var lock = String()
+    try:
+        lock = canonical_lock(db)
+    except e:
+        if not exists(dir_part(_trimmed(db))):
+            return None
+        raise SqliteError.io("the lock of " + db + ": " + e.message)
+    if not exists(lock):
+        return None
+    var token = List[UInt8]()
+    try:
+        with open(lock, "r") as file:
+            token = file.read_bytes(_TOKEN_MAX)
+    except e:
+        raise SqliteError.io("the lock of " + db + ": " + String(e))
+    return live_holder(String(from_utf8_lossy=Span(token)))
 
 
 struct StoreLock(Movable):

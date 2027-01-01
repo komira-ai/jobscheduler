@@ -25,6 +25,13 @@ CPUs, and a blocking pool that may grow to 512 threads. This one starts fixed la
 | `js_server.poller` | `Poller`, `Placing`, `PollerLoop`, `run`, `run_put_off`, `poked_pass`, `poll`, `PassWork`, `place_on_lane`: the placement poller (`crates/js-lease-server/src/poller.rs`) and the part of its pass that runs on the Pass lane |
 | `js_server.testing_poller` | `FakePlacing`: for tests, agents that queue jobs, place them in a pass and keep taints, on a clock the test moves |
 | `js_server.port` | `JobPort`: the job port, komira's HTTP/1.1 server with the bearer check and the JSON gateway behind it; `connection_limits`, `Counted` |
+| `js_server.metrics_snapshot` | `Snapshot`, `JobsSeen`, `HostSeen`, `PlacerViews`, `read_jobs`, `placer_views`, `combine`: what a scrape reads of the job tables, the registry's hosts and the placer |
+| `js_server.metrics_render` | `render`: the text of a scrape, the families in Rust order (the recorder's are written by js_server_metrics) |
+| `js_server.metrics_placement` | `write_placement`: the placement families of the telemetry and the hosts' reports |
+| `js_server.metrics_curves` | `write_curves` and `write_memory_shadow`: the curve-mode and memory-shadow families |
+| `js_server.metrics_route` | `answer`, `serves`, `peer_may_read`, `not_found`, `ScrapeAnswer`: `GET /metrics` for a private peer, 503 when the job tables cannot be read |
+| `js_server.metrics_help` | the HELP text of each family the snapshot writes |
+| `js_server.metrics_testing` | `known_telemetry`, `seen_host`, `section`: the figures the tests of the scrape share |
 
 The start line names the size of each lane, as the lanes report it: `js-lease-server: starting <version>: workers
 <n>, store <n>, listen <n>, pass <n>`.
@@ -202,6 +209,44 @@ try:
     _ = host_of(Span(nothing))
 except fault:
     assert_true(fault == CertFault.Unreadable)
+```
+
+## A scrape of `/metrics`
+
+`serves` says whether a request is for the page (`GET /metrics` from a private peer); `answer` reads the job tables and
+answers 200 with the text, or 503 when they cannot be read, and `answer_without_jobs` is the same for a server without the job
+service. A request the page does not serve gets `not_found()`, which the listener writes as its answer to an unknown route.
+
+<!-- mojo-hidden from std.testing import assert_equal, assert_false, assert_true -->
+```mojo
+from js_config.address import SocketAddr
+from js_registry import HostView
+from js_server.metrics_route import TEXT_FORMAT, answer_without_jobs, serves
+from js_server.metrics_snapshot import PlacerViews
+from js_server_metrics import Build, HeadHolds, Process, Recorder, StoreTally, Work
+
+var private = Optional[SocketAddr](SocketAddr.parse("10.0.0.9:4000"))
+var public = Optional[SocketAddr](SocketAddr.parse("192.0.2.1:4000"))
+assert_true(serves(private, "/metrics"))
+assert_false(serves(public, "/metrics"))
+
+var recorder = Recorder()
+recorder.job_lost()
+var work = Work(7, 5, Optional[StoreTally](), List[HeadHolds]())
+var build = Build("1.2.3", "0123abc")
+var got = answer_without_jobs(
+    private, "/metrics", List[HostView](), PlacerViews(), recorder, Process.of_this_process(), work, build
+)
+assert_equal(got.status, 200)
+assert_equal(got.content_type, String(TEXT_FORMAT))
+assert_true("\njs_jobs_lost_total 1\n" in got.body)
+assert_true(got.body.endswith('js_build_info{version="1.2.3",commit="0123abc"} 1\n'))
+
+var refused = answer_without_jobs(
+    public, "/metrics", List[HostView](), PlacerViews(), recorder, Process.of_this_process(), work, build
+)
+assert_equal(refused.status, 404)
+assert_equal(refused.body, "")
 ```
 
 ## The placement poller

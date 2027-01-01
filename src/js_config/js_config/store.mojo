@@ -17,7 +17,9 @@
 # or `server.store`: `a postgres:// store is not served by this release yet;
 # ...`), after the file has been read and found to be one line; the reader of
 # the URL is js_state's, a later step. The clock Rust's setting can carry (a
-# simulation's) and the hook's reading of the target are not ported.
+# simulation's) is not ported. `hook_store_target` is the update hook's reading
+# of the same line (`sqlite:` accepted, a Postgres line returned as text, for the
+# hook's package to parse with js_state).
 # =============================================================================
 
 from js_config.refusal import StartupError, not_served
@@ -84,19 +86,37 @@ def _after_prefix(text: String, skip: Int) -> String:
     return String(unsafe_from_utf8=Span(out))
 
 
-def _parse(
-    bytes: List[UInt8], path: String, allow_sqlite: Bool, from_flags: Bool
-) raises StartupError -> StoreSetting:
-    """The setting the content `bytes` of the store file `path` names: one
-    line, blank lines and the whitespace around it aside. A `sqlite:` store
-    needs `allow_sqlite`."""
+def _one_line(
+    bytes: List[UInt8], path: String, from_flags: Bool
+) raises StartupError -> String:
+    """The one line the content `bytes` of the store file `path` holds: blank
+    lines and the whitespace around it aside."""
     var shape = path + " " + String(ONE_LINE)
     if not is_utf8(bytes):
         raise _refuse(from_flags, shape)
     var lines = _lines(bytes)
     if len(lines) != 1:
         raise _refuse(from_flags, shape)
-    var line = lines[0].copy()
+    return lines[0].copy()
+
+
+def _sqlite_file(
+    line: String, path: String, from_flags: Bool
+) raises StartupError -> String:
+    """The absolute path of the SQLite file a `sqlite:` line names."""
+    var file = _after_prefix(line, 7)
+    if not file.startswith("/"):
+        raise _refuse(from_flags, path + " " + String(ONE_LINE))
+    return file^
+
+
+def _parse(
+    bytes: List[UInt8], path: String, allow_sqlite: Bool, from_flags: Bool
+) raises StartupError -> StoreSetting:
+    """The setting the content `bytes` of the store file `path` names: one
+    line, blank lines and the whitespace around it aside. A `sqlite:` store
+    needs `allow_sqlite`."""
+    var line = _one_line(bytes, path, from_flags)
     if line.startswith("sqlite:"):
         if not allow_sqlite:
             var gate = String("server.allow_sqlite_store = true")
@@ -110,13 +130,49 @@ def _parse(
                 + ": "
                 + String(_SQLITE_FOR),
             )
-        var file = _after_prefix(line, 7)
-        if not file.startswith("/"):
-            raise _refuse(from_flags, shape)
-        return StoreSetting(file^)
+        return StoreSetting(_sqlite_file(line, path, from_flags))
     if line.startswith("postgres://") or line.startswith("postgresql://"):
         raise not_served(_name(from_flags), "a postgres:// store")
-    raise _refuse(from_flags, shape)
+    raise _refuse(from_flags, path + " " + String(ONE_LINE))
+
+
+@fieldwise_init
+struct HookStore(Copyable, Movable, Equatable):
+    """The store a store file names, as the update hook reads it: a SQLite
+    file, or a Postgres connection URL that the hook's own package parses
+    (js_config builds on no Postgres client)."""
+
+    var is_sqlite: Bool
+    """Whether the store is a SQLite file."""
+    var value: String
+    """The absolute path of the SQLite file, or the Postgres URL (the line of
+    the file, trimmed)."""
+
+    def __eq__(self, other: Self) -> Bool:
+        return self.is_sqlite == other.is_sqlite and self.value == other.value
+
+    def __ne__(self, other: Self) -> Bool:
+        return not (self == other)
+
+
+def hook_store_target(
+    bytes: List[UInt8], path: String
+) raises StartupError -> HookStore:
+    """The store the content `bytes` of the store file `path` names, read for
+    the update hook (`hook_store_target` of crates/js-lease-server/src/config/
+    store.rs): as `--store` reads it, a `sqlite:` store accepted (the hook only
+    probes a store, and the server's own start holds it to the gate), a line
+    of either Postgres scheme returned as it is. A refusal names `--store` and
+    the path, never the content.
+
+    Differs from Rust: the Postgres URL is not parsed here, so a URL that does
+    not parse is refused by the caller."""
+    var line = _one_line(bytes, path, True)
+    if line.startswith("sqlite:"):
+        return HookStore(True, _sqlite_file(line, path, True))
+    if line.startswith("postgres://") or line.startswith("postgresql://"):
+        return HookStore(False, line^)
+    raise _refuse(True, path + " " + String(ONE_LINE))
 
 
 def store_from_flags[
