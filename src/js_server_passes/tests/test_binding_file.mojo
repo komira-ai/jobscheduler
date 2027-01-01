@@ -15,15 +15,16 @@
 # Differences from the Rust tests: the file is written without an owner-only
 # mode and read without a check of its owner and mode (see binding_file), so
 # a_stale_temporary_file_does_not_decide_the_mode is not ported; the tests of
-# the cordon end, the escaping, `load` and `replace` on disk are added, since
-# the Mojo file is written by hand.
+# the cordon end, the escaping, non-ASCII text, `load` and `replace` on disk
+# are added, since the Mojo file is written by hand.
 #
 # Catches a binding that comes back as another credential or without its
 # instance, a file that carries the secret itself, a taint that loads as no
 # taint or a taint a host did not have, a cordon end lost by the file, text
-# that breaks out of its string, a reader that refuses a file for a key it does
-# not know or takes any TOML for its own, a file that loads as a smaller set of
-# bindings, and a failed read or write that is taken for success.
+# that breaks out of its string, a non-ASCII character written as other bytes,
+# a reader that refuses a file for a key it does not know or takes any TOML for
+# its own, a file that loads as a smaller set of bindings, and a failed read or
+# write that is taken for success.
 # =============================================================================
 
 from std.os.path import exists
@@ -135,6 +136,31 @@ def test_text_that_needs_escaping_survives_the_file() raises:
     var read = parse(text)
     assert_equal(len(read), 1)
     assert_true(read.value_at(0).taint().value().check.value() == odd, "the text is read back whole")
+
+
+def test_non_ascii_text_survives_the_file_byte_for_byte() raises:
+    """A taint's reason, run and check and an instance that hold an accented
+    Latin letter and a CJK character are written as their own UTF-8 bytes and
+    read back as the same strings."""
+    var reason = String("r\u00e9sidue \u6b8b\u7559")
+    var run_id = String("run-\u00e9-\u6b8b")
+    var check = String("tmp/\u00e9\u6b8b")
+    var bound = _bound("t", Optional[String]("fournisseur-\u00e9"), Optional[String]("i-\u6b8b"))
+    var taint = Optional[Taint](Taint(reason.copy(), Optional[String](run_id.copy()), Optional[String](check.copy())))
+    var bindings = OrderedMap[HostId, Binding]()
+    bindings.insert(_host("a"), bound^.with_taint(taint^))
+    var text = render(bindings)
+    assert_true('taint_reason = "' + reason + '"' in text, text)
+    assert_true('taint_run_id = "' + run_id + '"' in text, text)
+    assert_true('taint_check = "' + check + '"' in text, text)
+    assert_true('instance_provider = "fournisseur-\u00e9"' in text, text)
+    assert_true('instance_id = "i-\u6b8b"' in text, text)
+    var read = parse(text)
+    _same(read, bindings)
+    var held = read.value_at(0).taint().value().copy()
+    assert_equal(held.reason, reason)
+    assert_equal(held.run_id.value(), run_id)
+    assert_equal(held.check.value(), check)
 
 
 def test_a_taint_without_a_reason_is_refused() raises:
@@ -255,6 +281,7 @@ def main() raises:
     test_bindings_survive_the_file()
     test_a_taint_survives_the_file()
     test_text_that_needs_escaping_survives_the_file()
+    test_non_ascii_text_survives_the_file_byte_for_byte()
     test_a_taint_without_a_reason_is_refused()
     test_a_cordon_end_below_zero_is_refused()
     test_unknown_keys_are_ignored()
