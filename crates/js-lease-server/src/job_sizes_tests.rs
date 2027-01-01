@@ -26,7 +26,7 @@ use crate::metrics::NoMetrics;
 /// Log lines go to `lines` from this thread until the guard drops; the process-wide sink is
 /// installed first, so that a line another thread reached first still reaches `lines`
 /// ([`process_sink`]).
-fn capture(lines: &Lines) -> tracing::subscriber::DefaultGuard {
+pub(super) fn capture(lines: &Lines) -> tracing::subscriber::DefaultGuard {
     process_sink();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(lines.clone())
@@ -38,14 +38,14 @@ fn capture(lines: &Lines) -> tracing::subscriber::DefaultGuard {
 
 /// The one line of `text` that holds `message`, without the module path: its level, message
 /// and fields.
-fn said(text: &str, message: &str) -> String {
+pub(super) fn said(text: &str, message: &str) -> String {
     let said: Vec<&str> = text.lines().filter(|line| line.contains(message)).collect();
     assert_eq!(said.len(), 1, "{text}");
     said[0].replace("js_lease_server::job_sizes: ", "")
 }
 
 /// What a host of a measured run reported: 40 s of CPU and a 512 MiB peak.
-const MEASURED: ResourceUsage = ResourceUsage {
+pub(super) const MEASURED: ResourceUsage = ResourceUsage {
     cpu_time: Duration::from_secs(40),
     peak_memory_bytes: 1 << 29,
     cpu_throttle: None,
@@ -56,7 +56,12 @@ const MEASURED: ResourceUsage = ResourceUsage {
 };
 
 /// Runs the job `name` to its exit with `usage` as what its host reported.
-fn ran(clock: &ManualClock, jobs: &ServerJobs, name: &str, usage: Option<ResourceUsage>) {
+pub(super) fn ran(
+    clock: &ManualClock,
+    jobs: &ServerJobs,
+    name: &str,
+    usage: Option<ResourceUsage>,
+) {
     let id = JobId::parse(name).unwrap();
     let new = NewJob {
         id: Some(id.clone()),
@@ -89,7 +94,7 @@ fn ran(clock: &ManualClock, jobs: &ServerJobs, name: &str, usage: Option<Resourc
 }
 
 /// A placer, and the server's tables on a store that counts its reads.
-fn tables() -> (
+pub(super) fn tables() -> (
     Arc<ManualClock>,
     Arc<js_jobs::interfere::Interfere<js_state::fake::Fake>>,
     Arc<ServerJobs>,
@@ -114,12 +119,12 @@ fn a_teaching_counts_the_ended_jobs_and_a_failed_read_teaches_none() {
     let _guard = capture(&lines);
     let (clock, store, jobs, _) = tables();
     ran(&clock, &jobs, "unmeasured", None);
-    let sizes = begin(&Arc::default(), &jobs);
+    let sizes = begin(&Arc::default(), &jobs, &|_| {});
     assert_eq!(sizes.teach(), Taught::Read { classes: 0 });
     ran(&clock, &jobs, "measured", Some(MEASURED));
     let placer_clock = js_types::ManualClock::new(Timestamp::from_millis(0));
     let placer = SchedPlacer::new(Settings::default(), placer_clock.clone());
-    let sizes = begin(&Arc::new(placer), &jobs);
+    let sizes = begin(&Arc::new(placer), &jobs, &|_| {});
     placer_clock.advance(Duration::from_secs(7));
     lines.take();
     assert_eq!(sizes.teach(), Taught::Read { classes: 1 });
@@ -131,17 +136,17 @@ fn a_teaching_counts_the_ended_jobs_and_a_failed_read_teaches_none() {
     assert_eq!(sizes.teach(), Taught::Nothing, "taught: nothing more");
     // A begin reads the newest runs and then the live allocations: fail the first read of these.
     store.take_reads();
-    let _probe = begin(&Arc::default(), &jobs);
+    let _probe = begin(&Arc::default(), &jobs, &|_| {});
     let live = |read: &Read| match read {
         Read::Scan(prefix) => prefix.starts_with("idx/alloc/host/"),
         Read::Get(_) => false,
     };
     let newest = store.take_reads().iter().position(live).unwrap();
     store.fail_read_after(newest);
-    let sizes = begin(&Arc::default(), &jobs);
+    let sizes = begin(&Arc::default(), &jobs, &|_| {});
     assert_eq!(sizes.teach(), Taught::AllocationsUnread, "none begun");
     assert_eq!(sizes.teach(), Taught::AllocationsUnread, "asked again");
-    let sizes = begin(&Arc::default(), &jobs);
+    let sizes = begin(&Arc::default(), &jobs, &|_| {});
     store.fail_read_after(1);
     lines.take();
     assert_eq!(
@@ -180,7 +185,7 @@ fn a_start_reads_the_newest_runs_alone_and_the_teaching_reads_every_page() {
         reads.iter().filter(|&read| scanned(read)).count()
     };
     store.take_reads();
-    let sizes = begin(&placer, &jobs);
+    let sizes = begin(&placer, &jobs, &|_| {});
     let begun = store.take_reads();
     assert_eq!(scans(begun.clone(), "job/"), 0, "the job table: {begun:?}");
     assert_eq!(scans(begun, "idx/alloc/freed/"), 2, "the newest runs");
@@ -205,7 +210,7 @@ fn a_start_after_a_read_stopped_before_its_last_page_books_a_class_with_runs_at_
         ran(&clock, &jobs, &format!("unmeasured-{at:04}"), None);
     }
     ran(&clock, &jobs, "measured", Some(MEASURED));
-    let stopped = begin(&first, &jobs);
+    let stopped = begin(&first, &jobs, &|_| {});
     stopped.stop();
     assert_eq!(
         stopped.teach(),
@@ -217,7 +222,7 @@ fn a_start_after_a_read_stopped_before_its_last_page_books_a_class_with_runs_at_
     let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
     let resources = Resources::new(8000, 16 << 30, 0, None).unwrap();
     placer.host_up(&host, &Shape::new(resources, caps));
-    let _sizes = begin(&placer, &jobs);
+    let _sizes = begin(&placer, &jobs, &|_| {});
     let id = JobId::parse("next").unwrap();
     let mut naming_nothing = spec();
     naming_nothing.needs = Needs::Shape(Resources::new(0, 0, 0, None).unwrap());
@@ -252,7 +257,7 @@ fn a_stop_ends_the_read_before_its_next_page() {
     let _guard = capture(&lines);
     let (clock, store, jobs, placer) = tables();
     ran(&clock, &jobs, "measured", Some(MEASURED));
-    let sizes = begin(&placer, &jobs);
+    let sizes = begin(&placer, &jobs, &|_| {});
     sizes.stop();
     store.take_reads();
     lines.take();
@@ -268,7 +273,7 @@ fn a_stop_ends_the_read_before_its_next_page() {
 }
 
 /// A placer over the host `a` of eight cores and 16 GiB, and that host open.
-fn on_host_a() -> (Arc<SchedPlacer>, BTreeMap<HostId, OpenHost>) {
+pub(super) fn on_host_a() -> (Arc<SchedPlacer>, BTreeMap<HostId, OpenHost>) {
     let placer = Arc::<SchedPlacer>::default();
     let host = HostId::new("a").unwrap();
     let caps = BTreeMap::from([("arch".to_owned(), "x86_64".to_owned())]);
@@ -278,7 +283,7 @@ fn on_host_a() -> (Arc<SchedPlacer>, BTreeMap<HostId, OpenHost>) {
 }
 
 /// Records the queued job `name` of the rig's class, naming no CPU and no memory.
-fn naming_nothing(jobs: &ServerJobs, name: &str) -> JobId {
+pub(super) fn naming_nothing(jobs: &ServerJobs, name: &str) -> JobId {
     let id = JobId::parse(name).unwrap();
     let mut spec = spec();
     spec.needs = Needs::Shape(Resources::new(0, 0, 0, None).unwrap());
@@ -308,7 +313,7 @@ fn a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it() {
         ran(&clock, &jobs, &format!("measured-{at}"), Some(MEASURED));
     }
     let (first, open) = on_host_a();
-    let taught = begin(&first, &jobs);
+    let taught = begin(&first, &jobs, &|_| {});
     let before = naming_nothing(&jobs, "before");
     let placed = first.place_jobs(jobs.as_ref(), &open, (&NoStarts, &NoMetrics));
     assert_eq!(placed.unwrap(), vec![before.clone()]);
@@ -318,7 +323,7 @@ fn a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it() {
     let (second, open) = on_host_a();
     store.take_reads();
     lines.take();
-    let sizes = begin(&second, &jobs);
+    let sizes = begin(&second, &jobs, &|_| {});
     let freed = |read: &Read| matches!(read, Read::Scan(prefix) if prefix == "idx/alloc/freed/");
     let reads = store.take_reads();
     assert!(!reads.iter().any(freed), "no ended job read: {reads:?}");
@@ -349,9 +354,11 @@ fn a_restart_reads_no_ended_job_and_books_a_class_as_the_server_before_it() {
     assert_eq!(booked(&after), booked(&before));
 }
 
-/// Asserts that a start whose read of the sizes the store keeps fails logs the one line that says
-/// so and teaches the sizes from the ended jobs, as a start with none kept does. Catches a store
-/// that fails one read stopping the start, or leaving every class cold.
+/// Asserts that a start whose read of the sizes the store keeps fails, with a failure that is not
+/// the store being busy or losing its connection, does not wait to read them again, logs the one
+/// line that says so and teaches the sizes from the ended jobs, as a start with none kept does.
+/// Catches a store that fails one read stopping the start, or leaving every class cold, and a
+/// start that waits on a failure a later read cannot get past.
 #[test]
 fn a_start_whose_kept_sizes_are_not_read_teaches_them_from_the_ended_jobs() {
     let lines = Lines::default();
@@ -360,7 +367,13 @@ fn a_start_whose_kept_sizes_are_not_read_teaches_them_from_the_ended_jobs() {
     ran(&clock, &jobs, "measured", Some(MEASURED));
     lines.take();
     store.fail_read_after(0);
-    let sizes = begin(&placer, &jobs);
+    let paused = std::sync::Mutex::new(Vec::new());
+    let sizes = begin(&placer, &jobs, &|wait| paused.lock().unwrap().push(wait));
+    assert_eq!(
+        *paused.lock().unwrap(),
+        Vec::<Duration>::new(),
+        "a failure that is not busy is not read again"
+    );
     assert_eq!(
         said(&lines.take(), "were not read"),
         format!(
