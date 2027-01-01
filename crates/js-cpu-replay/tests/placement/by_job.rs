@@ -12,7 +12,7 @@
 //! choice of curve, which it does not expose. A share past the end of the run's booked curve,
 //! where the sum it was admitted against counts it 0, has a row of its own beside its history's.
 //!
-//! The replay writes it after each part's gate passes (`tests/placement_replay.rs`), so a build
+//! The replay writes it after each part's gate passes (`tests/placement/recorded.rs`), so a build
 //! of the gate's test keeps it in the test's output; the report's figures are not changed by it.
 
 use std::collections::{BTreeMap, BTreeSet};

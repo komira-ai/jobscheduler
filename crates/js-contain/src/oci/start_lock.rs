@@ -20,6 +20,11 @@
 //! no other user can hold it. A daemon that is not root takes no lock ([`node_lock`]): it
 //! cannot make the file, and the `crun` it runs cannot change the host's `/dev`.
 //!
+//! The lock is let go by unlocking it (`LOCK_UN`), not only by closing its descriptor, so that
+//! it is free once a run has returned on every path ([`Held`]'s drop): a child another thread
+//! of the daemon forked meanwhile has a copy of the descriptor until it execs, and a `flock`
+//! closed but not unlocked is held while any copy is open.
+//!
 //! [`Isolation::Host`]: crate::container::Isolation::Host
 
 use std::fs::{File, OpenOptions};
@@ -63,8 +68,22 @@ fn pid_file(lease: &Path) -> PathBuf {
 /// The lock held for a host start, and the pid file `crun` is to write. Dropped, the lock is
 /// let go.
 struct Held {
-    _lock: File,
+    lock: File,
     pid_file: PathBuf,
+}
+
+impl Drop for Held {
+    /// Unlocks the lock (`LOCK_UN`), which ends the `flock` of its open file description
+    /// however many descriptors of it are open, then closes its descriptor. Closing alone
+    /// would not let it go while a copy is open: every program the daemon starts is forked
+    /// (`crun` among them, since the `runc` crate's `pre_exec` makes std fork), and a child
+    /// forked by another thread while the lock is held has a copy of every descriptor,
+    /// close-on-exec ones too, until it execs. Unlocking a held `flock` does not fail on a
+    /// descriptor that is open; were it to, closing still lets the lock go once no copy is
+    /// open.
+    fn drop(&mut self) {
+        let _ = self.lock.unlock();
+    }
 }
 
 /// `crun run` of the container `id` of the bundle `bundle` by `client`, with `opts`, for the
@@ -117,17 +136,18 @@ fn host_start(lease: &Path, lock: Option<&Path>) -> std::io::Result<Option<Held>
 /// earlier start is removed, before `crun` is started and can write the new one.
 ///
 /// # Errors
-/// The lock could not be opened or taken, or the old pid file could not be removed.
+/// The lock could not be opened or taken, or the old pid file could not be removed (the lock
+/// is then let go, as [`Held`]'s drop lets it go).
 fn take(lease: &Path, lock: &Path) -> std::io::Result<Held> {
-    let lock = lock_file(lock)?;
-    let pid_file = pid_file(lease);
-    if pid_file.symlink_metadata().is_ok() {
-        std::fs::remove_file(&pid_file).map_err(|e| said(&pid_file.display(), &e))?;
+    let held = Held {
+        lock: lock_file(lock)?,
+        pid_file: pid_file(lease),
+    };
+    if held.pid_file.symlink_metadata().is_ok() {
+        let at = &held.pid_file;
+        std::fs::remove_file(at).map_err(|e| said(&at.display(), &e))?;
     }
-    Ok(Held {
-        _lock: lock,
-        pid_file,
-    })
+    Ok(held)
 }
 
 /// Opens `path` (made with mode `0600` if it is not there, never through a link) and takes
@@ -143,7 +163,10 @@ fn lock_file(path: &Path) -> std::io::Result<File> {
         .open(path);
     let locked = opened.and_then(|file| file.lock().map(|()| file));
     let what = format!("the host start lock {}", path.display());
-    locked.map_err(|e| said(&what, &e))
+    let file = locked.map_err(|e| said(&what, &e))?;
+    #[cfg(test)]
+    tests::forked_while_held(&file);
+    Ok(file)
 }
 
 /// `error`, of its kind, said of `what`: `<what>: <error>`.

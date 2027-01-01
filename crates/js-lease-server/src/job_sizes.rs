@@ -7,7 +7,7 @@
 //! ([`begin`], [`SchedPlacer::load_sizes`]) and teaches nothing: its first pass sizes every job
 //! as that server did.
 //!
-//! The start does not wait for it. It begins the teaching ([`begin`]), which reads the live
+//! The start does not wait for the teaching: it begins it ([`begin`]), which reads the live
 //! allocations and the runs of the newest freed allocations, at most [`BRIDGE_PAGES`] pages of
 //! them, so what it reads is set by the jobs running and that bound, not by the history the
 //! store keeps; the server then listens and answers ready. The ended jobs are read after that,
@@ -24,12 +24,24 @@
 //! How the teaching ended ([`Taught`]) is told to the readiness gate ([`spawn`]), whose route
 //! `GET /readyz/sizes` answers 503 `teaching` until then (`crate::ready`): what a deploy reads
 //! to know whether replacing the server would throw away a history it is still reading.
+//!
+//! A store too busy to answer the load (a statement it ended at its `statement_timeout`, no
+//! connection of its pool free in time) or whose connection was lost does not cost the start its
+//! history: the load is read again, at most [`LOAD_TRIES`] times in all, after a pause that
+//! doubles from [`FIRST_PAUSE`] (1, 2, 4 and 8 s), before the server listens. Only once the
+//! last try failed, or at once on any other failure, are the sizes taught from the ended jobs.
+//! The start waits rather than listens with the sizes unread because its first pass must size
+//! every job as the last server did, and in a start-first update the server it replaces still
+//! serves while it waits.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
+use js_jobs::JobStoreError;
 use js_sched_placer::place::SchedPlacer;
-use js_sched_placer::sizes::{BRIDGE_PAGES, Teaching};
+use js_sched_placer::sizes::{BRIDGE_PAGES, LoadedSizes, Teaching};
+use js_state::StoreError;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
@@ -88,17 +100,31 @@ struct Begun {
     jobs: Arc<ServerJobs>,
 }
 
+/// How many times a start reads the job sizes the store keeps when the store is busy or its
+/// connection was lost ([`begin`]): the first read and four more.
+pub(crate) const LOAD_TRIES: usize = 5;
+
+/// The pause before the second read of the job sizes; each later pause doubles it.
+pub(crate) const FIRST_PAUSE: Duration = Duration::from_secs(1);
+
 /// Loads the job sizes the last server kept in the store ([`SchedPlacer::load_sizes`]), so the
-/// first pass sizes every job as that server did, and begins no teaching; with none to load (or
-/// a load that fails, which is logged), begins the teaching of the ended jobs of `jobs` to
-/// `placer` ([`SchedPlacer::begin_teaching`]): reads the live allocations, and the runs of the
-/// newest [`BRIDGE_PAGES`] pages of freed allocations at most, which the jobs placed before the
-/// ended jobs are taught are sized from. A read of the live allocations that fails is
+/// first pass sizes every job as that server did, and begins no teaching. A load the store was
+/// too busy for, or lost its connection under ([`StoreError::Unavailable`],
+/// [`StoreError::Disconnected`]), is logged and read again after `pause` waited [`FIRST_PAUSE`],
+/// then twice as long each time, [`LOAD_TRIES`] reads in all. With none to load, or a load that
+/// fails otherwise or on its last try (which is logged), begins the teaching of the ended jobs
+/// of `jobs` to `placer` ([`SchedPlacer::begin_teaching`]): reads the live allocations, and the
+/// runs of the newest [`BRIDGE_PAGES`] pages of freed allocations at most, which the jobs placed
+/// before the ended jobs are taught are sized from. A read of the live allocations that fails is
 /// logged, and the server starts with no history: every class books its cold size until its
 /// jobs run again, which is what a server with an empty store does, so the start is not
 /// refused for it.
-pub(crate) fn begin(placer: &Arc<SchedPlacer>, jobs: &Arc<ServerJobs>) -> Sizes {
-    match placer.load_sizes(jobs.as_ref()) {
+pub(crate) fn begin(
+    placer: &Arc<SchedPlacer>,
+    jobs: &Arc<ServerJobs>,
+    pause: &dyn Fn(Duration),
+) -> Sizes {
+    match load(placer, jobs, pause) {
         Ok(Some(loaded)) => {
             info!(
                 summaries = loaded.summaries,
@@ -133,6 +159,43 @@ pub(crate) fn begin(placer: &Arc<SchedPlacer>, jobs: &Arc<ServerJobs>) -> Sizes 
             }
         }
     }
+}
+
+/// The job sizes the store keeps, loaded ([`SchedPlacer::load_sizes`]), read again after a
+/// pause while the store is busy or lost its connection, [`LOAD_TRIES`] reads at most; answers
+/// the last read's error when none succeeded, or the first error that is neither.
+fn load(
+    placer: &SchedPlacer,
+    jobs: &ServerJobs,
+    pause: &dyn Fn(Duration),
+) -> Result<Option<LoadedSizes>, JobStoreError> {
+    let mut wait = FIRST_PAUSE;
+    let mut tries = 1;
+    loop {
+        match placer.load_sizes(jobs) {
+            Err(error) if tries < LOAD_TRIES && busy(&error) => {
+                warn!(
+                    %error,
+                    tries,
+                    wait_secs = wait.as_secs(),
+                    "the job sizes kept in the store were not read: the store is busy, they are read again"
+                );
+                pause(wait);
+                wait = wait.saturating_mul(2);
+                tries += 1;
+            }
+            read => return read,
+        }
+    }
+}
+
+/// Whether `error` is the store's that a later call can get past: too busy to answer now, or
+/// its connection lost ([`StoreError`]).
+fn busy(error: &JobStoreError) -> bool {
+    matches!(
+        error,
+        JobStoreError::Store(StoreError::Unavailable(_) | StoreError::Disconnected(_))
+    )
 }
 
 impl Sizes {
@@ -234,3 +297,7 @@ pub(crate) fn spawn(
 #[cfg(test)]
 #[path = "job_sizes_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "job_sizes_busy_tests.rs"]
+mod busy_tests;
