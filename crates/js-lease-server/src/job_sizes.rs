@@ -169,9 +169,24 @@ fn load(
     jobs: &ServerJobs,
     pause: &dyn Fn(Duration),
 ) -> Result<Option<LoadedSizes>, JobStoreError> {
-    // One try; the retry's pieces are named so the build keeps no dead code.
-    let _ = (pause, busy, LOAD_TRIES, FIRST_PAUSE);
-    placer.load_sizes(jobs)
+    let mut wait = FIRST_PAUSE;
+    let mut tries = 1;
+    loop {
+        match placer.load_sizes(jobs) {
+            Err(error) if tries < LOAD_TRIES && busy(&error) => {
+                warn!(
+                    %error,
+                    tries,
+                    wait_secs = wait.as_secs(),
+                    "the job sizes kept in the store were not read: the store is busy, they are read again"
+                );
+                pause(wait);
+                wait = wait.saturating_mul(2);
+                tries += 1;
+            }
+            read => return read,
+        }
+    }
 }
 
 /// Whether `error` is the store's that a later call can get past: too busy to answer now, or
